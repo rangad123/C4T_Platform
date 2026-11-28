@@ -16,7 +16,7 @@ import { attemptNote, type ScriptRun } from "../src/engine/validation/runner.js"
 import { CandidateFindingStore, type CandidateFindingRecord } from "../src/platform/candidate-finding-store.js";
 import { Db } from "../src/platform/db.js";
 import { accountOf, attemptOf, executionFinding, fromCandidate, headlineOf } from "../src/platform/findings/adapters.js";
-import { harvestExecutionFindings, verifyFindings } from "../src/platform/findings/verify-service.js";
+import { classOf, harvestExecutionFindings, verifyFindings } from "../src/platform/findings/verify-service.js";
 import { accessHelper, fakeBrowser, setAccounts } from "./identity-fake-browser.js";
 
 type Row = { id: string; projectId: string; testId: string; fingerprint: string; state: string; finding: CandidateFindingRecord["finding"]; attempts: unknown[]; firstSeenAt: string; test: { id: string; title: string; spec: unknown; meta: Record<string, unknown> | null; testKey: string } };
@@ -160,6 +160,21 @@ describe("a report does not contradict itself (V10 gap 5, R10)", () => {
         expect(v.to).toBe("needs_manual_review");
         expect(v.reason).toMatch(/replays when it was found did not reproduce it/);
         expect(verdictOf({ ...r10, independence: "independent" }, r10.attempts, clean).to).toBe("reproduced");
+    });
+
+    it("its class stays open as well: the rules do not call it an application defect while the replays disagree (lane R2, V4)", async () => {
+        const r10 = view("R10");
+        const v = verdictOf(r10, r10.attempts, clean);
+        expect(v.classification.class).toBe("open");
+        expect(v.classification.candidates).toContain("app_defect");
+        expect(verdictOf({ ...r10, independence: "independent" }, r10.attempts, clean).classification.class).toBe("app_defect");
+        // The AI may not pick app_defect for it either (explain.ts guard), and an open class is stored as open, not as no class.
+        const says = (cls?: string) => ({ object: async () => ({ ...(cls ? { class: cls } : {}), explanation: "e", next: "n" }) }) as never;
+        const picked = await classOf(says("app_defect"), r10, r10.attempts, clean, v.classification);
+        expect(picked.findingClass).toBe("open");
+        expect(picked.ex?.warnings.join(" ")).toMatch(/not taken: it failed only on the shared account's state/);
+        expect((await classOf(says("environment"), r10, r10.attempts, clean, v.classification)).findingClass).toBe("environment");
+        expect((await classOf(undefined, r10, r10.attempts, clean, v.classification)).findingClass).toBe("open");
     });
 });
 

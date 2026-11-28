@@ -146,7 +146,7 @@ describe("1. the AI explanation in verification", () => {
         const s = await seed("Explain ignored", THREE_CHECKS);
         const outside = scripted(says("network"));
         await verifyFindings({ ...verifyDepsOf(platform, s.job, { execute: async () => [failedAt(1), failedAt(2)] }), findings: [s.finding], attempts: 2, llm: outside });
-        expect((await s.store.get(s.projectId, s.finding.id))!.findingClass).toBeNull();
+        expect((await s.store.get(s.projectId, s.finding.id))!.findingClass).toBe("open");
 
         const d = await seed("Explain decided", THREE_CHECKS);
         const never = scripted(says("flaky"));

@@ -341,6 +341,20 @@ function judgedView(view: ReturnType<typeof fromCandidate>, f: CandidateFindingR
     return { view: { ...view, expected }, ...(j.review ? { review: j.review } : {}) };
 }
 
+/** The class and confidence verification stores: the rules' class, or the AI's pick among the classes they left open. Pure but for the AI call. */
+export async function classOf(llm: LlmClient | undefined, view: ReturnType<typeof fromCandidate>, tried: Attempt[], account: AttemptAccount, c: Verdict["classification"]) {
+    const seen = { ...view, attempts: tried, independence: account.clean ? ("independent" as const) : ("not_on_clean_state" as const) };
+    // The AI's pick is guarded against the same replays the rules saw (explain.ts unsupportedPick); the confidence keeps the attempts' account.
+    const shown = view.independence === "state_dependent" && account.clean ? { ...seen, independence: "state_dependent" as const } : seen;
+    // Spec §5.1 item 3: the AI explains a class the rules left open and may pick only among its candidates; it never moves the state.
+    // shortcut: one call per verified finding (the budget's 30 per run at most), not per duplicate group; group first if that costs too much.
+    const ex = c.class === "open" && llm ? await explainGroup(llm, [shown], c).catch(() => undefined) : undefined;
+    const confidence = ex?.aiClass ? ex.confidence : confidenceScore(seen);
+    // An open class is stored as open: null is left for a finding verification never classed (V4 counts open as not an app defect).
+    const findingClass = ex?.aiClass ? ex.class : c.class;
+    return { ex, confidence, findingClass };
+}
+
 async function verifyOne(d: VerifyDeps, r: { f: CandidateFindingRecord; test: VerifyTest; adapterId: string }, attempts: number, reset: VerifyDeps["reset"], signal: AbortSignal): Promise<{ to: string; reason: string }> {
     const { f, test } = r;
     if (f.state === "candidate") await d.store.transition(d.projectId, f.id, { to: "verification_pending", by: "engine" });
@@ -349,13 +363,8 @@ async function verifyOne(d: VerifyDeps, r: { f: CandidateFindingRecord; test: Ve
         const tried = maskValue(raw, runSecretValues(d.env));
         const appVersion = (await d.appVersion?.().catch(() => null)) ?? null;
         for (const [i, x] of runs.entries()) await keepEvidence(d, f, test, x, tried[i]!, i + 1, runs.length, account, notes[i]?.note, appVersion);
-        const seen = { ...view, attempts: tried, independence: account.clean ? ("independent" as const) : ("not_on_clean_state" as const) };
         const c = verdict.classification;
-        // Spec §5.1 item 3: the AI explains a class the rules left open and may pick only among its candidates; it never moves the state.
-        // shortcut: one call per verified finding (the budget's 30 per run at most), not per duplicate group; group first if that costs too much.
-        const ex = c.class === "open" && d.llm ? await explainGroup(d.llm, [seen], c).catch(() => undefined) : undefined;
-        const confidence = ex?.aiClass ? ex.confidence : confidenceScore(seen);
-        const findingClass = ex?.aiClass ? ex.class : c.class === "open" ? null : c.class;
+        const { ex, confidence, findingClass } = await classOf(d.llm, view, tried, account, c);
         await d.store.transition(d.projectId, f.id, { to: verdict.to, by: "engine", reason: verdict.reason, set: { attempts: tried, findingClass, confidence, appVersion } });
         if (ex?.explanation) {
             const picked = ex.aiClass ? ` It reads this as ${ex.class.replace(/_/g, " ")} (the rules left ${c.candidates.join(", ")} open).` : "";
