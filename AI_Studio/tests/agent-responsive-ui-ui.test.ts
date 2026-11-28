@@ -202,6 +202,8 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await pwExpect(row("/orders").getByTestId("cell-phone-375")).toContainText("Not tried");
         // A full grid: a picture in every cell but the page whose run was stopped (4 pages × 3 sizes).
         await pwExpect(page.getByTestId("responsive-notes")).toHaveCount(0);
+        // The agent report now sits above the grid, and its pictures load lazily: bring the grid into view first.
+        await grid.scrollIntoViewIfNeeded();
         await pwExpect.poll(() => imagesLoaded(grid)).toEqual(Array(12).fill(true));
         expect(await page.getByTestId("responsive-outcome").textContent()).not.toContain("Security");
         await axe("responsive outcome");

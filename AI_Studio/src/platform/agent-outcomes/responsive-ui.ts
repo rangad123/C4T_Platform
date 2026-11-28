@@ -106,7 +106,7 @@ async function responsiveOutcome(p: Platform, projectId: string, runIds: readonl
     }
     const repeated = new Set(execs.filter((e) => e.variant).map((e) => String(e.test_case_id)));
     const tests = testsOfRuns(p, projectId, runIds, (t) => isVisual(t) || repeated.has(t.id));
-    const findingOf = await findingsOfTests(p, projectId, new Set(tests.filter(isVisual).map((t) => t.id)));
+    const findingOf = await findingsOfTests(p, projectId, new Set(tests.filter(isVisual).map((t) => t.id)), runIds.length === 1 ? runIds[0] : undefined);
     const artifactsOf = (executionId: string | undefined, kind: string): string | null =>
         executionId ? ((p.repo.listArtifacts({ executionId }).find((a) => a.kind === kind && !a.pruned_at)?.id as string | undefined) ?? null) : null;
 

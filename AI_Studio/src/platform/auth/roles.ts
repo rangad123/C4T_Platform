@@ -209,6 +209,8 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/workspace/:agentId/outcome": "read",
     "GET /api/projects/:id/workspace/:agentId/runs": "read",
     "GET /api/projects/:id/workspace/:agentId/settings": "read",
+    // An agent's report: JSON to read like its outcome; the handler asks for ai_studio.reports.export for an HTML or PDF file.
+    "GET /api/projects/:id/workspace/:agentId/report": "read",
     // Each agent's own saved defaults (its Settings tab): changing them is a project setting.
     "PUT /api/projects/:id/workspace/:agentId/settings": "ai_studio.project.settings",
     "GET /api/projects/:id/workspace/api/report": "ai_studio.reports.export",

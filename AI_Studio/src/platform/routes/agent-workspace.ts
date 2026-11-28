@@ -6,8 +6,9 @@
  *                                                           ?agent= answers that agent's card alone (an agent page); headlines: agent-workspace.ts headlineOf
  *   GET /api/projects/:id/workspace/:agentId/outcome[?run=]  → that agent's outcome (agent-outcomes/<agentId>.ts), or one run's part of it;
  *                                                           501 for an agent whose outcome is not built yet, 404 for an agent the project did not choose
- *   GET /api/projects/:id/workspace/api/report[?run=][&format=html|pdf] → the API Testing Agent's report as a file (reports/api-report.ts),
- *                                                           of one run or of all; exporting needs ai_studio.reports.export
+ *   GET /api/projects/:id/workspace/:agentId/report[?run=][&format=json|html|pdf] → that agent's report (reports/compose.ts), of one run
+ *                                                           or of all: JSON to read; a file (reports/agent-report-html.ts) needs ai_studio.reports.export
+ *   GET /api/projects/:id/workspace/api/report[?run=][&format=html|pdf] → the API agent's report as a file (its old address; exporting only)
  *   ?run=latest is the agent's newest finished run (404 before one).
  *   GET /api/projects/:id/workspace/:agentId/runs            → that agent's runs only, newest first (the jobs list's shape), a check
  *                                                           agent's run with its own one line (`headline`: what that run found)
@@ -22,7 +23,11 @@ import { agentStatusOf, headlineOf, jobBelongsTo, resultsStamp, workspaceAgents 
 import { outcome as apiOutcome } from "../agent-outcomes/api.js";
 import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
 import { toPdf } from "../pdf.js";
-import { apiReportName, renderApiReportHtml } from "../reports/api-report.js";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { apiDetailHtml } from "../reports/api-report.js";
+import { agentReportFileName, renderAgentReportHtml } from "../reports/agent-report-html.js";
+import { composeAgentReport } from "../reports/compose.js";
+import { REPORT_PARTS } from "../reports/compose-parts.js";
 import type { AgentOutcomeCtx } from "../agent-outcomes/types.js";
 import { NO_ADDRESS_OR_REQUIREMENTS } from "../case-agent.js";
 import type { AppModelReader } from "../case-outcome.js";
@@ -32,7 +37,7 @@ import { TERMINAL_STATES } from "../repo.js";
 import { RequirementStore } from "../requirement-store.js";
 import { agentById, agentSettingKeys, parseAgentSettings, type AgentId } from "../testing-agents.js";
 import { aiOwnerOfActor, modelChoicesOf, PROJECT_MODEL_NOT_YOURS } from "../ai-config.js";
-import { actorOf } from "../auth/access.js";
+import { actorOf, assertHoldsHere } from "../auth/access.js";
 import { actorLabel, currentActor } from "../auth/actor.js";
 import { capturedApisFor, missingInputs, savedInputsFor } from "./agent-inputs.js";
 import { testingAgentsOf } from "./testing-agents.js";
@@ -112,24 +117,35 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         return module.outcome(c);
     });
 
-    app.get("/api/projects/:id/workspace/api/report", async (req, reply) => {
+    /**
+     * One agent's report (reports/compose.ts composeAgentReport), of every run or of one (`run`): JSON for the web's report view, or a
+     * file (HTML, or PDF from that page) for who may export reports. The API agent's file also carries its full test list.
+     */
+    const report = async (req: FastifyRequest, reply: FastifyReply, agentId: string, fallback: "json" | "html") => {
         const { id } = req.params as { id: string };
-        const { row } = await agentOf(id, "api");
-        const { format, run } = z.object({ format: z.enum(["html", "pdf"]).default("html"), run: z.string().optional() }).parse(req.query);
-        const c = outcomeCtx(id, "api");
+        const { agent } = await agentOf(id, agentId);
+        if (!AGENT_OUTCOMES[agent.id]) throw new HttpError(501, outcomeNotBuilt(agent.name));
+        const { format, run } = z.object({ format: z.enum(["json", "html", "pdf"]).default(fallback), run: z.string().optional() }).parse(req.query);
+        const c = outcomeCtx(id, agent.id);
         const job = run ? runOf(c, run) : undefined;
         if (run && !job) throw new HttpError(404, NO_SUCH_AGENT_RUN);
-        const outcome = job ? (await apiOutcome.runOutcome(c, job.id))! : await apiOutcome.outcome(c);
         const generatedAt = new Date();
-        const latest = repo.getLatestApplicationPublic(id);
-        const html = renderApiReportHtml({ projectName: String(row.name), application: latest ? String(latest.url) : null, outcome, generatedAt });
-        const base = apiReportName(String(row.name), outcome, generatedAt);
+        const r = await composeAgentReport(c, { ...(job ? { jobId: job.id } : {}), now: generatedAt }, REPORT_PARTS);
+        if (!r) throw new HttpError(404, NO_SUCH_AGENT_RUN);
+        if (format === "json") return r;
+        assertHoldsHere(app, req, id, "ai_studio.reports.export");
+        const appendix = agent.id === "api" ? { title: "All API tests", html: apiDetailHtml(job ? (await apiOutcome.runOutcome(c, job.id))! : await apiOutcome.outcome(c), r) } : undefined;
+        const html = renderAgentReportHtml(r, { appendix });
+        const base = agentReportFileName(r, generatedAt);
         if (format === "pdf") {
             const pdf = await toPdf(html, p.config.HEADLESS);
             return reply.header("content-type", "application/pdf").header("content-disposition", `attachment; filename="${base}.pdf"`).send(pdf);
         }
         return reply.header("content-type", "text/html; charset=utf-8").header("content-disposition", `attachment; filename="${base}.html"`).send(html);
-    });
+    };
+    app.get("/api/projects/:id/workspace/:agentId/report", (req, reply) => report(req, reply, (req.params as { agentId: string }).agentId, "json"));
+    // The API agent's download address from before the shared report: the same report, a file by default (exporting only).
+    app.get("/api/projects/:id/workspace/api/report", (req, reply) => report(req, reply, "api", "html"));
 
     app.get("/api/projects/:id/workspace/:agentId/runs", async (req) => {
         const { id, agentId } = req.params as { id: string; agentId: string };

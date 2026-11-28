@@ -1,8 +1,7 @@
-import { Check, ChevronRight, Download, LoaderCircle, Minus, Network, Play, X } from "lucide-react";
+import { Check, ChevronRight, LoaderCircle, Minus, Network, Play, X } from "lucide-react";
 import { Fragment, useState } from "react";
-import { downloadFrom, type Job, type PhaseKey, type Severity } from "../../../api";
-import { Badge, Button, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton, SeverityBadge } from "../../../components/ui";
-import { useCan } from "../../auth/permissions";
+import { type Job, type PhaseKey, type Severity } from "../../../api";
+import { Badge, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton, SeverityBadge } from "../../../components/ui";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { friendlyError, isActive, progressPercent, type Tone } from "../../../lib/labels";
 import { routes } from "../../../lib/router";
@@ -124,42 +123,6 @@ function TestRow({ t }: { t: ApiTestRow }) {
 
 const answeredText = (s: number[]) => (s.length ? `HTTP ${s.join(", ")}` : "no answer recorded");
 
-/** The report as a file (GET …/workspace/api/report, the same page as HTML or PDF), of one run or of every run; for who may export. */
-function ReportDownload({ projectId, run }: { projectId: string; run?: string }) {
-    const can = useCan();
-    const [error, setError] = useState<string | null>(null);
-    const [busy, setBusy] = useState<"html" | "pdf" | null>(null);
-    if (!can("ai_studio.reports.export")) return null;
-    const get = async (format: "html" | "pdf") => {
-        setError(null);
-        setBusy(format);
-        try {
-            await downloadFrom(`/projects/${projectId}/workspace/${ID}/report?${run ? `run=${run}&` : ""}format=${format}`, `api-report.${format}`);
-        } catch (e) {
-            setError(friendlyError((e as Error).message).body ?? (e as Error).message);
-        } finally {
-            setBusy(null);
-        }
-    };
-    return (
-        <div className="stack-sm">
-            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <Button size="sm" icon={Download} loading={busy === "html"} onClick={() => void get("html")}>
-                    Download report (web page)
-                </Button>
-                <Button size="sm" icon={Download} loading={busy === "pdf"} onClick={() => void get("pdf")}>
-                    Download report (PDF)
-                </Button>
-            </div>
-            {error && (
-                <Callout tone="danger" title="The report could not be downloaded">
-                    {error}
-                </Callout>
-            )}
-        </div>
-    );
-}
-
 /** The Workspace card's report: the latest finished run's counts and its failed endpoints (method, path, expected, actual), linking to that run. */
 function Card({ projectId, agent }: { projectId: string; agent: WorkspaceAgent }) {
     const o = useFetch<ApiOutcome>(agent.runs ? `/projects/${projectId}/workspace/${ID}/outcome?run=latest` : null);
@@ -225,7 +188,6 @@ function Body({ projectId, run, active }: { projectId: string; run?: string; act
                     <span className="ws-headline" data-testid="api-headline">{o.data.headline}</span>
                 </div>
                 <p className="t-meta" style={{ margin: 0 }}>Contract: whether the answer matches the OpenAPI document. Open a FAIL to see the request and the response.</p>
-                <ReportDownload projectId={projectId} run={run} />
                 {tests.length ? (
                     <div className="data-table-wrap" role="region" aria-label="API tests" tabIndex={0}>
                         <table className="data-table" data-testid="api-tests">

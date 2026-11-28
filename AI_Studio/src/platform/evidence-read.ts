@@ -136,10 +136,15 @@ export async function evidenceView(repo: Repo, store: ArtifactStore, testId: str
     return { available: true, execution, artifactId: artifact.id, evidence, summary: summarize(evidence, execution.failedStep), highlights: highlights(evidence, execution.failedStep), outcomes: outcomesOf(repo, testId, chosen, evidence) };
 }
 
-/** The one-paragraph summary for an issue or a report; undefined when the latest failure has no evidence. */
-export async function evidenceSentence(repo: Repo, store: ArtifactStore, testId: string): Promise<string | undefined> {
+/**
+ * The one-paragraph summary for an issue or a report; undefined when the failure has no evidence. With `jobId`, the newest failure of
+ * that run only (a test is run by many runs: a report of one run never quotes another run's failure); else the test's latest failure.
+ */
+export async function evidenceSentence(repo: Repo, store: ArtifactStore, testId: string, jobId?: string): Promise<string | undefined> {
     try {
-        const v = await evidenceView(repo, store, testId);
+        const executionId = jobId ? repo.db.get<{ id: string }>("SELECT id FROM test_executions WHERE test_case_id = ? AND job_id = ? AND status <> 'passed' AND variant IS NULL AND environment IS NULL ORDER BY started_at DESC", testId, jobId)?.id : undefined;
+        if (jobId && !executionId) return undefined;
+        const v = await evidenceView(repo, store, testId, executionId);
         return v?.available ? v.summary?.sentence : undefined;
     } catch {
         return undefined;

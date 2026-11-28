@@ -10,12 +10,13 @@ import { operationKey } from "../../engine/contracts/drift.js";
 import { reproduction } from "../../engine/findings/classify.js";
 import { STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
+import { jobBelongsTo } from "../agent-workspace.js";
 import { CandidateFindingStore } from "../candidate-finding-store.js";
 import { listSnapshots } from "../drift-store.js";
 import { fromCandidate } from "../findings/adapters.js";
 import type { JobRow, TestRow } from "../repo.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
-import { VERIFIED_STATES as VERIFIED } from "./security.js";
+import { statedExpectation, VERIFIED_STATES as VERIFIED } from "./security.js";
 
 export type ContractMatch = "matches" | "differs" | "not-checked";
 export type ApiResult = "pass" | "fail" | "not-run";
@@ -44,6 +45,8 @@ export interface ApiTestRow {
     answered: number[];
     /** A failed test's evidence; null otherwise. */
     evidence: ApiEvidence | null;
+    /** What kind of check the test is, from its tags (api/test-specs.ts, workflows.ts): happy-path, auth, validation, boundary, not-found, workflow… */
+    checks?: string[];
 }
 
 export interface ApiFinding {
@@ -58,6 +61,9 @@ export interface ApiFinding {
     observed: string;
     /** Attempts that failed the same way, of all attempts. */
     reproduced: { same: number; of: number };
+    /** The runs that found it first and last (for the report's evidence scope). */
+    firstJobId?: string | null;
+    lastJobId?: string | null;
 }
 
 export interface ApiOutcome {
@@ -72,13 +78,21 @@ export interface ApiOutcome {
     findings: ApiFinding[];
 }
 
-/** This agent's own tests in a run: API tests that are not another agent's checks (security, access, speed, load). */
-const isApiTest = (t: TestRow) => t.kind === "api" && !["security", "access", "performance", "load"].some((k) => t.generationMeta?.[k]);
+/**
+ * This agent's own tests in a run: API tests that are not another agent's checks (security, access, speed, load). A check a test's
+ * writing made from what the API did (meta security "functional": a secret in an answer, a sign-in limit) is the Security agent's when
+ * the run is also a Security run (an older run that names no agent), else this agent's: each confirmed finding has one owner.
+ */
+const isApiTest = (t: TestRow, securityRun: boolean) =>
+    t.kind === "api" && !["access", "performance", "load"].some((k) => t.generationMeta?.[k]) && (!t.generationMeta?.security || (t.generationMeta.security === "functional" && !securityRun));
 const endpointOf = (t: TestRow): string | null => (typeof t.generationMeta?.endpoint === "string" ? t.generationMeta.endpoint : null);
 const hasContract = (t: TestRow) => t.spec.steps.some((s) => s.action === "assertResponse" && (s as { check?: string }).check === "matchesSchema");
 /** The contract check's own sentence, without its prefix, its advice and its severity tags. */
 const contractNote = (reason: string) => reason.slice(reason.indexOf(CONTRACT_FAILURE_PREFIX) + CONTRACT_FAILURE_PREFIX.length).split(/^how to fix:/im)[0]!.replace(/\s*\[(?:high|medium|low)\]/g, "").trim();
-const apiTestsOf = (ctx: AgentOutcomeCtx, job: JobRow) => ctx.p.repo.listTests(ctx.projectId, { jobId: job.id }).filter(isApiTest);
+const apiTestsOf = (ctx: AgentOutcomeCtx, job: JobRow) => {
+    const securityRun = jobBelongsTo(job, "security");
+    return ctx.p.repo.listTests(ctx.projectId, { jobId: job.id }).filter((t) => isApiTest(t, securityRun));
+};
 /**
  * The statuses a run saw for an endpoint. The snapshot keys a call by its templated address (drift.ts operationKey), which keeps an id
  * that does not look like one (`/products/p1`), so each `{}` of the endpoint's template matches any one segment.
@@ -95,6 +109,21 @@ function statusesOf(ops: Record<string, { statuses: number[] }> | undefined, met
     return [...new Set(all.flatMap(([, o]) => o.statuses))].sort((a, b) => a - b);
 }
 
+/** An engine message in words: no "Error:" prefix, and the relation check's saved values named for a person (backend-ops.ts, concurrency.ts). */
+export const inWords = (text: string): string =>
+    text
+        .replace(/^Error:\s*/, "")
+        .replace(/\$recordBefore\.([\w[\]*]+(?:\.[\w[\]*]+)*)/g, "$1 before the write")
+        .replace(/\$listBefore\b/g, "the list before the write")
+        // A field check that wanted the field absent (jsonType "undefined", api/test-specs.ts sensitive fields).
+        .replace(/^Expected "undefined", got "(\w+)"$/, "The answer holds a field that should not be there (a $1 value)");
+
+/** "METHOD /path" a test's title names: "POST /a/{id}: …" or "… (POST /a…)"; undefined when it names none. */
+export function endpointIn(title: string): string | undefined {
+    const m = /^([A-Z]{3,7} \/\S*): /.exec(title) ?? /\(([A-Z]{3,7} \/[^\s),]*)/.exec(title);
+    return m?.[1];
+}
+
 const RESULT: Record<string, ApiResult> = { VALIDATED: "pass", FAILED_VALIDATION: "fail", NEEDS_REVIEW: "fail" };
 const firstStep = <A extends TestSpec["steps"][number]["action"]>(t: TestRow, action: A, ok: (s: Extract<TestSpec["steps"][number], { action: A }>) => boolean = () => true) =>
     t.spec.steps.find((s): s is Extract<TestSpec["steps"][number], { action: A }> => s.action === action && ok(s as never));
@@ -102,7 +131,8 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 function rowOf(t: TestRow, job: JobRow, ops: Record<string, { statuses: number[] }> | undefined): ApiTestRow {
     const req = firstStep(t, "request");
-    const [method = req?.method ?? "", ...rest] = (endpointOf(t) ?? `${req?.method ?? ""} ${req?.path ?? ""}`).split(" ");
+    // A multi-call test without its endpoint saved names it in its title; its first call is often only the set-up (a sign-up).
+    const [method = req?.method ?? "", ...rest] = (endpointOf(t) ?? endpointIn(t.title) ?? `${req?.method ?? ""} ${req?.path ?? ""}`).split(" ");
     const path = rest.join(" ");
     const status = firstStep(t, "assertResponse", (s) => s.check === "status" || s.check === "statusClass");
     const reason = t.validationReason ?? "";
@@ -126,6 +156,7 @@ function rowOf(t: TestRow, job: JobRow, ops: Record<string, { statuses: number[]
             result === "fail"
                 ? { request: { method: req?.method ?? method, path: req?.path ?? path, query: req?.query ?? null, body }, response: { statuses: answered, reason: clip(reason.trim(), 1500) } }
                 : null,
+        checks: t.spec.tags.filter((x) => x !== "api"),
     };
 }
 
@@ -155,7 +186,7 @@ async function findingsOf(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiFind
         if (!t) return [];
         // The view redacts and cuts the texts (findings/adapters.ts).
         const v = fromCandidate(r, { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta });
-        return [{ id: r.id, testId: t.id, endpoint: endpointOf(t), title: v.title, state: r.state, stateLabel: STATE_LABEL[r.state], severity: r.severity, expected: v.expected.text, observed: v.observed, reproduced: reproduction(v.attempts) }];
+        return [{ id: r.id, testId: t.id, endpoint: endpointOf(t), title: v.title, state: r.state, stateLabel: STATE_LABEL[r.state], severity: r.severity, expected: statedExpectation(v.expected.text), observed: inWords(v.observed), reproduced: reproduction(v.attempts), firstJobId: r.firstJobId, lastJobId: r.lastJobId }];
     });
 }
 

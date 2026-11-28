@@ -34,6 +34,8 @@ export interface UxVisual {
     screenshot: string | null;
     run: number;
     jobId: string;
+    /** The screen review this is from. */
+    testId?: string;
 }
 export interface UxPage {
     path: string;
@@ -44,6 +46,8 @@ export interface UxPage {
     jobId: string;
     /** The AI screen review of the page, when one ran. */
     visual: UxVisual | null;
+    /** The health check this result is from. */
+    testId?: string;
 }
 export interface UxOutcome {
     runs: number;
@@ -88,8 +92,10 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxO
     const visual = new Map<string, UxVisual>();
     for (const { path, test, run, jobId } of newestPerPage(ctx, runs, "vision")) {
         const reason = test.validationReason ?? "";
-        const shot = ctx.p.repo.listArtifacts({ testId: test.id }).filter((a) => a.kind === "screenshot" && !a.pruned_at).at(-1);
-        const base = { notes: [] as UxProblem[], note: null as string | null, screenshot: shot ? String(shot.id) : null, run, jobId };
+        // The picture of the run this result is from, never another run's (or another agent's) of the same test.
+        const ofRun = new Set(ctx.p.repo.listArtifacts({ jobId }).map((a) => String(a.id)));
+        const shot = ctx.p.repo.listArtifacts({ testId: test.id }).filter((a) => a.kind === "screenshot" && !a.pruned_at && ofRun.has(String(a.id))).at(-1);
+        const base = { notes: [] as UxProblem[], note: null as string | null, screenshot: shot ? String(shot.id) : null, run, jobId, testId: test.id };
         const v: UxVisual =
             test.validationStatus === "VALIDATED" ? { ...base, state: "looks-right", note: reason.split("\n").filter((l) => l.startsWith(UNSURE)).join(" ").slice(0, 600) || null }
             : test.validationStatus === "NEEDS_REVIEW" && reason.includes(VISION_FAILURE_PREFIX)
@@ -100,7 +106,7 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxO
     }
     const health = newestPerPage(ctx, runs, "health");
     const pages: UxPage[] = health.map(({ path, test, run, jobId }) => {
-        const base = { path, run, jobId, checks: [] as UxCheck[], note: null as string | null, visual: visual.get(path) ?? null };
+        const base = { path, run, jobId, testId: test.id, checks: [] as UxCheck[], note: null as string | null, visual: visual.get(path) ?? null };
         if (test.validationStatus === "VALIDATED") return { ...base, state: "healthy" };
         if (test.validationStatus === "NEEDS_REVIEW") {
             const checks = checksOf(test.validationReason ?? "");

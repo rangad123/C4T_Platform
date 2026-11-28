@@ -9,7 +9,8 @@ import { projectRootCause } from "../code-host/source.js";
 import type { FindingState } from "../../engine/findings/lifecycle.js";
 import { CandidateFindingStore, type CandidateFindingRecord } from "../candidate-finding-store.js";
 import { fromCandidate } from "../findings/adapters.js";
-import { accountSignIns, findingAnswers } from "../findings/report-facts.js";
+import { accountSignIns, findingAnswers, findingRunFiles } from "../findings/report-facts.js";
+import { latestExplanation } from "../findings/explanation-read.js";
 import { buildFindingReport, buildIssueDraft, findingIssueDraft } from "../issues/content.js";
 import { TrackerError } from "../issues/http.js";
 import { IntegrationStore, providerFor, splitSettings } from "../issues/store.js";
@@ -244,6 +245,10 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
                 rootCause: members.find((m) => m.rootCause)?.rootCause ?? (await projectRootCause(p, id, views)),
                 answers: await findingAnswers(repo.db, p.store, r),
                 accounts: accountSignIns(repo, new SecretBox(p.config.dataDir, p.config.SECRET_KEY), id),
+                // The finding's own run and the files it kept (never another run's of the same test).
+                ...(await findingRunFiles(p.sql, r)),
+                // The AI explanation verification stored for this finding, when there is one (RQ-A's reader of the history notes).
+                ...(await latestExplanation(p.sql, id, r.id).then((x) => (x ? { analysis: { text: x.explanation, next: x.next } } : {}))),
             });
             const draft = findingIssueDraft(report, evidenceUrl);
             try {

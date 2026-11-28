@@ -1,0 +1,534 @@
+/**
+ * The agent report composer (report-quality CONTRACT.md §4, RQ-C): one testing agent's report, from that agent's own outcome and runs.
+ *
+ *   outcome module (agent-outcomes/<agent>.ts) → section builder (reports/sections/<agent>.ts) over the evidence index (reports/evidence.ts)
+ *   → analysis (reports/analysis.ts) → the optional AI summary (reports/narrative.ts), validated again here → writing guards (writing.ts)
+ *   → traceability (evidence.ts assertTraceable, plus this file's own check) → AgentReport.
+ *
+ * The parts come in through `ComposeParts` (reports/compose-parts.ts wires the real ones), so each lane's module plugs in without this
+ * file importing it, and tests pass scripted parts. The composer owns what every report has whatever the agent: the title, the scope,
+ * the rules' executive summary, the run-level limitations, the ordering, the dedupe and the glossary.
+ *
+ * Honesty: a fact or observation without evidence is dropped and listed under missingEvidence, never kept bare; the AI summary is
+ * used only when every sentence cites evidence the report holds, states no number the stored data lacks, keeps the rules' verdict and
+ * holds no stock filler; otherwise the rules' summary stands. Verification, severity and confidence are read, never raised.
+ */
+import type { LlmClient } from "../../engine/llm/provider.js";
+import { isBudgetExceeded } from "../../engine/llm/usage.js";
+import type { JobRow } from "../repo.js";
+import { agentById, type AgentId } from "../testing-agents.js";
+import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
+import type { AgentOutcomeCtx, AgentOutcomeModule } from "../agent-outcomes/types.js";
+import { AGENT_REPORT_VERSION, claim, evidenceIds, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity, type Verdict } from "./agent-report.js";
+import { checkedItems, fallbackFindings } from "./fallback.js";
+import { counted, dedupeAcross, plainWords, dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, listWords, normalise, unsupportedNumbers } from "./writing.js";
+
+/** What the composer needs from the evidence index (RQ-B's EvidenceIndex has these and more). */
+export interface EvidenceSource {
+    refs(): EvidenceRef[];
+    get(id: string): EvidenceRef | undefined;
+}
+
+/** RQ-D's AgentSectionBuilder (CONTRACT.md §4), over any evidence source. */
+export interface SectionBuilder<T, I extends EvidenceSource = EvidenceSource> {
+    objective(o: T, scope: AgentReport["scope"]): string;
+    sections(o: T, ev: I): ReportSection[];
+    findings(o: T, ev: I): ReportFinding[];
+    limitations(o: T, ev: I): Claim[];
+    metrics(o: T): Record<string, number>;
+    verdict(o: T): Verdict;
+}
+
+export interface Analysis {
+    sections: ReportSection[];
+    recommendations: Claim[];
+    findingImpact: Record<string, Claim>;
+}
+
+export interface ComposeParts<I extends EvidenceSource = EvidenceSource> {
+    evidenceIndex(p: AgentOutcomeCtx["p"], projectId: string, agentId: AgentId, runIds: readonly string[]): Promise<I>;
+    sections: Partial<Record<AgentId, SectionBuilder<any, I> | null>>;
+    /** The outcome modules; AGENT_OUTCOMES when left out (tests pass scripted ones). */
+    outcomes?: Partial<Record<AgentId, AgentOutcomeModule<any> | null>>;
+    analyse?(r: AgentReport): Analysis;
+    narrate?(llm: LlmClient, r: AgentReport): Promise<AgentReport["summary"] | undefined>;
+    /** Problems ("<id>: <reason>"), empty when clean. */
+    assertTraceable?(r: AgentReport): string[];
+}
+
+export interface ComposeOptions {
+    /** One run's report (`?run=`); the agent's whole outcome when left out. */
+    jobId?: string;
+    llm?: LlmClient;
+    now?: Date;
+    /** Tests: throw on a traceability or filler problem instead of dropping the claim. */
+    strict?: boolean;
+}
+
+const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+const CONF_RANK = { high: 0, medium: 1, low: 2 } as const;
+const FINISHED_WELL = new Set(["COMPLETED"]);
+const STATUS_WORDS: Record<string, string> = {
+    COMPLETED: "completed",
+    PARTIALLY_COMPLETED: "partly completed",
+    FAILED: "failed",
+    QUEUED: "waiting to start",
+};
+const statusWord = (s: string) => STATUS_WORDS[s] ?? "still running";
+/** A title in curly quotes, unless it already starts with one (“alice” account: …), which would print ““. */
+const quoteTitle = (t: string) => (/^[“"]/.test(t) ? t : `“${t}”`);
+const runWord = (j: Pick<JobRow, "status" | "cancelRequested">) => (j.cancelRequested && j.status !== "COMPLETED" ? "stopped" : statusWord(j.status));
+/** Sections whose content lives in the report's own fields: a builder's copy is folded in, never shown twice. */
+const TOP_LEVEL_KINDS = new Set(["summary", "recommendations", "limitations", "glossary"]);
+/** Where a kind goes in the report, so every agent's report reads in the same order while its sections differ. */
+const KIND_ORDER: Record<string, number> = { scope: 0, method: 1, coverage: 2, results: 3, findings: 4, analysis: 5, custom: 6, appendix: 9 };
+
+/** "API Testing Agent" → "API testing"; "Test Case Generation Agent" → "Test case generation". */
+export function agentReportName(agentId: AgentId): string {
+    const name = (agentById(agentId)?.name ?? agentId).replace(/\s+Agent$/, "");
+    return name
+        .split(" ")
+        .map((w, i) => (i === 0 || /^[A-Z]{2,}$/.test(w) ? w : w.toLowerCase()))
+        .join(" ");
+}
+
+/** A finding's priority: severity, then verified before unverified, then confidence, then how often it reproduced. */
+export function byPriority(a: ReportFinding, b: ReportFinding): number {
+    const sev = (f: ReportFinding) => (f.severity ? SEV_RANK[f.severity] : 4);
+    const conf = (f: ReportFinding) => (f.confidence ? CONF_RANK[f.confidence] : 3);
+    const rep = (f: ReportFinding) => (f.reproduction?.of ? f.reproduction.same / f.reproduction.of : 0);
+    return sev(a) - sev(b) || Number(b.verified) - Number(a.verified) || conf(a) - conf(b) || rep(b) - rep(a) || a.title.localeCompare(b.title);
+}
+
+/**
+ * The report of one agent, over its own runs (ctx.runs) or one of them (opts.jobId). Undefined when the agent has no outcome yet or the
+ * run is not one of this agent's (the route answers 404).
+ */
+export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOutcomeCtx, opts: ComposeOptions, parts: ComposeParts<I>): Promise<AgentReport | undefined> {
+    const module = (parts.outcomes ?? AGENT_OUTCOMES)[ctx.agentId];
+    if (!module) return undefined;
+    const at = opts.jobId ? ctx.runs.findIndex((j) => j.id === opts.jobId) : -1;
+    if (opts.jobId && at < 0) return undefined;
+    const outcome = opts.jobId ? await module.runOutcome(ctx, opts.jobId) : await module.outcome(ctx);
+    if (outcome === undefined) return undefined;
+
+    const covered: Array<{ job: JobRow; number: number }> = (opts.jobId ? [ctx.runs[at]!] : ctx.runs).map((job) => ({ job, number: ctx.runs.length - ctx.runs.indexOf(job) }));
+    const scope: AgentReport["scope"] = {
+        projectName: projectNameOf(ctx),
+        application: applicationOf(ctx),
+        runs: covered.map(({ job, number }) => ({ jobId: job.id, number, status: job.status, startedAt: job.startedAt ?? job.createdAt })),
+        single: Boolean(opts.jobId),
+        objective: "",
+    };
+    const ev = await parts.evidenceIndex(ctx.p, ctx.projectId, ctx.agentId, scope.runs.map((r) => r.jobId));
+    const builder = parts.sections[ctx.agentId] ?? null;
+
+    // The runs themselves are evidence for what the report says about them (what ran, what stopped).
+    const runRefs: EvidenceRef[] = covered.map(({ job, number }) => ({
+        id: `run:${job.id}`,
+        kind: "run",
+        jobId: job.id,
+        agentId: ctx.agentId,
+        label: `Run ${number} (${runWord(job)}${job.startedAt ? `, started ${job.startedAt.slice(0, 16).replace("T", " ")} UTC` : ""})`,
+        href: `#/projects/${ctx.projectId}/workspace/${ctx.agentId}/runs/${job.id}`,
+    }));
+    const runIds = runRefs.map((r) => r.id);
+
+    const headlineLine = module.headline(outcome);
+    const metrics = builder?.metrics(outcome) ?? {};
+    // The problems the outcome itself holds: the floor of what the report lists, whatever the builder does (RQ-F: completeness).
+    const numberOf = (jobId: string) => covered.find((c) => c.job.id === jobId)?.number;
+    const floor = fallbackFindings(ctx.agentId, outcome, scope.runs.map((r) => r.jobId), numberOf);
+    const built = builder?.findings(outcome, ev) ?? [];
+    const keys = (f: ReportFinding) => [f.id, f.findingId && `f:${f.findingId}`, f.testId && `t:${f.testId}`].filter(Boolean) as string[];
+    const builtKeys = new Set(built.flatMap(keys));
+    const missed = floor.findings.filter((f) => !keys(f).some((k) => builtKeys.has(k)));
+    const rawFindings = built.length >= floor.findings.length ? built : [...built, ...missed];
+    const { findings: deduped } = dedupeFindings([...rawFindings].sort(byPriority));
+    const findings = deduped.sort(byPriority);
+    const verdict = verdictOf(builder?.verdict(outcome), findings, covered, floor.findings.length);
+    scope.objective = (builder?.objective(outcome, scope) ?? "").trim() || defaultObjective(ctx.agentId);
+
+    const builderSections = builder?.sections(outcome, ev) ?? [];
+    const folded = foldTopLevel(builderSections);
+    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
+
+    const draft: AgentReport = {
+        version: AGENT_REPORT_VERSION,
+        agentId: ctx.agentId,
+        title: titleOf(scope, ctx.agentId),
+        generatedAt: (opts.now ?? new Date()).toISOString(),
+        scope,
+        summary: { headline: "", verdict, claims: [], author: "rules" },
+        metrics,
+        sections: [scopeSection(scope, runIds, checkedItems(ctx.agentId, outcome)), ...folded.sections],
+        findings,
+        recommendations: [...folded.recommendations, ...findingRecommendations(findings)],
+        limitations,
+        missingEvidence: [],
+        // The index may hold the same run refs (ev.run): one copy of each id.
+        evidence: [...new Map([...runRefs, ...floor.refs, ...ev.refs()].map((e) => [e.id, e])).values()],
+        glossary: [],
+    };
+    if (!builder) draft.sections.push(resultsFallback(headlineLine, runIds));
+
+    // Analysis (patterns, causes, priorities): its sections join, its recommendations lead, its impact fills the findings that lack one.
+    const analysis = parts.analyse?.(draft);
+    if (analysis) {
+        draft.sections.push(...analysis.sections.filter((s) => !TOP_LEVEL_KINDS.has(s.kind)));
+        draft.recommendations = [...analysis.recommendations, ...draft.recommendations];
+        for (const f of draft.findings) f.impact ??= analysis.findingImpact[f.id] ?? null;
+    }
+
+    draft.summary = rulesSummary(draft, headlineLine, runIds);
+    if (opts.llm && parts.narrate) {
+        // A failed or malformed AI call leaves the rules' summary; an exhausted AI budget is the caller's to report.
+        const ai = await parts.narrate(opts.llm, draft).catch((e: unknown) => {
+            if (isBudgetExceeded(e)) throw e;
+            return undefined;
+        });
+        if (ai && summaryProblems(ai, draft).length === 0) draft.summary = { ...ai, verdict: draft.summary.verdict, author: "ai" };
+    }
+
+    tidy(draft);
+    const problems = [...traceProblems(draft), ...(parts.assertTraceable?.(draft) ?? [])];
+    const filler = opts.strict ? rulesFiller(draft) : [];
+    if (opts.strict && (problems.length || filler.length)) throw new Error(`Report not traceable or not plain: ${[...problems, ...filler].join("; ")}`);
+    if (problems.length) dropUntraceable(draft, problems);
+    draft.evidence = keepCited(draft);
+    draft.glossary = glossaryFor(textsOf(draft));
+    return draft;
+}
+
+// ── the parts every report has ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+function projectNameOf(ctx: AgentOutcomeCtx): string {
+    const p = ctx.p.repo.getProject(ctx.projectId) as { name?: unknown } | undefined;
+    return String(p?.name ?? "Project");
+}
+function applicationOf(ctx: AgentOutcomeCtx): string | null {
+    const app = ctx.p.repo.getLatestApplicationPublic(ctx.projectId) as { url?: unknown } | undefined;
+    if (!app?.url) return null;
+    return String(app.url)
+        .replace(/^android-app:\/\//, "Android app: ")
+        .replace(/^windows-app:\/\/desktop$/, "Windows desktop application");
+}
+
+export function titleOf(scope: AgentReport["scope"], agentId: AgentId): string {
+    const run = scope.single && scope.runs[0] ? `, run ${scope.runs[0].number}` : scope.runs.length > 1 ? `, ${scope.runs.length} runs` : "";
+    return `${scope.projectName}: ${agentReportName(agentId)} report${run}`;
+}
+
+function defaultObjective(agentId: AgentId): string {
+    const a = agentById(agentId);
+    return a ? a.summary : "Check the application with this testing agent.";
+}
+
+/**
+ * The verdict. Hard rules over whatever a builder says: a report whose outcome holds a problem (`defects`, counted from the outcome
+ * itself) or that lists a finding is never "no problems found", and a run that did not finish is never a clean result.
+ */
+export function verdictOf(said: Verdict | undefined, findings: readonly ReportFinding[], covered: ReadonlyArray<{ job: Pick<JobRow, "status"> }>, defects = 0): Verdict {
+    const problems = defects > 0 || findings.length > 0;
+    const unfinished = covered.some(({ job }) => !FINISHED_WELL.has(job.status));
+    if (!covered.length) return problems ? "problems-found" : "not-run";
+    let v: Verdict = said ?? (problems ? "problems-found" : unfinished ? "incomplete" : "no-problems-found");
+    // It ran, so "has not run yet" would be false: a run that left nothing to report is an incomplete result.
+    if (v === "not-run") v = problems ? "problems-found" : "incomplete";
+    if (problems && v === "no-problems-found") v = "problems-found";
+    if (v === "no-problems-found" && unfinished) v = "incomplete";
+    return v;
+}
+
+/**
+ * Scope, said once and specifically: which run(s), when, the application, and what was looked at by name ("Run 3 (completed, started
+ * 2026-11-26) checked 4 pages on http://shop.test: /, /cart, /login and /orders."). The objective is scope.objective, shown above it.
+ */
+function scopeSection(scope: AgentReport["scope"], runIds: string[], checked: ReturnType<typeof checkedItems>): ReportSection {
+    const claims: Claim[] = [];
+    const runs = scope.runs;
+    if (runs.length) {
+        const who = scope.single || runs.length === 1
+            ? `Run ${runs[0]!.number} (${statusWord(runs[0]!.status)}, started ${runs[0]!.startedAt.slice(0, 10)})`
+            : `Runs ${runs.at(-1)!.number} to ${runs[0]!.number} (${runs.at(-1)!.startedAt.slice(0, 10)} to ${runs[0]!.startedAt.slice(0, 10)}; each item shows its newest result)`;
+        const on = scope.application ? ` on ${scope.application}` : "";
+        const what = checked.items.length ? ` checked ${counted(checked.items.length, checked.noun, checked.plural)}${checked.extra ? ` ${checked.extra}` : ""}${on}: ${listWords(checked.items, 8)}` : `${on ? ` tested${on}` : ""}`;
+        claims.push(claim("fact", `${who}${what}.`, runIds, "rules"));
+    }
+    return { id: "scope", kind: "scope", title: "Objective and scope", claims };
+}
+
+/**
+ * The next steps, each said once: findings that share the same advice get one recommendation naming them all, citing their evidence.
+ * The finding keeps no copy (its next step is this one), so no advice sentence is printed twice.
+ */
+function findingRecommendations(findings: ReportFinding[]): Claim[] {
+    const by = new Map<string, { rec: Claim; titles: string[]; ids: string[]; evidence: string[] }>();
+    for (const f of findings) {
+        if (!f.recommendation) continue;
+        const k = normalise(f.recommendation.text);
+        const g = by.get(k) ?? { rec: f.recommendation, titles: [], ids: [], evidence: [] };
+        g.titles.push(f.title);
+        g.ids.push(f.id);
+        for (const e of f.recommendation.evidence.length ? f.recommendation.evidence : f.evidence) if (!g.evidence.includes(e)) g.evidence.push(e);
+        by.set(k, g);
+        f.recommendation = null;
+    }
+    return [...by.values()].map(({ rec, titles, ids, evidence }) => {
+        const base = rec.text.replace(/[.\s]+$/, "");
+        const text = `${base} (for ${listWords(titles.map((t) => `“${t}”`), 4)}).`;
+        return { ...claim("recommendation", text, evidence, rec.author, rec.basis), findingIds: ids };
+    });
+}
+
+/** A builder's summary/recommendation/limitation/glossary section goes into the report's own fields instead of a second copy. */
+function foldTopLevel(sections: ReportSection[]): { sections: ReportSection[]; limitations: Claim[]; recommendations: Claim[] } {
+    const out = { sections: [] as ReportSection[], limitations: [] as Claim[], recommendations: [] as Claim[] };
+    for (const s of sections) {
+        if (s.kind === "limitations") out.limitations.push(...s.claims);
+        else if (s.kind === "recommendations") out.recommendations.push(...s.claims);
+        else if (!TOP_LEVEL_KINDS.has(s.kind)) out.sections.push(s);
+    }
+    return out;
+}
+
+function resultsFallback(headline: string | null, runIds: string[]): ReportSection {
+    return {
+        id: "results",
+        kind: "results",
+        title: "Results",
+        claims: headline && runIds.length ? [claim("fact", `${headline}.`, runIds, "rules")] : [],
+    };
+}
+
+/**
+ * What the runs themselves limit: a run that stopped, failed or is still going, one run of several, no run at all. Runs that ended the
+ * same way with the same message are said in one sentence ("Runs 1 and 2 failed before they finished; they reported: …").
+ */
+function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[], single: boolean, allRuns: number): Claim[] {
+    if (!covered.length) return [claim("recommendation", "Nothing has been checked yet: run this agent to get results.", [], "rules")];
+    const groups = new Map<string, { how: string; error: string | null; numbers: number[]; refs: string[] }>();
+    covered.forEach(({ job, number }, i) => {
+        if (FINISHED_WELL.has(job.status)) return;
+        const how = job.cancelRequested ? "stopped" : job.status === "PARTIALLY_COMPLETED" ? "partial" : job.status === "FAILED" ? "failed" : "running";
+        const error = job.error ? oneLine(job.error) : null;
+        const k = `${how}|${error ?? ""}`;
+        const g = groups.get(k) ?? { how, error, numbers: [], refs: [] };
+        g.numbers.push(number);
+        g.refs.push(runRefs[i]!.id);
+        groups.set(k, g);
+    });
+    const out: Claim[] = [];
+    for (const g of groups.values()) {
+        const many = g.numbers.length > 1;
+        const runs = `${many ? "Runs" : "Run"} ${listWords([...g.numbers].sort((a, b) => a - b).map(String), 6)}`;
+        const said = g.error ? ` ${many ? "They" : "It"} reported: ${g.error}` : "";
+        const text =
+            g.how === "stopped"
+                ? `${runs} ${many ? "were" : "was"} stopped before ${many ? "they" : "it"} finished; what ${many ? "they" : "it"} had not reached is not checked.${said}`
+                : g.how === "partial"
+                  ? `${runs} only partly completed, so some planned checks have no result.${said}`
+                  : g.how === "failed"
+                    ? `${runs} failed before ${many ? "they" : "it"} finished; the results cover only what ${many ? "they" : "it"} checked first.${said}`
+                    : `${runs} ${many ? "are" : "is"} still running; this report shows what has been saved so far.`;
+        out.push(claim("fact", text, g.refs, "rules"));
+    }
+    if (single && allRuns > 1) out.push(claim("fact", `This is one run of ${allRuns}; items checked only in other runs are not in this report.`, [runRefs[0]!.id], "rules"));
+    return out;
+}
+const oneLine = (s: string) => {
+    const t = s.replace(/\s+/g, " ").trim();
+    return t.length > 200 ? `${t.slice(0, 199)}…` : /[.!?]$/.test(t) ? t : `${t}.`;
+};
+
+/**
+ * The executive summary from the rules: one sentence that says what to do, then what was found, the most serious items by name, and what
+ * the result does not cover. No claim here is new: each restates a finding, a limitation or the run counts, with their evidence.
+ */
+export function rulesSummary(r: AgentReport, headline: string | null, runIds: string[]): AgentReport["summary"] {
+    const f = r.findings;
+    const serious = f.filter((x) => x.severity === "critical" || x.severity === "high");
+    const verified = f.filter((x) => x.verified);
+    const top = f.slice(0, 3);
+    const claims: Claim[] = [];
+    let line: string;
+    switch (r.summary.verdict) {
+        case "not-run":
+            line = `The ${lowerFirst(agentReportName(r.agentId))} agent has not run yet, so there are no results to act on.`;
+            break;
+        case "problems-found":
+            line = f.length
+                ? `${counted(f.length, "problem")} ${f.length === 1 ? "needs" : "need"} attention${serious.length ? `, ${serious.length === f.length ? (f.length === 1 ? "and it is" : "all") : `${serious.length} of them`} serious` : ""}; start with ${quoteTitle(top[0]!.title)}.`
+                : `The checks found problems that need attention${headline ? ` (${headline})` : ""}.`;
+            break;
+        case "incomplete":
+            line = f.length
+                ? `${counted(f.length, "problem")} found so far, but the run did not finish, so the result is partial; start with ${quoteTitle(top[0]!.title)}.`
+                : r.scope.runs.every((x) => FINISHED_WELL.has(x.status))
+                  ? "The run finished but left nothing to report, so this is not a clean result: see the limitations."
+                  : "No problems found so far, but the run did not finish, so this is not a clean result.";
+            break;
+        default:
+            line = "No problems found in what was checked.";
+    }
+    if (headline && runIds.length) claims.push(claim("fact", `${capital(headline)}.`, runIds, "rules"));
+    if (f.length) {
+        const parts = [verified.length ? `${verified.length} verified (seen failing the same way again)` : "", f.length - verified.length ? `${f.length - verified.length} not verified yet` : ""].filter(Boolean);
+        const ev = [...new Set(f.flatMap((x) => x.evidence))].slice(0, 12);
+        if (ev.length) claims.push(claim("fact", `Of the ${counted(f.length, "problem")}: ${listWords(parts)}.`, ev, "rules"));
+    }
+    for (const x of top) {
+        if (!x.evidence.length) continue;
+        const named = x.affected.filter((a) => !x.title.includes(a));
+        const where = named.length ? ` (${listWords(named, 3)})` : "";
+        const sev = x.severity ? `${capital(x.severity)}: ` : "";
+        // The impact stays with the finding (said once); the summary names the problem, how serious, and where.
+        claims.push(claim("observation", `${sev}${x.title.replace(/[.\s]+$/, "")}${where}.`, x.evidence.slice(0, 6), "rules"));
+    }
+    return { headline: line, verdict: r.summary.verdict, claims: dedupeClaims(claims).slice(0, 5), author: "rules" };
+}
+/** "Accessibility testing" → "accessibility testing"; "API testing" stays (an acronym). */
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ── guards ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Why an AI summary cannot be used (empty: it can). */
+export function summaryProblems(ai: AgentReport["summary"], r: AgentReport): string[] {
+    const out: string[] = [];
+    const have = new Set(r.evidence.map((e) => e.id));
+    const known = [...Object.values(r.metrics), ...textsOf(r), ...r.scope.runs.map((x) => `${x.number} ${x.startedAt}`)];
+    const texts = [ai.headline, ...ai.claims.map((c) => c.text)];
+    if (!ai.headline.trim() || ai.headline.length > 280) out.push("headline: empty or too long");
+    if (ai.claims.length < 1 || ai.claims.length > 5) out.push("claims: 1 to 5 expected");
+    if (ai.verdict && ai.verdict !== r.summary.verdict) out.push(`verdict: ${ai.verdict} is not the rules' ${r.summary.verdict}`);
+    for (const t of texts) {
+        const f = fillerProblems(t);
+        if (f.length) out.push(`filler: ${f.join(", ")}`);
+        const n = unsupportedNumbers(t, known);
+        if (n.length) out.push(`numbers not in the data: ${n.join(", ")}`);
+    }
+    for (const c of ai.claims) {
+        if ((c.kind === "fact" || c.kind === "observation") && !c.evidence.length) out.push(`${c.id}: a ${c.kind} without evidence`);
+        for (const e of c.evidence) if (!have.has(e)) out.push(`${c.id}: cites ${e}, which the report does not hold`);
+    }
+    return out;
+}
+
+/** The composer's own traceability check (RQ-B's assertTraceable adds its own): ids exist, refs are this agent's and these runs'. */
+export function traceProblems(r: AgentReport): string[] {
+    const refs = new Map(r.evidence.map((e) => [e.id, e]));
+    const runs = new Set(r.scope.runs.map((x) => x.jobId));
+    const out: string[] = [];
+    for (const e of r.evidence) {
+        if (e.jobId !== null && !runs.has(e.jobId)) out.push(`${e.id}: evidence from a run this report does not cover`);
+        if (e.agentId !== null && e.agentId !== r.agentId) out.push(`${e.id}: evidence of another agent`);
+    }
+    const check = (c: Claim) => {
+        if ((c.kind === "fact" || c.kind === "observation") && !c.evidence.length) out.push(`${c.id}: a ${c.kind} without evidence`);
+        for (const e of c.evidence) if (!refs.has(e)) out.push(`${c.id}: cites ${e}, which the report does not hold`);
+    };
+    allClaims(r).forEach(check);
+    for (const f of r.findings) for (const e of f.evidence) if (!refs.has(e)) out.push(`${f.id}: cites ${e}, which the report does not hold`);
+    return out;
+}
+
+function allClaims(r: AgentReport): Claim[] {
+    return [...r.summary.claims, ...r.sections.flatMap((s) => s.claims), ...r.findings.flatMap((f) => [...f.claims, ...(f.impact ? [f.impact] : []), ...(f.recommendation ? [f.recommendation] : [])]), ...r.recommendations, ...r.limitations];
+}
+
+/** Every rules-written sentence that holds stock filler ("<id>: filler: …"). */
+export function rulesFiller(r: AgentReport): string[] {
+    return allClaims(r)
+        .filter((c) => c.author === "rules")
+        .flatMap((c) => {
+            const f = fillerProblems(c.text);
+            return f.length ? [`${c.id}: filler: ${f.join(", ")}`] : [];
+        });
+}
+
+/**
+ * Drops what a problem names: a claim, a finding's evidence id, or a ref outside the scope (and then every claim citing it). Each dropped
+ * claim is listed under missingEvidence with the reason, so the reader sees what could not be backed.
+ */
+function dropUntraceable(r: AgentReport, problems: string[]): void {
+    // "<id>: <reason>": ids hold colons themselves ("req:t1:1"), so the id ends at the first ": ".
+    const idOf = (p: string) => (p.includes(": ") ? p.slice(0, p.indexOf(": ")) : p).trim();
+    const bad = new Set(problems.map(idOf));
+    const badRefs = new Set(r.evidence.filter((e) => bad.has(e.id)).map((e) => e.id));
+    r.evidence = r.evidence.filter((e) => !badRefs.has(e.id));
+    const have = new Set(r.evidence.map((e) => e.id));
+    const why = new Map(problems.map((p) => [idOf(p), p.slice(idOf(p).length).replace(/^\s*:\s*/, "")]));
+    const keep = (c: Claim): boolean => {
+        c.evidence = c.evidence.filter((e) => have.has(e));
+        const ok = !bad.has(c.id) && !((c.kind === "fact" || c.kind === "observation") && !c.evidence.length);
+        if (!ok) r.missingEvidence.push({ what: c.text, why: why.get(c.id) ?? "its evidence is not in this report's runs", claimIds: [c.id] });
+        return ok;
+    };
+    r.summary.claims = r.summary.claims.filter(keep);
+    for (const s of r.sections) s.claims = s.claims.filter(keep);
+    r.recommendations = r.recommendations.filter(keep);
+    r.limitations = r.limitations.filter(keep);
+    for (const f of r.findings) {
+        f.evidence = f.evidence.filter((e) => have.has(e));
+        f.claims = f.claims.filter(keep);
+        if (f.impact && !keep(f.impact)) f.impact = null;
+        if (f.recommendation && !keep(f.recommendation)) f.recommendation = null;
+    }
+}
+
+/** Dedupe and order: one copy of each claim (report-wide for recommendations and limitations), sections in reading order, ids unique. */
+function tidy(r: AgentReport): void {
+    // Test-runner text in a rules sentence ("Error: expect(received).toBe(expected)", "Timeout 10000ms exceeded", the repair note) is said
+    // in plain words. AI and person sentences are theirs; evidence excerpts stay as recorded.
+    for (const c of allClaims(r)) if (c.author === "rules") c.text = plainWords(c.text, 2000);
+    const seenIds = new Set<string>();
+    r.sections = r.sections
+        .filter((s) => !seenIds.has(s.id) && (seenIds.add(s.id), true))
+        .map((s, i) => ({ s, i }))
+        .sort((a, b) => (KIND_ORDER[a.s.kind] ?? 6) - (KIND_ORDER[b.s.kind] ?? 6) || a.i - b.i)
+        .map(({ s }) => ({ ...s, ...(s.findings ? { findings: s.findings.filter((id) => r.findings.some((f) => f.id === id)) } : {}) }));
+    // One copy of each sentence in the report's prose. The summary keeps its own (it is read alone); after it, the first place a
+    // sentence comes in reading order (sections, limitations, recommendations) keeps it, and later copies are dropped. A finding's own
+    // facts are deduped within that finding only: two findings can rest on the same words ("/basics: 1 element, first html") and each
+    // must keep its own evidence.
+    const groups = dedupeAcross([r.summary.claims, ...r.sections.map((s) => s.claims), r.limitations, r.recommendations]);
+    r.summary.claims = groups[0]!;
+    r.sections.forEach((s, i) => (s.claims = groups[1 + i]!));
+    for (const f of r.findings) f.claims = dedupeClaims(f.claims);
+    r.limitations = groups.at(-2)!;
+    r.recommendations = groups.at(-1)!.slice(0, 10);
+    // A finding is listed in one section: the first that names it.
+    const listed = new Set<string>();
+    for (const s of r.sections) if (s.findings) s.findings = s.findings.filter((id) => !listed.has(id) && (listed.add(id), true));
+    r.sections = r.sections.filter((s) => s.claims.length || s.table?.rows.length || s.findings?.length);
+    // Every finding is in some section: one the builder left unplaced goes into a "Findings" section.
+    const placed = new Set(r.sections.flatMap((s) => s.findings ?? []));
+    const loose = r.findings.filter((f) => !placed.has(f.id)).map((f) => f.id);
+    if (loose.length) {
+        const sec: ReportSection = { id: "findings", kind: "findings", title: "Findings", claims: [], findings: loose };
+        const existing = r.sections.find((s) => s.id === "findings");
+        if (existing) existing.findings = [...(existing.findings ?? []), ...loose];
+        else {
+            const after = r.sections.findIndex((s) => (KIND_ORDER[s.kind] ?? 6) > KIND_ORDER.findings!);
+            r.sections.splice(after < 0 ? r.sections.length : after, 0, sec);
+        }
+    }
+}
+
+/** The evidence list holds what the report cites, in first-cited order (an index entry nothing cites is noise). */
+function keepCited(r: AgentReport): EvidenceRef[] {
+    const by = new Map(r.evidence.map((e) => [e.id, e]));
+    return evidenceIds(r).flatMap((id) => (by.has(id) ? [by.get(id)!] : []));
+}
+
+function textsOf(r: AgentReport): string[] {
+    return [
+        r.title,
+        r.scope.objective,
+        r.summary.headline,
+        ...allClaims(r).map((c) => c.text),
+        ...r.sections.flatMap((s) => [s.title, ...(s.table ? [s.table.note ?? "", ...s.table.columns.map((c) => c.label), ...s.table.rows.flatMap((row) => Object.values(row.cells).map((v) => String(v ?? "")))] : [])]),
+        ...r.findings.flatMap((f) => [f.title, f.severityBasis ?? "", f.confidenceBasis ?? "", ...f.affected, ...f.steps]),
+    ];
+}

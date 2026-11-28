@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
+import { REPORT_FIELDS, type FindingReport } from "../src/platform/issues/content.js";
 import { gatherReport, renderReportHtml } from "../src/platform/reports/project-report.js";
 import { buildServer } from "../src/platform/server.js";
 
@@ -96,7 +97,9 @@ describe("HTML report", () => {
         expect(html).not.toContain("data:image");
         expect(html).not.toContain(PNG.toString("base64").slice(0, 40));
         expect(html).not.toContain("screenshot.png");
-        expect(html).toContain("A screenshot of this failure is kept in AI Studio. People with access to the project can open it on the test&#39;s page.");
+        expect(html).toContain("A screenshot of this failure is kept in AI Studio.");
+        // Where a kept file is opened, and that none is attached, is said once for the whole report (not per finding).
+        expect(html.split("Screenshots are never attached to a report. People with access to the project open a kept screenshot or trace in AI Studio, on the test&#39;s or the finding&#39;s page.").length - 1).toBe(1);
     });
 
     it("says in words what needs attention", async () => {
@@ -121,6 +124,23 @@ describe("HTML report", () => {
         expect(empty.body).toContain("There are no tests yet.");
         expect((await get(projectId, "?format=docx")).statusCode).toBe(400);
         expect((await get("nope")).statusCode).toBe(404);
+    });
+
+    it("says a line every confirmed bug shares once, above them, and every bug keeps its own lines (RQ-G)", async () => {
+        const d = (await gatherReport(platform.repo, platform.store, projectId))!;
+        const bug = (n: number): FindingReport =>
+            Object.fromEntries(REPORT_FIELDS.map((k) => [k, k === "title" ? [`Bug ${n} title`] : k === "evidence" ? [`GET /api/item/${n} → 200`, "Kept in AI Studio for run 99e63c50: 4 traces."] : k === "likelyCause" ? ["Unknown: no code source is connected to this project, so no code location can be checked."] : [`${k} of bug ${n}`]])) as FindingReport;
+        const three = renderReportHtml({ ...d, confirmed: [bug(1), bug(2), bug(3)] });
+        const shared = "Unknown: no code source is connected to this project, so no code location can be checked.";
+        expect(three.split(shared).length - 1).toBe(1);
+        expect(three.split("Kept in AI Studio for run 99e63c50: 4 traces.").length - 1).toBe(1);
+        expect(three).toContain("Common to every confirmed bug below");
+        expect(three.split("common to all, see above").length - 1).toBe(3);
+        for (const n of [1, 2, 3]) expect(three).toContain(`GET /api/item/${n} → 200`);
+        // Two bugs are too few to share a block: each says its own.
+        const two = renderReportHtml({ ...d, confirmed: [bug(1), bug(2)] });
+        expect(two.split(shared).length - 1).toBe(2);
+        expect(two).not.toContain("Common to every confirmed bug below");
     });
 
     it("says nothing about a screenshot when none was kept", async () => {

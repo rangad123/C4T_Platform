@@ -98,6 +98,8 @@ beforeAll(async () => {
     check(pid, ids.first, "health", "/", "NEEDS_REVIEW", HOME_HEALTH);
     const look = check(pid, ids.first, "vision", "/", "NEEDS_REVIEW", HOME_LOOK);
     shotId = platform.repo.addArtifact({ projectId: pid, jobId: ids.first, testId: look, kind: "screenshot", path: `${pid}/_artifacts/x/screenshot.png`, size: 10 });
+    // A later picture of the same test kept by another run: the visual note shows the picture of its own run (report quality RQ-B #4).
+    platform.repo.addArtifact({ projectId: pid, jobId: ids.old, testId: look, kind: "screenshot", path: `${pid}/_artifacts/y/screenshot.png`, size: 10 });
     check(pid, ids.first, "health", "/about", "VALIDATED");
     check(pid, ids.first, "vision", "/about", "VALIDATED");
     check(pid, ids.first, "health", "/cart", "FAILED_VALIDATION", "Could not open /cart: net::ERR_CONNECTION_REFUSED");
@@ -148,7 +150,7 @@ describe("the UX Testing Agent's outcome", () => {
     it("adds the AI screen review's visual notes, with the screenshot, when it was allowed", async () => {
         const { body } = await call(`/api/projects/${pid}/workspace/ux/outcome`);
         expect(body.visualReview).toBe(true);
-        expect(page(body, "/").visual).toEqual({ state: "please-look", notes: [{ severity: "medium", text: "Step 2 (high confidence): The footer covers the Add to cart button" }], note: null, screenshot: shotId, run: 2, jobId: ids.first });
+        expect(page(body, "/").visual).toEqual({ state: "please-look", notes: [{ severity: "medium", text: "Step 2 (high confidence): The footer covers the Add to cart button" }], note: null, screenshot: shotId, run: 2, jobId: ids.first, testId: expect.any(String) });
         expect(page(body, "/about").visual).toMatchObject({ state: "looks-right", notes: [] });
         expect(page(body, "/cart").visual).toMatchObject({ state: "could-not-run", note: "AI judgement could not run: no AI model is set up." });
         expect(page(body, "/products").visual).toBeNull();

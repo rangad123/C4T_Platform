@@ -43,8 +43,12 @@ export interface Explanation {
 
 const SYSTEM = [
     "You explain a possible bug that an automated test found in a web application, for the developer who will look into it.",
-    "Rules already classified the failure. Write in two or three plain sentences what most likely happened (explanation) and in one",
-    "sentence the next thing to check (next). Use only the facts given; do not invent pages, requests, values or code.",
+    "Rules already classified the failure. In two or three plain sentences (explanation): say what happened, naming the step, page,",
+    "request or value from the facts; say what the evidence indicates (how many attempts failed the same way, which answer or layer",
+    "disagrees) and why it matters to a user of this application. Keep what the facts show apart from what you think likely, and word",
+    "the latter as likely. In one sentence (next): the next concrete check, naming the request, page, field or requirement to look at;",
+    "never a generic step such as \"follow the steps\" or \"investigate further\". Use only the facts given; do not invent pages,",
+    "requests, values or code.",
     `When the facts say the class is open, you may name one of the listed candidate classes as "class"; otherwise leave "class" out.`,
     "Name app_defect only when the facts show it: the same failure in at least two attempts on a clean account, or a server error or",
     "layers that disagree. One failed attempt, or a check that passed, is not enough: then leave the class out or name flaky. A check of",

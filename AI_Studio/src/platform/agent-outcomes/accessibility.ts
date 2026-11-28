@@ -39,6 +39,8 @@ export interface A11yPage {
     /** The number of the run this result is from, as the Runs tab counts them (1 = the first). */
     run: number;
     jobId: string;
+    /** The audit this result is from. */
+    testId?: string;
 }
 export interface A11yRule {
     rule: string;
@@ -123,7 +125,7 @@ const STATE_ORDER = { issues: 0, "not-checked": 1, dismissed: 2, clean: 3 } as c
 async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<AccessibilityOutcome> {
     const dismissed = await dismissedTests(ctx);
     const pages: A11yPage[] = newestPerPage(ctx, runs, "accessibility").map(({ path, test, run, jobId }) => {
-        const base = { path, run, jobId, issues: [] as A11yIssue[], review: [] as A11yIssue[], moreRules: 0, note: null as string | null };
+        const base = { path, run, jobId, testId: test.id, issues: [] as A11yIssue[], review: [] as A11yIssue[], moreRules: 0, note: null as string | null };
         if (test.validationStatus !== "VALIDATED" && test.validationStatus !== "NEEDS_REVIEW") return { ...base, state: "not-checked", note: notCheckedNote(test) };
         // A passed audit lists issues too when it kept every rule (moderate and minor ones pass the "serious" threshold).
         const found = issuesOf(test.validationReason ?? "");

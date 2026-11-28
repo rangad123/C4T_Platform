@@ -194,7 +194,7 @@ describe("the Runs place of a Test Case Generation project", () => {
         for (const w of OLD_RUN_WORDS) expect(text, w).not.toContain(w);
         expect(await page.getByTestId("run-explore-tree").count()).toBe(0);
         // Only the status line, what the run added and its part of the tree (lead, owner rule 2026-11-20).
-        expect(await page.getByRole("button", { name: /Create the tests|Discard|Edit the plan|Run/ }).count()).toBe(0);
+        expect(await page.getByRole("button", { name: /^(Create the tests|Discard|Edit the plan|Run)$/ }).count()).toBe(0);
         await shot("run-detail.png");
         await axe("run detail");
         await page.setViewportSize({ width: 390, height: 844 });

@@ -15,7 +15,7 @@ import type { AgentView } from "../registry";
 const ID = "security";
 
 /** GET /api/projects/:id/workspace/security/outcome (src/platform/agent-outcomes/security.ts). */
-type Area = "access" | "headers" | "exposure";
+type Area = "access" | "headers" | "exposure" | "behaviour";
 type Severity = "critical" | "high" | "medium" | "low";
 interface Check {
     testId: string;
@@ -58,6 +58,7 @@ const AREAS: Array<{ id: Area; title: string; what: string }> = [
     { id: "access", title: "Access control", what: "Pages and API calls meant for one account stay closed to lesser accounts and visitors." },
     { id: "headers", title: "Headers, cookies and HTTPS", what: "Browser protection headers, session cookie flags, cross-origin access and the certificate." },
     { id: "exposure", title: "Exposure", what: "Secret files, backups, version banners and folder listings that should not be public." },
+    { id: "behaviour", title: "Application behaviour", what: "A sign-in secret in an API answer, typed markup stored and shown again, a stated sign-in limit: checks made from what the application did." },
 ];
 const RESULT: Record<Check["result"], { label: string; tone: Tone }> = {
     passed: { label: "Passed", tone: "success" },
@@ -152,14 +153,15 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                     </h3>
                     <ul className="stack-sm" style={LIST}>
                         {problems.map((c) => {
-                            const f = c.area === "access" && c.finding?.verified ? o.findings.find((x) => x.id === c.finding!.id) : undefined;
+                            const f = (c.area === "access" || c.area === "behaviour") && c.finding?.verified ? o.findings.find((x) => x.id === c.finding!.id) : undefined;
                             return (
                                 <li key={c.testId} className="stack-sm" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }} data-testid="security-problem">
                                     <div className="row" style={ROW}>
                                         {name(c)}
                                         <span className="t-meta">{AREAS.find((a) => a.id === c.area)!.title}</span>
                                     </div>
-                                    {c.area === "access" ? (
+                                    {/* Access and behaviour checks are judged from what the application did: a verification, not "- [sev]" lines. */}
+                                    {c.area === "access" || c.area === "behaviour" ? (
                                         <>
                                             <div className="row" style={ROW} data-testid="security-verification">
                                                 {c.severity && <Sev s={c.severity} />}

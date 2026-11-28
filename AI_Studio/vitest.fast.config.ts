@@ -9,6 +9,7 @@ export default defineConfig({
     test: {
         include: [
             "tests/levels-unit.test.ts",
+            "tests/report-analysis-unit.test.ts",
             "tests/unique-parallel-unit.test.ts",
             "tests/bench-root-cause-unit.test.ts",
             "tests/bench-usage-unit.test.ts",
@@ -427,6 +428,13 @@ export default defineConfig({
             "tests/documented-casing-unit.test.ts",
             "tests/finding-report-standalone-unit.test.ts",
             "tests/plain-status-words-unit.test.ts",
+            "tests/report-compose-unit.test.ts",
+            "tests/report-quality-unit.test.ts",
+            "tests/report-sections-unit.test.ts",
+            "tests/report-evidence-unit.test.ts",
+            "tests/agent-report-html-unit.test.ts",
+            "tests/agent-outcome-finding-owner.test.ts",
+            "tests/agent-report-route.test.ts",
         ],
         testTimeout: 60_000,
         hookTimeout: 30_000,

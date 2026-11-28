@@ -8,6 +8,8 @@ import { IdentityStore } from "../identity-store.js";
 import type { Repo } from "../repo.js";
 import type { SecretBox } from "../secrets.js";
 import type { ArtifactStore } from "../storage.js";
+import type { Sql } from "../sql.js";
+import { artifactsOfRun } from "../reports/evidence.js";
 import type { EvidencePackage } from "./verify-service.js";
 
 /** The kept answers of the first failed attempt that has any (at most 3). */
@@ -23,6 +25,22 @@ export async function findingAnswers(db: Db, store: ArtifactStore, f: { id: stri
         }
     }
     return [];
+}
+
+/** Files a finding report may name: what the run kept of the test (issues/content.ts FindingReportInput.kept). */
+const REPORT_FILE_KINDS = ["screenshot", "trace", "video", "visual-diff", "evidence"] as const;
+
+/**
+ * The finding's own run (the last run that saw it, else the first) and the files that run kept of its test, unpruned. Another run's
+ * files of the same test are never listed: a test is run by many runs. `kept` is undefined when there is no run or test to look in.
+ */
+export async function findingRunFiles(sql: Sql, f: { testId: string | null; firstJobId: string | null; lastJobId: string | null; lastSeenAt?: string }): Promise<{ run?: { jobId: string; seenAt?: string }; kept?: Array<{ id: string; kind: string }> }> {
+    const jobId = f.lastJobId ?? f.firstJobId;
+    if (!jobId) return {};
+    const run = { jobId, ...(f.lastSeenAt ? { seenAt: f.lastSeenAt } : {}) };
+    if (!f.testId) return { run };
+    const kept = (await artifactsOfRun({ sql }, f.testId, jobId, REPORT_FILE_KINDS)).map((a) => ({ id: a.id, kind: a.kind }));
+    return { run, kept };
 }
 
 /** Account name → sign-in name; "main" is the project's own test account. Empty when the accounts cannot be read. */

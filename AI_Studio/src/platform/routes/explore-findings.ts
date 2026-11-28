@@ -9,7 +9,8 @@
  *                                                     with its basis, reproduction "same of of", the saved test's steps and the
  *                                                     the headline (what differed), the expected result the failing check names, the
  *                                                     account it signs in as, the requests the failing attempt sent (with bodies), the
- *                                                     verification attempts' screenshots, the
+ *                                                     verification attempts' screenshots, the finding's own run and the files it kept
+ *                                                     (`evidence`: jobId, kept [{ id, kind }], missing in words), the
  *                                                     likely cause with its label (root-cause.ts; null, with `noCause` saying why,
  *                                                     while none was found), the state's name and rank, and whether a person may Confirm or
  *                                                     call it Not a bug (lifecycle.ts), the issue it was filed as (or null), and how
@@ -42,6 +43,7 @@ import type { AgentId } from "../testing-agents.js";
 import { IntegrationStore } from "../issues/store.js";
 import { SecretBox } from "../secrets.js";
 import { appKnowledgeOf } from "../job-runner.js";
+import { findingRunFiles } from "../findings/report-facts.js";
 import type { RouteCtx } from "./types.js";
 
 const NO_MODEL = "This project has no analysed model of the application yet, so there are no objectives to show; explore the application first.";
@@ -83,6 +85,14 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
             screenshots: r.testId
                 ? repo.db.all<{ id: string }>("SELECT id FROM artifacts WHERE project_id = ? AND test_case_id = ? AND kind = 'screenshot' AND path LIKE ? AND pruned_at IS NULL ORDER BY path", r.projectId, r.testId, `%/verify-${r.id.slice(0, 8)}/attempt-%`).map((x) => x.id)
                 : [],
+            // The run this finding's evidence is from (its last run, else its first) and what that run kept of the test, by id and
+            // kind; `missing` says in words what it did not keep (RQ-B: never another run's files, never a claim without a file).
+            evidence: await (async () => {
+                const own = await findingRunFiles(p.sql, r);
+                const kinds = new Set((own.kept ?? []).map((k) => k.kind));
+                const missing = own.kept === undefined ? [] : [["screenshot", "No screenshot was kept for this run."], ["trace", "No trace was kept for this run."], ["evidence", "No network and console record was kept for this run."]].flatMap(([k, why]) => (kinds.has(k!) ? [] : [why!]));
+                return { jobId: own.run?.jobId ?? null, kept: own.kept ?? [], missing };
+            })(),
             // A cause only when one was found at a code location; otherwise the reason there is none (said once on the card).
             cause: rc.location ? { label: ROOT_CAUSE_LABEL_TEXT[rc.label], text: `${at}${rc.location.explanation ?? rc.reason}` } : null,
             noCause: rc.location ? null : rc.reason,

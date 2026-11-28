@@ -8,12 +8,14 @@
  *             with what was requested; counted whatever its finding's state. An access problem depends on the accounts' state, so it
  *             counts once verified, else as not verified yet. A problem a person marked "not a bug" is dismissed, whatever its
  *             verification state: listed, never counted (as Accessibility, dismissedTests)
- *   findings  the verified access problems only (VERIFIED_STATES), each with its reproduction: the check's steps and how many
+ *             The checks a test's writing made (meta security "functional": area behaviour) are judged as access problems are.
+ *   findings  the verified access and behaviour problems only (VERIFIED_STATES), each with its reproduction: the check's steps and how many
  *             verification replays failed the same way
  *
  * Tests without those metas are another agent's and are left out. The Security Assessment module keeps its own findings; the web links
  * to it and nothing of it is repeated here.
  */
+import { inWords } from "./api.js";
 import { reproduction } from "../../engine/findings/classify.js";
 import { worstTag } from "../../engine/health/checks.js";
 import { STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
@@ -29,7 +31,9 @@ import type { TestRow } from "../repo.js";
 import { dismissedTests } from "./accessibility.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
 
-export type SecurityArea = "access" | "headers" | "exposure";
+/** behaviour: the checks a test's writing made from what the application did (orchestrator.ts meta security "functional"): a sign-in
+ *  secret in an API answer, typed markup stored and shown again, a stated sign-in limit. Judged like access: they depend on the data. */
+export type SecurityArea = "access" | "headers" | "exposure" | "behaviour";
 export type CheckResult = "passed" | "problem" | "could-not-check" | "not-run";
 export type Severity = "critical" | "high" | "medium" | "low";
 
@@ -44,7 +48,7 @@ export interface SecurityCheckItem {
     /** Why it found a problem or could not check, in the run's words. */
     reason: string | null;
     /** The finding its problem became: its state in words, `verified` when it is one of `findings`. */
-    finding: { id: string; state: FindingState; label: string; verified: boolean } | null;
+    finding: { id: string; state: FindingState; label: string; verified: boolean; firstJobId?: string | null; lastJobId?: string | null } | null;
     /** The worst of its problems; an access problem's from its finding, else its message. Null unless it found a problem. */
     severity: Severity | null;
     /** A rule-based check's problems, in its message's words (what came back); empty for an access check. */
@@ -73,6 +77,9 @@ export interface SecurityFindingItem {
     /** Verification replays that failed the same way, of all of them. */
     reproduced: { same: number; of: number };
     firstSeenAt: string;
+    /** The runs that found it first and last (for the report's evidence scope). */
+    firstJobId?: string | null;
+    lastJobId?: string | null;
 }
 
 export interface SecurityOutcome {
@@ -90,6 +97,12 @@ export interface SecurityOutcome {
 export const VERIFIED_STATES: readonly FindingState[] = ["confirmed", "classified", "reported"];
 const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
 
+/**
+ * The expectation as a person states it: without the engine's settings the access check appends ("… ({"api":true,…})") or an empty
+ * "(undefined)" source; the raw text stays on the finding.
+ */
+export const statedExpectation = (text: string): string => text.replace(/\s*\((?:undefined|null|\{.*\})\)\s*$/s, "").trim();
+
 /** The "- [severity] problem." lines of a rule-based check's message. */
 function problemsOf(reason: string): SecurityCheckItem["problems"] {
     return reason.split("\n").flatMap((l) => {
@@ -103,6 +116,7 @@ const HEADER_CHECKS = new Set(["securityHeaders", "cookieFlags", "corsPolicy", "
 /** The check's area, or undefined for a test that is not the security agent's. */
 export function areaOf(t: Pick<TestRow, "generationMeta" | "spec">): SecurityArea | undefined {
     if (t.generationMeta?.access === true) return "access";
+    if (t.generationMeta?.security === "functional") return "behaviour";
     if (t.generationMeta?.security !== true) return undefined;
     const check = t.spec.steps.find((s) => s.action === "assertResponse") as { check?: string } | undefined;
     return check?.check && HEADER_CHECKS.has(check.check) ? "headers" : "exposure";
@@ -123,10 +137,17 @@ export function testsOfRuns(p: Platform, projectId: string, runIds: readonly str
     return p.repo.listTests(projectId).filter((t) => !t.unreadable && ((t.jobId !== null && runs.has(t.jobId)) || ran.has(t.id)) && keep(t));
 }
 
-/** Each test's newest finding among these (CandidateFindingStore.list answers newest seen first). */
-export async function findingsOfTests(p: Platform, projectId: string, testIds: ReadonlySet<string>): Promise<Map<string, CandidateFindingRecord>> {
+/**
+ * Each test's newest finding among these (CandidateFindingStore.list answers newest seen first), a verified one before a newer one not
+ * verified (a confirmed finding is never hidden by a later candidate of the same test); with `run`, only one that run found first or last.
+ */
+export async function findingsOfTests(p: Platform, projectId: string, testIds: ReadonlySet<string>, run?: string): Promise<Map<string, CandidateFindingRecord>> {
     const out = new Map<string, CandidateFindingRecord>();
-    for (const r of await new CandidateFindingStore(p.sql).list(projectId)) if (r.testId && testIds.has(r.testId) && !out.has(r.testId)) out.set(r.testId, r);
+    const verified = (r: CandidateFindingRecord) => VERIFIED_STATES.includes(r.state);
+    for (const r of await new CandidateFindingStore(p.sql).list(projectId, run ? { jobId: run } : {})) {
+        const had = r.testId ? out.get(r.testId) : undefined;
+        if (r.testId && testIds.has(r.testId) && (!had || (!verified(had) && verified(r)))) out.set(r.testId, r);
+    }
     return out;
 }
 
@@ -155,7 +176,7 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
     const { p, projectId } = ctx;
     const notABug = await dismissedTests(ctx);
     const tests = testsOfRuns(p, projectId, runIds, (t) => areaOf(t) !== undefined);
-    const findingOf = await findingsOfTests(p, projectId, new Set(tests.map((t) => t.id)));
+    const findingOf = await findingsOfTests(p, projectId, new Set(tests.map((t) => t.id)), run);
     const ranIn = new Set(
         runIds.length ? p.repo.db.all<Row>(`SELECT DISTINCT job_id, test_case_id FROM test_executions WHERE job_id IN (${runIds.map(() => "?").join(",")})`, ...runIds).map((r) => `${r.job_id} ${r.test_case_id}`) : [],
     );
@@ -169,30 +190,31 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
         const f = findingOf.get(t.id);
         const verified = f !== undefined && VERIFIED_STATES.includes(f.state);
         const reason = own ? own.reason : result === "problem" || result === "could-not-check" ? redactText(t.validationReason ?? "", 1500) || null : null;
-        const problems = result === "problem" && area !== "access" ? problemsOf(reason ?? "") : [];
+        const stateful = area === "access" || area === "behaviour";
+        const problems = result === "problem" && !stateful ? problemsOf(reason ?? "") : [];
         // An access message's severity defaults to low, as parseAccessReason judges it.
-        const severity = result !== "problem" ? null : area === "access" ? ((SEVERITIES as readonly string[]).includes(f?.severity ?? "") ? (f!.severity as Severity) : (parseAccessReason(reason ?? "") ?? "low")) : (worstTag(reason ?? "") ?? null);
+        const severity = result !== "problem" ? null : stateful ? ((SEVERITIES as readonly string[]).includes(f?.severity ?? "") ? (f!.severity as Severity) : ((area === "access" ? parseAccessReason(reason ?? "") : worstTag(reason ?? "")) ?? "low")) : (worstTag(reason ?? "") ?? null);
         // A person's verdict outranks the verification state.
         const dismissed = result === "problem" ? (notABug.get(t.id) ?? null) : null;
         if (dismissed) void 0; // listed, never counted
-        else if (area !== "access") for (const x of problems) counts[x.severity]++;
+        else if (!stateful) for (const x of problems) counts[x.severity]++;
         else if (severity) verified ? counts[severity]++ : counts.notVerified++;
         checks.push({
             testId: t.id,
             testKey: t.testKey,
             title: t.title,
             area,
-            layer: area === "access" && t.spec.tags.includes("api") ? "api" : "web",
+            layer: (area === "access" && t.spec.tags.includes("api")) || (area === "behaviour" && t.kind === "api") ? "api" : "web",
             result,
             reason,
-            finding: f ? { id: f.id, state: f.state, label: STATE_LABEL[f.state], verified } : null,
+            finding: f ? { id: f.id, state: f.state, label: STATE_LABEL[f.state], verified, firstJobId: f.firstJobId, lastJobId: f.lastJobId } : null,
             severity,
             problems,
             requested: t.spec.steps.flatMap((s) => (s.action === "request" ? [`${s.method} ${s.path}`] : [])),
             jobId: runIds.find((r) => r === t.jobId || ranIn.has(`${r} ${t.id}`)) ?? null,
             dismissed,
         });
-        if (!verified || area !== "access") continue;
+        if (!verified || !stateful) continue;
         const v = fromCandidate(f, { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta });
         findings.push({
             id: f.id,
@@ -203,11 +225,13 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
             state: f.state,
             label: STATE_LABEL[f.state],
             severity: f.severity,
-            expected: v.expected.text,
-            observed: v.observed,
+            expected: statedExpectation(v.expected.text),
+            observed: inWords(v.observed),
             steps: t.spec.steps.map((s) => redactText(s.description || s.action, 300)),
             reproduced: reproduction(v.attempts),
             firstSeenAt: f.firstSeenAt,
+            firstJobId: f.firstJobId,
+            lastJobId: f.lastJobId,
         });
     }
     return { runs: runIds.length, checks, findings, counts };
@@ -221,7 +245,7 @@ export const outcome: AgentOutcomeModule<SecurityOutcome> = {
     headline: (o) => {
         if (!o.checks.length) return null;
         const parts = SEVERITIES.flatMap((s) => (o.counts[s] ? [`${o.counts[s]} ${s}`] : []));
-        if (o.counts.notVerified) parts.push(`${counted(o.counts.notVerified, "access problem")} not verified yet`);
+        if (o.counts.notVerified) parts.push(`${counted(o.counts.notVerified, o.checks.some((c) => c.area === "behaviour") ? "problem" : "access problem")} not verified yet`);
         return [...parts, `${o.checks.filter((c) => c.result === "passed").length} of ${counted(o.checks.length, "check")} passed`].join(", ");
     },
 };

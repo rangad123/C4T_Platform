@@ -247,7 +247,7 @@ describe("the API report", () => {
         expect(html).toContain("3 API tests: 2 passed, 1 failed");
         expect(html).toContain("/users/{id}");
         // A failed row: what it expected and what came back, and the contract's difference, escaped.
-        expect(html).toMatch(/POST<\/td><td>\/orders.*HTTP 200.*HTTP 201/s);
+        expect(html).toMatch(/POST \/orders<\/td>.*HTTP 200<\/td><td>HTTP 201/s);
         expect(html).toContain("the field &quot;total&quot; is missing");
         expect(html).not.toContain("<script");
         // Only that run: not run 2's health test.

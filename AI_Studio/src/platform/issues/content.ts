@@ -205,6 +205,20 @@ export interface FindingReportInput {
     answers?: ReadonlyArray<{ request: string; body: string; cut?: true }>;
     /** The project's test accounts' sign-in names by account name ("main": the project's own test account); never a secret. */
     accounts?: ReadonlyMap<string, string>;
+    /** The finding's own run (findings/report-facts.ts findingRunFiles): named in the report so a reader knows which run the evidence is from. */
+    run?: { jobId: string; seenAt?: string };
+    /**
+     * The files that run kept of the finding's test (screenshot, trace, video, visual-diff, evidence), never another run's. The report
+     * names them only when they exist and says so when there are none; undefined: not looked up, and the report claims nothing.
+     */
+    kept?: ReadonlyArray<{ id?: string; kind: string }>;
+    /**
+     * The AI's stored explanation of the finding's group (findings/explanation-read.ts latestExplanation), when verification wrote one:
+     * shown under Likely cause as the AI's reading, never as a fact; `next` replaces the class's template next step.
+     */
+    analysis?: { text: string; next: string | null };
+    /** The caller says NEVER_ATTACHED once for all its findings (a report of many, project-report.ts); a single issue keeps it. */
+    neverAttachedSaidOnce?: true;
 }
 
 /**
@@ -238,10 +252,41 @@ const NEXT_BY_CLASS: Record<string, string> = {
     unsupported: "Check the documentation that calls this not supported, and whether the test should expect it.",
     open: "Follow the steps on the application by hand and see which of the possible causes it is.",
 };
+const NEXT_APP_DEFECT_NO_REQUESTS = "Follow the steps on the application and compare what it shows at the failing step with the expected result.";
 
 /** The check's own value pasted after the expected text by an adapter: a settings object, a list, or "undefined". Engine text, not a result. */
 const RAW_VALUE = /\s*\((?:\{.*?\}|\[.*?\]|undefined|null)\)(?=\s*(?:\(source:|$))/g;
-const comparable = (s: string) => s.replace(/^Error:\s*/i, "").replace(/\s+/g, " ").trim().toLowerCase();
+const comparable = (s: string) => s.replace(/^Error:\s*/i, "").replace(/\bHTTP (?=\d{3}\b)/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Playwright's matcher sentence ("expect(received).toBe(expected) // Object.is equality"): runner wording, not a result. */
+const MATCHER = /(?:\d+\.\s+[^\n]*?\s)?expect\((?:received|locator|page|response)\)\.(?:not\.)?to\w+\([^)]*\)(?:\s+failed)?(?:\s*\/\/[^\n]*)?/;
+const WHAT: Record<string, string> = { toBeVisible: "to be visible", toHaveCount: "a count of", toHaveURL: "the address", toHaveText: "the text", toContainText: "the text to contain", toHaveValue: "the value" };
+
+/**
+ * A failure in plain words when its text is the test runner's matcher output: "Expected HTTP 409, got 200", "“at least 8 characters”
+ * was not found on the page (waited 8000ms)", else what was expected; `raw` says whether the text was runner output (the report then
+ * keeps it once, under Evidence, as the runner's own words). Text that is not matcher output comes back as it is.
+ */
+export function plainFailure(text: string, check?: string): { plain: string; raw: boolean } {
+    const t = text.replace(/^Error:\s*/i, "").trim();
+    const m = MATCHER.exec(t);
+    if (!m) return { plain: t, raw: false };
+    const field = (name: RegExp) => new RegExp(`(?:^|\\n|\\s)${name.source}:\\s*([^\\n]+?)(?=\\s+(?:Received|Expected|Timeout|Locator|Error|Call log)\\b|\\n|$)`).exec(t)?.[1]?.trim();
+    const want = field(/Expected(?: (?:pattern|string|value|substring))?/);
+    const got = field(/Received(?: (?:string|value))?/);
+    const locator = /Locator:\s*(?:getBy\w+\(|locator\()['"](.+?)['"]/.exec(t)?.[1];
+    const waited = /Timeout:\s*(\d+ ?ms)/.exec(t)?.[1];
+    const notFound = /element\(s\) not found/.test(t);
+    const matcher = /\.(?:not\.)?(to\w+)\(/.exec(m[0])?.[1] ?? "";
+    const step = /^\d+\.\s+(.+?)\s+expect\(/.exec(t)?.[1];
+    const http = (check === "status" || check === "statusClass") && want && /^\d{3}$/.test(want) ? "HTTP " : "";
+    let plain: string;
+    if (want && got) plain = `Expected ${http}${want}, got ${got}`;
+    else if (locator && notFound) plain = `“${locator}” was not found on the page${waited ? ` (waited ${waited.replace(" ", "")})` : ""}`;
+    else if (want) plain = `Expected ${WHAT[matcher] ?? "the value"} ${want}${locator ? ` for “${locator}”` : ""}${waited ? ` (waited ${waited.replace(" ", "")})` : ""}`;
+    else plain = "The checked value differed from what the test expected; the run did not record either value";
+    return { plain: step ? `${step.replace(/[.:]$/, "")}: ${plain[0]!.toLowerCase()}${plain.slice(1)}` : plain, raw: true };
+}
 
 /** What the failing check found, in a few words: "got 201, expected 400", a relation's values, or a field the answer should not hold. */
 function gotPhrase(f: FindingView, failed: FindingView["attempts"][number] | undefined): string {
@@ -261,7 +306,7 @@ function reportTitle(f: FindingView, spec: TestSpec | undefined, failed: Finding
     const said = f.observed.trim();
     if (/^(?:A signed-in|After (?:the|signing))\b/.test(said)) return said.split(/,? so |: check | \(documented| \(each |; it was changed back|\. /)[0]!.replace(/[,.;]$/, "");
     // An exploration's own one-sentence observation is what went wrong ("Two items of 15.00 show a subtotal of 15.00.").
-    if (/^[^\n]{12,160}$/.test(said) && !/^(?:Error\b|Expected\b)|\.\s+\S/.test(said)) return said.replace(/\.$/, "");
+    if (/^[^\n]{12,160}$/.test(said) && !/^(?:Error\b|Expected\b)|\.\s+\S/.test(said) && !MATCHER.test(said)) return said.replace(/\.$/, "");
     const step = failed?.failedStep ? spec?.steps[failed.failedStep - 1] : undefined;
     const ruleOnly = /^As stated: rule\b/i.test(f.title);
     const check = step?.description && step.action !== "request" ? step.description : ruleOnly ? f.expected.text.replace(RAW_VALUE, "") : f.title;
@@ -287,6 +332,33 @@ function withSignIn(account: string, accounts: ReadonlyMap<string, string> | und
         .replace(/the project's test account/, (m) => (accounts.get("main") ? `${m} (${accounts.get("main")})` : m));
 }
 
+const KEPT_WORDS: Record<string, [string, string]> = {
+    screenshot: ["screenshot", "screenshots"],
+    trace: ["trace", "traces"],
+    video: ["video", "videos"],
+    "visual-diff": ["visual difference", "visual differences"],
+    evidence: ["network and console record", "network and console records"],
+};
+const runName = (jobId: string) => `run ${jobId.slice(0, 8)}`;
+
+/**
+ * The evidence lines about files: what the finding's own run kept, by kind and count, or that it kept none. Nothing is claimed when the
+ * files were not looked up (`kept` undefined): the link to AI Studio is offered instead, when there is one.
+ */
+/** That no picture leaves AI Studio in a report or an issue (no visual redaction yet). */
+export const NEVER_ATTACHED = "Screenshots are never attached to a report.";
+
+function keptLines(kept: FindingReportInput["kept"], run: FindingReportInput["run"], evidenceUrl: string | undefined, saidOnce = false): string[] {
+    const ofRun = run ? runName(run.jobId) : "the finding's run";
+    if (!kept) return evidenceUrl ? ["The files its run kept, if any, are on the finding's page in AI Studio (link below)."] : [];
+    const counts = new Map<string, number>();
+    for (const k of kept) if (KEPT_WORDS[k.kind]) counts.set(k.kind, (counts.get(k.kind) ?? 0) + 1);
+    if (!counts.size) return [`No screenshot, trace or network record was kept for ${ofRun}.`];
+    const words = Object.keys(KEPT_WORDS).flatMap((k) => (counts.get(k) ? [`${counts.get(k)} ${KEPT_WORDS[k]![counts.get(k) === 1 ? 0 : 1]}`] : []));
+    const noShot = counts.has("screenshot") || counts.has("visual-diff") ? "" : " No screenshot was kept.";
+    return [`Kept in AI Studio for ${ofRun}: ${words.join(", ")}${evidenceUrl ? " (link below)" : ""}.${noShot}${saidOnce ? "" : ` ${NEVER_ATTACHED}`}`];
+}
+
 const where = (l: { file: string; line: number; function?: string; route?: string }) => `${l.file}:${l.line}${l.function ? ` in ${l.function}()` : ""}${l.route ? ` (${l.route})` : ""}`;
 
 /** The 13 fields from a finding group, every text masked for leaving AI Studio. */
@@ -307,12 +379,18 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
         src.environment.appUrl ? `Application: ${line(src.environment.appUrl, 300)}` : "",
         src.environment.appUrl || src.environment.browser ? `App version: ${line(src.environment.appVersion ?? "not recorded", 100)}` : "",
         src.environment.browser ? `Browser: ${line(src.environment.browser, 100)}` : "",
+        src.run ? `Run: ${runName(src.run.jobId)}${src.run.seenAt ? `, last seen ${line(src.run.seenAt, 40).slice(0, 10)}` : ""}` : "",
     ].filter(Boolean);
     const requests = (failed?.requests ?? []).slice(0, 10).map((r) => `${line(r.method, 10)} ${line(r.path, 200)}${r.body ? ` ${line(r.body, 300)}` : ""} → ${r.error ? line(r.error, 120) : (r.status ?? "no answer")}`);
     const answers = (src.answers ?? []).slice(-3).map((a) => `Answer to ${line(a.request.replace(/ -> /, " → "), 200)}: ${line(a.body, 600)}${a.cut ? " (cut)" : ""}`);
     // The failure's own text once: the error when it holds the headline (or is the headline, rawer), else both.
-    const said = line(f.observed.replace(/^Error:\s*/i, ""), 1000);
-    const err = failed?.error ? line(failed.error.replace(/^Error:\s*/i, ""), 600) : "";
+    // Runner matcher output becomes plain words here; its raw form is kept once, under Evidence ("Test runner output").
+    const saidP = plainFailure(f.observed, failed?.check);
+    const errP = failed?.error ? plainFailure(failed.error, failed.check) : { plain: "", raw: false };
+    const said = line(saidP.raw && errP.plain ? errP.plain : saidP.plain, 1000);
+    const err = errP.plain ? line(errP.plain, 600) : "";
+    const runnerOutput = [saidP.raw ? f.observed : "", errP.raw ? failed!.error! : ""].filter(Boolean).map((x) => x.replace(/^Error:\s*/i, ""));
+    const rawLines = [...new Set(runnerOutput.map((x) => line(x, 600)))].filter((x, _, all) => !all.some((y) => y !== x && comparable(y).includes(comparable(x)))).map((x) => `Test runner output: ${x}`);
     const jsonField = failed?.check === "jsonType" && failed.value === "undefined" && failed.target ? `The answer has a “${line(failed.target, 100)}” field; it should have none.` : "";
     const actual = jsonField
         ? [jsonField]
@@ -325,7 +403,12 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
     const cause = rc?.location
         ? [`${ROOT_CAUSE_LABEL_TEXT[rc.label]}: ${line(where(rc.location), 300)}`, line(rc.location.explanation ?? rc.reason, 600)]
         : [`Unknown: ${line(rc?.reason ?? "no code source was searched for this finding.", 600)}`];
-    const next = src.explanation?.next ?? (rc?.location ? `Look at ${where(rc.location)} first. ${NEXT_BY_CLASS[cls] ?? NEXT_BY_CLASS.open}` : NEXT_BY_CLASS[cls] ?? NEXT_BY_CLASS.open!);
+    // The class's next step points at "the requests listed under Evidence": only when some are.
+    const byClass = cls === "app_defect" && !requests.length && !answers.length ? NEXT_APP_DEFECT_NO_REQUESTS : (NEXT_BY_CLASS[cls] ?? NEXT_BY_CLASS.open!);
+    const next = src.explanation?.next ?? src.analysis?.next ?? (rc?.location ? `Look at ${where(rc.location)} first. ${byClass}` : byClass);
+    const stack = failed?.stack.length ? [`Stack: ${failed.stack.slice(0, 4).map((s) => line(s, 120)).join(" < ")}`] : [];
+    // Said, never left blank: a reader must see that the failing attempt recorded no request, not guess it.
+    const recorded = requests.length || answers.length || stack.length ? [] : ["No request or answer was recorded for the failing attempt."];
 
     return {
         title: [line(reportTitle(f, src.spec, failed), 240)],
@@ -341,22 +424,21 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
         expected: [`${line(f.expected.text.replace(RAW_VALUE, ""), 600)}${f.expected.source ? ` (source: ${line(f.expected.source, 100)})` : ""}`],
         actual: actual.filter(Boolean),
         reproduction: rep.of ? [`${rep.same} of ${rep.of} attempts failed the same way.`] : [],
-        evidence: [
-            ...requests,
-            ...answers,
-            ...(failed?.stack.length ? [`Stack: ${failed.stack.slice(0, 4).map((s) => line(s, 120)).join(" < ")}`] : []),
-            src.evidenceUrl ? "Screenshots, traces and the full request list are kept in AI Studio (link below)." : "Screenshots, traces and the full request list are kept in AI Studio.",
-        ],
-        likelyCause: cause.filter(Boolean),
+        evidence: [...requests, ...answers, ...stack, ...recorded, ...rawLines, ...keptLines(src.kept, src.run, src.evidenceUrl, src.neverAttachedSaidOnce)],
+        likelyCause: [...cause, ...(src.analysis?.text ? [`AI analysis (a reading of the evidence, not verified): ${line(src.analysis.text, 900)}`] : [])].filter(Boolean),
         nextStep: [line(next, 600)],
     };
 }
 
-/** Fields a report lacks: empty, or "unknown" without a reason. Only the likely cause may be unknown, and then it says why. */
+/**
+ * Fields a report lacks: empty, or "unknown" without a reason. Only the likely cause may be unknown, and then it says why. Evidence
+ * that only says what was not kept ("No …") is missing too.
+ */
 export function missingFields(r: FindingReport): ReportField[] {
     return REPORT_FIELDS.filter((k) => {
         const text = r[k].join(" ").trim();
         if (!text) return true;
+        if (k === "evidence") return r.evidence.every((l) => /^No\b/.test(l.trim()));
         return k === "likelyCause" ? /^unknown\W*$/i.test(text) : /^(?:unknown|not recorded)\b/i.test(text);
     });
 }

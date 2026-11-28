@@ -11,6 +11,7 @@ import { RelTime } from "../runs/RunTime";
 import type { AgentDetail, AgentId } from "../testing-agents/testing-agents";
 import { AgentDefaults } from "./AgentSettings";
 import { AGENT_VIEWS } from "./registry";
+import { AgentReportView } from "./report/AgentReportView";
 import { RunStatus } from "./RunStatus";
 import { failedWhy, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
 import "./workspace.css";
@@ -40,6 +41,8 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                             <span data-testid="agent-failed-why">{failedWhy(a!)}</span>
                         </Callout>
                     )}
+                    {/* The report first (summary, key findings, what to do next), refetched when a run ends; the full outcome below it. */}
+                    {view && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}
                     {view ? <view.Outcome projectId={id} /> : <NotShownYet name={a!.name} />}
                     {/* What a check agent found, to Confirm, call Not a bug or file as an issue; shown only when it found any. */}
                     {agentId !== "test-generation" && <CandidateFindings projectId={id} agentId={agentId} explores={false} />}
@@ -50,7 +53,18 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
             key: "runs",
             label: "Runs",
             hint: "This agent’s runs only",
-            render: body(() => (runId ? view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} /> : view?.Runs ? <view.Runs projectId={id} /> : <AgentRuns projectId={id} agentId={agentId} />)),
+            render: body(() =>
+                runId ? (
+                    <div className="stack">
+                        {view && <AgentReportView key={`${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}
+                        {view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} />}
+                    </div>
+                ) : view?.Runs ? (
+                    <view.Runs projectId={id} />
+                ) : (
+                    <AgentRuns projectId={id} agentId={agentId} />
+                ),
+            ),
         },
         {
             key: "settings",

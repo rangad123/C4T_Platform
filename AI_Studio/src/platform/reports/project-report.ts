@@ -24,8 +24,9 @@ import type { FindingView } from "../../engine/findings/view.js";
 import { confidenceScore, label, severityOf } from "../../engine/findings/score.js";
 import { CandidateFindingStore } from "../candidate-finding-store.js";
 import { fromCandidate } from "../findings/adapters.js";
-import { findingAnswers } from "../findings/report-facts.js";
-import { buildFindingReport, REPORT_FIELD_LABEL, REPORT_FIELDS, type FindingReport } from "../issues/content.js";
+import { findingAnswers, findingRunFiles } from "../findings/report-facts.js";
+import { latestExplanation } from "../findings/explanation-read.js";
+import { buildFindingReport, NEVER_ATTACHED, REPORT_FIELD_LABEL, REPORT_FIELDS, type FindingReport } from "../issues/content.js";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -34,7 +35,9 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * Screenshots are never put into an exported report: a report leaves AI Studio, and a screenshot shows whatever the page showed (no visual
  * redaction exists yet). The report says a screenshot exists; people with access open it in AI Studio.
  */
-const SCREENSHOT_LINE = "A screenshot of this failure is kept in AI Studio. People with access to the project can open it on the test's page.";
+const SCREENSHOT_LINE = "A screenshot of this failure is kept in AI Studio.";
+/** Said once per report, above the findings: what the per-finding lines about kept files mean. */
+const FILES_NOTE = `${NEVER_ATTACHED} People with access to the project open a kept screenshot or trace in AI Studio, on the test's or the finding's page.`;
 
 interface Finding {
     key: string;
@@ -156,7 +159,13 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
             environment: { appUrl: app0?.url as string | undefined, appVersion: r.appVersion },
             rootCause: r.rootCause ?? (await causeOf([view])),
             answers: await findingAnswers(repo.db, store, r),
+            // The finding's own run and the files it kept, never another run's files of the same test.
+            ...(await findingRunFiles(repo.db.sql, r)),
+            // The stored AI explanation of this finding, when there is one (shown as a reading of the evidence, not verified).
+            ...(await latestExplanation(repo.db.sql, projectId, r.id).then((x) => (x ? { analysis: { text: x.explanation, next: x.next } } : {}))),
             ...(accounts ? { accounts } : {}),
+            // The report says once, above its findings, that screenshots are never attached (FILES_NOTE).
+            neverAttachedSaidOnce: true,
         });
         confirmed.push({ rank: SEVERITIES.indexOf(severity), report });
     }
@@ -229,27 +238,40 @@ export function renderReportHtml(d: ProjectReportData): string {
         )
         .join("");
 
-    const confirmedCards = d.confirmed
-        .slice(0, 15)
-        .map(
-            (r) =>
-                `<article class="card"><header><strong>${esc(r.title[0])}</strong></header><dl>${REPORT_FIELDS.filter((k) => k !== "title")
-                    .map((k) => `<dt>${esc(REPORT_FIELD_LABEL[k])}</dt><dd>${r[k].length > 1 ? `<ul>${r[k].map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : esc(r[k][0] ?? "")}</dd>`)
-                    .join("")}</dl></article>`,
-        )
-        .join("");
+    // A line every shown bug has in the same field (one run, no code source connected, the same next step) is said once, above the cards;
+    // each card's field then points there. With fewer than 3 bugs every card says its own.
+    const shownBugs = d.confirmed.slice(0, 15);
+    const fields = REPORT_FIELDS.filter((k) => k !== "title");
+    const common = new Map(
+        shownBugs.length < 3 ? [] : fields.map((k) => [k, shownBugs[0]![k].filter((x) => x.trim() && shownBugs.every((r) => r[k].includes(x)))] as const).filter(([, l]) => l.length),
+    );
+    const dd = (lines: string[]) => (lines.length > 1 ? `<ul>${lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : esc(lines[0] ?? ""));
+    const commonCard = common.size
+        ? `<article class="card"><header><strong>Common to every confirmed bug below</strong></header><dl>${[...common].map(([k, l]) => `<dt>${esc(REPORT_FIELD_LABEL[k])}</dt><dd>${dd(l)}</dd>`).join("")}</dl></article>`
+        : "";
+    const confirmedCards =
+        commonCard +
+        shownBugs
+            .map((r) => {
+                const own = (k: (typeof fields)[number]) => {
+                    const lines = r[k].filter((x) => !common.get(k)?.includes(x));
+                    return lines.length || !common.has(k) ? dd(lines) : `<span class="meta">common to all, see above</span>`;
+                };
+                return `<article class="card"><header><strong>${esc(r.title[0])}</strong></header><dl>${fields.map((k) => `<dt>${esc(REPORT_FIELD_LABEL[k])}</dt><dd>${own(k)}</dd>`).join("")}</dl></article>`;
+            })
+            .join("");
 
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(d.projectName)} — test report</title>
 <style>
-:root{--fg:#1a1d23;--mute:#5d6572;--line:#dfe3ea;--card:#f7f8fa;--ok:#17703a;--bad:#b42318;--warn:#a15c07}
-*{box-sizing:border-box}body{font:14.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);margin:0 auto;padding:28px;max-width:900px;background:#fff}
-h1{font-size:24px;margin:0 0 2px}h2{font-size:17px;margin:30px 0 10px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+:root{--fg:#17130f;--mute:#625950;--line:#e4dfd9;--card:#f1ede8;--ok:#1f6b3a;--bad:#a8321f;--warn:#8a5200}
+*{box-sizing:border-box}body{font:14.5px/1.55 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);margin:0 auto;padding:28px;max-width:900px;background:#faf8f5}
+h1{font-size:24px;font-weight:600;margin:0 0 2px}h2{font-size:17px;font-weight:600;margin:30px 0 10px;padding-bottom:4px;border-bottom:1px solid var(--line)}
 .meta,.mute{color:var(--mute);font-size:13px}.lead{font-size:16px;font-weight:600;margin:12px 0}
 .stats{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:96px}.stat b{display:block;font-size:22px}
 .card{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:12px 16px;margin:10px 0;break-inside:avoid}
-.sev{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 8px;border:1px solid currentColor}.sev-critical,.sev-high{color:var(--bad)}.sev-medium{color:var(--warn)}.sev-low{color:var(--mute)}
+.sev{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:1px 8px;border:1px solid currentColor}.sev-critical,.sev-high{color:var(--bad)}.sev-medium{color:var(--warn)}.sev-low{color:var(--mute)}
 .reason{white-space:pre-wrap;word-break:break-word;margin:6px 0}figure{margin:8px 0}figure img{max-width:100%;max-height:300px;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}tr{break-inside:avoid}
 ul{margin:6px 0;padding-left:20px}dl{margin:6px 0;display:grid;grid-template-columns:max-content 1fr;gap:2px 12px}dt{color:var(--mute);font-size:13px}dd{margin:0;word-break:break-word}svg{color:var(--ok);max-width:100%;height:auto}
@@ -268,6 +290,7 @@ ul{margin:6px 0;padding-left:20px}dl{margin:6px 0;display:grid;grid-template-col
 </div>
 ${d.counts.notRun ? `<p class="meta">The pass rate counts only tests that have a result (passed, found a problem, or could not be validated). ${d.counts.notRun} ${d.counts.notRun === 1 ? "test has" : "tests have"} not been run yet and ${d.counts.notRun === 1 ? "is" : "are"} left out.</p>` : ""}
 ${d.trend.length > 1 ? `<h2>Pass rate over recent runs</h2>${trendSvg(d.trend)}` : ""}
+${d.confirmed.length || d.findings.slice(0, 15).some((f) => f.hasScreenshot) ? `<p class="meta">${esc(FILES_NOTE)}</p>` : ""}
 ${d.confirmed.length ? `<h2>Confirmed bugs (${d.confirmed.length}${d.confirmed.length > 15 ? ", most serious 15 shown" : ""})</h2>${confirmedCards}` : ""}
 ${d.findings.length ? `<h2>What needs attention (${d.findings.length}${d.findings.length > 15 ? ", most serious 15 shown" : ""})</h2>${findings}` : ""}
 ${d.failedTests.length ? `<h2>Tests that could not be validated (${d.failedTests.length})</h2>${list(d.failedTests.slice(0, 15).map((t) => `<li><strong>${esc(t.title)}</strong> <span class="meta">${esc(t.key)} · ${esc(t.area)}</span><br><span class="reason">${esc(t.reason)}</span>${t.evidence ? `<br><span class="meta">What the page did: ${esc(t.evidence)}</span>` : ""}</li>`))}` : ""}

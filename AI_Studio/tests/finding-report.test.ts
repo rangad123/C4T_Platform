@@ -75,8 +75,9 @@ describe("V8: the 13 fields", () => {
 
     it("says which fields are missing, and an unknown without a reason counts as missing", () => {
         const r = buildFindingReport({ members: [view({ attempts: [] })], environment: {} });
-        expect(missingFields(r)).toEqual(["area", "environment", "reproduction"]);
-        const filled = { ...r, area: ["Accounts"], environment: ["Application: x"], reproduction: ["1 of 1"] };
+        // RQ-B: evidence that only says nothing was recorded is missing too (it used to be hidden by a fixed "kept in AI Studio" line).
+        expect(missingFields(r)).toEqual(["area", "environment", "reproduction", "evidence"]);
+        const filled = { ...r, area: ["Accounts"], environment: ["Application: x"], reproduction: ["1 of 1"], evidence: ["GET /x → 200"] };
         expect(missingFields({ ...filled, likelyCause: ["Unknown."] })).toEqual(["likelyCause"]);
         expect(missingFields({ ...filled, environment: ["Not recorded"] })).toEqual(["environment"]);
     });
