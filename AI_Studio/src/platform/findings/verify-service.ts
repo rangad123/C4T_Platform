@@ -47,6 +47,7 @@ import { LocatorStore } from "../locator-store.js";
 import { DEFAULT_JOB_OPTIONS, type JobRow } from "../repo.js";
 import { SecretBox } from "../secrets.js";
 import { ResetHookStore, sendResetRequest } from "../test-data-reset-store.js";
+import { ReviewStore } from "../review-store.js";
 import { attemptOf, executionFinding, fromCandidate, withStepRequests, type TestOf } from "./adapters.js";
 import { citedRequirements, cutByMaxlength, fieldLimits, judgePageCheck, judgeRepeatRefusal, ownCheckFault, writtenExpectation } from "../../engine/findings/expectation.js";
 import { AppIntelStore } from "../app-intel-store.js";
@@ -588,11 +589,16 @@ const jobEmitter = (p: Platform, jobId: string) => (message: string, level: "inf
 function testsOf(p: Platform, projectId: string): (id: string) => VerifyTest | undefined {
     const blocks = blocksFor(p.repo.db, projectId);
     const objects = new LocatorStore(p.repo.db).index(projectId);
+    const versions = new ReviewStore(p.repo.db);
     return (id) => {
         const t = p.repo.getTest(id);
         if (!t || t.projectId !== projectId || t.unreadable) return undefined;
+        // The version runs run (review-store.ts pinRunVersions): a newer draft, such as a repair waiting for review, is not what the
+        // finding's runs and replays ran, so it is not verified either. A test with no approved version yet keeps its only steps.
+        const approved = versions.approved(id);
+        const spec = approved && versions.latest(id)?.id !== approved.id ? (approved.spec as typeof t.spec) : t.spec;
         // As job-runner.ts resolveRefs.
-        const expanded = tryExpandBlocks(t.spec, blocks);
+        const expanded = tryExpandBlocks(spec, blocks);
         const r = expanded.ok ? tryResolveSpecRefs(expanded.spec, objects) : undefined;
         return r?.ok ? { id: t.id, title: t.title, spec: r.spec, meta: t.generationMeta, testKey: t.testKey, framework: t.framework, validationReason: t.validationReason } : undefined;
     };

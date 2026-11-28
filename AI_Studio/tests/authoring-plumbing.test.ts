@@ -153,6 +153,27 @@ describe("authoring agent plumbing", () => {
         expect(out.steps.some((s) => s.action === "assert")).toBe(false);
     }, 60_000);
 
+    // A navigate to the application's own absolute address is stored as its path, so the saved test survives an address change;
+    // a test saved earlier with the absolute address still runs.
+    it("stores a navigate to the app's own absolute address as its path; an absolute saved one still runs", async () => {
+        const { model } = scripted([
+            { tool: "navigate", input: { url: `${BASE}/login?from=nav` } },
+            { tool: "assert", input: { check: "visible", target: { by: "label", value: "Email" } } },
+            { tool: "finish", input: { result: "complete", explanation: "opened" } },
+        ]);
+        const out = await authorWebSpec({ ctx: ctxFor(model), browser, baseUrl: BASE, model: emptyModel, scenario });
+        expect(out.status).toBe("complete");
+        const navs = out.steps.filter((s) => s.action === "navigate").map((s) => (s as { url: string }).url);
+        expect(navs).toEqual(["/login", "/login?from=nav"]);
+        const spec = TestSpecSchema.parse(toSpec(scenario, out, "WEB-030"));
+        const old = TestSpecSchema.parse({ ...spec, testId: "WEB-031", steps: spec.steps.map((s) => (s.action === "navigate" ? { ...s, url: `${BASE}${(s as { url: string }).url}` } : s)) });
+        for (const t of [spec, old]) {
+            const script = renderScript(t, "playwright", { baseUrl: BASE });
+            const [run] = await runScripts(loadConfig({}).scratchDir, [{ testId: t.testId, filename: script.filename, content: script.content }], { baseUrl: BASE, headless: true });
+            expect(run!.status, run!.error).toBe("passed");
+        }
+    }, 90_000);
+
     it("resumes from a replayed prefix when repairing", async () => {
         const { model } = scripted([
             { tool: "click", input: { target: { by: "role", role: "button", value: "Log in" } } },

@@ -552,6 +552,20 @@ export function maskedExpectation(step: Step): string | undefined {
     return `"${HIDDEN}" is how the evidence hides a value from you, not what the page shows: never expect it. Check the value the test typed itself (or {{unique}} in it), or check something else.`;
 }
 
+/**
+ * A navigate address on the application's own origin, stored as its path (query and hash kept, as written), so a saved test follows the
+ * application to a new address. Any other address is stored as given: a relative one already is, and an off-origin one stays absolute
+ * (and is refused when it runs, as before). Tests saved with an absolute own address still run: the script resolves it as it is.
+ */
+export function ownOriginPath(url: string, baseUrl: string): string {
+    try {
+        if (new URL(url).origin !== new URL(baseUrl).origin) return url;
+    } catch {
+        return url;
+    }
+    return url.trim().replace(/^https?:\/\/[^/?#]*/i, "") || "/";
+}
+
 const target = LocatorSchema.describe("How to find the element");
 /** The longest fixed pause the agent may record (a wait for something is the better step; the review flags fixed ones). */
 const MAX_FIXED_WAIT_MS = 3_000;
@@ -1149,7 +1163,8 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                 execute: async ({ url }) => {
                     // Text that goes on to be stored passes no save check, so the rule of a save holds here (the address itself is checked when the step runs).
                     if (process.env.BLOCK_PRIVATE_TARGETS === "true" && placeholderCanMoveAddress(url)) return { success: false, error: `${RUN_ADDRESS_RULE}: a {{placeholder}} must come after the site's address.`, url: page.url() };
-                    return record({ action: "navigate", url, description: `Open ${url}` }, "navigate", { url });
+                    const stored = ownOriginPath(url, baseUrl);
+                    return record({ action: "navigate", url: stored, description: `Open ${stored}` }, "navigate", { url });
                 },
             }),
             clock: tool({
