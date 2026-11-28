@@ -199,7 +199,15 @@ export function trialUsage(dataDir: string, projectId: string): TrialUsage {
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     const db = new DatabaseSync(`${pathToFileURL(path.join(dataDir, "platform.db")).href}?mode=ro`, { readOnly: true });
     try {
-        const has = (table: string, col: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
+        // A column an older schema lacks makes the statement fail to prepare.
+        const has = (table: string, col: string) => {
+            try {
+                db.prepare(`SELECT ${col} FROM ${table} LIMIT 0`);
+                return true;
+            } catch {
+                return false;
+            }
+        };
         const opt = (table: string, col: string) => (has(table, col) ? col : "NULL");
         const prices = new Map(
             (db.prepare(`SELECT model, input_per_mtok, output_per_mtok, ${opt("ai_prices", "cached_input_per_mtok")} AS cr, ${opt("ai_prices", "cache_write_per_mtok")} AS cw FROM ai_prices`).all() as Array<{ model: string; input_per_mtok: number; output_per_mtok: number; cr: number | null; cw: number | null }>).map(
