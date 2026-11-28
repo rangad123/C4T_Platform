@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { objectivesFrom } from "../src/engine/explore/objectives.js";
+import { exploreRef } from "../src/engine/planning/planner.js";
 import { AppModelSchema } from "../src/engine/intel/model.js";
 import { AnswerKeySchema, type Judgements } from "../src/eval/bench/understanding/answer-key.js";
 import { objectiveCoverage } from "../src/eval/bench/understanding/objectives-score.js";
@@ -173,7 +174,8 @@ describe("E5 objective coverage", () => {
         objectiveCoverage({ model, rules, key, catalogueWorkflows }, spy);
         expect(calls).toHaveLength(1);
         const [m, r, w] = calls[0] as Parameters<typeof objectivesFrom>;
-        expect(m).toBe(model);
+        // The model as a live run gives it: plus the pages of the workflow no source states (w-code on /cart), by an opaque ref only.
+        expect(m).toEqual({ ...model, exploreFlows: [{ ref: exploreRef("w-code"), paths: ["/cart"] }] });
         expect(r.map((x) => x.ref)).toEqual(rules.map((x) => x.ref));
         expect(w.map((x) => x.id)).toEqual(model.workflows.map((x) => x.id));
         const sent = JSON.stringify(calls[0]);

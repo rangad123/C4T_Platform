@@ -242,13 +242,14 @@ export async function appKnowledgeOf(repo: Repo, projectId: string): Promise<{ a
     const version = await intel.latest(projectId);
     if (!version) return {};
     const latest = { modelVersionId: version.id, workflows: withWorkflowDecisions(version.model.workflows, await intel.workflowDecisions(projectId)) };
-    const rules = usableRules(await intel.rules(projectId)).map((r) => ({ ref: r.ref, kind: r.kind, description: r.description, expected: r.expected, explicitness: r.explicitness, workflows: r.workflows, status: r.status }));
+    const rules = usableRules(await intel.rules(projectId)).map((r) => ({ ref: r.ref, kind: r.kind, description: r.description, expected: r.expected, explicitness: r.explicitness, workflows: r.workflows, status: r.status, ...(r.sourceRef ? { sourceRef: r.sourceRef } : {}) }));
     // A workflow a person rejected is left out; one they confirmed counts as confirmed by a person, whatever source guessed it.
     const decided = latest.workflows.filter((w) => w.decision?.status !== "rejected").map((w) => (w.decision?.status === "confirmed" ? { ...w, sourceType: "user_confirmed" as const } : w));
     const usable = usableWorkflows(decided);
     const workflows = usable.map((w) => ({ id: w.id, name: w.name, steps: w.steps.map((x) => ({ order: x.order, action: x.action })), preconditions: w.preconditions, postconditions: w.postconditions, sourceType: w.sourceType }));
     // What exploration objectives are built from (explore/objectives.ts): never part of a prompt.
-    return { appKnowledge: { modelVersionId: latest.modelVersionId, rules, workflows, objectiveInputs: objectiveInputsOf(version.model, usable) } };
+    // A workflow no source states gives exploration only its pages (an explore-only objective): never its name, steps or outcomes.
+    return { appKnowledge: { modelVersionId: latest.modelVersionId, rules, workflows, objectiveInputs: objectiveInputsOf(version.model, usable, decided.filter((w) => !usable.includes(w))) } };
 }
 
 export type JobLlmDeps = Pick<RunnerDeps, "repo" | "config" | "makeLlm" | "makeFastLlm">;

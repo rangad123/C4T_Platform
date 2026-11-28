@@ -1230,6 +1230,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         return;
                     }
                     await keepAuthored(as.scenario, outcome, asAccount, scenarioRules);
+                    // A UI–API disagreement beside the writer's own defect is a test of its own (web/author.ts `correlation`).
+                    if (outcome.status === "defect" && outcome.correlation) await keepAuthored(as.scenario, outcome.correlation, asAccount, scenarioRules);
                 } catch (err) {
                     await sink.finishAgentRun(runId, "error", err instanceof Error ? err.message : String(err));
                     throw err;
@@ -1357,6 +1359,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         return { status: "completed", result: { applied: false, authoring: outcome.status } };
                     }
                     const testKey = await keepAuthored(as.scenario, outcome, roleAs, rules, actionGate.replay);
+                    if (outcome.status === "defect" && outcome.correlation) await keepAuthored(as.scenario, outcome.correlation, roleAs, rules, actionGate.replay);
                     saved.push({ objective: { id: p.objective.id, operator: p.operator }, steps: outcome.steps });
                     return { status: "completed", result: { applied: true, authoring: outcome.status, testKey } };
                 };

@@ -349,8 +349,14 @@ export async function extractRules(llm: LlmClient, input: ExtractionInput): Prom
             if (!ev) continue;
             // Linked before the fingerprint, which includes the links. A name nobody offered is never turned into a link.
             const workflows = [...new Set(r.workflows.flatMap((w) => linkable.get(w) ?? linkable.get(norm(w)) ?? (unlinked++, [])))];
-            const links = { kind: r.kind, expected: r.expected, entities: r.entities, workflows, endpoints: r.endpoints };
-            const fp = ruleFingerprint(links);
+            let links = { kind: r.kind, expected: r.expected, entities: r.entities, workflows, endpoints: r.endpoints };
+            let fp = ruleFingerprint(links);
+            // Two lines the answer words alike ("anyone else is refused with 403" for listing people and for changing roles) are two rules:
+            // the one from another line keeps the words it quotes in what it expects, so it is not merged away as the same rule.
+            if (rules.get(fp) && rules.get(fp)!.evidence[0]!.ref !== ev.ref) {
+                links = { ...links, expected: `${r.expected.trim().replace(/\.$/, "")} (${JSON.stringify(ev.excerpt ?? r.quote)})` };
+                fp = ruleFingerprint(links);
+            }
             if (rules.has(fp)) continue;
             if (rules.size >= 2000) {
                 dropped.caps++;
@@ -360,7 +366,7 @@ export async function extractRules(llm: LlmClient, input: ExtractionInput): Prom
                 ref: `R-${fp.slice(0, 12)}`,
                 kind: r.kind,
                 description: r.description,
-                expected: r.expected,
+                expected: links.expected,
                 sourceType: input.sourceType,
                 sourceRef: ev.ref.split("#")[0]!,
                 evidence: [ev],
@@ -406,6 +412,26 @@ export async function extractRules(llm: LlmClient, input: ExtractionInput): Prom
             } else if (model.entities.length < 500) {
                 model.entities.push({ id, name: e.name, fields: fields.map((name) => ({ name, constraints: [] })), sourceType: input.sourceType, explicitness, evidence: [ev] });
             } else dropped.caps++;
+        }
+    }
+    // A stated transition whose lines no rule cites ("Signing out ends the session: from then on that session gives no access at all") is
+    // also a rule, in the words of those lines: what they expect is not only the state change the transition keeps.
+    if (explicitness === "explicit") {
+        const cited = new Set([...rules.values()].flatMap((r) => r.evidence.map((e) => e.ref)));
+        for (const t of model.transitions) {
+            const ev = t.evidence[0];
+            if (!ev || cited.has(ev.ref) || rules.size >= 2000) continue;
+            const at = ev.ref.lastIndexOf("#");
+            const doc = ev.ref.slice(0, at);
+            // A requirement record's first line starts with its ref ("2.12: ..."), as app-analysis.ts writes it.
+            const raw = citedText(doc, ev.ref.slice(at + 1)).trim();
+            const text = (raw.startsWith(`${doc}:`) ? raw.slice(doc.length + 1) : raw).trim();
+            if (!text) continue;
+            const links = { kind: "transition" as const, expected: text, entities: [t.entity], workflows: [], endpoints: [] };
+            const fp = ruleFingerprint(links);
+            if (rules.has(fp)) continue;
+            cited.add(ev.ref);
+            rules.set(fp, { ref: `R-${fp.slice(0, 12)}`, ...links, description: ev.excerpt ?? text, sourceType: input.sourceType, sourceRef: doc, evidence: [ev], explicitness, confidence: 1, ...(anchors.has(ev) ? { anchor: anchors.get(ev)! } : {}) });
         }
     }
     if (fieldsDropped) notes.push(`${fieldsDropped} entity field${fieldsDropped === 1 ? " was" : "s were"} dropped: not named in the lines cited.`);

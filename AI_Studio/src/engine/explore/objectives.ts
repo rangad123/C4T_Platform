@@ -6,7 +6,8 @@
  *
  * - one per usable rule (stated by a source or confirmed by a person, never rejected, its evidence not gone; `usableRules`) whose
  *   expected result can be checked;
- * - one per workflow a source states (`usableWorkflows`), and one per workflow only followed while exploring (`stated: false`, last);
+ * - one per workflow a source states (`usableWorkflows`); one per workflow no source states, from its pages only (`exploreFlows`: an
+ *   opaque ref and addresses), explore-only (`stated: false`, last), so no name, step or outcome of a guessed workflow reaches the writer;
  * - one per form field whose page declares a constraint (required, a typed value, limits, a pattern, a list of options); on a page a
  *   workflow's step happens on (a form the exploration fills), it ranks with the highest-ranked such workflow, so its input classes are
  *   tried beside that workflow instead of after every other objective (or not at all, past the cap);
@@ -21,7 +22,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AGENT_LIMITS } from "../agent/objective.js";
 import { STATING_SOURCES, type SourceType } from "../intel/model.js";
-import { usableRules, usableWorkflows, type KnowledgeRule, type KnowledgeWorkflow } from "../planning/planner.js";
+import { EXPLORE_REF, usableRules, usableWorkflows, type KnowledgeRule, type KnowledgeWorkflow } from "../planning/planner.js";
 import { priorityOf, type PriorityInput } from "./priority.js";
 
 export const OBJECTIVE_KINDS = ["rule", "workflow", "constraint", "transition", "coverage-gap"] as const;
@@ -110,6 +111,8 @@ export interface ObjectiveModel {
     transitions?: ReadonlyArray<{ entity: string; from: string; to: string; trigger?: string; sourceType: SourceType; expectation?: boolean; evidence: ReadonlyArray<{ ref: string }> }>;
     /** The page (model id) each workflow step happens on (planner.ts objectiveInputsOf): which forms a workflow fills. */
     workflowSteps?: ReadonlyArray<{ workflowId: string; steps: ReadonlyArray<{ page?: string }> }>;
+    /** Pages of workflows no source states (planner.ts `exploreFlows`): explore-only objectives. */
+    exploreFlows?: ReadonlyArray<{ ref: string; paths: readonly string[] }>;
 }
 export interface ObjectiveField {
     name: string;
@@ -153,6 +156,8 @@ interface Draft {
     stated?: false;
     /** A workflow no source states: ranked after every other objective. */
     inferred?: true;
+    /** Only these operators (default: the kind's own). */
+    operators?: readonly ObjectiveOperator[];
     /** A constraint's page (model id). */
     page?: string;
     evidence?: string;
@@ -176,33 +181,51 @@ const fromRules = (rules: readonly KnowledgeRule[]): Draft[] =>
         }));
 
 /** The engine's own wording around a workflow's expected result (`engineWordingIn` in perturb.ts refuses an assert of it). */
-export const WORKFLOW_WORDING = { after: "Afterwards:", steps: "Every step completes:" } as const;
+export const WORKFLOW_WORDING = { after: "Afterwards:", steps: "Every step completes:", pages: "Each of these pages opens:" } as const;
+
+/** An explore-only objective: the pages of a workflow no source states, cited by an opaque ref (planner.ts `exploreRef`). */
+export const isExploreOnly = (o: Pick<Objective, "kind" | "source">): boolean => o.kind === "workflow" && o.source.ref.startsWith(EXPLORE_REF);
 
 /**
- * A workflow a source states gets its stated postconditions as the expected result. A workflow only followed while exploring (inferred)
- * gets one too, `stated: false`, checking only that its steps can be done (never what the application showed afterwards: that is not a
- * source), so E5 covers it; these come after every other objective (`objectivesFrom`), so they only use what the cap leaves.
+ * A workflow a source states gets its stated postconditions as the expected result. A workflow no source states is never given here: its
+ * name, steps and outcomes are guesses (they never reach the writer); only its pages come, as `exploreFlows` (`fromExploreFlows`).
  */
-const fromWorkflows = (workflows: readonly KnowledgeWorkflow[]): Draft[] => {
-    const stated = new Set(usableWorkflows(workflows));
-    return workflows.map((w) => {
-        const inferred = !stated.has(w);
+const fromWorkflows = (workflows: readonly KnowledgeWorkflow[]): Draft[] =>
+    usableWorkflows(workflows).map((w) => {
         const steps = [...w.steps].sort((a, b) => a.order - b.order || (a.action < b.action ? -1 : a.action > b.action ? 1 : 0)).map((s) => norm(s.action));
-        const post = inferred ? [] : w.postconditions.map(norm).filter(Boolean);
+        const post = w.postconditions.map(norm).filter(Boolean);
         return {
             kind: "workflow",
             ref: w.id,
-            question: inferred
-                ? `Can the workflow ${quote(w.name)}, followed while exploring and stated by no source, be completed, and does it hold when repeated, interrupted or reached out of order?`
-                : `Can the workflow ${quote(w.name)} be completed as stated, and does it hold when repeated, interrupted or reached out of order?`,
+            question: `Can the workflow ${quote(w.name)} be completed as stated, and does it hold when repeated, interrupted or reached out of order?`,
             expected: post.length ? `${WORKFLOW_WORDING.after} ${post.join("; ")}` : `${WORKFLOW_WORDING.steps} ${steps.join(" -> ")}`,
             // No postconditions: nothing a source states can be checked, only that the steps can be done (row 228: WEB-064, WEB-065).
             ...(post.length ? {} : { stated: false as const }),
-            ...(inferred ? { inferred: true as const } : {}),
-            priority: { sourceText: [w.name, ...steps, ...post].join(" "), stated: inferred ? "none" : "explicit", workflowSteps: steps.length },
+            priority: { sourceText: [w.name, ...steps, ...post].join(" "), stated: "explicit", workflowSteps: steps.length },
         };
     });
-};
+
+/**
+ * A workflow no source states, as its pages only (explore-only): visited, never stated (`stated: false`, so nothing it finds is captured as
+ * a stated check), after every other objective, with one operator. Its question and expected result are the engine's words and addresses.
+ */
+const fromExploreFlows = (model: ObjectiveModel): Draft[] =>
+    (model.exploreFlows ?? [])
+        .filter((f) => f.ref.startsWith(EXPLORE_REF) && f.paths.length)
+        .map((f) => {
+            const pages = f.paths.map((p) => quote(p, 200));
+            return {
+                kind: "workflow",
+                ref: f.ref,
+                evidence: clip(f.paths[0]!, REF_MAX),
+                question: `Do the pages ${pages.join(", ")} open and work as a person uses them, in this order?`,
+                expected: `${WORKFLOW_WORDING.pages} ${pages.join(" -> ")}`,
+                stated: false,
+                inferred: true,
+                operators: ["as_stated"],
+                priority: { sourceText: f.paths.join(" "), stated: "none", workflowSteps: f.paths.length },
+            };
+        });
 
 /** Types whose value the browser checks itself, so declaring one is a constraint. */
 const TYPED = new Set(["email", "number", "url", "tel", "date", "datetime-local", "time", "month", "week", "range", "color"]);
@@ -272,7 +295,7 @@ export function objectivesFrom(model: ObjectiveModel, rules: readonly KnowledgeR
 
     const byFingerprint = new Map<string, Objective>();
     const inferred = new Set<string>();
-    const drafts = [...fromRules(rules), ...fromWorkflows(workflows), ...fromForms(model), ...fromTransitions(model)];
+    const drafts = [...fromRules(rules), ...fromWorkflows(workflows), ...fromExploreFlows(model), ...fromForms(model), ...fromTransitions(model)];
     const priorityOfDraft = (d: Draft) => priorityOf({ ...d.priority, kind: d.kind, unexplored: opts.explored ? !explored.has(clip(d.ref, REF_MAX)) : undefined });
     // The workflows whose steps happen on each page (forms the exploration fills), with the workflow's own priority.
     const filledBy = new Map<string, { score: number; name: string }>();
@@ -301,7 +324,7 @@ export function objectivesFrom(model: ObjectiveModel, rules: readonly KnowledgeR
             question: clip(d.question, QUESTION_MAX),
             expected,
             ...(d.stated === false ? { stated: false } : {}),
-            operators: KIND_OPERATORS[d.kind].filter((op) => !allowed || allowed.has(op)),
+            operators: (d.operators ?? KIND_OPERATORS[d.kind]).filter((op) => !allowed || allowed.has(op)),
             budget,
             priority: score,
             reason,

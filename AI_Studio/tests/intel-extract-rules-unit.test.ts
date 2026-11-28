@@ -516,3 +516,47 @@ describe("entities read from a document", () => {
         expect(llm.calls[0]!.system).toMatch(/- entities: /);
     });
 });
+
+describe("requirement records: what the lines state is not merged away or left in a transition", () => {
+    // As app-analysis.ts sends requirement records: one document per requirement, its first line "<ref>: <title>" (bench-rbac 2.12, 5.3, 5.4).
+    const records: ExtractionDocument[] = [
+        { ref: "2.12", lines: ["2.12: Signing out ends the session: from then on that session gives no access at all, and the person is a visitor again."] },
+        { ref: "5.3", lines: ["5.3: Only admins can get the list of people through the API; anyone else is refused with \"Only admins can see people.\" (403)."] },
+        { ref: "5.4", lines: ["5.4: Only admins can change a person's role; anyone else is refused with \"Only admins can change roles.\" (403)."] },
+    ];
+    const read = (answer: unknown, sourceType: "requirement" | "inferred" = "requirement") =>
+        extractRules(scripted([answer]), { source: { kind: "requirements", ref: "Requirements" }, sourceType, documents: records, now: "2026-11-28T00:00:00.000Z" });
+    const refused = (doc: string, quote: string, description: string) => ({ kind: "permission", description, expected: "Anyone other than an admin is refused with 403.", doc, lines: [1], quote, confidence: 0.9 });
+
+    it("two lines worded alike by the answer stay two rules, each citing its own line", async () => {
+        const f = await read({ ...empty, rules: [refused("5.3", "Only admins can get the list of people through the API", "Only admins can list people."), refused("5.4", "Only admins can change a person's role", "Only admins can change a person's role.")] });
+        expect(f.rules.map((r) => r.evidence[0]!.ref).sort()).toEqual(["5.3#L1", "5.4#L1"]);
+        const changing = f.rules.find((r) => r.evidence[0]!.ref === "5.4#L1")!;
+        expect(changing).toMatchObject({ description: "Only admins can change a person's role.", explicitness: "explicit" });
+        expect(changing.expected).toContain("Only admins can change a person's role");
+        // The same rule from the same line twice is still one.
+        const twice = await read({ ...empty, rules: [refused("5.3", "Only admins can get the list of people through the API", "A"), refused("5.3", "Only admins can get the list of people through the API", "B")] });
+        expect(twice.rules).toHaveLength(1);
+    });
+
+    it("a stated transition whose line no rule cites is also a rule in the line's words; a cited line or an inferred source adds none", async () => {
+        const transition = { entity: "Session", from: "signed in", to: "visitor", trigger: "Signing out", doc: "2.12", lines: [1], quote: "Signing out ends the session" };
+        const f = await read({ ...empty, transitions: [transition] });
+        expect(f.model.transitions).toHaveLength(1);
+        expect(f.rules).toEqual([
+            expect.objectContaining({
+                kind: "transition",
+                description: "Signing out ends the session",
+                // The line as the reading saw it, after the shared redaction (it hides the word after "session:").
+                expected: expect.stringMatching(/^Signing out ends the session: .* then on that session gives no access at all, and the person is a visitor again\.$/),
+                sourceRef: "2.12",
+                explicitness: "explicit",
+                entities: ["Session"],
+                evidence: [expect.objectContaining({ ref: "2.12#L1", excerpt: "Signing out ends the session" })],
+            }),
+        ]);
+        const cited = await read({ ...empty, transitions: [transition], rules: [{ kind: "invariant", description: "Signing out ends the session", expected: "The old session gives no access", doc: "2.12", lines: [1], quote: "from then on that session gives no access at all", confidence: 0.9 }] });
+        expect(cited.rules).toHaveLength(1);
+        expect((await read({ ...empty, transitions: [transition] }, "inferred")).rules).toEqual([]);
+    });
+});

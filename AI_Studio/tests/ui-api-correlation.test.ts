@@ -202,6 +202,53 @@ describe("clean, from a dirty start: nothing changes", () => {
     }, 480_000);
 });
 
+describe("the writer reports its own defect: the disagreement is still a test of its own", () => {
+    // The BS-13 misses (re-check shop-2 WEB-054, ladder shop-1 WEB-053, shop-4 WEB-060): two products, so BS-01 (10% of the first line
+    // only, requirement 4.1) fails the writer's own discount check, and the C4b total on the same Apply click was dropped.
+    const both: Case = {
+        seed: "BS-01,BS-13",
+        req: "4.1",
+        expected: "SAVE10 takes 10% off the order subtotal, and the cart page shows the same total as the cart in the API (requirement 4.1)",
+        calls: () => [
+            ...signIn,
+            { tool: "navigate", input: { url: "/products/p1" } },
+            { tool: "click", input: { target: role("button", "Add to cart") } },
+            { tool: "wait", input: { until: "url", value: "/cart" } },
+            { tool: "navigate", input: { url: "/products/p2" } },
+            { tool: "click", input: { target: role("button", "Add to cart") } },
+            { tool: "wait", input: { until: "url", value: "/cart" } },
+            { tool: "fill", input: { target: label("Discount code"), value: "SAVE10" } },
+            { tool: "click", input: { target: role("button", "Apply") } },
+            // 10% of $47.00; BS-01 takes 10% of the $12.50 mug.
+            { tool: "assert", input: { check: "exactText", target: { by: "testId", value: "discount" }, expected: "−$4.70", source: "expected:1" } },
+            { tool: "finish", input: { result: "defect", explanation: "The discount is 10% of the first line only" } },
+        ],
+        last: { action: "assertResponse", check: "relation", expression: "round(number($shown_total) * 100) == $api_total", source: "expected:1" },
+        layers: ["page", "api"],
+    };
+    it("BS-01 + BS-13: the writer's discount defect stays; the total's disagreement is a second defect test that fails only with BS-13", async () => {
+        const seeded = await shop(both.seed);
+        // The writer's own defect is reviewed (the double says it is real); the layer disagreement is judged by code.
+        const ctx = { ...ctxFor(scripted(both.calls())), llm: { ...ctxFor(scripted([])).llm, model: scripted(both.calls()), text: async () => "VERDICT: YES" } };
+        const out = await authorWebSpec({ ctx, browser, baseUrl: seeded, model: model(seeded), scenario: scenarioOf(both), credentials: alice, requirementIds: [both.req], allowPurchases: true });
+        expect(out.status, out.explanation).toBe("defect");
+        if (out.status !== "defect") return;
+        expect(out.capturedCheck?.source).toBe("expected:1");
+        expect(out.steps.at(-1)).toEqual(expect.objectContaining({ action: "assert", check: "exactText" }));
+        const c = out.correlation;
+        expect(c?.capture).toBe("captured");
+        if (!c) return;
+        expect(c.steps.at(-1)).toEqual(expect.objectContaining(both.last));
+        expect(c.layers?.map((l) => l.layer)).toEqual(both.layers);
+        expect(JSON.stringify(out)).not.toContain(alice.password);
+        expect((await script(c, both, seeded)).status).toBe("failed");
+        // Each bug alone: with BS-01 only the total check passes (the page shows the API's total); with BS-13 only it fails.
+        const r = await script(c, both, await shop("BS-01"));
+        expect(r.status, r.error).toBe("passed");
+        expect((await script(c, both, await shop("BS-13"))).status).toBe("failed");
+    }, 300_000);
+});
+
 describe("bounds", () => {
     it("data changes off: no read-back is sent, so BS-06 stays a complete test", async () => {
         const out = await author(cases[0]!, await shop("BS-06"), { allowPurchases: false });

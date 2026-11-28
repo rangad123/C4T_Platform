@@ -5,11 +5,11 @@
  * expectation. Order of the model does not matter, and text read from pages cannot change budgets or operators.
  */
 import { describe, expect, it } from "vitest";
-import { OBJECTIVE_OPERATORS, ObjectiveSchema, objectiveFingerprint, objectivesFrom, type ObjectiveOptions } from "../src/engine/explore/objectives.js";
+import { isExploreOnly, OBJECTIVE_OPERATORS, ObjectiveSchema, objectiveFingerprint, objectivesFrom, type ObjectiveOptions } from "../src/engine/explore/objectives.js";
 import { priorityOf } from "../src/engine/explore/priority.js";
 import { engineWordingIn, scenarioFor } from "../src/engine/explore/perturb.js";
 import { statedSource } from "../src/engine/web/author.js";
-import type { KnowledgeRule, KnowledgeWorkflow } from "../src/engine/planning/planner.js";
+import { exploreRef, type KnowledgeRule, type KnowledgeWorkflow } from "../src/engine/planning/planner.js";
 import { c1e, c1eRules } from "./fixtures/bench-shop-c1e.js";
 
 const rule = (ref: string, over: Partial<KnowledgeRule> = {}): KnowledgeRule => ({
@@ -84,19 +84,23 @@ describe("objectivesFrom", () => {
 
     it("gives each stated workflow, constrained field and stated transition an objective, and an observed transition only a coverage gap", () => {
         const flows = [workflow("W-1"), workflow("W-guess", { sourceType: "inferred" }), workflow("W-seen", { sourceType: "observed" })];
-        const { objectives } = objectivesFrom(model, [], flows, options);
+        // Workflows no source states come only as their pages (planner.ts exploreFlowsOf), as a live run gets them.
+        const exploreFlows = [{ ref: exploreRef("W-guess"), paths: ["/signup", "/welcome"] }, { ref: exploreRef("W-seen"), paths: ["/cart"] }];
+        const { objectives } = objectivesFrom({ ...model, exploreFlows }, [], flows, options);
         const kinds = (k: string) => objectives.filter((o) => o.kind === k);
-        // The stated workflow first; the two no source states come after every other objective, each checking only that its steps can be done.
+        // The stated workflow first; the two no source states come after every other objective, explore-only: they only visit their pages.
         expect(kinds("workflow")[0].source.ref).toBe("W-1");
-        expect(kinds("workflow").map((o) => o.source.ref).sort()).toEqual(["W-1", "W-guess", "W-seen"]);
+        expect(kinds("workflow").map((o) => o.source.ref).sort()).toEqual(["W-1", exploreRef("W-guess"), exploreRef("W-seen")].sort());
         expect(kinds("workflow")[0].expected).toContain("W-1 is done");
         expect(kinds("workflow")[0].stated).toBeUndefined();
         for (const o of kinds("workflow").slice(1)) {
+            expect(isExploreOnly(o)).toBe(true);
             expect(o.stated).toBe(false);
-            expect(o.expected).toMatch(/^Every step completes:/);
-            expect(o.expected).not.toContain("is done");
+            expect(o.operators).toEqual(["as_stated"]);
+            expect(o.expected).toMatch(/^Each of these pages opens:/);
+            expect(JSON.stringify(o)).not.toMatch(/W-guess|W-seen|Workflow W|is done|Submit the form/);
         }
-        expect(objectives.slice(-2).map((o) => o.source.ref).sort()).toEqual(["W-guess", "W-seen"]);
+        expect(objectives.slice(-2).map((o) => o.source.ref).sort()).toEqual([exploreRef("W-guess"), exploreRef("W-seen")].sort());
         // email (required, type) and nickname (max length) are constrained; comment declares nothing.
         expect(kinds("constraint").map((o) => o.source.ref).sort()).toEqual(["P-signup/signup/email", "P-signup/signup/nickname"]);
         expect(kinds("constraint").find((o) => o.source.ref.endsWith("nickname"))!.expected).toMatch(/20/);
@@ -153,13 +157,13 @@ describe("objectivesFrom", () => {
 
     it("ranks a workflow no source states after every other objective, so it only uses what the cap leaves", () => {
         // Money, order and payment words and many steps would outrank the plain rules on priority alone.
-        const seen = workflow("W-pay", { name: "Pay for the order total with a discount", sourceType: "observed", steps: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ order: n, action: `Pay step ${n}` })) });
-        const flows = [seen, workflow("W-1")];
-        const capped = objectivesFrom({}, [rule("R-1"), rule("R-2")], flows, { ...options, maxObjectives: 3 });
+        const seen = { ref: exploreRef("W-pay"), paths: ["/cart", "/checkout", "/checkout/pay", "/orders", "/orders/1", "/payment", "/discount", "/total"] };
+        const flows = [workflow("W-1")];
+        const capped = objectivesFrom({ exploreFlows: [seen] }, [rule("R-1"), rule("R-2")], flows, { ...options, maxObjectives: 3 });
         expect(capped.objectives.map((o) => o.source.ref).sort()).toEqual(["R-1", "R-2", "W-1"]);
         expect(capped.overCap).toBe(1);
-        const all = objectivesFrom({}, [rule("R-1"), rule("R-2")], flows, options).objectives;
-        expect(all.at(-1)).toMatchObject({ kind: "workflow", source: { ref: "W-pay" }, stated: false });
+        const all = objectivesFrom({ exploreFlows: [seen] }, [rule("R-1"), rule("R-2")], flows, options).objectives;
+        expect(all.at(-1)).toMatchObject({ kind: "workflow", source: { ref: exploreRef("W-pay"), evidence: "/cart" }, stated: false });
         expect(all.at(-1)!.priority).toBeGreaterThan(all[0]!.priority);
     });
 

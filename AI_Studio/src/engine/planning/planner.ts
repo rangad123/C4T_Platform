@@ -12,6 +12,7 @@
  * and a catch-all pass for the requirements no area call showed. A coverage-gap pass then plans for pages, forms and requirements no
  * scenario touches yet, given a short functionality-level list of what is already covered. No requirement is left out for length.
  */
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { mapLimit, throwIfAborted, type EngineContext } from "../context.js";
 import { LEVEL_SETTINGS } from "../levels.js";
@@ -61,7 +62,12 @@ export interface PlanOptions {
 }
 
 /** A rule as the engine receives it: what it expects, whether a source states it, and what people decided about it. */
-export type KnowledgeRule = Pick<Rule, "ref" | "kind" | "description" | "expected" | "explicitness" | "workflows"> & { status: RuleStatus; evidenceGone?: { version: number; at: string; reason?: "requirement_retired" } };
+export type KnowledgeRule = Pick<Rule, "ref" | "kind" | "description" | "expected" | "explicitness" | "workflows"> & {
+    status: RuleStatus;
+    evidenceGone?: { version: number; at: string; reason?: "requirement_retired" };
+    /** The source the rule was read from (a requirement's ref, "5.4"): links a finding that cites it to the rule. Never part of a prompt. */
+    sourceRef?: string;
+};
 export type KnowledgeWorkflow = Pick<z.infer<typeof WorkflowSchema>, "id" | "name" | "preconditions" | "postconditions" | "sourceType"> & { steps: Array<{ order: number; action: string }> };
 
 /** The project's application knowledge for one exploration: the model version it comes from, its rules and workflows. */
@@ -87,6 +93,30 @@ export interface ObjectiveInputs extends ObjectiveModel {
     truncated?: { pages: number; fields: number; note: string };
     /** Pages only some test accounts reached (the model's `reachableBy`): a pursuit there signs in as one of them (orchestrator.ts). */
     accountPages?: Array<{ path: string; reachableBy: string[]; /** The links that lead to it ("People"): how a rule names the page. */ names?: string[] }>;
+    /**
+     * Workflows no source states (and no person rejected), as the pages their steps are on: exploration may visit them (an explore-only
+     * objective, explore/objectives.ts). Only an opaque ref (`exploreRef`) and page addresses: never a name, a step or an outcome.
+     */
+    exploreFlows?: Array<{ ref: string; paths: string[] }>;
+}
+
+/** What an explore-only objective cites for a workflow no source states: its id hashed, so the id's words reach no prompt. */
+export const EXPLORE_REF = "explore:";
+export const exploreRef = (workflowId: string): string => `${EXPLORE_REF}${createHash("sha256").update(workflowId.trim()).digest("hex").slice(0, 16)}`;
+/** The most pages one explore-only objective lists. */
+const EXPLORE_PAGES = 8;
+
+/** The explore flows of workflows (see `ObjectiveInputs.exploreFlows`): each with the addresses of its steps' pages, in step order. */
+export function exploreFlowsOf(model: Pick<IntelModel, "pages">, workflows: ReadonlyArray<{ id: string; steps: ReadonlyArray<{ order: number; page?: string }> }>): Array<{ ref: string; paths: string[] }> {
+    const pathOf = new Map(model.pages.map((p) => [p.id, p.path]));
+    return workflows
+        .map((w) => ({
+            ref: exploreRef(w.id),
+            paths: [...new Set([...w.steps].sort((a, b) => a.order - b.order).flatMap((x) => (x.page && pathOf.get(x.page) ? [pathOf.get(x.page)!] : [])))].slice(0, EXPLORE_PAGES),
+        }))
+        .filter((f) => f.paths.length)
+        .sort((a, b) => byKey(a.ref, b.ref))
+        .slice(0, OBJECTIVE_INPUT_LIMITS.pages);
 }
 
 /** Caps on the objective inputs: pages with constrained fields, and constrained fields per page. */
@@ -99,7 +129,12 @@ const constrained = (f: ObjectiveField) =>
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The objective inputs of an analysed model and its usable workflows (see `ObjectiveInputs`), capped, in an order the model's does not change. */
-export function objectiveInputsOf(model: Pick<IntelModel, "pages" | "transitions"> & { navigation?: IntelModel["navigation"] }, workflows: ReadonlyArray<{ id: string; steps: ReadonlyArray<{ order: number; action: string; page?: string; endpoint?: string }> }>): ObjectiveInputs {
+export function objectiveInputsOf(
+    model: Pick<IntelModel, "pages" | "transitions"> & { navigation?: IntelModel["navigation"] },
+    workflows: ReadonlyArray<{ id: string; steps: ReadonlyArray<{ order: number; action: string; page?: string; endpoint?: string }> }>,
+    /** Workflows no source states and no person rejected: only their pages are carried (`exploreFlows`). */
+    unstated: ReadonlyArray<{ id: string; steps: ReadonlyArray<{ order: number; page?: string }> }> = [],
+): ObjectiveInputs {
     const L = OBJECTIVE_INPUT_LIMITS;
     let fieldsLeft = 0;
     const withForms = [...model.pages]
@@ -150,6 +185,8 @@ export function objectiveInputsOf(model: Pick<IntelModel, "pages" | "transitions
             return { path: p.path, reachableBy: [...p.reachableBy!], ...(names.length ? { names } : {}) };
         });
     if (accountPages.length) out.accountPages = accountPages;
+    const exploreFlows = exploreFlowsOf(model, unstated);
+    if (exploreFlows.length) out.exploreFlows = exploreFlows;
     if (pagesLeft || fieldsLeft)
         out.truncated = { pages: pagesLeft, fields: fieldsLeft, note: `${pagesLeft} pages and ${fieldsLeft} form fields were left out of the objectives for length.` };
     return out;

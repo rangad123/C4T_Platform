@@ -326,6 +326,11 @@ export type AuthorOutcome =
           capture?: Capture;
           /** The captured check's source and what the application showed instead (masked, one line). */
           capturedCheck?: { source: string; observed: string };
+          /**
+           * The writer reported a defect of its own, and a UI–API check (C4, C4b) disagreed on an action before its failing check: that
+           * disagreement as a second defect test (the steps up to the action, then the correlation's check), so each bug fails a test of its own.
+           */
+          correlation?: Extract<AuthorOutcome, { status: "defect" }>;
       }
     | { status: "blocked"; steps: Step[]; testData: Record<string, string>; explanation: string; observations?: string[]; /** The session's Playwright trace (passwords masked), kept as evidence of what blocked it. */ trace?: string };
 
@@ -1469,7 +1474,7 @@ function correlated(
         return { ...(at >= 0 ? { step: at } : {}), method: c.method, path: mask(c.path, 500), status: c.status, body: mask(c.text, CAPTURE_MAX), ...(sent ? { sent } : {}), ...(c.readBack ? { readBack: true } : {}) };
     });
     const withCalls = kept.length ? { ...out, calls: kept } : out;
-    const d = out.status === "complete" ? disagreements.find((x) => out.steps.includes(x.action)) : undefined;
+    const d = disagreements.find((x) => out.steps.includes(x.action));
     if (!d) return withCalls;
     const at = out.steps.indexOf(d.action);
     const stated = (s: Step) => s.action === "assert" && !!s.source && statedSource(s.source, input.scenario, input.rules, input.requirementIds);
@@ -1483,8 +1488,10 @@ function correlated(
         ...(out.observations ? { observations: out.observations } : {}),
         ...(kept.length ? { calls: kept } : {}),
     };
-    if (!source) return { ...base, steps: out.steps, capture: "observed_only" };
-    return { ...base, steps: [...out.steps.slice(0, at + 1), ...d.steps(source)], capture: "captured", capturedCheck: { source, observed: mask(d.observed(source), 400) } };
+    const captured = source ? { ...base, steps: [...out.steps.slice(0, at + 1), ...d.steps(source)], capture: "captured" as const, capturedCheck: { source, observed: mask(d.observed(source), 400) } } : undefined;
+    // The writer's own defect stands as written; the disagreement is kept beside it only when a stated check follows its action.
+    if (out.status === "defect") return captured ? { ...out, ...(kept.length ? { calls: kept } : {}), correlation: captured } : withCalls;
+    return captured ?? { ...base, steps: out.steps, capture: "observed_only" };
 }
 
 /** Where blocked authoring traces are kept, inside the scratch folder. On a runner that folder is the task's own and goes with the task. */

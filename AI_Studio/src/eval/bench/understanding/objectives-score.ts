@@ -18,7 +18,7 @@
 import { AGENT_LIMITS } from "../../../engine/agent/objective.js";
 import { MAX_OBJECTIVES, OBJECTIVE_KINDS, objectivesFrom, type ObjectiveKind } from "../../../engine/explore/objectives.js";
 import type { AppModel } from "../../../engine/intel/model.js";
-import type { KnowledgeRule, KnowledgeWorkflow } from "../../../engine/planning/planner.js";
+import { exploreFlowsOf, exploreRef, usableWorkflows, type KnowledgeRule, type KnowledgeWorkflow } from "../../../engine/planning/planner.js";
 import type { AnswerKey, Judgements } from "./answer-key.js";
 import { workflowRecall, type Ratio, type ScoredRule } from "./score.js";
 
@@ -57,7 +57,10 @@ export function objectiveCoverage(
         ...(r.evidenceGone ? { evidenceGone: r.evidenceGone as NonNullable<KnowledgeRule["evidenceGone"]> } : {}),
     }));
     const workflows: KnowledgeWorkflow[] = model.workflows.map((w) => ({ id: w.id, name: w.name, steps: w.steps.map((s) => ({ order: s.order, action: s.action })), preconditions: w.preconditions, postconditions: w.postconditions, sourceType: w.sourceType }));
-    const built = build(model, rules, workflows, { maxObjectives: MAX_OBJECTIVES, budget: { steps: AGENT_LIMITS.steps.default, minutes: AGENT_LIMITS.minutes.default, tokens: AGENT_LIMITS.tokens.default } });
+    // As a live run gets them (platform/job-runner.ts appKnowledgeOf): a workflow no source states gives only its pages (explore-only).
+    const stated = new Set(usableWorkflows(workflows).map((w) => w.id));
+    const exploreFlows = exploreFlowsOf(model, model.workflows.filter((w) => !stated.has(w.id)));
+    const built = build({ ...model, exploreFlows }, rules, workflows, { maxObjectives: MAX_OBJECTIVES, budget: { steps: AGENT_LIMITS.steps.default, minutes: AGENT_LIMITS.minutes.default, tokens: AGENT_LIMITS.tokens.default } });
 
     const cited = (kind: ObjectiveKind) => new Set(built.objectives.filter((o) => o.kind === kind).map((o) => norm(o.source.ref)));
     const ruleRefs = cited("rule");
@@ -68,7 +71,7 @@ export function objectiveCoverage(
 
     // The catalogue workflows U3 finds when only the model workflows with a workflow objective are there.
     const withObjective = cited("workflow");
-    const covered = workflowRecall({ ...model, workflows: model.workflows.filter((w) => withObjective.has(norm(w.id))) }, input.key, [...input.catalogueWorkflows], input.judgements);
+    const covered = workflowRecall({ ...model, workflows: model.workflows.filter((w) => withObjective.has(norm(w.id)) || withObjective.has(norm(exploreRef(w.id)))) }, input.key, [...input.catalogueWorkflows], input.judgements);
 
     const byKind = Object.fromEntries(OBJECTIVE_KINDS.map((k) => [k, built.objectives.filter((o) => o.kind === k).length])) as Record<ObjectiveKind, number>;
     const rulesRatio = ratio(uniqueCounted.length - rulesMissed.length, uniqueCounted.length, rulesMissed);

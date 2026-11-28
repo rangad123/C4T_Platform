@@ -17,7 +17,7 @@
  */
 import { expandRepeats, REPEAT_MAX, ScenarioSchema, type Scenario, type Step } from "../spec/schema.js";
 import type { InputClass } from "./input-classes.js";
-import { OBJECTIVE_OPERATORS, WORKFLOW_WORDING, type Objective, type ObjectiveOperator } from "./objectives.js";
+import { isExploreOnly, OBJECTIVE_OPERATORS, WORKFLOW_WORDING, type Objective, type ObjectiveOperator } from "./objectives.js";
 
 /** Why an operator did not become a scenario. Coverage (P3-16) lists each under "not run" with this reason. */
 export const SKIP_REASONS = {
@@ -294,12 +294,14 @@ export function scenarioFor(o: Objective, op: ObjectiveOperator, options: Pertur
     }
     if (op === "cancel" && steps.length) cancelAt = steps.find((s) => s.order === options.at) ?? steps[0];
 
-    const page = o.kind === "constraint" ? o.source.evidence : undefined;
+    // An explore-only objective carries no source to quote (its ref is opaque): it starts on its first page and only visits.
+    const explore = isExploreOnly(o);
+    const page = o.kind === "constraint" || explore ? o.source.evidence : undefined;
     const startPath = later ?? (options.startPath?.trim() || steps.find((s) => s.page?.trim())?.page?.trim() || page || "/");
-    const must = stepsFor(op, { later, cancelAt: cancelAt?.action, values, page });
+    const must = explore ? EXPLORE_STEPS : stepsFor(op, { later, cancelAt: cancelAt?.action, values, page });
     const stated = steps.length ? `The workflow's stated steps:\n${steps.map((s, i) => `${i + 1}. ${quote(s.action)}${s.page ? ` (on ${quote(s.page, 300)})` : ""}`).join("\n")}` : "";
     const description = [
-        `Operator: ${TITLES[op]}. Objective ${o.id} (${o.kind}, source ${quote(o.source.ref, 300)}).`,
+        explore ? `Operator: explore. Objective ${o.id} (pages no source describes).` : `Operator: ${TITLES[op]}. Objective ${o.id} (${o.kind}, source ${quote(o.source.ref, 300)}).`,
         `Steps you must take:\n${must.map((m, i) => `${i + 1}. ${m}`).join("\n")}`,
         "Use {{unique}} in every value that must be new (names, emails, references), so a second run does not collide with the first.",
         "Cite the expected result an assert proves as its source (expected:1).",
@@ -311,7 +313,7 @@ export function scenarioFor(o: Objective, op: ObjectiveOperator, options: Pertur
 
     const scenario = ScenarioSchema.parse({
         scenarioId: `${o.id}-${op}${op === "cancel" && cancelAt ? `-${cancelAt.order}` : ""}`,
-        title: `${TITLES[op]}: ${o.kind} ${quote(o.source.ref, 120)}`,
+        title: explore ? `Explore: pages from ${quote(page ?? "/", 120)}` : `${TITLES[op]}: ${o.kind} ${quote(o.source.ref, 120)}`,
         description,
         category: "Exploration",
         type: op === "invalid_input" ? "negative" : "functional",
@@ -325,6 +327,12 @@ export function scenarioFor(o: Objective, op: ObjectiveOperator, options: Pertur
     });
     return { status: "ready", operator: op, dataChanging: DATA_CHANGING[op], scenario, check };
 }
+
+/** What an explore-only objective's writer does: visit, and check only that each page opens. */
+const EXPLORE_STEPS = [
+    "Open each page of the expected result in its order, and use what each page offers as a person would.",
+    "Check that each page opens. Report a defect only for what a page itself shows wrong (an error, a broken control).",
+];
 
 /** Every operator of an objective, in its order; cancel once per stated workflow step. A coverage gap has no operators, so nothing. */
 export function scenariosFor(o: Objective, options: PerturbOptions = {}): PerturbResult[] {

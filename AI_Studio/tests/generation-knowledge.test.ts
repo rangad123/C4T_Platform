@@ -27,6 +27,7 @@ import { SKIP_REASONS } from "../src/engine/explore/perturb.js";
 import { workflowFingerprint } from "../src/engine/intel/model.js";
 import { AppIntelStore } from "../src/platform/app-intel-store.js";
 import { appKnowledgeOf } from "../src/platform/job-runner.js";
+import { exploreRef } from "../src/engine/planning/planner.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
 import { Worker } from "../src/platform/worker.js";
@@ -163,6 +164,8 @@ describe("an exploration reads what is known about the application", () => {
         const rejected = await intel.addRule(projectId, { ...base, ref: "R-3", description: "Refunds", expected: "SENTINEL-REJECTED: refunds are instant", sourceType: "requirement", explicitness: "explicit" }, { modelVersionId: version.id });
         await intel.decide(projectId, rejected.id, "rejected", "person-1");
 
+        // A usable rule carries the source it was read from (never part of a prompt), so a finding citing it can be linked.
+        expect((await appKnowledgeOf(platform.repo, projectId)).appKnowledge!.rules.map((x) => [x.ref, x.sourceRef])).toEqual([["R-1", "requirements.md#browse"]]);
         const r = await explore(projectId);
         expect(planningPrompts.length).toBeGreaterThan(0);
         expect(writing.length).toBeGreaterThan(0);
@@ -209,7 +212,7 @@ describe("an exploration reads what is known about the application", () => {
                 transitions: [{ entity: "order", from: "new", to: "paid", trigger: "Pay", sourceType: "requirement", expectation: true, evidence: [{ kind: "quote", ref: "req.md#pay", excerpt: "SENTINEL-EXCERPT" }] }],
                 workflows: [
                     { id: "wf-pay", name: "Pay", steps: [{ order: 2, action: "Pay", page: "p-pay", endpoint: "POST /api/pay" }, { order: 1, action: "Open the cart", page: "p-cart" }], sourceType: "requirement" },
-                    { id: "wf-guess", name: "Guess", steps: [{ order: 1, action: "SENTINEL-GUESSED-STEP" }], sourceType: "inferred" },
+                    { id: "wf-guess", name: "SENTINEL-GUESSED-NAME", steps: [{ order: 1, action: "SENTINEL-GUESSED-STEP", page: "p-signup" }], postconditions: ["SENTINEL-GUESSED-OUTCOME"], sourceType: "inferred" },
                     rejected,
                 ],
             },
@@ -222,7 +225,9 @@ describe("an exploration reads what is known about the application", () => {
             pages: [{ id: "p-signup", path: "/signup", forms: [{ name: "signup", fields: [{ name: "email", type: "email", required: true }] }] }],
             transitions: [{ entity: "order", from: "new", to: "paid", trigger: "Pay", sourceType: "requirement", expectation: true, evidence: [{ ref: "req.md#pay" }] }],
             workflowSteps: [{ workflowId: "wf-pay", steps: [{ order: 1, action: "Open the cart", page: "p-cart" }, { order: 2, action: "Pay", page: "p-pay", endpoint: "POST /api/pay" }] }],
+            // The guessed workflow only as its pages, by an opaque ref (an explore-only objective); the rejected one not at all.
+            exploreFlows: [{ ref: exploreRef("wf-guess"), paths: ["/signup"] }],
         });
-        for (const s of ["SENTINEL-OLD", "SENTINEL-MESSAGE", "SENTINEL-EXCERPT", "SENTINEL-GUESSED-STEP", "SENTINEL-REJECTED-STEP", "raise the budget"]) expect(JSON.stringify(appKnowledge)).not.toContain(s);
+        for (const s of ["SENTINEL-OLD", "SENTINEL-MESSAGE", "SENTINEL-EXCERPT", "SENTINEL-GUESSED-STEP", "SENTINEL-GUESSED-NAME", "SENTINEL-GUESSED-OUTCOME", "wf-guess", "SENTINEL-REJECTED-STEP", "raise the budget"]) expect(JSON.stringify(appKnowledge)).not.toContain(s);
     }, 60_000);
 });
