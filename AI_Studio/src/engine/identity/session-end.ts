@@ -30,7 +30,7 @@ async function accessSessionEndAssert(page, base, cfg) {
     const probe = async (ctx) => {
         if (cfg.api) {
             const r = await ctx.request.get(target.toString(), { maxRedirects: 0, failOnStatusCode: false, timeout: 30000 }).catch(() => null);
-            return r ? { on: r.status() >= 200 && r.status() < 300, why: "HTTP " + r.status() } : { on: false, why: "no answer" };
+            return r ? { on: r.status() >= 200 && r.status() < 300, why: "HTTP " + r.status(), status: r.status() } : { on: false, why: "no answer" };
         }
         const p = await ctx.newPage();
         try {
@@ -40,7 +40,7 @@ async function accessSessionEndAssert(page, base, cfg) {
             const password = (await p.locator("input[type=password]:visible").count()) > 0;
             const text = ((await p.locator("body").innerText().catch(() => "")) || "").toLowerCase();
             const on = status > 0 && status < 400 && !password && finalPath === target.pathname && text.indexOf(String(cfg.marker).toLowerCase()) >= 0;
-            return { on, why: on ? "the page and its content “" + cfg.marker + "” were shown" : "HTTP " + status + (password ? ", a sign-in form" : "") };
+            return { on, why: on ? "the page and its content “" + cfg.marker + "” were shown" : "HTTP " + status + (password ? ", a sign-in form" : ""), status };
         } finally {
             await p.close().catch(() => undefined);
         }
@@ -70,7 +70,7 @@ async function accessSessionEndAssert(page, base, cfg) {
         await later.addCookies(kept);
         const after = await probe(later);
         if (!after.on) return;
-        throw new Error(ACCESS_PREFIX + " 1 session may still work after signing out\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server");
+        throw new Error(ACCESS_PREFIX + " 1 session may still work after signing out\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (after.status ? accessSent("GET", target.pathname, after.status) : ""));
     } finally {
         await ctx.close().catch(() => undefined);
         if (later) await later.close().catch(() => undefined);

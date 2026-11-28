@@ -66,6 +66,7 @@ import type { ScriptRun } from "./validation/runner.js";
 import { authorWebSpec, statedSource, toSpec, WRITER_STOPPED, type ActionGate, type AuthorOutcome } from "./web/author.js";
 import { findLeftoverUse, leftoverReason, scenarioWords, startingIdsOf } from "./web/leftovers.js";
 import { checkStrength } from "./mutation/strength.js";
+import { plannedObjective } from "./explore/finding-objective.js";
 import { CANDIDATE_FINDING_LIMITS, CandidateFindingSchema, confidenceOf, findingFingerprint, type CandidateFinding, type CaptureState, type FindingConfidence } from "./explore/finding.js";
 import { checkIndependence, replayOwnSteps, type IndependenceCheck, type IndependenceReplay } from "./explore/independence.js";
 import { cleanAuthoringPlan, cleanReplayPlan, freshAccountScenario, registerFreshAccount, replayAccountPreparer, signupPathOf, type ReplayCredentials } from "./explore/clean-account.js";
@@ -1147,7 +1148,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                           ? (await replayOwnSteps(browser, origin, replayed, { prepare, shoot }).catch(() => undefined))?.screenshot
                           : undefined));
                 const independence = picture ? { ...checked, screenshots: [picture] } : checked;
-                const found = defectFinding({ scenario, rules: scenarioRules, requirementIds, outcome, capture, independence, stepCount: spec.steps.length, modelVersion: req.appKnowledge?.modelVersionId ?? null });
+                const found = defectFinding({ scenario, rules: scenarioRules, requirementIds, outcome, capture, independence, stepCount: spec.steps.length, modelVersion: req.appKnowledge?.modelVersionId ?? null, knowledge: req.appKnowledge });
                 // What the API's own answers say about an amount the failing check expects (findings/expectation.ts, read at verification).
                 const apiAmount = apiOnAmount(written.steps, outcome.capturedCheck?.source, outcome.calls);
                 const defectMeta = { ...meta, capture, ...(outcome.capturedCheck ? { capturedCheck: outcome.capturedCheck } : {}), ...(found.finding ? { finding: found.finding } : {}), ...(apiAmount ? { apiAmount } : {}) };
@@ -1949,6 +1950,8 @@ export function defectFinding(p: {
     independence: IndependenceCheck;
     stepCount: number;
     modelVersion: string | null;
+    /** The job's knowledge: a planned test's finding names the objective its source is (explore/finding-objective.ts, E7). */
+    knowledge?: AppKnowledge;
 }): { finding?: CandidateFinding; problem?: string; basis: string; confidence: FindingConfidence; source: string | null } {
     const L = CANDIDATE_FINDING_LIMITS;
     // Only a stated source captures (author.ts statedSource, the rule the author applied): a check of the planner's own expected result does not.
@@ -1973,7 +1976,7 @@ export function defectFinding(p: {
     const sent = calls.filter((c) => c.step === last).map((c) => `${c.method} ${c.path} answered ${c.status}${c.body ? `: ${c.body}` : ""}`);
     const o = p.scenario.objective;
     const input = {
-        objective: o ? { id: o.id, kind: o.kind, source: cut(o.source, L.refMax), ...(o.operator ? { operator: o.operator } : {}) } : null,
+        objective: o ? { id: o.id, kind: o.kind, source: cut(o.source, L.refMax), ...(o.operator ? { operator: o.operator } : {}) } : plannedObjective(p.scenario, p.knowledge, source),
         actions: { stepCount: Math.min(p.stepCount, L.stepsMax) },
         expected: { text: expected, source },
         observed: p.outcome.explanation,

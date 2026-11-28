@@ -360,7 +360,7 @@ export function sourceOf(
  * `text` names `ref` as a whole token (not as part of a longer ref: "R-1" is not cited by "R-10" or "R-1.2", nor "1.2" by
  * "1.2.3"), ignoring spacing. A full stop ending the sentence is not part of the token.
  */
-function cites(text: string, ref: string): boolean {
+export function cites(text: string, ref: string): boolean {
     const r = normRef(ref);
     if (!r) return false;
     const escaped = r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

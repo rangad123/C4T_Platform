@@ -19,7 +19,8 @@ const NONE = "This run has no findings to check: the AI found none, or the run i
 /** What the finding checked, in words; the engine's reference to its source is under Evidence. */
 function objectiveText(o: FindingRecord["finding"]["objective"]): string {
     if (!o) return "A planned test";
-    return `${kindWord(o.kind)}${o.operator ? ` · ${operatorWord(o.operator)}` : ""}`;
+    // No operator: a planned test, naming the objective its source is (engine explore/finding-objective.ts).
+    return o.operator ? `${kindWord(o.kind)} · ${operatorWord(o.operator)}` : `A planned test · ${kindWord(o.kind)}`;
 }
 
 const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);

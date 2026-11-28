@@ -226,3 +226,36 @@ describe("defectFinding keeps the rule", () => {
         expect(found.finding).toMatchObject({ objective: { ...s.objective!, source: "R-7", operator: "as_stated" }, capture: "captured", modelVersion: "mv-1" });
     });
 });
+
+describe("a planned test's finding names the objective its source is (E7; re-check: 'objective' missing on most page findings)", () => {
+    const outcome = (source: string): Extract<AuthorOutcome, { status: "defect" }> => ({ status: "defect", steps: [], testData: {}, explanation: "The total shows $30.00", capture: "captured", capturedCheck: { source, observed: "$30.00" } });
+    const notRun = { independence: "not_run" as const, replays: [] };
+    const FLOW = { id: "journey-1-checkout", name: "Check out", steps: [{ order: 1, action: "Open the cart" }], preconditions: [], postconditions: ["The order is placed"], sourceType: "requirement" } as never;
+    const knowledge = { modelVersionId: "mv", rules: [RULE], workflows: [FLOW] };
+    const all = objectivesFrom({}, [RULE], [FLOW], { maxObjectives: 10, budget: { steps: 1, minutes: 1, tokens: 1 } }).objectives;
+    const ruleObjective = all.find((o) => o.kind === "rule")!;
+    const flowObjective = all.find((o) => o.kind === "workflow")!;
+    const withJourney = (expectedResults: string[], journey?: string) => ScenarioSchema.parse({ scenarioId: "S-CART", title: "Cart total", description: "d", category: "Cart", expectedResults, ...(journey ? { journey } : {}) });
+
+    it("the rule its failing check cites, or the rule its cited expected result names: that rule's objective, no operator", () => {
+        const byRef = defectFinding({ scenario: withJourney(["The total is $25.00"]), rules: [RULE], outcome: outcome("R-TOTAL"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null, knowledge });
+        expect(byRef.finding?.objective).toEqual({ id: ruleObjective.id, kind: "rule", source: "R-TOTAL" });
+        const byText = defectFinding({ scenario: withJourney(["The total is $25.00 (source: R-TOTAL)"], "Check out"), rules: [RULE], outcome: outcome("expected:1"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null, knowledge });
+        expect(byText.finding?.objective).toEqual({ id: ruleObjective.id, kind: "rule", source: "R-TOTAL" });
+    });
+
+    it("else the stated workflow its journey names, also for an observed-only finding; nothing named: no objective", () => {
+        const flow = defectFinding({ scenario: withJourney(["The total is $25.00"], "check  OUT"), rules: [RULE], outcome: outcome("expected:1"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null, knowledge });
+        expect(flow.finding).toMatchObject({ capture: "observed_only", objective: { id: flowObjective.id, kind: "workflow", source: "journey-1-checkout" } });
+        const none = defectFinding({ scenario: withJourney(["The total is $25.00"], "Browse"), rules: [RULE], outcome: outcome("expected:1"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null, knowledge });
+        expect(none.finding?.objective).toBeNull();
+        const noKnowledge = defectFinding({ scenario: withJourney(["The total is $25.00"], "Check out"), rules: [RULE], outcome: outcome("R-TOTAL"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null });
+        expect(noKnowledge.finding?.objective).toBeNull();
+    });
+
+    it("an objective scenario keeps its own objective and operator", () => {
+        const s = objectiveScenario();
+        const found = defectFinding({ scenario: s, rules: [{ ...RULE, ref: "R-7" }], outcome: outcome("expected:1"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null, knowledge });
+        expect(found.finding?.objective).toMatchObject({ id: s.objective!.id, operator: "as_stated" });
+    });
+});

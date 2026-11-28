@@ -52,6 +52,17 @@ describe("the headline says what differed, not the assertion's words (V10 gap 2)
     });
 });
 
+describe("an access check's finding carries the request it sent (L13; re-check: 40 of 170 layer findings had none)", () => {
+    it("the error's Request lines become the finding's requests, without their bodies; browser responses stay first", () => {
+        const err = "Error: Access control check failed: 1 record may be open to another account\n- [high] A signed-in “alice” user can call GET /api/orders/ord-1001 (HTTP 200)\nRequest: GET /api/orders/ord-1001 -> HTTP 200\nRequest: PUT /api/notes/n3 {\"title\":\"x\"} -> HTTP 200";
+        const f = executionFinding(testOf("R2"), run({ failedStepIndex: 1, steps: [{ index: 1, title: "2. accessDenied", status: "failed", error: err }], responses: [{ method: "GET", path: "/", status: 200 }] as ScriptRun["responses"] }));
+        expect(f.evidence.requests).toEqual(["GET / -> 200", "GET /api/orders/ord-1001 -> 200", "PUT /api/notes/n3 -> 200"]);
+        expect(f.observed).toBe("Error: Access control check failed: 1 record may be open to another account");
+        // No Request line, no browser response: still none (nothing is invented).
+        expect(executionFinding(testOf("R2"), run({ failedStepIndex: 1, steps: [{ index: 1, title: "2", status: "failed", error: "Error: x" }] })).evidence.requests).toEqual([]);
+    });
+});
+
 describe("the steps keep methods, bodies and values (V10 gap 3)", () => {
     it("R3's requests name their method and the check its value; R1's write keeps its body; R10's typed title is there", () => {
         const s = view("R3").steps;

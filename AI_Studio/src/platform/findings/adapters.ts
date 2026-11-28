@@ -125,13 +125,16 @@ function expectationOf(spec: TestSpec, run: Pick<ScriptRun, "failedStepIndex">):
     return { text: redactText(text || spec.title, 2000), source };
 }
 
+/** The failed step's error, else the run's. */
+const failedError = (run: Pick<ScriptRun, "steps" | "error">): string => run.steps.find((st) => st.status === "failed")?.error ?? run.error ?? "";
+
 /** A failed run of an ordinary test (or Phase 4 layer check) as a candidate finding to store (V1; S2 noted none were written). */
 export function executionFinding(test: TestOf, run: ScriptRun): CandidateFindingInput {
     const expected = expectationOf(test.spec, run);
     const capture = expected.source ? "captured" : "observed_only";
     // The first line only: the run's secrets are not known here, and a headline can quote a value (fromCandidate makes it from the
     // verification attempts, which are masked).
-    const observed = ((run.steps.find((st) => st.status === "failed")?.error ?? run.error ?? "").split("\n")[0] ?? "").trim() || `${test.spec.testId} failed.`;
+    const observed = (failedError(run).split("\n")[0] ?? "").trim() || `${test.spec.testId} failed.`;
     // A stored-data check failing after the API accepted its write (the last answer is the read-back): the API and the stored data disagree.
     const write = run.responses.findLast((r) => r.method.toUpperCase() !== "GET");
     const readBack = test.meta?.layer === "storedData" && write && write.status >= 200 && write.status < 300 && run.responses.at(-1)?.method.toUpperCase() === "GET";
@@ -142,7 +145,9 @@ export function executionFinding(test: TestOf, run: ScriptRun): CandidateFinding
         observed,
         evidence: {
             screenshots: [],
-            requests: run.responses.slice(-20).map((x) => `${x.method} ${x.path} -> ${x.status}`),
+            // Plus the requests a check sent itself (an access check's "Request: GET /x -> HTTP 200" lines: not browser responses), without
+            // their bodies (the run's secrets are not known here).
+            requests: [...run.responses.map((x) => `${x.method} ${x.path} -> ${x.status}`), ...sentIn(failedError(run)).map((x) => `${x.method} ${x.path} -> ${x.status ?? "no answer"}`)].slice(-20),
             console: [],
             ...(readBack ? { layers: [{ layer: "api" as const, observed: `${write.method} ${write.path} answered ${write.status}` }, { layer: "stored data" as const, observed }] } : {}),
         },

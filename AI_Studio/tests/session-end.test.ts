@@ -67,6 +67,8 @@ describe("session ends on sign-out (bench-rbac)", () => {
         const seeded = await run("BR-05");
         expect(seeded.title).toBe("“ana” account: the session ends on sign-out");
         expect(seeded.error?.message).toMatch(/^Access control check failed: 1 session may still work after signing out\n- \[high\] After the “ana” account signed out, its old session cookies still opened GET \/api\/me \(HTTP 200\)/);
+        // The request the check sent, on its own line, so the finding carries it (L13: platform/findings/adapters.ts executionFinding).
+        expect(seeded.error?.message).toMatch(/\nRequest: GET \/api\/me -> HTTP 200$/);
         expect(seeded.error?.message).not.toMatch(/sid=|Password1/);
         expect(await run("none")).toEqual({ title: "“ana” account: the session ends on sign-out" });
     }, 180_000);

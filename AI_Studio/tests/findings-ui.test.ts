@@ -405,7 +405,7 @@ describe("a finished exploration with findings", () => {
         const f = row(OBSERVED.observed);
         await pwExpect(f).toHaveAttribute("data-capture", "observed_only");
         await pwExpect(f.getByTestId("finding-capture")).toHaveText("Seen, not kept as a check");
-        await pwExpect(f.getByTestId("finding-objective")).toHaveText("Workflow");
+        await pwExpect(f.getByTestId("finding-objective")).toHaveText("A planned test · Workflow");
         await pwExpect(f.getByTestId("finding-source")).toHaveText("No stated source: the AI’s own expectation");
         await pwExpect(f.getByTestId("finding-confidence")).toContainText(/^Low confidence · /);
         await pwExpect(f.getByRole("link", { name: /Open the saved test/ })).toHaveAttribute("href", `#/tests/${observedTest}`);
