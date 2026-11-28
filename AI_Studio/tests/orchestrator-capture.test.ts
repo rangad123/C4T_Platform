@@ -234,8 +234,9 @@ describe("a defect test carries its candidate finding", () => {
         expect(meta.capture).toBe("captured");
         expect(meta.capturedCheck).toMatchObject({ source: "expected:2", observed: expect.stringContaining("$30.00") });
         const finding = CandidateFindingSchema.parse(meta.finding);
+        // The page walk pursued no objective; its finding names the objective of the rule its expected result cites (E7, finding-objective.ts).
         expect(finding).toMatchObject({
-            objective: null,
+            objective: { id: expect.stringMatching(/^OBJ-/), kind: "rule", source: "R-TOTAL" },
             actions: { stepCount: test.spec.steps.length },
             expected: { text: TIED, source: "expected:2" },
             observed: "The total shows $30.00, not $25.00",
@@ -270,8 +271,10 @@ describe("a defect test carries its candidate finding", () => {
 
         const finding = CandidateFindingSchema.parse(metaOf(test).finding);
         expect((metaOf(test).scenario as Record<string, unknown>).objective).toBeUndefined();
+        // The finding names the engine's objective for the rule it failed, never the model's own ("obj-total").
+        expect(finding.objective?.id).not.toBe("obj-total");
         expect(finding).toMatchObject({
-            objective: null,
+            objective: { id: expect.stringMatching(/^OBJ-/), kind: "rule", source: "R-TOTAL" },
             expected: { text: "The total equals the sum of the lines", source: "R-TOTAL" },
             capture: "captured",
             independence: "independent",
