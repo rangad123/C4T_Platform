@@ -310,3 +310,25 @@ describe("a finding stored from an unsourced database check takes the source of 
         expect(judge({ failedStep: 4, check: "dbCheck", error: "Error: Database check failed: duplicates users(email) any case: 1 more row(s) break it than before the test (0 before, 1 now)." })).toMatchObject({ to: "reproduced", confidence: "low", source: null });
     });
 });
+
+// Lane R6 (ladder L4 shop-1 API-024, shop-3/shop-5 API-048): a reflected-payload check saved before the API test writer stopped writing it
+// for JSON answers (api/test-specs.ts answersJson). Verified on the approved version it failed on every attempt, as it does on any app.
+describe("a payload the test sent, echoed inside a JSON answer, is the test's own check", () => {
+    const XSS = "<script>alert(1)</script>";
+    const api = (expected: string) =>
+        TestSpecSchema.parse({ testId: "API-048", title: 'POST /api/checkout/address: handles injection payloads in "address" safely', kind: "api", category: "security", type: "security", priority: "medium", expectedResults: ["No 5xx and no unescaped reflection of injection payloads"], steps: [
+            { action: "request", method: "POST", path: "/api/checkout/address", body: { address: XSS }, auth: "default" },
+            { action: "assertResponse", check: "statusBelow", expected: 500 },
+            { action: "assertResponse", check: "bodyNotContains", expected },
+        ] });
+    const failed = (body: string, expected = XSS) => ({ outcome: "failed", failedStep: 3, error: `Error: expect(received).not.toContain(expected) // indexOf\n\nExpected substring: not ${JSON.stringify(expected)}\nReceived string:        ${JSON.stringify(body)}`, requests: [] });
+    it("a JSON answer holding the sent payload is the test's own step, in every attempt", () => {
+        const json = JSON.stringify({ address: XSS });
+        expect(ownCheckFault(api(XSS), [failed(json), failed(json), failed(json)])).toMatch(/the answer is JSON/);
+    });
+    it("an HTML answer, a cut-short answer or a text the test never sent stays the application's", () => {
+        expect(ownCheckFault(api(XSS), [failed(`<p>${XSS}</p>`)])).toBeUndefined();
+        expect(ownCheckFault(api(XSS), [failed(JSON.stringify({ address: XSS })), failed(`{"address":"${XSS}`)])).toBeUndefined();
+        expect(ownCheckFault(api('"password"'), [failed(JSON.stringify({ name: "x", password: "Password1!" }), '"password"')])).toBeUndefined();
+    });
+});
