@@ -5,6 +5,7 @@
  */
 import { execSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -207,6 +208,42 @@ describe("ladderReport", () => {
         // A trial whose common flags differ is still called out.
         run("L1", 1, ["--level", "quick"], 1);
         expect(ladderReport(root)).toContain("did not all use the same harness flags");
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it("prices the cost from the trial's own usage records, and counts Phase 4's AI calls where the build tagged them (L10)", () => {
+        const root = tmp();
+        const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+        // usage: [purpose, calls, input, output, cache read]; events: the Phase 4 proposals the trial's jobs announced.
+        const run = (wave: number, usage: Array<[string, number, number, number, number]>, events: string[], cacheColumns = true) => {
+            const out = path.join(root, "L4", `shop-${wave}`);
+            writeTrial(out, "shop", { detected: 1, falsePositives: 0, cost: 0.5, durationMs: 0, reproductionRate: null });
+            fs.mkdirSync(path.join(out, "data"));
+            fs.writeFileSync(path.join(out, "ladder-run.json"), JSON.stringify({ format: 1, rung: "L4", tree: "/t", fingerprint: "fp", app: "shop", wave, flags: [], exitCode: 0 }));
+            const db = new DatabaseSync(path.join(out, "data", "platform.db"));
+            db.exec(`CREATE TABLE generation_jobs (id TEXT, project_id TEXT); CREATE TABLE agent_events (id INTEGER PRIMARY KEY, job_id TEXT, kind TEXT, message TEXT, data_json TEXT, created_at TEXT);
+                CREATE TABLE test_cases (id TEXT, project_id TEXT, test_key TEXT, title TEXT, validation_status TEXT, validation_reason TEXT, generation_meta_json TEXT);
+                CREATE TABLE artifacts (project_id TEXT, kind TEXT, path TEXT, pruned_at TEXT, created_at TEXT);
+                CREATE TABLE ai_prices (model TEXT, input_per_mtok REAL, output_per_mtok REAL${cacheColumns ? ", cached_input_per_mtok REAL, cache_write_per_mtok REAL" : ""});
+                CREATE TABLE ai_usage (job_id TEXT, project_id TEXT, purpose TEXT, model TEXT, calls INTEGER, input_tokens INTEGER, output_tokens INTEGER${cacheColumns ? ", cache_read_tokens INTEGER, cache_write_tokens INTEGER" : ""});
+                INSERT INTO generation_jobs VALUES ('j1', 'p1');`);
+            db.prepare(`INSERT INTO ai_prices VALUES ('m', 0.1, 0.5${cacheColumns ? ", 0.01, NULL" : ""})`).run();
+            for (const [purpose, calls, i, o, cr] of usage) db.prepare(`INSERT INTO ai_usage VALUES ('j1', 'p1', ?, 'm', ?, ?, ?${cacheColumns ? ", ?, 0" : ""})`).run(purpose, calls, i, o, ...(cacheColumns ? [cr] : []));
+            // Another project's spend in the same data is not this trial's.
+            db.prepare(`INSERT INTO ai_usage VALUES ('j2', 'p2', 'authoring', 'm', 9, 9000000, 0${cacheColumns ? ", 0, 0" : ""})`).run();
+            for (const k of events) db.prepare("INSERT INTO agent_events (job_id, kind, message, created_at) VALUES ('j1', ?, '', '')").run(k);
+            db.close();
+        };
+        // $0.10 + $0.50 at list for 1M in / 1M out, plus 1M cache-read input at $0.01: $0.61 for authoring; 2 layers calls at $0.20.
+        run(1, [["authoring", 30, 2_000_000, 1_000_000, 1_000_000], ["layers", 2, 1_000_000, 200_000, 0]], ["invariants_proposed", "db_rules_proposed"]);
+        // A build before the "layers" purpose: the proposals ran, their calls hide in other purposes (not measured, never 0).
+        run(2, [["authoring", 30, 2_000_000, 1_000_000, 0]], ["invariants_proposed"], false);
+        // No Phase 4 proposals at all: 0 calls.
+        run(3, [["authoring", 30, 2_000_000, 1_000_000, 0]], []);
+        const md = ladderReport(root);
+        // Records, not the harness's $0.50: $0.81, $0.70 (no cache prices or columns: all input at the input price), $0.70.
+        expect(md).toContain("| Cost (USD) | $0.70 ($0.70–$0.81) [3/3] |");
+        expect(md).toContain("| Phase 4 AI calls (layers) | 1 (0–2) [2/3] |");
         fs.rmSync(root, { recursive: true, force: true });
     });
 

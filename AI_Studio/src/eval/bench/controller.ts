@@ -663,8 +663,10 @@ async function replayStage(client: PlatformClient, host: BenchAppHost, switches:
     return out;
 }
 
+const REPLAY_POLL_MS = 100;
+
 /** Run these tests once through the platform's run route and read each one's verdict. No model is involved. */
-async function replay(client: PlatformClient, projectId: string, testIds: string[], o: BenchOptions, signal: AbortSignal): Promise<Map<string, ReplayVerdict>> {
+export async function replay(client: PlatformClient, projectId: string, testIds: string[], o: BenchOptions, signal: AbortSignal): Promise<Map<string, ReplayVerdict>> {
     const out = new Map<string, ReplayVerdict>();
     if (!testIds.length) return out;
     // Data changes are allowed in every trial: the replays of risky checks need it (engine/validation/risky.ts).
@@ -682,7 +684,8 @@ async function replay(client: PlatformClient, projectId: string, testIds: string
             await client.call("DELETE", `/api/test-generation/${job.jobId}`).catch(() => undefined);
             throw new Error(signal.aborted ? "Stopped; the replay in progress was stopped on the platform." : "A replay took too long and was stopped.");
         }
-        await sleep(o.pollMs ?? 1000);
+        // A replay job takes 1–3 s and the pin stage runs hundreds of them one after another: a 1 s poll left ≈ 0.5 s idle after each.
+        await sleep(Math.min(o.pollMs ?? REPLAY_POLL_MS, REPLAY_POLL_MS));
     }
     const detail = ok(await client.call("GET", `/api/projects/${projectId}/runs/${job.jobId}`), "Reading a replay");
     for (const t of (detail.tests ?? []) as Array<{ id: string; state: string }>) out.set(t.id, t.state === "passed" || t.state === "failed" || t.state === "finding" ? t.state : "not_run");

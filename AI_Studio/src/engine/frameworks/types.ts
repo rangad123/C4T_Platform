@@ -92,6 +92,8 @@ export interface ExecutionOptions {
      * cannot be masked). Unset: every test is recorded, as before.
      */
     video?: false;
+    /** Playwright frameworks only: false records no trace, even for a failing test. Deliberate-fault runs set it (their traces are never kept). */
+    trace?: false;
     /**
      * Playwright frameworks only (Phase 5 hook H1, verification): run the batch this many times (1 to 5), each attempt a run of its own in
      * a fresh browser. Results come attempt by attempt, each run's first note saying which (validation/runner.ts attemptNote). Unset: once.

@@ -18,7 +18,10 @@
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { costOf, type Price } from "../../engine/llm/usage.js";
 import { effectiveness, readSavedTrial, type EntryTest } from "./effectiveness.js";
 import type { BenchAppResult } from "./schema.js";
 import { readResult, trialFile } from "./cli.js";
@@ -175,11 +178,54 @@ interface Trial {
     status: string;
     app_?: BenchAppResult;
     effectiveness?: ReturnType<typeof effectiveness>;
+    usage?: TrialUsage;
+}
+
+/** A trial's AI use from its own platform data. */
+export interface TrialUsage {
+    /** The usage rows priced with the trial's own price table, as the platform's usage page prices them; null: a model has no price. */
+    cost: number | null;
+    /** Calls under the "layers" purpose (Phase 4's invariant and stored-data proposals, L10). Undefined: the trial made those proposals
+     * (their events are there) but its build did not count them under their own purpose (before 85b4a370). */
+    layersCalls?: number;
+}
+
+/**
+ * The AI use the trial's platform data recorded for the project. The harness's own cost counted only the plan and creation jobs on the
+ * older rungs (shop L3 wave 1: 1,044 calls where the data holds 1,646), so the report prices the records themselves.
+ */
+export function trialUsage(dataDir: string, projectId: string): TrialUsage {
+    // As effectiveness.ts loads it: the test runner's bundler does not know node:sqlite as a built-in.
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const db = new DatabaseSync(`${pathToFileURL(path.join(dataDir, "platform.db")).href}?mode=ro`, { readOnly: true });
+    try {
+        const has = (table: string, col: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
+        const opt = (table: string, col: string) => (has(table, col) ? col : "NULL");
+        const prices = new Map(
+            (db.prepare(`SELECT model, input_per_mtok, output_per_mtok, ${opt("ai_prices", "cached_input_per_mtok")} AS cr, ${opt("ai_prices", "cache_write_per_mtok")} AS cw FROM ai_prices`).all() as Array<{ model: string; input_per_mtok: number; output_per_mtok: number; cr: number | null; cw: number | null }>).map(
+                (r): [string, Price] => [r.model, { inputPerMTok: r.input_per_mtok, outputPerMTok: r.output_per_mtok, ...(r.cr === null ? {} : { cachedInputPerMTok: r.cr }), ...(r.cw === null ? {} : { cacheWritePerMTok: r.cw }) }],
+            ),
+        );
+        const rows = db
+            .prepare(`SELECT model, purpose, SUM(calls) AS calls, SUM(input_tokens) AS i, SUM(output_tokens) AS o, SUM(COALESCE(${opt("ai_usage", "cache_read_tokens")}, 0)) AS cr, SUM(COALESCE(${opt("ai_usage", "cache_write_tokens")}, 0)) AS cw FROM ai_usage WHERE project_id = ? GROUP BY model, purpose`)
+            .all(projectId) as Array<{ model: string; purpose: string; calls: number; i: number; o: number; cr: number; cw: number }>;
+        let cost: number | null = 0;
+        for (const r of rows) {
+            const price = prices.get(r.model);
+            if (!price) cost = r.i + r.o > 0 ? null : cost;
+            else if (cost !== null) cost += costOf(r.i, r.o, price, { read: r.cr, write: r.cw });
+        }
+        const layers = rows.filter((r) => r.purpose === "layers").reduce((n, r) => n + r.calls, 0);
+        const proposals = (db.prepare("SELECT COUNT(*) AS n FROM agent_events e JOIN generation_jobs j ON j.id = e.job_id WHERE j.project_id = ? AND e.kind IN ('invariants_proposed', 'db_rules_proposed')").get(projectId) as { n: number }).n;
+        return { cost, ...(layers > 0 || proposals === 0 ? { layersCalls: layers } : {}) };
+    } finally {
+        db.close();
+    }
 }
 
 type Unit = "count" | "rate" | "usd" | "min";
 /** The brief's 10 metrics (some in two readings) and the trial's time; undefined: not measured, null: measured without a value. */
-const ROWS: Array<[string, Unit, (t: Required<Pick<Trial, "app_" | "effectiveness">>) => number | null | undefined]> = [
+const ROWS: Array<[string, Unit, (t: Required<Pick<Trial, "app_" | "effectiveness">> & Pick<Trial, "usage">) => number | null | undefined]> = [
     ["Known (effective maximum)", "count", ({ app_: a }) => a.metrics.reachable ?? a.metrics.seeded],
     ["Confirmed (detected)", "count", ({ app_: a }) => a.metrics.detected],
     ["Missed", "count", ({ app_: a }) => a.metrics.missed],
@@ -188,13 +234,19 @@ const ROWS: Array<[string, Unit, (t: Required<Pick<Trial, "app_" | "effectivenes
     ["Reproduction rate (verification)", "rate", ({ effectiveness: e }) => (e.reproduction.verification.measured ? e.reproduction.verification.value : undefined)],
     ["Mutation score", "rate", ({ effectiveness: e }) => (e.mutationScore.measured ? e.mutationScore.value : undefined)],
     ["Time to first confirmed seed (min)", "min", ({ effectiveness: e }) => (e.timeToFirstConfirmedSeed.measured ? (e.timeToFirstConfirmedSeed.value === null ? null : e.timeToFirstConfirmedSeed.value / 60_000) : undefined)],
-    ["Cost (USD)", "usd", ({ app_: a }) => a.metrics.cost],
+    // From the trial's usage records when its data is there (trialUsage), else the harness's figure.
+    ["Cost (USD)", "usd", ({ app_: a, usage: u }) => u?.cost ?? a.metrics.cost],
+    // L10: Phase 4's AI calls per trial (target ≤ 15).
+    ["Phase 4 AI calls (layers)", "count", ({ usage: u }) => u?.layersCalls],
     ["Suite stability", "rate", ({ effectiveness: e }) => (e.stability.measured ? e.stability.value : undefined)],
     ["Workflow coverage (harness)", "rate", ({ effectiveness: e }) => e.workflowCoverage.catalogue.value],
     ["Workflow coverage (coverage record)", "rate", ({ effectiveness: e }) => (e.workflowCoverage.record.measured ? e.workflowCoverage.record.value : undefined)],
     ["Time (min)", "min", ({ app_: a }) => a.metrics.durationMs / 60_000],
     // Phase 4's L10 on L2 against L4 (LADDER-FLAGS.md): the trial without what verification and root cause added (verify-score.ts `added`).
-    ["Cost without verification (USD)", "usd", ({ app_: a }) => (a.metrics.cost === null || a.verification?.added.cost === null ? null : a.metrics.cost - (a.verification?.added.cost ?? 0))],
+    ["Cost without verification (USD)", "usd", ({ app_: a, usage: u }) => {
+        const cost = u?.cost ?? a.metrics.cost;
+        return cost === null || a.verification?.added.cost === null ? null : cost - (a.verification?.added.cost ?? 0);
+    }],
     ["Time without verification (min)", "min", ({ app_: a }) => (a.metrics.durationMs - (a.verification?.added.durationMs ?? 0)) / 60_000],
 ];
 const fmt = (v: number, u: Unit) => (u === "rate" ? `${Math.round(v * 100)}%` : u === "usd" ? `$${v.toFixed(2)}` : `${+v.toFixed(u === "min" ? 1 : 2)}`);
@@ -219,6 +271,7 @@ export function ladderTrials(out: string): Trial[] {
                     const saved = a.projectId && fs.existsSync(path.join(data, "platform.db")) ? readSavedTrial(data, a.projectId) : undefined;
                     t.app_ = a;
                     t.effectiveness = effectiveness(a, saved, raw.entries?.find((e) => e.projectId === a.projectId)?.tests);
+                    if (saved) t.usage = trialUsage(data, a.projectId!);
                     t.status = a.status;
                 } else t.status = `the result has no ${rec.app}`;
             }
@@ -244,7 +297,7 @@ export function ladderReport(out: string): string {
         const rungs = [...new Set(trials.filter((t) => t.app === app).map((t) => t.rung))];
         L.push(`## ${app}`, "", "Median (range) [trials that measured it / trials]; unfinished trials count in the second number only.", "", `| Metric | ${rungs.join(" | ")} |`, `|---|${rungs.map(() => "---|").join("")}`);
         const of = (rung: string) => trials.filter((t) => t.app === app && t.rung === rung);
-        const values = (rung: string, get: (typeof ROWS)[number][2]) => of(rung).flatMap((t) => (t.app_ && t.effectiveness ? [get({ app_: t.app_, effectiveness: t.effectiveness })] : []));
+        const values = (rung: string, get: (typeof ROWS)[number][2]) => of(rung).flatMap((t) => (t.app_ && t.effectiveness ? [get({ app_: t.app_, effectiveness: t.effectiveness, usage: t.usage })] : []));
         const cell = (rung: string, get: (typeof ROWS)[number][2], unit: Unit) => {
             const all = values(rung, get);
             const nums = all.filter((v): v is number => typeof v === "number");
