@@ -445,7 +445,7 @@ describe('Phase 5 scenarios', () => {
       prisma.notification.findFirst({
         where: {
           userId: w.testerActive.id,
-          title: 'Please re-run a test case',
+          title: { startsWith: 'Retest after a fix: ' },
           createdAt: { gte: askedSince },
         },
       }),
@@ -837,7 +837,7 @@ describe('Phase 5 scenarios', () => {
           prisma.notification.findFirst({
             where: {
               userId: w.testerActive.id,
-              title: 'Please re-run a test case',
+              title: { startsWith: 'Retest after a fix: ' },
               body: { contains: 'FAC pay with UPI' },
             },
           }),

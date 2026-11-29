@@ -115,7 +115,7 @@ export function applyRules(input: {
   return { sent, skipped }
 }
 
-/** Title and body of each event (plain, one line each). */
+/** Title (what happened) and body (what to do) of each event. */
 export function copyOf(
   e: TriageEvent,
   f: { reference: string; title: string; projectTitle: string },
@@ -139,7 +139,10 @@ export function copyOf(
       return { title: `New duplicates on ${ref}`, body: `${parts.join('; ')}.` }
     }
     case 'awaitingReview':
-      return { title: `Issues are waiting for your review in ${f.projectTitle}.` }
+      return {
+        title: `Issues need a decision in ${f.projectTitle}`,
+        body: 'Open bug triage to decide on each one.',
+      }
     case 'assigned':
       return { title: `${ref} was assigned to you`, body: f.title }
     case 'retestFailed':
@@ -147,13 +150,16 @@ export function copyOf(
         title: `A retest failed on ${ref}`,
         body:
           e.via === 'execution'
-            ? 'A related test case failed after the fix.'
-            : 'A reporter reopened their report after the fix.',
+            ? 'A related test case failed after the fix. Check the fix.'
+            : 'A reporter reopened their report after the fix. Check the fix.',
       }
     case 'reopened':
       return {
         title: `${ref} was reopened`,
-        body: e.via === 'newReport' ? 'The same defect was reported again after the fix.' : f.title,
+        body:
+          e.via === 'newReport'
+            ? 'The same bug was reported again after the fix. Check the fix.'
+            : f.title,
       }
   }
 }

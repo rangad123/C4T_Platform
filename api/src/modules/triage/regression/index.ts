@@ -109,12 +109,20 @@ export async function sendRetestAsks(issueId: string): Promise<{ sent: string[] 
       asks.set(key, ask)
     }
   }
+  const project = await prisma.project.findUnique({
+    where: { id: sent.projectId },
+    select: { title: true },
+  })
   for (const a of asks.values()) {
+    const more = a.titles.length - 1
     await createNotifications([a.testerId], {
       type: 'PROJECT_ASSIGNED',
-      title: 'Please re-run a test case',
-      body: `A fix is ready for retesting. Please re-run: ${a.titles.join(', ')}.`,
+      title: `Retest after a fix: ${a.titles[0]}${more > 0 ? ` and ${more} more` : ''}`,
+      body: `A bug was fixed in ${project?.title ?? 'your project'}. Please run these test cases again: ${a.titles.join(', ')}.`,
       link: `/app/tester/projects/${sent.projectId}?buildId=${a.buildId}&section=testing`,
+      action: 'Open your test cases',
+      // Owner 2026-11-29: a retest request is work, so it always shows in the app.
+      alwaysInApp: true,
     })
   }
   return { sent: [...new Set([...asks.values()].map((a) => a.testerId))] }

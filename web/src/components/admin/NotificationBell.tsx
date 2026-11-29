@@ -6,6 +6,8 @@ import { Icon } from '@/components/ds/core/Icon'
 import { formatDateTime } from '@/lib/admin/format'
 import { notificationTypeLabel } from '@/lib/notifications/labels'
 
+const PANEL_WIDTH = 360
+
 interface NotificationItem {
   id: string
   type: string
@@ -40,6 +42,8 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
   const [unread, setUnread] = useState(initialUnread)
   const [items, setItems] = useState<NotificationItem[] | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  // Negative `right` that keeps the panel 16px inside the viewport when the bell sits mid-header (phones).
+  const [shift, setShift] = useState(0)
   const router = useRouter()
 
   /**
@@ -137,7 +141,13 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
     <div ref={wrapRef} style={{ position: 'relative' }}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const bellRight = wrapRef.current?.getBoundingClientRect().right ?? 0
+          const vw = document.documentElement.clientWidth
+          const width = Math.min(PANEL_WIDTH, vw - 32)
+          setShift(bellRight - Math.min(vw - 16, Math.max(bellRight, width + 16)))
+          setOpen((v) => !v)
+        }}
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
@@ -192,9 +202,9 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
           style={{
             position: 'absolute',
             top: 'calc(100% + 8px)',
-            right: 0,
+            right: shift,
             zIndex: 40,
-            width: 360,
+            width: PANEL_WIDTH,
             maxWidth: 'calc(100vw - 32px)',
             maxHeight: 420,
             overflowY: 'auto',

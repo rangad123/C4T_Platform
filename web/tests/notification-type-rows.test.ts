@@ -22,3 +22,14 @@ test('admin and customer panels (no portal) keep the TRIAGE row', () => {
     ['BUG_REPORTED', 'TRIAGE', 'MESSAGE_RECEIVED'],
   )
 })
+
+test('hints: TRIAGE says what it covers; PROJECT_ASSIGNED mentions retests only for testers', async () => {
+  const { typeHint } = await import('@/lib/settings/notification-type-rows')
+  assert.match(typeHint('TRIAGE') ?? '', /^Critical issues, .*failed retests/)
+  assert.equal(
+    typeHint('PROJECT_ASSIGNED', 'tester'),
+    'Also retest requests, which always show in the app.',
+  )
+  assert.equal(typeHint('PROJECT_ASSIGNED'), undefined)
+  assert.equal(typeHint('BUG_REPORTED', 'tester'), undefined)
+})

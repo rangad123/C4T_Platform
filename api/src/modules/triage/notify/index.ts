@@ -157,15 +157,14 @@ export async function deliverTriage(e: TriageEvent): Promise<Delivery> {
     title: issue.title,
     projectTitle: issue.project.title,
   })
+  const review = e.kind === 'awaitingReview'
   await createNotifications(result.sent, {
     type: NotificationType.TRIAGE,
     title: copy.title,
-    ...(copy.body ? { body: copy.body } : {}),
+    body: copy.body,
     // Portal-agnostic links, resolved per role at click time (web resolve-link).
-    link:
-      e.kind === 'awaitingReview'
-        ? `/app/triage?projectId=${issue.projectId}`
-        : `/app/triage/${issue.id}`,
+    link: review ? `/app/triage?projectId=${issue.projectId}` : `/app/triage/${issue.id}`,
+    ...(review ? { action: 'Open bug triage' } : {}),
     metadata: { triageIssueId: issue.id, projectId: issue.projectId, event: e.kind, key },
   })
   return result

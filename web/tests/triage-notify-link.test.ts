@@ -48,5 +48,5 @@ test('a project triage link opens that project in the workspace, per role', asyn
 
 test('labels: the bell and the preferences panel name TRIAGE', async () => {
   const { notificationTypeLabel } = await import('@/lib/notifications/labels')
-  assert.equal(notificationTypeLabel('TRIAGE'), 'Triage')
+  assert.equal(notificationTypeLabel('TRIAGE'), 'Bug triage')
 })

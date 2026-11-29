@@ -21,7 +21,7 @@ const TYPE_LABELS: Record<string, string> = {
   TRANSACTION_UPDATED: 'Payment',
   TESTER_STATUS_CHANGED: 'Account',
   SYSTEM: 'System',
-  TRIAGE: 'Triage',
+  TRIAGE: 'Bug triage',
 }
 
 export function notificationTypeLabel(type: string): string {

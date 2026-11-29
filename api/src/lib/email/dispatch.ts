@@ -36,6 +36,8 @@ export interface NotificationEmailInput {
   title: string
   body?: string | null
   link?: string | null
+  /** Overrides the policy's button label for this notice. */
+  action?: string
   /**
    * Captured immediately BEFORE the notification rows were written.
    *
@@ -128,7 +130,7 @@ async function run(input: NotificationEmailInput): Promise<void> {
             heading: input.title,
             paragraphs: greeting ? [`Hi ${greeting},`] : [],
             quote: body,
-            ...(url ? { action: { label: policy.action, url } } : {}),
+            ...(url ? { action: { label: input.action ?? policy.action, url } } : {}),
           },
           { reason: EMAIL_REASON, unsubscribeUrl: optOut },
         )

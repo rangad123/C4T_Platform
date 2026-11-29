@@ -48,6 +48,10 @@ export async function createNotification(input: {
   title: string
   body?: string
   link?: string
+  /** Email button label, when the type's default (lib/email/policy.ts) does not fit this notice. */
+  action?: string
+  /** Written even when the recipient turned this type off in the app (work they must do); email still follows their choice. */
+  alwaysInApp?: boolean
   metadata?: Prisma.InputJsonValue
 }): Promise<void> {
   // Captured before the write — the throttle needs to tell an EARLIER unread
@@ -56,7 +60,7 @@ export async function createNotification(input: {
 
   try {
     // Muted in the app: no row. Email is its own choice, checked in dispatch.
-    const muted = await mutedInApp([input.userId], input.type)
+    const muted = input.alwaysInApp ? new Set() : await mutedInApp([input.userId], input.type)
     if (!muted.has(input.userId))
       await prisma.notification.create({
         data: {
@@ -83,6 +87,7 @@ export async function createNotification(input: {
     title: input.title,
     body: input.body,
     link: input.link,
+    action: input.action,
     cutoff,
   })
 }
@@ -98,7 +103,7 @@ export async function createNotifications(
   const cutoff = new Date()
 
   try {
-    const muted = await mutedInApp(unique, input.type)
+    const muted = input.alwaysInApp ? new Set() : await mutedInApp(unique, input.type)
     await prisma.notification.createMany({
       data: unique
         .filter((userId) => !muted.has(userId))
@@ -125,6 +130,7 @@ export async function createNotifications(
     title: input.title,
     body: input.body,
     link: input.link,
+    action: input.action,
     cutoff,
   })
 }

@@ -1,11 +1,11 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as NotificationsService from '../../src/modules/notifications/notifications.service.js'
 
-const sent = vi.hoisted(() => [] as { to: string; subject: string }[])
+const sent = vi.hoisted(() => [] as { to: string; subject: string; text: string }[])
 vi.mock('../../src/lib/mailer.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  sendMail: vi.fn((message: { to: string; subject: string }) => {
-    sent.push({ to: message.to, subject: message.subject })
+  sendMail: vi.fn((message: { to: string; subject: string; text: string }) => {
+    sent.push({ to: message.to, subject: message.subject, text: message.text })
     return Promise.resolve()
   }),
 }))
@@ -151,7 +151,7 @@ describe("each event reaches exactly the table's recipients; testers never", () 
       (n) => (n.metadata as { event: string }).event === 'awaitingReview',
     )!
     expect(review.link).toBe(`/app/triage?projectId=${w.projectA.id}`)
-    expect(review.title).toMatch(/waiting for your review/)
+    expect(review.title).toMatch(/^Issues need a decision in /)
     expect(await deliverTriage({ kind: 'duplicates', issueId, attached: 0, proposed: 0 })).toEqual({
       sent: [],
       skipped: [],
@@ -339,6 +339,27 @@ describe('rules', () => {
         .sent,
     ).toEqual([pm.id])
     expect(await triageRows({ userId: pm.id })).toHaveLength(12)
+  })
+
+  it('email: the button names where the link goes (bug triage for a review, else the issue)', async () => {
+    const { issueId } = await issueWithAssignee()
+    sent.length = 0
+    await deliverTriage({ kind: 'awaitingReview', issueId })
+    await eventually(
+      () => Promise.resolve(sent.length),
+      (n) => n > 0,
+    )
+    expect(sent[0]!.subject).toBe('Issues need a decision in Project A')
+    expect(sent[0]!.text).toContain('Open bug triage')
+    expect(sent[0]!.text).not.toContain('Open the issue')
+
+    sent.length = 0
+    await deliverTriage({ kind: 'duplicates', issueId, attached: 1, proposed: 0 })
+    await eventually(
+      () => Promise.resolve(sent.length),
+      (n) => n > 0,
+    )
+    expect(sent[0]!.text).toContain('Open the issue')
   })
 
   it('R5: in-app off writes no row (email follows its own choice); email off writes a row and sends no mail', async () => {

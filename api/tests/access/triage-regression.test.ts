@@ -20,6 +20,14 @@ import { placeReport } from '../../src/modules/triage/match/index.js'
  * notifications are read back from the database. Nothing in P4R may move a status.
  */
 
+const mailed = vi.hoisted(() => [] as { to: string; subject: string }[])
+vi.mock('../../src/lib/mailer.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  sendMail: vi.fn((m: { to: string; subject: string }) => {
+    mailed.push({ to: m.to, subject: m.subject })
+    return Promise.resolve()
+  }),
+}))
 const notified = vi.hoisted(() => [] as unknown[])
 vi.mock('../../src/modules/triage/notify/index.js', async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>()
@@ -216,7 +224,7 @@ describe('asking testers', () => {
       prisma.notification.findFirst({
         where: {
           userId: w.testerActive.id,
-          title: 'Please re-run a test case',
+          title: 'Retest after a fix: UPI pay',
           createdAt: { gte: since },
         },
       }),
@@ -225,12 +233,14 @@ describe('asking testers', () => {
       type: 'PROJECT_ASSIGNED',
       link: `/app/tester/projects/${w.projectA.id}?buildId=${w.projectA.buildId}&section=testing`,
     })
-    expect(note.body).toContain('UPI pay')
+    expect(note.body).toBe(
+      'A bug was fixed in Project A. Please run these test cases again: UPI pay.',
+    )
     await settle()
     for (const other of [w.testerInvited.id, w.testerUnassigned.id]) {
       expect(
         await prisma.notification.count({
-          where: { userId: other, title: 'Please re-run a test case' },
+          where: { userId: other, title: { startsWith: 'Retest after a fix' } },
         }),
       ).toBe(0)
     }
@@ -245,6 +255,70 @@ describe('asking testers', () => {
     // The round lists the case as covered; a case with nobody eligible is listed as unassigned.
     const reg = await loadRegression(issueId, { testCases: true })
     expect(reg.rounds[0]!.unassignedCaseIds).toEqual([])
+  })
+
+  it('one ask per tester names the first case and how many more', async () => {
+    const { issueId, bug } = await makeIssue(w)
+    const cases = [await testCase('Card pay'), await testCase('Wallet pay')]
+    for (const c of cases) await run(c.id, 'PASS', { bugId: bug.id })
+    await prisma.testCaseAssignment.createMany({
+      data: cases.map((c) => ({ testCaseId: c.id, testerId: w.testerActive.id })),
+    })
+    const since = new Date()
+    for (const action of ['CONFIRM', 'MARK_FIXED', 'SEND_RETEST'])
+      await decide(issueId, { action }).expect(200)
+    const note = await waitFor('retest ask', () =>
+      prisma.notification.findFirst({
+        where: { userId: w.testerActive.id, type: 'PROJECT_ASSIGNED', createdAt: { gte: since } },
+      }),
+    )
+    expect(note.title).toMatch(/^Retest after a fix: (Card|Wallet) pay and 1 more$/)
+    expect(note.body).toMatch(/^A bug was fixed in Project A\. Please run these test cases again: /)
+  })
+
+  it('invitations off in the app: the retest ask still shows in the app; email follows the email choice', async () => {
+    const asked = async (title: string) => {
+      const { issueId, bug } = await makeIssue(w)
+      const c = await testCase(title)
+      await run(c.id, 'PASS', { bugId: bug.id })
+      await prisma.testCaseAssignment.create({
+        data: { testCaseId: c.id, testerId: w.testerActive.id },
+      })
+      mailed.length = 0
+      for (const action of ['CONFIRM', 'MARK_FIXED', 'SEND_RETEST'])
+        await decide(issueId, { action }).expect(200)
+      await waitFor('retest ask', () =>
+        prisma.notification.findFirst({
+          where: { userId: w.testerActive.id, title: `Retest after a fix: ${title}` },
+        }),
+      )
+      await settle()
+      return mailed
+        .filter((m) => m.to === w.testerActive.email && m.subject.startsWith('Retest after a fix'))
+        .map((m) => m.subject)
+    }
+    const pref = { userId: w.testerActive.id, type: 'PROJECT_ASSIGNED' as const }
+    await prisma.notificationPreference.upsert({
+      where: { userId_type: pref },
+      create: { ...pref, inApp: false, email: true },
+      update: { inApp: false, email: true },
+    })
+    try {
+      expect(await asked('Muted in app')).toEqual(['Retest after a fix: Muted in app'])
+
+      // Read, so the email throttle is out of the picture: no mail now means the email choice held.
+      await prisma.notification.updateMany({
+        where: { userId: w.testerActive.id },
+        data: { readAt: new Date() },
+      })
+      await prisma.notificationPreference.update({
+        where: { userId_type: pref },
+        data: { email: false },
+      })
+      expect(await asked('Muted everywhere')).toEqual([])
+    } finally {
+      await prisma.notificationPreference.delete({ where: { userId_type: pref } })
+    }
   })
 
   it('a deleted tester still on the roster gets no ask, and the case counts as unassigned', async () => {

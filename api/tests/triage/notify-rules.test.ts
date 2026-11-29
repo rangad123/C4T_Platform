@@ -147,8 +147,24 @@ describe('copy', () => {
     expect(copyOf({ kind: 'duplicates', issueId: I, attached: 0, proposed: 1 }, f).body).toBe(
       '1 possible duplicate to review.',
     )
-    expect(copyOf({ kind: 'awaitingReview', issueId: I }, f).title).toBe(
-      'Issues are waiting for your review in Shop.',
+    expect(copyOf({ kind: 'awaitingReview', issueId: I }, f)).toEqual({
+      title: 'Issues need a decision in Shop',
+      body: 'Open bug triage to decide on each one.',
+    })
+  })
+
+  it('a failed retest and a reopen by a new report say to check the fix', () => {
+    const f = { reference: 'TRI-1', title: 'Pay fails', projectTitle: 'Shop' }
+    expect(copyOf({ kind: 'retestFailed', issueId: I, via: 'execution' }, f)).toEqual({
+      title: 'A retest failed on TRI-1',
+      body: 'A related test case failed after the fix. Check the fix.',
+    })
+    expect(copyOf({ kind: 'retestFailed', issueId: I, via: 'report' }, f).body).toBe(
+      'A reporter reopened their report after the fix. Check the fix.',
     )
+    expect(copyOf({ kind: 'reopened', issueId: I, via: 'newReport' }, f)).toEqual({
+      title: 'TRI-1 was reopened',
+      body: 'The same bug was reported again after the fix. Check the fix.',
+    })
   })
 })

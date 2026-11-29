@@ -3,7 +3,7 @@ import { Checkbox } from '@/components/ds/forms/Checkbox'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { serverFetchOrNull } from '@/lib/api/server'
 import { setNotificationTypesAction } from '@/lib/settings/notification-types'
-import { typesShownIn } from '@/lib/settings/notification-type-rows'
+import { typeHint, typesShownIn } from '@/lib/settings/notification-type-rows'
 
 interface TypePreference {
   type: string
@@ -70,6 +70,7 @@ export async function NotificationTypesPanel({
         >
           {types.map((pref) => {
             const label = LABELS[pref.type] ?? pref.type
+            const hint = typeHint(pref.type, portal)
             return (
               <li
                 key={pref.type}
@@ -85,6 +86,17 @@ export async function NotificationTypesPanel({
                   {label}
                   {pref.essential ? (
                     <span style={{ color: 'var(--text-muted)' }}> · always on</span>
+                  ) : null}
+                  {hint ? (
+                    <span
+                      style={{
+                        display: 'block',
+                        color: 'var(--text-muted)',
+                        fontSize: 'var(--type-caption-size)',
+                      }}
+                    >
+                      {hint}
+                    </span>
                   ) : null}
                 </span>
                 {pref.essential ? null : (
