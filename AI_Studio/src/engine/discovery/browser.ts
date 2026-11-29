@@ -11,6 +11,7 @@ import { chromium, type Browser, type BrowserContext, type Dialog, type Page, ty
 import type { SiteNote } from "../memory/notes.js";
 import { installOverlayHandlers, overlayRules } from "../web/interruptions.js";
 import { GuardProxy, privateTargetsBlocked } from "./guard-proxy.js";
+import { CHROMIUM_LAUNCH_ARGS, NO_WINDOW } from "../browsers/choice.js";
 import { NetworkInterceptor } from "./network.js";
 
 export interface SessionOptions {
@@ -295,13 +296,13 @@ export function shouldBlockNavigation(req: NavigationRequestLike, allowed: Reado
 }
 
 /** The installed Chrome or Edge an exploration opens instead of Playwright's Chromium (a runner's browser setting, round 51). Unset: Chromium. */
-let chromiumChoice: { channel?: string; executablePath?: string } = {};
+let chosen: { channel?: string; executablePath?: string } = {};
 export function useChromium(choice: { channel?: string; executablePath?: string }): void {
-    chromiumChoice = { ...(choice.channel ? { channel: choice.channel } : {}), ...(choice.executablePath ? { executablePath: choice.executablePath } : {}) };
+    chosen = { ...(choice.channel ? { channel: choice.channel } : {}), ...(choice.executablePath ? { executablePath: choice.executablePath } : {}) };
 }
+/** The browser launchChromium opens (empty: Playwright's own Chromium), so preflight and the size checks judge that same browser. */
+export const chromiumChoice = (): { channel?: string; executablePath?: string } => ({ ...chosen });
 
-/** What a visible launch says when this computer cannot show a window (no X server or Wayland, no desktop session). */
-const NO_WINDOW = /x ?server|display|wayland|ozone|headed|desktop|session/i;
 let onNoWindow: (() => void) | undefined;
 let windowFailed = false;
 /**
@@ -314,7 +315,7 @@ export function fallBackToHidden(fn: (() => void) | undefined): void {
 }
 
 export async function launchChromium(headless = true): Promise<Browser> {
-    const launch = (h: boolean) => chromium.launch({ headless: h, args: ["--no-sandbox", "--disable-setuid-sandbox"], ...chromiumChoice });
+    const launch = (h: boolean) => chromium.launch({ headless: h, args: CHROMIUM_LAUNCH_ARGS, ...chosen });
     if (headless || !onNoWindow) return launch(headless);
     if (windowFailed) return launch(true);
     try {

@@ -9,7 +9,7 @@
 import type { AccessibilityOutcome, A11yIssue } from "../agent-outcomes/accessibility.js";
 import type { ApiOutcome } from "../agent-outcomes/api.js";
 import type { PerformanceOutcome } from "../agent-outcomes/performance.js";
-import type { ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
+import { testedPages, testedSizes, type ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
 import type { SecurityOutcome } from "../agent-outcomes/security.js";
 import type { UxOutcome } from "../agent-outcomes/ux.js";
 import type { AgentId } from "../testing-agents.js";
@@ -223,8 +223,9 @@ export function checkedItems(agentId: AgentId, outcome: unknown): { noun: string
         }
         case "responsive-ui": {
             const r = o as unknown as ResponsiveOutcome;
-            const sizes = arr(r.viewports).map((v) => v.label);
-            return { noun: "page", plural: "pages", items: uniq(arr(r.pages).map((p) => p.path)), ...(sizes.length ? { extra: `at ${sizes.length === 1 ? "one screen size" : `${sizes.length} screen sizes`} (${listWords(sizes)})` } : {}) };
+            // Only what really ran (PF4): a size or page where nothing ran is not "checked".
+            const sizes = testedSizes({ viewports: arr(r.viewports), pages: arr(r.pages) }).map((v) => v.label);
+            return { noun: "page", plural: "pages", items: uniq(testedPages({ pages: arr(r.pages) }).map((p) => p.path)), ...(sizes.length ? { extra: `at ${sizes.length === 1 ? "one screen size" : `${sizes.length} screen sizes`} (${listWords(sizes)})` } : {}) };
         }
         case "ux":
             return { noun: "page", plural: "pages", items: uniq(arr((o as unknown as UxOutcome).pages).filter((p) => p.state !== "not-checked").map((p) => p.path)) };

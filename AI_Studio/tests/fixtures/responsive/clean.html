@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>T</title><style>*{box-sizing:border-box}body{margin:0;font:16px/1.5 sans-serif}main{padding:16px}</style>
+<style>
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;border-bottom:1px solid #ccc}
+nav ul{display:flex;gap:16px;list-style:none;margin:0;padding:0}
+nav a{display:inline-block;padding:12px 8px}
+#menu-btn{display:none;min-width:44px;min-height:44px}
+img{max-width:100%;height:auto;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;min-width:600px}td,th{border:1px solid #ccc;padding:8px}
+input,select,textarea{width:100%;padding:10px;font-size:16px}label{display:block;margin-top:12px}
+button{min-height:44px;min-width:44px;padding:8px 16px}
+dialog{max-height:90dvh;overflow-y:auto;width:min(90vw,500px)}
+[role=tablist]{display:flex;gap:8px;overflow-x:auto}
+@media (max-width:767px){#menu-btn{display:block}nav ul{display:none;position:absolute;top:60px;left:0;right:0;flex-direction:column;background:#fff;padding:8px 16px}nav ul.open{display:flex}}
+</style></head><body>
+<header><strong>Shop</strong><nav aria-label="Main"><button id="menu-btn" aria-expanded="false" aria-controls="links" aria-label="Menu">Menu</button><ul id="links"><li><a href="/clean.html">Home</a></li><li><a href="/about">About</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/contact">Contact</a></li></ul></nav></header>
+<main>
+<h1>Welcome to the shop</h1>
+<div class="grid"><section><h2>Fresh</h2><p>Everything here fits any screen width without trouble.</p></section><section><h2>Fast</h2><img alt="Photo" width="400" height="200" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Crect width='400' height='200' fill='%23088'/%3E%3C/svg%3E"></section></div>
+<div role="tablist"><button role="tab" aria-selected="true" aria-controls="p1" id="t1">Details</button><button role="tab" aria-selected="false" aria-controls="p2" id="t2">Reviews</button></div>
+<div role="tabpanel" id="p1">Details text</div><div role="tabpanel" id="p2" hidden>Reviews text</div>
+<div class="scroll"><table><tr><th>Item</th><th>Price</th><th>Stock</th><th>Notes</th></tr><tr><td>A</td><td>1</td><td>2</td><td>none</td></tr></table></div>
+<form onsubmit="return false"><label for="email">Email</label><input id="email" name="email" type="email"><label for="msg">Message</label><textarea id="msg" name="msg"></textarea><button type="submit">Send</button></form>
+<p><button type="button" aria-haspopup="dialog" id="open-dlg">Open terms</button></p>
+<dialog id="dlg"><h2>Terms</h2><p>Short terms.</p><button type="button" id="close-dlg">Close</button></dialog>
+</main>
+<script>
+const b=document.getElementById('menu-btn'),l=document.getElementById('links');
+b.onclick=()=>{const o=l.classList.toggle('open');b.setAttribute('aria-expanded',o)};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){l.classList.remove('open');b.setAttribute('aria-expanded','false')}});
+document.getElementById('open-dlg').onclick=()=>document.getElementById('dlg').showModal();
+document.getElementById('close-dlg').onclick=()=>document.getElementById('dlg').close();
+for(const t of document.querySelectorAll('[role=tab]'))t.onclick=()=>{for(const x of document.querySelectorAll('[role=tab]')){x.setAttribute('aria-selected',x===t);document.getElementById(x.getAttribute('aria-controls')).hidden=x!==t}};
+</script></body></html>

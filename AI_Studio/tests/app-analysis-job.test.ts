@@ -35,6 +35,13 @@ vi.mock("../src/engine/orchestrator.js", async (orig) => ({
     },
 }));
 
+// The checks before the run (preflight) would look for a browser and reach https://shop.test: like the engine, a stand-in here, all
+// ready. tests/preflight-e2e-lifecycle.test.ts runs them for real.
+vi.mock("../src/platform/preflight/service.js", async (orig) => ({
+    ...(await orig<object>()),
+    preflightForJob: async () => ({ version: 1, agentId: null, mode: "generate", checkedAt: new Date().toISOString(), durationMs: 0, where: "server", items: [], readiness: "ready", reducedCoverage: [] }),
+}));
+
 const { loadConfig } = await import("../src/config.js");
 const { bootstrap } = await import("../src/platform/bootstrap.js");
 const { runJob } = await import("../src/platform/job-runner.js");

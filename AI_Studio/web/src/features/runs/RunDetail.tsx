@@ -26,6 +26,8 @@ import { announceRunsChanged, ranSentence, runTitle, startedByText, STATE_WORD, 
 import { BadgeKey, keyEntries } from "../../components/Tooltip";
 import { RUN_TEST_STATE } from "../../lib/help";
 import { useCaseAgent } from "./case-runs";
+import { RunPreflight } from "../agent-workspace/Preflight";
+import { isPreflightBlocked } from "../../../../src/engine/preflight/types.js";
 
 const RUN_STATES: RunState[] = ["passed", "finding", "failed", "running", "waiting", "not_run"];
 import "./runs.css";
@@ -86,6 +88,8 @@ function TestRunDetail({ id, jobId }: { id: string; jobId: string }) {
     const problems = job.status === "FAILED" || job.status === "PARTIALLY_COMPLETED" ? friendlyJobErrors(job.error) : [];
     // On a runner the results are stored when it sends them all; until then its own report is the count.
     const liveSoFar = followsRunner(job) && runner.live.detailed;
+    // The checks before the run found something missing (preflight): nothing ran, which is not a failed run of anything.
+    const notStarted = isPreflightBlocked(job.error);
     const sameEnvironment = job.mode === "environment" && job.environment ? { environment: job.environment } : {};
 
     return (
@@ -94,7 +98,7 @@ function TestRunDetail({ id, jobId }: { id: string; jobId: string }) {
                 title={runTitle(job)}
                 subtitle={
                     <>
-                        {active ? <Badge tone="info">Running</Badge> : job.cancelled ? <Badge tone="neutral">Stopped</Badge> : nothingRan(job) ? <Badge tone="neutral">Nothing ran</Badge> : job.status === "FAILED" ? <Badge tone="danger">Did not finish</Badge> : c.failed + c.findings > 0 ? <Badge tone="warning">Finished, with problems</Badge> : <Badge tone="success">Finished</Badge>}
+                        {active ? <Badge tone="info">Running</Badge> : job.cancelled ? <Badge tone="neutral">Stopped</Badge> : nothingRan(job) ? <Badge tone="neutral">Nothing ran</Badge> : notStarted ? <Badge tone={job.progress.preflight?.blockedBy === "user" ? "warning" : "danger"}>Did not start</Badge> : job.status === "FAILED" ? <Badge tone="danger">Did not finish</Badge> : c.failed + c.findings > 0 ? <Badge tone="warning">Finished, with problems</Badge> : <Badge tone="success">Finished</Badge>}
                         <span>{relativeTime(job.startedAt ?? job.createdAt)}</span>
                     </>
                 }
@@ -176,8 +180,11 @@ function TestRunDetail({ id, jobId }: { id: string; jobId: string }) {
                     )}
                 </section>
 
-                {/* An exploration: its stages, pages, test ideas and tests as a tree (features/explore). Phone explorations keep their own view. */}
-                {exploration && !(job.targets?.includes("mobile") ?? false) && (
+                {/* The checks its start made (preflight): open when something was not ready. */}
+                <RunPreflight result={job.progress.preflight} />
+
+                {/* An exploration: its stages, pages, test ideas and tests as a tree (features/explore). Phone explorations keep their own view. A run that did not start has none. */}
+                {exploration && !notStarted && !(job.targets?.includes("mobile") ?? false) && (
                     <section className="card card-pad stack-sm" aria-labelledby="run-tree-h" data-testid="run-explore-tree">
                         <h2 className="t-section" id="run-tree-h">
                             Progress

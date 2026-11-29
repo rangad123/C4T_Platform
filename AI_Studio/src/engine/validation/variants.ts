@@ -14,8 +14,8 @@
  *
  * Nothing here is simulated: results come from the real Playwright runner, one project per variant.
  */
-import fs from "node:fs";
-import { chromium, firefox, webkit } from "playwright";
+import { chromiumChoice } from "../discovery/browser.js";
+import { BROWSER_START_FAILED, browserReady } from "../preflight/browser.js";
 import { throwIfAborted, type EngineContext } from "../context.js";
 import type { RenderContext } from "../generators/index.js";
 import { localExecutor, renderWithAdapter, type ScriptExecutor } from "../frameworks/index.js";
@@ -34,13 +34,22 @@ import { laneRounds, sharedLaneCount, testAccountLane } from "./lanes.js";
 export const CONDITION_VARIANT_IDS = ["dark", "locale", "high-contrast", "reduced-motion", "no-js"] as const;
 export type ConditionVariantId = (typeof CONDITION_VARIANT_IDS)[number];
 /**
- * The Responsive UI agent's screen sizes (Agent Workspace): a phone and a tablet beside the desktop base run. A run of that agent checks
- * them by default (testing-agents.ts agentRunOptions), and its visual checks are repeated on them, so each page is pictured at each size.
- * They are not on the browsers-and-sizes list a person picks from elsewhere (EXTRA_VARIANT_IDS).
+ * The Responsive UI agent's viewports (brief §4A, RESEARCH.md §2): eight width classes, all Chromium. A run of that agent checks them all by
+ * default (testing-agents.ts agentRunOptions): the responsive engine (engine/responsive) measures every key page at each.
  */
-export const SIZE_VARIANT_IDS = ["phone-375", "tablet-768"] as const;
+export const RESPONSIVE_VIEWPORT_IDS = ["mobile-s", "mobile-m", "mobile-l", "tablet-p", "tablet-l", "laptop", "desktop-1440", "wide"] as const;
+/**
+ * The Responsive UI agent's screen sizes (Agent Workspace): the eight viewports, then the earlier phone and tablet sizes, kept so saved
+ * settings stay valid. They are not on the browsers-and-sizes list a person picks from elsewhere (EXTRA_VARIANT_IDS).
+ */
+export const SIZE_VARIANT_IDS = [...RESPONSIVE_VIEWPORT_IDS, "phone-375", "tablet-768"] as const;
 export type SizeVariantId = (typeof SIZE_VARIANT_IDS)[number];
 export const isSizeVariant = (v: string): v is SizeVariantId => (SIZE_VARIANT_IDS as readonly string[]).includes(v);
+/**
+ * The sizes whose validated tests are re-run as scripts (and whose visual checks are pictured): one representative phone and tablet, and
+ * the earlier sizes. Re-running every test at all eight would multiply the run for little; the responsive engine covers the rest.
+ */
+export const SCRIPT_SIZE_IDS: readonly SizeVariantId[] = ["mobile-m", "tablet-p", "phone-375", "tablet-768"];
 export const VARIANT_IDS = ["chromium-desktop", "firefox", "webkit", "mobile-chrome", "tablet", ...SIZE_VARIANT_IDS, ...CONDITION_VARIANT_IDS] as const;
 export type VariantId = (typeof VARIANT_IDS)[number];
 /** The variants a user can ask for. chromium-desktop is the base run that already happens on every validation. */
@@ -62,7 +71,19 @@ export interface VariantDef {
     viewport: { width: number; height: number };
     /** Conditions on top of the device (Playwright `use` options). */
     use?: Record<string, string | boolean>;
+    /** The responsive engine's context for a size (fixed at context creation, RESEARCH.md §2). */
+    emulation?: { isMobile: boolean; hasTouch: boolean; deviceScaleFactor: number };
 }
+
+const size = (id: SizeVariantId, label: string, width: number, height: number, cls: "mobile" | "tablet" | "desktop", deviceScaleFactor: number): VariantDef => ({
+    id,
+    label,
+    description: `A ${label.toLowerCase()} screen (${width} × ${height})${cls === "desktop" ? "" : " with touch"}.`,
+    browser: "chromium",
+    device: cls === "mobile" ? "Pixel 7" : cls === "tablet" ? "Galaxy Tab S4" : "Desktop Chrome",
+    viewport: { width, height },
+    emulation: { isMobile: cls !== "desktop", hasTouch: cls !== "desktop", deviceScaleFactor },
+});
 
 export const VARIANTS: Record<VariantId, VariantDef> = {
     "chromium-desktop": { id: "chromium-desktop", label: "Chrome (desktop)", description: "The main validation run.", browser: "chromium", device: "Desktop Chrome", viewport: { width: 1280, height: 800 } },
@@ -70,8 +91,16 @@ export const VARIANTS: Record<VariantId, VariantDef> = {
     webkit: { id: "webkit", label: "Safari (WebKit)", description: "The engine behind Safari on Mac and iPhone, on a desktop screen.", browser: "webkit", device: "Desktop Safari", viewport: { width: 1280, height: 800 } },
     "mobile-chrome": { id: "mobile-chrome", label: "Phone", description: "A phone-sized screen (390 × 844) with touch and a mobile browser.", browser: "chromium", device: "Pixel 7", viewport: { width: 390, height: 844 } },
     tablet: { id: "tablet", label: "Tablet", description: "A tablet-sized screen (820 × 1180) with touch.", browser: "chromium", device: "Galaxy Tab S4", viewport: { width: 820, height: 1180 } },
-    "phone-375": { id: "phone-375", label: "Phone", description: "A phone-sized screen (375 × 812) with touch and a mobile browser.", browser: "chromium", device: "Pixel 7", viewport: { width: 375, height: 812 } },
-    "tablet-768": { id: "tablet-768", label: "Tablet", description: "A tablet-sized screen (768 × 1024) with touch.", browser: "chromium", device: "Galaxy Tab S4", viewport: { width: 768, height: 1024 } },
+    "mobile-s": size("mobile-s", "Small mobile", 320, 568, "mobile", 2),
+    "mobile-m": size("mobile-m", "Standard mobile", 390, 844, "mobile", 3),
+    "mobile-l": size("mobile-l", "Large mobile", 430, 932, "mobile", 3),
+    "tablet-p": size("tablet-p", "Tablet portrait", 768, 1024, "tablet", 2),
+    "tablet-l": size("tablet-l", "Tablet landscape", 1024, 768, "tablet", 2),
+    laptop: size("laptop", "Laptop", 1280, 800, "desktop", 1),
+    "desktop-1440": size("desktop-1440", "Desktop", 1440, 900, "desktop", 1),
+    wide: size("wide", "Wide desktop", 1920, 1080, "desktop", 1),
+    "phone-375": { id: "phone-375", label: "Phone", description: "A phone-sized screen (375 × 812) with touch and a mobile browser.", browser: "chromium", device: "Pixel 7", viewport: { width: 375, height: 812 }, emulation: { isMobile: true, hasTouch: true, deviceScaleFactor: 2.625 } },
+    "tablet-768": { id: "tablet-768", label: "Tablet", description: "A tablet-sized screen (768 × 1024) with touch.", browser: "chromium", device: "Galaxy Tab S4", viewport: { width: 768, height: 1024 }, emulation: { isMobile: true, hasTouch: true, deviceScaleFactor: 2.25 } },
     dark: { id: "dark", label: "Dark mode", description: "Chrome on a desktop screen, with the computer set to dark mode.", browser: "chromium", device: "Desktop Chrome", viewport: { width: 1280, height: 800 }, use: { colorScheme: "dark" } },
     locale: { id: "locale", label: "Another language and time zone", description: "Chrome on a desktop screen in German (de-DE), in the New Zealand time zone (about 12 hours ahead of London).", browser: "chromium", device: "Desktop Chrome", viewport: { width: 1280, height: 800 }, use: { locale: "de-DE", timezoneId: "Pacific/Auckland" } },
     "high-contrast": { id: "high-contrast", label: "High contrast", description: "Chrome on a desktop screen with forced colours and more contrast, as people with low vision set it.", browser: "chromium", device: "Desktop Chrome", viewport: { width: 1280, height: 800 }, use: { forcedColors: "active", contrast: "more" } },
@@ -86,6 +115,7 @@ const READING_CHECKS = new Set(["visible", "hidden", "text", "count", "url", "ti
 export function variantFits(v: RunVariantId, spec: TestSpec): { fits: true } | { fits: false; reason: string } {
     // A visual check is repeated on the Responsive UI agent's sizes only (variantEligibility `pictures`).
     if (isVisualCheck(spec) && !isSizeVariant(v)) return { fits: false, reason: VISUAL_NOT_REPEATED };
+    if (isSizeVariant(v) && !SCRIPT_SIZE_IDS.includes(v)) return { fits: false, reason: SIZE_NOT_SCRIPTED };
     if (v !== "no-js") return { fits: true };
     const reading = spec.steps.every((s) => s.action === "navigate" || (s.action === "assert" && READING_CHECKS.has(s.check)));
     return reading ? { fits: true } : { fits: false, reason: "With JavaScript off only tests that open pages and read them are repeated; this one acts on the page." };
@@ -105,28 +135,30 @@ export type BrowserAvailability = Record<BrowserName, boolean>;
 export type DetectBrowsers = () => BrowserAvailability;
 
 /**
- * Looks for each Playwright browser on disk. INSTALLED_BROWSERS_OVERRIDE (comma list, e.g. "chromium,firefox")
- * replaces the check: the platform's tests use it to simulate a machine like the Docker image, which only has Chromium.
+ * Whether each browser this process would launch is there (preflight/browser.ts browserReady): for Chromium the runner's chosen Chrome or
+ * Edge when it has one, else Playwright's headless shell or full Chromium, as the launch will use. A file test of Playwright's own Chromium
+ * said "not installed" on runners that use the computer's Chrome (ROOT-CAUSE.md). INSTALLED_BROWSERS_OVERRIDE (comma list, e.g.
+ * "chromium,firefox") replaces the check: the platform's tests use it to simulate a machine like the Docker image, which only has Chromium.
  */
-export const detectBrowsers: DetectBrowsers = () => {
+export const detectBrowsers = (headless = true): BrowserAvailability => {
     const override = process.env.INSTALLED_BROWSERS_OVERRIDE;
     if (override !== undefined && override.trim() !== "") {
         const listed = override.split(",").map((s) => s.trim().toLowerCase());
         return { chromium: listed.includes("chromium"), firefox: listed.includes("firefox"), webkit: listed.includes("webkit") };
     }
-    const has = (type: { executablePath(): string }) => {
+    const ready = (engine: BrowserName, choice?: { channel?: string; executablePath?: string }) => {
         try {
-            return fs.existsSync(type.executablePath());
+            return browserReady(engine, choice, headless);
         } catch {
             return false;
         }
     };
-    return { chromium: has(chromium), firefox: has(firefox), webkit: has(webkit) };
+    return { chromium: ready("chromium", chromiumChoice()), firefox: ready("firefox"), webkit: ready("webkit") };
 };
 
 export function variantAvailability(v: VariantId, browsers: BrowserAvailability): { available: boolean; reason?: string } {
     const def = VARIANTS[v];
-    return browsers[def.browser] ? { available: true } : { available: false, reason: `${browserName(def.browser)} isn't installed on the computer that runs the platform, so this check couldn't run.` };
+    return browsers[def.browser] ? { available: true } : { available: false, reason: `${browserName(def.browser)} isn't available on the computer that runs this agent, so this check couldn't run.` };
 }
 const browserName = (b: BrowserName) => ({ chromium: "Chromium", firefox: "Firefox", webkit: "Safari's engine (WebKit)" })[b];
 
@@ -138,6 +170,7 @@ export function publicVariants(browsers: BrowserAvailability) {
 // ── Which tests are re-run ──────────────────────────────────────────────────
 
 const VISUAL_NOT_REPEATED = "Visual comparisons use one approved screenshot per browser and screen size, so they aren't repeated.";
+const SIZE_NOT_SCRIPTED = "Tests are repeated on one phone and one tablet size; this size is checked by the page layout checks instead.";
 const isVisualCheck = (spec: TestSpec) => spec.type === "visual" || hasScreenshotStep(spec);
 
 /**
@@ -158,15 +191,13 @@ export function variantEligibility(spec: TestSpec, validationStatus: string, opt
 
 export type CompatStatus = "passed" | "failed" | "unavailable" | "skipped";
 
-// Playwright says one of these when it cannot even start the browser; the app was never reached.
-const LAUNCH_FAILURE = /browserType\.launch|Executable doesn't exist|npx playwright install|Host system is missing dependencies|Failed to launch/i;
 
 /** Passed, failed, or "could not run here" - the last must never be reported as a failure of the application. */
 export function classifyVariantRun(run: ScriptRun, variant: VariantId): { status: CompatStatus; reason?: string } {
     if (run.status === "passed") return { status: "passed" };
     const label = VARIANTS[variant].label;
     if (run.status === "error") return { status: "unavailable", reason: `${label} couldn't run this check: ${firstLine(run.error) || "the run produced no result"}` };
-    if (run.steps.length === 0 && LAUNCH_FAILURE.test(run.error ?? "")) return { status: "unavailable", reason: `${label} couldn't be started on this computer: ${firstLine(run.error)}` };
+    if (run.steps.length === 0 && BROWSER_START_FAILED.test(run.error ?? "")) return { status: "unavailable", reason: `${label} couldn't be started on this computer: ${firstLine(run.error)}` };
     return { status: "failed", reason: failureReason(run) };
 }
 
@@ -257,7 +288,7 @@ export async function runVariantChecks(ctx: EngineContext, deps: VariantDeps, te
     }
     if (variants.length === 0 || eligible.length === 0) return summary;
 
-    const browsers = (deps.detect ?? detectBrowsers)();
+    const browsers = deps.detect ? deps.detect() : detectBrowsers(deps.env.headless !== false);
     const runnable: RunVariantId[] = [];
     for (const v of variants) {
         const a = variantAvailability(v, browsers);

@@ -46,6 +46,10 @@ jobs:
         continue-on-error: true
         run: npx playwright install-deps chromium
 
+      # The files alone are not enough: start the browser once, so a missing library fails here with the browser's own message.
+      - name: Chromium starts
+        run: node scripts/chromium-starts.mjs
+
       - name: Typecheck the server
         run: NODE_OPTIONS=--max-old-space-size=4096 npx tsc --noEmit
 
@@ -81,3 +85,21 @@ jobs:
         run: node scripts/no-browser-watch.mjs -- npm run test:fast
         env:
           TAQWRIGHT_HOME: /nonexistent-taqwright
+
+  # The Docker image, the primary way to run the platform: Chromium and its system libraries are installed into it at build time
+  # (Dockerfile, `playwright install --with-deps chromium`), and the build itself fails unless scripts/chromium-starts.mjs can launch the
+  # browser, open a page, read it back and close it, as root and as the runtime user. The run below checks the finished image once more.
+  # The complete runner downloads (about 400 MB) are left out here; they do not touch the browser.
+  image:
+    name: Docker image with a working browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --build-arg RUNNER_COMPLETE_TARGETS=none -t ai-studio:ci .
+
+      - name: Chromium starts in the image, as the platform's user
+        run: docker run --rm ai-studio:ci node scripts/chromium-starts.mjs

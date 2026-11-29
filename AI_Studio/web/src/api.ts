@@ -30,6 +30,9 @@ export type PhaseState = "pending" | "running" | "done" | "skipped" | "failed";
 export type PhaseKey = "discovery" | "understanding" | "planning" | "generation" | "validation";
 export type JobStatus = "QUEUED" | "DISCOVERING" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "PARTIALLY_COMPLETED" | "FAILED";
 
+export type { PreflightItem, PreflightResult } from "../../src/engine/preflight/types.js";
+import type { PreflightResult } from "../../src/engine/preflight/types.js";
+
 export interface Job {
     jobId: string;
     projectId: string;
@@ -60,7 +63,8 @@ export interface Job {
     agentId?: string;
     /** Deploy runs: what the pipeline said about the deploy. */
     deploy?: { commit?: string; environment?: string; label?: string } | null;
-    progress: Record<PhaseKey, PhaseState>;
+    /** Each phase's state, and the checks made before the run (preflight; the server and the runner's results merged, src/platform/preflight). */
+    progress: Record<PhaseKey, PhaseState> & { preflight?: PreflightResult };
     counters: Counters;
     /** A job that builds a written test case's script (Generate test scripts): that case's id. */
     caseId?: string;

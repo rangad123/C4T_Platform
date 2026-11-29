@@ -31,6 +31,10 @@ import { remoteLlmClient } from "./remote-llm.js";
 import { remoteGenerationSink } from "./remote-sink.js";
 import { remoteFrameTarget } from "./remote-frames.js";
 import { BROWSER_HIDDEN_NOTE, browserWindowFor, once } from "./show-browser.js";
+import { BROWSER_CHECKS, BROWSER_PROVISIONERS } from "../engine/preflight/browser.js";
+import { blockedError, ENGINE_CHECKS, preflightEvent, runPreflight } from "../engine/preflight/run.js";
+import { type CheckAdapter, type PreflightInput, type PreflightResult } from "../engine/preflight/types.js";
+import { EXECUTOR_REQUIREMENTS } from "../platform/preflight/requirements.js";
 
 /** An answer from the platform that was a refusal: the agent's sentence, with the HTTP status when there was one. */
 export class ExplorePostError extends Error {
@@ -102,6 +106,50 @@ function executorOf(m: ChildExplore, platformWorkers: number, hideRuns = false):
     return { executor, frameworkOff: (adapterId) => firstTurnedOff(settings, [adapterId]) };
 }
 
+/** A runner's engine event is dropped past 8000 characters of data (task-runner.ts): the technical details go first, then the detected words. */
+const EVENT_DATA_MAX = 7_500;
+export function compactPreflight(r: PreflightResult): PreflightResult {
+    if (JSON.stringify(r).length <= EVENT_DATA_MAX) return r;
+    const lean = { ...r, items: r.items.map(({ diagnostics: _d, ...i }) => i) };
+    if (JSON.stringify(lean).length <= EVENT_DATA_MAX) return lean;
+    return { ...lean, items: lean.items.map(({ detected: _d, ...i }) => i) };
+}
+
+/** An address this computer could not reach: Node's own requests do not use a system proxy, so a runner behind one is told where to look. */
+const PROXY_HINT = "If this computer reaches the application through a proxy, set HTTPS_PROXY (and HTTP_PROXY) for the runner, then run again.";
+const viaProxy =
+    (id: "app.reachable" | "api.reachable"): CheckAdapter =>
+    async (req, input, signal) => {
+        const out = await ENGINE_CHECKS[id]!(req, input, signal);
+        return out.status === "fail" && out.owner !== "user" ? { ...out, remediation: [out.remediation, PROXY_HINT].filter(Boolean).join(" ") } : out;
+    };
+
+/**
+ * The executor half of the job's preflight, here: posts the result as the job's `preflight` event and answers the job's error when a required
+ * item is not ready (PREFLIGHT_BLOCKED, then that item's reason and what to do), else undefined.
+ */
+export async function executorPreflight(m: ChildExplore, mode: string, headless: boolean, io: { send(m: FromChild): Promise<void>; signal: AbortSignal }): Promise<string | undefined> {
+    const r = m.explore.request as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+    const browser = m.browser && (m.browser.channel || m.browser.executablePath) ? { ...(m.browser.channel ? { channel: m.browser.channel } : {}), ...(m.browser.executablePath ? { executablePath: m.browser.executablePath } : {}) } : undefined;
+    const input: PreflightInput = {
+        agentId: null,
+        mode,
+        // An agent run and a described test carry no targets: they work in the browser on the application's pages.
+        targets: Array.isArray(r.targets) ? (r.targets as string[]) : mode === "mobile" ? ["mobile"] : ["web"],
+        platforms: [],
+        options: r,
+        ...(str(r.url) ? { url: str(r.url) } : {}),
+        ...(str(r.apiBaseUrl) ? { apiBaseUrl: str(r.apiBaseUrl) } : {}),
+        ...(str(r.openApiUrl) ? { openApiUrl: str(r.openApiUrl) } : {}),
+        ...(browser ? { browserChoice: browser } : {}),
+        headless,
+    };
+    const result = await runPreflight(EXECUTOR_REQUIREMENTS, input, { ...ENGINE_CHECKS, ...BROWSER_CHECKS, "app.reachable": viaProxy("app.reachable"), "api.reachable": viaProxy("api.reachable") }, BROWSER_PROVISIONERS, io.signal, { where: "runner" });
+    await io.send({ type: "engine", event: preflightEvent(result, "Checks on your runner", compactPreflight(result) as unknown as Record<string, unknown>) });
+    return result.readiness === "blocked" ? blockedError(result) : undefined;
+}
+
 /** Run the exploration and say how it went (`explored` with the summary, or `error`). Never throws. */
 export async function runExplore(m: ChildExplore, io: { send(m: FromChild): Promise<void>; post: ExplorePost; signal: AbortSignal; env?: NodeJS.ProcessEnv }): Promise<void> {
     try {
@@ -155,6 +203,15 @@ export async function runExplore(m: ChildExplore, io: { send(m: FromChild): Prom
         // Round 52: the job's kind picks the engine entry, as job-runner.ts does on a server worker.
         const mode = m.explore.mode ?? "generate";
         const none: GenerationSummary = { model: null, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
+        // Preflight on this computer (preflight/requirements.ts EXECUTOR_REQUIREMENTS): the browser it will really launch and the addresses
+        // the run must reach, before the engine starts and so before any AI call. Blocked: the engine is never called.
+        if (mode !== "assessment") {
+            const blocked = await executorPreflight(m, mode, shown.headless, io);
+            if (blocked) {
+                await io.send({ type: "error", message: blocked });
+                return;
+            }
+        }
         if (mode === "assessment") {
             // A security assessment's steps, its checks sent from this computer under this runner's address rule. No AI and nothing saved on
             // the way: what it found goes back in the result, and the platform judges, stores and reports it (security/assessment/runner.ts).

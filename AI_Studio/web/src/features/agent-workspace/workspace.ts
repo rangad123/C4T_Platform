@@ -3,13 +3,14 @@
  * is tested by the AI agent alone and its agents are chosen (the same rule as the server's agent-workspace.ts workspaceAgents): its landing
  * is the Workspace and each agent has its own page. Every other project keeps its Dashboard.
  */
-import type { Job } from "../../api";
+import type { Job, PreflightResult } from "../../api";
+import { isPreflightBlocked } from "../../../../src/engine/preflight/types.js";
 import type { Tone } from "../../lib/labels";
 import { friendlyError, isActive, runningLabel } from "../../lib/labels";
 import { relativeTime } from "../../lib/format";
 import type { AgentId } from "../testing-agents/testing-agents";
 
-export type AgentStatus = "not-run" | "running" | "done" | "stopped" | "failed" | "needs-input";
+export type AgentStatus = "not-run" | "running" | "done" | "stopped" | "failed" | "needs-input" | "not-started";
 
 /** One card: GET /api/projects/:id/workspace `agents[]`. */
 export interface WorkspaceAgent {
@@ -36,7 +37,13 @@ export type AgentRun = Job & { headline?: string | null };
 
 /** What the status of one run is, by the CONTRACT's status rules (the card's words; agent-workspace.ts agentStatusOf). */
 export const runStatusOf = (job: Pick<Job, "status" | "error" | "cancelled">): AgentStatus =>
-    isActive(job.status) ? "running" : job.status !== "FAILED" ? "done" : job.error === "Cancelled" || job.cancelled ? "stopped" : "failed";
+    isActive(job.status) ? "running" : job.status !== "FAILED" ? "done" : job.error === "Cancelled" || job.cancelled ? "stopped" : isPreflightBlocked(job.error) ? "not-started" : "failed";
+
+/** A run's checks before it started (preflight), when it has them. */
+export const preflightOf = (job: Pick<Job, "progress"> | null | undefined): PreflightResult | undefined => job?.progress?.preflight;
+
+/** The checks before the run: shown before a run, and on a run that did not start. */
+export const NOT_STARTED_HELP = "A check before the run found something missing. Nothing was tested and no AI was used.";
 
 /** Each run status word, explained (the Runs list's key). */
 export const RUN_STATUS_HELP: Partial<Record<AgentStatus, string>> = {
@@ -44,6 +51,7 @@ export const RUN_STATUS_HELP: Partial<Record<AgentStatus, string>> = {
     done: "The run finished; what it found is part of the agent's outcome.",
     stopped: "Someone stopped the run; what it found before then is kept.",
     failed: "The run stopped with a problem; the reason is on its page. What it found before then is kept.",
+    "not-started": NOT_STARTED_HELP,
 };
 
 /** A queued run, explained: what it waits for. */
@@ -51,7 +59,7 @@ export const QUEUED_HELP = "Nothing has started this run yet: it waits for the A
 
 /** Why the agent's newest run failed, in the words its run page uses; null unless its status is Failed with a reason. */
 export function failedWhy(a: Pick<WorkspaceAgent, "status" | "lastRun">): string | null {
-    const e = a.status === "failed" ? a.lastRun?.error : null;
+    const e = a.status === "failed" || a.status === "not-started" ? a.lastRun?.error : null;
     return e && e !== "Cancelled" ? friendlyError(e).body : null;
 }
 
@@ -67,6 +75,9 @@ export function statusWords(a: Pick<WorkspaceAgent, "status" | "lastRun">): { la
             return { label: "Stopped, what it found is kept", tone: "warning" };
         case "failed":
             return { label: "Failed", tone: "danger" };
+        case "not-started":
+            // The person's own settings or inputs: theirs to fix (warning); the computer or environment: the platform's (danger).
+            return { label: "Did not start", tone: preflightOf(run)?.blockedBy === "user" ? "warning" : "danger" };
         case "needs-input":
             return { label: "Needs input", tone: "warning" };
         default:

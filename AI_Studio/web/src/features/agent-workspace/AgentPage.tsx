@@ -12,6 +12,7 @@ import type { AgentDetail, AgentId } from "../testing-agents/testing-agents";
 import { AgentDefaults } from "./AgentSettings";
 import { AGENT_VIEWS } from "./registry";
 import { AgentReportView } from "./report/AgentReportView";
+import { PreflightCheck } from "./Preflight";
 import { RunStatus } from "./RunStatus";
 import { failedWhy, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
 import "./workspace.css";
@@ -36,8 +37,10 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
             render: body(() => (
                 <div className="stack">
                     {/* Test Case Generation's Outcome says why its run failed in its own words; every other agent's says it here. */}
+                    {/* Before Run: the checks its start makes, so a missing piece shows here and not inside a failed report. */}
+                    {a!.status !== "running" && <PreflightCheck projectId={id} agentId={agentId} />}
                     {agentId !== "test-generation" && failedWhy(a!) && (
-                        <Callout tone="danger" title="The last run failed">
+                        <Callout tone={a!.status === "not-started" ? statusWords(a!).tone : "danger"} title={a!.status === "not-started" ? "The last run did not start" : "The last run failed"}>
                             <span data-testid="agent-failed-why">{failedWhy(a!)}</span>
                         </Callout>
                     )}
@@ -157,7 +160,8 @@ function AgentRuns({ projectId, agentId }: { projectId: string; agentId: string 
                         <span className="t-meta">
                             Started <RelTime iso={j.createdAt} />
                         </span>
-                        {j.headline && (
+                        {/* A run that did not start found nothing: no line of its own. */}
+                        {j.headline && runStatusOf(j) !== "not-started" && (
                             <p className="ws-run-headline" data-testid="run-headline">
                                 {j.headline}
                             </p>

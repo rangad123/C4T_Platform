@@ -202,6 +202,9 @@ build_app() {
   gentle npm run build:web
   # Chromium only, and no --with-deps: its libraries came with Puppeteer's Chrome.
   gentle npx playwright install chromium
+  # Read-only check that the browser really starts (report PDFs need it); a failure is said, not fatal: runs happen on runners.
+  node scripts/chromium-starts.mjs \
+    || echo "WARNING: Chromium did not start after install; report PDFs will fail. Run: sudo npx playwright install-deps chromium" >&2
 }
 
 # The runner program, the complete downloads (their own Node.js and packages

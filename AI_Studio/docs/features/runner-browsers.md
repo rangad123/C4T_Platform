@@ -37,6 +37,46 @@ A runner (see `runner-agent.md`) needs a Chromium-family browser for web tests. 
   - The platform server keeps its own Chromium; nothing changes there.
 - **Fixed on the way:** a "Ran on other browsers" run on a runner used to be refused by the runner itself ("The test runner returned 2 results for 1 scripts."), because it expected one result per script, not one per script and variant. It now expects one per script and variant.
 
+## Preflight: the browser checks before a run (2026-11-29)
+
+`src/engine/preflight/browser.ts` judges the browser a run will really launch, on the computer that runs the agent (the runner, or the
+server in local mode): the runner's choice (`useChromium`, read back with `chromiumChoice()`) when there is one, otherwise Playwright's
+Chromium of the expected revision — the **headless shell** for a headless run, the full browser for a visible one — in
+`playwrightBrowsersDir(env)` (now in `choice.ts`, the one folder rule for checks, installer and runs).
+
+| Check | Passes when | Fixed automatically? |
+|---|---|---|
+| `browser.package` | `playwright-core` resolves at a version the project's `^` range accepts | no (`npm ci`) |
+| `browser.binary` | the effective browser's files are complete; another revision only is **incompatible**; a Chromium in Playwright's usual folder while `PLAYWRIGHT_BROWSERS_PATH` points elsewhere is named as a path mismatch | yes: Playwright's own `cli.js install chromium` with the runs' env (never `--with-deps`, never for a runner set to Chrome or Edge), then re-checked |
+| `browser.executable` | this user may run the program | no |
+| `browser.os-deps` | Linux: `ldd` finds every library (elsewhere: not needed) | **never** (system packages need sudo): `sudo npx playwright install-deps chromium` |
+| `browser.launch` | a real launch with the run's arguments, a page, a close; a pass is remembered 10 minutes per (program, headless) | no |
+
+Launch errors are read by the same classes as the run's own classifiers (`BROWSER_NOT_INSTALLED`, also used by `task-runner.ts`; missing
+libraries). Reasons carry no paths; Playwright's own message goes in the technical details. `browserReady(engine, choice, headless)` is the
+same resolution without a launch: the size checks in `variants.ts` use it, so a runner in Chrome or Edge, or with only the headless shell, no
+longer records every phone and tablet size as "not installed". The installer (`playwrightInstall`) is shared by `BrowserSetup` and the
+preflight. The Dockerfile and CI start Chromium once after installing it; `deploy/c4t-box/deploy.sh` does the same and only warns.
+
+A browser that starts but whose close hangs does not hang the check: the launch check starts Chromium as a server it holds, and when the
+close takes more than 10 s it kills that one program (never a process found by name) and answers a warning, "The browser did not close
+within 10 s, so the check stopped the program it had started", with the killed process id in the technical details.
+
+### Where the browser's system libraries come from
+
+On Linux, Chromium needs system libraries (libnss3, libatk and others). Installing them needs root, so the agent never does it itself; the
+`browser.os-deps` check names what is missing and the command below. `scripts/chromium-starts.mjs` is the shared proof that a browser
+really works: launch headless, open a page, read it back, close; it exits 1 with the browser's own message otherwise.
+
+| Environment | How the libraries get there | Manual command when the check says they are missing |
+|---|---|---|
+| **The Docker image** (`Dockerfile`, the primary way to run the platform) | At build time, as root: `npx playwright install --with-deps chromium` with the pinned Playwright, into `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`, the folder the platform and its agents use at run time. `scripts/chromium-starts.mjs` then runs twice, as root and as the runtime user `runner` (uid 10001): the image does not build without a working browser. CI builds the image and runs the same check. | None: rebuild the image. |
+| **Local runner on Linux** (the runner kit, `~/.local/share/ai-testing-runner`) | Not installed by the runner (it has no root). Usually already present on a desktop Linux. | `sudo npx -y playwright@1.65.0 install-deps chromium` (the Playwright version this platform pins), then run the agent again. |
+| **Local runner on Windows** | Not needed: Chromium on Windows carries what it needs. `browser.os-deps` answers "Not needed on this system". | None. If the launch check still fails, `npx playwright install chromium` in the runner's folder, or set the runner to the computer's own Chrome or Edge. |
+| **Local runner on Mac** | Not needed, as on Windows. | None (as above). |
+| **The production box** (`deploy/c4t-box/deploy.sh`, Ubuntu, `EXECUTION_MODE=runners`) | Not run by the deploy (no sudo there); the libraries came with Puppeteer's Chrome. The box runs no agent explorations; its Chromium makes report PDFs and serves the server-side size check. The deploy runs `scripts/chromium-starts.mjs` after `playwright install chromium` and warns, without failing, when the browser does not start. | On the box, by its owner: `cd /var/www/c4t/AI_Studio && sudo npx playwright install-deps chromium`. |
+| **A systemd install** (`deploy/ai-testing-platform.service`) | As the person installing it. | `cd /opt/ai-testing-platform && sudo npx playwright install-deps chromium`. |
+
 ## Protocol (additive, version stays 1)
 
 - `Capabilities.browser?: { name: "chromium" | "chrome" | "msedge", version?, source: "installed" | "downloaded" | "bundled" }`: what web tests use, once ready.

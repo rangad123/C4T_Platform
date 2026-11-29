@@ -39,8 +39,8 @@ afterAll(() => {
 });
 
 describe("the Responsive UI run's sizes", () => {
-    it("are a phone 375 wide and a tablet 768 wide, beside the desktop base run 1280 wide", () => {
-        expect(SIZE_VARIANT_IDS).toEqual(["phone-375", "tablet-768"]);
+    it("are the eight responsive viewports, then the earlier phone 375 and tablet 768, beside the desktop base run 1280 wide", () => {
+        expect(SIZE_VARIANT_IDS).toEqual(["mobile-s", "mobile-m", "mobile-l", "tablet-p", "tablet-l", "laptop", "desktop-1440", "wide", "phone-375", "tablet-768"]);
         expect(VARIANTS["phone-375"]).toMatchObject({ label: "Phone", browser: "chromium", viewport: { width: 375 } });
         expect(VARIANTS["tablet-768"]).toMatchObject({ label: "Tablet", browser: "chromium", viewport: { width: 768 } });
         expect(VARIANTS["chromium-desktop"].viewport.width).toBe(1280);
@@ -48,7 +48,7 @@ describe("the Responsive UI run's sizes", () => {
 
     it("are on by default for a Responsive UI run, as named when the run names them, and never for another agent", () => {
         const o = { ...DEFAULT_JOB_OPTIONS };
-        expect(agentRunOptions("responsive-ui", o, {}).variants).toEqual(["phone-375", "tablet-768"]);
+        expect(agentRunOptions("responsive-ui", o, {}).variants).toEqual(["mobile-s", "mobile-m", "mobile-l", "tablet-p", "tablet-l", "laptop", "desktop-1440", "wide"]);
         expect(agentRunOptions("responsive-ui", { ...o, variants: ["tablet-768"] }, { variants: ["tablet-768"] }).variants).toEqual(["tablet-768"]);
         // Both unticked: desktop only.
         expect(agentRunOptions("responsive-ui", o, { variants: [] }).variants ?? []).toEqual([]);

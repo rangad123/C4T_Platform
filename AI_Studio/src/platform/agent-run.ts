@@ -12,6 +12,7 @@ import type { Config } from "../config.js";
 import type { ApprovalAnswer, ApprovalRequest, ObjectiveLimits, ObjectiveOutcome } from "../engine/agent/objective.js";
 import { pursueObjective } from "../engine/agent/objective.js";
 import { launchChromium } from "../engine/discovery/browser.js";
+import { isPreflightBlocked, preflightWhy } from "../engine/preflight/types.js";
 import type { EngineContext } from "../engine/context.js";
 import type { SessionOptions } from "../engine/discovery/browser.js";
 import { TestSpecSchema, type Step, type TestSpec } from "../engine/spec/schema.js";
@@ -74,6 +75,12 @@ export async function reconcileRun(store: AgentRunStore, repo: Repo, run: AgentR
     if (!isActiveRun(run) || !run.jobId) return run;
     const job = repo.getJob(run.jobId);
     if (job && !["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(job.status)) return run;
+    // The checks before the run found something missing (preflight): nothing was tried, and the environment or a setting is why.
+    if (isPreflightBlocked(job?.error)) {
+        const why = preflightWhy(job!.error!);
+        await store.finish(run.id, { state: "finished", verdict: "blocked", stopReason: `The run did not start: ${why || "a check before the run found something missing."}`, failureCategory: "environment" });
+        return (await store.get(run.id)) ?? run;
+    }
     await store.finish(run.id, job?.error === "Cancelled" ? { state: "stopped", verdict: "inconclusive", stopReason: "A person stopped this run." } : { state: "stopped", verdict: "inconclusive", stopReason: job?.error || "The job behind this run ended before the run did.", failureCategory: job?.error ? "environment" : "runner" });
     return (await store.get(run.id)) ?? run;
 }

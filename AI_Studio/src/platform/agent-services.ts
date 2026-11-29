@@ -13,6 +13,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { KEY_HAS_NO_RUNNER, NO_RUNNER_MESSAGE, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, RUNNER_SETTINGS_LINK, runnerRefusal, runnersOnly, RUNNER_TOKEN_GONE, SCHEDULE_HAS_NO_OWNER, TRIGGER_HAS_NO_OWNER, type RunnerRefusalCode } from "./runner-only.js";
 import { isHandedOver, isLeaseLoss, parkForHandover } from "./runner-handover.js";
+import { runnerPreflightOf } from "./preflight/requirements.js";
+import { storePreflight } from "./preflight/service.js";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { describeBrowser } from "../engine/browsers/choice.js";
@@ -653,6 +655,9 @@ export class AgentService {
                     const data = { ...(e.data ?? {}), taskId, attempt: t.attempt };
                     const text = JSON.stringify(data);
                     if (!jobless) this.p.repo.addEvent(t.jobId, { stage: e.stage, kind: e.kind, level: e.level ?? "info", message: e.message, ...(text.length <= 20_000 ? { data } : { data: { taskId, attempt: t.attempt } }) });
+                    // The runner's own preflight (explore-child.ts): its executor items join the job's stored preflight (preflight/service.ts).
+                    const preflight = !jobless && e.kind === "preflight" ? runnerPreflightOf(e.data) : undefined;
+                    if (preflight) storePreflight(this.p.repo, t.jobId, preflight);
                     stored++;
                     count++;
                     bytes += e.message.length + Math.min(text.length, 20_000);

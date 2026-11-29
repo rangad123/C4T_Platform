@@ -214,7 +214,9 @@ describe("a run", () => {
         const rid = await start({ startAddress: "http://127.0.0.1:7853/" }, [], project);
         const r = await ended(rid, project);
         expect(r).toMatchObject({ verdict: "blocked", failureCategory: "environment" });
-        expect(r.steps[0]).toMatchObject({ status: "failed" });
+        // The checks before the run (preflight) find the start page closed: nothing is tried, and the run says why (PF-INT-B).
+        expect(r.steps).toEqual([]);
+        expect(r.stopReason).toMatch(/^The run did not start: .*\S/);
         await jobDone(r.jobId);
     }, 60_000);
 

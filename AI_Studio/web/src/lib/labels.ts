@@ -2,6 +2,7 @@
  * The only place internal states, raw errors and recorded steps become plain language.
  * The backend keeps its precise states (VALIDATED, NEEDS_REVIEW, DISCOVERING ...); the UI never shows them.
  */
+import { isPreflightBlocked, preflightWhy } from "../../../src/engine/preflight/types.js";
 import type { Counters, Job, JobStatus, PhaseKey, PhaseState, Severity, ValidationStatus } from "../api.js";
 
 export type Tone = "success" | "warning" | "danger" | "info" | "neutral";
@@ -64,6 +65,8 @@ export const nothingRan = (job: { status: JobStatus; error?: string | null }) =>
 
 export function jobLabel(job: Pick<Job, "status" | "error" | "mode"> & { planOnly?: boolean; targets?: Job["targets"]; caseAgent?: boolean }): { label: string; tone: Tone } {
     if (nothingRan(job)) return { label: "Nothing ran", tone: "neutral" };
+    // The checks before the run found something missing (preflight): it never started, so it is not a failed run.
+    if (job.status === "FAILED" && isPreflightBlocked(job.error)) return { label: "Did not start", tone: "warning" };
     // A run of a Test Case Generation project explores, adds to the tree and writes test cases; nothing is run (founder 2026-11-19, FX8).
     if (job.caseAgent) return caseJobLabel(job);
     // An exploration of an Android app and nothing else says so.
@@ -233,6 +236,7 @@ export function cleanReason(r: string | null | undefined): string {
 
 // ── Errors ──────────────────────────────────────────────────────────────────
 
+
 export interface FriendlyError {
     title: string;
     body: string;
@@ -244,6 +248,8 @@ export interface FriendlyError {
 export function friendlyError(message: string | null | undefined): FriendlyError {
     const m = (message ?? "").trim();
     if (!m) return { title: "Something went wrong", body: "No further details are available. Try again." };
+    // The checks before the run found something missing (preflight): nothing ran. A runner's error may carry its own words first.
+    if (isPreflightBlocked(m)) return { title: "This run did not start", body: `${preflightWhy(m)} Nothing was tested and no AI was used.` };
     if (/No credentials for LLM provider|LLM_BASE_URL/i.test(m)) {
         return {
             title: "You have no usable AI key",
@@ -277,8 +283,8 @@ export function friendlyError(message: string | null | undefined): FriendlyError
     if (/Taqwright produced no report|No Android device is set up|Validation run exceeded its time limit/i.test(m)) {
         return { title: "The Android emulator didn’t respond", body: "The emulator or its test driver didn’t start in time. An emulator needs about 3 GB of free memory — close other heavy programs and run the tests again." };
     }
-    if (/isn't installed on the computer that runs the platform/i.test(m)) {
-        return { title: "A browser isn’t installed here", body: `${m} To include it, run “npx playwright install” for that browser on the computer that runs the platform.` };
+    if (/isn't (installed|available) on the computer that runs (the platform|this agent)/i.test(m)) {
+        return { title: "A browser isn’t installed here", body: `${m} To include it, run “npx playwright install” for that browser on the computer that runs this agent.` };
     }
     if (/^Nothing ran: /.test(m)) return { title: "Nothing ran", body: `${m.replace(/^Nothing ran: /, "").replace(/^./, (c) => c.toUpperCase())} Only approved versions run. Once a Project Admin approves a test, run it again.` };
     // The pages show the run's own facts (how many tests finished) when they have them; this is what is always true.

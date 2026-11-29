@@ -19,7 +19,7 @@ import type { Sql } from "./sql.js";
 import { HttpError } from "./http-error.js";
 import { projectSetupOf, type ProjectPlatform } from "./project-setup.js";
 import { z } from "zod";
-import { SIZE_VARIANT_IDS } from "../engine/validation/variants.js";
+import { RESPONSIVE_VIEWPORT_IDS, SIZE_VARIANT_IDS } from "../engine/validation/variants.js";
 import { effectiveLimits, LEVELS, type ExploreLevel } from "../engine/levels.js";
 
 export const TESTING_AGENTS_MIGRATION = `
@@ -146,9 +146,9 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
     {
         id: "responsive-ui",
         name: "Responsive UI Testing Agent",
-        summary: "Keeps a picture of each key page and shows what changed, and runs tests on other browsers and screen sizes.",
-        description: "Takes a baseline picture of each key page and compares later runs with it, so a layout that breaks shows up as a change to look at. For a run you can also ask for other browsers and screen sizes, such as a phone-sized screen, on the tests that pass.",
-        checks: ["Visual changes against a saved picture of each key page", "Other browsers and screen sizes, when you pick them for a run"],
+        summary: "Checks each key page at phone, tablet and desktop sizes for layouts that break, and keeps a picture of each.",
+        description: "Opens each key page at eight screen sizes, from a small phone to a wide desktop, and at the widths where the application's own layout changes. It measures what a visitor would meet: a page that scrolls sideways, content cut off, covered buttons, menus that do not open, dialogs that do not fit. At a phone and a tablet size it presses the menu, dropdowns, dialogs, tabs and form fields. A picture that only looks different is shown as a change to look at, never as a defect.",
+        checks: ["Sideways scrolling, cut-off content and overlapping controls at each size", "Menus, dropdowns, dialogs, tabs and forms at phone and tablet sizes", "The application's own layout breakpoints", "Visual changes against a saved picture of each key page"],
         platforms: ["web"],
         needs: [EXPLORE_NEEDS, "The browsers you pick, on this server or on a runner."],
         available: true,
@@ -530,8 +530,8 @@ export function agentRunOptions(agentId: AgentId, options: JobOptions, asked: As
     // it keeps the target, unless the run asked for the web alone.
     // The Security agent's access checks of API calls (orchestrator 4b1) need it too (owner 2026-11-26), again without the API tests.
     if ((agentId === "performance" || agentId === "security") && (asked.targets ?? ["web", "api"]).includes("api") && !rest.targets.includes("api")) return { ...rest, targets: [...rest.targets, "api"], apiTests: false };
-    // The Responsive UI agent checks the phone and tablet sizes beside desktop unless the run names its sizes (none: desktop only).
-    if (agentId === "responsive-ui" && asked.variants === undefined) return { ...rest, variants: [...SIZE_VARIANT_IDS] };
+    // The Responsive UI agent checks its eight viewports unless the run names its sizes (none: desktop only).
+    if (agentId === "responsive-ui" && asked.variants === undefined) return { ...rest, variants: [...RESPONSIVE_VIEWPORT_IDS] };
     return rest;
 }
 

@@ -15,6 +15,7 @@
  */
 import type { LlmClient } from "../../engine/llm/provider.js";
 import { isBudgetExceeded } from "../../engine/llm/usage.js";
+import { isPreflightBlocked, preflightWhy as notStartedWhy, type PreflightResult } from "../../engine/preflight/types.js";
 import type { JobRow } from "../repo.js";
 import { agentById, type AgentId } from "../testing-agents.js";
 import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
@@ -109,6 +110,9 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     if (!module) return undefined;
     const at = opts.jobId ? ctx.runs.findIndex((j) => j.id === opts.jobId) : -1;
     if (opts.jobId && at < 0) return undefined;
+    // Runs that did not start (preflight) tested nothing: when none of the covered runs started, the report says why and lists no findings.
+    const asked = opts.jobId ? [ctx.runs[at]!] : ctx.runs;
+    if (asked.length && asked.every((j) => isPreflightBlocked(j.error))) return notStartedReport(ctx, asked[0]!, ctx.runs.length - ctx.runs.indexOf(asked[0]!), opts.now ?? new Date(), Boolean(opts.jobId));
     const outcome = opts.jobId ? await module.runOutcome(ctx, opts.jobId) : await module.outcome(ctx);
     if (outcome === undefined) return undefined;
 
@@ -151,7 +155,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
 
     const builderSections = builder?.sections(outcome, ev) ?? [];
     const folded = foldTopLevel(builderSections);
-    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
+    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length), ...reducedCoverage(covered, runRefs), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
 
     const draft: AgentReport = {
         version: AGENT_REPORT_VERSION,
@@ -324,8 +328,8 @@ function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs
     const groups = new Map<string, { how: string; error: string | null; numbers: number[]; refs: string[] }>();
     covered.forEach(({ job, number }, i) => {
         if (FINISHED_WELL.has(job.status)) return;
-        const how = job.cancelRequested ? "stopped" : job.status === "PARTIALLY_COMPLETED" ? "partial" : job.status === "FAILED" ? "failed" : "running";
-        const error = job.error ? oneLine(job.error) : null;
+        const how = job.cancelRequested ? "stopped" : isPreflightBlocked(job.error) ? "not-started" : job.status === "PARTIALLY_COMPLETED" ? "partial" : job.status === "FAILED" ? "failed" : "running";
+        const error = job.error ? oneLine(how === "not-started" ? notStartedWhy(job.error) : job.error) : null;
         const k = `${how}|${error ?? ""}`;
         const g = groups.get(k) ?? { how, error, numbers: [], refs: [] };
         g.numbers.push(number);
@@ -340,7 +344,9 @@ function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs
         const text =
             g.how === "stopped"
                 ? `${runs} ${many ? "were" : "was"} stopped before ${many ? "they" : "it"} finished; what ${many ? "they" : "it"} had not reached is not checked.${said}`
-                : g.how === "partial"
+                : g.how === "not-started"
+                  ? `${runs} did not start: a check before the run found something missing, so nothing was tested and no AI was used.${g.error ? ` ${g.error}` : ""}`
+                  : g.how === "partial"
                   ? `${runs} only partly completed, so some planned checks have no result.${said}`
                   : g.how === "failed"
                     ? `${runs} failed before ${many ? "they" : "it"} finished; the results cover only what ${many ? "they" : "it"} checked first.${said}`
@@ -350,6 +356,53 @@ function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs
     if (single && allRuns > 1) out.push(claim("fact", `This is one run of ${allRuns}; items checked only in other runs are not in this report.`, [runRefs[0]!.id], "rules"));
     return out;
 }
+
+/** What the runs could not cover because an optional requirement was missing (preflight "degraded"): one sentence per run and coverage. */
+function reducedCoverage(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[]): Claim[] {
+    return covered.flatMap(({ job, number }, i) => {
+        const pf = (job.progress as { preflight?: PreflightResult } | undefined)?.preflight;
+        if (pf?.readiness !== "degraded") return [];
+        return pf.reducedCoverage.map((c) => claim("fact", `Not covered in run ${number}: ${c.replace(/[.\s]+$/, "")}. Something it needs was missing before the run started.`, [runRefs[i]!.id], "rules"));
+    });
+}
+
+/**
+ * Why a run did not start, whose problem it is and what to do: from the stored preflight's first failing required item when there is one,
+ * else from the run's error. Never an application problem.
+ */
+function notStartedLimitation(job: JobRow, number: number, why: string): string {
+    const pf = (job.progress as { preflight?: PreflightResult } | undefined)?.preflight;
+    const first = pf?.items?.find((i) => i.level !== "optional" && !["ready", "not-needed", "skipped"].includes(i.result));
+    const owner = (pf?.blockedBy ?? first?.owner) === "user" ? "A setting or input is missing" : "The computer that runs the agent is not ready";
+    const reason = (first?.reason ?? why).replace(/[.\s]+$/, "");
+    const fix = first?.remediation && !why.includes(first.remediation) ? ` To fix it: ${first.remediation.replace(/[.\s]+$/, "")}.` : "";
+    return `Run ${number} did not start: a check before the run found the computer or settings that run this agent missing something. ${owner}: ${reason}.${fix} Nothing was tested and no AI was used. This is not a problem in the application.`;
+}
+
+/** The report of one run that did not start: what was missing and what to do, no findings, nothing tested. */
+function notStartedReport(ctx: AgentOutcomeCtx, job: JobRow, number: number, now: Date, single: boolean): AgentReport {
+    const ref: EvidenceRef = { id: `run:${job.id}`, kind: "run", jobId: job.id, agentId: ctx.agentId, label: `Run ${number} (did not start)`, href: `#/projects/${ctx.projectId}/workspace/${ctx.agentId}/runs/${job.id}` };
+    const why = oneLine(notStartedWhy(job.error ?? ""));
+    const scope: AgentReport["scope"] = { projectName: projectNameOf(ctx), application: applicationOf(ctx), runs: [{ jobId: job.id, number, status: job.status, startedAt: job.startedAt ?? job.createdAt }], single, objective: defaultObjective(ctx.agentId) };
+    const notTested = claim("fact", `Not tested: ${why}`, [ref.id], "rules");
+    return {
+        version: AGENT_REPORT_VERSION,
+        agentId: ctx.agentId,
+        title: titleOf(scope, ctx.agentId),
+        generatedAt: now.toISOString(),
+        scope,
+        summary: { headline: `Not tested: ${why}`, verdict: "not-run", claims: [notTested], author: "rules" },
+        metrics: {},
+        sections: [],
+        findings: [],
+        recommendations: [],
+        limitations: [claim("fact", notStartedLimitation(job, number, why), [ref.id], "rules")],
+        missingEvidence: [],
+        evidence: [ref],
+        glossary: [],
+    };
+}
+
 const oneLine = (s: string) => {
     const t = s.replace(/\s+/g, " ").trim();
     return t.length > 200 ? `${t.slice(0, 199)}…` : /[.!?]$/.test(t) ? t : `${t}.`;

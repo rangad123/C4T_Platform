@@ -22,6 +22,12 @@ const engine = async (ctx: { config: { HEADLESS: boolean }; executor: { execute(
     return { model: null, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
 };
 vi.mock("../src/engine/orchestrator.js", async (orig) => ({ ...(await orig<object>()), runGeneration: engine }));
+// The engine above is a stand-in, so the checks before it are too (they would refuse https://shop.example/, which does not resolve):
+// ready, as for a runner whose browser and application are there. The real checks are tested in tests/preflight-*.test.ts.
+vi.mock("../src/engine/preflight/run.js", async (orig) => ({
+    ...(await orig<object>()),
+    runPreflight: async () => ({ version: 1, agentId: null, mode: "generate", checkedAt: new Date().toISOString(), durationMs: 0, where: "runner", items: [], readiness: "ready", reducedCoverage: [] }),
+}));
 vi.mock("../src/engine/authoring/plain.js", async (orig) => ({ ...(await orig<object>()), runPlainAuthoring: engine }));
 vi.mock("../src/engine/frameworks/index.js", async (orig) => ({
     ...(await orig<object>()),

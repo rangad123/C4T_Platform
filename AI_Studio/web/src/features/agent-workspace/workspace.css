@@ -21,3 +21,13 @@
 .ws-inputs dt { color: var(--text-muted); }
 .ws-inputs dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .ws-inputs { grid-template-columns: 1fr; } .ws-inputs dd { margin-bottom: 8px; } }
+
+/* The checks before a run (Preflight.tsx): Requirement | Result. */
+.pf-table { width: 100%; border-collapse: collapse; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.pf-table th, .pf-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border-default); vertical-align: top; }
+.pf-table thead th { font-weight: var(--fw-semibold); color: var(--text-muted); }
+.pf-table tr:last-child td { border-bottom: 0; }
+.pf-table td:last-child { width: 1%; white-space: nowrap; }
+.pf-label { color: var(--text-primary); font-weight: var(--fw-medium); }
+.pf-detail { margin: 4px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.pf-diagnostics pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: 12px; }

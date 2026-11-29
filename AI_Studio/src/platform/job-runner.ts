@@ -77,6 +77,11 @@ import { knownApisOf, knownPagesOf } from "../engine/memory/probe-reuse.js";
 import { secretValues } from "../engine/memory/session.js";
 import { noteRunInMemory, type RunJourneyResult } from "./memory-store.js";
 import { runnersOnly } from "./runner-only.js";
+import { infraFailureEvent } from "./preflight/requirements.js";
+import { blockedError } from "../engine/preflight/run.js";
+import { preflightForJob } from "./preflight/service.js";
+import { maxRunnerWaits, waitForRunner } from "./preflight/runner-grace.js";
+import { jobOwnerId } from "./agent-store.js";
 import { LEASE_LOST, onHandover } from "./runner-handover.js";
 import { TERMINAL_STATES, type JobRow, type Repo } from "./repo.js";
 import type { Platform } from "./bootstrap.js";
@@ -430,6 +435,17 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         }
         // The starter's key cannot be used: the AI work stops here, in plain words. A run of existing tests needs no AI and goes on.
         if (ai.blocked && !validateOnly) throw new Error(ai.blocked);
+        // Preflight (preflight/requirements.ts): what this run needs, checked before any AI call. On a runner platform this is the server's
+        // part; the runner checks its browser and the addresses before its engine starts (explore-child.ts). Blocked: nothing runs, no AI is used.
+        // A runner that dropped for a moment gets its reconnect grace first (preflight/runner-grace.ts); past it, the checks say so.
+        // At most a quarter of the dispatch slots wait at once (maxRunnerWaits), so runners that are offline never hold up other projects.
+        if (runnersOnly(config)) await waitForRunner(agentServiceOf(job.projectId), jobOwnerId(o), job.projectId, abort.signal, undefined, maxRunnerWaits(config.DISPATCH_CONCURRENCY));
+        const preflight = await preflightForJob({ repo, config, store, llm }, job, ai, runnersOnly(config) ? "server" : "all", abort.signal);
+        if (abort.signal.aborted) throw abort.signal.reason ?? new Error("Cancelled");
+        if (preflight.readiness === "blocked") {
+            await finish("FAILED", blockedError(preflight));
+            return;
+        }
         // A Test Case Generation run from the requirements alone (SPEC R16): no address, no browser; the requirements generator writes the cases.
         if (o.requirementsOnly) {
             const written = await writeCasesFromRequirements(repo, job.projectId, llm, emit, abort.signal);
@@ -794,6 +810,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         const cancelled = (abort.signal.aborted || err instanceof RunnerAgentError) && repo.isCancelRequested(job.id);
         const msg = cancelled ? "Cancelled" : (overTime ?? (err instanceof Error ? err.message : String(err)));
         emit({ stage: "orchestration", kind: cancelled ? "job_cancelled" : "job_failed", level: cancelled ? "warn" : "error", message: msg });
+        // A browser or network failure after a ready preflight is the computer's, never the application's: said so, with its details.
+        const infra = cancelled ? undefined : infraFailureEvent(msg);
+        if (infra) emit(infra);
         // The job's writes so far, this event included, are stored before any test is put back or the status changes.
         await sink.writes.flush();
         if (!leaseLost) {

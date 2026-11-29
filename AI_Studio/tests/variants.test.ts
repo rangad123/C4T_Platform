@@ -28,7 +28,7 @@ const spec = (o: Record<string, unknown>) => TestSpecSchema.parse({ testId: "WEB
 describe("variant definitions", () => {
     it("defines the fixed set with plain-language labels and the sizes the brief asks for", () => {
         // The browsers and sizes, then the conditions on desktop Chrome (dark mode, locale, high contrast, reduced motion, JavaScript off).
-        expect(Object.keys(VARIANTS)).toEqual(["chromium-desktop", "firefox", "webkit", "mobile-chrome", "tablet", "phone-375", "tablet-768", "dark", "locale", "high-contrast", "reduced-motion", "no-js"]);
+        expect(Object.keys(VARIANTS)).toEqual(["chromium-desktop", "firefox", "webkit", "mobile-chrome", "tablet", "mobile-s", "mobile-m", "mobile-l", "tablet-p", "tablet-l", "laptop", "desktop-1440", "wide", "phone-375", "tablet-768", "dark", "locale", "high-contrast", "reduced-motion", "no-js"]);
         expect(VARIANTS.firefox.label).toBe("Firefox");
         expect(VARIANTS.webkit.label).toBe("Safari (WebKit)");
         expect(VARIANTS["mobile-chrome"]).toMatchObject({ label: "Phone", browser: "chromium", viewport: { width: 390, height: 844 } });
@@ -42,7 +42,7 @@ describe("variant definitions", () => {
         expect(list.find((v) => v.id === "firefox")!.available).toBe(true);
         const safari = list.find((v) => v.id === "webkit")!;
         expect(safari.available).toBe(false);
-        expect(safari.reason).toMatch(/isn't installed/);
+        expect(safari.reason).toMatch(/isn't available on the computer that runs this agent/);
         expect(list.find((v) => v.id === "tablet")!.available).toBe(true); // phone and tablet only need Chromium
     });
 
@@ -344,16 +344,16 @@ describe("cross-browser and responsive runs (real Firefox, WebKit, phone, tablet
 
                 const q = await call("POST", `/api/tests/${ids["WEB-001"]}/variants`, { variants: ["webkit", "firefox"] });
                 expect(q.status, JSON.stringify(q.body)).toBe(202);
-                expect(q.body.unavailable).toEqual([{ variant: "webkit", reason: expect.stringMatching(/isn't installed/) }]);
+                expect(q.body.unavailable).toEqual([{ variant: "webkit", reason: expect.stringMatching(/isn't available on the computer that runs this agent/) }]);
                 const job = await finish(q.body.jobId);
                 // Something could not run, so the job says "needs attention" - but nothing failed.
                 expect(job.status).toBe("PARTIALLY_COMPLETED");
-                expect(job.error).toMatch(/isn't installed/);
+                expect(job.error).toMatch(/isn't available on the computer that runs this agent/);
                 expect(job.counters.variantFailures).toBe(0);
 
                 const d = await detail("WEB-001");
                 expect(d.compatibility.webkit).toMatchObject({ status: "unavailable" });
-                expect(d.compatibility.webkit.reason).toMatch(/Safari's engine \(WebKit\) isn't installed/);
+                expect(d.compatibility.webkit.reason).toMatch(/Safari's engine \(WebKit\) isn't available on the computer that runs this agent/);
                 expect(d.compatibility.webkit.artifacts).toEqual([]);
                 expect(d.compatibility.firefox.status).toBe("passed"); // really re-run just now
                 expect(d.compatibility.tablet.status).toBe("passed"); // older result for a variant not asked this time is kept

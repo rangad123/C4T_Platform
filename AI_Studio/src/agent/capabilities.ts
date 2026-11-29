@@ -15,7 +15,7 @@ import { adbPath, commandFor, listAvds, taqwrightHome, toolCwd } from "../engine
 import { deviceSessionProblem } from "../engine/mobile/device/capability.js";
 import { resolvedAllowList } from "../engine/desktop/policy.js";
 import { probeDesktop, type DesktopProbeResult } from "../engine/desktop/probe.js";
-import { describeBrowser } from "../engine/browsers/choice.js";
+import { describeBrowser, playwrightBrowsers, playwrightBrowsersDir, revisionsOf } from "../engine/browsers/choice.js";
 import { VALIDATION_STEPS_VERSION } from "../engine/validation/layers.js";
 import type { BrowserReport } from "./browser-setup.js";
 import type { PhoneToolsReport } from "./phone-tools.js";
@@ -91,24 +91,6 @@ export async function detectXcuitest(env: NodeJS.ProcessEnv, exec: ExecFn): Prom
 
 // ── Playwright browsers ─────────────────────────────────────────────────────
 
-const require = createRequire(import.meta.url);
-
-/** Where Playwright keeps its browsers (the same rules Playwright itself uses). */
-export function playwrightBrowsersDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
-    const set = env.PLAYWRIGHT_BROWSERS_PATH;
-    if (set === "0") {
-        try {
-            return path.join(path.dirname(require.resolve("playwright-core/package.json")), ".local-browsers");
-        } catch {
-            return "";
-        }
-    }
-    if (set) return path.resolve(set);
-    if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "ms-playwright");
-    if (platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "ms-playwright");
-    return path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "ms-playwright");
-}
-
 interface BrowserRevisions {
     chromium: string[];
     firefox: string[];
@@ -117,14 +99,8 @@ interface BrowserRevisions {
 
 /** The browser revisions the installed Playwright expects (so an old leftover browser is not counted). Undefined if unreadable. */
 export function expectedRevisions(): BrowserRevisions | undefined {
-    try {
-        const file = path.join(path.dirname(require.resolve("playwright-core/package.json")), "browsers.json");
-        const list = (JSON.parse(fs.readFileSync(file, "utf8")) as { browsers: Array<{ name: string; revision: string; revisionOverrides?: Record<string, string> }> }).browsers;
-        const revs = (...names: string[]) => list.filter((b) => names.includes(b.name)).flatMap((b) => [b.revision, ...Object.values(b.revisionOverrides ?? {})]);
-        return { chromium: revs("chromium", "chromium-headless-shell"), firefox: revs("firefox"), webkit: revs("webkit") };
-    } catch {
-        return undefined;
-    }
+    if (!playwrightBrowsers().length) return undefined;
+    return { chromium: [...revisionsOf("chromium"), ...revisionsOf("chromium-headless-shell")], firefox: revisionsOf("firefox"), webkit: revisionsOf("webkit") };
 }
 
 /** Installed engines, judged by the folders Playwright creates (`chromium-1243` with an INSTALLATION_COMPLETE marker). */

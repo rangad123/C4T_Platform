@@ -9,9 +9,15 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 COPY package.json package-lock.json ./
 # Dev dependencies are kept on purpose: tsx runs the TypeScript sources and Vite builds the UI.
+# Chromium and its system libraries come together, from the pinned Playwright's own installer (--with-deps runs apt as root, here at build
+# time only), into PLAYWRIGHT_BROWSERS_PATH above: the same folder and the same browser the platform and its agents launch at run time.
 RUN npm ci --no-audit --no-fund \
     && npx playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
+# A real headless start, not only the files: launch, open a page, read it back, close. The image does not build when the browser or one
+# of its system libraries is missing.
+COPY scripts/chromium-starts.mjs ./scripts/chromium-starts.mjs
+RUN node scripts/chromium-starts.mjs
 
 COPY tsconfig.json vitest.config.ts ./
 COPY src ./src
@@ -43,6 +49,8 @@ EXPOSE 4000
 # /backups: where deploy/docker-compose.prod.yml mounts the scheduled backups (BACKUP_DIR); created here so a new volume is writable by the user.
 RUN useradd --create-home --uid 10001 runner && mkdir -p /data /backups /app/.validation && chown -R runner /data /backups /app/.validation
 USER runner
+# Again as the user the platform runs as: the browser in /ms-playwright must start for it too.
+RUN node scripts/chromium-starts.mjs
 
 # Liveness: /healthz (process answers). Readiness (/readyz: database, migrations, worker, disk) is checked by deploy/docker-compose.prod.yml.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||4000)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

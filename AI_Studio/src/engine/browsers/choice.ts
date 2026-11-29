@@ -16,6 +16,7 @@
  */
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 
 export type InstalledName = "chrome" | "msedge";
@@ -160,18 +161,28 @@ export interface FoundBrowser {
     reason?: string;
 }
 
+/** Playwright's browsers.json: the browsers (and their revisions) this Playwright expects. Empty when Playwright cannot be read. */
+export function playwrightBrowsers(): Array<{ name: string; revision: string; browserVersion?: string; revisionOverrides?: Record<string, string> }> {
+    try {
+        const file = path.join(path.dirname(createRequire(import.meta.url).resolve("playwright-core/package.json")), "browsers.json");
+        return (JSON.parse(fs.readFileSync(file, "utf8")) as { browsers: ReturnType<typeof playwrightBrowsers> }).browsers;
+    } catch {
+        return [];
+    }
+}
+
+/** The revisions this Playwright accepts for each browsers.json name (its revision, then any per-system overrides). */
+export function revisionsOf(name: string): string[] {
+    return playwrightBrowsers()
+        .filter((b) => b.name === name)
+        .flatMap((b) => [b.revision, ...Object.values(b.revisionOverrides ?? {})]);
+}
+
 /** The Chromium this Playwright ships with: its revision (the folder name) and its version. Undefined when Playwright cannot be read. */
 export function bundledChromium(): { revision: string; version: string; major: number } | undefined {
-    try {
-        const require = createRequire(import.meta.url);
-        const file = path.join(path.dirname(require.resolve("playwright-core/package.json")), "browsers.json");
-        const list = (JSON.parse(fs.readFileSync(file, "utf8")) as { browsers: Array<{ name: string; revision: string; browserVersion?: string }> }).browsers;
-        const c = list.find((b) => b.name === "chromium");
-        const major = majorOf(c?.browserVersion);
-        return c && c.browserVersion && major !== undefined ? { revision: c.revision, version: c.browserVersion, major } : undefined;
-    } catch {
-        return undefined;
-    }
+    const c = playwrightBrowsers().find((b) => b.name === "chromium");
+    const major = majorOf(c?.browserVersion);
+    return c && c.browserVersion && major !== undefined ? { revision: c.revision, version: c.browserVersion, major } : undefined;
 }
 
 /** Is a found browser recent enough? (the age rule above). */
@@ -212,20 +223,14 @@ export async function findInstalledBrowsers(o: FindOptions = {}): Promise<FoundB
     return out;
 }
 
-/** Playwright's own Chromium of `revision` is complete in `dir` (both the full browser, for windows people watch, and the headless shell). */
 /** Is Playwright's video tool (ffmpeg, which recording a failure video needs whatever the browser) in Playwright's folder? */
 export function ffmpegReady(dir: string): boolean {
     if (!dir) return false;
-    try {
-        const require = createRequire(import.meta.url);
-        const file = path.join(path.dirname(require.resolve("playwright-core/package.json")), "browsers.json");
-        const rev = (JSON.parse(fs.readFileSync(file, "utf8")) as { browsers: Array<{ name: string; revision: string }> }).browsers.find((b) => b.name === "ffmpeg")?.revision;
-        return !!rev && fs.existsSync(path.join(dir, `ffmpeg-${rev}`, "INSTALLATION_COMPLETE"));
-    } catch {
-        return false;
-    }
+    const rev = playwrightBrowsers().find((b) => b.name === "ffmpeg")?.revision;
+    return !!rev && fs.existsSync(path.join(dir, `ffmpeg-${rev}`, "INSTALLATION_COMPLETE"));
 }
 
+/** Playwright's own Chromium of `revision` is complete in `dir` (both the full browser, for windows people watch, and the headless shell). */
 export function bundledReady(dir: string, revision: string | undefined): boolean {
     if (!dir || !revision) return false;
     return ["chromium", "chromium_headless_shell"].every((f) => fs.existsSync(path.join(dir, `${f}-${revision}`, "INSTALLATION_COMPLETE")));
@@ -267,3 +272,24 @@ export function chooseBrowser(policy: BrowserPolicy, state: { bundledReady: bool
     const b = usable("chrome") ?? usable("msedge");
     return b ? { use: "installed", browser: b } : { use: "download" };
 }
+
+/** Where Playwright keeps its browsers (the same rules Playwright itself uses). */
+export function playwrightBrowsersDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+    const set = env.PLAYWRIGHT_BROWSERS_PATH;
+    if (set === "0") {
+        try {
+            return path.join(path.dirname(createRequire(import.meta.url).resolve("playwright-core/package.json")), ".local-browsers");
+        } catch {
+            return "";
+        }
+    }
+    if (set) return path.resolve(set);
+    if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "ms-playwright");
+    if (platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "ms-playwright");
+    return path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "ms-playwright");
+}
+
+/** The arguments every Chromium launch of a run uses (discovery/browser.ts launchChromium), and so the preflight's launch too. */
+export const CHROMIUM_LAUNCH_ARGS = ["--no-sandbox", "--disable-setuid-sandbox"];
+/** What a visible launch says when this computer cannot show a window (no X server or Wayland, no desktop session). */
+export const NO_WINDOW = /x ?server|display|wayland|ozone|headed|desktop|session/i;

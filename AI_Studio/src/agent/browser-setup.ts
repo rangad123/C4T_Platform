@@ -11,15 +11,14 @@
  * Every step is one plain line in the runner's window. Paths stay in that window: what goes to the platform is the browser's name,
  * version and where it came from.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
-import { BROWSER_LABEL, bundledChromium, bundledReady, ffmpegReady, chooseBrowser, describeBrowser, findInstalledBrowsers, type BrowserLaunch, type BrowserPolicy, type EngineName, type FoundBrowser, type InstalledName, type VersionExec, type WebBrowserName } from "../engine/browsers/choice.js";
-import { detectBrowsers, execText, expectedRevisions, playwrightBrowsersDir } from "./capabilities.js";
+import { BROWSER_LABEL, bundledChromium, bundledReady, ffmpegReady, chooseBrowser, playwrightBrowsersDir, describeBrowser, findInstalledBrowsers, type BrowserLaunch, type BrowserPolicy, type EngineName, type FoundBrowser, type InstalledName, type VersionExec, type WebBrowserName } from "../engine/browsers/choice.js";
+import { detectBrowsers, execText, expectedRevisions } from "./capabilities.js";
 import type { Logger } from "./log.js";
 import { killTree } from "./task-process.js";
+import { DOWNLOAD_TIMEOUT_MS, playwrightInstall } from "../engine/preflight/browser.js";
 
 export type { BrowserLaunch };
 
@@ -40,12 +39,8 @@ export interface BrowserReport {
     chromium: "ready" | "missing" | "pending";
 }
 
-/** Longest a browser download may take before it is stopped. */
-export const DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 /** Remembers which Chromium revisions this runner downloaded itself (so a later start still says "downloaded by the runner"). */
 const MARKER = "browser-downloads.json";
-/** Proxy and certificate settings a download needs even if they were exported into this process after the agent's environment was copied. */
-const NETWORK_ENV = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "NODE_USE_SYSTEM_CA"];
 
 type State = { kind: "idle" } | { kind: "ready"; browser: BrowserInUse } | { kind: "downloading" } | { kind: "missing"; reason: string } | { kind: "failed"; reason: string };
 
@@ -68,14 +63,6 @@ export interface BrowserSetupOptions {
 }
 
 export { describeBrowser };
-
-/** Hide a user name and password inside any address in a line (a proxy address can carry them). */
-export const hideCredentials = (s: string): string => s.replace(/\/\/[^\s/@:]+:[^\s/@]*@/g, "//***:***@");
-
-function playwrightCli(): string {
-    const require = createRequire(import.meta.url);
-    return path.join(path.dirname(require.resolve("playwright-core/package.json")), "cli.js");
-}
 
 export class BrowserSetup {
     private state: State = { kind: "idle" };
@@ -188,69 +175,20 @@ export class BrowserSetup {
         this.o.onChange?.();
     }
 
-    /**
-     * Run Playwright's own installer for one browser, with a time limit. Only the process started here is ever stopped, by its handle.
-     * Output is read for a few progress lines and, on failure, the reason.
-     */
+    /** Run Playwright's own installer for one browser (shared with preflight's `browser.install`), with the runner's time limit. */
     private install(what: "chromium" | "ffmpeg" | EngineName, label: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-        const { log } = this.o;
-        const env: NodeJS.ProcessEnv = {};
-        for (const [k, v] of Object.entries(this.o.env)) if (v !== undefined && !k.toUpperCase().startsWith("AITP_")) env[k] = v; // the runner's own settings (the token) stay out
-        for (const k of NETWORK_ENV) if (env[k] === undefined && process.env[k] !== undefined) env[k] = process.env[k];
-        delete env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD;
         // A slow line can be given more time (AITP_BROWSER_DOWNLOAD_MINUTES, 1 to 120); the default is 15 minutes.
         const minutes = Number(this.o.env.AITP_BROWSER_DOWNLOAD_MINUTES);
-        const limit = this.o.downloadTimeoutMs ?? (Number.isInteger(minutes) && minutes >= 1 && minutes <= 120 ? minutes * 60_000 : DOWNLOAD_TIMEOUT_MS);
-        return new Promise((resolve) => {
-            let child: ChildProcess;
-            try {
-                // Started from the system's temporary folder, not the runner's: a process's current folder cannot be removed on Windows, so a
-                // download still going would keep the runner's folder from being uninstalled. Playwright writes to its own folder either way.
-                child = spawn(process.execPath, [this.o.cli ?? playwrightCli(), "install", what], { cwd: os.tmpdir(), env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
-            } catch (e) {
-                resolve({ ok: false, reason: e instanceof Error ? e.message : "the installer could not be started" });
-                return;
-            }
-            this.children.add(child);
-            let tail = "";
-            let buf = "";
-            let shown = 0;
-            const read = (d: Buffer) => {
-                const text = String(d);
-                tail = `${tail}${text}`.slice(-4000);
-                buf = `${buf}${text}`.slice(-2000);
-                // Progress lines look like "|■■■■     |  40% of 170.3 MiB" (one every 10% when the output is not a terminal).
-                for (const m of buf.matchAll(/(\d{1,3})% of ([\d.]+ ?[KMG]i?B)/g)) {
-                    const pct = Number(m[1]);
-                    if (pct >= 100) continue; // "Downloaded" says that
-                    const step = [25, 50, 75].filter((s) => pct >= s).pop() ?? 0;
-                    if (step > shown) {
-                        shown = step;
-                        log.info(`${label} download: ${step}% of ${m[2]}.`);
-                    }
-                }
-                buf = buf.slice(Math.max(0, buf.lastIndexOf("\n")));
-            };
-            child.stdout?.on("data", read);
-            child.stderr?.on("data", read);
-            let timedOut = false;
-            const timer = setTimeout(() => {
-                timedOut = true;
-                killTree(child);
-            }, limit);
-            const done = (code: number | null, error?: Error) => {
-                clearTimeout(timer);
-                this.children.delete(child);
-                if (this.stopped) return resolve({ ok: false, reason: "the runner was stopped" });
-                if (timedOut) return resolve({ ok: false, reason: `it took longer than ${limit < 60_000 ? `${Math.round(limit / 1000)} seconds` : `${Math.round(limit / 60_000)} minute${Math.round(limit / 60_000) === 1 ? "" : "s"}`} and was stopped` });
-                if (code === 0 && !error) {
-                    log.info(`Downloaded ${label}.`);
-                    return resolve({ ok: true });
-                }
-                resolve({ ok: false, reason: error ? error.message : failureReason(tail) });
-            };
-            child.on("error", (e) => done(null, e));
-            child.on("close", (code) => done(code));
+        const timeoutMs = this.o.downloadTimeoutMs ?? (Number.isInteger(minutes) && minutes >= 1 && minutes <= 120 ? minutes * 60_000 : DOWNLOAD_TIMEOUT_MS);
+        return playwrightInstall(what, {
+            env: this.o.env,
+            label,
+            timeoutMs,
+            ...(this.o.cli ? { cli: this.o.cli } : {}),
+            kill: killTree,
+            log: (l) => this.o.log.info(l),
+            onChild: (c, running) => (running ? this.children.add(c) : this.children.delete(c)),
+            stopped: () => this.stopped,
         });
     }
 
@@ -332,16 +270,4 @@ export async function enginesOf(projects: ReadonlyArray<{ device: string }>): Pr
         return t === "firefox" || t === "webkit" || t === "chromium" ? t : engineByName(p.device);
     }));
     return { chromium: kinds.has("chromium"), engines: (["firefox", "webkit"] as const).filter((e) => kinds.has(e)) };
-}
-
-/** The last line of the installer's output that says what went wrong (credentials in addresses hidden, short). */
-export function failureReason(output: string): string {
-    const lines = output
-        .split(/\r?\n|\r/)
-        .map((l) => l.replace(/\u001b\[[0-9;]*m/g, "").replace(/[│║╔╗╚╝═─┌┐└┘|■]/g, " ").replace(/\s+/g, " ").trim())
-        .filter((l) => l && !/% of /.test(l) && !/^at /.test(l) && !/<3 Playwright Team/.test(l));
-    const latest = (re: RegExp) => [...lines].reverse().find((l) => re.test(l));
-    // The line that names the cause (a server answer, a network error) beats Playwright's closing summary ("Failed to install browsers").
-    const telling = latest(/Download failed|server returned|ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|certificate|self[- ]signed|proxy|socket|\b40[37]\b/i) ?? latest(/error|fail|refused|timed? ?out/i) ?? lines[lines.length - 1];
-    return hideCredentials((telling ?? "the installer stopped without saying why").replace(/^Error:\s*/, "")).slice(0, 240);
 }

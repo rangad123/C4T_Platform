@@ -230,7 +230,7 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await visit(routes.projectAgent(pid, "responsive-ui", "settings"));
         const s = page.getByTestId("agent-setup");
         await pwExpect(s).toContainText("http://127.0.0.1:7829");
-        await pwExpect(s).toContainText("Phone (375 wide), tablet (768 wide) and desktop (1280 wide) on every run");
+        await pwExpect(s).toContainText("Small mobile, 320×568; Standard mobile, 390×844; Large mobile, 430×932; Tablet portrait, 768×1024; Tablet landscape, 1024×768; Laptop, 1280×800; Desktop, 1440×900; Wide desktop, 1920×1080. All of them on every run");
         await pwExpect(s.getByRole("link", { name: "Settings → Sign-in" })).toBeVisible();
         await axe("responsive setup");
         await shot("setup.png");
@@ -247,7 +247,7 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await axe("responsive settings");
         await shot("settings-agent-responsive-ui-1280.png");
         await at375("settings-agent-responsive-ui-375.png");
-        await d.getByTestId("size-picker").getByRole("checkbox", { name: /Phone/ }).uncheck();
+        await d.getByTestId("size-picker").getByRole("checkbox", { name: /Small mobile/ }).uncheck();
         await d.getByRole("radio", { name: /Deep/ }).check();
         await d.getByRole("button", { name: "Save" }).click();
         await pwExpect(d.locator(".callout")).toContainText("Saved.");
@@ -260,13 +260,13 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
             await page.goto("about:blank");
             await page.goto(`${BASE}/${routes.newProject({ project: pid, agent: "responsive-ui" })}`);
             const picker = page.getByTestId("size-picker");
-            await pwExpect(picker.getByRole("checkbox", { name: /Phone/ })).not.toBeChecked();
-            await pwExpect(picker.getByRole("checkbox", { name: /Tablet/ })).toBeChecked();
+            await pwExpect(picker.getByRole("checkbox", { name: /Small mobile/ })).not.toBeChecked();
+            await pwExpect(picker.getByRole("checkbox", { name: /Tablet portrait/ })).toBeChecked();
             await pwExpect(page.getByTestId("agent-settings-note").getByRole("link", { name: "Settings" })).toHaveAttribute("href", routes.projectAgent(pid, "responsive-ui", "settings"));
             // The run sends the saved level and sizes (the form always sends a level, so it must be the agent's).
             await page.locator("form button[type=submit]").click();
             await pwExpect.poll(() => sent?.level).toBe("deep");
-            expect(sent.variants).toEqual(["tablet-768"]);
+            expect(sent.variants).toEqual(["mobile-m", "mobile-l", "tablet-p", "tablet-l", "laptop", "desktop-1440", "wide"]);
         } finally {
             await page.unroute("**/api/projects/*/test-generation");
             // Back to none saved, for the run form test below.
@@ -275,7 +275,7 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         }
     });
 
-    it("the run form offers the three sizes, all ticked, desktop always; the run sends the ones kept", async () => {
+    it("the run form offers the eight sizes, all ticked; the run sends the ones kept", async () => {
         let sent: any;
         await page.route("**/api/projects/*/test-generation", async (r) => {
             sent = r.request().postDataJSON();
@@ -285,14 +285,13 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
             await page.goto("about:blank");
             await page.goto(`${BASE}/${routes.newProject({ project: pid, agent: "responsive-ui" })}`);
             const picker = page.getByTestId("size-picker");
-            await pwExpect(picker.getByRole("checkbox")).toHaveCount(3);
-            for (const name of ["Phone, 375 wide", "Tablet, 768 wide", "Desktop, 1280 wide"]) await pwExpect(picker.getByRole("checkbox", { name: new RegExp(name) })).toBeChecked();
-            await pwExpect(picker.getByRole("checkbox", { name: /Desktop/ })).toBeDisabled();
+            await pwExpect(picker.getByRole("checkbox")).toHaveCount(8);
+            for (const name of ["Small mobile, 320×568", "Standard mobile, 390×844", "Large mobile, 430×932", "Tablet portrait, 768×1024", "Tablet landscape, 1024×768", "Laptop, 1280×800", "Desktop, 1440×900", "Wide desktop, 1920×1080"]) await pwExpect(picker.getByRole("checkbox", { name: new RegExp(name) })).toBeChecked();
             await axe("run form with sizes");
             await shot("run-form.png");
-            await picker.getByRole("checkbox", { name: /Tablet/ }).uncheck();
+            await picker.getByRole("checkbox", { name: /Wide desktop/ }).uncheck();
             await page.locator("form button[type=submit]").click();
-            await pwExpect.poll(() => sent?.variants).toEqual(["phone-375"]);
+            await pwExpect.poll(() => sent?.variants).toEqual(["mobile-s", "mobile-m", "mobile-l", "tablet-p", "tablet-l", "laptop", "desktop-1440"]);
             expect(sent.agentId).toBe("responsive-ui");
         } finally {
             await page.unroute("**/api/projects/*/test-generation");

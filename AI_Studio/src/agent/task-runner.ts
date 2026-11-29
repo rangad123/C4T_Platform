@@ -44,6 +44,7 @@ import { TaskProcess } from "./task-process.js";
 import { lowDiskRefusal, overMemory, resourceLimits, watchMemory } from "./resources.js";
 import { guardedEnv, proxyTestsConflict, refusesPrivateAddresses, runAddressRefusal, startAddressGuard } from "./address-guard.js";
 import { checkScript, describeErrors } from "../engine/custom/guard.js";
+import { BROWSER_NOT_INSTALLED } from "../engine/preflight/browser.js";
 
 const require = createRequire(import.meta.url);
 
@@ -59,7 +60,7 @@ const UPLOAD_ATTEMPTS = 3;
 const RESULT_ATTEMPTS = 6;
 
 /** Errors that mean the machine, not the test, is the problem. */
-const NO_BROWSER = /Executable doesn't exist|npx playwright install|Looks like Playwright (Test|Library) was just installed/i;
+const NO_BROWSER = BROWSER_NOT_INSTALLED; // one classification with the browser preflight
 const NO_REPORT = /produced no report|could not be started|No Android device is set up|No iOS simulator|iOS simulator tool|simulator tool|did not finish starting|iOS tests can only run|iOS session could not be started/i;
 
 export interface TaskRunnerDeps {

@@ -213,6 +213,8 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/workspace/:agentId/report": "read",
     // Each agent's own saved defaults (its Settings tab): changing them is a project setting.
     "PUT /api/projects/:id/workspace/:agentId/settings": "ai_studio.project.settings",
+    // A dry run of the checks a Run makes first (routes/preflight.ts): no looser than starting the run (POST …/test-generation).
+    "POST /api/projects/:id/workspace/:agentId/preflight": "ai_studio.tests.generate",
     "GET /api/projects/:id/workspace/api/report": "ai_studio.reports.export",
     // Notes for the AI (routes/notes.ts, round 53): anyone on the project reads them; changing them is a project setting.
     "GET /api/projects/:id/notes": "read",

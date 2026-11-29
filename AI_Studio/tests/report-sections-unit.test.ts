@@ -233,7 +233,7 @@ describe("Responsive UI", () => {
     const cell = (status: "same" | "pictured" | "failed", shot: string, reason: string | null = null) => ({ status, testKey: "WEB-001", reason, shot, diff: null, finding: null });
     const viewports = [{ id: "phone-375", label: "Phone", width: 375, height: 812 }, { id: "desktop", label: "Desktop", width: 1280, height: 800 }];
     it("says phone pictures were not compared, instead of reporting no layout issues", () => {
-        const o: ResponsiveOutcome = { runs: 1, viewports, pages: [{ path: "/", cells: { desktop: cell("same", "d1"), "phone-375": cell("pictured", "p1") } }], issues: [] };
+        const o: ResponsiveOutcome = { runs: 1, viewports, pages: [{ path: "/", cells: { desktop: cell("same", "d1"), "phone-375": cell("pictured", "p1") } }], issues: [], findings: [], notStarted: [] };
         const r = build("responsive-ui", o);
         expect(r.text).toContain("On Phone the pages were pictured but not compared: only desktop has an approved picture");
         expect(r.b.verdict(o)).toBe("incomplete");
@@ -245,6 +245,8 @@ describe("Responsive UI", () => {
             viewports,
             pages: [{ path: "/cart", cells: { desktop: cell("same", "d1"), "phone-375": cell("failed", "p2", "Element is outside of the viewport") } }],
             issues: [{ path: "/cart", viewport: "phone-375", kind: "fails", testKey: "WEB-001", reason: "Element is outside of the viewport", shots: ["p2", "other-run-shot"], finding: null }],
+            findings: [],
+            notStarted: [],
         };
         const r = build("responsive-ui", o);
         expect(r.findings).toHaveLength(1);

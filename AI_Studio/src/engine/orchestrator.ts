@@ -23,7 +23,7 @@ import { renderWithAdapter } from "./frameworks/index.js";
 import { deleteOperationsOf } from "./cleanup/helper.js";
 import type { FinishedItem } from "./cleanup/ledger.js";
 import { cleanupHeaders, type CleanupRequest } from "./cleanup/run.js";
-import { generateA11ySpecs } from "./a11y/specs.js";
+import { generateA11ySpecs, selectKeyPages } from "./a11y/specs.js";
 import { generateHealthSpecs } from "./health/specs.js";
 import { generateAccessSpecs, generateApiAccessSpecs, generateApiListSpecs, rolePageBudget, signedInRequests, surveyAccess, surveyApiAccess, surveyApiLists, type ApiAccessRow, type ApiListRow, type ApiRequester, type Reach, type RoleLogin } from "./identity/access.js";
 import { generateIdentityWriteSpecs } from "./identity/identity-writes.js";
@@ -61,7 +61,8 @@ import { scenarioAccountLane } from "./validation/lanes.js";
 import { analyzeApplication } from "./understanding/analyzer.js";
 import type { ApiEndpointModel, AppModel } from "./understanding/app-model.js";
 import { validateBatch, type TestUnderValidation, type ValidationOutcome } from "./validation/validator.js";
-import { isKeyTest, runVariantChecks, type VariantRecord } from "./validation/variants.js";
+import { isKeyTest, isSizeVariant, runVariantChecks, type VariantRecord } from "./validation/variants.js";
+import { runResponsiveChecks } from "./responsive/index.js";
 import type { ScriptRun } from "./validation/runner.js";
 import { authorWebSpec, statedSource, toSpec, WRITER_STOPPED, type ActionGate, type AuthorOutcome } from "./web/author.js";
 import { findLeftoverUse, leftoverReason, scenarioWords, startingIdsOf } from "./web/leftovers.js";
@@ -1835,6 +1836,15 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     outcomes.flatMap((o) => (o.status === "NOT_RUN" ? [] : [{ handle: handles.get(o.spec.testId)!, spec: o.spec, validationStatus: o.status, scriptId: scriptIds.get(o.spec.testId) }])),
                     req.variants,
                 );
+            }
+            // Responsive UI (PF3): layout defects measured at each chosen size on the key anonymous pages (engine/responsive). No size chosen: Laptop only.
+            if (wantWeb && req.visual && model.pages.length) {
+                throwIfAborted(ctx.signal);
+                const sizes = (req.variants ?? []).filter(isSizeVariant);
+                const paths = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => page.path || "/").filter((p) => !signedIn?.gated.has(p));
+                // Signed-in key pages: measured with the run's saved sign-in when there is one (no new sign-in), else named as not measured.
+                const behindSignIn = [...(signedIn?.gated ?? []), ...(model.authentication.loggedIn ? model.pages.filter((p) => p.type === "account" || p.type === "dashboard").map((p) => p.path || "/") : [])];
+                await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession ? { storageState: req.savedSession.storageState } : {}) } });
             }
             // Deep and Everything: the key validated web tests also run under the level's conditions (dark mode, another locale), unless asked for already.
             const levelConditions = levelSettings(req).conditionVariants.filter((v) => !req.variants?.includes(v));

@@ -3,6 +3,7 @@
  * chosen, shows one card per agent. Each run is one agent's (`JobOptions.agentId`, testing-agents.ts agentRunOptions); this file says
  * which runs are an agent's and what its status is. Code and mixed projects, and agent projects with no choice saved, have no Workspace.
  */
+import { isPreflightBlocked } from "../engine/preflight/types.js";
 import { isCaseRun, runStatusOf } from "./case-outcome.js";
 import { projectSetupOf } from "./project-setup.js";
 import type { Row } from "./db.js";
@@ -10,7 +11,7 @@ import { TERMINAL_STATES, type JobRow } from "./repo.js";
 import type { Sql } from "./sql.js";
 import { agentsMatching, type AgentId, type TestingAgentStore } from "./testing-agents.js";
 
-export type AgentStatus = "not-run" | "running" | "done" | "stopped" | "failed" | "needs-input";
+export type AgentStatus = "not-run" | "running" | "done" | "stopped" | "failed" | "needs-input" | "not-started";
 
 /** The project's chosen agents when it has the Workspace (agent mode alone, a saved choice); undefined otherwise. */
 export async function workspaceAgents(store: TestingAgentStore, row: Row): Promise<AgentId[] | undefined> {
@@ -31,12 +32,14 @@ export function jobBelongsTo(job: Pick<JobRow, "options">, agentId: AgentId): bo
 
 /**
  * An agent's status (SPEC §1): Running while its newest run is going; Needs input when it misses something it cannot run without;
- * else Not run yet, or what its newest run did: Done, Stopped (what it found is kept) or Failed.
+ * else Not run yet, or what its newest run did: Done, Stopped (what it found is kept), Did not start (preflight) or Failed.
  */
 export function agentStatusOf(newest: Pick<JobRow, "status" | "error" | "cancelRequested"> | undefined, needs: readonly string[]): AgentStatus {
     if (newest && !TERMINAL_STATES.includes(newest.status)) return "running";
     if (needs.length) return "needs-input";
     if (!newest) return "not-run";
+    // The checks before the run found something missing (preflight): it did not start, which is not a failed test of anything.
+    if (isPreflightBlocked(newest.error)) return "not-started";
     const s = runStatusOf(newest);
     return s === "completed" ? "done" : s === "stopped" ? "stopped" : "failed";
 }
