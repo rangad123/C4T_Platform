@@ -19,6 +19,7 @@ import { permissionRuleFor } from "../src/platform/auth/roles.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { CandidateFindingStore } from "../src/platform/candidate-finding-store.js";
 import { recordObservations } from "../src/platform/drift-store.js";
+import { putText } from "../src/platform/object-store.js";
 import { DEFAULT_JOB_OPTIONS, type JobStatus } from "../src/platform/repo.js";
 import { testingAgentsOf } from "../src/platform/routes/testing-agents.js";
 import { buildServer } from "../src/platform/server.js";
@@ -172,7 +173,7 @@ describe("the API Testing Agent's outcome", () => {
 
     it("holds only this agent's items: no other agent's tests or findings, no pages, page checks or test cases", async () => {
         const r = await get(`/api/projects/${pid}/workspace/api/outcome`);
-        expect(Object.keys(r.body).sort()).toEqual(["findings", "headline", "runs", "summary", "tests"]);
+        expect(Object.keys(r.body).sort()).toEqual(["findings", "headline", "notTested", "runs", "summary", "tests"]);
         expect(rows(r.body, "GET /admin")).toEqual([]);
         expect(rows(r.body, "GET /slow")).toEqual([]);
         expect((r.body.findings as any[]).map((f) => f.testId)).toEqual([tests.health]);
@@ -205,7 +206,7 @@ describe("the API Testing Agent's outcome", () => {
         await testingAgentsOf(platform).set(bare, ["api"], "test");
         const empty = await get(`/api/projects/${bare}/workspace`);
         expect(empty.body.agents[0]).toMatchObject({ id: "api", status: "needs-input", headline: null });
-        expect((await get(`/api/projects/${bare}/workspace/api/outcome`)).body).toEqual({ runs: 0, headline: "0 API tests: 0 passed, 0 failed", summary: { tests: 0, passed: 0, failed: 0, notRun: 0 }, tests: [], findings: [] });
+        expect((await get(`/api/projects/${bare}/workspace/api/outcome`)).body).toEqual({ runs: 0, headline: "0 API tests: 0 passed, 0 failed", summary: { tests: 0, passed: 0, failed: 0, notRun: 0 }, tests: [], findings: [], notTested: [] });
     });
 });
 
@@ -265,5 +266,66 @@ describe("the API report", () => {
         expect((await raw(`/api/projects/${pid}/workspace/api/report?format=doc`)).statusCode).toBe(400);
         // A download, as the project report: who may export reports.
         expect(permissionRuleFor("GET", "/api/projects/:id/workspace/api/report")).toBe("ai_studio.reports.export");
+    });
+});
+
+/**
+ * AI-2 (MM-LIVE api2, 2026-11-29): the run found 45 calls and tested 19, yet its report named none of the others; and a failed status
+ * check said what every call of its endpoint answered ("HTTP 200, 401") and "expected 2, got 4" instead of the status it got.
+ */
+describe("what a run did not test, and a failed test's own answer", () => {
+    let project = "";
+    let run = "";
+    let cart = "";
+    beforeAll(async () => {
+        project = platform.repo.createProject({ name: "API gaps", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(project, ["api"], "test");
+        const app2 = platform.repo.createApplication(project, "http://127.0.0.1:6534", { ...DEFAULT_JOB_OPTIONS });
+        const j = await platform.repo.createJob(project, app2, { ...DEFAULT_JOB_OPTIONS, agentId: "api" as never });
+        run = j.id;
+        // The events orchestrator.ts 4b writes, worded as the live run's.
+        platform.repo.addEvent(run, { stage: "generation", kind: "api_mutating_skipped", message: "Skipped 24 state-changing endpoints (enable allowMutatingApiTests to include them)" } as never);
+        platform.repo.addEvent(run, { stage: "generation", kind: "api_endpoint_skipped", message: "GET /api/live/events is not tested: an event stream that never ends: a request test would only time out, so it is not tested here", data: { endpoint: "GET /api/live/events" } } as never);
+        platform.repo.addEvent(run, { stage: "generation", kind: "api_workflows_generated", message: "3 API workflow tests generated; 6 state-changing workflows skipped" } as never);
+        platform.repo.setJobStatus(run, "COMPLETED");
+        const spec = TestSpecSchema.parse({
+            testId: "API-001",
+            title: "GET /api/admin/orders: succeeds with a valid request",
+            kind: "api",
+            category: "API",
+            steps: [{ action: "request", method: "GET", path: "/api/admin/orders" }, { action: "assertResponse", check: "statusClass", expected: "2xx" }],
+        });
+        const suite = platform.repo.getOrCreateSuite(project, "API", "api");
+        cart = platform.repo.insertTest({ projectId: project, suiteId: suite, jobId: run, spec, framework: "playwright-api", validationStatus: "PENDING", meta: { endpoint: "GET /api/admin/orders", layer: "api" } });
+        platform.repo.updateTest(cart, { validationStatus: "FAILED_VALIDATION", reason: "2. Request succeeds — Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 2\nReceived: 4" });
+        // The run saw 200 (another test, as admin) and 401 (the no-credentials test) for the endpoint; this test itself got 403.
+        recordObservations(platform.db, { projectId: project, jobId: run, responses: [{ method: "GET", path: "/api/admin/orders", status: 200, obs: null }, { method: "GET", path: "/api/admin/orders", status: 401, obs: null }] });
+        const rel = `${project}/_artifacts/${cart}/attempt-1/responses.json`;
+        const saved = await putText(platform.store, rel, JSON.stringify([{ method: "GET", path: "/api/admin/orders", status: 403 }]));
+        platform.repo.addArtifact({ projectId: project, jobId: run, testId: cart, kind: "responses", path: rel, size: saved.size });
+    });
+
+    it("the outcome and the report say what the newest run left untested, and why", async () => {
+        const o = (await get(`/api/projects/${project}/workspace/api/outcome`)).body;
+        expect(o.notTested.map((n: any) => n.text)).toEqual([
+            "24 API calls and 6 workflows that change data were not tested: “Include API tests that change data” is off in What the agents need.",
+            "GET /api/live/events is not tested: an event stream that never ends: a request test would only time out, so it is not tested here.",
+        ]);
+        const html = (await app.inject({ method: "GET", url: `/api/projects/${project}/workspace/api/report?run=${run}&format=html`, headers: { "x-api-key": KEY } })).body;
+        expect(html).toContain("24 API calls and 6 workflows that change data were not tested");
+        expect(html).toContain("GET /api/live/events is not tested");
+    });
+
+    it("a failed test's evidence and report give the status this test got, not every status of its endpoint", async () => {
+        const o = (await get(`/api/projects/${project}/workspace/api/outcome`)).body;
+        const row = o.tests.find((t: any) => t.testId === cart);
+        expect(row.answered).toEqual([200, 401]);
+        expect(row.evidence.response.statuses).toEqual([403]);
+        const html = (await app.inject({ method: "GET", url: `/api/projects/${project}/workspace/api/report?run=${run}&format=html`, headers: { "x-api-key": KEY } })).body;
+        expect(html).toContain("API-001 expected HTTP 2xx from GET /api/admin/orders; it answered HTTP 403.");
+        expect(html).toContain("expected HTTP 2xx, got 403");
+        expect(html).not.toContain("expected 2, got 4");
+        // The full test list says the same: this test got 403.
+        expect(html).toMatch(/GET \/api\/admin\/orders<\/td>.*HTTP 2xx<\/td><td>HTTP 403<\/td>/s);
     });
 });

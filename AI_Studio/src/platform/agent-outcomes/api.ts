@@ -76,6 +76,8 @@ export interface ApiOutcome {
     summary: { tests: number; passed: number; failed: number; notRun: number };
     tests: ApiTestRow[];
     findings: ApiFinding[];
+    /** What the newest run left untested, and why, in words (its generation events): calls that change data, event streams. */
+    notTested?: Array<{ jobId: string; text: string }>;
 }
 
 /**
@@ -190,12 +192,42 @@ async function findingsOf(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiFind
     });
 }
 
+/**
+ * A failed test's own answers (repo-sink.ts saves them for a failed attempt), in place of every status its endpoint gave in that run:
+ * the evidence then says what this test got back.
+ */
+async function ownAnswers(ctx: AgentOutcomeCtx, t: ApiTestRow): Promise<void> {
+    if (!t.evidence) return;
+    const kept = ctx.p.repo.db.get<{ path: string }>("SELECT path FROM artifacts WHERE test_case_id = ? AND job_id = ? AND kind = 'responses' ORDER BY created_at DESC LIMIT 1", t.testId, t.jobId);
+    const list: unknown = kept ? await ctx.p.store.getBytes(kept.path).then((b) => JSON.parse(b.toString("utf8")) as unknown).catch(() => []) : [];
+    const statuses = (Array.isArray(list) ? list : []).map((x: { status?: unknown }) => x?.status).filter((s): s is number => typeof s === "number");
+    if (statuses.length) t.evidence.response.statuses = statuses;
+}
+
+const CHANGES_DATA_OFF = "“Include API tests that change data” is off in What the agents need";
+/** The newest run's generation events that say what it did not test (orchestrator.ts 4b): one sentence each. */
+function notTestedOf(ctx: AgentOutcomeCtx, job: JobRow | undefined): NonNullable<ApiOutcome["notTested"]> {
+    if (!job) return [];
+    let calls = 0;
+    let flows = 0;
+    const out: NonNullable<ApiOutcome["notTested"]> = [];
+    for (const e of ctx.p.repo.listEvents(job.id, 0, 5000) as Array<{ kind: string; message: string }>) {
+        if (e.kind === "api_mutating_skipped") calls = Number(/^Skipped (\d+) /.exec(e.message)?.[1] ?? 0);
+        else if (e.kind === "api_workflows_generated") flows = Number(/; (\d+) state-changing workflows skipped/.exec(e.message)?.[1] ?? 0);
+        else if (e.kind === "api_endpoint_skipped") out.push({ jobId: job.id, text: `${e.message.replace(/\.$/, "")}.` });
+    }
+    const parts = [calls ? counted(calls, "API call") : null, flows ? counted(flows, "workflow") : null].filter(Boolean);
+    if (parts.length) out.unshift({ jobId: job.id, text: `${parts.join(" and ")} that change data ${calls + flows === 1 ? "was" : "were"} not tested: ${CHANGES_DATA_OFF}.` });
+    return out;
+}
+
 async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiOutcome> {
     const tests = testsOf(ctx, runs);
+    await Promise.all(tests.map((t) => ownAnswers(ctx, t)));
     const n = (r: ApiResult) => tests.filter((t) => t.result === r).length;
     const summary = { tests: tests.length, passed: n("pass"), failed: n("fail"), notRun: n("not-run") };
     const findings = await findingsOf(ctx, runs);
-    return { runs: runs.length, headline: apiHeadline({ summary, findings }), summary, tests, findings };
+    return { runs: runs.length, headline: apiHeadline({ summary, findings }), summary, tests, findings, notTested: notTestedOf(ctx, runs[0]) };
 }
 const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

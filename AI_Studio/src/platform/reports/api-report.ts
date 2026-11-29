@@ -42,7 +42,7 @@ export function apiDetailHtml(o: ApiOutcome, r?: Pick<AgentReport, "findings">):
                 t.contractNote && !(r && t.contract === "differs") ? t.contractNote : "",
                 t.evidence && !n ? `Why it failed: ${t.evidence.response.reason || "no reason was recorded."}` : "",
             ].filter(Boolean);
-            return `<tr><td class="mono">${esc(t.testKey)}</td><td class="mono">${esc(t.method)} ${esc(t.path)}</td><td>${esc(what(t))}${notes.map((x) => `<br><span class="mute pre">${esc(x)}</span>`).join("")}</td><td>${t.expectedStatus ? `HTTP ${esc(t.expectedStatus)}` : "Any answer"}</td><td>${esc(answeredText(t.answered))}</td><td>${esc(CONTRACT[t.contract])}</td><td class="res res-${t.result}">${RESULT[t.result]}</td>${r ? `<td>${n ? `<a href="#f-${n}">Finding ${n}</a>` : "—"}</td>` : ""}</tr>`;
+            return `<tr><td class="mono">${esc(t.testKey)}</td><td class="mono">${esc(t.method)} ${esc(t.path)}</td><td>${esc(what(t))}${notes.map((x) => `<br><span class="mute pre">${esc(x)}</span>`).join("")}</td><td>${t.expectedStatus ? `HTTP ${esc(t.expectedStatus)}` : "Any answer"}</td><td>${esc(answeredText(t.evidence?.response.statuses ?? t.answered))}</td><td>${esc(CONTRACT[t.contract])}</td><td class="res res-${t.result}">${RESULT[t.result]}</td>${r ? `<td>${n ? `<a href="#f-${n}">Finding ${n}</a>` : "—"}</td>` : ""}</tr>`;
         })
         .join("\n");
     // A request body is long and often shared (the same sign-up body): said once, with every failed test that sent it.

@@ -43,6 +43,8 @@ interface ApiOutcome {
     summary: { tests: number; passed: number; failed: number; notRun: number };
     tests: ApiTestRow[];
     findings: Array<{ id: string; testId: string; endpoint: string | null; title: string; stateLabel: string; severity: string | null; expected: string; observed: string; reproduced: { same: number; of: number } }>;
+    /** What the newest run did not test, and why. */
+    notTested?: Array<{ jobId: string; text: string }>;
 }
 
 /** Against the OpenAPI document. */
@@ -189,6 +191,11 @@ function Body({ projectId, run, active }: { projectId: string; run?: string; act
                     <span className="ws-headline" data-testid="api-headline">{o.data.headline}</span>
                 </div>
                 <p className="t-meta" style={{ margin: 0 }}>Contract: whether the answer matches the OpenAPI document. Open a FAIL to see the request and the response.</p>
+                {o.data.notTested?.map((n) => (
+                    <p key={n.text} className="t-secondary" style={{ margin: 0 }} data-testid="api-not-tested">
+                        {n.text}
+                    </p>
+                ))}
                 {tests.length ? (
                     <div className="data-table-wrap" role="region" aria-label="API tests" tabIndex={0}>
                         <table className="data-table" data-testid="api-tests">

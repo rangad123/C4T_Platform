@@ -170,10 +170,14 @@ function verified(f: ApiFinding, o: ApiOutcome, ev: EvidenceIndex): ReportFindin
 
 function failedCheck(t: ApiTestRow, ev: EvidenceIndex): ReportFinding {
     const refs = ids(testRef(ev, t), requestRef(ev, t), responseRef(ev, t));
+    // The status this test was judged on: the last answer it got (agent-outcomes/api.ts ownAnswers), not every status of its endpoint.
+    const got = t.evidence?.response.statuses.at(-1);
     // The runner's own matcher text and repair notes stay in the test's evidence; the report says the failure in words.
     const said = plainFailure(t.contractNote ?? (t.evidence?.response.reason ?? "").split(/\s*\(automatic repair failed/)[0]!, t.expectedStatus ? "status" : undefined);
+    // A status-class check compares hundreds digits ("expected 2, got 4"): say the class and the status that came back.
+    const plain = got !== undefined && /^\dxx$/.test(t.expectedStatus ?? "") ? said.plain.replace(/\bexpected (\d), got (\d)$/i, (m, _w, g: string) => (String(got).charAt(0) === g ? `expected HTTP ${t.expectedStatus}, got ${got}` : m)) : said.plain;
     // The advice after the signed-in-401 reason is the same for every such test: the limitations say it once (signedIn401 below).
-    const why = inWords(firstLine(said.plain.startsWith(SIGNED_IN_401_FACT) ? SIGNED_IN_401_FACT : said.plain, 300));
+    const why = inWords(firstLine(plain.startsWith(SIGNED_IN_401_FACT) ? SIGNED_IN_401_FACT : plain, 300));
     return {
         id: `check:${t.testId}`,
         title: `${endpoint(t)}: ${t.title.startsWith(`${endpoint(t)}: `) ? t.title.slice(endpoint(t).length + 2) : t.title}`,
@@ -187,7 +191,7 @@ function failedCheck(t: ApiTestRow, ev: EvidenceIndex): ReportFinding {
         affected: [endpoint(t)],
         claims: [
             // Named by its test: two failed checks of the same endpoint and status are still two sentences of their own.
-            ...cited("fact", `${t.testKey} expected ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "a documented answer"} from ${endpoint(t)}; ${t.answered.length ? `it answered ${answered(t)}` : "no answer was recorded for this run"}.`, refs),
+            ...cited("fact", `${t.testKey} expected ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "a documented answer"} from ${endpoint(t)}; ${got !== undefined ? `it answered HTTP ${got}` : t.answered.length ? `the endpoint answered ${answered(t)} in this run` : "no answer was recorded for this run"}.`, refs),
             ...(why ? cited("observation", `Why ${t.testKey} failed: ${why}`, refs) : []),
         ],
         recommendation: null,
@@ -195,7 +199,7 @@ function failedCheck(t: ApiTestRow, ev: EvidenceIndex): ReportFinding {
         steps: t.evidence ? [`Send ${t.evidence.request.method} ${t.evidence.request.path}${t.evidence.request.query ? `?${new URLSearchParams(t.evidence.request.query)}` : ""}.`] : [],
         evidence: refs,
         testId: t.testId,
-        fields: { expected: [t.expectedStatus ? `HTTP ${t.expectedStatus}` : "A documented answer"], actual: [answered(t)] },
+        fields: { expected: [t.expectedStatus ? `HTTP ${t.expectedStatus}` : "A documented answer"], actual: [got !== undefined ? `HTTP ${got}` : answered(t)] },
     };
 }
 
@@ -208,6 +212,7 @@ export const apiSections: AgentSectionBuilder<ApiOutcome> = {
     },
     limitations: (o, ev) => {
         const out: Claim[] = [];
+        for (const n of o.notTested ?? []) out.push(...cited("fact", n.text, ids(ev.run(n.jobId, "The run that left these calls untested"))));
         const notRun = o.tests.filter((t) => t.result === "not-run");
         if (notRun.length) out.push(...cited("fact", `${counted(notRun.length, "test")} did not run, so ${listed([...new Set(notRun.map(endpoint))])} ${notRun.length === 1 ? "is" : "are"} not judged.`, ids(notRun.map((t) => testRef(ev, t)))));
         const unchecked = o.tests.filter((t) => t.contract === "not-checked" && t.result !== "not-run");
