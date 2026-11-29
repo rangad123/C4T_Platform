@@ -9,6 +9,7 @@
 import dns from "node:dns/promises";
 import http from "node:http";
 import net from "node:net";
+import type { Browser, BrowserContext, BrowserContextOptions } from "playwright";
 import { isPrivateHost } from "../../platform/net-guard.js";
 
 /** Shown by the proxy in place of a refused page. */
@@ -127,3 +128,19 @@ export class GuardProxy {
 
 /** Is the guard on? The same switch as the platform's outbound guard (platform/net-guard.ts). */
 export const privateTargetsBlocked = (): boolean => process.env.BLOCK_PRIVATE_TARGETS === "true";
+
+/**
+ * A browser context of its own (another size, account or cold load) kept to the same rule as the run's sessions (discovery/browser.ts
+ * BrowserSession): with private addresses refused every request, frame and redirect hop goes through a guard of its own, closed with the
+ * context, and no service worker answers a request the guard would not see. A generated script has the same helper in its own words
+ * (spec/run-address.ts `guardedContext`).
+ */
+export async function guardedContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {
+    const guard = privateTargetsBlocked() ? await GuardProxy.start() : undefined;
+    const context = await browser.newContext({ ...options, ...(guard ? { proxy: { server: guard.address, bypass: "<-loopback>" } } : {}), serviceWorkers: "block" }).catch(async (e: unknown) => {
+        await guard?.close().catch(() => undefined);
+        throw e;
+    });
+    if (guard) context.on("close", () => void guard.close().catch(() => undefined));
+    return context;
+}

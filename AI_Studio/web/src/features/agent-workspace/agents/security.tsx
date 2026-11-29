@@ -2,7 +2,7 @@ import { ArrowLeft, ShieldCheck, ShieldOff, Sparkles } from "lucide-react";
 import { Fragment } from "react";
 import type { Job } from "../../../api";
 import { RunProgress } from "../RunStatus";
-import { Badge, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric } from "../../../components/ui";
+import { Badge, EmptyState, ErrorState, ListSkeleton, Metric } from "../../../components/ui";
 import type { Tone } from "../../../lib/labels";
 import { isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
@@ -11,6 +11,7 @@ import { useCan } from "../../auth/permissions";
 import { agentInputsHref, type AgentInputs } from "../../requirements/AgentInputs";
 import { sec } from "../../security/security";
 import type { AgentView } from "../registry";
+import { RunAgentLink } from "../Preflight";
 
 const ID = "security";
 
@@ -106,9 +107,9 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                         title={o.runs ? "No security checks yet" : "Not run yet"}
                         actions={
                             !run && !active ? (
-                                <LinkButton href={routes.newProject({ project: projectId, agent: ID })} variant="primary" icon={Sparkles}>
+                                <RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
                                     Run the checks
-                                </LinkButton>
+                                </RunAgentLink>
                             ) : undefined
                         }
                     >

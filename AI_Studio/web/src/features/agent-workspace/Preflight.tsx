@@ -1,7 +1,7 @@
-import { ChevronRight, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ChevronRight, Play, RefreshCw, type LucideIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type PreflightItem, type PreflightResult } from "../../api";
-import { Badge, Button, Callout, ListSkeleton } from "../../components/ui";
+import { Badge, Button, Callout, LinkButton, ListSkeleton } from "../../components/ui";
 import { friendlyError, type Tone } from "../../lib/labels";
 import { NOT_STARTED_HELP } from "./workspace";
 
@@ -160,5 +160,32 @@ export function RunPreflight({ result }: { result: PreflightResult | undefined }
             <PreflightVerdict result={result} before={false} />
             <PreflightTable result={result} />
         </section>
+    );
+}
+
+/** The required item the agent page's checks say is not ready (AgentPage sets it from PreflightCheck); undefined while nothing blocks a run. */
+export const RunBlocker = createContext<PreflightItem | undefined>(undefined);
+
+/**
+ * A link that starts a run of the agent, or, while RunBlocker names an item, the same button disabled with why beside it (PF-DRYRUN), so no
+ * Run on the page starts a run its checks already refuse. `testId` names the button; its reason is `<testId>-why`, also its element id.
+ */
+export function RunAgentLink({ href, icon = Play, size, testId = "run-blocked", children }: { href: string; icon?: LucideIcon; size?: "sm" | "md" | "lg"; testId?: string; children: ReactNode }) {
+    const blocker = useContext(RunBlocker);
+    if (!blocker)
+        return (
+            <LinkButton href={href} variant="primary" size={size} icon={icon}>
+                {children}
+            </LinkButton>
+        );
+    return (
+        <div className="row">
+            <span className="t-meta" id={`${testId}-why`} data-testid={`${testId}-why`}>
+                Cannot run yet: {blocker.label} is not ready (see Checks before the run).
+            </span>
+            <Button variant="primary" size={size} icon={icon} disabled aria-describedby={`${testId}-why`} data-testid={testId}>
+                {children}
+            </Button>
+        </div>
     );
 }

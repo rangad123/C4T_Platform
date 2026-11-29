@@ -8,7 +8,8 @@
  *    are asked again after an exponential wait with jitter, at least as long as the provider's Retry-After;
  *  - when a model stays unavailable (or is out of credit, or its key is refused) the next model of the chain is asked;
  *  - a circuit breaker per provider stops calling a provider for a while after several failures in a row, so a dead provider does
- *    not cost every job minutes of waiting; after the pause one trial request decides whether it is back;
+ *    not cost every job minutes of waiting; a rate limit or overload counts once per call that gave up, not per request, so a burst
+ *    of concurrent 429s is waited out instead of pausing the provider; after the pause one trial request decides whether it is back;
  *  - what happened is told to the job (retries, fallbacks, pauses, which model answered) and to the health log.
  *
  * Retries live here, not in the SDK: the client sets the SDK's own retries to zero, and the error this model throws is never one the
@@ -341,7 +342,10 @@ export class ResilientModel implements ModelV3 {
                     last = new LlmCallError(info, { modelName: entry.name, cause: err });
                     const rule = CLASS_RULES[info.cls];
                     if (!this.ownKey) healthLog.record({ at: this.now(), model: entry.name, provider: entry.provider, ok: false, ms: this.now() - t0, cls: info.cls, message: scrubDetail(describeLlmError(info), 300) });
-                    if (rule.breaker) {
+                    const wait = Math.max(backoffDelay(attempt, p, this.random), info.retryAfterMs ?? 0);
+                    // A provider asking for a long pause, or a wait past the deadline: this model is unavailable for this call.
+                    const givingUp = !rule.retryable || attempt === attempts - 1 || (info.retryAfterMs ?? 0) > p.maxRetryAfterMs || this.now() + wait >= deadline;
+                    if (rule.breaker === "attempt" || (rule.breaker === "call" && givingUp)) {
                         if (breaker.failure(rule.label)) {
                             this.emit("ai_provider_paused", "warn", `The AI provider of ${entry.name} failed ${p.breakerFailures} times in a row (${rule.label.toLowerCase()}); calls to it are paused for ${seconds(p.breakerCooldownMs)}.`, {
                                 model: entry.name,
@@ -352,10 +356,7 @@ export class ResilientModel implements ModelV3 {
                     } else {
                         breaker.release();
                     }
-                    if (!rule.retryable || attempt === attempts - 1) break;
-                    const wait = Math.max(backoffDelay(attempt, p, this.random), info.retryAfterMs ?? 0);
-                    // A provider asking for a long pause, or a wait past the deadline: this model is unavailable for this call.
-                    if ((info.retryAfterMs ?? 0) > p.maxRetryAfterMs || this.now() + wait >= deadline) break;
+                    if (givingUp) break;
                     this.emit("ai_model_retry", "info", `${rule.sentence} Asking ${entry.name} again in ${seconds(wait)} (attempt ${attempt + 2} of ${attempts}).`, { model: entry.name, cls: info.cls, waitMs: wait, attempt: attempt + 2 });
                     await this.sleep(wait, callerSignal);
                 } finally {

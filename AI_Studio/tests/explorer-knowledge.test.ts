@@ -22,7 +22,9 @@ import { loadConfig } from "../src/config.js";
 import { THUMBNAIL_LIMITS, THUMBNAIL_RUN_LIMITS } from "../src/engine/discovery/thumbnails.js";
 import { planPrune } from "../src/engine/retention/rules.js";
 import { DEFAULT_POLICY } from "../src/engine/retention/policy.js";
+import { defaultAccount } from "../src/engine/identity/signed-in.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
+import { generateSignedInVisualSpecs } from "../src/engine/visual/baseline.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
@@ -128,6 +130,7 @@ beforeAll(async () => {
             { url: `${SITE}/products`, path: "/products", title: "All products", type: "listing", depth: 1, thumbnail: prunedThumb },
             { url: `${SITE}/products/7`, path: "/products/7", title: "Blue kettle", type: "detail", depth: 2, thumbnail: thumbB },
             { url: `${SITE}/help/faq`, path: "/help/faq", title: "Questions", type: "content", depth: 1 },
+            { url: `${SITE}/login`, path: "/login", title: "Sign in", type: "login", depth: 1 },
         ],
     };
     await sinkA.saveTextArtifact("app-model", "application-model.json", JSON.stringify(model));
@@ -137,6 +140,9 @@ beforeAll(async () => {
     const spec = (testId: string, title: string, url: string) => TestSpecSchema.parse({ testId, title, kind: "web", category: "Browsing", steps: [{ action: "navigate", url }] });
     testProducts = repo.insertTest({ projectId: PA, suiteId: suite, jobId: jobA, spec: spec("WEB-001", "Browse the product list", "/"), framework: "playwright", validationStatus: "VALIDATED", meta: { scenario: { startPath: "/products?sort=new" } } });
     repo.insertTest({ projectId: PA, suiteId: suite, jobId: jobA, spec: spec("WEB-002", "Page health: Home", "/"), framework: "playwright", validationStatus: "VALIDATED" });
+    // A signed-in check as the engine writes it: it opens the sign-in page first, then the page it checks (FIX5: it was put on /login).
+    const [signedIn] = generateSignedInVisualSpecs({ form: { path: "/login", userCss: "#email", passwordCss: "#password" }, accounts: [{ account: defaultAccount(false), pages: [{ path: "/products/7", name: "Blue kettle", label: "Detail", priority: "medium" }] }], gated: new Set() });
+    repo.insertTest({ projectId: PA, suiteId: suite, jobId: jobA, spec: TestSpecSchema.parse({ ...signedIn, testId: "WEB-003" }), framework: "playwright", validationStatus: "VALIDATED" });
 
     // Its AI usage: 3 calls, 10,000 input tokens of which 6,000 were read from the prompt cache.
     const usage = new UsageStore(platform.db);
@@ -165,12 +171,16 @@ describe("what the explorer knows, from a recorded exploration", () => {
             ["/products", "All products"],
             ["/products/7", "Blue kettle"],
             ["/help/faq", "Questions"],
+            ["/login", "Sign in"],
         ]);
         const by = new Map(pages.map((p) => [p.path, p]));
         // The idea's start page decides (its query left out); the check that opens / starts on /.
         expect(by.get("/products")!.tests).toEqual([{ id: testProducts, testKey: "WEB-001", title: "Browse the product list" }]);
         expect(by.get("/")!.tests.map((t) => t.testKey)).toEqual(["WEB-002"]);
         expect(by.get("/help/faq")!.tests).toEqual([]);
+        // The signed-in check is on the page it checks, not on the sign-in page it opens first.
+        expect(by.get("/products/7")!.tests.map((t) => t.testKey)).toEqual(["WEB-003"]);
+        expect(by.get("/login")!.tests).toEqual([]);
         // The kept one is named; an expired file and another project's picture are not.
         expect(by.get("/")!.thumbnail).toBe(thumbA);
         expect(by.get("/products")!.thumbnail).toBeUndefined();

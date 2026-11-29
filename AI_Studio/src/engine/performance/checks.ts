@@ -18,6 +18,7 @@
  * "good" budget but not "poor" -> low; page weight / request count -> always low.
  */
 import type { Page } from "@playwright/test";
+import { guardedContext } from "../discovery/guard-proxy.js";
 
 /** First words of every page-speed failure; the finding classifier keys on it. */
 export const PERFORMANCE_FAILURE_PREFIX = "Page speed check failed:";
@@ -65,7 +66,7 @@ function perfBytes(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" :
  */
 async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
     const browser = page.context().browser();
-    const ctx = browser ? await browser.newContext({ viewport: page.viewportSize() || { width: 1280, height: 800 }, ignoreHTTPSErrors: true, ...(state ? { storageState: state } : {}) }) : page.context();
+    const ctx = browser ? await guardedContext(browser, { viewport: page.viewportSize() || { width: 1280, height: 800 }, ignoreHTTPSErrors: true, ...(state ? { storageState: state } : {}) }) : page.context();
     const p = await ctx.newPage();
     try {
         if (throttle) {
@@ -174,7 +175,8 @@ let runtime: PerfRuntime | undefined;
 
 /** The exact helper the generated scripts carry, compiled for use inside the engine and in tests. */
 export function loadPerfRuntime(): PerfRuntime {
-    runtime ??= new Function(`${PERF_HELPER_SOURCE}\nreturn { pageSpeedAssert, perfParse, perfMedian };`)() as PerfRuntime;
+    // In the engine a fresh context keeps to the engine's address guard; a script carries its own guardedContext (spec/run-address.ts).
+    runtime ??= new Function("guardedContext", `${PERF_HELPER_SOURCE}\nreturn { pageSpeedAssert, perfParse, perfMedian };`)(guardedContext) as PerfRuntime;
     return runtime;
 }
 

@@ -193,8 +193,11 @@ describe("how much to explore", () => {
         await pwExpect(p2.getByTestId("screen-review")).toHaveCount(0);
         await levels.getByRole("radio", { name: /Deep/ }).check();
         await pwExpect(p2.getByRole("checkbox", { name: /AI screen review \(screenshots go to your AI provider\)/ })).toBeChecked();
+        await pwExpect(p2.getByTestId("screen-review-hint")).toContainText("It is on for this run; untick it");
         expect(await axeClean(p2)).toEqual([]);
         await p2.getByTestId("screen-review").uncheck();
+        // The words follow the box, not the level (FIX5: an unticked box said "This level includes it").
+        await pwExpect(p2.getByTestId("screen-review-hint")).toContainText("It is off for this run; tick it");
         // The project already has a queued exploration (above), so only what the page sends is checked here.
         const sent: Array<Record<string, unknown>> = [];
         await p2.route("**/api/projects/*/test-generation", (route) => {

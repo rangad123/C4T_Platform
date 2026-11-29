@@ -34,18 +34,21 @@ interface ClassRule {
     retryable: boolean;
     /** Worth asking the next model of the fallback chain. */
     fallback: boolean;
-    /** Counts towards pausing calls to the provider (the circuit breaker). */
-    breaker: boolean;
+    /**
+     * Counts towards pausing calls to the provider (the circuit breaker): each failed request ("attempt"), only a call that gave up
+     * after its retries ("call": a rate limit or overload is the provider asking us to slow down, not a dead provider), or never.
+     */
+    breaker: "attempt" | "call" | false;
 }
 
 export const CLASS_RULES: Record<LlmErrorClass, ClassRule> = {
-    rate_limited: { label: "Rate limited", sentence: "The AI provider is limiting how many requests it accepts (rate limited).", retryable: true, fallback: true, breaker: true },
-    overloaded: { label: "Overloaded", sentence: "The AI provider is overloaded right now.", retryable: true, fallback: true, breaker: true },
-    server: { label: "Provider error", sentence: "The AI provider had an internal error.", retryable: true, fallback: true, breaker: true },
-    timeout: { label: "No answer in time", sentence: "The AI provider did not answer in time.", retryable: true, fallback: true, breaker: true },
-    network: { label: "Cannot reach the provider", sentence: "The AI provider could not be reached (network problem).", retryable: true, fallback: true, breaker: true },
-    auth: { label: "Key refused", sentence: "The AI provider refused the API key. Check the key set on the server.", retryable: false, fallback: true, breaker: true },
-    credit: { label: "Out of credit", sentence: "The AI provider is out of credit. Add credit or raise the spending limit with the provider.", retryable: false, fallback: true, breaker: true },
+    rate_limited: { label: "Rate limited", sentence: "The AI provider is limiting how many requests it accepts (rate limited).", retryable: true, fallback: true, breaker: "call" },
+    overloaded: { label: "Overloaded", sentence: "The AI provider is overloaded right now.", retryable: true, fallback: true, breaker: "call" },
+    server: { label: "Provider error", sentence: "The AI provider had an internal error.", retryable: true, fallback: true, breaker: "attempt" },
+    timeout: { label: "No answer in time", sentence: "The AI provider did not answer in time.", retryable: true, fallback: true, breaker: "attempt" },
+    network: { label: "Cannot reach the provider", sentence: "The AI provider could not be reached (network problem).", retryable: true, fallback: true, breaker: "attempt" },
+    auth: { label: "Key refused", sentence: "The AI provider refused the API key. Check the key set on the server.", retryable: false, fallback: true, breaker: "attempt" },
+    credit: { label: "Out of credit", sentence: "The AI provider is out of credit. Add credit or raise the spending limit with the provider.", retryable: false, fallback: true, breaker: "attempt" },
     model: { label: "Unknown model", sentence: "The AI provider does not offer this model, or the address is wrong. Check the model name.", retryable: false, fallback: true, breaker: false },
     refused: { label: "Answer refused", sentence: "The AI declined to answer this request (content refused).", retryable: false, fallback: false, breaker: false },
     bad_output: { label: "Unusable answer", sentence: "The AI's answer could not be used: no structured output in the expected format, even after asking again.", retryable: false, fallback: false, breaker: false },

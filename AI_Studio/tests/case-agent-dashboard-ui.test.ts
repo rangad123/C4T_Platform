@@ -416,7 +416,15 @@ describe("the outcome page of a Test Case Generation project", () => {
     });
 
     it("not explored yet: Start exploring, and no download", async () => {
-        await dashboard(fresh);
+        // This platform has no AI key, so its checks block a run and Start exploring says why (preflight-dryrun-ui.test.ts): here they are ready.
+        const ready = { version: 1, agentId: "test-generation", mode: "generate", checkedAt: new Date().toISOString(), durationMs: 1, where: "server", items: [{ id: "ai.provider", label: "AI provider configuration", kind: "ai-provider", level: "required", result: "ready", owner: "user", recovery: { attempted: false }, site: "server" }], readiness: "ready", reducedCoverage: [] };
+        await page.route("**/workspace/test-generation/preflight", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ready) }));
+        try {
+            await dashboard(fresh);
+            await pwExpect(page.getByTestId("preflight-verdict")).toBeVisible();
+        } finally {
+            await page.unroute("**/workspace/test-generation/preflight");
+        }
         const outcome = page.getByTestId("case-outcome");
         await pwExpect(outcome.getByRole("heading", { name: "Not explored yet" })).toBeVisible();
         await pwExpect(outcome.getByRole("link", { name: "Start exploring" })).toHaveAttribute("href", routes.newProject({ project: fresh, agent: "test-generation" }));
@@ -557,6 +565,8 @@ describe("the Agent Workspace (W1)", () => {
         await pwExpect(card("api").getByTestId("agent-needs")).toContainText("OpenAPI document");
         await pwExpect(card("performance").getByRole("link", { name: "Run the Performance Testing Agent" })).toHaveAttribute("href", routes.newProject({ project: team, agent: "performance" }));
         await pwExpect(card("performance").getByRole("link", { name: "Open the Performance Testing Agent" })).toHaveAttribute("href", routes.projectAgent(team, "performance"));
+        // The cards use the agent page's Run (RunAgentLink); the Workspace makes no checks, so none of them is a disabled Run.
+        await pwExpect(page.locator('.ws-card [data-testid^="run-blocked"]')).toHaveCount(0);
         // A screen reader hears which agent each Run and Open is for (fresh review 2, step 4): no two links share a name.
         const names = await page.locator(".ws-card .ws-actions a").evaluateAll((as) => as.map((a) => (a.textContent ?? "").replace(/\s+/g, " ").trim()));
         expect(names.length).toBeGreaterThan(5);

@@ -16,9 +16,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { parseOpenApi } from "../src/engine/api/openapi.js";
 import { ACCESS_HELPER_SOURCE, signedInRequests, surveyApiAccess, surveyApiLists, type SurveyEndpoint } from "../src/engine/identity/access.js";
+import { scriptGuardedContext } from "./identity-fake-browser.js";
 import { generateIdentityWriteSpecs, MAX_IDENTITY_WRITES } from "../src/engine/identity/identity-writes.js";
 
-const helper = new Function("totpCode", "createHmac", "IGNORE_HTTPS_ERRORS", "riskyFs", `${ACCESS_HELPER_SOURCE}\nreturn { accessAssert };`)(() => "000000", createHmac, false, fs) as { accessAssert: (page: unknown, base: string, spec: string) => Promise<void> };
+const helper = new Function("totpCode", "createHmac", "IGNORE_HTTPS_ERRORS", "riskyFs", "guardedContext", `${ACCESS_HELPER_SOURCE}\nreturn { accessAssert };`)(() => "000000", createHmac, false, fs, scriptGuardedContext()) as { accessAssert: (page: unknown, base: string, spec: string) => Promise<void> };
 const ROOT = path.resolve(__dirname, "..");
 const NAMES = ["ana", "ben", "mia", "ada"];
 for (const n of NAMES) {

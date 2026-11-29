@@ -6,9 +6,14 @@
 import { createHmac } from "node:crypto";
 import * as riskyFs from "node:fs";
 import { ACCESS_HELPER_SOURCE } from "../src/engine/identity/access.js";
+import { RUN_ADDRESS_HELPER_SOURCE } from "../src/engine/spec/run-address.js";
+
+/** The scripts' own guardedContext (spec/run-address.ts), with the proxy the run's config gives the test's page (none by default). */
+export const scriptGuardedContext = (proxy?: { server: string; bypass?: string }) =>
+    new Function("test", `${RUN_ADDRESS_HELPER_SOURCE}\nreturn guardedContext;`)({ info: () => ({ project: { use: proxy ? { proxy } : {} } }) }) as (browser: unknown, options?: object) => Promise<unknown>;
 
 // A normal project's script: HTTPS errors are not ignored (IGNORE_HTTPS_ERRORS, as the generators declare it).
-export const accessHelper = new Function("totpCode", "createHmac", "IGNORE_HTTPS_ERRORS", "riskyFs", `${ACCESS_HELPER_SOURCE}\nreturn { accessAssert };`)(() => "000000", createHmac, false, riskyFs) as {
+export const accessHelper = new Function("totpCode", "createHmac", "IGNORE_HTTPS_ERRORS", "riskyFs", "guardedContext", `${ACCESS_HELPER_SOURCE}\nreturn { accessAssert };`)(() => "000000", createHmac, false, riskyFs, scriptGuardedContext()) as {
     accessAssert: (page: unknown, base: string, spec: string) => Promise<void>;
 };
 

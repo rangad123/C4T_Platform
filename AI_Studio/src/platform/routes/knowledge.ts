@@ -7,6 +7,8 @@ import { TERMINAL_STATES } from "../repo.js";
 import { caseReuseOf, changedPathsOf, freshChecksOf, KNOWLEDGE_RECORDED, KNOWLEDGE_STALE, runReuseOf, staleOfRun, type ReuseEvent } from "../reuse-metrics.js";
 import { agentOfJob } from "./project-knowledge.js";
 import type { RouteCtx } from "./types.js";
+import { SIGN_IN_STEP_PREFIX } from "../../engine/identity/signed-in.js";
+import type { Step } from "../../engine/spec/schema.js";
 
 /**
  * "What the explorer knows" for one exploration (sheet #8 stage 5):
@@ -72,6 +74,15 @@ interface SitePage {
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+/**
+ * The page a test checks: the first one it opens after its sign-in steps (a signed-in check opens the sign-in page first, which it does not
+ * test), else its first page.
+ */
+function testedUrl(steps: readonly Step[]): string | undefined {
+    const signedIn = steps.findLastIndex((s) => s.description?.startsWith(SIGN_IN_STEP_PREFIX));
+    const open = (s: Step) => (s.action === "navigate" ? str(s.url) : undefined);
+    return steps.slice(signedIn + 1).map(open).find(Boolean) ?? steps.map(open).find(Boolean);
+}
 const pathOf = (url: string): string => {
     try {
         return new URL(url).pathname || "/";
@@ -151,13 +162,12 @@ export function registerKnowledgeRoutes(ctx: RouteCtx): void {
             }
         }
 
-        // What was tested on each page: this job's tests that start there (the test idea's start page, else the test's first page).
+        // What was tested on each page: this job's tests that check it (the test idea's start page, else the page the test opens after signing in).
         const byPath = new Map(pages.map((pg) => [pg.path, pg]));
         for (const t of repo.listTests(id, { jobId })) {
             if (t.spec.kind !== "web") continue;
             const scenario = t.generationMeta?.scenario as { startPath?: unknown } | undefined;
-            const first = t.spec.steps.find((s) => s.action === "navigate") as { url?: unknown } | undefined;
-            const raw = str(scenario?.startPath) ?? str(first?.url);
+            const raw = str(scenario?.startPath) ?? testedUrl(t.spec.steps);
             const start = raw ? pathOf(new URL(raw, "http://x").href) : undefined;
             const page = start ? byPath.get(start) : undefined;
             if (page && page.tests.length < 50) page.tests.push({ id: t.id, testKey: t.testKey, title: t.title });

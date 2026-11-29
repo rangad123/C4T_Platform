@@ -70,6 +70,15 @@ async function allowedAddress(address, base) {
     if (privateAddress(host) || found.some((a) => privateAddress(a.address))) throw denied(target.host + " is a private or loopback address.");
     return target.toString();
 }
+
+/**
+ * A browser context a helper opens itself (another account, a cold load), kept to the proxy the test's own page has: a runner's address
+ * guard or a company proxy (net/test-proxy.ts puts it in the run's config), and no service worker answers past it.
+ */
+async function guardedContext(browser, options) {
+    const proxy = test.info().project.use.proxy;
+    return browser.newContext({ ...options, ...(proxy ? { proxy } : {}), serviceWorkers: "block" });
+}
 `;
 
 type Lookup = (host: string, o: { all: true }) => Promise<Array<{ address: string }>>;

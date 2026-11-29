@@ -1,7 +1,7 @@
-import { Check, ChevronRight, LoaderCircle, Minus, Network, Play, X } from "lucide-react";
+import { Check, ChevronRight, LoaderCircle, Minus, Network, X } from "lucide-react";
 import { Fragment, useState } from "react";
 import { type Job, type PhaseKey, type Severity } from "../../../api";
-import { Badge, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton, SeverityBadge } from "../../../components/ui";
+import { Badge, Callout, EmptyState, ErrorState, ListSkeleton, SeverityBadge } from "../../../components/ui";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { friendlyError, isActive, progressPercent, type Tone } from "../../../lib/labels";
 import { routes } from "../../../lib/router";
@@ -10,6 +10,7 @@ import { agentInputsHref, type AgentInputs } from "../../requirements/AgentInput
 import { RelTime } from "../../runs/RunTime";
 import type { AgentView } from "../registry";
 import type { WorkspaceAgent } from "../workspace";
+import { RunAgentLink } from "../Preflight";
 import { RunStatus } from "../RunStatus";
 import "../../environments/environments.css";
 
@@ -175,7 +176,7 @@ function Body({ projectId, run, active }: { projectId: string; run?: string; act
     if (!o.data.runs)
         return (
             <div className="card">
-                <EmptyState icon={Network} title="No API tests yet" actions={<LinkButton href={routes.newProject({ project: projectId, agent: ID })} variant="primary" icon={Play}>Run the agent</LinkButton>}>
+                <EmptyState icon={Network} title="No API tests yet" actions={<RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} testId="outcome-run-blocked">Run the agent</RunAgentLink>}>
                     Each run tests the API from its OpenAPI document and the calls found earlier, and says PASS or FAIL for each test.
                 </EmptyState>
             </div>

@@ -76,6 +76,13 @@ describe("the agent page's checks before a run", () => {
         await pwExpect(page.getByTestId("run-blocked-why")).toContainText(/^Cannot run yet: .+ is not ready \(see Checks before the run\)\.$/);
         await pwExpect(run).toHaveAttribute("aria-describedby", "run-blocked-why");
         await pwExpect(page.getByTestId("place-head").getByRole("link", { name: "Run", exact: true })).toHaveCount(0);
+        // The empty Outcome's "Run the agent" says the same, with its own reason (FIX5: it was a link that started a refused run).
+        const empty = page.getByTestId("outcome-run-blocked");
+        await pwExpect(empty).toBeDisabled();
+        await pwExpect(empty).toHaveText("Run the agent");
+        await pwExpect(empty).toHaveAttribute("aria-describedby", "outcome-run-blocked-why");
+        await pwExpect(page.getByTestId("outcome-run-blocked-why")).toContainText(/^Cannot run yet: .+ is not ready \(see Checks before the run\)\.$/);
+        await pwExpect(page.getByRole("link", { name: "Run the agent" })).toHaveCount(0);
     }, 60_000);
 
     it("a Check again that fails, or another agent's page still checking, does not keep Run blocked by an old answer", async () => {
@@ -109,8 +116,43 @@ describe("the agent page's checks before a run", () => {
             await pwExpect(page.getByText("Everything this agent needs is ready.")).toBeVisible();
             await pwExpect(page.getByTestId("place-head").getByRole("link", { name: "Run", exact: true })).toHaveAttribute("href", routes.newProject({ project: pid, agent: "ux" }));
             await pwExpect(page.getByTestId("run-blocked")).toHaveCount(0);
+            await pwExpect(page.getByRole("link", { name: "Run the agent" })).toHaveAttribute("href", routes.newProject({ project: pid, agent: "ux" }));
+            await pwExpect(page.getByTestId("outcome-run-blocked")).toHaveCount(0);
         } finally {
             await page.unroute("**/workspace/ux/preflight");
         }
     }, 60_000);
+
+    it("every agent's empty Outcome run link follows the checks: disabled with why while they block, the link once they are ready (FIX5)", async () => {
+        // Each agent's own empty state (agents/*.tsx): "Run the agent", "Run the checks", "Take the pictures", "Start exploring".
+        const words: Record<string, string> = { api: "Run the agent", accessibility: "Run the agent", security: "Run the checks", "responsive-ui": "Take the pictures", ux: "Run the agent", performance: "Run the agent", "test-generation": "Start exploring" };
+        for (const agents of [["api", "accessibility", "security", "responsive-ui", "ux", "performance"], ["test-generation"]]) {
+            const project = platform.repo.createProject({ name: `Store of ${agents.join(", ")}`, platforms: ["web"], testingModes: ["agent"] }).id as string;
+            expect((await fetch(`${BASE}/api/projects/${project}/testing-agents`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ agents }) })).status).toBe(200);
+            for (const agent of agents) {
+                const item = { id: "ai.provider", label: "AI provider configuration", kind: "ai-provider", level: "required", owner: "user", recovery: { attempted: false }, site: "server" };
+                const answer = (readiness: "blocked" | "ready"): PreflightResult => ({ version: 1, agentId: agent, mode: "generate", checkedAt: new Date().toISOString(), durationMs: 1, where: "server", items: [{ ...item, result: readiness === "ready" ? "ready" : "missing" }], readiness, reducedCoverage: [] }) as PreflightResult;
+                for (const readiness of ["blocked", "ready"] as const) {
+                    await page.route(`**/workspace/${agent}/preflight`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answer(readiness)) }));
+                    try {
+                        await page.goto("about:blank");
+                        await page.goto(`${BASE}/${routes.projectAgent(project, agent)}`);
+                        await pwExpect(page.getByTestId("preflight-verdict")).toBeVisible();
+                        const empty = page.getByTestId("outcome-run-blocked");
+                        if (readiness === "blocked") {
+                            await pwExpect(empty, agent).toBeDisabled();
+                            await pwExpect(empty, agent).toHaveText(words[agent]!);
+                            await pwExpect(page.getByTestId("outcome-run-blocked-why"), agent).toContainText("Cannot run yet: AI provider configuration is not ready");
+                            await pwExpect(page.getByRole("link", { name: words[agent]! }), agent).toHaveCount(0);
+                        } else {
+                            await pwExpect(page.getByRole("link", { name: words[agent]! }), agent).toHaveAttribute("href", routes.newProject({ project, agent }));
+                            await pwExpect(empty, agent).toHaveCount(0);
+                        }
+                    } finally {
+                        await page.unroute(`**/workspace/${agent}/preflight`);
+                    }
+                }
+            }
+        }
+    }, 180_000);
 });

@@ -158,10 +158,18 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
     app.get("/api/projects/:id/workspace/api/report", (req, reply) => report(req, reply, "api", "html"));
 
     /** What a run was started with (sheet 35.6): its address, level, screen sizes and screen review, still shown on its page once it ends. */
+    // Every size a run with screen sizes checks, narrowest first: the chosen ones, and the desktop of the main run, which always runs.
+    const sizesAsked = (variants: readonly string[]) => {
+        const chosen = variants.filter(isSizeVariant).map((v) => ({ label: VARIANTS[v].label, ...VARIANTS[v].viewport }));
+        if (!chosen.length) return {};
+        const desktop = { label: "Desktop", ...VARIANTS["chromium-desktop"].viewport };
+        if (!chosen.some((v) => v.width === desktop.width && v.height === desktop.height)) chosen.push(desktop);
+        return { sizes: chosen.sort((a, b) => a.width - b.width).map((v) => `${v.label} ${v.width} × ${v.height}`) };
+    };
     const askedOf = (j: JobRow) => ({
         url: repo.db.all<{ url: string }>("SELECT url FROM applications WHERE id = ?", j.applicationId)[0]?.url ?? null,
         level: j.options.level ?? "thorough",
-        ...(j.options.variants?.length ? { sizes: j.options.variants.filter(isSizeVariant).map((v) => `${VARIANTS[v].label} ${VARIANTS[v].viewport.width} × ${VARIANTS[v].viewport.height}`) } : {}),
+        ...sizesAsked(j.options.variants ?? []),
         ...(j.options.visionChecks !== undefined ? { screenReview: j.options.visionChecks } : {}),
     });
 

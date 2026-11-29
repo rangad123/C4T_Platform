@@ -2,13 +2,14 @@ import { ArrowLeft, MonitorSmartphone, Sparkles } from "lucide-react";
 import { artifactUrl, type Job } from "../../../api";
 import { RunProgress } from "../RunStatus";
 import { BadgeKey } from "../../../components/Tooltip";
-import { Badge, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton } from "../../../components/ui";
+import { Badge, Callout, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
 import type { Tone } from "../../../lib/labels";
 import { isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
 import type { AgentView } from "../registry";
+import { RunAgentLink } from "../Preflight";
 
 const ID = "responsive-ui";
 
@@ -217,9 +218,9 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                         title={o.runs ? "No pages pictured yet" : "Not run yet"}
                         actions={
                             !run && !active ? (
-                                <LinkButton href={routes.newProject({ project: projectId, agent: ID })} variant="primary" icon={Sparkles}>
+                                <RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
                                     Take the pictures
-                                </LinkButton>
+                                </RunAgentLink>
                             ) : undefined
                         }
                     >

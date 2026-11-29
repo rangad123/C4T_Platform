@@ -46,7 +46,7 @@ export function LevelChoice({ value, onChange, name = "explore-level", caseAgent
 }
 
 /**
- * "AI screen review" for one exploration, shown only at a level that includes it (Deep, Everything) with a model that can read images.
+ * "AI screen review" for one exploration, shown at a level that includes it (Deep, Everything) and on the UX agent's form, with a model that can read images.
  * `value` is null until the person changes it, and only then is visionChecks sent, so an untouched box leaves it to the level.
  */
 export function ScreenReviewChoice({ level, canReadImages, value, onChange }: { level: ExploreLevel; canReadImages: boolean; value: boolean | null; onChange: (v: boolean) => void }) {
@@ -56,7 +56,10 @@ export function ScreenReviewChoice({ level, canReadImages, value, onChange }: { 
             <input type="checkbox" data-testid="screen-review" checked={checked} onChange={(e) => onChange(e.target.checked)} />
             <span>
                 <span className="title">AI screen review (screenshots go to your AI provider)</span>
-                <span className="hint">A model that can read images looks at key pages for overlapping or cut-off elements and broken pictures. This level includes it; untick it to keep the screenshots from your AI provider.</span>
+                <span className="hint" data-testid="screen-review-hint">
+                    A model that can read images looks at key pages for overlapping or cut-off elements and broken pictures.{" "}
+                    {checked ? "It is on for this run; untick it to keep the screenshots from your AI provider." : "It is off for this run; tick it to send screenshots of key pages to your AI provider for review."}
+                </span>
             </span>
         </label>
     );

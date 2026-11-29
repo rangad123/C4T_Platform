@@ -1,13 +1,14 @@
 import type { CSSProperties, ReactNode } from "react";
-import { Accessibility, Play, type LucideIcon } from "lucide-react";
+import { Accessibility, type LucideIcon } from "lucide-react";
 import type { Job } from "../../../api";
-import { Badge, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric } from "../../../components/ui";
+import { Badge, EmptyState, ErrorState, ListSkeleton, Metric } from "../../../components/ui";
 import { isActive, type Tone } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import type { AgentView } from "../registry";
+import { RunAgentLink } from "../Preflight";
 import { RunProgress, RunStatus } from "../RunStatus";
 
 const ID = "accessibility";
@@ -80,9 +81,9 @@ export function OutcomeFrame<T extends { runs: number }>(props: { projectId: str
                         icon={props.icon}
                         title="Not run yet"
                         actions={
-                            <LinkButton href={routes.newProject({ project: projectId, agent: agentId })} variant="primary" icon={Play}>
+                            <RunAgentLink href={routes.newProject({ project: projectId, agent: agentId })} testId="outcome-run-blocked">
                                 Run the agent
-                            </LinkButton>
+                            </RunAgentLink>
                         }
                     >
                         {props.what}

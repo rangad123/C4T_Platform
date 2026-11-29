@@ -1,9 +1,9 @@
-import { CalendarClock, History, Play } from "lucide-react";
+import { CalendarClock, History } from "lucide-react";
 import { useState } from "react";
 import type { PreflightResult } from "../../api";
 import { firstBlocker } from "../../../../src/engine/preflight/types.js";
 import { ProjectHub, type HubSection } from "../../components/ProjectHub";
-import { Badge, Button, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
+import { Badge, Callout, EmptyState, ErrorState, ListSkeleton } from "../../components/ui";
 import { friendlyError, isActive } from "../../lib/labels";
 import { BadgeKey } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
@@ -16,7 +16,7 @@ import type { AgentDetail, AgentId } from "../testing-agents/testing-agents";
 import { AgentDefaults } from "./AgentSettings";
 import { AGENT_VIEWS } from "./registry";
 import { AgentReportView } from "./report/AgentReportView";
-import { PreflightCheck } from "./Preflight";
+import { PreflightCheck, RunAgentLink, RunBlocker } from "./Preflight";
 import { RunStatus } from "./RunStatus";
 import { RunFailed, RunFailedOf } from "./RunFailed";
 import { failedWhy, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
@@ -99,38 +99,26 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
         },
     ];
     const s = a ? statusWords(a) : null;
+    // The page's Run buttons, the header's and an empty Outcome's, all say why while the checks block a run.
     return (
-        <ProjectHub
-            id={id}
-            place="overview"
-            title={a?.name ?? "…"}
-            subtitle={
-                a && (
-                    <>
-                        <span>{a.summary}</span> <Badge tone={s!.tone}>{s!.label}</Badge>
-                    </>
-                )
-            }
-            actions={
-                a && a.status !== "running" && blocker ? (
-                    <div className="row">
-                        <span className="t-meta" id="run-blocked-why" data-testid="run-blocked-why">
-                            Cannot run yet: {blocker.label} is not ready (see Checks before the run).
-                        </span>
-                        <Button variant="primary" icon={Play} disabled aria-describedby="run-blocked-why" data-testid="run-blocked">
-                            Run
-                        </Button>
-                    </div>
-                ) : a && a.status !== "running" ? (
-                    <LinkButton href={routes.newProject({ project: id, agent: agentId })} variant="primary" icon={Play}>
-                        Run
-                    </LinkButton>
-                ) : undefined
-            }
-            sections={sections}
-            current={runId ? "runs" : tab}
-            hrefOf={(k) => routes.projectAgent(id, agentId, k as AgentTab)}
-        />
+        <RunBlocker.Provider value={blocker}>
+            <ProjectHub
+                id={id}
+                place="overview"
+                title={a?.name ?? "…"}
+                subtitle={
+                    a && (
+                        <>
+                            <span>{a.summary}</span> <Badge tone={s!.tone}>{s!.label}</Badge>
+                        </>
+                    )
+                }
+                actions={a && a.status !== "running" ? <RunAgentLink href={routes.newProject({ project: id, agent: agentId })}>Run</RunAgentLink> : undefined}
+                sections={sections}
+                current={runId ? "runs" : tab}
+                hrefOf={(k) => routes.projectAgent(id, agentId, k as AgentTab)}
+            />
+        </RunBlocker.Provider>
     );
 }
 

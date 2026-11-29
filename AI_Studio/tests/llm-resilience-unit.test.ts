@@ -14,7 +14,7 @@ import { classifyLlmError, CLASS_RULES, describeLlmError, LlmCallError, LOW_CRED
 import { healthLog, summariseHealth } from "../src/engine/llm/health.js";
 import { JobMeter, type MeterBackend } from "../src/engine/llm/metered.js";
 import { AGENT_STEP_MAX_OUTPUT_TOKENS, describeFallbacks, llmClientFromModel, parseFallbackModels, policyFromConfig } from "../src/engine/llm/provider.js";
-import { backoffDelay, CircuitBreaker, resetBreakers, ResilientModel, type ChainEntry, type ModelV3 } from "../src/engine/llm/resilience.js";
+import { backoffDelay, breakerStates, CircuitBreaker, resetBreakers, ResilientModel, type ChainEntry, type ModelV3 } from "../src/engine/llm/resilience.js";
 
 const api = (statusCode: number | undefined, body: unknown, headers: Record<string, string> = {}, message = "API error") =>
     new APICallError({ message, url: "http://fake.invalid/v1", requestBodyValues: {}, statusCode, responseHeaders: headers, responseBody: typeof body === "string" ? body : JSON.stringify(body), isRetryable: false });
@@ -294,7 +294,7 @@ describe("the resilient model", () => {
         let t = 0;
         const calls: string[] = [];
         const events: EngineEvent[] = [];
-        const down = () => api(503, { error: { message: "overloaded" } });
+        const down = () => api(500, { error: { message: "internal error" } });
         const policy = { ...fast, attempts: 2, breakerFailures: 3, breakerCooldownMs: 60_000 };
         const mk = () => new ResilientModel([entry("main", steps, calls, "prov"), entry("other", [], calls, "prov2")], { policy, sleep: async () => {}, now: () => t });
         const steps: Step[] = [down(), down(), down(), down()];
@@ -319,6 +319,52 @@ describe("the resilient model", () => {
         calls.length = 0;
         expect(await llmClientFromModel(mk(), "main").text({ system: "s", prompt: "p" })).toBe("OK");
         expect(calls).toEqual(["main"]);
+    });
+
+    it("rides out a burst of concurrent 429s with backoff: every call answers and the provider is not paused", async () => {
+        // Five calls of one stage at once, each rate limited twice before the provider lets it through.
+        const left = new Map<number, number>();
+        const waits: number[] = [];
+        const events: EngineEvent[] = [];
+        const m = new MockLanguageModelV3({
+            doGenerate: async (o) => {
+                const id = Number(JSON.stringify(o.prompt).match(/call (\d)/)![1]);
+                const n = left.get(id) ?? 2;
+                left.set(id, n - 1);
+                if (n > 0) throw api(429, { error: { message: "slow down" } }, n === 2 ? { "retry-after": "3" } : {});
+                return reply(`ok ${id}`);
+            },
+        }) as unknown as ModelV3;
+        const model = new ResilientModel([{ name: "m", provider: "x", breakerKey: "x", model: m }], { policy: { ...fast, breakerFailures: 5 }, sleep: async (ms) => void waits.push(ms) });
+        model.setEventSink((e) => events.push(e));
+        const client = llmClientFromModel(model, "m");
+        const answers = await Promise.all([0, 1, 2, 3, 4].map((i) => client.text({ system: "s", prompt: `call ${i}` })));
+        expect(answers.sort()).toEqual(["ok 0", "ok 1", "ok 2", "ok 3", "ok 4"]);
+        expect(waits.filter((w) => w >= 3000)).toHaveLength(5); // Retry-After honoured on each call's first wait
+        expect(events.some((e) => e.kind === "ai_provider_paused")).toBe(false);
+        const [state] = breakerStates();
+        expect(state).toMatchObject({ open: false });
+    });
+
+    it("a persistent 429 ends with a clear rate-limit error after bounded retries, and pauses the provider only after N such calls", async () => {
+        const calls: string[] = [];
+        const waits: number[] = [];
+        const policy = { ...fast, attempts: 3, breakerFailures: 2 };
+        const limited = () => Array.from({ length: 3 }, () => api(429, { error: { message: "Rate limit reached" } }));
+        const model = new ResilientModel([entry("main", [...limited(), ...limited()], calls)], { policy, sleep: async (ms) => void waits.push(ms) });
+        const events: EngineEvent[] = [];
+        model.setEventSink((e) => events.push(e));
+        const client = llmClientFromModel(model, "main");
+        const err = await client.text({ system: "s", prompt: "p" }).catch((e) => e);
+        expect(err).toBeInstanceOf(LlmCallError);
+        expect(err.cls).toBe("rate_limited");
+        expect(err.message).toMatch(/rate limited.*Rate limit reached/);
+        expect(calls).toHaveLength(3);
+        expect(waits).toHaveLength(2);
+        expect(events.some((e) => e.kind === "ai_provider_paused")).toBe(false);
+        // The second call that gives up on a rate limit is the second failure in a row: now the provider is paused.
+        await expect(client.text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "rate_limited" });
+        expect(events.some((e) => e.kind === "ai_provider_paused" && /failed 2 times in a row \(rate limited\)/.test(e.message))).toBe(true);
     });
 
     it("ends a request that takes too long and treats it as a timeout", async () => {

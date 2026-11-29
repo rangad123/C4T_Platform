@@ -349,7 +349,7 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await pwExpect(kept.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough");
         await pwExpect(kept.getByRole("progressbar")).toBeVisible();
         await visit(routes.projectAgentRun(pid, "responsive-ui", ids.first));
-        await pwExpect(page.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough · 2 screen sizes: Phone 375 × 812, Tablet 768 × 1024");
+        await pwExpect(page.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough · 3 screen sizes: Phone 375 × 812, Tablet 768 × 1024, Desktop 1280 × 800");
         await axe("finished run kept");
         await shot("run-kept-after-end.png");
     });

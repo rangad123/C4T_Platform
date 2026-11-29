@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CalendarClock, Sparkles } from "lucide-react";
 import { downloadFrom, type Job, type ProjectDetail } from "../../../api";
 import { JobProgress } from "../../../components/JobProgress";
-import { Callout, ErrorState, LinkButton, ListSkeleton } from "../../../components/ui";
+import { Callout, ErrorState, ListSkeleton } from "../../../components/ui";
 import { isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
@@ -14,6 +14,7 @@ import { CaseRunDetail } from "../../runs/CaseRunDetail";
 import { CaseRuns } from "../../runs/CaseRuns";
 import { runNumbers } from "../../runs/case-runs";
 import type { AgentView } from "../registry";
+import { RunAgentLink } from "../Preflight";
 
 const ID = "test-generation";
 
@@ -57,9 +58,9 @@ function Outcome({ projectId }: { projectId: string }) {
                     downloadHref={can("ai_studio.reports.export") ? `/api/projects/${projectId}/outcome/workbook` : null}
                     onDownload={() => void download()}
                     emptyActions={
-                        <LinkButton href={routes.newProject({ project: projectId, agent: ID })} variant="primary" icon={Sparkles}>
+                        <RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
                             Start exploring
-                        </LinkButton>
+                        </RunAgentLink>
                     }
                 />
             )}

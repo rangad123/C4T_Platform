@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink, FileSpreadsheet, Network, Play, ShieldCheck } from "lucide-react";
+import { ArrowRight, ExternalLink, FileSpreadsheet, Network, ShieldCheck } from "lucide-react";
 import { projectShape, type ProjectDetail } from "../../api";
 import { ArchivedNote } from "../../components/ProjectHub";
 import { ProjectHead } from "../../components/ProjectKind";
@@ -14,6 +14,7 @@ import { AgentAvatar } from "../testing-agents/testing-agents";
 import { SetupChecklist } from "../workspace/SetupChecklist";
 import type { ProjectKnowledge } from "../explore/knowledge";
 import { KnowledgeReuse } from "./KnowledgeReuse";
+import { RunAgentLink } from "./Preflight";
 import { AGENT_VIEWS } from "./registry";
 import { failedWhy, statusWords, type WorkspaceAgent, type WorkspaceAnswer } from "./workspace";
 import "./workspace.css";
@@ -122,9 +123,10 @@ function AgentCard({ projectId, a }: { projectId: string; a: WorkspaceAgent }) {
             )}
             <div className="row ws-actions">
                 {a.status !== "running" && (
-                    <LinkButton size="sm" variant="primary" icon={Play} href={routes.newProject({ project: projectId, agent: a.id })}>
+                    // The same Run as the agent page; the Workspace makes no checks, so it is the link unless a RunBlocker is given.
+                    <RunAgentLink size="sm" href={routes.newProject({ project: projectId, agent: a.id })} testId={`run-blocked-${a.id}`}>
                         Run<span className="sr-only"> the {a.name}</span>
-                    </LinkButton>
+                    </RunAgentLink>
                 )}
                 <LinkButton size="sm" icon={ArrowRight} href={routes.projectAgent(projectId, a.id)}>
                     Open<span className="sr-only"> the {a.name}</span>

@@ -3,6 +3,7 @@
  * Shrinking uses the browser we already have (a canvas), so no image library is needed.
  */
 import type { Browser } from "playwright";
+import { guardedContext } from "../discovery/guard-proxy.js";
 import { VISION_MAX_BYTES, VISION_MAX_EDGE } from "./verdict.js";
 
 export class VisionImageError extends Error {
@@ -52,7 +53,7 @@ export function imageInfo(buf: Buffer): { mediaType: "image/png" | "image/jpeg";
 
 /** Re-encode as JPEG with the longest side at most `maxEdge`, in a throwaway page of `browser`. */
 async function shrink(browser: Browser, data: Buffer, mediaType: string, maxEdge: number): Promise<Buffer> {
-    const context = await browser.newContext();
+    const context = await guardedContext(browser);
     try {
         const page = await context.newPage();
         const b64 = await page.evaluate(

@@ -173,4 +173,17 @@ describe("the Responsive UI Testing Agent's outcome", () => {
         const ws = await call(`/api/projects/${pid}/workspace`);
         expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 4 pages on 3 screen sizes plus 1 size only pictured (2 pages not tested)");
     });
+
+    it("a run's \"started with\" sizes include the desktop the main run always checks, narrowest first (FIX5)", async () => {
+        const appId = platform.repo.db.all<{ id: string }>("SELECT id FROM applications WHERE project_id = ?", pid)[0]!.id;
+        const sized = (await platform.repo.createJob(pid, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui", visual: true, variants: ["tablet-768", "phone-375"] } as never)).id;
+        const withLaptop = (await platform.repo.createJob(pid, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui", visual: true, variants: ["laptop", "mobile-m"] } as never)).id;
+        const runs = (await call(`/api/projects/${pid}/workspace/responsive-ui/runs`)).body;
+        const asked = (id: string) => runs.find((r: any) => r.jobId === id).asked;
+        expect(asked(sized).sizes).toEqual(["Phone 375 × 812", "Tablet 768 × 1024", "Desktop 1280 × 800"]);
+        // Laptop is the desktop's own size: not listed twice.
+        expect(asked(withLaptop).sizes).toEqual(["Standard mobile 390 × 844", "Laptop 1280 × 800"]);
+        // Browsers only, no screen size chosen: no size line at all (it said "0 screen sizes").
+        expect(asked(ids.first).sizes).toBeUndefined();
+    });
 });

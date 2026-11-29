@@ -9,7 +9,7 @@
 import { devices, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "playwright";
 import { throwIfAborted, type EngineContext } from "../context.js";
 import { launchChromium } from "../discovery/browser.js";
-import { GuardProxy, privateTargetsBlocked } from "../discovery/guard-proxy.js";
+import { guardedContext } from "../discovery/guard-proxy.js";
 import { shootPage } from "../frames/shoot.js";
 import { RESPONSIVE_VIEWPORT_IDS, VARIANTS, isSizeVariant, type SizeVariantId } from "../validation/variants.js";
 import { discoverBreakpoints, probeEdges } from "./breakpoints.js";
@@ -72,8 +72,8 @@ function interactiveIds(vps: readonly Vp[]): Set<string> {
     return new Set([pick(phones, "mobile-m"), pick(tablets, "tablet-p")].filter((v): v is Vp => Boolean(v)).map((v) => v.id));
 }
 
-const newContext = (browser: Browser, vp: Vp, storageState?: StorageState, guard?: GuardProxy) =>
-    browser.newContext({ ...(guard ? { proxy: { server: guard.address, bypass: "<-loopback>" } } : {}), serviceWorkers: "block", viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: vp.deviceScaleFactor, reducedMotion: "reduce", ...(vp.userAgent ? { userAgent: vp.userAgent } : {}), ...(storageState ? { storageState } : {}) });
+const newContext = (browser: Browser, vp: Vp, storageState?: StorageState) =>
+    guardedContext(browser, { viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: vp.deviceScaleFactor, reducedMotion: "reduce", ...(vp.userAgent ? { userAgent: vp.userAgent } : {}), ...(storageState ? { storageState } : {}) });
 
 export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDeps): Promise<ResponsiveReport> {
     const vps = resolveViewports(deps.viewports);
@@ -222,15 +222,11 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
 
 /** Run `fn` in a fresh context of this size; answers true, or the reason the context could not be made. */
 async function withContext(browser: Browser, vp: Vp, storageState: StorageState | undefined, fn: (c: BrowserContext) => Promise<void>): Promise<true | string> {
-    // Private addresses refused (BLOCK_PRIVATE_TARGETS): every request, frame and redirect hop goes through the address guard, as in the
-    // run's own browser sessions (discovery/browser.ts BrowserSession).
-    let guard: GuardProxy | undefined;
+    // Private addresses refused (BLOCK_PRIVATE_TARGETS): the context keeps to the address guard, as the run's own sessions do.
     let context: BrowserContext;
     try {
-        guard = privateTargetsBlocked() ? await GuardProxy.start() : undefined;
-        context = await newContext(browser, vp, storageState, guard);
+        context = await newContext(browser, vp, storageState);
     } catch (e) {
-        await guard?.close().catch(() => undefined);
         return firstLine(e);
     }
     try {
@@ -238,7 +234,6 @@ async function withContext(browser: Browser, vp: Vp, storageState: StorageState 
         return true;
     } finally {
         await context.close().catch(() => undefined);
-        await guard?.close().catch(() => undefined);
     }
 }
 

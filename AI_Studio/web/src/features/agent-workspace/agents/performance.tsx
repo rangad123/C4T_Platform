@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { Gauge, Play } from "lucide-react";
 import type { Job } from "../../../api";
-import { Badge, ErrorState, EmptyState, LinkButton, ListSkeleton } from "../../../components/ui";
+import { Badge, ErrorState, EmptyState, ListSkeleton } from "../../../components/ui";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { friendlyError, isActive, type Tone } from "../../../lib/labels";
 import { routes } from "../../../lib/router";
@@ -9,6 +9,7 @@ import type { AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import { formatValue, METRIC_LABEL, type Measured } from "../../performance/performance";
 import type { AgentView } from "../registry";
+import { RunAgentLink } from "../Preflight";
 import { RunProgress, RunStatus } from "../RunStatus";
 import "../../environments/environments.css";
 
@@ -52,7 +53,7 @@ function Body({ projectId, run, active }: { projectId: string; run?: string; act
     if (!o.data.runs)
         return (
             <div className="card">
-                <EmptyState icon={Gauge} title="No pages timed yet" actions={<LinkButton href={routes.newProject({ project: projectId, agent: ID })} variant="primary" icon={Play}>Run the agent</LinkButton>}>
+                <EmptyState icon={Gauge} title="No pages timed yet" actions={<RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} testId="outcome-run-blocked">Run the agent</RunAgentLink>}>
                     Each run loads the key pages it finds three times from scratch and compares the timings with their budgets.
                 </EmptyState>
             </div>

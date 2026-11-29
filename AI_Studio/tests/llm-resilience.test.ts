@@ -121,15 +121,15 @@ describe("OpenAI-compatible endpoint (OpenRouter, local servers)", () => {
     });
 
     it("pauses a failing provider: later calls send nothing until the pause ends", async () => {
-        for (let i = 0; i < 4; i++) fake.queue("main-model", { status: 503, body: { error: { message: "Service temporarily unavailable" } } });
+        for (let i = 0; i < 4; i++) fake.queue("main-model", { status: 500, body: { error: { message: "Internal server error" } } });
         const events: EngineEvent[] = [];
-        await expect(client(compat(), events, { attempts: 4 }).text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "overloaded" });
+        await expect(client(compat(), events, { attempts: 4 }).text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "server" });
         expect(fake.seen).toHaveLength(4);
-        expect(events.find((e) => e.kind === "ai_provider_paused")?.message).toMatch(/failed 4 times in a row \(overloaded\); calls to it are paused for 60 s/);
+        expect(events.find((e) => e.kind === "ai_provider_paused")?.message).toMatch(/failed 4 times in a row \(provider error\); calls to it are paused for 60 s/);
         // A new job's client: refused at once, no request reaches the provider.
         const err = await client(compat()).text({ system: "s", prompt: "p" }).catch((e) => e);
         expect(err).toMatchObject({ cls: "paused" });
-        expect(err.message).toMatch(/^Calls to this AI provider are paused after repeated failures\. \(until \d\d:\d\d UTC, last: Overloaded\)$/);
+        expect(err.message).toMatch(/^Calls to this AI provider are paused after repeated failures\. \(until \d\d:\d\d UTC, last: Provider error\)$/);
         expect(fake.seen).toHaveLength(4);
     });
 });
