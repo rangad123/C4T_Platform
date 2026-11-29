@@ -35,7 +35,8 @@ export const Email = z.string().trim().min(3).max(254).regex(/^[^@\s]+@[^@\s]+$/
 const Password = z.string().min(1).max(PASSWORD_MAX);
 const Name = z.string().trim().max(120);
 export const C4T_OWN_SIGN_IN = "This account signs in with Crowd4Test, so it has no password here.";
-export const WRONG_SIGN_IN = "That email and password don’t match an account. Check them and try again.";
+export const PASSWORD_FROM_PAGE = "Change your password on the page while signed in, not with an API token or the access key.";
+export const WRONG_SIGN_IN ="That email and password don’t match an account. Check them and try again.";
 
 /** The address people reach the platform at: PUBLIC_URL, else what this request used. */
 export function publicBase(req: FastifyRequest): string {
@@ -264,8 +265,17 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
     app.put("/api/me/password", async (req) => {
         const { actor, person } = self(req);
         if (actor.via === "crowd4test" || person.crowd4testLinked) throw new HttpError(403, C4T_OWN_SIGN_IN);
+        // Only from the page: a leaked API token must not become the account's password.
+        if (actor.via !== "session") throw new HttpError(403, PASSWORD_FROM_PAGE);
         const body = z.object({ current: z.string().max(PASSWORD_MAX).optional(), next: Password }).parse(req.body);
-        if (person.passwordHash && !(await verifyPassword(body.current ?? "", person.passwordHash))) throw new HttpError(400, "The current password is not right.");
+        // The same lock as signing in (5 wrong, then 15 minutes), so the current password cannot be guessed here either.
+        const email = normEmail(person.email);
+        const lockedFor = limiter.locked(email);
+        if (lockedFor) throw new HttpError(429, `Too many wrong passwords for this account. Wait ${lockedFor} minute${lockedFor === 1 ? "" : "s"} and try again.`);
+        if (person.passwordHash && !(await verifyPassword(body.current ?? "", person.passwordHash))) {
+            limiter.failed(email);
+            throw new HttpError(400, "The current password is not right.");
+        }
         const problem = passwordProblem(body.next, person.email);
         if (problem) throw new HttpError(400, problem);
         users.setPassword(person.id, await hashPassword(body.next));

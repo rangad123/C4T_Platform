@@ -256,6 +256,22 @@ describe("a platform with an access key and people", () => {
         expect((await withKey(app, "GET", "/api/me/tokens")).status).toBe(400);
     });
 
+    it("changes a password only from the page, and locks after five wrong current passwords", async () => {
+        const vic = new Browser(app);
+        expect((await vic.call("POST", "/api/auth/sign-in", { email: "vic@example.com", password: "vic's second password" })).status).toBe(200);
+        const token: string = (await vic.call("POST", "/api/me/tokens", { name: "leaked" })).body.token;
+        // A token (here a leaked viewer token) cannot set the password, not even with the right current one.
+        const byToken = await app.inject({ method: "PUT", url: "/api/me/password", headers: { authorization: `Bearer ${token}` }, payload: { current: "vic's second password", next: "someone else's password" } });
+        expect(byToken.statusCode).toBe(403);
+        expect(byToken.json().error).toMatch(/on the page while signed in/);
+        for (let i = 0; i < 5; i++) expect((await vic.call("PUT", "/api/me/password", { current: `wrong ${i} password`, next: "vic's third password" })).status).toBe(400);
+        const locked = await vic.call("PUT", "/api/me/password", { current: "vic's second password", next: "vic's third password" });
+        expect(locked.status).toBe(429);
+        expect(locked.body.error).toMatch(/Too many wrong passwords for this account\. Wait 15 minutes/);
+        // The same lock as signing in: guessing here cannot be continued there.
+        expect((await new Browser(app).call("POST", "/api/auth/sign-in", { email: "vic@example.com", password: "vic's second password" })).status).toBe(429);
+    });
+
     it("ends idle sessions, and signs out here or everywhere", async () => {
         const b = new Browser(app);
         await b.call("POST", "/api/auth/sign-in", { email: "olga@example.com", password: "olga's long password" });
