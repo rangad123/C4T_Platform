@@ -258,6 +258,10 @@ describe("what the runner reports", () => {
         expect(hideCredentials("http://u:p@h:1/x and https://a:b@c")).toBe("http://***:***@h:1/x and https://***:***@c");
         expect(failureReason("")).toBe("the installer stopped without saying why");
     });
+    it("says a network error from Node's error dump in words, never as a raw fragment (MM-LIVE B12)", () => {
+        const out = ["Error: connect ECONNREFUSED 127.0.0.1:9", "    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16) {", "  errno: -111,", "  code: 'ECONNREFUSED',", "  syscall: 'connect',", "}"].join("\n");
+        expect(failureReason(out)).toBe("The browser could not be downloaded: the download server refused the connection (ECONNREFUSED). Check this computer's network and proxy settings.");
+    });
 });
 
 describe("the runner's own decision (no download)", () => {

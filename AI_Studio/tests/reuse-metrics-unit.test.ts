@@ -49,6 +49,9 @@ describe("one run", () => {
         expect(line).toBe("Reused 2 of 3 pages · 1 new page · 1 looked at again because it changed · 1 looked at again as asked");
         expect(reuseLineOf([e("cases_reused", { reused: 5, generated: 2 })])).toBe("Reused cases of 5 of 7 requirements");
         expect(reuseLineOf(visits("/"))).toBeNull();
+        // MM-LIVE B9: a Retry that carried on from the failed run's pages says so.
+        expect(reuseLineOf([e("exploration_resumed", { pages: 40, apis: 48, stage: "discovered" })])).toBe("Carried on from the earlier run: its 40 pages not explored again");
+        expect(reuseLineOf([e("exploration_resumed", { pages: 1, apis: 0, stage: "understood" }), e("understanding_resumed", {})])).toBe("Carried on from the earlier run: its 1 page not explored again, nor read by the AI again");
         expect(reuseLineOf([e("cases_reused", { reused: 0, generated: 4 })])).toBeNull();
     });
 });

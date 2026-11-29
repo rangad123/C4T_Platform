@@ -215,7 +215,9 @@ export function progressPercent(job: Pick<Job, "progress" | "status">): number {
     const failedAt = PHASES.findIndex((p) => job.progress[p] === "failed");
     const weights: Record<PhaseState, number> = { done: 1, skipped: 1, failed: 0, running: 0.5, pending: 0 };
     const total = PHASES.reduce((a, p, i) => a + (failedAt >= 0 && i > failedAt ? 0 : weights[job.progress[p]]), 0);
-    return Math.max(4, Math.round((total / PHASES.length) * 100));
+    const pct = Math.max(4, Math.round((total / PHASES.length) * 100));
+    // Every stage can be done or skipped while the run still finishes its work (MM-LIVE B3): 100% only once the status is final.
+    return isActive(job.status) ? Math.min(99, pct) : pct;
 }
 
 /**

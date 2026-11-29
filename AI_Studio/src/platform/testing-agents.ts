@@ -521,6 +521,9 @@ export function caseRunOptions(options: JobOptions): JobOptions {
  * (the Workspace shows no plan): it makes and runs its checks. Everything else (the level, the limits, site memory, so the shared tree
  * is reused and grows) is as asked.
  */
+/** The agents whose checks are rule-based: their run goes on, with less coverage, when the AI cannot read the application (MM-LIVE B13). */
+export const RULE_BASED_AGENTS: ReadonlySet<string> = new Set<AgentId>(["accessibility", "security", "responsive-ui", "performance"]);
+
 export function agentRunOptions(agentId: AgentId, options: JobOptions, asked: AskedSwitches): JobOptions {
     const narrowed: JobOptions = { ...applyAgentChoice(options, asked, [agentId]), agentId };
     if (agentId === "test-generation") return caseRunOptions(narrowed);

@@ -23,8 +23,9 @@ import path from "node:path";
 import { z } from "zod";
 import { STATE_LABEL } from "../../engine/findings/lifecycle.js";
 import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
+import { SIGN_IN_STEP_PREFIX } from "../../engine/identity/signed-in.js";
 import { firstBlocker, isPreflightBlocked, preflightWhy, type PreflightItem } from "../../engine/preflight/types.js";
-import { CONDITION_VARIANT_IDS, VARIANT_IDS, VARIANTS, type VariantId } from "../../engine/validation/variants.js";
+import { CONDITION_VARIANT_IDS, isSizeVariant, VARIANT_IDS, VARIANTS, type VariantId } from "../../engine/validation/variants.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
@@ -232,15 +233,19 @@ const shotName = (name: string): { viewport: string | null; step: number | null 
     const m = /__([a-z0-9-]+)-\d+x\d+__step(\d+)\.jpe?g$/i.exec(name);
     return m ? { viewport: m[1]!, step: Number(m[2]) || null } : { viewport: null, step: null };
 };
+/** The size of the visual checks' "desktop" column (chromium-desktop, 1280×800). */
+const isDesktopSize = (v: { width: number; height: number }) => v.width === DESKTOP.width && v.height === DESKTOP.height;
 /**
- * The grid column of an engine size. The visual checks' "desktop" column is 1280×800 (chromium-desktop); an engine size that reuses the id
- * "desktop" at another size gets its own column, so two sizes never share one.
+ * The grid column of an engine size. The visual checks' "desktop" column is 1280×800 (chromium-desktop): an engine size of that size
+ * (Laptop) is that column, not a second one (MM-LIVE B6); one that reuses the id "desktop" at another size gets its own column, so two
+ * sizes never share one and one size never has two.
  */
-const gridKey = (v: { id: string; width: number; height: number }) => (v.id === "desktop" && (v.width !== DESKTOP.width || v.height !== DESKTOP.height) ? `desktop-${v.width}` : v.id);
+const gridKey = (v: { id: string; width: number; height: number }) => (isDesktopSize(v) ? "desktop" : v.id === "desktop" ? `desktop-${v.width}` : v.id);
 
 const DESKTOP: Viewport = { id: "desktop", label: "Desktop", width: VARIANTS["chromium-desktop"].viewport.width, height: VARIANTS["chromium-desktop"].viewport.height };
 // "desktop" is the visual checks' own column; a variant of that name (none re-runs scripts there today) would share it, so it is left out.
-const VIEWPORT_IDS = VARIANT_IDS.filter((v) => v !== "chromium-desktop" && (v as string) !== "desktop" && !(CONDITION_VARIANT_IDS as readonly string[]).includes(v));
+// A screen size equal to the desktop column's (Laptop) is that column too; its script repeats (none re-run there today) are left out.
+const VIEWPORT_IDS = VARIANT_IDS.filter((v) => v !== "chromium-desktop" && (v as string) !== "desktop" && !(CONDITION_VARIANT_IDS as readonly string[]).includes(v) && !(isSizeVariant(v) && isDesktopSize(VARIANTS[v].viewport)));
 
 const isVisual = (t: TestRow) => t.generationMeta?.visual === true || t.spec.type === "visual";
 
@@ -294,6 +299,8 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
         const was = row.cells[viewport];
         if (!was || RANK.indexOf(cell.status) < RANK.indexOf(was.status)) row.cells[viewport] = cell;
     };
+    // Laptop's layout result in the Desktop column: a problem it found shows there, else the visual check's own result stays (MM-LIVE B6).
+    const putLayout = (path: string, viewport: string, cell: GridCell) => (viewport === "desktop" && cell.status !== "problems" && rows.get(path)?.cells.desktop ? undefined : put(path, viewport, cell));
     const why = (s: unknown) => (typeof s === "string" && s ? redactText(s, 600) : null);
 
     for (const t of tests) {
@@ -365,13 +372,13 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
                 if (decided.has(k)) continue;
                 now.add(k);
                 const shot = pg.shots?.[vid] ? (resolve(pg.shots[vid]!) ?? null) : null;
-                put(pg.path, keyOf(vid), { status: problemAt.has(k) ? "problems" : "checked", testKey: "layout", reason: null, shot, diff: null, finding: null, jobId });
+                putLayout(pg.path, keyOf(vid), { status: problemAt.has(k) ? "problems" : "checked", testKey: "layout", reason: null, shot, diff: null, finding: null, jobId });
             }
             for (const n of pg.notTested) {
                 const k = `${pg.path}|${keyOf(n.viewport)}`;
                 if (decided.has(k) || now.has(k)) continue;
                 now.add(k);
-                put(pg.path, keyOf(n.viewport), { status: "could-not-run", testKey: "layout", reason: n.reason, shot: null, diff: null, finding: null, jobId });
+                putLayout(pg.path, keyOf(n.viewport), { status: "could-not-run", testKey: "layout", reason: n.reason, shot: null, diff: null, finding: null, jobId });
             }
         }
         for (const f of mine) {
@@ -425,10 +432,16 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
         for (const v of viewports) {
             const c = row.cells[v.id];
             if (c?.status === "changed" && c.finding?.verified) issues.push({ path: row.path, viewport: v.id, kind: "changed", testKey: c.testKey, reason: c.reason, shots: [c.shot, c.diff].filter((x): x is string => Boolean(x)), finding: { id: c.finding.id, label: c.finding.label } });
-            else if (c?.status === "failed" && v.id !== "desktop") issues.push({ path: row.path, viewport: v.id, kind: "fails", testKey: c.testKey, reason: c.reason, shots: c.shot ? [c.shot] : [], finding: null });
+            // "Fails here but passes on desktop" only when desktop really passed, and never for a sign-in that did not work (MM-LIVE B4).
+            else if (c?.status === "failed" && v.id !== "desktop" && PASSED.has(row.cells.desktop?.status as CellStatus) && !isSignInFailure(c.reason)) issues.push({ path: row.path, viewport: v.id, kind: "fails", testKey: c.testKey, reason: c.reason, shots: c.shot ? [c.shot] : [], finding: null });
         }
     return { runs: runIds.length, viewports, pages, issues, findings, notStarted: jobs.flatMap((j) => notStartedOf(j) ?? []), ...(coverageNotes.length ? { coverageNotes } : {}) };
 }
+
+/** A desktop result that the page works there. */
+const PASSED: ReadonlySet<CellStatus> = new Set(["passed", "same", "pictured", "checked"]);
+/** A repeat that failed at its sign-in step (signed-in.ts signInSteps, signInFailure): the run's setup, not the page's layout. */
+const isSignInFailure = (reason: string | null) => !!reason && (reason.includes(SIGN_IN_STEP_PREFIX) || reason.startsWith("Could not sign in"));
 
 const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

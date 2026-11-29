@@ -94,7 +94,7 @@ async function at375(name: string) {
 describe("the Responsive UI agent's layout problems (PF4)", () => {
     it("a run: what was tested, each problem with size, behaviour, fix, steps and captioned pictures", async () => {
         await visit(routes.projectAgentRun(s.pid, "responsive-ui", s.run));
-        await pwExpect(page.getByTestId("responsive-tested")).toContainText("Tested: 2 pages on 5 screen sizes (Small mobile 320 × 568, Standard mobile 390 × 844, Tablet portrait 768 × 1024, Laptop 1280 × 800, Desktop 1280 × 800).");
+        await pwExpect(page.getByTestId("responsive-tested")).toContainText("Tested: 2 pages on 4 screen sizes (Small mobile 320 × 568, Standard mobile 390 × 844, Tablet portrait 768 × 1024, Desktop 1280 × 800).");
         const items = page.getByTestId("responsive-finding");
         await pwExpect(items).toHaveCount(2);
         const cart = items.nth(0);
@@ -108,7 +108,7 @@ describe("the Responsive UI agent's layout problems (PF4)", () => {
         const row = grid.locator("tbody tr", { has: page.locator("th", { hasText: /^\/cart( · signed in)?$/ }) });
         await pwExpect(row.getByTestId("cell-tablet-p")).toContainText("Could not run");
         await pwExpect(row.getByTestId("cell-mobile-s")).toContainText("Problems");
-        await pwExpect(row.getByTestId("cell-laptop")).toContainText("No problems");
+        await pwExpect(row.getByTestId("cell-desktop")).toContainText("No problems");
         await pwExpect(page.getByTestId("responsive-notes")).toContainText("could not start");
         await pwExpect(page.getByTestId("responsive-not-started")).toHaveCount(0);
         await axe("responsive run with layout problems");

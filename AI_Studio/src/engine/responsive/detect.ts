@@ -60,6 +60,8 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
         if (r.width <= 1 || r.height <= 1) return false; // screen-reader-only
         const s = cs(el);
         if (/inset\(50%\)/.test(s.clipPath) || s.clip === "rect(0px, 0px, 0px, 0px)") return false;
+        // Placed wholly off the screen on purpose until it is focused (a skip link's left:-9999px): hidden, not cut off (MM-LIVE B5).
+        if (/absolute|fixed/.test(s.position) && (r.right + (s.position === "fixed" ? 0 : window.scrollX) <= 0 || r.bottom + (s.position === "fixed" ? 0 : window.scrollY) <= 0)) return false;
         return true;
     }];
     const [selectorOf] = [(el: Element): string => {

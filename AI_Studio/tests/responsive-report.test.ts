@@ -72,16 +72,16 @@ describe("the responsive outcome", () => {
 
     it("marks each page × size by what really ran; the one that could not run keeps its reason", async () => {
         const o: ResponsiveOutcome = (await call(`/api/projects/${s.pid}/workspace/responsive-ui/outcome?run=${s.run}`)).body;
-        expect(o.viewports.map((v) => [v.id, v.width, v.height])).toEqual([["mobile-s", 320, 568], ["mobile-m", 390, 844], ["tablet-p", 768, 1024], ["laptop", 1280, 800], ["desktop", 1280, 800]]);
+        expect(o.viewports.map((v) => [v.id, v.width, v.height])).toEqual([["mobile-s", 320, 568], ["mobile-m", 390, 844], ["tablet-p", 768, 1024], ["desktop", 1280, 800]]);
         expect(o.viewports[0]).toMatchObject({ label: "Small mobile", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
         const cells = Object.fromEntries(o.pages.map((p) => [p.path, p.cells]));
         expect(cells["/cart"]!["mobile-s"]).toMatchObject({ status: "problems", shot: s.shots.cart320 });
         expect(cells["/cart"]!["mobile-m"]).toMatchObject({ status: "problems" });
-        expect(cells["/cart"]!.laptop).toMatchObject({ status: "checked", shot: s.shots.cart1280 });
+        // Laptop is the desktop's own size (MM-LIVE B6): its layout result is the Desktop column, where no visual check of /cart is.
+        expect(cells["/cart"]!.desktop).toMatchObject({ status: "checked", shot: s.shots.cart1280 });
         expect(cells["/cart"]!["tablet-p"]).toMatchObject({ status: "could-not-run", reason: expect.stringContaining("could not start") });
-        expect(cells["/"]!["tablet-p"]).toMatchObject({ status: "checked" });
         // A test skipped at a size the layout checks measured: the size counts as checked, never "not checked" (PF-INT-B).
-        expect(cells["/"]!.laptop).toMatchObject({ status: "checked", shot: s.shots.home1280 });
+        expect(cells["/"]!["tablet-p"]).toMatchObject({ status: "checked", shot: s.shots.home768 });
         expect(cells["/"]!["mobile-s"]).toMatchObject({ status: "problems" });
         expect(cells["/"]!.desktop).toMatchObject({ status: "same", shot: s.shots.homeDesktop });
         expect(o.notStarted).toEqual([]);
@@ -101,7 +101,7 @@ describe("the responsive outcome", () => {
     it("the Workspace card counts only the sizes that ran", async () => {
         const ws = await call(`/api/projects/${s.pid}/workspace`);
         // 5 columns, all of which ran somewhere (tablet portrait ran for /); the blocked run adds nothing.
-        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 2 pages on 5 screen sizes");
+        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 2 pages on 4 screen sizes");
     });
 
     it("a size where nothing ran and a page that never ran are not counted as tested", () => {
@@ -142,10 +142,10 @@ describe("the responsive report", () => {
     it("states which pages × sizes really ran, and says the untested one and why as an environment problem", async () => {
         const r: AgentReport = (await call(`/api/projects/${s.pid}/workspace/responsive-ui/report?format=json&run=${s.run}`)).body;
         const cov = r.sections.find((x) => x.id === "responsive-coverage")!;
-        // / ran at all 5 columns; /cart at 3 (tablet portrait could not run, desktop has no visual check of /cart).
-        expect(cov.claims[0]!.text).toBe("8 of 10 page and size combinations ran (2 pages × 5 sizes); the rest are listed with the reason they did not.");
+        // / ran at all 4 columns; /cart at 3 (tablet portrait could not run). Laptop is the Desktop column (MM-LIVE B6).
+        expect(cov.claims[0]!.text).toBe("7 of 8 page and size combinations ran (2 pages × 4 sizes); the rest are listed with the reason they did not.");
         const rows = Object.fromEntries(cov.table!.rows.map((row) => [row.cells.page, row.cells]));
-        expect(rows["/cart (signed in)"]).toMatchObject({ tested: "Small mobile 320×568, Standard mobile 390×844, Laptop 1280×800", notTested: expect.stringContaining("Tablet portrait 768×1024: The browser for Tablet portrait could not start") });
+        expect(rows["/cart (signed in)"]).toMatchObject({ tested: "Small mobile 320×568, Standard mobile 390×844, Desktop 1280×800", notTested: expect.stringContaining("Tablet portrait 768×1024: The browser for Tablet portrait could not start") });
         const lim = r.limitations.map((c) => c.text).join("\n");
         expect(lim).toContain("/cart at Tablet portrait (768×1024) could not run, so it is not tested");
         expect(lim).toContain("a problem of the test environment, not of the application");
@@ -173,6 +173,6 @@ describe("the responsive report", () => {
         expect(r.findings).toHaveLength(2);
         expect(r.limitations.map((c) => c.text).join("\n")).toContain("A run did not start");
         const sizes = r.sections.find((x) => x.id === "responsive-sizes")!;
-        expect(sizes.claims[0]!.text).toContain("2 pages tested on 5 screen sizes");
+        expect(sizes.claims[0]!.text).toContain("2 pages tested on 4 screen sizes");
     });
 });

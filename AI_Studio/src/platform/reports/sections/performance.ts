@@ -84,7 +84,7 @@ function overFinding(x: { testId: string; jobId: string; metrics: Sample[]; note
         title: kind === "page" ? `${label} is over its speed budget` : kind === "load" ? `${label} slows down or fails under the load check` : `${label} answers slower than its budget`,
         severity: null,
         severityBasis: null,
-        impact: cited("observation", kind === "page" ? `Visitors wait longer than the budget on ${label}${lines.length ? `: ${lines.map((s) => `${NAME[s.metric] ?? s.metric} ${fmt(s)} against ${fmtBudget(s)}`).join("; ")}` : ""}.` : `${label}: ${firstLine(x.note, 300)}`, refs)[0] ?? null,
+        impact: cited("observation", kind === "page" ? `${lines.length && lines.every((s) => s.metric === "cls") ? "The content moves while it loads, more than the budget allows," : "Visitors wait longer than the budget"} on ${label}${lines.length ? `: ${lines.map((s) => `${NAME[s.metric] ?? s.metric} ${fmt(s)} against ${fmtBudget(s)}`).join("; ")}` : ""}.` : `${label}: ${firstLine(x.note, 300)}`, refs)[0] ?? null,
         confidence: null,
         confidenceBasis: kind === "page" ? "Median of 3 fresh loads in one run; timings depend on the test environment" : "One measured run; timings depend on the test environment",
         verified: false,

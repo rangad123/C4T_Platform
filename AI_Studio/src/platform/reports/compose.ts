@@ -440,7 +440,8 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
         case "problems-found":
             line = f.length
                 ? `${counted(f.length, "problem")} ${f.length === 1 ? "needs" : "need"} attention${severityMix(f)}; start with ${quoteTitle(top[0]!.title)}.`
-                : `The checks found problems that need attention${headline ? ` (${headline})` : ""}.`;
+                : // Nothing is a problem by itself (Test Case Generation's incomplete cases, MM-LIVE B10): never "the checks found problems".
+                  `Part of the result needs a look${headline ? ` (${headline})` : ""}: see the sections below.`;
             break;
         case "incomplete":
             line = f.length
@@ -494,6 +495,8 @@ function unfinishedHeadline(runs: AgentReport["scope"]["runs"], noun: string | n
     const open = runs.filter((x) => !FINISHED_WELL.has(x.status)).map((x) => x.number);
     const many = open.length > 1;
     const who = open.length ? runsLabel(open) : "The run";
+    // Still going (a report opened mid-run, MM-LIVE B10): it has not failed to finish, it has not finished yet.
+    if (runs.every((x) => FINISHED_WELL.has(x.status) || !ENDED.has(x.status))) return `${who} ${many ? "are" : "is"} still running: this report shows what has been saved so far.`;
     if (noun && runs.every((x) => FINISHED_WELL.has(x.status) || ENDED.has(x.status)))
         return `Nothing was tested: ${lowerFirst(who)} ended before any ${noun} had a result. See the limitations for what ${many ? "they" : "it"} reported.`;
     return `${who} did not finish, so this is not a clean result: see the limitations for what ${many ? "they" : "it"} reported. No problem was found before ${many ? "they" : "it"} stopped.`;

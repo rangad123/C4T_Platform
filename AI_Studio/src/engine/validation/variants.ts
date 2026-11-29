@@ -97,7 +97,7 @@ export const VARIANTS: Record<VariantId, VariantDef> = {
     "tablet-p": size("tablet-p", "Tablet portrait", 768, 1024, "tablet", 2),
     "tablet-l": size("tablet-l", "Tablet landscape", 1024, 768, "tablet", 2),
     laptop: size("laptop", "Laptop", 1280, 800, "desktop", 1),
-    "desktop-1440": size("desktop-1440", "Desktop", 1440, 900, "desktop", 1),
+    "desktop-1440": size("desktop-1440", "Large desktop", 1440, 900, "desktop", 1),
     wide: size("wide", "Wide desktop", 1920, 1080, "desktop", 1),
     "phone-375": { id: "phone-375", label: "Phone", description: "A phone-sized screen (375 × 812) with touch and a mobile browser.", browser: "chromium", device: "Pixel 7", viewport: { width: 375, height: 812 }, emulation: { isMobile: true, hasTouch: true, deviceScaleFactor: 2.625 } },
     "tablet-768": { id: "tablet-768", label: "Tablet", description: "A tablet-sized screen (768 × 1024) with touch.", browser: "chromium", device: "Galaxy Tab S4", viewport: { width: 768, height: 1024 }, emulation: { isMobile: true, hasTouch: true, deviceScaleFactor: 2.25 } },

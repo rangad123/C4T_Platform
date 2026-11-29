@@ -413,7 +413,7 @@ const SIZES: Array<{ id: string; label: string; hint: string; legacy?: boolean }
     { id: "tablet-p", label: "Tablet portrait, 768×1024", hint: "A tablet held upright, with touch. Its tests are also repeated here." },
     { id: "tablet-l", label: "Tablet landscape, 1024×768", hint: "A tablet on its side, with touch." },
     { id: "laptop", label: "Laptop, 1280×800", hint: "A laptop screen." },
-    { id: "desktop-1440", label: "Desktop, 1440×900", hint: "A desktop monitor." },
+    { id: "desktop-1440", label: "Large desktop, 1440×900", hint: "A desktop monitor." },
     { id: "wide", label: "Wide desktop, 1920×1080", hint: "A wide monitor." },
     // Older settings: shown only while a saved choice still holds them, so they can be turned off.
     { id: "phone-375", label: "Phone, 375 wide (older setting)", hint: "Each page is pictured on a phone-sized screen with touch.", legacy: true },

@@ -8,7 +8,7 @@ import type { UxCheck, UxOutcome, UxPage } from "../../agent-outcomes/ux.js";
 import { claim, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
-import { cited, clip, counted, firstLine, ids, listed } from "./util.js";
+import { cited, clip, counted, explored, firstLine, ids, listed } from "./util.js";
 
 const KIND: Record<HealthCheck, { title: string; impact: string }> = {
     noBrokenLinks: { title: "Broken links", impact: "Visitors who follow these links land on an error page instead of what they clicked for." },
@@ -101,6 +101,7 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not checked: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 160) || "no result yet"}.`, ids(pageRef(ev, p), shotRef(ev, p))));
         for (const p of o.pages.filter((x) => x.state === "dismissed")) out.push(...cited("fact", `${p.path}: ${p.note}`, ids(pageRef(ev, p)), "person"));
+        if (o.notAudited?.length) out.push(claim("fact", `Checked ${counted(o.pages.length, "page")} of the ${o.pages.length + o.notAudited.length} the exploration found; not checked: ${listed(o.notAudited, 20)}. Each run checks a choice of key pages, so a problem on another page is not looked for.`, explored(ev, o.notAudited), "rules"));
         for (const p of o.pages.filter((x) => x.visual?.state === "could-not-run")) out.push(...cited("fact", `The screen review of ${p.path} could not run: ${firstLine(p.visual!.note, 160)}.`, ids(pageRef(ev, p))));
         if (o.pages.length && !o.visualReview) out.push(claim("recommendation", "AI screen review was off, so only rule-based checks judged the pages; visual problems (overlaps, cut-off text) are not looked for. Turn on AI screen review for a run to have each key page looked at (it needs a model that can read images).", [], "rules"));
         if (o.pages.length) out.push(claim("recommendation", "The checks look at each page on its own; they do not follow a journey such as sign-in to checkout. Use Test Case Generation or a test of the journey for that.", [], "rules"));
@@ -114,6 +115,7 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
             pagesWithProblems: o.counts.problems,
             pagesHealthy: o.counts.healthy,
             pagesNotChecked: o.counts.notChecked,
+            pagesNotAudited: o.notAudited?.length ?? 0,
             pagesDismissed: o.counts.dismissed,
             brokenLinks: n("noBrokenLinks"),
             scriptErrors: n("noConsoleErrors"),

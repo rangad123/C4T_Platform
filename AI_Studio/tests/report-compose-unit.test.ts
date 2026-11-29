@@ -155,6 +155,16 @@ describe("composeAgentReport", () => {
         expect(r.limitations.map((l) => l.text)).toContain("This is one run of 2; items checked only in other runs are not in this report.");
     });
 
+    it("with nothing found, never says the checks found problems; a run still going is said as still running (MM-LIVE B10)", async () => {
+        const nothing: SectionBuilder<Out> = { ...builder, findings: () => [], sections: () => [] };
+        const clean: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((r) => r.id), tests: [], findings: [] }) };
+        const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ sections: { api: nothing }, outcomes: { api: clean } })))!;
+        expect(r.summary.headline).toBe("Part of the result needs a look (12 API tests: 10 passed, 2 failed): see the sections below.");
+        const going = (await composeAgentReport(ctx([job("j3", "VALIDATING", "2026-11-28T11:00:00Z")]), { now: NOW }, parts({ sections: { api: { ...nothing, verdict: () => "incomplete" } }, outcomes: { api: clean } })))!;
+        expect(going.summary.headline).toBe("Run 1 is still running: this report shows what has been saved so far.");
+        expect(going.summary.headline).not.toMatch(/did not finish/);
+    });
+
     it("refuses an untraceable report in strict mode", async () => {
         await expect(composeAgentReport(ctx(), { jobId: "j2", now: NOW, strict: true }, parts())).rejects.toThrow(/cites req:t3:1/);
     });

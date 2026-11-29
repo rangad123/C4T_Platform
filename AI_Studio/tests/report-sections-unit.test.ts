@@ -288,6 +288,13 @@ describe("Performance", () => {
         expect(r.findings[0]!.claims.map((c) => c.text)).toEqual(["main content shown (LCP): 3200 ms, budget 2500 ms.", "server's first byte (TTFB): 2100 ms, budget 800 ms."]);
         expect(r.text).toContain("No load check ran");
         expect(r.b.verdict(o)).toBe("problems-found");
+        expect(r.findings[0]!.impact!.text).toMatch(/^Visitors wait longer than the budget on \/search/);
+    });
+    it("a layout shift over its budget is said as content that moves, not as a wait (MM-LIVE B15)", () => {
+        const cls = { ...page("/", "p3", 900, 40, "over"), metrics: [{ metric: "cls", value: 0.123, unit: "", budget: 0.1 }] };
+        const r = build("performance", { ...o, pages: [cls] } as PerformanceOutcome);
+        expect(r.findings[0]!.impact!.text).toMatch(/^The content moves while it loads, more than the budget allows, on \/: layout shift \(CLS\)/);
+        expect(r.findings[0]!.impact!.text).not.toContain("wait");
     });
 });
 

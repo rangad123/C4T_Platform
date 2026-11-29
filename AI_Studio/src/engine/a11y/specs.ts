@@ -145,12 +145,14 @@ function pickPages(model: AppModel, maxPages: number, perTypeScale: number): Arr
     // page, so their audit would silently test the wrong page; skip them rather than mislabel results.
     const gated = new Set<PageType>(model.authentication.loggedIn ? ["account", "dashboard"] : []);
 
+    // A page whose scripts failed as it loaded is checked first, even one the crawl took for an error page (MM-LIVE B8: /broken was skipped).
+    const failing = (p: PageModel) => (p.consoleErrors?.length ?? 0) > 0;
     const candidates = model.pages
-        .filter((p) => p.type !== "error" && (p.status === 0 || (p.status >= 200 && p.status < 400)))
+        .filter((p) => (p.type !== "error" || failing(p)) && (p.status === 0 || (p.status >= 200 && p.status < 400)))
         .filter((p) => sameOrigin(p, model.origin) && !NON_HTML.test(p.path.split(/[?#]/)[0] ?? ""))
-        .map((p) => ({ page: p, type: effectiveType(p) }))
+        .map((p) => ({ page: p, type: p.type === "error" ? ("other" as const) : effectiveType(p) }))
         .filter((c) => RANK[c.type] !== undefined && !gated.has(c.type))
-        .sort((a, b) => RANK[a.type]! - RANK[b.type]! || a.page.depth - b.page.depth || a.page.path.localeCompare(b.page.path));
+        .sort((a, b) => Number(failing(b.page)) - Number(failing(a.page)) || RANK[a.type]! - RANK[b.type]! || a.page.depth - b.page.depth || a.page.path.localeCompare(b.page.path));
 
     const seenPattern = new Set<string>();
     const perType = new Map<PageType, number>();

@@ -93,6 +93,7 @@ import type { Platform } from "./bootstrap.js";
 import { verifyAfterJob } from "./findings/verify-service.js";
 import { checkFix } from "./findings/regression-service.js";
 import type { ArtifactStore } from "./storage.js";
+import { RULE_BASED_AGENTS } from "./testing-agents.js";
 
 const LEASE_MS = 60_000;
 
@@ -325,6 +326,12 @@ function responseCacheFor(deps: JobLlmDeps, job: JobRow, ai: WorkAi, rawLlm: Llm
         // Without the cache the job runs as before.
         return null;
     }
+}
+
+/** Why a run with no failed stage only partly completed (MM-LIVE B14): its tests without a clear result. */
+export function partialNote(s: Pick<GenerationSummary, "testsNeedingReview" | "testsFailedValidation">, total: number): string {
+    const parts = [s.testsNeedingReview ? `${s.testsNeedingReview} ${s.testsNeedingReview === 1 ? "needs" : "need"} review` : "", s.testsFailedValidation ? `${s.testsFailedValidation} failed` : ""].filter(Boolean);
+    return `Not every one of its ${total} tests has a clear result${parts.length ? `: ${parts.join(", ")}` : ""}.`;
 }
 
 async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<void> {
@@ -698,6 +705,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 openApiHint: await openApiHintOf(repo, job.projectId),
                 apiBaseUrl: o.apiBaseUrl,
                 ...(o.functionalTests === false ? { functionalTests: false } : {}),
+                // Axe, header, layout and timing checks need no AI: a failed reading of the application reduces their coverage, not the run.
+                ...(o.agentId && RULE_BASED_AGENTS.has(o.agentId) ? { aiReadingOptional: true } : {}),
                 // Only a job that asked for it (evaluation) runs its new test cases; every other one only writes them.
                 ...(o.runTestCases === true ? { runTestCases: true } : {}),
                 accessibility: o.accessibility,
@@ -812,7 +821,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             // (runTestCases false) were never meant to run here: they do not make it partial.
             await finish("COMPLETED");
         } else {
-            const note = summary.errors.length ? summary.errors.join(" | ").slice(0, 900) : undefined;
+            const note = summary.errors.length ? summary.errors.join(" | ").slice(0, 900) : partialNote(summary, total);
             await finish("PARTIALLY_COMPLETED", note);
         }
     } catch (err) {
@@ -846,6 +855,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 }
                 // The stage that was going failed with the run: a finished run never shows a stage as still running (sheet 34.3, 35.4).
                 if (!cancelled && repo.ownsJob(job.id, owner)) for (const ph of PHASES) if (repo.getJob(job.id)?.progress[ph] === "running") repo.setPhase(job.id, ph, "failed");
+                // A failed run's AI calls are still spent: its tokens are kept on the job, as a finished run's are (MM-LIVE B11).
+                if (llm.usage.inputTokens || llm.usage.outputTokens) await sink.counters({ llmInputTokens: llm.usage.inputTokens, llmOutputTokens: llm.usage.outputTokens });
             }
             await finish("FAILED", msg);
         }

@@ -166,6 +166,9 @@ export function reuseLineOf(events: readonly ReuseEvent[]): string | null {
     if (cases) return cases.reused > 0 ? `Reused cases of ${cases.reused} of ${cases.reused + cases.generated} requirements` : null;
     const r = runReuseOf(events);
     const parts: string[] = [];
+    // A Retry or Continue that carried on from the earlier run's pages (MM-LIVE B9: its Runs row said nothing).
+    const resumed = count(rec(events.find((e) => e.kind === "exploration_resumed")?.data).pages);
+    if (resumed) parts.push(`Carried on from the earlier run: its ${plural(resumed, "page")} not explored again${events.some((e) => e.kind === "understanding_resumed") ? ", nor read by the AI again" : ""}`);
     if (r.pagesReused && r.pagesVisited) parts.push(`Reused ${r.pagesReused} of ${plural(r.pagesVisited, "page")}`);
     else if (r.pagesReused) parts.push(`Reused ${plural(r.pagesReused, "page")}`);
     if (r.newPages) parts.push(plural(r.newPages, "new page"));

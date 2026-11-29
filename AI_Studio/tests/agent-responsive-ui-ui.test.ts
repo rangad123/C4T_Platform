@@ -230,7 +230,7 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await visit(routes.projectAgent(pid, "responsive-ui", "settings"));
         const s = page.getByTestId("agent-setup");
         await pwExpect(s).toContainText("http://127.0.0.1:7829");
-        await pwExpect(s).toContainText("Small mobile, 320×568; Standard mobile, 390×844; Large mobile, 430×932; Tablet portrait, 768×1024; Tablet landscape, 1024×768; Laptop, 1280×800; Desktop, 1440×900; Wide desktop, 1920×1080. All of them on every run");
+        await pwExpect(s).toContainText("Small mobile, 320×568; Standard mobile, 390×844; Large mobile, 430×932; Tablet portrait, 768×1024; Tablet landscape, 1024×768; Laptop, 1280×800; Large desktop, 1440×900; Wide desktop, 1920×1080. All of them on every run");
         await pwExpect(s.getByRole("link", { name: "Settings → Sign-in" })).toBeVisible();
         await axe("responsive setup");
         await shot("setup.png");
@@ -286,7 +286,7 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
             await page.goto(`${BASE}/${routes.newProject({ project: pid, agent: "responsive-ui" })}`);
             const picker = page.getByTestId("size-picker");
             await pwExpect(picker.getByRole("checkbox")).toHaveCount(8);
-            for (const name of ["Small mobile, 320×568", "Standard mobile, 390×844", "Large mobile, 430×932", "Tablet portrait, 768×1024", "Tablet landscape, 1024×768", "Laptop, 1280×800", "Desktop, 1440×900", "Wide desktop, 1920×1080"]) await pwExpect(picker.getByRole("checkbox", { name: new RegExp(name) })).toBeChecked();
+            for (const name of ["Small mobile, 320×568", "Standard mobile, 390×844", "Large mobile, 430×932", "Tablet portrait, 768×1024", "Tablet landscape, 1024×768", "Laptop, 1280×800", "Large desktop, 1440×900", "Wide desktop, 1920×1080"]) await pwExpect(picker.getByRole("checkbox", { name: new RegExp(name) })).toBeChecked();
             await axe("run form with sizes");
             await shot("run-form.png");
             await picker.getByRole("checkbox", { name: /Wide desktop/ }).uncheck();

@@ -123,7 +123,8 @@ export function signInSteps(account: SignInAccount, form: LoginForm): Step[] {
     if (form.submit && "css" in form.submit) steps.push({ action: "click", locator: css(form.submit.css), description: "Submit the sign-in form" });
     else if (form.submit) steps.push({ action: "click", locator: { by: "role", role: "button", value: form.submit.buttonName, nth: 0 }, description: "Submit the sign-in form" });
     else steps.push({ action: "press", key: "Enter", locator: css(form.passwordCss), description: "Submit the sign-in form" });
-    steps.push({ action: "assert", check: "hidden", locator: css(PASSWORD_VISIBLE_CSS), description: `${SIGN_IN_STEP_PREFIX}${account.who}: no sign-in form is shown` });
+    // The sign-in form's own password field, not any: the page after the sign-in may have its own (a change-password form, MM-LIVE B7).
+    steps.push({ action: "assert", check: "hidden", locator: css(form.passwordCss), description: `${SIGN_IN_STEP_PREFIX}${account.who}: no sign-in form is shown` });
     if (account.needsCode) {
         steps.push(
             { action: "fill", locator: css(OTP_CSS), value: ref(account, "totp"), description: "Enter the one-time code from the authenticator" },

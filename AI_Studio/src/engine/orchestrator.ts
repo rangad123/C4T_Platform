@@ -141,6 +141,8 @@ export interface GenerationRequest {
     accessChecks?: boolean;
     /** Plan and write functional test cases for the journeys (web target). Default true; false: only the checks are generated. */
     functionalTests?: boolean;
+    /** A rule-based agent's run: a failed AI reading of the application reduces its coverage, and its rule-based checks still run (MM-LIVE B13). */
+    aiReadingOptional?: boolean;
     /**
      * true (evaluation only): also run the journeys' test cases (web and phone) once they are written, with repair and flakiness checks.
      * Absent or false, for every product caller: they are saved as written, "Not run yet", and a person runs them when they choose;
@@ -869,7 +871,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 // No AI model or key on purpose keeps today's way (checks only); a model that is set up but failed to read the app fails the job.
                 // A reached AI limit is not a failed reading: the job stops with the limit's own words (the usage meter's stop).
                 else if (!(err instanceof LlmNotConfiguredError || (err instanceof Error && err.name === "LlmNotConfiguredError")) && !isBudgetExceeded(err)) readingFailed = msg;
-                summary.errors.push(isBudgetExceeded(err) ? msg : `Web analysis/planning failed: ${msg}`);
+                summary.errors.push(isBudgetExceeded(err) ? msg : readingFailed && req.aiReadingOptional ? `AI understanding unavailable: ${msg}` : `Web analysis/planning failed: ${msg}`);
                 ctx.emit({ stage: "analysis", kind: "stage_failed", level: isBudgetExceeded(err) ? "warn" : "error", message: msg });
                 await sink.phase("ANALYZING", "understanding", "failed");
                 await sink.phase("PLANNING", "planning", "failed");
@@ -880,7 +882,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         }
         throwIfAborted(ctx.signal);
         // An AI model is set up but reading the application failed: the job fails and says why, rather than ending with only its checks.
-        if (readingFailed) throw new Error(`The application could not be read with AI: ${readingFailed.trim().replace(/\.+$/, "")}.`);
+        if (readingFailed && !req.aiReadingOptional) throw new Error(`The application could not be read with AI: ${readingFailed.trim().replace(/\.+$/, "")}.`);
         // Functional test cases were wanted, planning failed and nothing was planned: the job fails and says why, rather than ending
         // with only its checks. An empty plan on purpose (functional test cases off) or one where nothing failed goes on as before.
         if (planningFailed && !scenarios.length && req.functionalTests !== false) {

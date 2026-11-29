@@ -329,8 +329,18 @@ export function failureReason(output: string): string {
     const latest = (re: RegExp) => [...lines].reverse().find((l) => re.test(l));
     // The line that names the cause (a server answer, a network error) beats Playwright's closing summary ("Failed to install browsers").
     const telling = latest(/Download failed|server returned|ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|certificate|self[- ]signed|proxy|socket|\b40[37]\b/i) ?? latest(/error|fail|refused|timed? ?out/i) ?? lines[lines.length - 1];
+    // A bare line of Node's error dump ("code: 'ECONNREFUSED',", MM-LIVE B12) is said in words.
+    const code = /^code: '?(E[A-Z_]+)'?,?$/.exec(telling ?? "")?.[1];
+    if (code) return `The browser could not be downloaded: ${NETWORK_ERROR[code] ?? "the network connection failed"} (${code}). Check this computer's network and proxy settings.`;
     return hideCredentials((telling ?? "the installer stopped without saying why").replace(/^Error:\s*/, "")).slice(0, 240);
 }
+const NETWORK_ERROR: Record<string, string> = {
+    ECONNREFUSED: "the download server refused the connection",
+    ENOTFOUND: "the download server's address could not be found",
+    EAI_AGAIN: "the download server's address could not be looked up",
+    ECONNRESET: "the connection to the download server was cut",
+    ETIMEDOUT: "the download server did not answer in time",
+};
 
 /** Proxy and certificate settings a download needs even if they were exported into this process after the agent's environment was copied. */
 const NETWORK_ENV = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "NODE_USE_SYSTEM_CA"];

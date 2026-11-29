@@ -215,3 +215,20 @@ describe("a person's not a bug, and the screen review's unsure notes", () => {
         expect(page(body, "/").visual).toMatchObject({ state: "looks-right", note: expect.stringContaining("a cut-off logo") });
     });
 });
+
+describe("the pages the checks did not look at are said (MM-LIVE B8)", () => {
+    it("names the explored pages no health check looked at, in the outcome and the report's limitations", async () => {
+        const of = await project("UX coverage", ["ux"]);
+        const appId = platform.repo.getLatestApplicationPublic(of)!.id as string;
+        const page = (p: string) => ({ url: SITE + p, path: p, title: p, type: "content", depth: 1, status: 200, headings: [], forms: [], components: [], links: [], aria: "", text: "", apiCalls: [], revealed: [], consoleErrors: [] });
+        platform.repo.setAppModel(appId, { pages: ["/", "/products", "/broken", "/slow"].map(page) } as never);
+        const job = await run(of, "ux", "COMPLETED");
+        check(of, job, "health", "/", "VALIDATED");
+        check(of, job, "health", "/products", "VALIDATED");
+        const o = (await call(`/api/projects/${of}/workspace/ux/outcome`)).body;
+        expect(o.notAudited).toEqual(["/broken", "/slow"]);
+        const r = (await call(`/api/projects/${of}/workspace/ux/report?format=json`)).body;
+        expect(r.limitations.map((c: { text: string }) => c.text).join("\n")).toContain("Checked 2 pages of the 4 the exploration found; not checked: /broken and /slow.");
+        expect(r.metrics.pagesNotAudited).toBe(2);
+    });
+});

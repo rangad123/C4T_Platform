@@ -10,7 +10,7 @@
 import { HEALTH_ADVICE, HEALTH_CHECKS, HEALTH_FAILURE_PREFIX, healthCheckOf, type HealthCheck } from "../../engine/health/checks.js";
 import { VISION_FAILURE_PREFIX, VISION_UNAVAILABLE_PREFIX } from "../../engine/vision/verdict.js";
 import type { JobRow } from "../repo.js";
-import { countsLine, dismissedTests, newestPerPage, notCheckedNote } from "./accessibility.js";
+import { countsLine, dismissedTests, newestPerPage, notAuditedOf, notCheckedNote } from "./accessibility.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
 
 export interface UxProblem {
@@ -55,6 +55,8 @@ export interface UxOutcome {
     counts: { problems: number; healthy: number; notChecked: number; dismissed: number };
     /** True when any of these runs had AI screen review. */
     visualReview: boolean;
+    /** The explored pages no check looked at (accessibility.ts notAuditedOf); absent when there are none. */
+    notAudited?: string[];
 }
 
 /** "- [medium] detail" lines; "- ...and 2 more" keeps no severity. */
@@ -118,7 +120,7 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxO
     for (const [path, v] of visual) if (!health.some((h) => h.path === path)) pages.push({ path, state: "not-checked", checks: [], note: "No page health check of this page yet.", run: v.run, jobId: v.jobId, visual: v });
     pages.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.path.localeCompare(b.path));
     const count = (s: UxPage["state"]) => pages.filter((p) => p.state === s).length;
-    return { runs: runs.length, pages, counts: { problems: count("problems"), healthy: count("healthy"), notChecked: count("not-checked"), dismissed: count("dismissed") }, visualReview: visual.size > 0 };
+    return { runs: runs.length, pages, counts: { problems: count("problems"), healthy: count("healthy"), notChecked: count("not-checked"), dismissed: count("dismissed") }, visualReview: visual.size > 0, ...notAuditedOf(ctx, runs, pages) };
 }
 
 export const outcome: AgentOutcomeModule<UxOutcome> = {

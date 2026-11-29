@@ -1,5 +1,6 @@
 /** Small helpers the per-agent section builders share (RQ-D). Pure: no I/O. */
 import { claim, type Author, type Claim, type ClaimKind, type EvidenceRef } from "../agent-report.js";
+import type { EvidenceIndex } from "../evidence.js";
 
 export const counted = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
@@ -16,6 +17,9 @@ export function cited(kind: ClaimKind, text: string, evidence: string[], author:
     if ((kind === "fact" || kind === "observation") && !evidence.length) return [];
     return [claim(kind, text, evidence, author, basis)];
 }
+
+/** The explored pages a limitation names, as the project's page refs (the first 20, as it lists them). */
+export const explored = (ev: EvidenceIndex, paths: readonly string[]): string[] => paths.slice(0, 20).map((p) => ev.project({ kind: "page", key: p, label: `Explored page ${p}` }).id);
 
 /** "a, b and 3 more". */
 export function listed(items: readonly string[], max = 5): string {

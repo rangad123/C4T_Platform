@@ -55,6 +55,8 @@ export interface AccessibilityOutcome {
     rules: A11yRule[];
     /** needsCheck: the pages with something for a person to check, whatever their state. */
     counts: { issues: number; clean: number; notChecked: number; dismissed: number; needsCheck: number };
+    /** The explored pages no audit looked at (notAuditedOf); absent when there are none. */
+    notAudited?: string[];
 }
 
 /** One page's newest check of one kind. */
@@ -81,6 +83,17 @@ export function newestPerPage(ctx: AgentOutcomeCtx, runs: readonly JobRow[], typ
     }
     return [...out.values()];
 }
+/**
+ * The pages the project's latest exploration found that none of these checks looked at: they check a choice of key pages, and the
+ * rest is said, never a silent gap (MM-LIVE B8).
+ */
+export function notAuditedOf(ctx: AgentOutcomeCtx, runs: readonly JobRow[], checked: readonly { path: string }[]): { notAudited?: string[] } {
+    if (!runs.length) return {};
+    const seen = new Set(checked.map((p) => p.path));
+    const left = [...new Set((ctx.p.repo.getLatestCrawledAppModel(ctx.projectId)?.pages ?? []).map((p) => p.path || "/"))].filter((p) => !seen.has(p));
+    return left.length ? { notAudited: left } : {};
+}
+
 /** Why a page has no result: not run yet, or the first line of why it could not be checked. */
 export const notCheckedNote = (t: TestRow): string =>
     t.validationStatus === "FAILED_VALIDATION" && t.validationReason ? `Could not be checked: ${t.validationReason.split("\n")[0]!.slice(0, 300)}` : "Not checked yet.";
@@ -146,6 +159,7 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<Acc
         pages,
         rules: [...rules.values()].sort((a, b) => worst(b.severity) - worst(a.severity) || b.pages - a.pages || a.rule.localeCompare(b.rule)),
         counts: { issues: count("issues"), clean: count("clean"), notChecked: count("not-checked"), dismissed: count("dismissed"), needsCheck: pages.filter((p) => p.review.length).length },
+        ...notAuditedOf(ctx, runs, pages),
     };
 }
 

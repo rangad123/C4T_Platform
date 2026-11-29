@@ -146,6 +146,9 @@ describe("responsive engine: no false alarms, honest coverage", () => {
         const report = await runResponsiveChecks(ctx(), { baseUrl: base, paths: ["/clean.html"], sink: s.sink, browser, viewports: ["mobile-m"], signedIn: { paths: ["/account.html", "/orders"] } });
         expect(report.pages.map((p) => p.path)).toEqual(["/clean.html"]);
         expect(report.coverageNotes).toEqual([expect.stringMatching(/^Signed-in pages not measured: 2 key page\(s\) need a sign-in/)]);
+        // MM-LIVE B7: it is a saved browser session that is missing, not the project's sign-in details.
+        expect(report.coverageNotes![0]).toMatch(/saved browser session, and this run has none \(sign-in details alone are not used here\)/);
+        expect(report.coverageNotes![0]).not.toMatch(/no saved sign-in/);
     });
 
     it("says breakpoint edges were probed on the first three pages only", async () => {

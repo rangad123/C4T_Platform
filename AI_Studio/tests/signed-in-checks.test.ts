@@ -99,7 +99,8 @@ const app = http.createServer(async (req, res) => {
         const bg = variant === "a" ? "#1f2937" : "#b91c1c";
         return html(200, shell("Dashboard", '<p>Your numbers are up to date.</p><p style="padding:24px">Nothing else to see.</p>', nav, `;background:${bg};color:#fff`), {}, 1000);
     }
-    if (p === "/account") return signedIn ? html(200, shell("Your account", "<p>Details.</p>", nav)) : redirect("/login?next=/account");
+    // Where a sign-in lands: it has a change-password form, as the practice store's /account has (MM-LIVE B7).
+    if (p === "/account") return signedIn ? html(200, shell("Your account", '<p>Details.</p><form method="post" action="/password"><label>Current password <input name="current" type="password"></label> <label>New password <input name="next" type="password"></label> <button type="submit">Change password</button></form>', nav)) : redirect("/login?next=/account");
     if (p === "/ticker") return signedIn ? html(200, shell("Live ticker", `<p>${Date.now()}${Math.random()}</p>`, nav)) : redirect("/login");
     if (p === "/reports") return !signedIn ? redirect("/login?next=/reports") : signedIn.role === "admin" ? html(200, shell("Quarterly reports", "<p>Revenue.</p>", nav)) : html(403, shell("Forbidden", "<p>Access denied.</p>", nav));
     html(404, shell("Not found", "", nav));

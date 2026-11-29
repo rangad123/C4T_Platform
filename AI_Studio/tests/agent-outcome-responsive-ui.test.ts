@@ -23,6 +23,7 @@ import { executionFinding } from "../src/platform/findings/adapters.js";
 import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { testingAgentsOf } from "../src/platform/routes/testing-agents.js";
 import { buildServer } from "../src/platform/server.js";
+import { putText } from "../src/platform/object-store.js";
 import { addVariantExecution } from "../src/platform/variants-store.js";
 
 const KEY = "agent-outcome-responsive-key-3e9b";
@@ -185,5 +186,62 @@ describe("the Responsive UI Testing Agent's outcome", () => {
         expect(asked(withLaptop).sizes).toEqual(["Standard mobile 390 × 844", "Laptop 1280 × 800"]);
         // Browsers only, no screen size chosen: no size line at all (it said "0 screen sizes").
         expect(asked(ids.first).sizes).toBeUndefined();
+    });
+});
+
+describe("Responsive UI: only real layout results are issues, and each size is one column (MM-LIVE B4, B6)", () => {
+    it("a sign-in that did not work is no layout issue, \"passes on desktop\" needs desktop to pass, and Laptop is the Desktop column", async () => {
+        const repo = platform.repo;
+        const p2 = repo.createProject({ name: "Responsive sign-in", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(p2, ["responsive-ui"] as never, "test");
+        const appId = repo.createApplication(p2, "http://127.0.0.1:6535", { ...DEFAULT_JOB_OPTIONS });
+        const suite = repo.getOrCreateSuite(p2, "General", "general");
+        const job = (await repo.createJob(p2, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui", visual: true, variants: ["mobile-m", "tablet-p", "laptop", "desktop-1440"] } as never)).id as string;
+        const page = (testId: string, url: string) => TestSpecSchema.parse({ ...journey, testId, steps: [{ action: "navigate", url }, { action: "click", locator: { by: "role", role: "button", value: "Go" } }] });
+        const add = (s: typeof journey, status: "VALIDATED" | "FAILED_VALIDATION", reason?: string) => {
+            const id = repo.insertTest({ projectId: p2, suiteId: suite, jobId: job, spec: s, framework: "playwright", validationStatus: status, meta: {} });
+            if (reason) repo.updateTest(id, { reason });
+            repo.addExecution({ testId: id, scriptId: null, jobId: job, attempt: 1, status: status === "VALIDATED" ? "passed" : "failed", durationMs: 900, startedAt: new Date().toISOString(), steps: [] });
+            return id;
+        };
+        const repeat = (testId: string, v: string, status: "passed" | "failed", reason?: string) => addVariantExecution(repo.db, { testId, scriptId: null, jobId: job, variant: v, status, ...(reason ? { reason } : {}), durationMs: 800, startedAt: new Date().toISOString(), steps: [] });
+        const signInStep = "5. Signed in as the default account: no sign-in form is shown - Error: expect(locator).toBeHidden() failed";
+        // respA2's /cart: desktop failed at the sign-in, and so did the phone and tablet repeats.
+        const cart = add(page("WEB-011", "/cart"), "FAILED_VALIDATION", "Could not sign in as the default account: the sign-in form was still shown after the sign-in details were submitted.");
+        repeat(cart, "mobile-m", "failed", signInStep);
+        repeat(cart, "tablet-p", "failed", signInStep);
+        // Desktop passed, the phone repeat failed at its sign-in: the run's setup, not the layout.
+        const orders = add(page("WEB-012", "/orders"), "VALIDATED");
+        repeat(orders, "mobile-m", "failed", signInStep);
+        // A real phone-only failure stays an issue.
+        const help = add(page("WEB-013", "/help"), "VALIDATED");
+        repeat(help, "mobile-m", "failed", "Click Go - the button is covered by the cookie banner");
+        const report = {
+            version: 1,
+            viewports: [
+                { id: "mobile-m", label: "Standard mobile", width: 390, height: 844, isMobile: true },
+                { id: "laptop", label: "Laptop", width: 1280, height: 800, isMobile: false },
+                { id: "desktop-1440", label: "Large desktop", width: 1440, height: 900, isMobile: false },
+            ],
+            pages: [{ path: "/help", tested: ["mobile-m", "laptop", "desktop-1440"], notTested: [] }],
+            findings: [],
+        };
+        const rel = `${p2}/_artifacts/${job}/responsive-1.json`;
+        const saved = await putText(platform.store, rel, JSON.stringify(report));
+        repo.addArtifact({ projectId: p2, jobId: job, kind: "responsive-report", path: rel, size: saved.size });
+        repo.setJobStatus(job, "COMPLETED");
+
+        const o = (await call(`/api/projects/${p2}/workspace/responsive-ui/outcome`)).body;
+        expect(o.issues.map((i: any) => [i.path, i.viewport, i.kind])).toEqual([["/help", "mobile-m", "fails"]]);
+        // The failed cells keep their reasons in the grid: nothing is hidden.
+        const cells = Object.fromEntries(o.pages.map((p: any) => [p.path, p.cells]));
+        expect(cells["/cart"]["mobile-m"]).toMatchObject({ status: "failed" });
+        // One column per size, and no two columns share a name.
+        const sizes = o.viewports.map((v: any) => `${v.width}x${v.height}`);
+        expect(new Set(sizes).size).toBe(sizes.length);
+        const labels = o.viewports.map((v: any) => v.label);
+        expect(new Set(labels).size).toBe(labels.length);
+        expect(o.viewports.map((v: any) => v.id)).not.toContain("laptop");
+        expect(cells["/help"].desktop).toBeDefined();
     });
 });

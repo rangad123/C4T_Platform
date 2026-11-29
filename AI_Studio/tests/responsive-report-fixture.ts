@@ -48,8 +48,8 @@ export async function seedResponsive(platform: Platform, name = "Responsive shop
         shots[key] = repo.addArtifact({ projectId: pid, jobId: run, ...(testId ? { testId } : {}), ...(executionId ? { executionId } : {}), kind: "screenshot", path: rel, size: JPEG.length }) as string;
     };
     await image("homeDesktop", "home-desktop.png", home, exec);
-    // Tests are re-run only at the script sizes, so at laptop the visual check is recorded "skipped" while the engine measured / there.
-    addVariantExecution(repo.db, { testId: home, scriptId: null, jobId: run, variant: "laptop", status: "skipped", reason: "Scripts are re-run at Standard mobile and Tablet portrait only; the layout checks cover this size.", durationMs: 0, startedAt: new Date().toISOString(), steps: [] });
+    // A visual check recorded "skipped" at a size the engine measured / at (laptop is the Desktop column itself since MM-LIVE B6).
+    addVariantExecution(repo.db, { testId: home, scriptId: null, jobId: run, variant: "tablet-p", status: "skipped", reason: "Visual comparisons are not repeated at this size; the layout checks cover it.", durationMs: 0, startedAt: new Date().toISOString(), steps: [] });
     // The engine's pictures (saveImageArtifact): `<route-slug>__<viewportId>-<w>x<h>__step<N>.jpg`; step 0 is the settled page.
     for (const [k, f] of Object.entries({
         home320: "home__mobile-s-320x568__step0.jpg",

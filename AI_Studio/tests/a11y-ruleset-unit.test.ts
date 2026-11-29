@@ -28,3 +28,11 @@ describe("A11Y_RULESET", () => {
         }
     });
 });
+
+describe("which pages the per-page checks look at (MM-LIVE B8)", () => {
+    it("a page whose scripts failed as it loaded is checked first, even one the crawl took for an error page", () => {
+        const page = (path: string, type: string, consoleErrors: string[] = []) => ({ url: `https://x.example${path}`, path, title: path, type, depth: path === "/" ? 0 : 1, status: 200, forms: [], consoleErrors });
+        const model = { origin: "https://x.example", authentication: { loggedIn: false }, pages: [page("/", "home"), page("/about", "content"), page("/broken", "error", ["Uncaught TypeError: x is undefined"]), page("/404", "error")] } as unknown as AppModel;
+        expect(generateA11ySpecs(model, { maxPages: 5 }).map((s) => s.steps[0]!.action === "navigate" && s.steps[0]!.url)).toEqual(["/broken", "/", "/about"]);
+    });
+});

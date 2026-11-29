@@ -9,7 +9,7 @@ import type { A11yIssue, A11yPage, AccessibilityOutcome } from "../../agent-outc
 import { claim, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
-import { cited, counted, firstLine, ids, listed } from "./util.js";
+import { cited, counted, explored, firstLine, ids, listed } from "./util.js";
 
 /** axe's impact levels as the report's severities. */
 const SEVERITY: Record<A11yImpact, Severity> = { critical: "critical", serious: "high", moderate: "medium", minor: "low" };
@@ -122,6 +122,7 @@ export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = 
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not audited: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 200) || "no result yet"}.`, ids(auditRef(ev, p))));
         for (const p of o.pages.filter((x) => x.state === "dismissed")) out.push(...cited("fact", `${p.path}: ${p.note}`, ids(auditRef(ev, p)), "person"));
+        if (o.notAudited?.length) out.push(claim("fact", `Audited ${counted(o.pages.length, "page")} of the ${o.pages.length + o.notAudited.length} the exploration found; not audited: ${listed(o.notAudited, 20)}. Each run audits a choice of key pages, so an issue on another page is not looked for.`, explored(ev, o.notAudited), "rules"));
         const more = o.pages.reduce((n, p) => n + p.moreRules, 0);
         if (more) out.push(...cited("fact", `${counted(more, "more rule")} broken on older runs' pages ${more === 1 ? "is" : "are"} counted but not named; run the agent again to list ${more === 1 ? "it" : "them"}.`, ids(o.pages.filter((p) => p.moreRules).map((p) => auditRef(ev, p)))));
         if (o.pages.length)
@@ -133,6 +134,7 @@ export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = 
         pagesWithIssues: o.counts.issues,
         pagesClean: o.counts.clean,
         pagesNotChecked: o.counts.notChecked,
+        pagesNotAudited: o.notAudited?.length ?? 0,
         pagesDismissed: o.counts.dismissed,
         pagesNeedingCheck: o.counts.needsCheck,
         rulesBroken: o.rules.length,

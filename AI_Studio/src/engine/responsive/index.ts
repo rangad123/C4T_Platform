@@ -91,7 +91,7 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
     // Never a silent gap: signed-in pages that were not measured are said so.
     if (gated.length > signedPaths.length) {
         const left = gated.length - signedPaths.length;
-        report.coverageNotes!.push(signedPaths.length ? `Signed-in pages not measured: ${left} more page(s) behind the sign-in were left out (at most ${MAX_SIGNED_IN_PAGES} are measured).` : `Signed-in pages not measured: ${left} key page(s) need a sign-in, and this run has no saved sign-in to reuse, so only pages a visitor can open were checked.`);
+        report.coverageNotes!.push(signedPaths.length ? `Signed-in pages not measured: ${left} more page(s) behind the sign-in were left out (at most ${MAX_SIGNED_IN_PAGES} are measured).` : `Signed-in pages not measured: ${left} key page(s) need a sign-in. The layout checks open them only with a saved browser session, and this run has none (sign-in details alone are not used here), so only pages a visitor can open were checked.`);
     }
     const pageOf = (path: string) => report.pages.find((p) => p.path === path)!;
     const notTested = (path: string, viewport: string, reason: string) => pageOf(path).notTested.push({ viewport, reason });
