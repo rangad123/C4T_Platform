@@ -15,6 +15,7 @@
  *                                                           every run with `reuseLine` (what it reused, reuse-metrics.ts; null when nothing)
  *   GET /api/projects/:id/workspace/:agentId/settings        → { keys, settings }: the defaults this agent has and the ones saved (testing-agents.ts)
  *   PUT /api/projects/:id/workspace/:agentId/settings        { level?, model?, variants?, visionChecks? } → the same; replaces them all
+ *   GET  /api/projects/:id/workspace/:agentId/runs/:jobId/retry → { from }: where a Retry of that run would carry on now (explore-resume.ts resumeFrom)
  *   POST /api/projects/:id/workspace/:agentId/runs/:jobId/retry → { jobId, status, from }: a failed run again, with the same inputs, from where
  *                                                           it failed (explore-resume.ts): what it explored and the journeys it found are reused
  *
@@ -35,7 +36,7 @@ import type { AgentOutcomeCtx } from "../agent-outcomes/types.js";
 import { NO_ADDRESS_OR_REQUIREMENTS } from "../case-agent.js";
 import type { AppModelReader } from "../case-outcome.js";
 import { HttpError } from "../http-error.js";
-import { resumeRun } from "../explore-resume.js";
+import { resumeFrom, resumeRun } from "../explore-resume.js";
 import { EXPLORING_OFF_MESSAGE, refuseUnlessRunsStart } from "../suite-run.js";
 import type { Row } from "../db.js";
 import { TERMINAL_STATES, type JobRow } from "../repo.js";
@@ -217,6 +218,14 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
      * and the AI's reading of the user journeys when it had finished), so it explores nothing again. `from` says where it carries on:
      * "pages", "reading", or "start" when the failed run kept nothing yet. The new run makes its own checks before it starts (preflight).
      */
+    /** What Retry keeps, said before the person chooses: from the checkpoint stored now, which a newer run of the agent may have replaced. */
+    app.get("/api/projects/:id/workspace/:agentId/runs/:jobId/retry", async (req) => {
+        const { id, agentId, jobId } = req.params as { id: string; agentId: string; jobId: string };
+        const { agent } = await agentOf(id, agentId);
+        if (!runsOf(id, agent.id).some((j) => j.id === jobId)) throw new HttpError(404, NO_SUCH_AGENT_RUN);
+        return { from: await resumeFrom(repo, p.store, jobId) };
+    });
+
     app.post("/api/projects/:id/workspace/:agentId/runs/:jobId/retry", async (req, reply) => {
         const { id, agentId, jobId } = req.params as { id: string; agentId: string; jobId: string };
         const { agent } = await agentOf(id, agentId);

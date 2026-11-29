@@ -1,7 +1,8 @@
 /**
  * Every web exploration stores a full checkpoint for Retry, so a project keeps only its newest one per agent (owner, 2026-11-29):
  * storing a new one deletes the agent's older ones, row and file (explore-resume.ts dropOlderCheckpoints). The one a queued or running
- * Retry/Continue starts from is never deleted, also through a chain of continues that kept none of their own. No browser, no AI.
+ * Retry/Continue starts from, and the one of a run still queued or running, are never deleted, also through a chain of continues that
+ * kept none of their own. No browser, no AI.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { CHECKPOINT_ARTIFACT, CHECKPOINT_FILE, type ExploreCheckpoint } from "../src/engine/orchestrator.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
-import { loadCheckpoint } from "../src/platform/explore-resume.js";
+import { loadCheckpoint, resumeFrom } from "../src/platform/explore-resume.js";
 import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../src/platform/repo.js";
 import { RepoSink } from "../src/platform/repo-sink.js";
 import { seedProject, type Seed } from "./fixtures/dashboard-seed.js";
@@ -99,5 +100,26 @@ describe("only the newest checkpoint per agent per project is kept", () => {
         expect(rows(failed)).toEqual([]);
         expect(rows(newer)).toEqual([]);
         expect(await origin(last)).toBe("http://last.test");
+        // A Retry of the replaced run now starts from the beginning, and says so before it is chosen.
+        expect(await resumeFrom(platform.repo, platform.store, failed)).toBe("start");
+        expect(await resumeFrom(platform.repo, platform.store, last)).toBe("pages");
+    });
+
+    it("never deletes the checkpoint of a run that is still queued or running", async () => {
+        const running = await job(A, { agentId: "api" as never });
+        await store(A, running, checkpoint("understood", "running"));
+        const queued = await job(A, { agentId: "api" as never }, "QUEUED");
+        await store(A, queued, checkpoint("discovered", "queued"));
+        const other = await job(A, { agentId: "api" as never });
+        await store(A, other, checkpoint("discovered", "other"));
+        expect(await origin(running)).toBe("http://running.test");
+        expect(await origin(queued)).toBe("http://queued.test");
+        // Once it ended, the next one deletes it.
+        finish(running);
+        finish(queued);
+        await store(A, other, checkpoint("understood", "other2"));
+        expect(rows(running)).toEqual([]);
+        expect(rows(queued)).toEqual([]);
+        expect(rows(other)).toHaveLength(1);
     });
 });

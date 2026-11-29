@@ -14,7 +14,9 @@ import { runStatusOf } from "./workspace";
 export function RunFailed({ projectId, agentId, job, title = "This run failed", onStarted }: { projectId: string; agentId: string; job: Job; title?: string; onStarted?: () => void }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    if (runStatusOf(job) !== "failed" || !job.error) return null;
+    const isFailed = runStatusOf(job) === "failed" && !!job.error;
+    const keeps = useFetch<{ from: "pages" | "reading" | "start" }>(isFailed ? `/projects/${projectId}/workspace/${agentId}/runs/${job.jobId}/retry` : null);
+    if (!isFailed) return null;
     const why = friendlyError(job.error);
     const stage = failedStage(job);
     const journeys = job.progress.journeys;
@@ -51,7 +53,7 @@ export function RunFailed({ projectId, agentId, job, title = "This run failed", 
                     {why.title === "Something went wrong" ? "" : `${why.title}: `}{why.body}
                 </span>{" "}
                 <span className="t-secondary" data-testid="retry-note">
-                    {retryNote(job)}
+                    {retryNote(keeps.data?.from)}
                 </span>
             </Callout>
             {failed.length > 0 && (

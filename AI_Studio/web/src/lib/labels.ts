@@ -193,10 +193,14 @@ export function failedStage(job: Pick<Job, "progress" | "counters">): string | n
     return p ? phaseText(p, "pending", job.counters).title : null;
 }
 
-/** What Retry keeps, said before the person chooses (the server decides exactly where it carries on, explore-resume.ts). */
-export function retryNote(job: Pick<Job, "progress">): string {
-    if (job.progress.discovery !== "done") return "Retry runs it again with the same inputs. This run kept nothing yet, so it explores the application again.";
-    return `Retry runs it again from the step that failed, with the same inputs: the pages it explored${job.progress.understanding === "done" ? " and the user journeys it found are" : " are"} reused, not explored again.`;
+/**
+ * What Retry keeps, said before the person chooses: `from` is where the server would carry on now (GET …/runs/:jobId/retry,
+ * explore-resume.ts resumeFrom), so a run whose kept pages a newer run replaced is not promised them. Unknown yet: the plain sentence.
+ */
+export function retryNote(from: "pages" | "reading" | "start" | undefined): string {
+    if (!from) return "Retry runs it again with the same inputs.";
+    if (from === "start") return "Retry runs it again with the same inputs. Nothing this run explored is kept any more, so it explores the application again.";
+    return `Retry runs it again from the step that failed, with the same inputs: the pages it explored${from === "reading" ? " and the user journeys it found are" : " are"} reused, not explored again.`;
 }
 
 /** Overall progress 0–100 from phase states. */

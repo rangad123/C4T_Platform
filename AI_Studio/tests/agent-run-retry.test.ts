@@ -22,7 +22,7 @@ import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { buildServer } from "../src/platform/server.js";
 import { Worker } from "../src/platform/worker.js";
-import { progressPercent } from "../web/src/lib/labels.js";
+import { progressPercent, retryNote } from "../web/src/lib/labels.js";
 
 const PORT = 6765;
 const SITE = `http://localhost:${PORT}`;
@@ -141,6 +141,8 @@ describe("a run whose Create test scripts step failed, then Retry", () => {
 
     it("Retry reuses the exploration and the journeys, and the run completes", async () => {
         const readingBefore = calls.reading;
+        // What the page says Retry keeps comes from the checkpoint stored now.
+        expect((await call("GET", `/api/projects/${pid}/workspace/ux/runs/${failedJob}/retry`)).body).toEqual({ from: "reading" });
         const r = await retry(failedJob);
         expect(r.status, JSON.stringify(r.body)).toBe(202);
         expect(r.body.from).toBe("reading");
@@ -168,6 +170,20 @@ describe("a run whose Create test scripts step failed, then Retry", () => {
         platform.repo.setJobStatus(stopped.id, "FAILED", "Cancelled");
         expect((await retry(stopped.id)).status).toBe(409);
     }, 60_000);
+
+    it("an older failed run whose checkpoint a newer run of the agent replaced: Retry says, and does, explore again", async () => {
+        const newer = await call("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false });
+        expect(newer.status, JSON.stringify(newer.body)).toBe(202);
+        await finished(newer.body.jobId);
+        expect((await call("GET", `/api/projects/${pid}/workspace/ux/runs/${failedJob}/retry`)).body).toEqual({ from: "start" });
+        expect(retryNote("start")).toMatch(/explores the application again/);
+        expect(retryNote("start")).not.toMatch(/reused/);
+        const r = await retry(failedJob);
+        expect(r.status, JSON.stringify(r.body)).toBe(202);
+        expect(r.body.from).toBe("start");
+        await finished(r.body.jobId);
+        expect((await events(r.body.jobId)).map((e) => e.kind)).toContain("page_visited");
+    }, 300_000);
 });
 
 // Sheet 34.5 / 35.3 (lead decision): a run that ends with no script still updates the application understanding, because the next run

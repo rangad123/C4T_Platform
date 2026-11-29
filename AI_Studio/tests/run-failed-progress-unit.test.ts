@@ -32,9 +32,12 @@ describe("a failed run says where it stopped and what Retry keeps", () => {
         expect(failedStage({ progress: readingFailed, counters })).toBe("Identify user journeys");
         expect(failedStage({ progress: { ...scriptsFailed, generation: "done", validation: "done" }, counters })).toBeNull();
     });
-    it("says Retry reuses the pages and journeys when it has them, and explores again when it has nothing", () => {
-        expect(retryNote({ progress: scriptsFailed })).toMatch(/pages it explored and the user journeys it found are reused, not explored again/);
-        expect(retryNote({ progress: readingFailed })).toMatch(/pages it explored are reused/);
-        expect(retryNote({ progress: { ...readingFailed, discovery: "failed" } })).toMatch(/explores the application again/);
+    it("says Retry reuses the pages and journeys the server still keeps, and explores again when it keeps none", () => {
+        expect(retryNote("reading")).toMatch(/pages it explored and the user journeys it found are reused, not explored again/);
+        expect(retryNote("pages")).toMatch(/pages it explored are reused/);
+        expect(retryNote("pages")).not.toMatch(/journeys/);
+        expect(retryNote("start")).toMatch(/explores the application again/);
+        expect(retryNote("start")).not.toMatch(/reused/);
+        expect(retryNote(undefined)).not.toMatch(/reused|explores/);
     });
 });
