@@ -143,3 +143,5 @@ export const RESULT_TONE: Record<TestResult, "success" | "danger" | "neutral"> =
 
 /** The file types the import reads (engine/requirements/extract.ts). */
 export const IMPORT_ACCEPT = ".txt,.md,.markdown,.pdf,.docx";
+/** The server's REQUIREMENTS_MAX_FILE_BYTES (engine/requirements/extract.ts): a larger file is refused before it is sent. */
+export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;

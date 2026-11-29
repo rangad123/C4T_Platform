@@ -228,6 +228,21 @@ describe("requirements in the browser", () => {
         if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/imported-requirement.png`, fullPage: true });
     });
 
+    it("refuses a document over 5 MB with its size before sending it", async () => {
+        await open(listUrl());
+        await page.getByRole("button", { name: "Import" }).click();
+        await page.getByRole("button", { name: "Choose a file" }).click();
+        await page.locator("#req-import-file").setInputFiles({ name: "Huge.txt", mimeType: "text/plain", buffer: Buffer.alloc(6 * 1024 * 1024, "a") });
+        const sent: string[] = [];
+        const watch = (r: { url: () => string }) => void (r.url().includes("/requirements/import/") && sent.push(r.url()));
+        page.on("request", watch);
+        await page.getByRole("button", { name: "Read requirements" }).click();
+        await pwExpect(page.getByText("“Huge.txt” is 6.0 MB; a requirements document can be at most 5 MB.", { exact: false })).toBeVisible();
+        page.off("request", watch);
+        expect(sent).toEqual([]);
+        await page.getByRole("button", { name: "Close the import" }).click();
+    });
+
     it("kept the browser console clean", () => {
         expect(consoleErrors).toEqual([]);
     });

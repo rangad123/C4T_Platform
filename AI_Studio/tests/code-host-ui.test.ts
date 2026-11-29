@@ -17,6 +17,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../src/config.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
+import { CodeHostStore } from "../src/platform/code-host/store.js";
+import { SecretBox } from "../src/platform/secrets.js";
 
 const PORT = 9631;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -139,5 +141,22 @@ describe("Connect GitHub", () => {
         await card().getByRole("button", { name: "Disconnect" }).click();
         await pwExpect(card().getByRole("form", { name: "Connect GitHub" })).toBeVisible();
         expect((await server.inject({ method: "GET", url: `/api/projects/${projectId}/code-host` })).json()).toEqual({ connected: false });
+    }, 60_000);
+
+    it("gives a connection moved from before the webhook its address and a secret, and says until then that pull requests are not checked", async () => {
+        // As migration 72 leaves an older connection: a token, no webhook secret, no webhook address.
+        new CodeHostStore(platform.db, new SecretBox(dataDir, "code-host-ui-secret-key-0123456789")).save(projectId, { owner: "acme", repo: "old", token: TOKEN });
+        platform.db.run("UPDATE code_repos SET hook_token_hash = NULL WHERE project_id = ?", projectId);
+        await page.reload();
+        const conn = card().getByTestId("code-host-connection");
+        await pwExpect(conn).toContainText("Pull requests are not checked yet", { timeout: 20_000 });
+        await card().getByRole("button", { name: "Change" }).click();
+        await card().getByRole("button", { name: "Save changes" }).click();
+        const hook = card().getByTestId("code-host-webhook");
+        await pwExpect(hook).toContainText(`Payload URL: ${BASE}/api/code-host/github/aith_`);
+        await pwExpect(hook).toContainText(/Secret: [0-9a-f]{48}/);
+        expect(String(sent.at(-1)!.webhookSecret)).toMatch(/^[0-9a-f]{48}$/);
+        expect((await server.inject({ method: "GET", url: `/api/projects/${projectId}/code-host` })).json()).toMatchObject({ connection: { webhookSecretSet: true, webhookUrlSet: true } });
+        await pwExpect(conn).not.toContainText("Pull requests are not checked yet");
     }, 60_000);
 });

@@ -9,7 +9,7 @@ import { routes } from "../../lib/router";
 /** GET /api/projects/:id/code-host (routes/code-host.ts): never the token, the webhook secret or the webhook address. */
 interface CodeHost {
     connected: boolean;
-    connection?: { owner: string; repo: string; feedback: boolean; webhookSecretSet: boolean };
+    connection?: { owner: string; repo: string; feedback: boolean; webhookSecretSet: boolean; webhookUrlSet: boolean };
 }
 type ProjectRef = { id: string; name: string };
 
@@ -34,7 +34,7 @@ export function GithubCodeCard({ canManage }: { canManage: boolean }) {
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState("");
     const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-    const [hook, setHook] = useState<{ url: string; secret?: string } | null>(null);
+    const [hook, setHook] = useState<{ url?: string; secret?: string } | null>(null);
     const c = host.data?.connected ? host.data.connection : undefined;
 
     // Another project: start from what it has.
@@ -68,10 +68,11 @@ export function GithubCodeCard({ canManage }: { canManage: boolean }) {
         const [owner, repo, extra] = repository.trim().split("/");
         if (!owner || !repo || extra !== undefined) return setError("Enter the repository as owner/name, for example acme/shop.");
         if (!c && !token.trim()) return setError("Enter the access token.");
-        const secret = c ? undefined : newSecret();
+        // A connection moved from before the webhook existed has no secret yet: it gets one, or every delivery is refused as unsigned.
+        const secret = c?.webhookSecretSet ? undefined : newSecret();
         void act("save", async () => {
             const r = await api<{ webhookUrl?: string }>(`/projects/${id}/code-host`, { method: "PUT", body: { owner, repo, feedback, ...(token.trim() ? { token: token.trim() } : {}), ...(secret ? { webhookSecret: secret } : {}) } });
-            if (r.webhookUrl) setHook({ url: r.webhookUrl.startsWith("/") ? `${location.origin}${r.webhookUrl}` : r.webhookUrl, secret });
+            if (r.webhookUrl || secret) setHook({ url: r.webhookUrl && (r.webhookUrl.startsWith("/") ? `${location.origin}${r.webhookUrl}` : r.webhookUrl), secret });
             setEditing(false);
             await host.reload();
         });
@@ -148,6 +149,7 @@ export function GithubCodeCard({ canManage }: { canManage: boolean }) {
                                 </b>{" "}
                                 <span className="t-meta">· pull request feedback {c.feedback ? "on" : "off"}</span>
                             </p>
+                            {(!c.webhookUrlSet || !c.webhookSecretSet) && <p className="t-meta error-text">Pull requests are not checked yet: the webhook is not set up. Choose Change and save to get its address and secret.</p>}
                             <p className="t-meta">
                                 Pull request lines show on the project’s <a href={routes.runs(id, "deploys")}>After a deploy</a> page.
                             </p>
@@ -185,9 +187,11 @@ export function GithubCodeCard({ canManage }: { canManage: boolean }) {
                                 <span>
                                     In the repository’s Settings, Webhooks, add one with this payload URL, content type application/json, and the events Pull requests and Deployment statuses. It is shown only now.
                                 </span>
-                                <span>
-                                    Payload URL: <code className="mono">{hook.url}</code>
-                                </span>
+                                {hook.url && (
+                                    <span>
+                                        Payload URL: <code className="mono">{hook.url}</code>
+                                    </span>
+                                )}
                                 {hook.secret && (
                                     <span>
                                         Secret: <code className="mono">{hook.secret}</code>

@@ -11,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import type { EngineContext } from "../src/engine/context.js";
 import { unavailableLlmClient, type LlmClient } from "../src/engine/llm/provider.js";
 import { planScenarios, requirementsCoverage } from "../src/engine/planning/planner.js";
-import { extractDocumentText, RequirementsDocumentError } from "../src/engine/requirements/extract.js";
+import { extractDocumentText, MAX_READERS, READERS_BUSY, RequirementsDocumentError } from "../src/engine/requirements/extract.js";
 import { parseRequirements, parseRequirementsDeterministic, type Requirement } from "../src/engine/requirements/parse.js";
 import type { AppModel } from "../src/engine/understanding/app-model.js";
 
@@ -86,6 +86,15 @@ describe("document extraction", () => {
         const text = await extractDocumentText({ name: "r.pdf", data: makePdf(["REQ-1: Users shall log in.", "REQ-2: Search shall find products."]) });
         expect(text).toContain("REQ-1: Users shall log in.");
         expect(text).toContain("REQ-2: Search shall find products.");
+    });
+
+    it("reads at most MAX_READERS documents at once, says so for one more, and reads again once they are done", async () => {
+        const pdf = makePdf(["REQ-1: Users shall log in."]);
+        const runs = Array.from({ length: MAX_READERS + 1 }, () => extractDocumentText({ name: "r.pdf", data: pdf }).then(() => "read", (e: Error) => e.message));
+        const got = await Promise.all(runs);
+        expect(got.filter((g) => g === "read")).toHaveLength(MAX_READERS);
+        expect(got.at(-1)).toBe(READERS_BUSY);
+        await expect(extractDocumentText({ name: "r.pdf", data: pdf })).resolves.toContain("REQ-1");
     });
 
     it("rejects unsupported types", async () => {

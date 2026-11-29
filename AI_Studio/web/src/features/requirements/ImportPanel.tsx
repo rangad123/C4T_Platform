@@ -7,7 +7,7 @@ import { Badge, Button, Callout, FilePicker } from "../../components/ui";
 import { plural, toBase64 } from "../../lib/format";
 import { useConfig } from "../../lib/hooks";
 import { useHere } from "../auth/project-access";
-import { IMPORT_ACCEPT, PRIORITY_WORDS, type ImportCandidate, type ImportPreview } from "./requirements";
+import { IMPORT_ACCEPT, IMPORT_MAX_BYTES, PRIORITY_WORDS, type ImportCandidate, type ImportPreview } from "./requirements";
 import { describeApiError } from "../../lib/labels";
 
 
@@ -33,6 +33,7 @@ export function ImportPanel({ projectId, onCancel, onImported }: { projectId: st
 
     async function read(ai: boolean) {
         setError("");
+        if (mode === "file" && file!.size > IMPORT_MAX_BYTES) return setError(`“${file!.name}” is ${(file!.size / 1024 / 1024).toFixed(1)} MB; a requirements document can be at most 5 MB. Upload only the relevant sections, or paste the text.`);
         setBusy(ai ? "ai" : "read");
         try {
             const body = mode === "paste" ? { text } : { file: { filename: file!.name, contentBase64: await toBase64(file!) } };
@@ -114,7 +115,7 @@ export function ImportPanel({ projectId, onCancel, onImported }: { projectId: st
                     )}
                     {error && <Callout tone="danger">{error}</Callout>}
                     <div className="row" style={{ flexWrap: "wrap" }}>
-                        <Button variant="primary" disabled={!ready} loading={busy === "read"} onClick={() => void read(false)}>
+                        <Button variant="primary" disabled={!ready || busy !== null} loading={busy === "read"} onClick={() => void read(false)}>
                             Read requirements
                         </Button>
                         {aiReady && can("ai_studio.tests.generate") && (

@@ -27,6 +27,10 @@ export const REQUIREMENTS_EXTENSIONS = [".txt", ".md", ".markdown", ".pdf", ".do
 export const DOCX_LIMITS = { maxEntries: 1000, maxDocumentBytes: 20 * 1024 * 1024, maxPartBytes: 20 * 1024 * 1024, maxTotalBytes: 60 * 1024 * 1024 };
 /** The separate process that reads a .docx or .pdf: its memory, and how long it may take. */
 export const PARSE_LIMITS = { memoryMb: 512, timeoutMs: 30_000 };
+/** Readers running at once: each may take PARSE_LIMITS.memoryMb, so many uploads together must not take all of the server's memory. */
+export const MAX_READERS = 3;
+export const READERS_BUSY = "Other documents are being read right now. Try again in a moment, or paste the text.";
+let readers = 0;
 
 export class RequirementsDocumentError extends Error {
     constructor(message: string) {
@@ -93,7 +97,9 @@ const CHILD = fileURLToPath(new URL("./extract-child.mjs", import.meta.url));
 
 /** Run the reader in its own process with a memory limit and a timeout: whatever the file does, the server goes on. */
 function inChild(kind: "docx" | "pdf", data: Buffer, name: string): Promise<string> {
-    return new Promise((resolve, reject) => {
+    if (readers >= MAX_READERS) return Promise.reject(new RequirementsDocumentError(READERS_BUSY));
+    readers++;
+    return new Promise<string>((resolve, reject) => {
         const tooMuch = () => new RequirementsDocumentError(`"${name}" could not be read: it needs more memory or time than a requirements document should. Save it again, or paste the text.`);
         let settled = false;
         const child = fork(CHILD, [], { execArgv: [`--max-old-space-size=${PARSE_LIMITS.memoryMb}`], serialization: "advanced", stdio: ["ignore", "ignore", "ignore", "ipc"] });
@@ -109,7 +115,7 @@ function inChild(kind: "docx" | "pdf", data: Buffer, name: string): Promise<stri
         child.once("error", (e) => done(() => reject(e)));
         child.once("exit", () => done(() => reject(tooMuch())));
         child.send({ kind, data: new Uint8Array(data) });
-    });
+    }).finally(() => readers--); // also when fork or send throws, so a slot is never lost
 }
 
 /**
