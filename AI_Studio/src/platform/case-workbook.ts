@@ -48,6 +48,8 @@ const lines = (xs: readonly string[]) => xs.map(oneLine).filter(Boolean).join("\
 const word = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const MISSING_VALUE = "MISSING (not known, fill in before running)";
+/** An empty value on purpose (an empty required field), said so a reader does not take it for a gap. */
+export const EMPTY_VALUE = "(empty)";
 
 function stepsCell(c: CaseOutcomeCase): string {
     return c.steps
@@ -61,7 +63,7 @@ function stepsCell(c: CaseOutcomeCase): string {
         .join("\n");
 }
 
-const dataCell = (c: CaseOutcomeCase): string => (c.testData ?? []).map((d) => `${word(d.kind)}: ${oneLine(d.field)} = ${d.missing ? MISSING_VALUE : oneLine(d.value)}`).join("\n");
+const dataCell = (c: CaseOutcomeCase): string => (c.testData ?? []).map((d) => `${word(d.kind)}: ${oneLine(d.field)} = ${d.missing ? MISSING_VALUE : oneLine(d.value) || EMPTY_VALUE}`).join("\n");
 
 function sheet(name: (typeof CASE_WORKBOOK_SHEETS)[number], rows: string[][], widths: number[]): XlsxSheet {
     return { name, rows: [[...CASE_WORKBOOK_HEADERS[name]], ...rows.slice(0, ROW_MAX - 1)], header: true, wrap: true, widths };

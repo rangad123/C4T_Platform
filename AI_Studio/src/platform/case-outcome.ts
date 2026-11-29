@@ -25,6 +25,7 @@
 import type { Platform } from "./bootstrap.js";
 import type { CaseOutcome, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeRunStatus, CaseOutcomeTreeNode } from "./case-outcome-types.js";
 import { caseDataOf } from "../engine/spec/schema.js";
+import { caseSimilarity, SAME_PAGE_MATCH } from "../engine/manual/case-similarity.js";
 import { isCaseAgentProject } from "./case-agent.js";
 import { loadStoredPlan } from "./plan-store.js";
 import type { JobRow } from "./repo.js";
@@ -68,6 +69,8 @@ export const FORGOTTEN_KEY = (projectId: string) => `${projectId}/case-outcome/f
 
 /** A page path without its query and hash route. */
 const bare = (path: string): string => path.split(/[?#]/)[0] || "/";
+/** A case key's start page, or its requirement area (after the title part). */
+const placeOf = (key: string): string => key.slice(key.indexOf("\u0000") + 1);
 const titleKey = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").replace(/[.!?\s]+$/, "").trim();
 const priorityOf = (v: unknown): CaseOutcomePriority => (PRIORITIES.includes(v as CaseOutcomePriority) ? (v as CaseOutcomePriority) : "medium");
 
@@ -164,12 +167,35 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[]): MergedRuns {
         }
         let addedCases = 0;
         const mine = new Set<string>();
-        for (const { area, ...c } of part.cases) {
+        // Keyed on the case's own start page (or its requirement area), not its node: a later run's pages move nodes, never TC numbers (F3 M3).
+        const prepared = part.cases.flatMap(({ area, ...c }) => {
             const title = c.title.trim();
-            if (!title) continue;
+            return title ? [{ area, c, title, key: `${titleKey(title)}\u0000${area ? `\u0000${area}` : c.page || "/"}` }] : [];
+        });
+        // Merge by meaning (owner 2026-11-29): a case with no earlier one of its exact title takes the number of an earlier case of the
+        // same start page (or area) and requirement that says the same in other words (case-similarity.ts), best match first, one each.
+        const earlier = [...cases.keys()];
+        const taken = new Set(prepared.map((x) => x.key).filter((k) => cases.has(k)));
+        const pairs = prepared.flatMap((x) =>
+            cases.has(x.key)
+                ? []
+                : earlier.flatMap((k) => {
+                      const place = placeOf(k);
+                      const had = cases.get(k)!;
+                      if (taken.has(k) || place !== placeOf(x.key) || refsOf(had.requirement).sort().join() !== refsOf(x.c.requirement).sort().join()) return [];
+                      const score = caseSimilarity({ ...x.c, title: x.title, page: place }, { ...had, page: place });
+                      return score >= SAME_PAGE_MATCH ? [{ score, x, k }] : [];
+                  }),
+        );
+        const matched = new Set<object>();
+        for (const { x, k } of pairs.sort((a, b) => b.score - a.score)) {
+            if (matched.has(x) || taken.has(k)) continue;
+            x.key = k;
+            matched.add(x);
+            taken.add(k);
+        }
+        for (const { area, c, title, key } of prepared) {
             const page = area ? "" : nodeOf(c.page);
-            // Keyed on the case's own start page (or its requirement area), not its node: a later run's pages move nodes, never TC numbers (F3 M3).
-            const key = `${titleKey(title)}\u0000${area ? `\u0000${area}` : c.page || "/"}`;
             mine.add(key);
             if (area) areaOf.set(key, area);
             const had = cases.get(key);
@@ -377,7 +403,8 @@ export function caseFlags(c: Pick<CaseOutcomeCase, "steps" | "requirement" | "te
     if (!c.steps.some((s) => s.action.trim())) flags.push(CASE_FLAGS.noSteps);
     if (requirementRefs.size && !refsOf(c.requirement).length) flags.push(CASE_FLAGS.noRequirement);
     for (const d of c.testData ?? []) {
-        if (!d.missing && !d.value.trim()) flags.push(CASE_FLAGS.unmarked(d.field));
+        // An empty invalid or boundary value is a real test value (an empty required field); only a valid one needs a value.
+        if (!d.missing && !d.value.trim() && d.kind === "valid") flags.push(CASE_FLAGS.unmarked(d.field));
         if (d.missing && d.value.trim()) flags.push(CASE_FLAGS.filledMissing(d.field));
     }
     return flags;

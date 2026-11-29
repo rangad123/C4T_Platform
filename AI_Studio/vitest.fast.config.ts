@@ -444,6 +444,7 @@ export default defineConfig({
             "tests/api-documented-status-unit.test.ts",
             "tests/case-script-build-only-unit.test.ts",
             "tests/tcg-case-checks-unit.test.ts",
+            "tests/tcg-merge-by-meaning-unit.test.ts",
             "tests/n2e-maxlength-unit.test.ts",
             "tests/n2g-fp-unit.test.ts",
             "tests/bench-dirty-start-unit.test.ts",

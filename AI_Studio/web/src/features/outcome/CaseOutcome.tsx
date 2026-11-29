@@ -257,7 +257,7 @@ function CaseRow({ c, pageTitle }: { c: CaseOutcomeCase; pageTitle?: string }) {
                             {data.map((d, i) => (
                                 <li key={i}>
                                     <span className={`badge ${d.kind === "valid" ? "badge-neutral" : "badge-brand"}`}>{DATA_KIND[d.kind]}</span> {d.field}:{" "}
-                                    {d.missing ? <mark className="oc-data-missing">Missing, fill in before running</mark> : <span className="oc-mono">{d.value}</span>}
+                                    {d.missing ? <mark className="oc-data-missing">Missing, fill in before running</mark> : <span className="oc-mono">{d.value || "(empty)"}</span>}
                                 </li>
                             ))}
                         </ul>

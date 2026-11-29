@@ -104,6 +104,15 @@ describe("Test Case Generation", () => {
         expect(r.text).toContain("No test case was written");
         expect(r.b.verdict(empty)).toBe("incomplete");
     });
+    it("counts pages of one template once: /products/2 and /products?category=books are covered by /products/1 and /products (owner 2026-11-29)", () => {
+        const node = (path: string, cases: number) => ({ node: path, parent: "/", page: path, title: path, cases });
+        const t: CaseOutcome = { ...o, tree: [node("/products", 1), node("/products/1", 1), node("/products/2", 0), node("/products?category=books", 0), node("/spa/#/notes/1", 1), node("/spa/#/notes/2", 0), node("/help", 0)] };
+        const r = build("test-generation", t);
+        expect(r.text).toContain("3 of 4 pages and requirement areas have at least one test case (75%). Pages that differ only by a number or a query");
+        expect(r.text).toContain("No test case covers /help.");
+        expect(r.b.metrics(t)).toMatchObject({ nodesWithoutCases: 1 });
+        expect(r.section("tcg-coverage")!.table!.rows.filter((x) => x.tone === "warn").map((x) => x.cells.node)).toEqual(["/help"]);
+    });
 });
 
 describe("API", () => {

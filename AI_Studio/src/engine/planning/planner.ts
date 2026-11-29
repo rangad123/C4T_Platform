@@ -21,6 +21,7 @@ import { classifyLlmError } from "../llm/errors.js";
 import { countStructured } from "../llm/provider.js";
 import { isBudgetExceeded } from "../llm/usage.js";
 import { ScenarioSchema, type Scenario } from "../spec/schema.js";
+import { caseSimilarity, OTHER_PAGE_MATCH } from "../manual/case-similarity.js";
 import { RequirementIndex } from "../requirements/index.js";
 import type { Requirement } from "../requirements/parse.js";
 import { testDataPlanningRule } from "../testdata/generate.js";
@@ -534,6 +535,7 @@ export const hasConcreteOutcome = (s: { expectedResults: string[] }) => s.expect
 
 /** Title and intent, for removing duplicates: the same words in any order, from the same start page. */
 const STOP = new Set(["a", "an", "the", "is", "are", "to", "of", "on", "in", "with", "and", "for", "from", "be", "can", "user", "users"]);
+const asCaseText = (s: Planned) => ({ title: s.title, steps: s.caseSteps ?? [], expected: s.expectedResults, page: bare(s.startPath) });
 const intentKey = (s: Planned) =>
     `${bare(s.startPath)}|${[...new Set(s.title.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !STOP.has(w)).map((w) => w.replace(/s$/, "")))].sort().join(" ")}`;
 
@@ -649,6 +651,9 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
             const t = s.title.trim().toLowerCase();
             const k = intentKey(s);
             if (titles.has(t) || intents.has(k)) continue;
+            // A written case (test case agent) planned again from another page for a shared part (header search, sign-in, a discount
+            // code) is one case (owner 2026-11-29): the first is kept.
+            if (opts.writtenCases && kept.some((o) => bare(o.startPath) !== bare(s.startPath) && [...o.requirements].sort().join() === s.requirements.filter((id) => knownIds.has(id)).sort().join() && caseSimilarity(asCaseText(o), asCaseText(s)) >= OTHER_PAGE_MATCH)) continue;
             if (!hasConcreteOutcome(s)) {
                 vague++;
                 continue;

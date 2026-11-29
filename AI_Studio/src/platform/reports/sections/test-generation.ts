@@ -3,7 +3,7 @@
  * and invalid data they use, traceability to requirements and what nothing covers. The cases are written, not run: there is no pass/fail.
  * Evidence: the tree's pages and the project's requirements (project-level refs); the cases are the merged outcome of this agent's runs.
  */
-import type { CaseOutcome, CaseOutcomeCase } from "../../case-outcome-types.js";
+import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../case-outcome-types.js";
 import { outcomeCounts } from "../../case-outcome-types.js";
 import { claim, type Claim, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
@@ -17,13 +17,25 @@ const where = (c: CaseOutcomeCase) => c.page || c.area || "";
 const hasData = (c: CaseOutcomeCase, kind: "invalid" | "boundary") => (c.testData ?? []).some((d) => d.kind === kind);
 const linked = (c: CaseOutcomeCase) => Boolean(c.requirement.trim());
 
-function coverage(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
+/**
+ * Pages of one template count as one for coverage (owner 2026-11-29): a path that differs only by a number (/products/1, /orders/1004,
+ * /spa/#/notes/2) or by its query (/products?page=2) is covered when any page of it has a test case.
+ */
+const templateOf = (n: Pick<CaseOutcomeTreeNode, "node" | "page">) => (n.page ? n.page.split("?")[0]!.replace(/\/\d+(?=\/|$)/g, "/:id") : n.node);
+/** The tree's nodes whose template no test case covers. */
+const uncoveredNodes = (o: CaseOutcome) => {
     const nodes = o.tree.filter((n) => n.node);
-    const empty = nodes.filter((n) => n.cases === 0);
-    const withCases = nodes.length - empty.length;
+    const covered = new Set(nodes.filter((n) => n.cases).map(templateOf));
+    return { nodes, covered, empty: nodes.filter((n) => !covered.has(templateOf(n))) };
+};
+
+function coverage(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
+    const { nodes, covered, empty } = uncoveredNodes(o);
+    const groups = new Set(nodes.map(templateOf)).size;
     const refOf = (n: (typeof nodes)[number]) => (n.page ? pageRef(ev, n.page, n.title) : ev.project({ kind: "page", key: n.node, label: `Requirement area ${n.node}` }));
+    const once = groups < nodes.length ? " Pages that differ only by a number or a query, like /products/1 and /products/2, count once." : "";
     const claims: Claim[] = [
-        ...cited("fact", `${withCases} of ${counted(nodes.length, "page or requirement area", "pages and requirement areas")} have at least one test case (${pct(withCases, nodes.length)}%).`, nodes.slice(0, 20).map((n) => refOf(n).id)),
+        ...cited("fact", `${covered.size} of ${counted(groups, "page or requirement area", "pages and requirement areas")} have at least one test case (${pct(covered.size, groups)}%).${once}`, nodes.slice(0, 20).map((n) => refOf(n).id)),
         ...(empty.length ? cited("observation", `No test case covers ${listed(empty.map((n) => n.node), 8)}.`, empty.slice(0, 20).map((n) => refOf(n).id)) : []),
         ...(o.notOpened ? cited("fact", `${counted(o.notOpened, "address", "addresses")} failed to load during exploration, so nothing on them is covered.`, ids(o.runs.map((r) => ev.run(r.jobId, "Run")))) : []),
     ];
@@ -34,7 +46,7 @@ function coverage(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
         claims,
         table: {
             columns: [{ key: "node", label: "Page or area" }, { key: "title", label: "Title" }, { key: "cases", label: "Test cases", align: "right" }],
-            rows: [...nodes].sort((a, b) => a.cases - b.cases || a.node.localeCompare(b.node)).map((n) => ({ cells: { node: n.node, title: n.title, cases: n.cases }, evidence: [refOf(n).id], tone: n.cases ? undefined : "warn" })),
+            rows: [...nodes].sort((a, b) => a.cases - b.cases || a.node.localeCompare(b.node)).map((n) => ({ cells: { node: n.node, title: n.title, cases: n.cases }, evidence: [refOf(n).id], tone: empty.includes(n) ? "warn" : undefined })),
         },
     };
 }
@@ -78,7 +90,7 @@ function boundaries(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
         table: {
             columns: [{ key: "id", label: "Test case" }, { key: "title", label: "Title" }, { key: "data", label: "Boundary and invalid values" }],
             rows: [...boundary, ...invalid.filter((c) => !boundary.includes(c))].map((c) => ({
-                cells: { id: c.id, title: c.title, data: (c.testData ?? []).filter((d) => d.kind !== "valid").map((d) => `${d.field} (${d.kind}): ${d.missing ? "missing" : d.value}`).join("; ") },
+                cells: { id: c.id, title: c.title, data: (c.testData ?? []).filter((d) => d.kind !== "valid").map((d) => `${d.field} (${d.kind}): ${d.missing ? "missing" : d.value || "(empty)"}`).join("; ") },
             })),
         },
         collapsed: true,
@@ -139,7 +151,7 @@ export const testGenerationSections: AgentSectionBuilder<CaseOutcome> = {
             pages: c.pages,
             areas: c.areas,
             cases: c.cases,
-            nodesWithoutCases: o.tree.filter((n) => n.node && n.cases === 0).length,
+            nodesWithoutCases: uncoveredNodes(o).empty.length,
             boundaryCases: o.cases.filter((x) => hasData(x, "boundary")).length,
             invalidCases: o.cases.filter((x) => hasData(x, "invalid")).length,
             linkedCases: o.cases.filter(linked).length,

@@ -15,6 +15,8 @@ import type { AppModel } from "../src/engine/understanding/app-model.js";
 import { caseDataOf } from "../src/engine/spec/schema.js";
 import { CASE_FLAGS, caseFlags, uncoveredRequirements } from "../src/platform/case-outcome.js";
 import type { CaseOutcomeCase } from "../src/platform/case-outcome-types.js";
+import { buildCaseWorkbook, EMPTY_VALUE } from "../src/platform/case-workbook.js";
+import { strFromU8, unzipSync } from "fflate";
 
 const req = { id: "r1", ref: "REQ-1", title: "Coupons", description: "A coupon takes 10% off", acceptanceCriteria: "Codes are 4 to 12 letters" };
 
@@ -28,8 +30,10 @@ describe("the AI is asked for test data, steps and the requirement (schemas)", (
         expect(Object.keys(one.shape)).toEqual(expect.arrayContaining(["requirement", "steps", "testData"]));
         const parsed = AnswerSchema.safeParse({ cases: [{ requirement: "REQ-1", title: "t", priority: "high", type: "automated", steps: [], testData: [{ field: "Coupon", kind: "valid", value: "", missing: true }] }] });
         expect(parsed.success).toBe(true);
-        // A test data row needs all four parts, so "missing" is always said, never assumed.
-        expect(AnswerSchema.safeParse({ cases: [{ requirement: "REQ-1", title: "t", priority: "high", type: "automated", steps: [], testData: [{ field: "Coupon", kind: "valid", value: "" }] }] }).success).toBe(false);
+        // A row without "missing" keeps its case (MM-LIVE: such rows dropped about 1 in 3 ideas); it reads as not missing, and an
+        // empty valid value left so is flagged by the check after generation (below), never assumed silently.
+        const noMissing = AnswerSchema.safeParse({ cases: [{ requirement: "REQ-1", title: "t", priority: "high", type: "automated", steps: [], testData: [{ field: "Coupon", kind: "valid", value: "" }] }] });
+        expect(noMissing.success && noMissing.data.cases[0]!.testData).toEqual([{ field: "Coupon", kind: "valid", value: "", missing: false }]);
         expect(AnswerSchema.safeParse({ cases: [{ title: "t", priority: "high", type: "automated", steps: [] }] }).success).toBe(false);
     });
 
@@ -46,6 +50,14 @@ describe("the AI is asked for test data, steps and the requirement (schemas)", (
         expect(ok.success).toBe(true);
         expect(ok.success && ok.data.caseSteps?.length).toBe(1);
         expect(ok.success && ok.data.caseData?.[0]?.kind).toBe("boundary");
+    });
+
+    it("keeps a planned idea whose test data rows leave out \"missing\", as the live answers did (MM-LIVE tcgB-rerun1)", () => {
+        const s = PlanSchema.shape.scenarios.element;
+        // The head of a live planning answer that lost 9 ideas: {"caseData":[{"field":"Page link","kind":"valid","value":"Page 2"}], ...
+        const r = s.safeParse({ title: "Open page 2 of the catalogue", description: "d", category: "Catalogue", expectedResults: ["Page 2 shows"], caseSteps: [{ action: "Open /products", expected: "Results show" }], caseData: [{ field: "Page link", kind: "valid", value: "Page 2" }] });
+        expect(r.success).toBe(true);
+        expect(r.success && caseDataOf(r.data.caseData)).toEqual([{ field: "Page link", kind: "valid", value: "Page 2", missing: false }]);
     });
 });
 
@@ -106,6 +118,17 @@ describe("the check after generation", () => {
     it("flags data with no value that is not marked missing, and a missing value that was filled", () => {
         expect(caseFlags(tc({ testData: [{ field: "Account", kind: "valid", value: " ", missing: false }] }), refs)).toEqual([CASE_FLAGS.unmarked("Account")]);
         expect(caseFlags(tc({ testData: [{ field: "Coupon", kind: "valid", value: "SAVE10", missing: true }] }), refs)).toEqual([CASE_FLAGS.filledMissing("Coupon")]);
+    });
+
+    it("does not flag an empty invalid or boundary value: an empty required field is a real test value (MM-LIVE: 5 of 8 flags)", () => {
+        const empty = (kind: "invalid" | "boundary") => ({ field: "Email", kind, value: "", missing: false });
+        expect(caseFlags(tc({ testData: [empty("invalid"), empty("boundary")] }), refs)).toEqual([]);
+    });
+
+    it("writes an empty value as (empty) in the workbook, so it does not read as a gap", () => {
+        const book = buildCaseWorkbook({ caseAgent: true, runs: [], pages: [], tree: [], notOpened: 0, missing: [], cases: [tc({ testData: [{ field: "Email", kind: "invalid", value: "", missing: false }] })] });
+        const xml = Object.entries(unzipSync(book)).map(([, v]) => strFromU8(v)).join("");
+        expect(xml).toContain(`Invalid: Email = ${EMPTY_VALUE}`);
     });
 
     it("changes nothing in the case", () => {

@@ -145,8 +145,9 @@ describe("property: anything accepted passes the original schema", () => {
 describe("guard: task R reads with the schemas as they were", () => {
     // Pinned on p47-base (ca8ecf97). A change here must be a deliberate schema change, never a looser one for task R.
     // PlanSchema re-pinned for sheet items 31-32: scenarios gained the optional `caseSteps` and `caseData` (spec/schema.ts); nothing else changed.
+    // Re-pinned for AI-1 (2026-11-29): `caseData[].missing` defaults to false, because a row without it dropped the whole idea (MM-LIVE).
     const PINNED = {
-        PlanSchema: "1f9d1ed871547000",
+        PlanSchema: "aa0a22d3d0fb9b95",
         AnalysisSchema: "1139206e28d40aaa",
         LinkedAnalysisSchema: "134cd9ecd737369c",
     };

@@ -595,7 +595,9 @@ export const CaseDataSchema = z.object({
     field: z.string().describe("The input or thing the value is for, like “Coupon code” or “Email”"),
     kind: z.string().describe("valid, invalid or boundary"),
     value: z.string().describe("The exact value to type or choose; empty when it cannot be known"),
-    missing: z.boolean().describe("true when the value cannot be known from what you were given (a real account, a real coupon code, an existing order number): leave value empty, never make one up"),
+    // A default, not required: a row without it dropped the whole idea (MM-LIVE: about 1 in 3 ideas of a run); an empty value left
+    // unmarked is still flagged by the check after generation (case-outcome.ts caseFlags), so nothing is assumed silently.
+    missing: z.boolean().default(false).describe("true when the value cannot be known from what you were given (a real account, a real coupon code, an existing order number): leave value empty, never make one up"),
 });
 const MAX_CASE_DATA = 30;
 const cut = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
