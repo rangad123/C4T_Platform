@@ -56,7 +56,7 @@ export async function TriageIssuePage({
           description="The triage service did not answer. Refresh in a moment."
           action={
             <Button href={projects} variant="secondary" iconLeft="arrow-left">
-              Back to bug triage
+              Back to projects
             </Button>
           }
         />
