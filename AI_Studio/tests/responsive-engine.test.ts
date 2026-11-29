@@ -22,10 +22,15 @@ let browser: Browser;
 beforeAll(async () => {
     server = http.createServer((req, res) => {
         const name = path.basename(new URL(req.url ?? "/", "http://x").pathname);
-        const file = path.join(DIR, name);
+        const file = path.join(DIR, name === "needs-login.html" ? "clean.html" : name);
         // The signed-in page: only with the saved sign-in's cookie, else the visitor is refused.
         if (name === "account.html" && !/(?:^|;\s*)sid=ok/.test(req.headers.cookie ?? "")) {
             res.writeHead(401, { "content-type": "text/html" }).end("<h1>Please sign in</h1>");
+            return;
+        }
+        // A page that sends a visitor to the sign-in page (AI-5: measured, that would be a false clean result).
+        if (name === "needs-login.html" && !/(?:^|;\s*)sid=ok/.test(req.headers.cookie ?? "")) {
+            res.writeHead(302, { location: "/login.html?next=%2Fneeds-login.html" }).end();
             return;
         }
         if (!name.endsWith(".html") || !fs.existsSync(file)) {
@@ -47,16 +52,24 @@ const ctx = () => ({ config: { HEADLESS: true }, emit: () => undefined, llm: {} 
 function sinkFor() {
     const texts: Array<{ kind: string; name: string; content: string }> = [];
     const images: string[] = [];
+    const widths: number[] = [];
     const sink: ResponsiveDeps["sink"] = {
         async saveTextArtifact(kind, name, content) {
             texts.push({ kind, name, content });
         },
-        async saveImageArtifact(_kind, name) {
+        async saveImageArtifact(_kind, name, jpeg) {
             images.push(name);
+            widths.push(jpegWidth(jpeg));
             return `art-${images.length}`;
         },
     };
-    return { sink, texts, images };
+    return { sink, texts, images, widths };
+}
+/** The width in a JPEG's frame header. */
+function jpegWidth(j: Uint8Array): number {
+    const b = Buffer.from(j);
+    for (let i = 2; i + 9 < b.length; i += 2 + b.readUInt16BE(i + 2)) if (b[i + 1]! >= 0xc0 && b[i + 1]! <= 0xc2) return b.readUInt16BE(i + 7);
+    return 0;
 }
 async function run(page: string, viewports: string[]): Promise<{ report: ResponsiveReport; images: string[]; saved: ResponsiveReport }> {
     const s = sinkFor();
@@ -90,6 +103,41 @@ describe("responsive engine: defect fixtures", () => {
         const f = report.findings.find((x) => x.kind === "modal-overflow")!;
         expect(f).toMatchObject({ viewport: { id: "mobile-m" }, severity: "high" });
         expect(f.steps.some((s) => /Tap "Edit profile"/.test(s))).toBe(true);
+    });
+
+    it("modal overflow from a plain button (no dialog marking), with data changes allowed: the dialog is opened and judged; a button that changes data is never pressed", async () => {
+        const s = sinkFor();
+        const report = await runResponsiveChecks(ctx(), { baseUrl: base, paths: ["/modal-plain.html"], sink: s.sink, browser, viewports: ["mobile-m", "laptop"], pressPlainButtons: true });
+        const f = report.findings.find((x) => x.kind === "modal-overflow")!;
+        expect(f).toMatchObject({ viewport: { id: "mobile-m" }, severity: "high" });
+        expect(f.steps.some((s) => /Tap "Edit profile"/.test(s))).toBe(true);
+        expect(report.findings.flatMap((x) => x.steps).some((s) => /Delete/.test(s))).toBe(false);
+    });
+
+    it("with data changes off, plain buttons are never pressed, and the report says dialogs behind them were not tried", async () => {
+        const { report } = await run("modal-plain.html", ["mobile-m", "laptop"]);
+        expect(report.findings.filter((x) => x.kind === "modal-overflow")).toEqual([]);
+        expect(report.coverageNotes).toContain("Dialogs behind plain buttons were not tried, because data changes are off for this project.");
+    });
+
+    it("tap targets: small icon buttons packed together on a touch screen, not on desktop", async () => {
+        const { report } = await run("tap-target.html", ["mobile-m", "laptop"]);
+        const f = report.findings.filter((x) => x.kind === "tap-target");
+        expect(f).toHaveLength(1);
+        expect(f[0]).toMatchObject({ viewport: { id: "mobile-m" }, severity: "medium" });
+        expect(f[0]!.actual).toMatch(/^3 control\(s\) are smaller than 24×24px/);
+    });
+
+    it("form field covered by a banner: a tap on the field lands on the banner", async () => {
+        const { report } = await run("form-unusable.html", ["mobile-m"]);
+        expect(report.findings.find((x) => x.kind === "form-unusable")).toMatchObject({ selector: "#email", severity: "high", viewport: { id: "mobile-m" } });
+    });
+
+    it("hidden content: a section shown at desktop is gone on the phone with nothing to open it", async () => {
+        const { report } = await run("hidden-content.html", ["mobile-m", "laptop"]);
+        const f = report.findings.find((x) => x.kind === "hidden-content")!;
+        expect(f).toMatchObject({ viewport: { id: "mobile-m" }, severity: "medium" });
+        expect(f.actual).toMatch(/heading "Shipping options"/);
     });
 
     it("image scaling: an image forced out of its proportions", async () => {
@@ -147,7 +195,7 @@ describe("responsive engine: no false alarms, honest coverage", () => {
         expect(report.pages.map((p) => p.path)).toEqual(["/clean.html"]);
         expect(report.coverageNotes).toEqual([expect.stringMatching(/^Signed-in pages not measured: 2 key page\(s\) need a sign-in/)]);
         // MM-LIVE B7: it is a saved browser session that is missing, not the project's sign-in details.
-        expect(report.coverageNotes![0]).toMatch(/saved browser session, and this run has none \(sign-in details alone are not used here\)/);
+        expect(report.coverageNotes![0]).toMatch(/saved browser session or the session the exploration signed in with, and this run has neither/);
         expect(report.coverageNotes![0]).not.toMatch(/no saved sign-in/);
     });
 
@@ -166,6 +214,24 @@ describe("responsive engine: no false alarms, honest coverage", () => {
         expect(report.viewports.map((v) => v.id)).toEqual([...RESPONSIVE_VIEWPORT_IDS]);
         expect(Object.keys(report.pages[0]!.shots ?? {}).sort()).toEqual([...RESPONSIVE_VIEWPORT_IDS].sort());
         expect(saved).toEqual(report);
+    });
+
+    it("a page that sends the browser to the sign-in page is not tested at any size, never a clean result for the sign-in page", async () => {
+        const { report } = await run("needs-login.html", ["mobile-m", "laptop"]);
+        expect(report.findings).toEqual([]);
+        expect(report.pages[0]!.tested).toEqual([]);
+        expect(report.pages[0]!.notTested.map((n) => n.viewport).sort()).toEqual(["laptop", "mobile-m"]);
+        expect(report.pages[0]!.notTested[0]!.reason).toMatch(/led to the sign-in page \/login\.html instead/);
+        // With a session it opens and is measured as itself.
+        const s = sinkFor();
+        const signed = await runResponsiveChecks(ctx(), { baseUrl: base, paths: ["/clean.html"], sink: s.sink, browser, viewports: ["mobile-m"], signedIn: { paths: ["/needs-login.html"], storageState: session } });
+        expect(signed.pages.find((p) => p.path === "/needs-login.html")).toMatchObject({ signedIn: true, tested: ["mobile-m"], notTested: [] });
+    });
+
+    it("pictures are sharp enough to read: a 1920 px page is pictured 1280 px wide, a phone page at its own width", async () => {
+        const s = sinkFor();
+        await runResponsiveChecks(ctx(), { baseUrl: base, paths: ["/clean.html"], sink: s.sink, browser, viewports: ["mobile-m", "wide"] });
+        expect(s.widths.sort((a, b) => a - b)).toEqual([390, 1280]);
     });
 
     it("a page that answers 404 is not tested, with the reason, and gives no finding", async () => {

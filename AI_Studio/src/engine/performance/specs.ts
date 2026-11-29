@@ -2,7 +2,7 @@
  * Deterministic page-speed specs (no LLM): one "performance" spec per important anonymous page = open the page and
  * assert `pageSpeed` (median of 3 cold loads against budgets). Also classifies a failed run as an application finding.
  */
-import { selectKeyPages } from "../a11y/specs.js";
+import { selectKeyPages, stayedStep } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import { signedInBudgets, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import type { Step, TestSpec } from "../spec/schema.js";
@@ -34,6 +34,8 @@ export function generatePerformanceSpecs(model: AppModel, opts: PerformanceGenOp
         const name = page.title?.trim() || path;
         const steps: Step[] = [
             { action: "navigate", url: path, description: `Open ${path}` },
+            // The page itself opened: a page that sends the browser to the sign-in page would otherwise have the sign-in page timed as its own.
+            ...stayedStep(path),
             speedStep(opts.budgets),
         ];
         return {
@@ -67,7 +69,7 @@ export function generateSignedInPerformanceSpecs(plan: SignedInPlan, opts: { bud
             type: "performance",
             priority: p.priority,
             preconditions: signedInPreconditions(account),
-            steps: signedInPageSteps(account, plan.form, p.path, [speedStep(signedInBudgets(opts.budgets))]),
+            steps: signedInPageSteps(account, plan.form, p.path, [...stayedStep(p.path), speedStep(signedInBudgets(opts.budgets))]),
             expectedResults: ["Main content appears within 2.5 s, the layout stays stable, and the page stays within its weight and request budgets"],
             testData: {},
             tags: ["performance", "signed-in"],

@@ -286,6 +286,15 @@ describe("signed-in speed and visual checks on a real app", () => {
         expect(visual[0]).toMatchObject({ category: "Visual", type: "visual", source: { origin: "visual-baseline" } });
         const speedStep = perf[0]!.steps.at(-1) as Extract<Step, { action: "assert" }>;
         expect(speedStep).toMatchObject({ check: "pageSpeed", expected: "ttfb:500 signed-in" });
+        // AI-5: the address is checked before the speed, so a page that sends the browser to the sign-in page is never measured as itself.
+        // "/" gets no address step: every address contains "/" (a11y/specs.ts stayedStep), so the anonymous spec checked is the first other page.
+        const anonymous = generatePerformanceSpecs(model(true), { maxPages: 5, excludePaths: plan.gated }).filter((s) => (s.steps[0] as Extract<Step, { action: "navigate" }>).url !== "/");
+        expect(anonymous.length).toBeGreaterThan(0);
+        for (const spec of [perf[0]!, anonymous[0]!]) {
+            const at = spec.steps.findIndex((s) => s.action === "assert" && s.check === "pageSpeed");
+            const open = spec.steps.findLast((s) => s.action === "navigate") as Extract<Step, { action: "navigate" }>;
+            expect(spec.steps[at - 1]).toMatchObject({ action: "assert", check: "url", expected: open.url });
+        }
         expect(JSON.stringify([perf, visual])).not.toMatch(/pw-member|pw-admin|JBSWY|member@example|admin@example/);
     });
 

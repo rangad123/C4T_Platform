@@ -17,6 +17,7 @@ export const METRIC_LABEL: Record<string, string> = {
     fcp: "First content appears",
     lcp: "Main content appears",
     cls: "Layout stability",
+    tbt: "Busy with scripts",
     load: "Page finished loading",
     weight: "Page size",
     requests: "Requests made",
@@ -47,6 +48,7 @@ export const METRIC_HELP: Record<string, string> = {
     fcp: "Time until the browser first shows any text or image.",
     lcp: "Time until the largest text block or image in view is shown.",
     cls: "How much the content jumps around while loading, not counting moves a visitor causes. 0 is perfectly still; under 0.1 is good.",
+    tbt: "Total Blocking Time: after the first content shows, how long scripts keep the page from answering a tap or a key (each long task's time over 50 ms, added up). Under 200 ms is good.",
     load: "Time until the browser finished loading the page and its files.",
     weight: "Everything the page downloaded, counted as sent over the network.",
     requests: "Files the page fetched, the page itself included.",
@@ -68,7 +70,7 @@ export const METRIC_HELP: Record<string, string> = {
 };
 
 /** Order shown to people: what a visitor feels first, then the totals. */
-export const METRIC_ORDER = ["ttfb", "fcp", "lcp", "cls", "load", "weight", "requests", "p50", "p95", "max", "load_users", "load_requests", "load_rps", "load_error_rate", "load_p50", "load_p95", "load_max", "load_ok", "load_4xx", "load_5xx", "load_429", "load_network"];
+export const METRIC_ORDER = ["ttfb", "fcp", "lcp", "cls", "tbt", "load", "weight", "requests", "p50", "p95", "max", "load_users", "load_requests", "load_rps", "load_error_rate", "load_p50", "load_p95", "load_max", "load_ok", "load_4xx", "load_5xx", "load_429", "load_network"];
 
 export function formatValue(m: { metric: string; value: number; unit: string }): string {
     if (m.unit === "ms") return m.value >= 1000 ? `${(m.value / 1000).toFixed(1)} s` : `${Math.round(m.value)} ms`;

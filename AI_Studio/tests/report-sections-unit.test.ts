@@ -296,6 +296,8 @@ describe("Performance", () => {
         expect(r.findings.map((f) => f.id)).toEqual(["perf:p1"]);
         expect(r.findings[0]!.claims.map((c) => c.text)).toEqual(["main content shown (LCP): 3200 ms, budget 2500 ms.", "server's first byte (TTFB): 2100 ms, budget 800 ms."]);
         expect(r.text).toContain("No load check ran");
+        // AI-5: what a lab measurement cannot say is stated, not left to the reader.
+        expect(r.limitations.map((c) => c.text)).toContainEqual(expect.stringMatching(/not from real visitors: .*Responsiveness to taps and typing \(INP\) needs real visitors, so Total Blocking Time \(TBT\) stands in for it/));
         expect(r.b.verdict(o)).toBe("problems-found");
         expect(r.findings[0]!.impact!.text).toMatch(/^Visitors wait longer than the budget on \/search/);
     });

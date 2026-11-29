@@ -5,7 +5,7 @@
  * into every script containing a `pageSpeed` assert (so a downloaded script runs on its own), and
  * `loadPerfRuntime()` compiles the very same text for the live interpreter and for tests.
  *
- * The assert's `expected` is an optional space-separated list of overrides: "lcp:2500 fcp:1800 ttfb:800 cls:0.1
+ * The assert's `expected` is an optional space-separated list of overrides: "lcp:2500 fcp:1800 ttfb:800 cls:0.1 tbt:200
  * weight:3000000 requests:100 slow-4g". Defaults are Google's "good" Core Web Vitals thresholds (plus a page weight and
  * request-count budget). `slow-4g` throttles network and CPU (Chromium only). `signed-in` carries the session of the page
  * under test (cookies + local storage) into the fresh measurement contexts, for pages that sit behind a login
@@ -23,7 +23,7 @@ import { guardedContext } from "../discovery/guard-proxy.js";
 /** First words of every page-speed failure; the finding classifier keys on it. */
 export const PERFORMANCE_FAILURE_PREFIX = "Page speed check failed:";
 
-export const PERF_METRICS = ["ttfb", "fcp", "lcp", "cls", "load", "weight", "requests"] as const;
+export const PERF_METRICS = ["ttfb", "fcp", "lcp", "cls", "tbt", "load", "weight", "requests"] as const;
 export type PerfMetric = (typeof PERF_METRICS)[number];
 
 export interface PerfSample {
@@ -34,8 +34,9 @@ export interface PerfSample {
     budget?: number;
 }
 
-export const PERF_GOOD = { lcp: 2500, fcp: 1800, ttfb: 800, cls: 0.1, weight: 3_000_000, requests: 100 } as const;
-export const PERF_POOR = { lcp: 4000, fcp: 3000, ttfb: 1800, cls: 0.25 } as const;
+// tbt: Total Blocking Time, the lab stand-in for INP (Lighthouse mobile: good 200 ms, poor 600 ms).
+export const PERF_GOOD = { lcp: 2500, fcp: 1800, ttfb: 800, cls: 0.1, tbt: 200, weight: 3_000_000, requests: 100 } as const;
+export const PERF_POOR = { lcp: 4000, fcp: 3000, ttfb: 1800, cls: 0.25, tbt: 600 } as const;
 export const PERF_RUNS = 3;
 
 export const PERF_HELPER_SOURCE = String.raw`const PERF_PREFIX = ${JSON.stringify(PERFORMANCE_FAILURE_PREFIX)};
@@ -48,7 +49,7 @@ function perfParse(spec) {
     let throttle = false;
     for (const tok of String(spec == null ? "" : spec).split(/[\s,;]+/).filter(Boolean)) {
         if (tok.toLowerCase() === "slow-4g") { throttle = true; continue; }
-        const m = /^(lcp|fcp|ttfb|cls|weight|requests)[:=]([0-9.]+)$/i.exec(tok);
+        const m = /^(lcp|fcp|ttfb|cls|tbt|weight|requests)[:=]([0-9.]+)$/i.exec(tok);
         if (m) budgets[m[1].toLowerCase()] = Number(m[2]);
     }
     return { budgets, throttle };
@@ -77,6 +78,11 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
                 await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
             } catch (e) { /* not Chromium: measured unthrottled */ }
         }
+        // Long tasks are not buffered for a late observer: collected from the first script on (Total Blocking Time).
+        await p.addInitScript(() => {
+            window.__perfLongTasks = [];
+            try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__perfLongTasks.push([e.startTime, e.duration]); }).observe({ type: "longtask" }); } catch (e) { /* unsupported */ }
+        });
         await p.goto(url, { waitUntil: "load", timeout: 60000 });
         await p.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
         await p.waitForTimeout(800);
@@ -95,11 +101,15 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
                 const nav = performance.getEntriesByType("navigation")[0];
                 const res = performance.getEntriesByType("resource");
                 const fcp = performance.getEntriesByName("first-contentful-paint")[0];
+                // Each long task's time over 50 ms, after the first content is shown (Lighthouse's TBT, up to this moment instead of TTI).
+                const tasks = window.__perfLongTasks;
+                const tbt = fcp && Array.isArray(tasks) ? tasks.reduce((n, t) => n + (t[0] + t[1] > fcp.startTime ? Math.max(0, t[0] + t[1] - Math.max(t[0], fcp.startTime) - 50) : 0), 0) : null;
                 resolve({
                     ttfb: nav ? Math.max(0, nav.responseStart - nav.startTime) : null,
                     fcp: fcp ? fcp.startTime : null,
                     lcp: lcp > 0 ? lcp : null,
                     cls: cls,
+                    tbt: tbt,
                     load: nav && nav.loadEventEnd > 0 ? nav.loadEventEnd : null,
                     weight: (nav ? nav.transferSize || 0 : 0) + res.reduce((n, r) => n + (r.transferSize || 0), 0),
                     requests: res.length + 1,
@@ -129,9 +139,9 @@ async function pageSpeedAssert(page, spec, attach) {
         const xs = runs.map((r) => r[k]).filter((v) => typeof v === "number" && isFinite(v));
         return xs.length ? perfMedian(xs) : null;
     };
-    const UNIT = { ttfb: "ms", fcp: "ms", lcp: "ms", cls: "score", load: "ms", weight: "bytes", requests: "count" };
+    const UNIT = { ttfb: "ms", fcp: "ms", lcp: "ms", cls: "score", tbt: "ms", load: "ms", weight: "bytes", requests: "count" };
     const samples = [];
-    for (const k of ["ttfb", "fcp", "lcp", "cls", "load", "weight", "requests"]) {
+    for (const k of ["ttfb", "fcp", "lcp", "cls", "tbt", "load", "weight", "requests"]) {
         const v = median(k);
         if (v === null) continue;
         const s = { metric: k, value: k === "cls" ? Math.round(v * 1000) / 1000 : Math.round(v), unit: UNIT[k] };
@@ -152,6 +162,7 @@ async function pageSpeedAssert(page, spec, attach) {
         fcp: (v, b) => "Nothing is shown for " + perfTime(v) + " (aim for under " + perfTime(b) + ")",
         ttfb: (v, b) => "The server takes " + perfTime(v) + " to start responding (aim for under " + perfTime(b) + ")",
         cls: (v, b) => "The layout shifts while loading, by " + v + " (aim for under " + b + ")",
+        tbt: (v, b) => "Scripts keep the page from answering taps and typing for " + perfTime(v) + " after it first shows (aim for under " + perfTime(b) + ")",
         weight: (v, b) => "The page downloads " + perfBytes(v) + " (budget " + perfBytes(b) + ")",
         requests: (v, b) => "The page makes " + v + " requests (budget " + b + ")",
     };
@@ -187,7 +198,7 @@ export async function runPageSpeed(page: Page, spec: string | undefined): Promis
 
 /** How to fix, in plain words (appended to a finding's reason). */
 export const PERFORMANCE_ADVICE =
-    "Slow server response: cache or speed up the page's backend. Slow first/main content: reduce render-blocking scripts and styles, compress and size images, and defer what is not needed first. Layout shifts: give images and embeds fixed sizes and avoid inserting content above what is already shown. Heavy pages: compress, lazy-load and remove unused code.";
+    "Slow server response: cache or speed up the page's backend. Slow first/main content: reduce render-blocking scripts and styles, compress and size images, and defer what is not needed first. A page busy with scripts (TBT): split long scripts, defer third-party code, and do less work at start-up. Layout shifts: give images and embeds fixed sizes and avoid inserting content above what is already shown. Heavy pages: compress, lazy-load and remove unused code.";
 
 export const PERFORMANCE_BASIS = "page loads slowly";
 

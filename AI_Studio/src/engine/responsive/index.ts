@@ -10,11 +10,11 @@ import { devices, type Browser, type BrowserContext, type BrowserContextOptions,
 import { throwIfAborted, type EngineContext } from "../context.js";
 import { launchChromium } from "../discovery/browser.js";
 import { guardedContext } from "../discovery/guard-proxy.js";
-import { shootPage } from "../frames/shoot.js";
+import { shootPage, type ShotLimits } from "../frames/shoot.js";
 import { RESPONSIVE_VIEWPORT_IDS, VARIANTS, isSizeVariant, type SizeVariantId } from "../validation/variants.js";
 import { discoverBreakpoints, probeEdges } from "./breakpoints.js";
 import { hiddenOnPurpose, inventory, issueKey, measureStable, type Inventory, type RawIssue } from "./detect.js";
-import { checkDialogs, checkDropdowns, checkForms, checkNavigation, checkTabs, type InteractionIssue } from "./interactions.js";
+import { checkDialogs, checkDropdowns, checkForms, checkNavigation, checkTabs, plainDialogButtons, type InteractionIssue } from "./interactions.js";
 import { openSettled, stabilise, withOutline } from "./settle.js";
 import { RESPONSIVE_REPORT_KIND, type ResponsiveFinding, type ResponsiveKind, type ResponsiveReport, type ViewportRef } from "./types.js";
 
@@ -40,11 +40,15 @@ export interface ResponsiveDeps {
      * Without one they are named in the report's coverage notes as not measured.
      */
     signedIn?: { paths: string[]; storageState?: BrowserContextOptions["storageState"] };
+    /** The project allows data changes: plain buttons may be pressed to find their dialogs (a plain button may change data). */
+    pressPlainButtons?: boolean;
 }
 
 type Vp = ViewportRef & { label: string; isMobile: boolean; hasTouch: boolean; deviceScaleFactor: number; userAgent?: string };
 type Occurrence = { path: string; vp: ViewportRef; issue: RawIssue; steps: string[]; evidence: string[]; url: string };
 
+/** A layout defect must be readable in its picture: a 1920 px page at the Explorer view's 640 px leaves its text unreadable. */
+export const RESPONSIVE_SHOT_LIMITS: ShotLimits = { maxWidth: 1280, maxBytes: 300 * 1024, qualities: [75, 60, 45] };
 const MAX_PROBE_PAGES = 3; // shortcut: breakpoint probes on the first three anonymous pages only; widen if apps show page-specific edges
 /** Signed-in key pages measured at most (each costs a load per size). */
 export const MAX_SIGNED_IN_PAGES = 5;
@@ -91,14 +95,15 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
     // Never a silent gap: signed-in pages that were not measured are said so.
     if (gated.length > signedPaths.length) {
         const left = gated.length - signedPaths.length;
-        report.coverageNotes!.push(signedPaths.length ? `Signed-in pages not measured: ${left} more page(s) behind the sign-in were left out (at most ${MAX_SIGNED_IN_PAGES} are measured).` : `Signed-in pages not measured: ${left} key page(s) need a sign-in. The layout checks open them only with a saved browser session, and this run has none (sign-in details alone are not used here), so only pages a visitor can open were checked.`);
+        report.coverageNotes!.push(signedPaths.length ? `Signed-in pages not measured: ${left} more page(s) behind the sign-in were left out (at most ${MAX_SIGNED_IN_PAGES} are measured).` : `Signed-in pages not measured: ${left} key page(s) need a sign-in. The layout checks open them with a saved browser session or the session the exploration signed in with, and this run has neither, so only pages a visitor can open were checked.`);
     }
     const pageOf = (path: string) => report.pages.find((p) => p.path === path)!;
     const notTested = (path: string, viewport: string, reason: string) => pageOf(path).notTested.push({ viewport, reason });
     const occurrences: Occurrence[] = [];
+    let plainSkipped = false;
     const save = async (name: string, page: Page, selector?: string) => {
         if (!deps.sink.saveImageArtifact) return undefined;
-        const shot = await withOutline(page, selector, () => shootPage(page, deps.secrets ?? [])).catch(() => null);
+        const shot = await withOutline(page, selector, () => shootPage(page, deps.secrets ?? [], RESPONSIVE_SHOT_LIMITS)).catch(() => null);
         return shot ? await deps.sink.saveImageArtifact("screenshot", name, shot.jpeg).catch(() => undefined) : undefined;
     };
     const urlOf = (path: string) => new URL(path, deps.baseUrl).toString();
@@ -160,6 +165,13 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                             notTested(path, vp.id, `The page answered HTTP ${status}, so its layout was not checked.`);
                             continue;
                         }
+                        // Sent to a sign-in page instead (a visitor, or a session that has expired): measuring it would report the
+                        // sign-in page's layout as this page's, a false clean result.
+                        const landed = new URL(page.url());
+                        if (landed.pathname.replace(/\/+$/, "") !== new URL(url).pathname.replace(/\/+$/, "") && (await page.locator("input[type=password]:visible").count().catch(() => 0)) > 0) {
+                            notTested(path, vp.id, `Opening it led to the sign-in page ${landed.pathname} instead, so its own layout was not checked.`);
+                            continue;
+                        }
                         if (!vp.isMobile && !reference.has(path)) reference.set(path, await inventory(page));
                         if (!vp.isMobile) breakpoints ??= await discoverBreakpoints(page);
                         const base = [`Open ${url} in Chromium at ${vp.width}×${vp.height}${vp.isMobile ? ` with phone or tablet emulation (touch, pixel ratio ${vp.deviceScaleFactor})` : ""}`, "Wait for the page to finish loading"];
@@ -171,11 +183,12 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                             const acts: InteractionIssue[] = [
                                 ...(await checkNavigation(page, url, reference.get(path)?.navLinks ?? [])),
                                 ...(await checkDropdowns(page, url)),
-                                ...(await checkDialogs(page, url)),
+                                ...(await checkDialogs(page, url, deps.pressPlainButtons === true)),
                                 ...(await checkTabs(page, url)),
                                 ...(found.some((f) => f.kind === "form-unusable") ? [] : await checkForms(page)),
                             ];
                             found.push(...acts);
+                            if (!deps.pressPlainButtons && (await plainDialogButtons(page, 1)).length) plainSkipped = true;
                             if (acts.length) {
                                 await page.goto(url, { waitUntil: "load" }).catch(() => undefined);
                                 await stabilise(page);
@@ -217,6 +230,7 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
     } finally {
         if (own) await browser.close().catch(() => undefined);
     }
+    if (plainSkipped) report.coverageNotes!.push("Dialogs behind plain buttons were not tried, because data changes are off for this project.");
     return finish(ctx, deps, report, occurrences);
 }
 

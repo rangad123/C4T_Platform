@@ -503,6 +503,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         const roleCrawls: RoleCrawl[] = [];
         let skipped = 0;
         let landingUrl: string | undefined;
+        /** The session discovery signed in with (the project's credentials): memory only, for this run's layout checks of signed-in pages. */
+        let discoveryState: import("./auth/storage-state.js").StorageState | undefined;
         let apis: ApiEndpointModel[] = [];
         let openApiInfo: AppModel["openApi"];
         /** Whether the spec's own `servers` URL may receive test traffic (see below). */
@@ -566,6 +568,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     if (r.remembered === "used") ctx.emit({ stage: "discovery", kind: "signin_reused", message: `reused: went straight to the sign-in page known since ${rememberedLogin!.since.slice(0, 10)} (${rememberedLogin!.path}); the form was filled and the sign-in checked as usual.`, data: { path: rememberedLogin!.path, since: rememberedLogin!.since } });
                     else if (r.remembered) ctx.emit({ stage: "discovery", kind: "signin_reuse_failed", level: "warn", message: `The sign-in page known since ${rememberedLogin!.since.slice(0, 10)} (${rememberedLogin!.path}) ${r.remembered === "not-found" ? "no longer shows a sign-in form" : "did not sign in"}, so the sign-in page was looked for as usual.` });
                     landingUrl = r.ok ? r.landingUrl : undefined;
+                    if (r.ok) discoveryState = (await session.context.storageState().catch(() => undefined)) as typeof discoveryState;
                     ctx.emit({ stage: "discovery", kind: r.ok ? "auth_succeeded" : "auth_failed", level: r.ok ? "info" : "warn", message: r.ok ? `Logged in via ${r.loginPath}` : `Login failed: ${r.error}` });
                 }
 
@@ -1893,7 +1896,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             const paths = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => page.path || "/").filter((p) => !signedIn?.gated.has(p));
             // Signed-in key pages: measured with the run's saved sign-in when there is one (no new sign-in), else named as not measured.
             const behindSignIn = [...(signedIn?.gated ?? []), ...(model.authentication.loggedIn ? model.pages.filter((p) => p.type === "account" || p.type === "dashboard").map((p) => p.path || "/") : [])];
-            await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession ? { storageState: req.savedSession.storageState } : {}) } });
+            await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession || discoveryState ? { storageState: req.savedSession?.storageState ?? discoveryState } : {}) }, pressPlainButtons: dataChanges });
         }
 
         // The screen map: which transitions the authored web tests follow (and the ones they took that the crawl did not see).

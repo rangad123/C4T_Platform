@@ -98,23 +98,49 @@ export async function checkDropdowns(page: Page, url: string): Promise<Interacti
     return issues;
 }
 
-/** Dialogs opened by their own buttons: detector 12 on each, then closed again. */
-export async function checkDialogs(page: Page, url: string): Promise<InteractionIssue[]> {
-    const sel = `[aria-haspopup=dialog]${SAFE}, [data-bs-toggle=modal]${SAFE}, [data-toggle=modal]${SAFE}, [commandfor][command=show-modal]${SAFE}`;
+/** A plain button that may open a dialog: its words say it opens or shows something, or the page already holds a closed dialog. */
+const PLAIN_BUTTON = `button[type=button]${SAFE}:not([aria-haspopup]):not([aria-expanded]):not([role=tab]):not(nav button):not(header button), button:not([type])${SAFE}:not(form button):not([aria-haspopup]):not([aria-expanded]):not([role=tab]):not(nav button):not(header button)`;
+const OPENS = /\b(open|view|details?|more|edit|terms|help|info|show|preview|filters?|settings|options|learn|read|see|change)\b/i;
+/** Never pressed: words of a button that buys, sends, removes or signs out (nothing is changed by these checks). */
+const CHANGES = /\b(delete|remove|buy|pay|order|checkout|log ?out|sign ?out|submit|send|save|confirm|add|subscribe|book|reset|clear)\b/i;
+
+/** Indexes (in `PLAIN_BUTTON` matches) of the plain buttons worth pressing to find a dialog, at most `max`. */
+export async function plainDialogButtons(page: Page, max: number): Promise<number[]> {
+    return page.evaluate(({ sel, opens, changes, max }) => {
+        const [shown] = [(el: Element) => Boolean((el as HTMLElement).checkVisibility?.()) && el.getBoundingClientRect().width > 1];
+        const closedDialog = Array.from(document.querySelectorAll("dialog,[role=dialog],[aria-modal=true]")).some((d) => !shown(d));
+        const out: number[] = [];
+        Array.from(document.querySelectorAll(sel)).forEach((b, i) => {
+            const words = `${b.getAttribute("aria-label") ?? ""} ${(b as HTMLElement).innerText ?? ""}`.trim();
+            if (out.length < max && shown(b) && words && !new RegExp(changes, "i").test(words) && (closedDialog || new RegExp(opens, "i").test(words))) out.push(i);
+        });
+        return out;
+    }, { sel: PLAIN_BUTTON, opens: OPENS.source, changes: CHANGES.source, max });
+}
+
+/** Dialogs opened by their own buttons (marked as dialog triggers, or plain buttons that may open one): detector 12 on each, then closed again. */
+export async function checkDialogs(page: Page, url: string, pressPlain: boolean): Promise<InteractionIssue[]> {
+    const marked = `[aria-haspopup=dialog]${SAFE}, [data-bs-toggle=modal]${SAFE}, [data-toggle=modal]${SAFE}, [commandfor][command=show-modal]${SAFE}`;
     const issues: InteractionIssue[] = [];
-    const n = Math.min(2, await page.locator(sel).count());
-    for (let i = 0; i < n; i++) {
+    // :visible on each: with several dialogs in the page, the first match may be a closed one.
+    const dialog = "dialog[open]:visible,[role=dialog]:visible,[aria-modal=true]:visible";
+    // Already open on load: detector 12 judged it with the page, and a press here would only find the same dialog.
+    if (await page.locator(dialog).first().isVisible().catch(() => false)) return issues;
+    const tries: Array<[string, number]> = [];
+    for (let i = 0; i < Math.min(2, await page.locator(marked).count()); i++) tries.push([marked, i]);
+    if (pressPlain) for (const i of await plainDialogButtons(page, 3)) tries.push([PLAIN_BUTTON, i]);
+    for (const [sel, i] of tries) {
         const loc = page.locator(sel).nth(i);
         if (!(await loc.isVisible().catch(() => false))) continue;
         const name = ((await loc.getAttribute("aria-label").catch(() => null)) || (await loc.innerText().catch(() => "")) || "the dialog button").trim().slice(0, 60);
         if (!(await press(page, sel, i, url))) continue;
-        const opened = await page.locator("dialog[open],[role=dialog],[aria-modal=true]").first().waitFor({ state: "visible", timeout: 1_000 }).then(() => true).catch(() => false);
+        const opened = await page.locator(dialog).first().waitFor({ state: "visible", timeout: 1_000 }).then(() => true).catch(() => false);
         if (!opened) continue;
         const steps = [`Tap "${name}"`, "Look at the dialog that opens"];
         for (const d of (await measureStable(page, { touch: true, openedDialog: true })).filter((x) => x.kind === "modal-overflow")) issues.push({ ...d, steps });
         await page.keyboard.press("Escape").catch(() => undefined);
         await page.waitForTimeout(200);
-        if (await page.locator("dialog[open],[role=dialog],[aria-modal=true]").first().isVisible().catch(() => false)) {
+        if (await page.locator(dialog).first().isVisible().catch(() => false)) {
             await page.goto(url, { waitUntil: "load" }).catch(() => undefined);
             await stabilise(page);
         }

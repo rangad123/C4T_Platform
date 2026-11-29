@@ -10,7 +10,7 @@ import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { cited, counted, firstLine, ids, listed } from "./util.js";
 
-const NAME: Record<string, string> = { lcp: "main content shown (LCP)", fcp: "first content shown (FCP)", ttfb: "server's first byte (TTFB)", load: "page fully loaded", cls: "layout shift (CLS)", weight: "page weight", requests: "requests" };
+const NAME: Record<string, string> = { lcp: "main content shown (LCP)", fcp: "first content shown (FCP)", ttfb: "server's first byte (TTFB)", load: "page fully loaded", cls: "layout shift (CLS)", tbt: "time blocked by scripts (TBT)", weight: "page weight", requests: "requests" };
 const fmt = (s: Sample) => (s.unit === "ms" ? `${Math.round(s.value)} ms` : s.unit === "bytes" ? `${(s.value / 1024).toFixed(s.value < 10240 ? 1 : 0)} KB` : s.unit === "score" ? s.value.toFixed(2) : `${s.value}${s.unit === "count" ? "" : ` ${s.unit}`}`);
 const fmtBudget = (s: Sample) => (s.budget === undefined ? "" : fmt({ ...s, value: s.budget }));
 const metric = (p: { metrics: Sample[] }, m: string) => p.metrics.find((x) => x.metric === m);
@@ -43,7 +43,7 @@ function pages(o: PerformanceOutcome, ev: EvidenceIndex): ReportSection {
                 ),
             );
     }
-    const cols = ["lcp", "fcp", "ttfb", "cls", "weight", "requests"];
+    const cols = ["lcp", "fcp", "ttfb", "cls", "tbt", "weight", "requests"];
     return {
         id: "perf-pages",
         kind: "results",
@@ -111,7 +111,7 @@ export const performanceSections: AgentSectionBuilder<PerformanceOutcome> = {
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.verdict === "not-measured")) out.push(...cited("fact", `${where(p)} was not measured: ${firstLine(p.note, 160) || "no measurement recorded"}.`, ids(ev.test({ testId: p.testId, jobId: p.jobId, label: p.title }))));
         for (const c of [...o.calls, ...o.load].filter((x) => x.verdict === "not-measured")) out.push(...cited("fact", `${c.endpoint} was not measured: ${firstLine(c.note, 160) || "no measurement recorded"}.`, ids(ev.test({ testId: c.testId, jobId: c.jobId, label: c.endpoint }))));
-        if (o.pages.length) out.push(claim("recommendation", "Timings are measured from where the runner ran, on the test environment; compare them with your production monitoring before acting on small differences.", [], "rules"));
+        if (o.pages.length) out.push(claim("recommendation", "Timings are measured in a test browser from where the runner ran, on the test environment, not from real visitors: a desktop-sized window with no network or processor slowdown (unless the budgets say slow-4g), and layout shifts counted only while the page loads. Responsiveness to taps and typing (INP) needs real visitors, so Total Blocking Time (TBT) stands in for it. Compare the timings with your production monitoring before acting on small differences.", [], "rules"));
         if (o.pages.length && !o.load.length) out.push(claim("recommendation", "No load check ran in these runs; turn on load checks for a run (never against production) to see how safe calls hold up with up to 10 users at once.", [], "rules"));
         if (o.load.length) out.push(claim("recommendation", "The load check is small by design (at most 10 users, 300 requests per call); it is not a stress or capacity test.", [], "rules"));
         return out;

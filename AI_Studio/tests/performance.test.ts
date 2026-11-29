@@ -33,6 +33,14 @@ const app = http.createServer((req, res) => {
     if (url === "/fast") return html("<h1>Fast</h1><p>Hello</p>");
     if (url === "/slow") return html("<h1>Slow server</h1><p>Hello</p>", 1000);
     if (url === "/shifty") return html('<h1 id="h">Shifty</h1><p>Some text that will move.</p><script>setTimeout(()=>{const b=document.createElement("div");b.style.cssText="height:300px;background:#ddd";b.textContent="late banner";document.body.insertBefore(b,document.getElementById("h"));},300)</script>');
+    // Busy: a 450 ms script task just after the first content shows (Total Blocking Time about 400 ms).
+    if (url === "/busy") return html('<h1>Busy</h1><p>Hello</p><script>setTimeout(()=>{const t=performance.now();while(performance.now()-t<450){}},100)</script>');
+    // Gated: a visitor is sent to the sign-in page (AI-5: its speed must not be reported as this page's).
+    if (url === "/gated") {
+        res.writeHead(302, { location: "/login?next=%2Fgated" });
+        return res.end();
+    }
+    if (url === "/login") return html('<h1>Sign in</h1><form><input name="email"><input name="password" type="password"><button>Sign in</button></form>');
     if (url === "/heavy") return html('<h1>Heavy</h1><script src="/_big.js"></script>');
     if (url === "/_big.js") {
         res.writeHead(200, { "content-type": "application/javascript" });
@@ -110,6 +118,8 @@ describe("page speed on a real app", () => {
             speedSpec("Slow server is slow", "/slow", "ttfb:300"),
             speedSpec("Shifting page is unstable", "/shifty", "cls:0.01"),
             speedSpec("Heavy page is heavy", "/heavy", "weight:200000"),
+            speedSpec("Busy page blocks", "/busy", "tbt:100"),
+            { ...speedSpec("Gated page is not measured", "/gated"), steps: [{ action: "navigate", url: "/gated" }, { action: "assert", check: "url", expected: "/gated" }, { action: "assert", check: "pageSpeed" }] },
         ];
         const res = await call("POST", `/api/projects/${projectId}/specs`, { specs, baseUrl: BASE });
         expect(res.status).toBe(202);
@@ -134,6 +144,17 @@ describe("page speed on a real app", () => {
         expect(heavy.validationStatus).toBe("NEEDS_REVIEW");
         expect(heavy.validationReason).toMatch(/downloads \d+ KB \(budget 195 KB\)/);
         expect(heavy.severity!.severity).toBe("low"); // weight is never more than a low finding
+
+        const busy = by["Busy page blocks"]!;
+        expect(busy.validationStatus).toBe("NEEDS_REVIEW");
+        expect(busy.validationReason).toMatch(/Scripts keep the page from answering taps and typing for \d+ ms after it first shows \(aim for under 100 ms\)/);
+        expect(by["Fast page is quick"]!.validationReason ?? "").not.toMatch(/Scripts keep the page/);
+
+        // Sent to the sign-in page: the address check stops it before any measurement, so it is never a speed result of the sign-in page.
+        const gated = by["Gated page is not measured"]!;
+        expect(gated.validationStatus).not.toBe("VALIDATED");
+        expect(gated.validationReason ?? "").not.toContain("Page speed check failed:");
+        expect(hits["/login"]).toBe(1);
     }, 240_000);
 
     it("loads each page three extra times from scratch, never reusing a cache", () => {
@@ -147,7 +168,9 @@ describe("page speed on a real app", () => {
         const first = (await call("GET", `/api/tests/${fast.id}/performance`)).body;
         expect(first.history).toHaveLength(1);
         const metrics = Object.fromEntries(first.latest.map((m: { metric: string; value: number; unit: string; budget?: number }) => [m.metric, m]));
-        expect(Object.keys(metrics)).toEqual(expect.arrayContaining(["ttfb", "fcp", "load", "weight", "requests"]));
+        expect(Object.keys(metrics)).toEqual(expect.arrayContaining(["ttfb", "fcp", "tbt", "load", "weight", "requests"]));
+        expect(metrics.tbt).toMatchObject({ unit: "ms", budget: 200 });
+        expect(metrics.tbt.value).toBeLessThan(100);
         expect(metrics.ttfb.value).toBeLessThan(500);
         expect(metrics.ttfb.unit).toBe("ms");
         expect(metrics.ttfb.budget).toBe(500);
