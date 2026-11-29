@@ -203,7 +203,8 @@ build_app() {
   # Chromium only, and no --with-deps: its libraries came with Puppeteer's Chrome.
   gentle npx playwright install chromium
   # Read-only check that the browser really starts (report PDFs need it); a failure is said, not fatal: runs happen on runners.
-  node scripts/chromium-starts.mjs \
+  # Node 24 and no secrets (gentle), and at most 2 minutes, so a browser that hangs cannot hold up the deploy.
+  gentle timeout 120 node scripts/chromium-starts.mjs \
     || echo "WARNING: Chromium did not start after install; report PDFs will fail. Run: sudo npx playwright install-deps chromium" >&2
 }
 
