@@ -69,6 +69,8 @@ export interface ComposeOptions {
 const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const CONF_RANK = { high: 0, medium: 1, low: 2 } as const;
 const FINISHED_WELL = new Set(["COMPLETED"]);
+/** Ended without finishing well (a stopped run ends as one of these too). */
+const ENDED = new Set(["FAILED", "PARTIALLY_COMPLETED"]);
 const STATUS_WORDS: Record<string, string> = {
     COMPLETED: "completed",
     PARTIALLY_COMPLETED: "partly completed",
@@ -155,7 +157,8 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
 
     const builderSections = builder?.sections(outcome, ev) ?? [];
     const folded = foldTopLevel(builderSections);
-    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length), ...reducedCoverage(covered, runRefs), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
+    const checked = checkedItems(ctx.agentId, outcome);
+    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length, checked), ...reducedCoverage(covered, runRefs), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
 
     const draft: AgentReport = {
         version: AGENT_REPORT_VERSION,
@@ -165,7 +168,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
         scope,
         summary: { headline: "", verdict, claims: [], author: "rules" },
         metrics,
-        sections: [scopeSection(scope, runIds, checkedItems(ctx.agentId, outcome)), ...folded.sections],
+        sections: [scopeSection(scope, runIds, checked), ...folded.sections],
         findings,
         recommendations: [...folded.recommendations, ...findingRecommendations(findings)],
         limitations,
@@ -185,7 +188,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     }
 
     draft.limitations.push(...emptyRunLimitation(draft, covered, runRefs));
-    draft.summary = rulesSummary(draft, headlineLine, runIds);
+    draft.summary = rulesSummary(draft, headlineLine, runIds, checked);
     if (opts.llm && parts.narrate) {
         // A failed or malformed AI call leaves the rules' summary; an exhausted AI budget is the caller's to report.
         const ai = await parts.narrate(opts.llm, draft).catch((e: unknown) => {
@@ -323,7 +326,7 @@ function resultsFallback(headline: string | null, runIds: string[]): ReportSecti
  * What the runs themselves limit: a run that stopped, failed or is still going, one run of several, no run at all. Runs that ended the
  * same way with the same message are said in one sentence ("Runs 1 and 2 failed before they finished; they reported: …").
  */
-function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[], single: boolean, allRuns: number): Claim[] {
+function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[], single: boolean, allRuns: number, checked: Checked): Claim[] {
     if (!covered.length) return [claim("recommendation", "Nothing has been checked yet: run this agent to get results.", [], "rules")];
     const groups = new Map<string, { how: string; error: string | null; numbers: number[]; refs: string[] }>();
     covered.forEach(({ job, number }, i) => {
@@ -337,25 +340,36 @@ function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs
         groups.set(k, g);
     });
     const out: Claim[] = [];
+    const none = nothingTested(checked);
     for (const g of groups.values()) {
         const many = g.numbers.length > 1;
+        const they = many ? "they" : "it";
         const runs = runsLabel(g.numbers);
         const said = g.error ? ` ${many ? "They" : "It"} reported: ${g.error}` : "";
+        // A partly completed run usually only had tests that failed or need review: "no result" is said only when a planned check has none.
+        if (g.how === "partial" && checked.missing === 0 && !said) continue;
         const text =
             g.how === "stopped"
-                ? `${runs} ${many ? "were" : "was"} stopped before ${many ? "they" : "it"} finished; what ${many ? "they" : "it"} had not reached is not checked.${said}`
+                ? none
+                    ? `${runs} ${many ? "were" : "was"} stopped before any ${checked.noun} had a result, so nothing was tested.${said}`
+                    : `${runs} ${many ? "were" : "was"} stopped before ${they} finished; what ${they} had not reached is not checked.${said}`
                 : g.how === "not-started"
                   ? `${runs} did not start: a check before the run found something missing, so nothing was tested and no AI was used.${g.error ? ` ${g.error}` : ""}`
                   : g.how === "partial"
-                  ? `${runs} only partly completed, so some planned checks have no result.${said}`
+                  ? `${runs} only partly completed${checked.missing ? `, so ${counted(checked.missing, `planned ${checked.noun}`, `planned ${checked.plural}`)} ${checked.missing === 1 ? "has" : "have"} no result` : ""}.${said}`
                   : g.how === "failed"
-                    ? `${runs} failed before ${many ? "they" : "it"} finished; the results cover only what ${many ? "they" : "it"} checked first.${said}`
+                    ? none
+                        ? `${runs} failed before any ${checked.noun} had a result, so nothing was tested.${said}`
+                        : `${runs} failed before ${they} finished; the results cover only what ${they} checked first.${said}`
                     : `${runs} ${many ? "are" : "is"} still running; this report shows what has been saved so far.`;
         out.push(claim("fact", text, g.refs, "rules"));
     }
     if (single && allRuns > 1) out.push(claim("fact", `This is one run of ${allRuns}; items checked only in other runs are not in this report.`, [runRefs[0]!.id], "rules"));
     return out;
 }
+type Checked = ReturnType<typeof checkedItems>;
+/** Nothing has a result: the outcome names nothing it checked, and it is an outcome that says what it planned (`missing` known). */
+const nothingTested = (c: Checked) => c.missing !== undefined && c.items.length === 0;
 
 /** What the runs could not cover because an optional requirement was missing (preflight "degraded"): one sentence per run and coverage. */
 function reducedCoverage(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[]): Claim[] {
@@ -412,10 +426,10 @@ const oneLine = (s: string) => {
  * The executive summary from the rules: one sentence that says what to do, then what was found, the most serious items by name, and what
  * the result does not cover. No claim here is new: each restates a finding, a limitation or the run counts, with their evidence.
  */
-export function rulesSummary(r: AgentReport, headline: string | null, runIds: string[]): AgentReport["summary"] {
+export function rulesSummary(r: AgentReport, headline: string | null, runIds: string[], checked: Checked): AgentReport["summary"] {
     const f = r.findings;
-    const serious = f.filter((x) => x.severity === "critical" || x.severity === "high");
     const verified = f.filter((x) => x.verified);
+    const facts = f.filter((x) => !x.verified && x.ruleBased);
     const top = f.slice(0, 3);
     const claims: Claim[] = [];
     let line: string;
@@ -425,7 +439,7 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
             break;
         case "problems-found":
             line = f.length
-                ? `${counted(f.length, "problem")} ${f.length === 1 ? "needs" : "need"} attention${serious.length ? `, ${serious.length === f.length ? (f.length === 1 ? "and it is" : "all") : `${serious.length} of them`} serious` : ""}; start with ${quoteTitle(top[0]!.title)}.`
+                ? `${counted(f.length, "problem")} ${f.length === 1 ? "needs" : "need"} attention${severityMix(f)}; start with ${quoteTitle(top[0]!.title)}.`
                 : `The checks found problems that need attention${headline ? ` (${headline})` : ""}.`;
             break;
         case "incomplete":
@@ -433,14 +447,19 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
                 ? `${counted(f.length, "problem")} found so far, but the run did not finish, so the result is partial; start with ${quoteTitle(top[0]!.title)}.`
                 : r.scope.runs.every((x) => FINISHED_WELL.has(x.status))
                   ? "The run finished but left nothing to report, so this is not a clean result: see the limitations."
-                  : unfinishedHeadline(r.scope.runs);
+                  : unfinishedHeadline(r.scope.runs, nothingTested(checked) ? checked.noun : null);
             break;
         default:
             line = "No problems found in what was checked.";
     }
     if (headline && runIds.length) claims.push(claim("fact", `${capital(headline)}.`, runIds, "rules"));
     if (f.length) {
-        const parts = [verified.length ? `${verified.length} verified (seen failing the same way again)` : "", f.length - verified.length ? `${f.length - verified.length} not verified yet` : ""].filter(Boolean);
+        const open = f.length - verified.length - facts.length;
+        const parts = [
+            verified.length ? `${verified.length} verified (seen failing the same way again)` : "",
+            facts.length ? `${counted(facts.length, "rule-based fact")} (a fixed rule's result, which needs no replay)` : "",
+            open ? `${open} not verified yet` : "",
+        ].filter(Boolean);
         const ev = [...new Set(f.flatMap((x) => x.evidence))].slice(0, 12);
         if (ev.length) claims.push(claim("fact", `Of the ${counted(f.length, "problem")}: ${listWords(parts)}.`, ev, "rules"));
     }
@@ -448,17 +467,35 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
         if (!x.evidence.length) continue;
         const named = x.affected.filter((a) => !x.title.includes(a));
         const where = named.length ? ` (${listWords(named, 3)})` : "";
-        const sev = x.severity ? `${capital(x.severity)}: ` : "";
+        const sev = x.severity ? `${capital(x.severityLabel ?? x.severity)}: ` : "";
         // The impact stays with the finding (said once); the summary names the problem, how serious, and where.
         claims.push(claim("observation", `${sev}${x.title.replace(/[.\s]+$/, "")}${where}.`, x.evidence.slice(0, 6), "rules"));
     }
     return { headline: line, verdict: r.summary.verdict, claims: dedupeClaims(claims).slice(0, 5), author: "rules" };
 }
-/** A run that did not finish and found nothing: lead with that, never with "No problems found" (RQ-FIX1). */
-function unfinishedHeadline(runs: AgentReport["scope"]["runs"]): string {
+/**
+ * How serious the problems are, by the agent's own severity names, worst first: " (3 critical and 2 serious)"; empty when none is rated.
+ */
+function severityMix(f: readonly ReportFinding[]): string {
+    const by = new Map<string, number>();
+    for (const x of [...f].sort((a, b) => (a.severity ? SEV_RANK[a.severity] : 4) - (b.severity ? SEV_RANK[b.severity] : 4)))
+        if (x.severity) by.set(x.severityLabel ?? x.severity, (by.get(x.severityLabel ?? x.severity) ?? 0) + 1);
+    const rated = [...by.values()].reduce((n, k) => n + k, 0);
+    if (!rated) return "";
+    const unrated = f.length - rated;
+    return ` (${listWords([...[...by].map(([label, n]) => `${n} ${label}`), ...(unrated ? [`${unrated} not rated`] : [])])})`;
+}
+
+/**
+ * A run that did not finish and found nothing: lead with that, never with "No problems found" (RQ-FIX1). When nothing has a result
+ * (`noun`: what the agent checks), say that nothing was tested, never "no problem was found".
+ */
+function unfinishedHeadline(runs: AgentReport["scope"]["runs"], noun: string | null): string {
     const open = runs.filter((x) => !FINISHED_WELL.has(x.status)).map((x) => x.number);
     const many = open.length > 1;
     const who = open.length ? runsLabel(open) : "The run";
+    if (noun && runs.every((x) => FINISHED_WELL.has(x.status) || ENDED.has(x.status)))
+        return `Nothing was tested: ${lowerFirst(who)} ended before any ${noun} had a result. See the limitations for what ${many ? "they" : "it"} reported.`;
     return `${who} did not finish, so this is not a clean result: see the limitations for what ${many ? "they" : "it"} reported. No problem was found before ${many ? "they" : "it"} stopped.`;
 }
 /** "Accessibility testing" → "accessibility testing"; "API testing" stays (an acronym). */
@@ -555,7 +592,8 @@ function dropUntraceable(r: AgentReport, problems: string[]): void {
 function tidy(r: AgentReport): void {
     // Test-runner text in a rules sentence ("Error: expect(received).toBe(expected)", "Timeout 10000ms exceeded", the repair note) is said
     // in plain words. AI and person sentences are theirs; evidence excerpts stay as recorded.
-    for (const c of allClaims(r)) if (c.author === "rules") c.text = plainWords(c.text, 2000);
+    // A shortened reason ends in "…": the sentence around it does not add a full stop after it ("…." reads as a doubled ellipsis).
+    for (const c of allClaims(r)) if (c.author === "rules") c.text = plainWords(c.text, 2000).replace(/…\.(?=\s|$)/g, "…");
     const seenIds = new Set<string>();
     r.sections = r.sections
         .filter((s) => !seenIds.has(s.id) && (seenIds.add(s.id), true))
@@ -575,7 +613,9 @@ function tidy(r: AgentReport): void {
     // A finding is listed in one section: the first that names it.
     const listed = new Set<string>();
     for (const s of r.sections) if (s.findings) s.findings = s.findings.filter((id) => !listed.has(id) && (listed.add(id), true));
-    r.sections = r.sections.filter((s) => s.claims.length || s.table?.rows.length || s.findings?.length);
+    // A table with no rows (a clean run's "problems by kind") is only its headers: left out, the section's sentence says it.
+    for (const s of r.sections) if (s.table && !s.table.rows.length) delete s.table;
+    r.sections = r.sections.filter((s) => s.claims.length || s.table || s.findings?.length);
     // Every finding is in some section: one the builder left unplaced goes into a "Findings" section.
     const placed = new Set(r.sections.flatMap((s) => s.findings ?? []));
     const loose = r.findings.filter((f) => !placed.has(f.id)).map((f) => f.id);

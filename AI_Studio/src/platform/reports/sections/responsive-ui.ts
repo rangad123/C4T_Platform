@@ -13,6 +13,9 @@ import { cited, counted, firstLine, ids, listed } from "./util.js";
 
 const sizeLabel = (v: Viewport | undefined) => (v ? `${v.label} (${v.width}×${v.height})` : "an unknown size");
 const shotRef = (ev: EvidenceIndex, id: string | null, label: string) => (id ? ev.artifact(id, label) : undefined);
+/** The report's runs, for a cell that kept no picture and names no run (a repeat at a size that could not start). */
+const runsOf = (ev: EvidenceIndex) => ids(ev.runIds.map((j) => ev.run(j, "The run that tried these sizes")));
+const orRuns = (refs: string[], ev: EvidenceIndex) => (refs.length ? refs : runsOf(ev));
 const cellsAt = (o: ResponsiveOutcome, v: string) => o.pages.flatMap((p) => (p.cells[v] ? [{ path: p.path, c: p.cells[v]! }] : []));
 const judged = (c: GridCell) => c.status === "same" || c.status === "changed" || c.status === "passed" || c.status === "failed" || c.status === "checked" || c.status === "problems";
 const dims = (v: { width: number; height: number }) => `${v.width}×${v.height}`;
@@ -54,13 +57,6 @@ function sizes(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection {
             `${counted(pages.length, "page")} tested on ${counted(ran.length, "screen size")}: ${listed(ran.map((v) => sizeLabel(v)), 10)}.`,
             ids(pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => RAN.has(c.status)).slice(0, 1).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${v}`))), o.findings.flatMap((f) => f.shots.slice(0, 1).map((s) => shotRef(ev, s.artifactId, `${f.path} at ${dims(f.viewport)}`)))),
         ),
-        ...(untried.length
-            ? cited(
-                  "fact",
-                  `Nothing ran at ${listed(untried.map((v) => sizeLabel(v)), 10)}, so ${untried.length === 1 ? "that size is" : "those sizes are"} not tested: the reasons are under the limitations.`,
-                  ids(o.notStarted.map((n) => ev.run(n.jobId, "The run that did not start")), untried.flatMap((v) => cellsAt(o, v.id).map(({ path, c }) => shotRef(ev, c.shot, `${path} at ${v.label}`)))),
-              )
-            : []),
         ...(unjudged.length
             ? cited(
                   "observation",
@@ -291,21 +287,48 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
         const pending = o.pages.filter((p) => p.cells.desktop?.status === "changed" && !p.cells.desktop.finding?.verified);
         if (pending.length)
             out.push(...cited("fact", `${counted(pending.length, "page")} look${pending.length === 1 ? "s" : ""} different on desktop but the change is not verified yet, so ${pending.length === 1 ? "it is" : "they are"} not counted as layout issues: ${listed(pending.map((p) => p.path))}.`, ids(pending.map((p) => shotRef(ev, p.cells.desktop!.shot, `${p.path} on desktop`)))));
-        // Could not run: one line per size and reason (an engine that is missing stops every page at that size the same way).
-        const cannot = new Map<string, { at: string; reason: string; paths: string[]; refs: string[] }>();
+        // Sizes never checked: nothing ran there, so the report says so as a limitation, with how much of the grid that is (P3).
+        const untried = o.viewports.filter((v) => !testedSizes(o).includes(v) && cellsAt(o, v.id).length);
+        if (untried.length) {
+            const cells = untried.reduce((n, v) => n + cellsAt(o, v.id).length, 0);
+            const total = o.pages.reduce((n, p) => n + Object.keys(p.cells).length, 0);
+            const why = untried.some((v) => cellsAt(o, v.id).some(({ c }) => c.status === "could-not-run"));
+            out.push(
+                ...cited(
+                    "fact",
+                    `${listed(untried.map((v) => sizeLabel(v)), 10)} ${untried.length === 1 ? "was" : "were"} never checked: nothing ran at ${untried.length === 1 ? "that size" : "those sizes"} (${cells} of ${total} page and size combinations), so the result says nothing about ${untried.length === 1 ? "it" : "them"}.${why ? " Why is said below." : ""}`,
+                    orRuns(ids(o.notStarted.map((n) => ev.run(n.jobId, "The run that did not start")), untried.flatMap((v) => cellsAt(o, v.id).map(({ path, c }) => shotRef(ev, c.shot, `${path} at ${v.label}`) ?? (c.jobId ? ev.run(c.jobId, "The run that could not test it") : undefined)))), ev),
+                ),
+            );
+        }
+        // Could not run and failed: one line per size, result and reason (an engine that is missing stops every page at that size the
+        // same way). A failed check (the page would not settle, the sign-in failed) is not judged either, but it is no environment fault.
+        const groups = new Map<string, { at: string; failed: boolean; reason: string; paths: string[]; refs: string[] }>();
         for (const p of o.pages)
             for (const [vid, c] of Object.entries(p.cells)) {
-                if (c.status !== "could-not-run") continue;
+                const failed = c.status === "failed" && !o.issues.some((i) => i.path === p.path && i.viewport === vid);
+                if (c.status !== "could-not-run" && !failed) continue;
                 const v = o.viewports.find((x) => x.id === vid);
-                const reason = firstLine(c.reason, 160) || "no reason recorded";
-                const g = cannot.get(`${vid}|${reason}`) ?? { at: v ? `${v.label} (${dims(v)})` : vid, reason, paths: [], refs: [] };
+                const reason = firstLine(c.reason, 300) || "no reason recorded";
+                const k = `${vid}|${failed}|${reason}`;
+                const g = groups.get(k) ?? { at: v ? `${v.label} (${dims(v)})` : vid, failed, reason, paths: [], refs: [] };
                 g.paths.push(p.path);
                 // A layout-check cell keeps no picture: its run's record is the evidence that it could not run.
                 g.refs.push(...ids(shotRef(ev, c.shot, `${p.path} at ${vid}`), c.jobId ? ev.run(c.jobId, "The run that could not test it") : undefined));
-                cannot.set(`${vid}|${reason}`, g);
+                groups.set(k, g);
             }
-        for (const g of cannot.values())
-            out.push(...cited("fact", `${listed(g.paths)} at ${g.at} could not run, so ${g.paths.length === 1 ? "it is" : "they are"} not tested: ${g.reason}. This is a problem of the test environment, not of the application.`, [...new Set(g.refs)]));
+        for (const g of groups.values()) {
+            const one = g.paths.length === 1;
+            out.push(
+                ...cited(
+                    "fact",
+                    g.failed
+                        ? `${listed(g.paths)} at ${g.at} failed, so ${one ? "its" : "their"} layout there is not judged: ${g.reason}.`
+                        : `${listed(g.paths)} at ${g.at} could not run, so ${one ? "it is" : "they are"} not tested: ${g.reason}. This is a problem of the test environment, not of the application.`,
+                    orRuns([...new Set(g.refs)], ev),
+                ),
+            );
+        }
         const pictured = o.pages.reduce((n, p) => n + Object.values(p.cells).filter((c) => c.status === "pictured").length, 0);
         if (pictured) out.push(claim("recommendation", `Look through the ${counted(pictured, "picture")} kept at the smaller sizes: they are not compared with anything, so only a person can spot a layout defect in them.`, [], "rules"));
         return out;
@@ -333,6 +356,7 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
         if (o.notStarted.length && !testedPages(o).length) return "not-run";
         if (o.notStarted.length) return "incomplete";
         const cells = o.pages.flatMap((p) => Object.values(p.cells));
-        return !cells.length || cells.some((c) => !judged(c)) ? "incomplete" : "no-problems-found";
+        // A failed check that is no layout issue (a desktop check that failed) judged nothing: never a clean result.
+        return !cells.length || cells.some((c) => !judged(c) || c.status === "failed") ? "incomplete" : "no-problems-found";
     },
 };

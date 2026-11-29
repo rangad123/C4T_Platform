@@ -65,7 +65,7 @@ const cell = (s: unknown, max: number = L.field) => unmarked(redactText(String(s
 export function narrativeFacts(r: AgentReport): string[] {
     const findings = r.findings.slice(0, L.findings).map(
         (f, i) =>
-            `finding ${i + 1}: ${cell(f.title)} | severity ${f.severity ?? "not rated"} | ${f.verified ? "verified" : "not verified"}${f.stateLabel ? ` (${cell(f.stateLabel, 40)})` : ""}${f.affected.length ? ` | affects ${f.affected.slice(0, 4).map((a) => cell(a, 120)).join(", ")}` : ""}${f.reproduction ? ` | ${f.reproduction.same} of ${f.reproduction.of} attempts failed the same way` : ""} | evidence ${f.evidence.slice(0, L.refsPerFinding).join(", ") || "none"}`,
+            `finding ${i + 1}: ${cell(f.title)} | severity ${f.severity ?? "not rated"} | ${f.verified ? "verified" : f.ruleBased ? "rule-based fact, needs no replay" : "not verified"}${f.stateLabel ? ` (${cell(f.stateLabel, 40)})` : ""}${f.affected.length ? ` | affects ${f.affected.slice(0, 4).map((a) => cell(a, 120)).join(", ")}` : ""}${f.reproduction ? ` | ${f.reproduction.same} of ${f.reproduction.of} attempts failed the same way` : ""} | evidence ${f.evidence.slice(0, L.refsPerFinding).join(", ") || "none"}`,
     );
     const analysis = r.sections.filter((s) => s.kind === "analysis").flatMap((s) => s.claims.map((c) => `${c.kind}: ${cell(c.text, 400)} [${c.evidence.slice(0, 4).join(", ")}]`));
     const metrics = Object.entries(r.metrics).map(([k, v]) => `${cell(k, 40)} = ${v}`);

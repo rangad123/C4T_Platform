@@ -171,6 +171,6 @@ describe("the Responsive UI Testing Agent's outcome", () => {
 
     it("says on the Workspace card what it found; /orders and /help never ran, so they are not counted as tested (PF4)", async () => {
         const ws = await call(`/api/projects/${pid}/workspace`);
-        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 4 pages on 4 screen sizes (2 pages not tested)");
+        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 4 pages on 3 screen sizes plus 1 size only pictured (2 pages not tested)");
     });
 });

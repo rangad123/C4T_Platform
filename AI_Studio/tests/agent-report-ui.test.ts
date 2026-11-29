@@ -169,6 +169,41 @@ describe("an agent's report on its page", () => {
         }
     });
 
+    it("RQ-FIX2: at 390 px a wide table keeps readable columns and scrolls in its box; a rule-based fact is not \"Not verified\"; a listed next step is linked, not repeated", async () => {
+        const base = sampleReport({ agentId: "accessibility" });
+        const wide = { key: "size", label: "Screen size" };
+        const cols = [wide, ...["Same as approved", "Changed", "Pictured, not compared", "Failed", "Layout checked, no problem", "Layout problems", "Could not run or not checked"].map((label, i) => ({ key: `c${i}`, label, align: "right" as const }))];
+        const full = sampleReport({
+            agentId: "accessibility",
+            sections: [...base.sections, { id: "sizes", kind: "coverage", title: "Screen sizes tried", claims: [], table: { columns: cols, rows: [{ cells: { size: "Browser Desktop (1280×800)", c0: 10, c1: 0, c2: 0, c3: 0, c4: 0, c5: 0, c6: 4 } }] } }],
+            findings: [{ ...base.findings[0]!, severity: "high", severityLabel: "serious", verified: false, ruleBased: true, stateLabel: null, recommendation: null }],
+            recommendations: [{ id: "c8", kind: "recommendation", text: "Return the total in every order answer (for “POST /orders leaves out the total”).", evidence: ["req:t1:1"], author: "rules", findingIds: ["f1"] }],
+        });
+        await page.route("**/workspace/accessibility/report?format=json*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(full) }));
+        try {
+            await page.setViewportSize({ width: 390, height: 900 });
+            await visit(routes.projectAgent(pid, "accessibility"));
+            const rep = page.getByTestId("agent-report");
+            await pwExpect(rep.locator(".rep-table")).toHaveCount(2);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+            // Production had 35–44 px first columns that broke "Screen size" one letter per line.
+            const widths = await rep.locator(".rep-table").evaluateAll((ts) => ts.map((t) => Math.round(t.querySelector("th")!.getBoundingClientRect().width)));
+            for (const w of widths) expect(w).toBeGreaterThanOrEqual(70);
+            const card = rep.locator(".rep-finding").first();
+            await pwExpect(card.locator("summary")).toContainText("Serious");
+            await pwExpect(card.locator("summary")).toContainText("Rule-based fact, needs no replay");
+            await pwExpect(card).not.toContainText("Not verified");
+            // The step is said once, under What to do next; the card links to it.
+            await pwExpect(rep.getByText("Return the total in every order answer", { exact: false })).toHaveCount(1);
+            await card.getByRole("button", { name: "Next step 1" }).click();
+            await pwExpect(rep.locator("#rep-next-1")).toBeInViewport();
+            await shot("rq-fix2-390.png");
+        } finally {
+            await page.setViewportSize({ width: 1280, height: 900 });
+            await page.unroute("**/workspace/accessibility/report?format=json*");
+        }
+    });
+
     it("the Security outcome shows a finding of its behaviour checks with what was expected and found", async () => {
         const check = { testId: "t-b1", testKey: "SEC-001", title: "The sign-in answer leaks the password hash", area: "behaviour", layer: "api", result: "problem", reason: "The answer carried a password hash.", finding: { id: "f-b1", state: "confirmed", label: "Confirmed", verified: true }, severity: "high", problems: [], requested: [], jobId: run1, dismissed: null };
         const finding = { id: "f-b1", testId: "t-b1", testKey: "SEC-001", title: check.title, area: "behaviour", label: "Confirmed", severity: "high", expected: "No secret in an API answer", observed: "passwordHash was in the answer", steps: ["Sign in", "Read the answer"], reproduced: { same: 2, of: 2 } };

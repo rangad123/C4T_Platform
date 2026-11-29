@@ -95,6 +95,11 @@ export interface SecurityOutcome {
  * (engine/findings/lifecycle.ts). Reproduced alone is not yet.
  */
 export const VERIFIED_STATES: readonly FindingState[] = ["confirmed", "classified", "reported"];
+/**
+ * Access and behaviour problems depend on the accounts' and data's state, so they count once a replay verifies them; headers and exposed
+ * files are judged by fixed rules, so what they find is a fact at once (the report's `ruleBased`).
+ */
+export const isStateful = (area: SecurityArea) => area === "access" || area === "behaviour";
 const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
 
 /**
@@ -190,7 +195,7 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
         const f = findingOf.get(t.id);
         const verified = f !== undefined && VERIFIED_STATES.includes(f.state);
         const reason = own ? own.reason : result === "problem" || result === "could-not-check" ? redactText(t.validationReason ?? "", 1500) || null : null;
-        const stateful = area === "access" || area === "behaviour";
+        const stateful = isStateful(area);
         const problems = result === "problem" && !stateful ? problemsOf(reason ?? "") : [];
         // An access message's severity defaults to low, as parseAccessReason judges it.
         const severity = result !== "problem" ? null : stateful ? ((SEVERITIES as readonly string[]).includes(f?.severity ?? "") ? (f!.severity as Severity) : ((area === "access" ? parseAccessReason(reason ?? "") : worstTag(reason ?? "")) ?? "low")) : (worstTag(reason ?? "") ?? null);

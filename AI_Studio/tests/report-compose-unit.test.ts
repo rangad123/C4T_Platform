@@ -135,7 +135,7 @@ describe("composeAgentReport", () => {
         expect(r.scope.objective).toMatch(/API document/);
         expect(r.findings.map((f) => f.id)).toEqual(["check:t2", "f-1"]); // critical before high; the repeat merged
         expect(r.summary.author).toBe("rules");
-        expect(r.summary.headline).toBe("2 problems need attention, all serious; start with “The profile answer holds a password field”.");
+        expect(r.summary.headline).toBe("2 problems need attention (1 critical and 1 high); start with “The profile answer holds a password field”.");
         expect(r.sections[0]!.id).toBe("scope");
         expect(r.sections.map((s) => s.kind)).not.toContain("limitations");
         expect(r.limitations.map((l) => l.text)).toEqual(["Run 2 was stopped before it finished; what it had not reached is not checked.", "Calls that change data were not sent."]);
@@ -203,8 +203,9 @@ describe("composeAgentReport", () => {
         const quiet: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((x) => x.id), tests: [], findings: [] }) };
         const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ sections: { api: clean }, outcomes: { api: quiet } })))!;
         expect(r.summary.verdict).toBe("incomplete");
-        // RQ-FIX1: a run that did not finish never leads with "No problems found"; the limitations say why.
-        expect(r.summary.headline).toBe("Run 2 did not finish, so this is not a clean result: see the limitations for what it reported. No problem was found before it stopped.");
+        // RQ-FIX1: a run that did not finish never leads with "No problems found"; the limitations say why. RQ-FIX2 (P4): the outcome holds
+        // no API call with a result, so it says nothing was tested.
+        expect(r.summary.headline).toBe("Nothing was tested: run 2 ended before any API call had a result. See the limitations for what it reported.");
     });
 
     it("a failed run with nothing found leads with the failure, never with \"No problems found\", and its limitation says what it reported (RQ-FIX1)", async () => {
@@ -214,8 +215,9 @@ describe("composeAgentReport", () => {
         const r = (await composeAgentReport(ctx(failed), { now: NOW }, parts({ sections: { api: clean }, outcomes: { api: quiet } })))!;
         expect(r.summary.verdict).toBe("incomplete");
         expect(r.summary.headline).not.toMatch(/^No problems/);
-        expect(r.summary.headline).toMatch(/^Run 1 did not finish, so this is not a clean result/);
-        expect(r.limitations.map((l) => l.text)).toEqual(["Run 1 failed before it finished; the results cover only what it checked first. It reported: The application could not be reached."]);
+        // RQ-FIX2 (P4): nothing has a result, so never "the results cover only what it checked first".
+        expect(r.summary.headline).toMatch(/^Nothing was tested: run 1 ended before any API call had a result/);
+        expect(r.limitations.map((l) => l.text)).toEqual(["Run 1 failed before any API call had a result, so nothing was tested. It reported: The application could not be reached."]);
     });
 
     it("an empty finished run's headline points to a limitation that names the run (RQ-FIX1, VERIFY.md D1)", async () => {

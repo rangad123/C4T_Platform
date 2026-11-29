@@ -69,7 +69,8 @@ export function renderAgentReportHtml(r: AgentReport, opts: AgentReportHtmlOptio
     // A next step listed under What to do next is said there once; each finding it covers links to it by number.
     const nextNo = new Map(r.recommendations.map((c, i) => [c, i + 1]));
     const finding = (f: ReportFinding, n: number) => {
-        const meta = [f.stateLabel, f.verified ? "Verified" : "Not verified", f.confidence ? `${cap(f.confidence)} confidence` : null].filter(Boolean).join(" · ");
+        // A rule-based fact needs no replay: never "Not verified" (as the web's AgentReportView).
+        const meta = [f.stateLabel, f.verified ? "Verified" : f.ruleBased ? "Rule-based fact, needs no replay" : "Not verified", f.confidence ? `${cap(f.confidence)} confidence` : null].filter(Boolean).join(" · ");
         const dl: string[] = [];
         if (f.affected.length) dl.push(`<dt>Affected</dt><dd>${f.affected.map((a) => `<span class="mono">${esc(a)}</span>`).join(", ")}</dd>`);
         if (f.impact) dl.push(`<dt>Impact</dt><dd>${esc(f.impact.text)}${cites(f.impact.evidence)}</dd>`);
@@ -79,7 +80,7 @@ export function renderAgentReportHtml(r: AgentReport, opts: AgentReportHtmlOptio
         const restates = f.reproduction?.of && f.confidenceBasis?.includes(`${f.reproduction.same} of ${f.reproduction.of}`);
         if (f.confidenceBasis && !restates) dl.push(`<dt>Confidence basis</dt><dd>${esc(f.confidenceBasis)}</dd>`);
         if (f.reproduction?.of) dl.push(`<dt>Repeated</dt><dd>Failed the same way ${f.reproduction.same} of ${f.reproduction.of} times</dd>`);
-        return `<article class="finding" id="f-${n}"><header><span class="sev sev-${f.severity ?? "none"}">${esc(f.severity ? cap(f.severity) : "No severity")}</span> <strong>${esc(f.title)}</strong></header>
+        return `<article class="finding" id="f-${n}"><header><span class="sev sev-${f.severity ?? "none"}">${esc(f.severity ? cap(f.severityLabel ?? f.severity) : "No severity")}</span> <strong>${esc(f.title)}</strong></header>
 <p class="mute">${esc(meta)}</p>${dl.length ? `<dl>${dl.join("")}</dl>` : ""}${claims(f.claims)}${f.steps.length ? `<p class="h4">Steps to reproduce</p><ol>${f.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}${nextFor(f).map((c) => (nextNo.has(c) ? `<dl class="next"><dt>What to do</dt><dd><a href="#n-${nextNo.get(c)}">Next step ${nextNo.get(c)}</a></dd></dl>` : `<p class="next"><strong>What to do:</strong> ${esc(c.text)}${cites(c.evidence)}</p>`)).join("")}${f.evidence.length ? `<p class="mute">Evidence:${cites(f.evidence)}</p>` : ""}</article>`;
     };
     const findingNo = new Map(r.findings.map((f, i) => [f.id, i + 1]));

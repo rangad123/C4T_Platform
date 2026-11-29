@@ -35,7 +35,8 @@ export interface EvidenceIndex {
     response(x: { testId: string; jobId: string; n: number; line: string }): EvidenceRef | undefined;
     step(x: { testId: string; jobId: string; step: number; text: string }): EvidenceRef | undefined;
     metric(x: { testId: string; jobId: string; name: string; value: string }): EvidenceRef | undefined;
-    check(x: { testId: string; jobId: string; kind?: "check" | "axe-rule" | "console"; key: string; text: string }): EvidenceRef | undefined;
+    /** `label`: what the reader sees; the key when left out. */
+    check(x: { testId: string; jobId: string; kind?: "check" | "axe-rule" | "console"; key: string; text: string; label?: string }): EvidenceRef | undefined;
     test(x: { testId: string; jobId: string; label: string }): EvidenceRef | undefined;
     /** A candidate finding one of these runs saw (its first or last run); undefined otherwise. */
     finding(f: Pick<CandidateFindingRecord, "id" | "testId" | "firstJobId" | "lastJobId">, label: string): EvidenceRef | undefined;
@@ -148,7 +149,7 @@ export async function evidenceIndex(p: Pick<Platform, "sql">, projectId: string,
         response: (x) => fact("response", `res:${x.testId}:${short(x.jobId)}:${x.n}`, x, `Answer ${x.n}, ${run(x.jobId)}`, x.line),
         step: (x) => fact("step", `step:${x.testId}:${short(x.jobId)}:${x.step}`, x, `Step ${x.step}, ${run(x.jobId)}`, x.text),
         metric: (x) => fact("metric", `metric:${x.testId}:${short(x.jobId)}:${x.name}`, x, `${x.name}, ${run(x.jobId)}`, `${x.name}: ${x.value}`),
-        check: (x) => fact(x.kind ?? "check", `${x.kind ?? "check"}:${x.testId}:${short(x.jobId)}:${x.key}`, x, `${x.key}, ${run(x.jobId)}`, x.text),
+        check: (x) => fact(x.kind ?? "check", `${x.kind ?? "check"}:${x.testId}:${short(x.jobId)}:${x.key}`, x, `${x.label ?? x.key}, ${run(x.jobId)}`, x.text),
         test: (x) => (mine(x.testId, x.jobId) ? put({ id: `test:${x.testId}:${short(x.jobId)}`, kind: "test", jobId: x.jobId, agentId, label: mask(x.label, 200), testId: x.testId, href: `#/tests/${x.testId}` }) : undefined),
         finding: (f, label) => {
             const jobId = [f.lastJobId, f.firstJobId].find((j): j is string => j !== null && runs.has(j));

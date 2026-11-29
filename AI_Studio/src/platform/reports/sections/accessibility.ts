@@ -1,7 +1,8 @@
 /**
  * Accessibility report sections: which WCAG rules the pages break, on which pages and elements, what each impact level means for the
  * people affected, and the fix each rule asks for. One finding per rule broken (its pages and elements), from the axe audits of this
- * agent's runs; axe's results are rule-based facts, not verified by replay, so `verified` stays false.
+ * agent's runs; axe's results are rule-based facts (`ruleBased`): they need no replay, so `verified` stays false and they are never
+ * "not verified". Each keeps axe's own impact word (`severityLabel`: critical, serious, moderate, minor).
  */
 import type { A11yImpact } from "../../../engine/a11y/audit.js";
 import type { A11yIssue, A11yPage, AccessibilityOutcome } from "../../agent-outcomes/accessibility.js";
@@ -95,15 +96,17 @@ function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][
         id: `rule:${rule.rule}`,
         title: `${rule.help} (${rule.rule})`,
         severity: SEVERITY[rule.severity],
+        severityLabel: rule.severity,
         severityBasis: `axe impact "${rule.severity}"`,
         impact: cited("observation", `${counted(rule.elements, "element")} on ${counted(rule.pages, "page")} ${rule.elements === 1 ? "breaks" : "break"} this rule; a "${rule.severity}" issue ${IMPACT[rule.severity]}.`, refs)[0] ?? null,
         confidence: null,
-        confidenceBasis: "An automated axe rule result (rule-based, not AI judgement); not verified by replay",
+        confidenceBasis: "An automated axe rule result (rule-based, not AI judgement): a fact, so it needs no replay",
         verified: false,
+        ruleBased: true,
         stateLabel: null,
         affected: [...new Set(paths)],
         claims: hits.flatMap(({ p, i }) => cited("fact", `${p.path}: ${counted(i.elements, "element")}, first ${i.where}.`, ids(ruleRef(ev, p, i)))),
-        recommendation: claim("recommendation", `${rule.help}: fix ${hits.length === 1 ? "the element" : "the elements"} named above${rule.pages > 1 ? `, probably in the shared template since ${rule.pages} pages break it` : ""}, then run the audit again.`, refs, "rules", "axe's rule description"),
+        recommendation: claim("recommendation", `${rule.help}: fix ${counted(rule.elements, "element")}${hits[0] ? ` (first ${hits[0].i.where} on ${hits[0].p.path})` : ""}${rule.pages > 1 ? `, probably in the shared template since ${rule.pages} pages break it` : ""}, then run the audit again.`, refs, "rules", "axe's rule description"),
         reproduction: null,
         steps: [`Open ${paths[0] ?? "the page"} and run an axe audit (WCAG 2.0/2.1 A and AA rules).`, `Look for rule "${rule.rule}" on ${hits[0]?.i.where ?? "the page"}.`],
         evidence: refs,

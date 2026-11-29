@@ -77,6 +77,8 @@ export interface ReportFinding {
     id: string;
     title: string;
     severity: Severity | null;
+    /** The agent's own name for the severity when it has one (axe's "serious" for high), shown in place of the severity's name. */
+    severityLabel?: string;
     severityBasis: string | null;
     /** Who or what is affected and how much it matters, in plain words (a Claim of kind observation/hypothesis). */
     impact: Claim | null;
@@ -84,6 +86,9 @@ export interface ReportFinding {
     confidenceBasis: string | null;
     /** Verified = VERIFIED_STATES (agent-outcomes/security.ts); never raised by the report layer. */
     verified: boolean;
+    /** A fixed-rule result (a header or exposed-file check, an axe rule): a fact as it stands, so it needs no replay and is never counted
+     *  or labelled "not verified". */
+    ruleBased?: boolean;
     /** Lifecycle STATE_LABEL, e.g. "Confirmed", "Reproduced". */
     stateLabel: string | null;
     /** Pages, endpoints, elements, viewports affected. */

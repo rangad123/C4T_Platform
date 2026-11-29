@@ -10,7 +10,7 @@ import type { AccessibilityOutcome, A11yIssue } from "../agent-outcomes/accessib
 import type { ApiOutcome } from "../agent-outcomes/api.js";
 import type { PerformanceOutcome } from "../agent-outcomes/performance.js";
 import { testedPages, testedSizes, type ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
-import type { SecurityOutcome } from "../agent-outcomes/security.js";
+import { isStateful, type SecurityOutcome } from "../agent-outcomes/security.js";
 import type { UxOutcome } from "../agent-outcomes/ux.js";
 import type { AgentId } from "../testing-agents.js";
 import { claim, hash, type Claim, type EvidenceRef, type ReportFinding, type Severity } from "./agent-report.js";
@@ -108,6 +108,8 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
                         id: `axe:${rule}`,
                         title: `${sentence(g.issue.help).replace(/\.$/, "")} (${rule})`,
                         severity: AXE_SEVERITY[g.issue.severity],
+                        severityLabel: g.issue.severity,
+                        ruleBased: true,
                         severityBasis: `The accessibility checker (axe) rates it “${g.issue.severity}”.`,
                         affected: g.pages,
                         claims: [claim("fact", `${g.elements} ${g.elements === 1 ? "element breaks" : "elements break"} the “${rule}” rule on ${listWords(g.pages)}; the first is ${g.issue.where}.`, g.ev)],
@@ -125,7 +127,7 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
                 seen.add(c.testId);
                 const ev = book.add({ id: `check:${c.testId}:${c.jobId}`, kind: "check", jobId: c.jobId, testId: c.testId, label: `${c.title}${run(c.jobId)}`, excerpt: arr(c.requested).join(", ") || undefined });
                 const claims = arr(c.problems).length ? arr(c.problems).map((p) => claim("observation", sentence(plainWords(p.text, 300)), ev)) : c.reason ? [claim("observation", sentence(plainWords(c.reason, 400)), ev)] : [];
-                findings.push(base({ id: c.finding?.id ?? `check:${c.testId}`, findingId: c.finding?.id, testId: c.testId, title: c.title, severity: sev(c.severity), verified: c.finding?.verified ?? false, stateLabel: c.finding?.label ?? null, affected: [...arr(c.requested)], claims, evidence: ev }));
+                findings.push(base({ id: c.finding?.id ?? `check:${c.testId}`, findingId: c.finding?.id, testId: c.testId, title: c.title, severity: sev(c.severity), verified: c.finding?.verified ?? false, ruleBased: !isStateful(c.area), stateLabel: c.finding?.label ?? null, affected: [...arr(c.requested)], claims, evidence: ev }));
             }
             for (const f of arr(s.findings)) {
                 if (seen.has(f.testId)) continue;
@@ -208,27 +210,38 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
     return { findings, refs: [...book.refs.values()] };
 }
 
-/** What the agent looked at in these runs, by name (pages, API calls, screen sizes), for the scope sentence. Empty when unknown. */
-export function checkedItems(agentId: AgentId, outcome: unknown): { noun: string; plural: string; items: string[]; extra?: string } {
+/**
+ * What the agent looked at in these runs, by name (pages, API calls, screen sizes), for the scope sentence. Empty when unknown.
+ * `missing`: how many planned checks (pages, calls, checks, page × size cells) have no result; left out when the agent's outcome does not say.
+ */
+export function checkedItems(agentId: AgentId, outcome: unknown): { noun: string; plural: string; items: string[]; extra?: string; missing?: number } {
     const o = outcome as Record<string, unknown>;
     const uniq = (xs: Array<string | null | undefined>) => [...new Set(xs.filter((x): x is string => Boolean(x)))];
     switch (agentId) {
-        case "api":
-            return { noun: "API call", plural: "API calls", items: uniq(arr((o as unknown as ApiOutcome).tests).map((t) => `${t.method} ${t.path}`.trim())) };
-        case "accessibility":
-            return { noun: "page", plural: "pages", items: uniq(arr((o as unknown as AccessibilityOutcome).pages).filter((p) => p.state !== "not-checked").map((p) => p.path)) };
+        case "api": {
+            const tests = arr((o as unknown as ApiOutcome).tests);
+            return { noun: "API call", plural: "API calls", items: uniq(tests.filter((t) => t.result !== "not-run").map((t) => `${t.method} ${t.path}`.trim())), missing: tests.filter((t) => t.result === "not-run").length };
+        }
+        case "accessibility": {
+            const pages = arr((o as unknown as AccessibilityOutcome).pages);
+            return { noun: "page", plural: "pages", items: uniq(pages.filter((p) => p.state !== "not-checked").map((p) => p.path)), missing: pages.filter((p) => p.state === "not-checked").length };
+        }
         case "security": {
             const s = o as unknown as SecurityOutcome;
-            return { noun: "check", plural: "checks", items: uniq(arr(s.checks).filter((c) => c.result !== "not-run").map((c) => c.title)) };
+            return { noun: "check", plural: "checks", items: uniq(arr(s.checks).filter((c) => c.result !== "not-run").map((c) => c.title)), missing: arr(s.checks).filter((c) => c.result === "not-run" || c.result === "could-not-check").length };
         }
         case "responsive-ui": {
             const r = o as unknown as ResponsiveOutcome;
             // Only what really ran (PF4): a size or page where nothing ran is not "checked".
             const sizes = testedSizes({ viewports: arr(r.viewports), pages: arr(r.pages) }).map((v) => v.label);
-            return { noun: "page", plural: "pages", items: uniq(testedPages({ pages: arr(r.pages) }).map((p) => p.path)), ...(sizes.length ? { extra: `at ${sizes.length === 1 ? "one screen size" : `${sizes.length} screen sizes`} (${listWords(sizes)})` } : {}) };
+            // A page counts as checked when it ran at one size; the sizes nothing ran at are the section builder's own limitation.
+            const pages = uniq(testedPages({ pages: arr(r.pages) }).map((p) => p.path));
+            return { noun: "page", plural: "pages", items: pages, missing: uniq(arr(r.pages).map((p) => p.path)).length - pages.length, ...(sizes.length ? { extra: `at ${sizes.length === 1 ? "one screen size" : `${sizes.length} screen sizes`} (${listWords(sizes)})` } : {}) };
         }
-        case "ux":
-            return { noun: "page", plural: "pages", items: uniq(arr((o as unknown as UxOutcome).pages).filter((p) => p.state !== "not-checked").map((p) => p.path)) };
+        case "ux": {
+            const pages = arr((o as unknown as UxOutcome).pages);
+            return { noun: "page", plural: "pages", items: uniq(pages.filter((p) => p.state !== "not-checked").map((p) => p.path)), missing: pages.filter((p) => p.state === "not-checked").length };
+        }
         case "performance": {
             const pf = o as unknown as PerformanceOutcome;
             return { noun: "page or API call", plural: "pages and API calls", items: uniq([...arr(pf.pages).map((p) => p.path), ...arr(pf.calls).map((c) => c.endpoint), ...arr(pf.load).map((c) => `${c.endpoint} under load`)]) };

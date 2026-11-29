@@ -25,6 +25,8 @@ const PICTURES = new Set<EvidenceRef["kind"]>(["screenshot", "visual-diff", "bas
 /** A finding's next steps: its own, else the report's recommendations that list it in `findingIds` (as agent-report-html.ts). */
 const findingNext = (r: AgentReport, f: ReportFinding): Claim[] => (f.recommendation ? [f.recommendation] : r.recommendations.filter((c) => c.findingIds?.includes(f.id)));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** A rule-based fact needs no replay: it is never "Not verified" (as agent-report-html.ts). */
+const verifiedWord = (f: ReportFinding) => (f.verified ? "Verified" : f.ruleBased ? "Rule-based fact, needs no replay" : "Not verified");
 const metricLabel = (k: string) => cap(k.replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase());
 const anchorOf = (id: string) => `rep-${id.replace(/[^a-zA-Z0-9-]+/g, "-")}`;
 /** The app routes by hash, so a part of the report is reached by scrolling to it, never by a "#id" link. */
@@ -111,7 +113,7 @@ function Report({ r, projectId, runId }: { r: AgentReport; projectId: string; ru
                     <h3 className="t-card">Key findings</h3>
                     <ol className="rep-findings">
                         {r.findings.map((f, i) => (
-                            <FindingItem key={f.id} f={f} next={findingNext(r, f)} open={i < 3} cite={cite} />
+                            <FindingItem key={f.id} f={f} next={findingNext(r, f)} nextNo={(c) => r.recommendations.indexOf(c) + 1} open={i < 3} cite={cite} />
                         ))}
                     </ol>
                 </section>
@@ -121,8 +123,8 @@ function Report({ r, projectId, runId }: { r: AgentReport; projectId: string; ru
                 <section id="rep-next" tabIndex={-1} className="rep-part" data-testid="report-next">
                     <h3 className="t-card">What to do next</h3>
                     <ol className="rep-next">
-                        {r.recommendations.map((c) => (
-                            <li key={c.id}>
+                        {r.recommendations.map((c, i) => (
+                            <li key={c.id} id={`rep-next-${i + 1}`} tabIndex={-1}>
                                 {c.text}
                                 {c.author === "ai" && <span className="rep-by"> AI</span>}
                                 {cite(c.evidence)}
@@ -255,14 +257,15 @@ function Claims({ claims, cite }: { claims: Claim[]; cite: Cite }) {
     );
 }
 
-function FindingItem({ f, next, open, cite }: { f: ReportFinding; next: Claim[]; open: boolean; cite: Cite }) {
-    const meta = [f.stateLabel, f.verified ? "Verified" : "Not verified", f.confidence ? `${cap(f.confidence)} confidence` : null].filter(Boolean).join(" · ");
+/** `nextNo`: a next step's number under What to do next (0 when it is not listed there). */
+function FindingItem({ f, next, nextNo, open, cite }: { f: ReportFinding; next: Claim[]; nextNo: (c: Claim) => number; open: boolean; cite: Cite }) {
+    const meta = [f.stateLabel, verifiedWord(f), f.confidence ? `${cap(f.confidence)} confidence` : null].filter(Boolean).join(" · ");
     return (
         <li id={`rep-f-${f.id.replace(/[^a-zA-Z0-9-]+/g, "-")}`} tabIndex={-1}>
             <details className="rep-finding" open={open}>
                 <summary>
                     <ChevronRight size={16} aria-hidden className="rep-chev" />
-                    <Badge tone={f.severity ? SEV_TONE[f.severity]! : "neutral"}>{f.severity ? cap(f.severity) : "No severity"}</Badge>
+                    <Badge tone={f.severity ? SEV_TONE[f.severity]! : "neutral"}>{f.severity ? cap(f.severityLabel ?? f.severity) : "No severity"}</Badge>
                     <span className="rep-ftitle">{f.title}</span>
                     <span className="t-meta">{meta}</span>
                 </summary>
@@ -315,12 +318,22 @@ function FindingItem({ f, next, open, cite }: { f: ReportFinding; next: Claim[];
                             </ol>
                         </>
                     )}
-                    {next.map((c) => (
-                        <p key={c.id} className="rep-do">
-                            <strong>What to do:</strong> {c.text}
-                            {cite(c.evidence)}
-                        </p>
-                    ))}
+                    {/* A step listed under What to do next is said there once; the finding links to it by number. */}
+                    {next.map((c) =>
+                        nextNo(c) ? (
+                            <p key={c.id} className="rep-do">
+                                <strong>What to do:</strong>{" "}
+                                <button type="button" className="rep-link" onClick={() => jump(`rep-next-${nextNo(c)}`)}>
+                                    Next step {nextNo(c)}
+                                </button>
+                            </p>
+                        ) : (
+                            <p key={c.id} className="rep-do">
+                                <strong>What to do:</strong> {c.text}
+                                {cite(c.evidence)}
+                            </p>
+                        ),
+                    )}
                     {f.evidence.length > 0 && <p className="t-meta">Evidence {cite(f.evidence)}</p>}
                 </div>
             </details>

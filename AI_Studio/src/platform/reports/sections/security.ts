@@ -1,10 +1,10 @@
 /**
  * Security report sections: the checks by area (access control, browser headers and cookies, exposed files), the surfaces each problem
- * affects (the pages and calls it requested), the risk in order of severity, and the safe fix each check states. Findings: the verified
- * access problems with their reproduction, then each rule-based check that found a problem (rule-based facts, not verified by replay),
- * then access problems not verified yet. A problem a person marked "not a bug" is listed in limitations, never as a finding.
+ * affects (the pages and calls it requested) and the risk in order of severity; the safe fix each check states is its finding's next
+ * step. Findings: the verified access problems with their reproduction, then each rule-based check that found a problem (rule-based
+ * facts: they need no replay), then access problems not verified yet. A problem a person marked "not a bug" is listed in limitations, never as a finding.
  */
-import type { SecurityArea, SecurityCheckItem, SecurityFindingItem, SecurityOutcome, Severity } from "../../agent-outcomes/security.js";
+import { isStateful, type SecurityArea, type SecurityCheckItem, type SecurityFindingItem, type SecurityOutcome, type Severity } from "../../agent-outcomes/security.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -20,13 +20,15 @@ const AREA_WORDS: Record<SecurityArea, string> = { access: "access control", hea
 /** What a check touched: its requests, else the address its title names. */
 const surfaces = (c: Pick<SecurityCheckItem, "requested" | "title"> | undefined) => (c?.requested.length ? c.requested : [addressIn(c?.title ?? "")].filter((x): x is string => Boolean(x)));
 /** Problems that depend on the data and accounts: verified by replay, never counted from the message alone. */
-const stateful = (c: Pick<SecurityCheckItem, "area">) => c.area === "access" || c.area === "behaviour";
+const stateful = (c: Pick<SecurityCheckItem, "area">) => isStateful(c.area);
 const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
+const RULE_FACT = "Rule-based fact";
 const rank = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
 
-const checkRef = (ev: EvidenceIndex, c: SecurityCheckItem) => (c.jobId ? ev.test({ testId: c.testId, jobId: c.jobId, label: `${c.testKey} ${clip(c.title, 120)}` }) : undefined);
+// Named by what the check looks at: its test key ("API-013") is an internal id, and reads as an API test on a security check.
+const checkRef = (ev: EvidenceIndex, c: SecurityCheckItem) => (c.jobId ? ev.test({ testId: c.testId, jobId: c.jobId, label: `Security check: ${clip(c.title, 120)}` }) : undefined);
 const requestRefs = (ev: EvidenceIndex, c: SecurityCheckItem) => (c.jobId ? c.requested.slice(0, 10).map((line, n) => ev.request({ testId: c.testId, jobId: c.jobId!, n, line })) : []);
-const problemRef = (ev: EvidenceIndex, c: SecurityCheckItem, n: number, text: string) => (c.jobId ? ev.check({ testId: c.testId, jobId: c.jobId, key: `${c.testId}|${n}`, text: clip(text, 300) }) : undefined);
+const problemRef = (ev: EvidenceIndex, c: SecurityCheckItem, n: number, text: string) => (c.jobId ? ev.check({ testId: c.testId, jobId: c.jobId, key: `${c.testId}|${n}`, label: `What “${clip(c.title, 100)}” found`, text: clip(text, 300) }) : undefined);
 const findingRef = (ev: EvidenceIndex, f: { id: string; firstJobId?: string | null; lastJobId?: string | null }, testId: string, title: string) =>
     ev.finding({ id: f.id, testId, firstJobId: f.firstJobId ?? null, lastJobId: f.lastJobId ?? null }, `Finding: ${clip(title, 120)}`);
 
@@ -66,8 +68,8 @@ function areas(o: SecurityOutcome, ev: EvidenceIndex): ReportSection {
 function risks(o: SecurityOutcome, ev: EvidenceIndex): ReportSection | null {
     const rows = o.checks.filter(counting).flatMap((c) =>
         stateful(c)
-            ? [{ c, severity: c.severity, what: firstLine(c.reason, 300) || c.title, fix: null as string | null, n: 0 }]
-            : c.problems.map((x, n) => ({ c, severity: x.severity, ...splitProblem(x.text), n })),
+            ? [{ c, severity: c.severity, what: firstLine(c.reason, 300) || c.title, n: 0 }]
+            : c.problems.map((x, n) => ({ c, severity: x.severity, what: splitProblem(x.text).what, n })),
     );
     if (!rows.length) return null;
     rows.sort((a, b) => rank(a.severity) - rank(b.severity));
@@ -78,9 +80,10 @@ function risks(o: SecurityOutcome, ev: EvidenceIndex): ReportSection | null {
         title: "Problems by risk and affected surface",
         claims: cited("fact", `The problems were seen on ${counted(touched.length, "page or call", "pages and calls")}: ${listed(touched, 6)}.`, ids(rows.flatMap((r) => requestRefs(ev, r.c)))),
         table: {
-            columns: [{ key: "severity", label: "Severity" }, { key: "what", label: "Problem" }, { key: "where", label: "Affected" }, { key: "fix", label: "Safe fix" }, { key: "state", label: "Verified" }],
+            // The safe fix is each finding's next step under What to do next: said there once, not again in this table.
+            columns: [{ key: "severity", label: "Severity" }, { key: "what", label: "Problem" }, { key: "where", label: "Affected" }, { key: "state", label: "Verified" }],
             rows: rows.map((r) => ({
-                cells: { severity: r.severity, what: r.what, where: surfaces(r.c).slice(0, 3).join(", "), fix: r.fix, state: r.c.finding ? r.c.finding.label : "Rule-based check" },
+                cells: { severity: r.severity, what: r.what, where: surfaces(r.c).slice(0, 3).join(", "), state: stateful(r.c) ? (r.c.finding?.label ?? "Not verified yet") : RULE_FACT },
                 evidence: ids(problemRef(ev, r.c, r.n, r.what), checkRef(ev, r.c)),
                 tone: r.severity === "critical" || r.severity === "high" ? ("bad" as const) : ("warn" as const),
             })),
@@ -96,7 +99,7 @@ function verifiedFinding(f: SecurityFindingItem, o: SecurityOutcome, ev: Evidenc
         id: f.id,
         title: f.title,
         severity: sev,
-        severityBasis: sev ? "the stored finding's severity" : null,
+        severityBasis: sev ? "Saved with the finding" : null,
         impact: cited("observation", f.area === "access" ? `An account or visitor that should be refused got through: ${clip(f.observed, 300)}` : clip(f.observed, 400), refs)[0] ?? null,
         confidence: null,
         confidenceBasis: `${f.label}: ${f.reproduced.same} of ${f.reproduced.of} verification replays failed the same way`,
@@ -126,12 +129,13 @@ function checkFinding(c: SecurityCheckItem, ev: EvidenceIndex): ReportFinding {
         id: c.finding?.id ?? `check:${c.testId}`,
         title: c.title,
         severity: c.severity,
-        severityBasis: c.finding ? "the stored finding's severity, else its message" : c.area === "access" ? "the access message, as parseAccessReason judges it" : "the worst severity the check's own message tags",
+        severityBasis: !stateful(c) ? "The most serious level the check gave the problems it found" : c.finding ? "Saved with the finding; when none was saved, taken from what the check reported" : "Taken from what the check reported",
         impact: null,
         confidence: null,
-        confidenceBasis: stateful(c) ? `${c.finding?.label ?? "Not verified yet"}: depends on the accounts' and data's state, so it counts once verified` : "A rule-based check of what the server answered; not verified by replay",
+        confidenceBasis: stateful(c) ? `${c.finding?.label ?? "Not verified yet"}: depends on the accounts' and data's state, so it counts once verified` : "A fixed rule applied to what the server answered: a fact, so it needs no replay",
         // The stored finding's verification (VERIFIED_STATES), as the outcome says; never raised here.
         verified: c.finding?.verified ?? false,
+        ruleBased: !stateful(c),
         stateLabel: c.finding?.label ?? null,
         affected: surfaces(c),
         claims: stateful(c) ? cited("observation", firstLine(c.reason, 400) || c.title, refs) : parts.flatMap((x, n) => cited("fact", `[${x.severity}] ${x.what}`, ids(problemRef(ev, c, n, x.what), checkRef(ev, c)))),

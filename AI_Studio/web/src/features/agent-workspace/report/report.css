@@ -51,9 +51,11 @@ details[open] > summary > .rep-chev { transform: rotate(90deg); }
 .rep-do { background: var(--surface-brand-subtle); border-radius: var(--radius-sm); padding: 8px 12px; }
 .rep-plain { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 
+/* As the export (agent-report-html.ts .tw): on a narrow screen the table keeps a readable width and scrolls inside its box; the page never
+   scrolls sideways, and words break between letters only when one word alone is wider than its column. */
 .rep-table-wrap { overflow-x: auto; border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
-.rep-table { width: 100%; border-collapse: collapse; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
-.rep-table th, .rep-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border-default); vertical-align: top; overflow-wrap: anywhere; }
+.rep-table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.rep-table th, .rep-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border-default); vertical-align: top; overflow-wrap: break-word; }
 .rep-table th { background: var(--surface-sunken); color: var(--text-secondary); font-weight: var(--fw-semibold); position: sticky; top: 0; }
 .rep-table tbody tr:last-child td { border-bottom: 0; }
 .rep-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

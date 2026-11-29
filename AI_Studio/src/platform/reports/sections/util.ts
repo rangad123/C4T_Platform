@@ -29,14 +29,28 @@ export function listed(items: readonly string[], max = 5): string {
 export const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /**
+ * `s` in at most `max` characters, cut where a sentence ends when one ends past a third of the way, else between words with "…": never
+ * mid-word, so a reason does not end in `(step "2.…`.
+ */
+function shortened(s: string, max: number): string {
+    if (s.length <= max) return s;
+    const head = s.slice(0, max - 1);
+    const end = head.lastIndexOf(". ");
+    if (end > max / 3) return head.slice(0, end + 1);
+    const space = head.lastIndexOf(" ");
+    return `${(space > max / 2 ? head.slice(0, space) : head).replace(/[\s,;:(]+$/, "")}…`;
+}
+
+/**
  * The first line of an engine message in plain words, ready to sit inside a sentence: no stack trace, no Playwright matcher noise, a
- * step timeout said as one ("step 8 (Click link "Mug") did not respond within 10 s"), no closing full stop.
+ * step timeout said as one ("step 8 (Click link "Mug") did not respond within 10 s"), no closing full stop, a long one cut where a
+ * sentence or word ends.
  */
 export function firstLine(text: string | null | undefined, max = 200): string {
     const line = ((text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/\s*\/\/ Object\.is equality/g, "").replace(/^Error:\s*/, "");
     const timeout = /^(\d+)\. (.+?) — TimeoutError: .*?Timeout (\d+)ms/.exec(line);
     const plain = timeout ? `step ${timeout[1]} (${timeout[2]}) did not respond within ${Number(timeout[3]) / 1000} s` : line;
-    return clip(plain, max).replace(/\.+$/, "");
+    return shortened(plain, max).replace(/\.+$/, "");
 }
 
 export { endpointIn } from "../../agent-outcomes/api.js";

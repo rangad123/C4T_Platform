@@ -143,6 +143,10 @@ export interface ResponsiveOutcome {
     coverageNotes?: Array<{ jobId: string; text: string }>;
 }
 
+/** A result that judges the page at that size: compared with an approved picture, passed or failed, layout measured. Not "pictured". */
+export const JUDGED: ReadonlySet<CellStatus> = new Set(["same", "changed", "passed", "failed", "checked", "problems"]);
+/** The sizes at which at least one page was judged: what the headline may say the pages were checked on. */
+export const judgedSizes = (o: { viewports: readonly Viewport[]; pages: readonly GridRow[] }): Viewport[] => o.viewports.filter((v) => o.pages.some((p) => p.cells[v.id] && JUDGED.has(p.cells[v.id]!.status)));
 /** The sizes at which at least one page really ran: what the report and headline may call tested. */
 export const testedSizes = (o: { viewports: readonly Viewport[]; pages: readonly GridRow[] }): Viewport[] => o.viewports.filter((v) => o.pages.some((p) => p.cells[v.id] && RAN.has(p.cells[v.id]!.status)));
 /** The pages that really ran at one size at least. */
@@ -298,7 +302,9 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
         const base = newest.get(`${t.id}|`);
         const id = base?.id as string | undefined;
         if (isVisual(t)) {
-            const status: CellStatus = t.validationStatus === "VALIDATED" ? "same" : t.validationStatus === "NEEDS_REVIEW" ? "changed" : t.validationStatus === "FAILED_VALIDATION" ? "could-not-run" : "not-run";
+            // A check that failed (the page would not settle, the sign-in failed) is a failed test with its reason, never "could not run":
+            // that is kept for a size the platform could not start.
+            const status: CellStatus = t.validationStatus === "VALIDATED" ? "same" : t.validationStatus === "NEEDS_REVIEW" ? "changed" : t.validationStatus === "FAILED_VALIDATION" ? "failed" : "not-run";
             const baseline = (p.repo.listArtifacts({ testId: t.id }).find((a) => a.kind === "baseline" && !a.pruned_at)?.id as string | undefined) ?? null;
             const f = findingOf.get(t.id);
             put(path, "desktop", {
@@ -433,12 +439,19 @@ export const outcome: AgentOutcomeModule<ResponsiveOutcome> = {
         const job = ctx.runs.find((j) => j.id === jobId);
         return job ? responsiveOutcome(ctx.p, ctx.projectId, [job]) : undefined;
     },
-    /** Only what really ran: pages and sizes where nothing ran are not counted as tested. */
+    /**
+     * Only what really ran: pages and sizes where nothing ran are not counted as tested, a size whose pages were only pictured (nothing to
+     * compare with) is said apart, and failed checks are counted, never hidden behind "No layout issues".
+     */
     headline: (o) => {
         const pages = testedPages(o).length;
         if (!pages) return null;
         const problems = o.issues.length + o.findings.length;
         const untested = o.pages.length - pages;
-        return `${problems ? counted(problems, "layout issue") : "No layout issues"}, ${counted(pages, "page")} on ${counted(testedSizes(o).length, "screen size")}${untested ? ` (${counted(untested, "page")} not tested)` : ""}`;
+        const judged = judgedSizes(o).length;
+        const pictured = testedSizes(o).length - judged;
+        const failed = o.pages.reduce((n, p) => n + Object.entries(p.cells).filter(([v, c]) => c.status === "failed" && !o.issues.some((i) => i.path === p.path && i.viewport === v)).length, 0);
+        const sizes = judged ? `${counted(judged, "screen size")}${pictured ? ` plus ${counted(pictured, "size")} only pictured` : ""}` : `${counted(pictured, "screen size")}, only pictured`;
+        return `${problems ? counted(problems, "layout issue") : "No layout issues"}${failed ? `, ${counted(failed, "failed check")}` : ""}, ${counted(pages, "page")} on ${sizes}${untested ? ` (${counted(untested, "page")} not tested)` : ""}`;
     },
 };
