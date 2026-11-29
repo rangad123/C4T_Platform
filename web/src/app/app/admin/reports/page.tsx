@@ -13,6 +13,7 @@ import { Button } from '@/components/ds/core/Button'
 import { BarChart } from '@/components/admin/charts/BarChart'
 import { BugBreakdownView, type BugBreakdown } from '@/components/admin/BugBreakdownView'
 import { formatDate } from '@/lib/admin/format'
+import { TriageReportSection } from '@/components/triage/report/TriageReportSection'
 
 /** A plain "start over" link for a report's own filter form — only worth showing once something is actually picked. */
 function ResetFilters({ href }: { href: string }) {
@@ -44,6 +45,7 @@ const SECTIONS = [
   { value: 'by-build', label: 'By build', icon: 'clock' },
   { value: 'by-date', label: 'By date', icon: 'filter' },
   { value: 'by-build-range', label: 'By build range', icon: 'repeat' },
+  { value: 'triage', label: 'Triage', icon: 'bug' },
 ] as const
 
 interface ProjectOption {
@@ -83,6 +85,8 @@ export default async function ReportsPage({
     endBuildId?: string
     startDate?: string
     endDate?: string
+    from?: string
+    to?: string
   }>
 }) {
   await requirePermission('stats.read')
@@ -296,6 +300,16 @@ export default async function ReportsPage({
             />
           )}
         </Panel>
+      ) : null}
+
+      {section === 'triage' ? (
+        <TriageReportSection
+          portal="admin"
+          projects={projects}
+          projectId={params.projectId}
+          from={params.from}
+          to={params.to}
+        />
       ) : null}
     </DetailShell>
   )

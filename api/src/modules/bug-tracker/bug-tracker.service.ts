@@ -13,6 +13,7 @@ import {
   assertSafeUrlShape,
   outboundJson,
 } from '../../lib/outbound.js'
+import { linkToSibling } from './triage-jira.js'
 
 /**
  * Bug tracker export (legacy `bug_export_jira`).
@@ -170,7 +171,7 @@ export async function deleteConnection(user: Express.AuthenticatedUser, organisa
 
 // ─── Jira ────────────────────────────────────────────────────────────────────
 
-interface JiraConnection {
+export interface JiraConnection {
   id: string
   organisationId: string
   siteUrl: string
@@ -194,7 +195,7 @@ function jiraFieldNames(json: unknown): string[] {
     .slice(0, 5)
 }
 
-function jiraMessage(status: number, json: unknown, projectKey: string): string {
+export function jiraMessage(status: number, json: unknown, projectKey: string): string {
   if (status === 401 || status === 403) return 'Jira refused the account email or API token'
   if (status === 404) return `Jira could not find project ${projectKey} on that site`
   if (status === 400) {
@@ -207,7 +208,7 @@ function jiraMessage(status: number, json: unknown, projectKey: string): string 
   return `Jira answered with an error (status ${status})`
 }
 
-async function callJira(
+export async function callJira(
   c: JiraConnection,
   path: string,
   init: { method: 'GET' | 'POST'; body?: unknown },
@@ -253,7 +254,7 @@ const PRIORITY: Record<BugSeverity, string> = {
 /** A PENDING claim older than this is taken to be a crashed export. */
 const STALE_PENDING_MS = 2 * 60_000
 
-const issueSelect = {
+export const issueSelect = {
   provider: true,
   key: true,
   url: true,
@@ -289,9 +290,71 @@ export async function getBugExport(user: Express.AuthenticatedUser, bugId: strin
   }
 }
 
-function section(title: string, body: string | null | undefined): string {
+export function section(title: string, body: string | null | undefined): string {
   return body?.trim() ? `*${title}*\n${body.trim()}\n` : ''
 }
+
+interface EnvironmentFacts {
+  deviceModel: string | null
+  osName: string | null
+  osVersion: string | null
+  browser: string | null
+  appVersion: string | null
+  networkType: string | null
+}
+
+export function environmentLines(bug: EnvironmentFacts): string[] {
+  return [
+    bug.deviceModel && `Device: ${bug.deviceModel}`,
+    [bug.osName, bug.osVersion].some(Boolean) &&
+      `OS: ${[bug.osName, bug.osVersion].filter(Boolean).join(' ')}`,
+    bug.browser && `Browser: ${bug.browser}`,
+    bug.appVersion && `App version: ${bug.appVersion}`,
+    bug.networkType && `Network: ${bug.networkType}`,
+  ].filter((l): l is string => Boolean(l))
+}
+
+interface AttachmentFacts {
+  file: { storageKey: string; originalName: string; isComplete: boolean }
+}
+
+/**
+ * Signed, short-lived links; the bucket is never public. The Crowd4Test link
+ * in the description is the lasting one.
+ */
+export function attachmentLinks(attachments: AttachmentFacts[]): Promise<string[]> {
+  return Promise.all(
+    attachments
+      .filter((a) => a.file.isComplete)
+      .map(async (a) => {
+        const name = a.file.originalName.replace(/[|\][]/g, ' ')
+        return `- [${name}|${await createDownloadUrl(a.file.storageKey, a.file.originalName)}]`
+      }),
+  )
+}
+
+export function attachmentsSection(files: string[]): string {
+  const minutes = Math.round(env.UPLOAD_URL_TTL_SECONDS / 60)
+  return files.length > 0
+    ? section(
+        `Attachments (links expire after ${minutes} minutes; open the bug on Crowd4Test for lasting access)`,
+        files.join('\n'),
+      )
+    : ''
+}
+
+export const ENVIRONMENT_SELECT = {
+  deviceModel: true,
+  osName: true,
+  osVersion: true,
+  browser: true,
+  appVersion: true,
+  networkType: true,
+} satisfies Prisma.BugSelect
+
+export const ATTACHMENT_SELECT = {
+  select: { file: { select: { storageKey: true, originalName: true, isComplete: true } } },
+} satisfies Prisma.Bug$attachmentsArgs
 
 async function issueFields(bugId: string, c: JiraConnection) {
   const bug = await prisma.bug.findUniqueOrThrow({
@@ -306,42 +369,14 @@ async function issueFields(bugId: string, c: JiraConnection) {
       expectedResult: true,
       actualResult: true,
       severity: true,
-      deviceModel: true,
-      osName: true,
-      osVersion: true,
-      browser: true,
-      appVersion: true,
-      networkType: true,
+      ...ENVIRONMENT_SELECT,
       build: { select: { name: true } },
-      attachments: {
-        select: { file: { select: { storageKey: true, originalName: true, isComplete: true } } },
-      },
+      attachments: ATTACHMENT_SELECT,
     },
   })
 
-  const environment = [
-    bug.deviceModel && `Device: ${bug.deviceModel}`,
-    [bug.osName, bug.osVersion].some(Boolean) &&
-      `OS: ${[bug.osName, bug.osVersion].filter(Boolean).join(' ')}`,
-    bug.browser && `Browser: ${bug.browser}`,
-    bug.appVersion && `App version: ${bug.appVersion}`,
-    bug.networkType && `Network: ${bug.networkType}`,
-  ]
-    .filter(Boolean)
-    .join('\n')
-
-  // Signed, short-lived links; the bucket is never public. The Crowd4Test
-  // link below is the lasting one.
-  const files = await Promise.all(
-    bug.attachments
-      .filter((a) => a.file.isComplete)
-      .map(async (a) => {
-        const name = a.file.originalName.replace(/[|\][]/g, ' ')
-        return `- [${name}|${await createDownloadUrl(a.file.storageKey, a.file.originalName)}]`
-      }),
-  )
-  const minutes = Math.round(env.UPLOAD_URL_TTL_SECONDS / 60)
-
+  const environment = environmentLines(bug).join('\n')
+  const files = await attachmentLinks(bug.attachments)
   const description = [
     bug.description.trim() + '\n',
     section('Pre-condition', bug.preCondition),
@@ -351,12 +386,7 @@ async function issueFields(bugId: string, c: JiraConnection) {
     section('Environment', environment),
     section('Build', bug.build.name),
     section('Severity', bug.severity),
-    files.length > 0
-      ? section(
-          `Attachments (links expire after ${minutes} minutes; open the bug on Crowd4Test for lasting access)`,
-          files.join('\n'),
-        )
-      : '',
+    attachmentsSection(files),
     `Reported on Crowd4Test as ${bug.reference}: ${env.WEB_PUBLIC_URL}/app/bugs/${bug.id}`,
   ]
     .filter(Boolean)
@@ -372,7 +402,7 @@ async function issueFields(bugId: string, c: JiraConnection) {
 }
 
 /** Claim the bug for export, or refuse because it is already exported or in flight. */
-async function claim(bugId: string): Promise<void> {
+export async function claim(bugId: string): Promise<void> {
   const provider = BugTrackerProvider.JIRA_CLOUD
   try {
     await prisma.bugExternalIssue.create({ data: { bugId, provider } })
@@ -408,6 +438,43 @@ async function claim(bugId: string): Promise<void> {
   throw new ConflictError('This bug is being exported right now')
 }
 
+export interface Created {
+  key: string
+  externalId: string | null
+  url: string
+}
+
+/**
+ * One POST /issue, with the retry without priority. Returns the new issue, or
+ * throws a BadRequestError with our sentence (never Jira's body).
+ */
+export async function createJiraIssue(
+  c: JiraConnection,
+  fields: { priority?: unknown },
+): Promise<Created> {
+  let res = await callJira(c, '/rest/api/2/issue', { method: 'POST', body: { fields } })
+  // Many Jira projects do not have priority on their create screen.
+  if (res.status === 400 && jiraFieldNames(res.json).includes('priority')) {
+    const { priority: _priority, ...rest } = fields
+    res = await callJira(c, '/rest/api/2/issue', { method: 'POST', body: { fields: rest } })
+  }
+  const created = res.json as { id?: unknown; key?: unknown } | null
+  if (res.status === 201 && typeof created?.key === 'string' && JIRA_KEY.test(created.key)) {
+    return {
+      key: created.key,
+      externalId: typeof created.id === 'string' ? created.id.slice(0, 64) : null,
+      url: `${c.siteUrl}/browse/${created.key}`,
+    }
+  }
+  throw new BadRequestError(
+    res.status === 201
+      ? 'Jira answered without an issue key'
+      : jiraMessage(res.status, res.json, c.projectKey),
+  )
+}
+
+const JIRA_KEY = /^[A-Z][A-Z0-9_]*-\d+$/
+
 export async function exportBug(user: Express.AuthenticatedUser, bugId: string) {
   const { relations, bug } = await resolveBug(user, bugId)
   authorize(user, 'bug.export', relations)
@@ -417,40 +484,22 @@ export async function exportBug(user: Express.AuthenticatedUser, bugId: string) 
   })
   if (!c) throw new BadRequestError('This organisation has no Jira connection yet')
 
+  // Owner 2026-11-29: a report grouped with one already in Jira links to that
+  // issue instead of creating a second one for the same defect.
+  const linked = await linkToSibling(bugId)
+  if (linked) return linked
+
   await claim(bugId)
   const where = { bugId_provider: { bugId, provider: BugTrackerProvider.JIRA_CLOUD } }
 
   let error: string
   try {
-    const fields = await issueFields(bugId, c)
-    let res = await callJira(c, '/rest/api/2/issue', { method: 'POST', body: { fields } })
-    // Many Jira projects do not have priority on their create screen.
-    if (res.status === 400 && jiraFieldNames(res.json).includes('priority')) {
-      const { priority: _priority, ...rest } = fields
-      res = await callJira(c, '/rest/api/2/issue', { method: 'POST', body: { fields: rest } })
-    }
-    const created = res.json as { id?: unknown; key?: unknown } | null
-    if (
-      res.status === 201 &&
-      typeof created?.key === 'string' &&
-      /^[A-Z][A-Z0-9_]*-\d+$/.test(created.key)
-    ) {
-      return await prisma.bugExternalIssue.update({
-        where,
-        data: {
-          status: ExternalIssueStatus.EXPORTED,
-          externalId: typeof created.id === 'string' ? created.id.slice(0, 64) : null,
-          key: created.key,
-          url: `${c.siteUrl}/browse/${created.key}`,
-          lastError: null,
-        },
-        select: issueSelect,
-      })
-    }
-    error =
-      res.status === 201
-        ? 'Jira answered without an issue key'
-        : jiraMessage(res.status, res.json, c.projectKey)
+    const created = await createJiraIssue(c, await issueFields(bugId, c))
+    return await prisma.bugExternalIssue.update({
+      where,
+      data: { status: ExternalIssueStatus.EXPORTED, ...created, lastError: null },
+      select: issueSelect,
+    })
   } catch (e) {
     error = e instanceof BadRequestError ? e.message : 'The export failed'
   }

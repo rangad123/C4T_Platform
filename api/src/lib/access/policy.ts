@@ -75,6 +75,10 @@ export type Action =
   | 'testreview.create'
   /** Approve or reject an execution or a timesheet entry. */
   | 'testing.review'
+  // Bug triage — engineering issues built from reports. Never a tester.
+  | 'triage.read'
+  /** Decisions and starting AI analysis. Severity/priority/verify/merge are platform-only, in the service. */
+  | 'triage.manage'
 
 interface Rule {
   /** Holding any one of these grants the action. */
@@ -314,6 +318,18 @@ const POLICY: Record<Action, Rule> = {
   'testing.review': {
     relations: ['platform:admin', 'platform:subadmin', 'project:manager'],
     permission: PERMISSIONS.PROJECT_WRITE,
+  },
+
+  // ─── Bug triage ────────────────────────────────────────────────────────────
+  // Evaluated on projectRelations. No tester relation on purpose: testers see
+  // only their bug pages; a request for information reaches them as a comment.
+  'triage.read': {
+    relations: ['platform:admin', 'platform:subadmin', 'project:manager', 'project:customer'],
+    permission: PERMISSIONS.BUG_READ,
+  },
+  'triage.manage': {
+    relations: ['platform:admin', 'platform:subadmin', 'project:manager', 'project:customer'],
+    permission: PERMISSIONS.BUG_TRIAGE,
   },
 }
 

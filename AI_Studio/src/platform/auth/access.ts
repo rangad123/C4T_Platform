@@ -23,6 +23,7 @@ import { SecretBox } from "../secrets.js";
 import { isTriggerTokenRoute, redactTriggerUrl } from "../trigger-store.js";
 import { isAgentRoute } from "../agent-routing.js";
 import { isStreamTicketRequest } from "../routes/stream.js";
+import { TRIAGE_AI_PATH } from "../routes/c4t-triage-ai.js";
 import { TOKEN_PREFIX, UserStore } from "../user-store.js";
 import { ACTOR_WORDS, enterActor, isCrowd4TestActor, lowerRole, permissionRefusal, permissionsOf, type Actor, type Role } from "./actor.js";
 import { CSRF_COOKIE, readCookie, SESSION_COOKIE } from "./cookies.js";
@@ -291,6 +292,8 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
             if (isAgentRoute(req.method, pathOnly)) return enter(req, { kind: "runner", name: ACTOR_WORDS.runner, role: "editor", permissions: ROLE_PERMISSIONS.editor, side: "local" }, done);
             // A live-update stream opened by a browser carries a single-use ticket instead of the key; the stream route checks it (routes/stream.ts).
             if (isStreamTicketRequest(req.method, pathOnly, req.url)) return done();
+            // Crowd4Test's AI triage call carries the shared service token, which that route checks itself (routes/c4t-triage-ai.ts); never a session.
+            if (req.method === "POST" && pathOnly === TRIAGE_AI_PATH) return done();
 
             // The web app's catch-all page route ("/*") also catches an /api address that matches no route: that is no route at all,
             // so it needs a credential like any other /api address (and the 404 comes only after it), never the page route's "public".

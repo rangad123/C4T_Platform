@@ -236,6 +236,8 @@ enum NotificationType {
   TESTER_STATUS_CHANGED
   ANNOUNCEMENT
   SYSTEM
+  /// Bug triage events (Phase 4): platform side and customers, never testers.
+  TRIAGE
 }
 
 enum AnnouncementAudience {
@@ -394,6 +396,12 @@ model User {
   blogPostsAuthored        BlogPost[]               @relation("BlogPostAuthor")
   // Automation and settings (round 52)
   notificationPreferences  NotificationPreference[]
+  // Bug triage
+  triageIssuesAssigned     TriageIssue[]            @relation("TriageIssueAssignee")
+  triageIssuesCreated      TriageIssue[]            @relation("TriageIssueCreator")
+  triageDecisions          TriageDecision[]         @relation("TriageDecisionActor")
+  triageRunsRequested      TriageRun[]              @relation("TriageRunRequester")
+  triageRunsPaid           TriageRun[]              @relation("TriageRunPayer")
 
   @@index([role, status])
   @@index([createdAt])
@@ -1443,6 +1451,15 @@ model Project {
   // Automation and settings (round 52)
   automationModules AutomationModule[]
   automationReports AutomationReport[]
+  // Bug triage
+  triageIssues          TriageIssue[]
+  triageIssueReports    TriageIssueReport[]
+  triageReportProfiles  TriageReportProfile[]
+  triageMatches         TriageMatch[]
+  triageRecommendations TriageRecommendation[]
+  triageRuns            TriageRun[]
+  triageDecisions       TriageDecision[]
+  triageRecurrences     TriageRecurrence[]
 
   @@index([organisationId])
   @@index([status])
@@ -1637,6 +1654,15 @@ model Bug {
   /// described — see `TestReport.linkedBugId`. Not every bug traces back to
   /// a test case; a tester can still file one directly.
   testReports   TestReport[]       @relation("TestReportDefect")
+  // Bug triage: where this report sits in an engineering issue. Triage never edits the report itself.
+  triageMembership      TriageIssueReport?
+  triageProfile         TriageReportProfile?
+  triageMatches         TriageMatch[]          @relation("TriageMatchBug")
+  triageMatchedBy       TriageMatch[]          @relation("TriageMatchCandidate")
+  triageRecommendations TriageRecommendation[]
+  triageRuns            TriageRun[]
+  triageDecisions       TriageDecision[]
+  triageRecurrences     TriageRecurrence[]
   // Bug tracker export (round 52)
   externalIssues BugExternalIssue[]
 
@@ -2352,12 +2378,21 @@ model BugExternalIssue {
   url        String?
   status     ExternalIssueStatus @default(PENDING)
   lastError  String?             @map("last_error")
+  /// Jira status pulled by the triage check (Phase 4); shown verbatim, never mapped.
+  remoteStatus     String?   @map("remote_status")
+  /// 'new' | 'indeterminate' | 'done' (Jira status category); anything else is null.
+  remoteCategory   String?   @map("remote_category")
+  remoteResolvedAt DateTime? @map("remote_resolved_at")
+  checkedAt        DateTime? @map("checked_at")
+  /// Our sentence for a failed check, never Jira's body.
+  checkError       String?   @map("check_error")
   createdAt  DateTime            @default(now()) @map("created_at")
   updatedAt  DateTime            @updatedAt @map("updated_at")
 
   bug Bug @relation(fields: [bugId], references: [id], onDelete: Cascade)
 
   @@unique([bugId, provider])
+  @@index([key])
   @@map("bug_external_issues")
 }
 // End bug tracker export (round 52) ───────────────────────────────────────────
@@ -3684,4 +3719,346 @@ model CrmLeadActivity {
 
   @@index([leadId, createdAt])
   @@map("crm_lead_activity")
+}
+
+// ─── Bug triage ──────────────────────────────────────────────────────────────
+// Engineering issues built from bug reports. Additive only: a Bug is never
+// rewritten by triage; every table carries projectId and is read through
+// project scope (docs/bug-triage/COORDINATION.md).
+
+enum TriageIssueStatus {
+  NEW
+  NEEDS_INFO
+  CONFIRMED
+  IN_PROGRESS
+  FIXED
+  RETESTING
+  VERIFIED
+  REOPENED
+  NOT_A_BUG
+  MERGED
+}
+
+enum TriagePriority {
+  P0
+  P1
+  P2
+  P3
+}
+
+/// Who produced a row: deterministic code, a model, or a person.
+enum TriageSource {
+  SYSTEM
+  AI
+  HUMAN
+}
+
+enum TriageMatchKind {
+  EXACT_DUPLICATE
+  LIKELY_DUPLICATE
+  RELATED
+  INDEPENDENT
+}
+
+enum TriageReviewState {
+  PROPOSED
+  ACCEPTED
+  REJECTED
+  SUPERSEDED
+}
+
+enum TriageRecommendationKind {
+  SUMMARY
+  CLASSIFICATION
+  ROOT_CAUSE
+  IMPACT
+  SEVERITY
+  PRIORITY
+  MISSING_INFO
+  INVESTIGATION
+}
+
+enum TriageRunKind {
+  INGEST
+  ANALYSE
+}
+
+/// BLOCKED = no usable AI key, no manager, or AI off; the reason is in `message`.
+enum TriageRunStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+  BLOCKED
+}
+
+enum TriageDecisionAction {
+  CREATE_ISSUE
+  LINK_REPORT
+  SEPARATE_REPORT
+  MERGE_ISSUE
+  EDIT
+  SET_SEVERITY
+  SET_PRIORITY
+  ACCEPT_RECOMMENDATION
+  REJECT_RECOMMENDATION
+  ACCEPT_MATCH
+  REJECT_MATCH
+  CONFIRM
+  REQUEST_INFO
+  ASSIGN
+  NOT_A_BUG
+  MARK_FIXED
+  SEND_RETEST
+  VERIFY
+  REOPEN
+  /// Phase 4 Jira: toValue { provider, key, event: created|linked|resolved|reopened, remoteStatus? }.
+  EXTERNAL_ISSUE
+}
+
+enum TriageRecurrenceKind {
+  REOPENED
+  RECURRED_AFTER_FIX
+}
+
+/// One engineering issue, built from 1..n bug reports.
+model TriageIssue {
+  id              String            @id @default(cuid())
+  reference       String            @unique // "TRI-2026-00001"
+  projectId       String            @map("project_id")
+  title           String
+  /// Human text, or an ACCEPTED SUMMARY recommendation copied in by a decision.
+  summary         String?
+  status          TriageIssueStatus @default(NEW)
+  /// Human-decided only; AI values live in TriageRecommendation.
+  severity        BugSeverity?
+  priority        TriagePriority?
+  rootCause       String?           @map("root_cause")
+  assigneeId      String?           @map("assignee_id")
+  mergedIntoId    String?           @map("merged_into_id")
+  /// Null = created by the pipeline.
+  createdById     String?           @map("created_by_id")
+  firstReportedAt DateTime          @map("first_reported_at")
+  lastReportedAt  DateTime          @map("last_reported_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee   User?         @relation("TriageIssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy  User?         @relation("TriageIssueCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  mergedInto TriageIssue?  @relation("TriageIssueMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom TriageIssue[] @relation("TriageIssueMerge")
+
+  reports         TriageIssueReport[]
+  recommendations TriageRecommendation[]
+  runs            TriageRun[]
+  decisions       TriageDecision[]
+  recurrences     TriageRecurrence[]
+
+  @@index([projectId, status])
+  @@index([projectId, priority])
+  @@index([projectId, lastReportedAt])
+  @@index([assigneeId])
+  @@index([mergedIntoId])
+  @@map("triage_issues")
+}
+
+/// Membership. `bugId` is unique, so a report is in at most one issue.
+model TriageIssueReport {
+  id        String       @id @default(cuid())
+  issueId   String       @map("issue_id")
+  bugId     String       @unique @map("bug_id")
+  /// Equals issue.projectId and bug.projectId (checked in the service).
+  projectId String       @map("project_id")
+  source    TriageSource
+  /// The TriageMatch that justified a SYSTEM attach.
+  matchId   String?      @map("match_id")
+  addedById String?      @map("added_by_id")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  issue   TriageIssue  @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  bug     Bug          @relation(fields: [bugId], references: [id], onDelete: Cascade)
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  match   TriageMatch? @relation(fields: [matchId], references: [id], onDelete: SetNull)
+
+  @@index([issueId])
+  @@index([projectId])
+  @@map("triage_issue_reports")
+}
+
+/// The normalised view of one report; recomputed when contentHash changes.
+model TriageReportProfile {
+  bugId          String   @id @map("bug_id")
+  projectId      String   @map("project_id")
+  version        Int
+  contentHash    String   @map("content_hash")
+  errorSignature String?  @map("error_signature")
+  urls           String[]
+  endpoints      String[]
+  stackFrames    String[] @map("stack_frames")
+  components     String[]
+  environment    Json
+  evidence       Json
+  missingInfo    String[] @map("missing_info")
+  testCaseId     String?  @map("test_case_id")
+  testReportId   String?  @map("test_report_id")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  bug     Bug     @relation(fields: [bugId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, errorSignature])
+  @@index([errorSignature])
+  @@map("triage_report_profiles")
+}
+
+/// Report-to-report correlation, same project only.
+model TriageMatch {
+  id                  String            @id @default(cuid())
+  projectId           String            @map("project_id")
+  /// The newer report.
+  bugId               String            @map("bug_id")
+  /// The existing report it was compared with.
+  candidateBugId      String            @map("candidate_bug_id")
+  kind                TriageMatchKind
+  method              TriageSource
+  confidence          Int
+  signals             Json
+  explanation         String
+  recommendationRunId String?           @map("recommendation_run_id")
+  state               TriageReviewState @default(PROPOSED)
+  decidedById         String?           @map("decided_by_id")
+  decidedAt           DateTime?         @map("decided_at")
+  createdAt           DateTime          @default(now()) @map("created_at")
+
+  project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  bug          Bug                 @relation("TriageMatchBug", fields: [bugId], references: [id], onDelete: Cascade)
+  candidateBug Bug                 @relation("TriageMatchCandidate", fields: [candidateBugId], references: [id], onDelete: Cascade)
+  run          TriageRun?          @relation(fields: [recommendationRunId], references: [id], onDelete: SetNull)
+  memberships  TriageIssueReport[]
+
+  @@unique([bugId, candidateBugId])
+  @@index([projectId, state])
+  @@index([candidateBugId])
+  @@map("triage_matches")
+}
+
+/// Every AI or deterministic suggestion, traceable to its run and evidence.
+model TriageRecommendation {
+  id            String                   @id @default(cuid())
+  projectId     String                   @map("project_id")
+  issueId       String?                  @map("issue_id")
+  bugId         String?                  @map("bug_id")
+  runId         String                   @map("run_id")
+  kind          TriageRecommendationKind
+  /// Shape per kind: RecommendationValue in triage.types.ts.
+  value         Json
+  rationale     String
+  /// EvidenceRef[]; every ref points at a row in the analysis input.
+  evidence      Json
+  confidence    Int
+  source        TriageSource
+  model         String?
+  promptVersion String?                  @map("prompt_version")
+  state         TriageReviewState        @default(PROPOSED)
+  decidedById   String?                  @map("decided_by_id")
+  decidedAt     DateTime?                @map("decided_at")
+  createdAt     DateTime                 @default(now()) @map("created_at")
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issue   TriageIssue? @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  bug     Bug?         @relation(fields: [bugId], references: [id], onDelete: Cascade)
+  run     TriageRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([issueId, kind, state])
+  @@index([bugId])
+  @@index([runId])
+  @@map("triage_recommendations")
+}
+
+/// The job record (there is no queue).
+model TriageRun {
+  id            String          @id @default(cuid())
+  projectId     String          @map("project_id")
+  kind          TriageRunKind
+  bugId         String?         @map("bug_id")
+  issueId       String?         @map("issue_id")
+  /// Who started it: the person who pressed "analyse", or the submitter for
+  /// an automatic run on submission. Null = the pipeline with no person.
+  requestedById String?         @map("requested_by_id")
+  /// Whose AI key pays: the project's manager for automatic runs, the
+  /// requester for manual ones. Null = no AI used (INGEST, or BLOCKED with no
+  /// manager). Never a server key.
+  payerId       String?         @map("payer_id")
+  status        TriageRunStatus @default(QUEUED)
+  /// The plain reason for BLOCKED/FAILED; never a key or a stack.
+  message       String?
+  model         String?
+  promptVersion String?         @map("prompt_version")
+  inputHash     String?         @map("input_hash")
+  startedAt     DateTime?       @map("started_at")
+  finishedAt    DateTime?       @map("finished_at")
+  createdAt     DateTime        @default(now()) @map("created_at")
+  /// Last activity: every write to the row moves it; a RUNNING row whose last
+  /// activity is over ten minutes old was cut off by a restart.
+  updatedAt     DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  project         Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  bug             Bug?                   @relation(fields: [bugId], references: [id], onDelete: SetNull)
+  issue           TriageIssue?           @relation(fields: [issueId], references: [id], onDelete: SetNull)
+  requestedBy     User?                  @relation("TriageRunRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+  payer           User?                  @relation("TriageRunPayer", fields: [payerId], references: [id], onDelete: SetNull)
+  recommendations TriageRecommendation[]
+  matches         TriageMatch[]
+
+  @@index([status, createdAt])
+  @@index([issueId])
+  @@index([bugId])
+  @@map("triage_runs")
+}
+
+/// Append-only decision history, human and system.
+model TriageDecision {
+  id               String               @id @default(cuid())
+  projectId        String               @map("project_id")
+  issueId          String               @map("issue_id")
+  action           TriageDecisionAction
+  source           TriageSource
+  /// Null only when SYSTEM.
+  actorId          String?              @map("actor_id")
+  bugId            String?              @map("bug_id")
+  recommendationId String?              @map("recommendation_id")
+  matchId          String?              @map("match_id")
+  fromValue        Json?                @map("from_value")
+  toValue          Json?                @map("to_value")
+  note             String?
+  createdAt        DateTime             @default(now()) @map("created_at")
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issue   TriageIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  actor   User?       @relation("TriageDecisionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  bug     Bug?        @relation(fields: [bugId], references: [id], onDelete: SetNull)
+
+  @@index([issueId, createdAt])
+  @@index([projectId, createdAt])
+  @@map("triage_decisions")
+}
+
+model TriageRecurrence {
+  id             String               @id @default(cuid())
+  projectId      String               @map("project_id")
+  issueId        String               @map("issue_id")
+  /// The report or reopened bug that brought the issue back.
+  bugId          String               @map("bug_id")
+  kind           TriageRecurrenceKind
+  previousStatus TriageIssueStatus    @map("previous_status")
+  createdAt      DateTime             @default(now()) @map("created_at")
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issue   TriageIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  bug     Bug         @relation(fields: [bugId], references: [id], onDelete: Cascade)
+
+  @@unique([issueId, bugId, kind])
+  @@index([projectId, createdAt])
+  @@map("triage_recurrences")
 }

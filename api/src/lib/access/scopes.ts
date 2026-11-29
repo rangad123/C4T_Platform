@@ -131,6 +131,26 @@ export function bugScope(user: Express.AuthenticatedUser): Prisma.BugWhereInput 
   return DENY_ALL
 }
 
+// ─── Triage ──────────────────────────────────────────────────────────────────
+
+/**
+ * Projects whose triage issues the user may list — must agree with
+ * `triage.read` in policy.ts. Testers and USERs get nothing in any
+ * assignment state; a Sub-Admin needs `bug.read` (else only projects they
+ * manage); a customer gets their organisations' projects.
+ */
+export function triageScope(user: Express.AuthenticatedUser): Prisma.ProjectWhereInput {
+  if (user.role === Role.TESTER || user.role === Role.USER) return DENY_ALL
+  if (isScopedSubAdmin(user) || lacksPermission(user, PERMISSIONS.BUG_READ)) {
+    return assignedProjectsRelation(user)
+  }
+  if (isPlatform(user)) return {}
+  if (user.role === Role.CUSTOMER) {
+    return { organisation: { members: { some: { userId: user.id } } } }
+  }
+  return DENY_ALL
+}
+
 // ─── Organisations ───────────────────────────────────────────────────────────
 
 export function organisationScope(user: Express.AuthenticatedUser): Prisma.OrganisationWhereInput {

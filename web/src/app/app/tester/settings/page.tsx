@@ -251,7 +251,10 @@ export default async function TesterSettingsPage({
       {section === 'notifications' ? (
         <>
           <EmailNotificationsPanel returnTo={`${SETTINGS_PATH}?section=notifications`} />
-          <NotificationTypesPanel returnTo={`${SETTINGS_PATH}?section=notifications`} />
+          <NotificationTypesPanel
+            portal="tester"
+            returnTo={`${SETTINGS_PATH}?section=notifications`}
+          />
         </>
       ) : null}
 

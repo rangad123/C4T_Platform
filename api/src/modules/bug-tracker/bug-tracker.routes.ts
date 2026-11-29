@@ -5,6 +5,7 @@ import { recordAudit } from '../../lib/audit.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { validate } from '../../middleware/validate.js'
 import * as service from './bug-tracker.service.js'
+import * as triageJira from './triage-jira.js'
 
 /**
  * Bug tracker export (Jira Cloud). Authorisation is relationship-based and
@@ -110,5 +111,62 @@ bugTrackerRouter.post(
       after: { exported: data.exported.map((e) => e.key), skipped: data.skipped.length },
     })
     res.json({ data })
+  },
+)
+
+// ─── Triage issues (PHASE_4_DESIGN §2): create, link, read status ────────────
+
+const triageParam = z.object({ id: cuid })
+
+bugTrackerRouter.post(
+  '/triage-issues/:id/export',
+  validate({ params: triageParam }),
+  async (req, res) => {
+    const id = param(req, 'id')
+    const data = await triageJira.exportTriageIssue(req.user!, id)
+    await recordAudit({
+      req,
+      action: 'triage.exported',
+      entityType: 'TriageIssue',
+      entityId: id,
+      after: { keys: data.jira.keys },
+    })
+    res.status(201).json({ data })
+  },
+)
+
+bugTrackerRouter.post(
+  '/triage-issues/:id/link',
+  validate({
+    params: triageParam,
+    body: z
+      .object({
+        key: z
+          .string()
+          .trim()
+          .toUpperCase()
+          .regex(/^[A-Z][A-Z0-9_]{0,19}-\d{1,9}$/, 'Enter a Jira key such as ABC-123'),
+      })
+      .strict(),
+  }),
+  async (req, res) => {
+    const id = param(req, 'id')
+    const data = await triageJira.linkTriageIssue(req.user!, id, req.body.key)
+    await recordAudit({
+      req,
+      action: 'triage.jira_linked',
+      entityType: 'TriageIssue',
+      entityId: id,
+      after: { key: req.body.key },
+    })
+    res.json({ data })
+  },
+)
+
+bugTrackerRouter.post(
+  '/triage-issues/:id/check',
+  validate({ params: triageParam }),
+  async (req, res) => {
+    res.json({ data: await triageJira.checkTriageIssue(req.user!, param(req, 'id')) })
   },
 )

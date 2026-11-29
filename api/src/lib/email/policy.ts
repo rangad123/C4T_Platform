@@ -51,6 +51,7 @@ export const EMAIL_POLICY: Partial<Record<NotificationType, EmailPolicy>> = {
   TESTER_STATUS_CHANGED: { action: 'Open your profile', essential: true },
   ANNOUNCEMENT: { action: 'Read the announcement' },
   SYSTEM: { action: 'Open Crowd4Test' },
+  TRIAGE: { action: 'Open the issue', throttle: true },
 }
 
 /**

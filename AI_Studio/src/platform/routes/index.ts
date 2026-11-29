@@ -83,6 +83,7 @@ import { registerReviewRoutes } from "./reviews.js";
 import { registerTestingAgentRoutes } from "./testing-agents.js";
 import { registerAgentInputRoutes } from "./agent-inputs.js";
 import { registerProjectSignInRoutes } from "./project-sign-in.js";
+import { registerC4tTriageAiRoutes } from "./c4t-triage-ai.js";
 import { registerSecurityRoutes } from "../../security/routes/index.js";
 
 export type { RouteCtx } from "./types.js";
@@ -196,6 +197,8 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerLlmRoutingRoutes(ctx);
     // Who pays for a project's AI, which configuration it uses, and the keys (routes/ai-config.ts).
     registerAiConfigRoutes(ctx);
+    // AI bug triage for Crowd4Test on a person's own AI key, server to server (routes/c4t-triage-ai.ts).
+    registerC4tTriageAiRoutes(ctx);
     // Repair without AI first and exploration reuse, Settings, AI model (platform/without-ai-settings.ts, docs/features/repair-and-reuse-without-ai.md).
     registerWithoutAiRoutes(ctx);
     // Downloadable "set up the Android emulator" script, Settings, Mobile testing (platform/emulator-setup.ts, docs/features/emulator-setup.md).

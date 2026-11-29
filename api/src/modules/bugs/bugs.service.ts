@@ -26,6 +26,7 @@ import { nextReference } from '../../lib/reference.js'
 import { createNotification, createNotifications } from '../notifications/notifications.service.js'
 import { refreshTesterAggregates } from '../testers/testers.service.js'
 import { createDownloadUrl } from '../../lib/storage.js'
+import { onBugCreated, onBugStatusChanged } from '../triage/lifecycle/hooks.js'
 import { resolveBuildId, isProjectOpenForWork } from '../projects/projects.service.js'
 import { BUG_SORT_FIELDS, type ListBugsQuery } from './bugs.schema.js'
 
@@ -505,6 +506,7 @@ export async function createBug(
     body: bug.title,
     link: `/app/bugs/${bug.id}`,
   })
+  onBugCreated(bug.id)
 
   return maskReporter(user, bug)
 }
@@ -579,21 +581,30 @@ const RESOLVED_STATUSES: BugStatus[] = [
 ]
 
 /**
- * The single entry point for moving a bug through its lifecycle.
- *
- * Replaces the old admin-only `triage`: a customer marking a defect fixed and
- * an admin confirming one are the same operation, differing only in which
- * transitions each is permitted. See the matrix in access/policy.ts.
+ * The bug columns a status write sets, the same for every writer: the status (when one is given), when it was
+ * first triaged, and the resolution time (cleared when a bug comes back to life).
  */
-export async function changeBugStatus(
+function statusFields(current: BugStatus, next: BugStatus | undefined) {
+  return {
+    ...(next ? { status: next } : {}),
+    ...(current === BugStatus.NEW && next && next !== BugStatus.NEW
+      ? { triagedAt: new Date() }
+      : {}),
+    resolvedAt: RESOLVED_STATUSES.includes(next ?? current) ? new Date() : null,
+  }
+}
+
+/**
+ * The checks a status change makes before it writes (read access, the
+ * permission, severity is platform-only, the transition matrix for this
+ * person, the duplicate target). Throws the same refusals changeBugStatus
+ * shows. Triage's "link as duplicate" runs these, then writes the move
+ * inside its own transaction with moveBugStatusInTx.
+ */
+export async function checkStatusChange(
   user: Express.AuthenticatedUser,
   id: string,
-  input: {
-    status?: BugStatus
-    severity?: BugSeverity
-    duplicateOfId?: string | null
-    note?: string
-  },
+  input: { status?: BugStatus; severity?: BugSeverity; duplicateOfId?: string | null },
 ) {
   const resolved = await bugRelations(user, id)
   if (!resolved) throw new NotFoundError('Bug')
@@ -630,23 +641,35 @@ export async function changeBugStatus(
       throw new BadRequestError('A duplicate must be on the same project')
     }
   }
+  return { bug, current, actors }
+}
 
-  const nextStatus = input.status ?? current
+/**
+ * The single entry point for moving a bug through its lifecycle.
+ *
+ * Replaces the old admin-only `triage`: a customer marking a defect fixed and
+ * an admin confirming one are the same operation, differing only in which
+ * transitions each is permitted. See the matrix in access/policy.ts.
+ */
+export async function changeBugStatus(
+  user: Express.AuthenticatedUser,
+  id: string,
+  input: {
+    status?: BugStatus
+    severity?: BugSeverity
+    duplicateOfId?: string | null
+    note?: string
+  },
+) {
+  const { bug, current } = await checkStatusChange(user, id, input)
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.bug.update({
       where: { id },
       data: {
-        ...(input.status ? { status: input.status } : {}),
+        ...statusFields(current, input.status),
         ...(input.severity ? { severity: input.severity } : {}),
         ...(input.duplicateOfId !== undefined ? { duplicateOfId: input.duplicateOfId } : {}),
-        ...(current === BugStatus.NEW && input.status && input.status !== BugStatus.NEW
-          ? { triagedAt: new Date() }
-          : {}),
-        // Clear the resolution timestamp when a bug comes back to life.
-        ...(RESOLVED_STATUSES.includes(nextStatus)
-          ? { resolvedAt: new Date() }
-          : { resolvedAt: null }),
       },
       select: bugSelect,
     })
@@ -670,42 +693,105 @@ export async function changeBugStatus(
   await refreshTesterAggregates(bug.reportedById)
 
   if (input.status && input.status !== current) {
-    const label = input.status.toLowerCase().replace(/_/g, ' ')
-
-    // The reporter always wants to know, unless they made the change.
-    if (bug.reportedById !== user.id) {
-      await createNotification({
-        userId: bug.reportedById,
-        type: 'BUG_STATUS_CHANGED',
-        title: `${updated.reference} is now ${label}`,
-        body: input.note,
-        link: `/app/bugs/${id}`,
-        // A fix is the one state that needs the reporter to act.
-        metadata: {
-          from: current,
-          to: input.status,
-          needsVerification: input.status === BugStatus.FIXED,
-        },
-      })
-    }
-
-    // The customer side cares about verification and regressions.
-    if (input.status === BugStatus.VERIFIED || input.status === BugStatus.REOPENED) {
-      await notifyProjectSide(
-        bug.projectId,
-        bug.organisationId,
-        {
-          type: 'BUG_STATUS_CHANGED',
-          title: `${updated.reference} is now ${label}`,
-          body: input.note,
-          link: `/app/bugs/${id}`,
-        },
-        user.id,
-      )
-    }
+    await notifyStatusMoved(
+      { ...bug, reference: updated.reference },
+      current,
+      input.status,
+      user.id,
+      input.note,
+    )
+    onBugStatusChanged(id, current, input.status, user.id)
   }
 
   return updated
+}
+
+/** Who hears about a status move. Shared by `changeBugStatus` and triage propagation. */
+export async function notifyStatusMoved(
+  bug: {
+    id: string
+    reference: string
+    reportedById: string
+    projectId: string
+    organisationId: string
+  },
+  from: BugStatus,
+  to: BugStatus,
+  actorId: string,
+  note?: string,
+  metadata?: Record<string, string>,
+) {
+  const label = to.toLowerCase().replace(/_/g, ' ')
+
+  // The reporter always wants to know, unless they made the change.
+  if (bug.reportedById !== actorId) {
+    await createNotification({
+      userId: bug.reportedById,
+      type: 'BUG_STATUS_CHANGED',
+      title: `${bug.reference} is now ${label}`,
+      body: note,
+      link: `/app/bugs/${bug.id}`,
+      // A fix is the one state that needs the reporter to act.
+      metadata: {
+        from,
+        to,
+        needsVerification: to === BugStatus.FIXED,
+        ...metadata,
+      },
+    })
+  }
+
+  // The customer side cares about verification and regressions.
+  if (to === BugStatus.VERIFIED || to === BugStatus.REOPENED) {
+    await notifyProjectSide(
+      bug.projectId,
+      bug.organisationId,
+      {
+        type: 'BUG_STATUS_CHANGED',
+        title: `${bug.reference} is now ${label}`,
+        body: note,
+        link: `/app/bugs/${bug.id}`,
+        ...(metadata ? { metadata } : {}),
+      },
+      actorId,
+    )
+  }
+}
+
+/**
+ * One status move inside the caller's transaction, with the same timestamps
+ * and history row `changeBugStatus` writes. The caller has already checked the
+ * move against the matrix. Returns the history row id.
+ */
+export async function moveBugStatusInTx(
+  tx: Prisma.TransactionClient,
+  move: {
+    bugId: string
+    from: BugStatus
+    to: BugStatus
+    changedById: string
+    note?: string | null
+    duplicateOfId?: string
+  },
+): Promise<string> {
+  await tx.bug.update({
+    where: { id: move.bugId },
+    data: {
+      ...statusFields(move.from, move.to),
+      ...(move.duplicateOfId !== undefined ? { duplicateOfId: move.duplicateOfId } : {}),
+    },
+  })
+  const history = await tx.bugStatusHistory.create({
+    data: {
+      bugId: move.bugId,
+      changedById: move.changedById,
+      fromStatus: move.from,
+      toStatus: move.to,
+      note: move.note ?? null,
+    },
+    select: { id: true },
+  })
+  return history.id
 }
 
 /**
@@ -775,20 +861,12 @@ export async function bulkChangeBugStatus(
         }
       }
 
-      const nextStatus = input.status ?? current
-
       await prisma.$transaction(async (tx) => {
         await tx.bug.update({
           where: { id },
           data: {
-            ...(input.status ? { status: input.status } : {}),
+            ...statusFields(current, input.status),
             ...(input.severity ? { severity: input.severity } : {}),
-            ...(current === BugStatus.NEW && input.status && input.status !== BugStatus.NEW
-              ? { triagedAt: new Date() }
-              : {}),
-            ...(RESOLVED_STATUSES.includes(nextStatus)
-              ? { resolvedAt: new Date() }
-              : { resolvedAt: null }),
           },
         })
 
@@ -807,6 +885,9 @@ export async function bulkChangeBugStatus(
 
       await refreshTesterAggregates(bug.reportedById)
       updated.push(id)
+      if (input.status && input.status !== current) {
+        onBugStatusChanged(id, current, input.status, user.id)
+      }
     } catch (err) {
       // A single row failing should not abort the batch.
       skipped.push({ id, reason: err instanceof Error ? err.message : 'Unknown error' })
@@ -849,6 +930,8 @@ export async function addComment(
   user: Express.AuthenticatedUser,
   bugId: string,
   input: { body: string; isInternal: boolean },
+  /** `title`: the notification's title instead of "New comment on BUG-x" (triage's information request). */
+  opts: { title?: string } = {},
 ) {
   const resolved = await bugRelations(user, bugId)
   if (!resolved) throw new NotFoundError('Bug')
@@ -887,7 +970,7 @@ export async function addComment(
 
     await createNotifications([...recipients], {
       type: 'MESSAGE_RECEIVED',
-      title: `New comment on ${detail?.reference ?? 'a bug'}`,
+      title: opts.title ?? `New comment on ${detail?.reference ?? 'a bug'}`,
       link: `/app/bugs/${bugId}`,
     })
   }

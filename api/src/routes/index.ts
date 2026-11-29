@@ -26,6 +26,7 @@ import { hrmsRouter } from '../modules/hrms/hrms.routes.js'
 import { aiStudioRouter } from '../modules/ai-studio/ai-studio.routes.js'
 import { orgFinanceRouter } from '../modules/org-finance/org-finance.routes.js'
 import { automationRouter } from '../modules/automation/automation.routes.js'
+import { triageRouter } from '../modules/triage/triage.routes.js'
 
 /**
  * API v1. Every route is mounted under /v1 so a future breaking change can ship
@@ -70,6 +71,8 @@ v1Router.use('/reports', reportsRouter)
  * router's blanket `authenticate` — see the warning on that line.
  */
 v1Router.use('/hrms', hrmsRouter)
+/** Bug triage: engineering issues built from bug reports (docs/bug-triage/). */
+v1Router.use('/triage', triageRouter)
 /**
  * AI Studio's server-to-server reads, behind a service token instead of a
  * session. Also above `testingRouter`, whose blanket `authenticate` would

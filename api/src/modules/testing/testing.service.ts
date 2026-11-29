@@ -11,6 +11,7 @@ import { projectRelations } from '../../lib/access/relations.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import type { RelationSet } from '../../lib/access/relations.js'
 import { createNotifications } from '../notifications/notifications.service.js'
+import { onTestReportCreated } from '../triage/regression/index.js'
 import { TEST_CASE_SORT_FIELDS, type ListTestCasesQuery } from './testing.schema.js'
 
 /**
@@ -389,6 +390,7 @@ export async function createTestReport(
       linkedBugId: input.linkedBugId ?? null,
     },
   })
+  onTestReportCreated(report.id) // triage regression (P4R): detached, never throws
 
   const [owners, managers] = await Promise.all([
     prisma.organisationMember.findMany({

@@ -3,6 +3,7 @@ import { Checkbox } from '@/components/ds/forms/Checkbox'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { serverFetchOrNull } from '@/lib/api/server'
 import { setNotificationTypesAction } from '@/lib/settings/notification-types'
+import { typesShownIn } from '@/lib/settings/notification-type-rows'
 
 interface TypePreference {
   type: string
@@ -22,6 +23,7 @@ const LABELS: Record<string, string> = {
   TESTER_STATUS_CHANGED: 'Account status',
   ANNOUNCEMENT: 'Announcements',
   SYSTEM: 'Other platform notices',
+  TRIAGE: 'Bug triage',
 }
 
 /**
@@ -32,11 +34,17 @@ const LABELS: Record<string, string> = {
  * A form of uncontrolled checkboxes, no client JavaScript. If the read fails
  * the panel is left out rather than showing every box ticked.
  */
-export async function NotificationTypesPanel({ returnTo }: { returnTo: string }) {
+export async function NotificationTypesPanel({
+  returnTo,
+  portal,
+}: {
+  returnTo: string
+  portal?: 'tester'
+}) {
   const preferences = await serverFetchOrNull<{ types?: TypePreference[] }>(
     'notifications/preferences',
   )
-  const types = preferences?.types
+  const types = preferences?.types ? typesShownIn(preferences.types, portal) : undefined
   if (!types || types.length === 0) return null
 
   const cell = { display: 'flex', alignItems: 'center', gap: 'var(--space-5)' } as const

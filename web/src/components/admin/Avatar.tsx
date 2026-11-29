@@ -139,15 +139,20 @@ function pickInitials(name: string): string {
   return (first + second).toUpperCase() || '?'
 }
 
+/*
+ * Tokens only, each at least 4.5:1 against the --ink-50 initials (WCAG AA for
+ * small text). The old raw hexes included three that failed (about 3.3–3.8:1),
+ * which axe flagged on the sidebar's own avatar.
+ */
 const TINTS = [
   'var(--accent-base)',
-  '#7a4ec5',
-  '#d05a2c',
-  '#3d7a4a',
-  '#c43d6c',
-  '#2c5dab',
-  '#b08018',
-  '#3d8a8a',
+  'var(--blue-500)',
+  'var(--coral-700)',
+  'var(--green-600)',
+  'var(--red-500)',
+  'var(--amber-600)',
+  'var(--teal-700)',
+  'var(--ink-700)',
 ]
 
 function pickTint(seed: string): string {

@@ -1,0 +1,166 @@
+import { z } from 'zod'
+import { env } from '../../../config/env.js'
+import { logger } from '../../../lib/logger.js'
+import {
+  analysisOutputSchema,
+  compareOutputSchema,
+  type AnalysisInput,
+  type AnalysisOutput,
+  type CompareOutput,
+} from '../triage.types.js'
+import { verifiedEvidence } from './evidence.js'
+
+/**
+ * AI triage through AI Studio, on the paying person's own AI key (COORDINATION.md §3.4).
+ * This server holds no AI key and no prompt text: it sends the reports as data and checks the answer.
+ * Off unless AI_STUDIO_INTERNAL_ORIGIN and AI_STUDIO_SERVICE_TOKEN are both set. Never logs report text.
+ */
+
+export type AiFailure = 'AI_OFF' | 'NO_KEY' | 'KEY_UNUSABLE' | 'PROVIDER_FAILED' | 'INVALID_OUTPUT'
+export type AiResult<T> =
+  | { ok: true; model: string; promptVersion: string; output: T }
+  | { ok: false; reason: AiFailure; message: string }
+
+export interface TriageAi {
+  analyse(input: AnalysisInput, ctx: { userId: string }): Promise<AiResult<AnalysisOutput>>
+  compare(
+    report: AnalysisInput,
+    candidates: AnalysisInput[],
+    ctx: { userId: string },
+  ): Promise<AiResult<CompareOutput>>
+}
+
+/** The prompt versions AI Studio runs; it refuses any other. */
+export const PROMPT_VERSIONS = { analyse: 'triage-analyse/2', compare: 'triage-compare/1' } as const
+export const MAX_INPUT_CHARS = 60_000
+const TIMEOUT_MS = 120_000
+
+export const AI_OFF_MESSAGE = 'AI triage is not set up on this server.'
+export const TOO_LONG_MESSAGE =
+  'These reports are too long for one AI analysis. The triage without AI still stands.'
+export const INVALID_MESSAGE =
+  'The AI answered in a form that could not be used, so nothing was saved. Try again.'
+
+const answerSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), model: z.string(), promptVersion: z.string(), text: z.string() }),
+  z.object({
+    ok: z.literal(false),
+    reason: z.enum(['NO_KEY', 'KEY_UNUSABLE', 'PROVIDER_FAILED']),
+    message: z.string().max(1000),
+  }),
+])
+
+const fail = (reason: AiFailure, message: string) => ({ ok: false, reason, message }) as const
+
+/** The JSON object in a model's answer; tolerates a code fence around it. */
+function jsonOf(text: string): unknown {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end < start) return undefined
+  try {
+    return JSON.parse(text.slice(start, end + 1))
+  } catch {
+    return undefined
+  }
+}
+
+export function aiStudioTriageAi(o: {
+  origin: string
+  token: string
+  fetch?: typeof fetch
+}): TriageAi {
+  const doFetch = o.fetch ?? fetch
+  const url = new URL('/api/internal/c4t/triage-ai', o.origin).toString()
+
+  async function ask<T>(
+    task: keyof typeof PROMPT_VERSIONS,
+    data: unknown,
+    userId: string,
+    schema: z.ZodType<T>,
+  ): Promise<AiResult<T>> {
+    const input = JSON.stringify(data)
+    if (input.length > MAX_INPUT_CHARS) return fail('PROVIDER_FAILED', TOO_LONG_MESSAGE)
+    let status: number
+    let body: unknown
+    try {
+      const res = await doFetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${o.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          c4tUserId: userId,
+          task,
+          promptVersion: PROMPT_VERSIONS[task],
+          input,
+        }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      })
+      status = res.status
+      body = await res.json().catch(() => undefined)
+    } catch {
+      return fail('PROVIDER_FAILED', 'AI Studio could not be reached. Try again later.')
+    }
+    if (status === 401 || status === 404) {
+      logger.warn(
+        { status },
+        'AI Studio refused the triage call: check AI_STUDIO_SERVICE_TOKEN and AI_STUDIO_INTERNAL_ORIGIN',
+      )
+      return fail('AI_OFF', 'AI Studio did not accept this server for AI triage.')
+    }
+    if (status === 429)
+      return fail(
+        'PROVIDER_FAILED',
+        'Too many AI triage requests for this person. Try again in a minute.',
+      )
+    const answer = answerSchema.safeParse(body)
+    if (status !== 200 || !answer.success) {
+      logger.warn({ status }, 'AI Studio answered the triage call unexpectedly')
+      return fail('PROVIDER_FAILED', 'AI Studio could not run the AI triage. Try again later.')
+    }
+    if (!answer.data.ok) return fail(answer.data.reason, answer.data.message)
+    const parsed = schema.safeParse(jsonOf(answer.data.text))
+    if (!parsed.success) return fail('INVALID_OUTPUT', INVALID_MESSAGE)
+    return {
+      ok: true,
+      model: answer.data.model,
+      promptVersion: answer.data.promptVersion,
+      output: parsed.data,
+    }
+  }
+
+  return {
+    analyse: (input, ctx) => ask('analyse', input, ctx.userId, analysisOutputSchema),
+    async compare(report, candidates, ctx) {
+      const r = await ask('compare', { report, candidates }, ctx.userId, compareOutputSchema)
+      if (!r.ok) return r
+      // Only verdicts about the candidates that were sent, citing rows that were sent.
+      const ids = new Set(candidates.flatMap((c) => c.reports.map((x) => x.bugId)))
+      const shown = [report, ...candidates]
+      const verdicts = r.output.verdicts
+        .filter((v) => ids.has(v.candidateBugId))
+        .map((v) => ({ ...v, evidence: shown.flatMap((i) => verifiedEvidence(i, v.evidence)) }))
+        .filter((v) => v.evidence.length > 0)
+      return { ...r, output: { verdicts } }
+    },
+  }
+}
+
+const offAi: TriageAi = {
+  analyse: () => Promise.resolve(fail('AI_OFF', AI_OFF_MESSAGE)),
+  compare: () => Promise.resolve(fail('AI_OFF', AI_OFF_MESSAGE)),
+}
+
+let testAi: TriageAi | null = null
+
+/** Tests only: a scripted TriageAi instead of AI Studio; null restores the real one. */
+export function setTriageAiForTests(fake: TriageAi | null): void {
+  if (process.env.NODE_ENV !== 'test') throw new Error('The triage AI override is for tests only')
+  testAi = fake
+}
+
+export function getTriageAi(): TriageAi {
+  if (testAi) return testAi
+  const origin = env.AI_STUDIO_INTERNAL_ORIGIN
+  const token = env.AI_STUDIO_SERVICE_TOKEN
+  if (!origin || !token || token.length < 32) return offAi
+  return aiStudioTriageAi({ origin, token })
+}

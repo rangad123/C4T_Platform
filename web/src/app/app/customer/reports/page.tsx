@@ -13,6 +13,7 @@ import { Field } from '@/components/ds/forms/Field'
 import { Select } from '@/components/ds/forms/Select'
 import { Input } from '@/components/ds/forms/Input'
 import { formatDate } from '@/lib/admin/format'
+import { TriageReportSection } from '@/components/triage/report/TriageReportSection'
 
 const ROOT = { label: 'Customer', href: '/app/customer' }
 const BASE = '/app/customer/reports'
@@ -41,6 +42,7 @@ const SECTIONS = [
   { value: 'by-project', label: 'By project', icon: 'briefcase' },
   { value: 'by-build', label: 'By build', icon: 'repeat' },
   { value: 'by-date', label: 'By date', icon: 'clock' },
+  { value: 'triage', label: 'Triage', icon: 'bug' },
 ] as const
 
 interface ProjectOption {
@@ -111,6 +113,8 @@ export default async function CustomerReportsPage({
     endBuildId?: string
     startDate?: string
     endDate?: string
+    from?: string
+    to?: string
   }>
 }) {
   await requireRole(['CUSTOMER'])
@@ -146,9 +150,10 @@ export default async function CustomerReportsPage({
    * report already returns them — so one read serves both the project view and
    * the build-range selectors rather than a second call for builds.
    */
-  const projectReport = projectId
-    ? await serverFetchOrNull<ByProjectReport>(`reports/by-project/${projectId}`)
-    : null
+  const projectReport =
+    projectId && section !== 'triage'
+      ? await serverFetchOrNull<ByProjectReport>(`reports/by-project/${projectId}`)
+      : null
   const buildOptions = (projectReport?.builds ?? []).map((b) => ({ value: b.id, label: b.name }))
 
   return (
@@ -258,6 +263,16 @@ export default async function CustomerReportsPage({
 
           {section === 'by-date' ? (
             <DateRangeReport startDate={params.startDate ?? ''} endDate={params.endDate ?? ''} />
+          ) : null}
+
+          {section === 'triage' ? (
+            <TriageReportSection
+              portal="customer"
+              projects={projects}
+              projectId={projectId || undefined}
+              from={params.from}
+              to={params.to}
+            />
           ) : null}
         </>
       )}

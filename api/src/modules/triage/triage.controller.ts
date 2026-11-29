@@ -1,0 +1,70 @@
+import type { Request, Response } from 'express'
+import { param } from '../../lib/http.js'
+import { recordAudit } from '../../lib/audit.js'
+import { validatedQuery } from '../../middleware/validate.js'
+import * as service from './triage.service.js'
+import type {
+  AssigneesQuery,
+  InsightsQuery,
+  ListIssuesQuery,
+  ReportQuery,
+} from './triage.schema.js'
+
+export async function listIssues(req: Request, res: Response): Promise<void> {
+  const { items, meta } = await service.listIssues(req.user!, validatedQuery<ListIssuesQuery>(res))
+  res.json({ data: items, meta })
+}
+
+export async function getIssue(req: Request, res: Response): Promise<void> {
+  res.json({ data: await service.getIssue(req.user!, param(req, 'id')) })
+}
+
+export async function getInsights(req: Request, res: Response): Promise<void> {
+  res.json({
+    data: await service.getInsights(req.user!, validatedQuery<InsightsQuery>(res).projectId),
+  })
+}
+
+export async function getReport(req: Request, res: Response): Promise<void> {
+  res.json({ data: await service.getReport(req.user!, validatedQuery<ReportQuery>(res)) })
+}
+
+export async function listAssignees(req: Request, res: Response): Promise<void> {
+  res.json({
+    data: await service.listAssignees(req.user!, validatedQuery<AssigneesQuery>(res).projectId),
+  })
+}
+
+export async function decide(req: Request, res: Response): Promise<void> {
+  const id = param(req, 'id')
+  const detail = await service.applyDecision(req.user!, id, req.body)
+  await recordAudit({
+    req,
+    action: `triage.${String(req.body.action).toLowerCase()}`,
+    entityType: 'TriageIssue',
+    entityId: id,
+    after: req.body,
+  })
+  res.json({ data: detail })
+}
+
+export async function getBug(req: Request, res: Response): Promise<void> {
+  res.json({ data: await service.getBugTriage(req.user!, param(req, 'bugId')) })
+}
+
+export async function analyse(req: Request, res: Response): Promise<void> {
+  const id = param(req, 'id')
+  const run = await service.startAnalysis(req.user!, id)
+  await recordAudit({
+    req,
+    action: 'triage.analyse',
+    entityType: 'TriageIssue',
+    entityId: id,
+    after: { runId: run.id },
+  })
+  res.status(202).json({ data: run })
+}
+
+export async function getRun(req: Request, res: Response): Promise<void> {
+  res.json({ data: await service.getRun(req.user!, param(req, 'id')) })
+}

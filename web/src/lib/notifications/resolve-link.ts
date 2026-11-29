@@ -53,6 +53,21 @@ const DESTINATIONS: Record<string, Partial<Record<Role, (id: string) => string>>
     CUSTOMER: (id: string) => `/app/customer/communication?thread=${id}`,
     TESTER: (id: string) => `/app/tester/communication?thread=${id}`,
   },
+  /**
+   * Bug triage (Phase 4): the platform side and customers. Testers and USERs
+   * have no triage page and never receive TRIAGE; a stray link sends them home.
+   */
+  triage: {
+    ADMIN: (id: string) => `/app/admin/triage/${id}`,
+    SUB_ADMIN: (id: string) => `/app/admin/triage/${id}`,
+    CUSTOMER: (id: string) => `/app/customer/triage/${id}`,
+  },
+  /** A project's triage workspace; the id is the project id. */
+  triageProject: {
+    ADMIN: (id: string) => `/app/admin/triage?projectId=${encodeURIComponent(id)}`,
+    SUB_ADMIN: (id: string) => `/app/admin/triage?projectId=${encodeURIComponent(id)}`,
+    CUSTOMER: (id: string) => `/app/customer/triage?projectId=${encodeURIComponent(id)}`,
+  },
   /** Leads are an admin-side concept; nobody else has a page for one. */
   leads: {
     ADMIN: (id: string) => `/app/admin/leads/${id}`,
@@ -62,7 +77,7 @@ const DESTINATIONS: Record<string, Partial<Record<Role, (id: string) => string>>
   },
 } as const
 
-export type ResolvableKind = 'bugs' | 'projects' | 'messages' | 'leads'
+export type ResolvableKind = 'bugs' | 'projects' | 'messages' | 'leads' | 'triage' | 'triageProject'
 
 /**
  * The path this role should be sent to, or their portal home when the record

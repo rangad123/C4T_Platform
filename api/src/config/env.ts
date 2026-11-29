@@ -255,6 +255,11 @@ const schema = z.object({
    *   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
    */
   AI_STUDIO_SERVICE_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  /** AI Studio's address from this server (e.g. http://127.0.0.1:4100) for AI bug triage on people's own AI keys. Unset: AI triage is off. */
+  AI_STUDIO_INTERNAL_ORIGIN: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.string().url().optional(),
+  ),
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),

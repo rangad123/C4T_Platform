@@ -13,6 +13,7 @@ import { requestId } from './middleware/requestId.js'
 import { globalLimiter } from './middleware/rateLimit.js'
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js'
 import { v1Router } from './routes/index.js'
+import './modules/triage/lifecycle/register.js'
 
 export function createApp(): Express {
   const app = express()

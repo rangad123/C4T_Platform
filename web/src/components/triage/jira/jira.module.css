@@ -1,0 +1,12 @@
+/* Jira panel (P4J). Tokens only. */
+
+.link {
+  color: var(--text-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}

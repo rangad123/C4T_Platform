@@ -8,12 +8,13 @@ import { prisma } from './prisma.js'
  * on the unique index.
  */
 
-type Entity = 'project' | 'bug' | 'transaction'
+type Entity = 'project' | 'bug' | 'transaction' | 'triage'
 
 const CONFIG: Record<Entity, { prefix: string; pad: number }> = {
   project: { prefix: 'C4T', pad: 4 },
   bug: { prefix: 'BUG', pad: 5 },
   transaction: { prefix: 'TXN', pad: 5 },
+  triage: { prefix: 'TRI', pad: 5 },
 }
 
 export async function nextReference(entity: Entity, now = new Date()): Promise<string> {
