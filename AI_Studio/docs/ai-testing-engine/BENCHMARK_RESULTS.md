@@ -7,6 +7,13 @@ Two paid series were run. The **ladder** (50 trials, build `3cf5bd04`) compared 
 build `33a3916d`) ran the ladder's top configuration again after the fixes made since. For every target the re-check measured, its
 number decides the status, and the ladder's number is kept as history.
 
+A third paid series, **R-PAID** (build `d0c10198` with reworded explanation prompts, 29 Nov), was planned as 5 trials per app.
+The benchmark key ran out of credit, so only **3 shop and 4 notes trials** completed cleanly and count; the 5 + 5 comparison is
+incomplete. It was scored with the ladder's frozen scorer. Where it measured a target, its number is shown first, marked
+"R-PAID (3 / 4 trials)", and it decides the status; with n = 3 and 4, a change against the re-check counts only when the ranges do not overlap.
+Two labelled extra readings are given where they apply (the owner's decision of 2026-11-28); they never decide a status.
+Count of all targets after R-PAID, in the engine's final report: 60 met, 12 partly met, 4 not met.
+
 Changes made after the re-check were checked offline only. Their numbers are marked **offline re-judge, not yet measured in a paid
 run**. They do not decide a status, unless a row says that the target is one the stored data can decide.
 
@@ -28,6 +35,10 @@ run**. They do not decide a status, unless a row says that the target is one the
   change is in.
 - **Reading the numbers.** Median [range] over 5 trials, shop / notes app. A difference counts only when the ranges do not overlap or
   the median gap is larger than the wider range.
+- **Which scorer.** Every ladder, re-check and R-PAID number here comes from the ladder's frozen scorer (build `3cf5bd04`), unchanged. Two scorer
+  changes were made later and approved by the product owner (2026-11-29); they produce only the numbers marked with them: the E5
+  objective scorer now builds the explore-only goals a live run gets (offline E5 in `QUALITY_GAPS.md`), and the ladder report now
+  prices cost from each trial's own usage rows and adds a Phase 4 AI calls row (the R-PAID cost-net and Phase 4 call figures).
 - **Truth.** Each app's intended behaviour is written in its requirements document (`examples/*/requirements/requirements.md`). The
   seeded bugs break it, and U6 below is judged against it.
 
@@ -37,6 +48,8 @@ run**. They do not decide a status, unless a row says that the target is one the
 |---|---|---|---|---|
 | BenchShop (of 12) | 0 [0–0] | 11 [10–12] | **12 [10–12]** | better than L0; re-check against L4 held (ranges overlap) |
 | BenchNotes (of 8) | 0 [0–1] | 8 [8–8] | **8 [8–8]** | better than L0; held |
+
+R-PAID: shop 12 [11–12] of 12, notes 8 [8–8] of 8; extension seeds 8/8 and 3/3 in every trial.
 
 ## 2. Ten metrics per rung (ladder, history)
 
@@ -90,7 +103,7 @@ The lower shop cost and call count are probably real, but n = 5. The notes app i
 
 ## 3. Results per target
 
-The "Measured" column is the paid result: the re-check where it measured the target, otherwise the ladder or the series named. The last
+The "Measured" column is the paid result: R-PAID where it measured the target, then the re-check, otherwise the ladder or the series named. The last
 column lists changes made after the re-check, with their offline numbers; "—" means none.
 
 ### Application understanding (Phase 2 targets U1–U7)
@@ -103,22 +116,22 @@ Measured in the Phase 2 understanding series (5 trials per app); U6 on the store
 | U2 documented endpoints in the model | Verified in benchmark | 1 / 1, 0 extra | — |
 | U3 workflow recall (target 1 with full input) | Partial | URL input 1 / 1; full input 1 [0.778–1] / 1 [0.875–1] | Pages that only a test account reached now enter the model: the notes app's People page is in the model in 5/5 stored trials (was 0/5). Whether the analysis then names its workflows needs a paid run |
 | U3 workflow precision ≥ 0.8 | Verified in benchmark | 0.889 / 0.923 | — |
-| U4 seeded-bug rules stated ≥ 0.8 | Partial | 1 [0.75–1] / 0.75 [0.75–1] | — |
+| U4 seeded-bug rules stated ≥ 0.8 | Partial | R-PAID (3 / 4 trials) understanding run: 1 [0.917–1] / 0.75 [0.75–1]; BR-01 is the frozen answer key's miss, BR-06 missed in 3/5 (Phase 2 series 1 [0.75–1] / 0.75 [0.75–1]) | — |
 | U5 every rule has its source; none auto-confirmed | Verified in benchmark | 100%; 0; 0 | — |
-| U6 explicit rules contradicting their source ≤ 5% | Verified in benchmark | 0 of 444 (shop 0/236, notes 0/208), each rule reviewed by hand against the requirements document; inferred rules (reported only): 3 of 81 (3.7%) | — |
+| U6 explicit rules contradicting their source ≤ 5% | Verified in benchmark | 0 of 444 (shop 0/236, notes 0/208), each rule reviewed by hand against the requirements document; inferred rules (reported only): 3 of 81 (3.7%) | Accepted after the product owner's review (a decision of 2026-11-28); inferred rules within the 5% limit. The 3 wrong inferred rules are kept as regression cases: a visibility rule over-generalised from one order state, an edit/share/delete rule missing an owner restriction, an optional field treated as required |
 | U7 re-read changes only what changed; decisions kept | Verified in benchmark | 5/5 on both apps | — |
 
 ### Exploration (Phase 3 targets E1–E9)
 
 | Target | Status | Measured | After later changes (offline re-judge, not yet measured in a paid run) |
 |---|---|---|---|
-| E1 capture ≥ 80% | Verified in benchmark | re-check 88.2% [81.3–89.3] / 92.9% [71.4–100] (ladder 89.5% / 93.3%) | — |
-| E2 replay isolation ≥ 90% | Partial | re-check 46.7% [32–53.8] / 30.8% [16.7–40] (ladder 37.5% / 23.1%) | Scoring now leaves out tests the engine itself held back as not findings. Stored data can decide this part: the ladder re-scored is 38.5% [26.7–41.2] / 30.0% [14.3–45.5]. Tests written as a newly registered account run as one again, and row text checks read the row as its accessible name: an offline replay of 145 ladder findings removed 5 false positives, and the E2 medians moved within noise |
+| E1 capture ≥ 80% | Partial | R-PAID (3 / 4 trials): 90.9% [90–95.5] / 74.2% [69.2–92.3], notes below target, ranges overlap; re-check 88.2% [81.3–89.3] / 92.9% [71.4–100] (ladder 89.5% / 93.3%) | — |
+| E2 replay isolation ≥ 90% | Partial | R-PAID (3 / 4 trials): 59.3% [52.4–60] / 48.1% [16.7–55.6]; re-check 46.7% [32–53.8] / 30.8% [16.7–40] (ladder 37.5% / 23.1%) | Scoring now leaves out tests the engine itself held back as not findings. Stored data can decide this part: the ladder re-scored is 38.5% [26.7–41.2] / 30.0% [14.3–45.5]. Tests written as a newly registered account run as one again, and row text checks read the row as its accessible name: an offline replay of 145 ladder findings removed 5 false positives, and the E2 medians moved within noise |
 | E3 shop detection ≥ 5 of 12, above the baseline | Verified in benchmark | re-check 12 [10–12] (ladder 11 [10–12]); L2 alone 3 [2–4] would not meet it | — |
-| E4 false positives ≤ baseline (6 / 5) | Partial | re-check 8 / 5: notes met, shop not (ladder 15 / 11) | A report gate holds back a defect whose own captured check shows the test is at fault. On the 10 re-check trials: false positives 74 → 48 in total, median 8 → 6 / 5 → 4, which would meet the target. 0 true positives held back over 59 stored trials |
+| E4 false positives ≤ baseline (6 / 5) | Partial | R-PAID (3 / 4 trials): 9 / 5; re-check 8 / 5: notes met, shop not (ladder 15 / 11) | A report gate holds back a defect whose own captured check shows the test is at fault. On the 10 re-check trials: false positives 74 → 48 in total, median 8 → 6 / 5 → 4, which would meet the target. 0 true positives held back over 59 stored trials |
 | E5 a goal for every stated rule and workflow | Partial | rules 100%. The earlier workflow figures (88.9% / 65–67.5%) came from an offline scorer that also counts inferred workflows; a live run gives goals only to stated workflows, so they do not describe a live run | Inferred workflows stay out of the test writer by a decision of 2026-11-28 |
-| E6 every session stops for a reason, none over budget | Partial | re-check: reason 10/10; shop 0/5 over, notes 5/5 over by 0.03–0.29% (ladder 7 of 10, 0.05–0.34%) | The loop now stops when the next call, estimated as the largest call so far, would pass the budget (unit tests). The stored trials keep only session totals, so the effect needs a paid run |
-| E7 evidence complete on every finding | Partial | re-check 23.5% [14.3–26.7] / 14.3% [8.3–21.4] (ladder 22.2% / 13.3%); the missing field is almost always the objective | Exploration findings now keep a picture where a replay can take one (browser test); held tests leave the denominator. Not re-scored |
+| E6 every session stops for a reason, none over budget | Verified in benchmark | R-PAID (3 / 4 trials): reason 7/7, 0/7 over the token budget (largest 7.49M of 7.5M); re-check: reason 10/10; shop 0/5 over, notes 5/5 over by 0.03–0.29% (ladder 7 of 10, 0.05–0.34%) | The loop now stops when the next call, estimated as the largest call so far, would pass the budget (unit tests). The stored trials keep only session totals, so the effect needs a paid run |
+| E7 evidence complete on every finding | Partial | R-PAID (3 / 4 trials): 86.4% [50–100] / 36.7% [15.4–73.3]; labelled reading with the current tree's scorer (held tests left out) 90.5% / 42.9%; re-check 23.5% [14.3–26.7] / 14.3% [8.3–21.4] (ladder 22.2% / 13.3%); the missing field is almost always the objective | Exploration findings now keep a picture where a replay can take one (browser test); held tests leave the denominator. Not re-scored |
 | E8 cost ≤ 2× baseline | Verified in benchmark | met in the Phase 3 series | — |
 | E9 coverage record | Verified in benchmark | 10/10 records with every field (ladder); odd-input classes exercised 0 times | Constraint goals on a form a stated workflow fills now rank with that workflow: inside the goal cap in 8/10 stored trials (was 5/10), 13 constraint pursuits among those started in 7/10 (was 0). Whether they type the classes needs a paid run |
 
@@ -126,36 +139,36 @@ Measured in the Phase 2 understanding series (5 trials per app); U6 on the store
 
 | Target | Status | Measured | After later changes (offline re-judge, not yet measured in a paid run) |
 |---|---|---|---|
-| L1 shop ≥ 10 of 12, above baseline | Verified in benchmark | re-check 12 [10–12] (ladder 11 [10–12] against 3 [2–4]) | — |
-| L2 notes ≥ 7 of 8, above baseline | Verified in benchmark | re-check 8 [8–8] (ladder 8 [8–8] against 2 [0–2]) | — |
-| L3 extension bugs ≥ 9 of 11 | Verified in benchmark | re-check 11 [10–11] (ladder 10 [9–11]) | — |
-| L4 each fixed-rule bug ≥ 4 of 5 | Verified in benchmark | re-check BR-10 5/5, BS-05 4/5, every other 5/5 (ladder BR-10 2/5) | — |
-| L5 each calculation bug ≥ 3 of 5 | Verified in benchmark | re-check BS-01 4/5, BS-02 5/5, BS-11 4/5, BS-13 4/5, BS-14 5/5 (ladder BS-01 1/5) | — |
-| L6 false positives ≤ baseline + 2 (≤ 13 / ≤ 12) | Verified in benchmark | re-check 8 [6–14] / 5 [3–9]; API layer 0 / 0 (ladder 15 / 11; API layer 5 / 3) | See E4 |
-| L7 layer findings: fail on seeded, pass on clean ≥ 90% | Verified in benchmark | re-check seeded-fail 100% / 100%; clean-pass 100% [95.7–100] / 100% [100–100] (ladder clean-pass 82.8% / 80%) | The one layer finding that failed on clean differed only in letter case. Relation checks now take a value's casing from the API document; in that shop trial clean-pass goes from 96% to 100% |
-| L8 database bugs caught through a database check ≥ 4 of 5 | Verified in benchmark | re-check BS-06, BS-17, BS-18, BR-11 5/5 each through a database check (ladder BS-17 0/5). BS-12 was taken out of this target by decision | Unsourced whole-table key checks run last again. A documented 409's duplicate check carries that 409 as its source and stays before it, so BS-17 keeps its path (8/8 on the real benchmark apps, tests) |
+| L1 shop ≥ 10 of 12, above baseline | Verified in benchmark | R-PAID (3 / 4 trials): 12 [11–12]; re-check 12 [10–12] (ladder 11 [10–12] against 3 [2–4]) | — |
+| L2 notes ≥ 7 of 8, above baseline | Verified in benchmark | R-PAID (3 / 4 trials): 8 [8–8]; re-check 8 [8–8] (ladder 8 [8–8] against 2 [0–2]) | — |
+| L3 extension bugs ≥ 9 of 11 | Verified in benchmark | R-PAID (3 / 4 trials): 8/8 and 3/3 in every trial; re-check 11 [10–11] (ladder 10 [9–11]) | — |
+| L4 each fixed-rule bug ≥ 4 of 5 | Verified in benchmark | R-PAID (3 / 4 trials): every fixed-rule seed 3/3 and 4/4; re-check BR-10 5/5, BS-05 4/5, every other 5/5 (ladder BR-10 2/5) | — |
+| L5 each calculation bug ≥ 3 of 5 | Verified in benchmark | R-PAID (3 / 4 trials): BS-01, BS-02, BS-13, BS-14 3/3, BS-11 2/3; BS-13 every time through the displayed-value check; re-check BS-01 4/5, BS-02 5/5, BS-11 4/5, BS-13 4/5, BS-14 5/5 (ladder BS-01 1/5) | — |
+| L6 false positives ≤ baseline + 2 (≤ 13 / ≤ 12) | Verified in benchmark | R-PAID (3 / 4 trials): 9 [8–11] / 5 [3–6], all page tests; API layer 0 / 0; re-check 8 [6–14] / 5 [3–9]; API layer 0 / 0 (ladder 15 / 11; API layer 5 / 3) | See E4 |
+| L7 layer findings: fail on seeded, pass on clean ≥ 90% | Verified in benchmark | R-PAID (3 / 4 trials): seeded-fail and clean-pass 100% / 100%; re-check seeded-fail 100% / 100%; clean-pass 100% [95.7–100] / 100% [100–100] (ladder clean-pass 82.8% / 80%) | The one layer finding that failed on clean differed only in letter case. Relation checks now take a value's casing from the API document; in that shop trial clean-pass goes from 96% to 100% |
+| L8 database bugs caught through a database check ≥ 4 of 5 | Verified in benchmark | R-PAID (3 / 4 trials): BS-06, BS-17, BS-18, BR-11 3/3 and 4/4, each through a database check; re-check BS-06, BS-17, BS-18, BR-11 5/5 each through a database check (ladder BS-17 0/5). BS-12 was taken out of this target by decision | Unsourced whole-table key checks run last again. A documented 409's duplicate check carries that 409 as its source and stays before it, so BS-17 keeps its path (8/8 on the real benchmark apps, tests) |
 | L9 request caps kept; no risky write without the gate | Verified in benchmark | caps kept; gate-off trials 0 risky writes | — |
-| L10 cost ≤ 1.3×, time ≤ 1.4× | Verified in benchmark | re-check without verification: cost 0.79× / 1.29×, time 1.11× / 1.24× (ladder 0.96× / 1.24×, 1.27× / 1.27×); AI calls per check not counted | — |
+| L10 cost ≤ 1.3×, time ≤ 1.4× | Partial | R-PAID (3 / 4 trials): cost net of verification 0.85× / 1.30×; time 1.53× / 1.48× on a shared, loaded machine, not comparable; AI calls per check 2 / 2; re-check without verification: cost 0.79× / 1.29×, time 1.11× / 1.24× (ladder 0.96× / 1.24×, 1.27× / 1.27×); AI calls per check not counted | — |
 | L11 every layer listed in every trial | Verified in benchmark | 10/10 | — |
-| L12 no credentials in stored tests | Verified in benchmark | re-check 0 hits in 10/10 trials, 0 off-origin test targets (ladder 1 of 10) | — |
-| L13 full evidence on every finding | Partial | re-check: action 100%, observed 100%, requests 91% / 51%, source 75% / 84%, read-back or database values 44% / 18%, disagreeing layers 8% / 0% (ladder requests 0%, layers 0%) | — |
+| L12 no credentials in stored tests | Verified in benchmark | R-PAID (3 / 4 trials): 0 hits in 7/7, 0 off-origin; re-check 0 hits in 10/10 trials, 0 off-origin test targets (ladder 1 of 10) | — |
+| L13 full evidence on every finding | Partial | R-PAID (3 / 4 trials): requests 100% / 100%, source 91% / 92%, read-back or database values 43% / 21%, disagreeing layers 4.8% [4.8–20.8] / 0%; labelled reading counting a single-layer finding's named layer: 100% / 100%; re-check: action 100%, observed 100%, requests 91% / 51%, source 75% / 84%, read-back or database values 44% / 18%, disagreeing layers 8% / 0% (ladder requests 0%, layers 0%) | — |
 
 ### Verification (Phase 5 targets V1–V12)
 
 | Target | Status | Measured | After later changes (offline re-judge, not yet measured in a paid run) |
 |---|---|---|---|
-| V1 Confirmed are real ≥ 90% (each trial ≥ 80%) | Verified in benchmark | re-check 100% [89.5–100] / 94.1% [86.7–100] (ladder 91.7% / 85.7%) | With the report gate, Confirmed false positives in the re-check trials 8 → 6; 193/193 seeded Confirmed findings kept |
-| V2 real bugs reach Confirmed ≥ 80% | Partial | re-check 64.5% [61.3–68.8] / 87.0% [79.2–90.9] (ladder 78.1% / 80.0%) | A database check that ran first no longer leaves a real defect at low confidence: shop 64.5% → 77.4% [74.2–79.3], still below 80%; notes unchanged; Confirmed false positives unchanged in every trial |
+| V1 Confirmed are real ≥ 90% (each trial ≥ 80%) | Verified in benchmark | R-PAID (3 / 4 trials): 95.8% [92.6–100] / 97.1% [92.3–100]; labelled BR-07 reading: notes 100%; re-check 100% [89.5–100] / 94.1% [86.7–100] (ladder 91.7% / 85.7%) | With the report gate, Confirmed false positives in the re-check trials 8 → 6; 193/193 seeded Confirmed findings kept |
+| V2 real bugs reach Confirmed ≥ 80% | Partial | R-PAID (3 / 4 trials): 67.6% [59.0–77.1] / 78.1% [73.9–80.0]; re-check 64.5% [61.3–68.8] / 87.0% [79.2–90.9] (ladder 78.1% / 80.0%) | A database check that ran first no longer leaves a real defect at low confidence: shop 64.5% → 77.4% [74.2–79.3], still below 80%; notes unchanged; Confirmed false positives unchanged in every trial |
 | V3 every finding in a named state with a reason | Verified in benchmark | 100% | — |
-| V4 false alarms classed "not an app bug" ≥ 80% | Partial | re-check 62.5% [12.5–71.4] / 66.7% [40–100] (ladder 53.3% / 45.5%); on a labelled set without replays 78.0% | The report gate changes the stored classes only slightly (rough re-count 58% → 56%): most of the false positives it holds back were already classed as automation |
-| V5 duplicates grouped, never mixed | Verified in benchmark | re-check 0 mixed, 1 group per seed | — |
+| V4 false alarms classed "not an app bug" ≥ 80% | Partial | R-PAID (3 / 4 trials): 75.0% [60–90] / 91.7% [80–100], notes met, shop not; labelled BR-07 reading (3 password-length rows counted as detections): notes 100%; re-check 62.5% [12.5–71.4] / 66.7% [40–100] (ladder 53.3% / 45.5%); on a labelled set without replays 78.0% | The report gate changes the stored classes only slightly (rough re-count 58% → 56%): most of the false positives it holds back were already classed as automation |
+| V5 duplicates grouped, never mixed | Verified in benchmark | R-PAID (3 / 4 trials): 0 mixed; re-check 0 mixed, 1 group per seed | — |
 | V6 Confirmed only at high confidence | Verified in benchmark | 0 / 0 | — |
-| V7 cause at the right function ≥ 60%, none invented | Verified in benchmark | re-check 93.8% [88.2–95.0] / 80.0% [76.9–81.3], 0 invented (ladder 86.4% / 75.0%) | — |
+| V7 cause at the right function ≥ 60%, none invented | Verified in benchmark | R-PAID (3 / 4 trials): 90.5% [88–91.3] / 79.1% [75–81.2], 0 invented; re-check 93.8% [88.2–95.0] / 80.0% [76.9–81.3], 0 invented (ladder 86.4% / 75.0%) | — |
 | V8 13-field report on every Confirmed | Verified in benchmark | 100% | — |
 | V9 no secret test values in evidence | Tested | 0 canary values, 7 kinds | — |
 | V10 fresh reviewer reproduces ≥ 8 of 10 | Verified in benchmark | 10 of 10 (8 from the report alone), on the ladder build | — |
-| V11 added cost ≤ +15%, time ≤ +30% | Verified in benchmark | re-check +1.7% / +0.8%; +11.7% / +10.6% (ladder +1.5% / +1.0%; +11.7% / +10.3%) | — |
-| V12 no detection lost against L3 | Verified in benchmark | ladder 11 against 10 / 8 against 8; re-check 12 / 8 | — |
+| V11 added cost ≤ +15%, time ≤ +30% | Verified in benchmark | R-PAID (3 / 4 trials): +1.9% / +0.9%; +11.8% / +11.0%; re-check +1.7% / +0.8%; +11.7% / +10.6% (ladder +1.5% / +1.0%; +11.7% / +10.3%) | — |
+| V12 no detection lost against L3 | Verified in benchmark | ladder 11 against 10 / 8 against 8; re-check 12 / 8; R-PAID (3 / 4 trials) 12 / 8 | — |
 
 ### Change-aware testing (Phase 6 targets G1–G9, pull-request benchmark, 5 repeats)
 
@@ -236,5 +249,6 @@ before the re-check build):
 | Confirmed findings that were real | 8 of 10 |
 | Layers used | page 86 tests, API 175, stored data 14, database 5 tests with 40 checks; 8 invariants proposed and kept |
 
-One trial shows direction, not stability. No customer application has been tested. The engine is not compared with any other product
+One trial shows direction, not stability. Real-application testing is limited to the practice store by a decision of 2026-11-28; no external staging
+application is tested. No customer application has been tested. The engine is not compared with any other product
 here, and these results do not support such a comparison.

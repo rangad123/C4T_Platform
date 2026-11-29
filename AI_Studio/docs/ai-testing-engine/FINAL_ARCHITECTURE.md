@@ -11,6 +11,16 @@ For every target the re-check measured, `33a3916d` is the measured build and its
 kept as history. Changes made after the re-check were checked offline only. Where a capability changed after the re-check, its row
 says so, and its numbers are marked "offline re-judge, not yet measured in a paid run".
 
+## Decisions of 2026-11-28
+
+- Phases 3–5 are accepted by the product owner for continued development. Acceptance changes no status below: E2, E4, E7, V2, V4
+  and L13 stay as measured, and offline-only numbers stay labelled.
+- Rule accuracy (U6) is accepted after the product owner's review (see the rule row in Phase 2).
+- Real-application testing is limited to the practice store; no external staging application is tested.
+- Production model: Claude Haiku is the recommended default where the configuration permits. The administrator's choice of
+  provider, key and model stays authoritative, and there is no fallback to a server key.
+- Further exploration types (network, multi-tab, session, interactions) are deferred.
+
 ## Status labels
 
 Every capability in these four documents carries exactly one label.
@@ -81,7 +91,7 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | Pages only a test account reaches | Tested | kept in the model with who reached them; offline re-judge, not yet measured in a paid run: the notes app's People page in the model in 5/5 stored trials (was 0/5) |
 | Rules for the seeded bugs stated | Partial | 1 [0.75–1] / 0.75 [0.75–1] against 0.8 |
 | Every rule has its source; none confirmed without a person | Verified in benchmark | 100%; 0 auto-confirmed; 0 from observed behaviour |
-| Explicit rules that contradict their source | Verified in benchmark | 0 of 444 (0%) in the 10 ladder trials, target ≤ 5%; inferred rules 3 of 81 |
+| Explicit rules that contradict their source | Verified in benchmark | 0 of 444 (0%) in the 10 ladder trials, target ≤ 5%; inferred rules 3 of 81 (3.7%, limit 5%); accepted after the product owner's review, the 3 wrong inferred rules kept as regression cases |
 | Re-reading changes only what changed; decisions kept | Verified in benchmark | 5/5 on both apps |
 
 ### Exploration (Phase 3)

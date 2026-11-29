@@ -46,9 +46,9 @@ it.
 | Gap | Status | Number | Cause | Since |
 |---|---|---|---|---|
 | Admin workflows on the notes app (U3) | Partial | admin-people and admin-roles missed in all 10 ladder trials | The project signs in as a user; the admin pages were reached only by the admin's access survey, which the model did not keep | Offline re-judge, not yet measured in a paid run: the People page is in the model in 5/5 stored trials, and 16 pursuits start there signed in as admin |
-| Inferred workflows get no goal in a live run (E5) | Partial | the earlier 88.9% / 65–67.5% workflow figures were offline only | Inferred workflows stay out of the test writer, so a guess never reaches it as a stated rule (a decision of 2026-11-28) | Kept by decision |
+| Inferred workflows get only an explore-only goal in a live run (E5) | Partial | the earlier 88.9% / 65–67.5% workflow figures were offline only. Changed after the re-check: a workflow no requirement states now gets an explore-only goal (its pages only, no stated rule), and the changed objective scorer (approved 2026-11-29, not the frozen one) counts it, so offline E5 reads 70.0% / 75.6% (was 46.3% / 63.3%, notes / shop). R-PAID understanding run: rules 100% in 10/10; workflows notes 8/8, shop 6–9 of 9 | Inferred workflows still never reach the test writer as a stated rule (a decision of 2026-11-28) | Kept by decision; explore-only goals added |
 | Seeded-bug rules stated (U4) | Partial | 1 / 0.75 against 0.8 | One or more trials miss a rule | Open |
-| Inferred rules that overreach | Partial | 3 of 81 inferred rules contradict the requirements (explicit rules: 0 of 444) | Each generalises one page: an unshipped order, the owner's own note, a two-field form | Open |
+| Inferred rules that overreach | Partial | 3 of 81 inferred rules contradict the requirements (explicit rules: 0 of 444) | Each generalises one page: an unshipped order, the owner's own note, a two-field form | Accepted after the product owner's review (a decision of 2026-11-28): 3.7% is within the 5% limit. The 3 are kept as regression cases: a visibility rule over-generalised from one order state, an edit/share/delete rule missing an owner restriction, an optional field treated as required |
 
 ## 6. Database checks and replays
 
@@ -69,10 +69,12 @@ A credential inside a stored test (L12) is no longer a gap: 0 in 10/10 re-check 
 
 - **The changes after the re-check have not been measured in a paid run.** Their numbers above are offline re-judges.
 - **AI calls per check (L10)** were not counted in the re-check either.
-- **Speed and cost (Phase 7 Q5).** Only cost and time per trial are measured; no optimisation pass was made.
-- **Costs are list prices.** Cached input is charged as full input in the usage rows.
+- **Speed and cost (Phase 7 Q5).** Changed after the re-check: all 8 speed and cost items are measured, and two optimisations are kept (runs that fault keep no trace; replays poll every 100 ms). R-PAID shows detection not lower (12 / 8).
+- **Costs are list prices.** The ladder report now prices each trial from its own usage rows, and prices cache reads and writes where the price table has them; where it has none, cached input is charged as full input.
 - **One real application.** The practice store result is one trial on a build before the re-check. No customer application has been
-  tested, and no staging application has been named for it.
+  tested. Real-application testing (Phase 7 Q10) is limited to the practice store by a decision of 2026-11-28; no external staging
+  application is tested.
+- **Further exploration types** (network, multi-tab, session, interactions) are deferred by a decision of 2026-11-28.
 - **The real pull request** still recommends a full run, for valid reasons: 12 tests failed their latest run and 26 tests' reach is
   unknown. Offline, once creation records test versions, it would focus 72 of 261 tests; not re-run live.
 
