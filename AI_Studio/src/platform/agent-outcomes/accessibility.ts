@@ -67,7 +67,8 @@ export interface PageCheck {
     jobId: string;
 }
 const decided = (t: TestRow) => t.validationStatus === "VALIDATED" || t.validationStatus === "NEEDS_REVIEW";
-const pathOf = (t: TestRow): string => (t.spec.steps.find((s) => s.action === "navigate") as { url?: string } | undefined)?.url || "/";
+// The last page opened: a signed-in check opens the sign-in page first (identity/signed-in.ts signedInPageSteps).
+const pathOf = (t: TestRow): string => (t.spec.steps.findLast((s) => s.action === "navigate") as { url?: string } | undefined)?.url || "/";
 
 /** Each page's newest check of `type` in `runs` (newest first): a result beats "not checked", so an older result outlives a newer gap. */
 export function newestPerPage(ctx: AgentOutcomeCtx, runs: readonly JobRow[], type: string): PageCheck[] {
@@ -95,8 +96,10 @@ export function notAuditedOf(ctx: AgentOutcomeCtx, runs: readonly JobRow[], chec
 }
 
 /** Why a page has no result: not run yet, or the first line of why it could not be checked. */
-export const notCheckedNote = (t: TestRow): string =>
-    t.validationStatus === "FAILED_VALIDATION" && t.validationReason ? `Could not be checked: ${t.validationReason.split("\n")[0]!.slice(0, 300)}` : "Not checked yet.";
+export const notCheckedNote = (t: TestRow): string => {
+    const why = t.validationStatus === "FAILED_VALIDATION" && t.validationReason ? t.validationReason.split("\n")[0]!.slice(0, 300) : undefined;
+    return !why ? "Not checked yet." : why.startsWith("Not checked:") ? why : `Could not be checked: ${why}`;
+};
 
 /** The tests a person marked "not a bug" (a finding of theirs in that state), each with the sentence the page shows. */
 export async function dismissedTests(ctx: AgentOutcomeCtx): Promise<Map<string, string>> {

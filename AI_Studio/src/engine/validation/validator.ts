@@ -26,7 +26,7 @@ import { groupByRuntime, localExecutor, renderWithAdapter, type ScriptExecutor }
 import type { Scenario, TestSpec } from "../spec/schema.js";
 import { hasValidationSteps, VALIDATION_STEPS_SKIPPED, withoutValidationSteps } from "./layers.js";
 import type { AppModel } from "../understanding/app-model.js";
-import { a11yFinding } from "../a11y/specs.js";
+import { a11yFinding, notReachedReason } from "../a11y/specs.js";
 import { contractFinding } from "../contracts/specs.js";
 import { healthFinding } from "../health/specs.js";
 import { accessFinding } from "../identity/access.js";
@@ -614,6 +614,9 @@ export function classifyFailedRun(spec: TestSpec, run: ScriptRun): { status: "NE
     // A signed-in check whose sign-in did not work never reached the page under test: a plain failure, not a finding and not repairable.
     const noSignIn = signInFailure(spec, run);
     if (noSignIn) return { status: "FAILED_VALIDATION", reason: noSignIn };
+    // A visitor's check of a page behind a sign-in landed elsewhere: "not checked, needs a sign-in", never a finding, never repaired.
+    const notReached = notReachedReason(spec, run);
+    if (notReached) return { status: "FAILED_VALIDATION", reason: notReached };
     // An AI judgement that could not run (no model, no image support, unusable answer) says nothing about the page:
     // a plain failure with its plain reason, not a finding and not something a repair could change.
     const noVision = visionUnavailable(spec, run);

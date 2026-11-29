@@ -153,7 +153,7 @@ export function freshChecksOf(agentId: string | undefined, casesGenerated?: numb
 }
 
 /** The event kinds reuseLineOf reads. */
-export const REUSE_LINE_KINDS = ["page_visited", "probes_reused", KNOWLEDGE_RECORDED, KNOWLEDGE_STALE, "cases_reused", "discovery_wait"];
+export const REUSE_LINE_KINDS = ["page_visited", "probes_reused", KNOWLEDGE_RECORDED, KNOWLEDGE_STALE, "cases_reused", "discovery_wait", "exploration_resumed", "understanding_resumed", "understanding_reused"];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -169,6 +169,9 @@ export function reuseLineOf(events: readonly ReuseEvent[]): string | null {
     // A Retry or Continue that carried on from the earlier run's pages (MM-LIVE B9: its Runs row said nothing).
     const resumed = count(rec(events.find((e) => e.kind === "exploration_resumed")?.data).pages);
     if (resumed) parts.push(`Carried on from the earlier run: its ${plural(resumed, "page")} not explored again${events.some((e) => e.kind === "understanding_resumed") ? ", nor read by the AI again" : ""}`);
+    // Unchanged pages not sent to the AI again: the real AI saving of a repeat run, which the answer cache then cannot count (AI-3).
+    const understood = rec(events.findLast((e) => e.kind === "understanding_reused")?.data);
+    if (!resumed && count(understood.pages)) parts.push(`${count(understood.pages)} of ${plural(count(understood.of) ?? 0, "page")} not read by the AI again`);
     if (r.pagesReused && r.pagesVisited) parts.push(`Reused ${r.pagesReused} of ${plural(r.pagesVisited, "page")}`);
     else if (r.pagesReused) parts.push(`Reused ${plural(r.pagesReused, "page")}`);
     if (r.newPages) parts.push(plural(r.newPages, "new page"));

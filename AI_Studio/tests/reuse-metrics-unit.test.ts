@@ -4,7 +4,7 @@
  * added to provider cache tokens, money only as a labelled estimate from priced company-key rows, an unpriced model never $0.
  */
 import { describe, expect, it } from "vitest";
-import { cacheSavingsOf, caseReuseOf, freshChecksOf, knowledgeStatusOf, refreshReason, reuseLineOf, runReuseOf, staleOfRun, type ReuseEvent, type UsageTotals } from "../src/platform/reuse-metrics.js";
+import { cacheSavingsOf, caseReuseOf, freshChecksOf, knowledgeStatusOf, refreshReason, REUSE_LINE_KINDS, reuseLineOf, runReuseOf, staleOfRun, type ReuseEvent, type UsageTotals } from "../src/platform/reuse-metrics.js";
 
 const at = (s: number) => new Date(Date.UTC(2026, 10, 29, 9, 0, s)).toISOString();
 const e = (kind: string, data: unknown, s = 0, stage = "discovery"): ReuseEvent => ({ kind, stage, data, createdAt: at(s) });
@@ -53,6 +53,13 @@ describe("one run", () => {
         expect(reuseLineOf([e("exploration_resumed", { pages: 40, apis: 48, stage: "discovered" })])).toBe("Carried on from the earlier run: its 40 pages not explored again");
         expect(reuseLineOf([e("exploration_resumed", { pages: 1, apis: 0, stage: "understood" }), e("understanding_resumed", {})])).toBe("Carried on from the earlier run: its 1 page not explored again, nor read by the AI again");
         expect(reuseLineOf([e("cases_reused", { reused: 0, generated: 4 })])).toBeNull();
+    });
+
+    it("a repeat run says how many unchanged pages the AI did not read again (MM-LIVE uxB: 0 answers reused, 33 of 40 pages not sent)", () => {
+        const uxB = [...visits("/", "/a"), e("probes_reused", { pages: 2, paths: [] }), e("understanding_reused", { pages: 33, of: 40 }, 9, "analysis")];
+        expect(reuseLineOf(uxB)).toBe("33 of 40 pages not read by the AI again · Reused 2 of 2 pages");
+        // The route loads only these kinds: each event the line reads must be in the list, or the line is never shown.
+        for (const kind of ["understanding_reused", "exploration_resumed", "understanding_resumed"]) expect(REUSE_LINE_KINDS).toContain(kind);
     });
 });
 

@@ -23,7 +23,7 @@ import { renderWithAdapter } from "./frameworks/index.js";
 import { deleteOperationsOf } from "./cleanup/helper.js";
 import type { FinishedItem } from "./cleanup/ledger.js";
 import { cleanupHeaders, type CleanupRequest } from "./cleanup/run.js";
-import { generateA11ySpecs, selectKeyPages } from "./a11y/specs.js";
+import { generateA11ySpecs, generateSignedInA11ySpecs, selectKeyPages } from "./a11y/specs.js";
 import { followSameSiteRedirect, sameSiteLanding } from "./discovery/start-url.js";
 import { generateHealthSpecs } from "./health/specs.js";
 import { generateAccessSpecs, generateApiAccessSpecs, generateApiListSpecs, rolePageBudget, signedInRequests, surveyAccess, surveyApiAccess, surveyApiLists, type ApiAccessRow, type ApiListRow, type ApiRequester, type Reach, type RoleLogin } from "./identity/access.js";
@@ -1627,13 +1627,30 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             } else if (limit.skipped && requirementList.length) ctx.emit({ stage: "generation", kind: "rate_limit_test_skipped", message: limit.skipped });
         }
 
+        // 4d3a. Pages behind a login (only when speed, visual or the Accessibility agent's checks are on and someone can sign in): which pages need a
+        // sign-in, so those get signed-in specs and the anonymous speed / visual / accessibility specs leave them out.
+        let signedIn: SignedInPlan | undefined;
+        if (wantWeb && model.pages.length && (req.performanceChecks === true || req.visual || req.a11yAllRules === true) && (creds || accessReach.length > 1)) {
+            try {
+                signedIn = await planSignedIn(ctx, browser, {
+                    model,
+                    defaultAccount: creds && authState.loggedIn ? defaultAccount(authState.mechanisms.includes("totp")) : undefined,
+                    roles: req.roles ?? [],
+                    reach: accessReach,
+                });
+            } catch (e) {
+                ctx.emit({ stage: "generation", kind: "signed_in_failed", level: "warn", message: `Signed-in speed and visual checks were skipped: ${e instanceof Error ? e.message : String(e)}` });
+            }
+        }
+
         // 4d. Accessibility audits (deterministic, axe-core) for key discovered pages.
         if (wantWeb && req.accessibility !== false && model.pages.length) {
-            const a11y = generateA11ySpecs(model, { maxPages: levelSettings(req).checkPages, perTypeScale: levelSettings(req).perTypeScale, allRules: req.a11yAllRules === true });
+            const allRules = req.a11yAllRules === true;
+            const a11y = [...generateA11ySpecs(model, { maxPages: levelSettings(req).checkPages, perTypeScale: levelSettings(req).perTypeScale, allRules, excludePaths: signedIn?.gated }), ...(signedIn ? generateSignedInA11ySpecs(signedIn, { allRules }) : [])];
             for (const d of a11y) {
                 if (await carried(d)) continue;
                 const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("WEB") });
-                await persistNew(spec, "playwright", "PENDING", undefined, { accessibility: true });
+                await persistNew(spec, "playwright", "PENDING", undefined, { accessibility: true, ...(d.tags.includes("signed-in") ? { signedIn: true } : {}) });
                 pending.push({ spec, framework: "playwright" });
             }
             if (a11y.length) ctx.emit({ stage: "generation", kind: "a11y_tests_generated", message: `${a11y.length} accessibility audits generated` });
@@ -1693,22 +1710,6 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             }
             if (vision.length) ctx.emit({ stage: "generation", kind: "vision_tests_generated", message: `${vision.length} AI "looks right" checks generated` });
             if (ctx.llm.modelName === "unavailable") ctx.emit({ stage: "generation", kind: "vision_unavailable", level: "warn", message: "AI judgement is switched on but no AI model is set up: those checks cannot run and will be reported as not validated." });
-        }
-
-        // 4d3a. Pages behind a login (only when speed or visual checks are on and someone can sign in): which pages need a
-        // sign-in, so those get signed-in specs and the anonymous speed / visual specs leave them out.
-        let signedIn: SignedInPlan | undefined;
-        if (wantWeb && model.pages.length && (req.performanceChecks === true || req.visual) && (creds || accessReach.length > 1)) {
-            try {
-                signedIn = await planSignedIn(ctx, browser, {
-                    model,
-                    defaultAccount: creds && authState.loggedIn ? defaultAccount(authState.mechanisms.includes("totp")) : undefined,
-                    roles: req.roles ?? [],
-                    reach: accessReach,
-                });
-            } catch (e) {
-                ctx.emit({ stage: "generation", kind: "signed_in_failed", level: "warn", message: `Signed-in speed and visual checks were skipped: ${e instanceof Error ? e.message : String(e)}` });
-            }
         }
 
         // 4d3. Page speed (opt-in): median of 3 cold loads per key page against budgets.

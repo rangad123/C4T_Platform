@@ -200,7 +200,8 @@ describe("real execution", () => {
     it("flags missing page basics on their own (low)", () => {
         const spec = forPath(weakSpecs, "/basics");
         const r = runs.get(spec.testId)!;
-        expect(stepStates(r)).toEqual(["passed", "passed", "passed", "passed", "passed", "failed"]);
+        // navigate, the address check (a11y/specs.ts stayedStep; "/" has none), then the five health checks
+        expect(stepStates(r)).toEqual(["passed", "passed", "passed", "passed", "passed", "passed", "failed"]);
         const reason = healthFinding(spec, r)!;
         expect(reason).toContain("4 basic details missing or wrong on this page");
         expect(reason).toContain("- [low] The page has no title");

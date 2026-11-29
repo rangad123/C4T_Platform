@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { renderScript } from "../src/engine/generators/index.js";
+import { notReachedReason } from "../src/engine/a11y/specs.js";
 import { generateHealthSpecs, healthFinding } from "../src/engine/health/specs.js";
 import { EXPOSED_FILE_GROUPS, LISTING_PATHS, PROBE_ORIGIN, SECURITY_CHECKS, evaluateSecurity, type SecurityCall } from "../src/engine/security/checks.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
@@ -30,6 +31,8 @@ const PAGES: Record<BenchApp, Array<{ path: string; type: "home" | "login" | "co
     ],
 };
 const ACCOUNT: Record<BenchApp, string> = { "bench-shop": "alice@example.test", "bench-rbac": "ana@example.test" };
+/** Pages that send a visitor to /login: a visitor's check of them is "not checked", never a pass and never a finding. */
+const GATED: Record<BenchApp, string[]> = { "bench-shop": ["/cart"], "bench-rbac": ["/notes"] };
 
 async function call(url: string, init: RequestInit & { sentOrigin?: string } = {}): Promise<SecurityCall> {
     const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
@@ -79,7 +82,9 @@ describe.each(["bench-shop", "bench-rbac"] as const)("%s, nothing switched", (ap
             });
             const runs = await runScripts(loadConfig({}).scratchDir, scripts, { baseUrl: running.base, headless: true }, { workers: 3 });
             const findings = specs.map((s) => [s.title, healthFinding(s, runs.find((r) => r.testId === s.testId)!)] as const).filter(([, f]) => f);
-            expect(runs.map((r) => [r.testId, r.status, r.error?.slice(0, 300)])).toEqual(specs.map((s) => [s.testId, "passed", undefined]));
+            const gated = (s: (typeof specs)[number]) => GATED[app].includes((s.steps[0] as { url: string }).url);
+            expect(runs.map((r) => [r.testId, r.status, r.error?.slice(0, 300)])).toEqual(specs.map((s) => [s.testId, gated(s) ? "failed" : "passed", gated(s) ? expect.stringContaining("toHaveURL") : undefined]));
+            for (const s of specs.filter(gated)) expect(notReachedReason(s, runs.find((r) => r.testId === s.testId)!)).toMatch(/^Not checked: needs a sign-in/);
             expect(findings).toEqual([]);
         } finally {
             await running.stop();

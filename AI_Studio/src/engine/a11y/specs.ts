@@ -8,6 +8,7 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, WCAG_TAGS, type A11yImpact } from "./audit.js";
 
 export { A11Y_ALL_RULES_TAG } from "./audit.js";
@@ -27,6 +28,8 @@ export interface A11yGenOptions {
     threshold?: A11yImpact;
     /** Keep every rule found, at every impact (an Accessibility agent's run): audit.ts A11Y_ALL_RULES_TAG. */
     allRules?: boolean;
+    /** Pages only a signed-in account can open (identity/signed-in.ts): they get signed-in audits instead. */
+    excludePaths?: ReadonlySet<string>;
 }
 
 /** Lower = audited first. Types not listed here are skipped. */
@@ -137,7 +140,53 @@ export function selectKeyPages(model: AppModel, maxPages: number, perTypeScale =
 
 export function generateA11ySpecs(model: AppModel, opts: A11yGenOptions): DraftSpec[] {
     const threshold = opts.threshold ?? "serious";
-    return pickPages(model, opts.maxPages, opts.perTypeScale ?? 1).map(({ page, type }) => a11ySpec(page, type, threshold, opts.allRules === true));
+    const skip = opts.excludePaths ?? new Set<string>();
+    return pickPages(model, opts.maxPages + skip.size, opts.perTypeScale ?? 1)
+        .filter(({ page }) => !skip.has(page.path || "/"))
+        .slice(0, opts.maxPages)
+        .map(({ page, type }) => a11ySpec(page, type, threshold, opts.allRules === true));
+}
+
+/** First words of the step that proves the page opened as itself; notReachedReason keys on it. */
+export const STAYED_PREFIX = "Still on ";
+
+/**
+ * After opening a page: the address still names it. A page behind a sign-in sends a visitor to the sign-in page, and a check run there
+ * would report the sign-in page under this page's name (MM-LIVE a11yB/uxB: /cart and /orders "clean"). None for "/": every address has it.
+ */
+export function stayedStep(path: string): Step[] {
+    const pathname = (path.split(/[?#]/)[0] ?? "/").replace(/\/+$/, "");
+    return pathname ? [{ action: "assert", check: "url", expected: pathname, description: `${STAYED_PREFIX}${pathname}: the page was not left for a sign-in page` }] : [];
+}
+
+/**
+ * A check that failed at its stayedStep never reached its page: "not checked, needs a sign-in", a plain failure, never a finding and
+ * never repaired (validator.ts classifyFailedRun). Undefined for any other result.
+ */
+export function notReachedReason(spec: TestSpec, run: ScriptRun): string | undefined {
+    if (run.status === "passed" || run.status === "skipped") return undefined;
+    const failed = run.steps.find((s) => s.status === "failed");
+    const step = failed ? spec.steps[failed.index] : undefined;
+    if (step?.action !== "assert" || step.check !== "url" || !step.description?.startsWith(STAYED_PREFIX)) return undefined;
+    return `Not checked: needs a sign-in. Opening ${String(step.expected)} as a visitor led to another page, most likely the sign-in page, so this page was not checked. Add the project's sign-in details or a test account to check it signed in.`;
+}
+
+/** Audits of the pages behind a login: sign in as the account, open the page, audit it (same rules as the anonymous audits). */
+export function generateSignedInA11ySpecs(plan: SignedInPlan, opts: { threshold?: A11yImpact; allRules?: boolean } = {}): DraftSpec[] {
+    const threshold = opts.threshold ?? "serious";
+    return plan.accounts.flatMap(({ account, pages }) =>
+        pages.map((p): DraftSpec => {
+            const anon = a11ySpec({ path: p.path, title: p.name } as PageModel, "other", threshold, opts.allRules === true);
+            return {
+                ...anon,
+                title: signedInTitle(anon.title.replace(/^Page/, p.label ? `${p.label} page` : "Page"), account),
+                priority: p.priority,
+                preconditions: signedInPreconditions(account),
+                steps: signedInPageSteps(account, plan.form, p.path, anon.steps.slice(1)),
+                tags: [...anon.tags, "signed-in"],
+            };
+        }),
+    );
 }
 
 function pickPages(model: AppModel, maxPages: number, perTypeScale: number): Array<{ page: PageModel; type: PageType }> {
@@ -174,6 +223,7 @@ function a11ySpec(page: PageModel, type: PageType, threshold: string, allRules: 
     const label = LABEL[type] ? `${LABEL[type]} page` : "Page";
     const steps: Step[] = [
         { action: "navigate", url: page.path || "/", description: `Open ${page.path || "/"}` },
+        ...stayedStep(page.path || "/"),
         {
             action: "assert",
             check: "a11y",

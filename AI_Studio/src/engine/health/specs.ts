@@ -6,7 +6,7 @@
  * The five asserts are "soft" in the rendered script: each is its own step and a failure does not stop
  * the next one, so a single run reports every kind of problem the page has (see generators/playwright.ts).
  */
-import { selectKeyPages } from "../a11y/specs.js";
+import { selectKeyPages, stayedStep } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
@@ -28,34 +28,37 @@ const STEP_TEXT: Record<HealthCheck, string> = {
 };
 
 export function generateHealthSpecs(model: AppModel, opts: HealthGenOptions): DraftSpec[] {
-    return selectKeyPages(model, opts.maxPages, opts.perTypeScale).map(({ page, label, priority }) => {
-        const path = page.path || "/";
-        const name = page.title?.trim() || path;
-        const steps: Step[] = [
-            { action: "navigate", url: path, description: `Open ${path}` },
-            ...HEALTH_CHECKS.map((check): Step => ({ action: "assert", check, description: STEP_TEXT[check] })),
-        ];
-        return {
-            title: `${label ? `${label} page` : "Page"} is healthy: no script errors, failed requests or broken links (${path})`,
-            description: `Opens "${name}" like a visitor and watches what happens: JavaScript errors, failed requests to this site, broken links, insecure content and basic page details. Nothing is clicked or submitted.`,
-            kind: "web",
-            category: "Health checks",
-            type: "health",
-            priority,
-            preconditions: [],
-            steps,
-            expectedResults: [
-                "No JavaScript errors",
-                "No failed requests to the site (HTTP 4xx / 5xx or network errors)",
-                "No broken links to the site's own pages",
-                "No http:// resources on an https page",
-                "The page has a title, a language, a viewport setting and exactly one main heading",
-            ],
-            testData: {},
-            tags: ["health"],
-            source: { origin: "health-check" },
-        };
-    });
+    // shortcut: a page behind a sign-in is reported "not checked: needs a sign-in" (stayedStep); a signed-in health check would also
+    // count the sign-in page's own errors, so it needs the collector reset after sign-in first.
+    return selectKeyPages(model, opts.maxPages, opts.perTypeScale).map(({ page, label, priority }) => healthSpec(page.path || "/", page.title?.trim() || page.path || "/", label, priority));
+}
+
+function healthSpec(path: string, name: string, label: string | undefined, priority: TestSpec["priority"]): DraftSpec {
+    const steps: Step[] = [
+        { action: "navigate", url: path, description: `Open ${path}` },
+        ...stayedStep(path),
+        ...HEALTH_CHECKS.map((check): Step => ({ action: "assert", check, description: STEP_TEXT[check] })),
+    ];
+    return {
+        title: `${label ? `${label} page` : "Page"} is healthy: no script errors, failed requests or broken links (${path})`,
+        description: `Opens "${name}" like a visitor and watches what happens: JavaScript errors, failed requests to this site, broken links, insecure content and basic page details. Nothing is clicked or submitted.`,
+        kind: "web",
+        category: "Health checks",
+        type: "health",
+        priority,
+        preconditions: [],
+        steps,
+        expectedResults: [
+            "No JavaScript errors",
+            "No failed requests to the site (HTTP 4xx / 5xx or network errors)",
+            "No broken links to the site's own pages",
+            "No http:// resources on an https page",
+            "The page has a title, a language, a viewport setting and exactly one main heading",
+        ],
+        testData: {},
+        tags: ["health"],
+        source: { origin: "health-check" },
+    };
 }
 
 /** The failure text of one health step, minus any call log Playwright appended. */
