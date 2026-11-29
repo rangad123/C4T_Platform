@@ -59,12 +59,10 @@ export interface IssueViewData {
  */
 export interface IssueSlots {
   notice?: ReactNode
+  /** The next-action bar (status decisions plus "More actions": link, merge, edit). */
   status?: ReactNode
   assign?: ReactNode
-  edit?: ReactNode
   severityPriority?: ReactNode
-  link?: ReactNode
-  merge?: ReactNode
   requestInfo?: ReactNode
   recommendation?: (rec: RecommendationView) => ReactNode
   match?: (match: MatchView) => ReactNode

@@ -1,19 +1,17 @@
 /**
  * The issue page sections (PHASE_3_DESIGN §4), top to bottom, plain words first.
  * Presentational only: no fetching, no `next/*`, so they render under node:test.
- * Technical content sits in a closed <details> labelled "Technical detail".
+ * What nobody needs in order to act sits in a closed <details>.
  */
 import type { ReactNode } from 'react'
 import { Panel } from '@/components/admin/Panel'
 import { AttachmentIdentity } from '@/components/admin/AttachmentIdentity'
 import { RecordingLink } from '@/components/admin/RecordingLink'
 import { AiMark } from '@/components/triage/AiMark'
-import { TriageStatusBadge } from '@/components/triage/TriageBadges'
 import { formatDate, formatDateTime, titleCase } from '@/lib/admin/format'
 import { evidenceLabel, type EvidenceIndex } from '@/lib/triage/evidence'
 import { formatPercent, formatPoints, plural } from '@/lib/triage/format'
 import { MATCH_KIND_LABELS, severityLabel, statusLabel } from '@/lib/triage/labels'
-import { safeHttpUrl } from '@/lib/safe-url'
 import type {
   EvidenceRef,
   IssueDetail,
@@ -23,6 +21,7 @@ import type {
 } from '@/lib/triage/types'
 import {
   MISSING_INFO_TEXT,
+  PRIORITY_BANDS,
   acceptedBy,
   bandSentence,
   currentText,
@@ -42,12 +41,14 @@ const NOT_GIVEN = 'Not given in the report'
 export function TechnicalDetail({
   children,
   label = 'Technical detail',
+  testId,
 }: {
   children: ReactNode
   label?: string
+  testId?: string
 }) {
   return (
-    <details className={styles.details}>
+    <details className={styles.details} data-testid={testId}>
       <summary>{label}</summary>
       <div className={styles.stack}>{children}</div>
     </details>
@@ -112,8 +113,8 @@ export function SummarySection({ data, slots }: { data: IssueViewData; slots: Is
             <p className={styles.text}>{current.text}</p>
             {current.rec ? (
               <>
-                <TechnicalDetail>
-                  <p className={styles.muted}>Why: {current.rec.rationale}</p>
+                <TechnicalDetail label="Why the AI says this">
+                  <p className={styles.muted}>{current.rec.rationale}</p>
                   <EvidenceList refs={current.rec.evidence} index={data.index} />
                 </TechnicalDetail>
                 {current.rec.state === 'PROPOSED' ? slots.recommendation?.(current.rec) : null}
@@ -135,109 +136,106 @@ export function SummarySection({ data, slots }: { data: IssueViewData; slots: Is
   )
 }
 
-// ─── 2. Why this priority ────────────────────────────────────────────────────
+// ─── 2. Recommendation ───────────────────────────────────────────────────────
 
-export function PrioritySection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
+const BANDS_TEXT = PRIORITY_BANDS.map((b) => `${b.min} or more is ${b.priority}`).join(', ')
+
+/** "Priority P1. Set by a person; the suggestion was P2." / "Suggested priority P2." */
+function valueSentence(kind: 'Priority' | 'Severity', human: string | null, suggested: string) {
+  return human
+    ? `${kind} ${human}. Set by a person; the suggestion was ${suggested}.`
+    : `Suggested ${kind.toLowerCase()} ${suggested}.`
+}
+
+export function RecommendationSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
   const { detail } = data
   const { assessment, issue } = detail
   const { recommended, confidence } = assessment
   return (
-    <Panel
-      title="Why this priority"
-      description="How the recommended severity and priority were worked out."
-    >
+    <Panel title="Recommendation">
       <div className={styles.stack}>
-        <div className={styles.stack}>
-          {issue.priority ? (
-            <p className={styles.text} data-testid="priority-human">
-              Priority {issue.priority}. Set by a person; the recommendation was{' '}
-              {recommended.priority}.
-            </p>
-          ) : (
-            <p className={styles.text}>
-              Recommended priority {recommended.priority}, not yet decided by a person.
-            </p>
+        <p className={styles.text} data-testid={issue.severity ? 'severity-human' : undefined}>
+          {valueSentence(
+            'Severity',
+            issue.severity ? severityLabel(issue.severity).label : null,
+            severityLabel(recommended.severity).label,
           )}
-          {issue.severity ? (
-            <p className={styles.text} data-testid="severity-human">
-              Severity {severityLabel(issue.severity).label}. Set by a person; the recommendation
-              was {severityLabel(recommended.severity).label}.
-            </p>
-          ) : (
-            <p className={styles.text}>
-              Recommended severity {severityLabel(recommended.severity).label}, not yet decided by a
-              person.
-            </p>
-          )}
-        </div>
+        </p>
+        <p className={styles.text} data-testid={issue.priority ? 'priority-human' : undefined}>
+          {valueSentence('Priority', issue.priority, recommended.priority)}
+        </p>
+        <p className={`${styles.muted} ${styles.tabular}`}>
+          <span data-testid="confidence">
+            {formatPercent(confidence.value)} confident
+            {confidence.confirmed ? ', confirmed by a person' : ''}
+          </span>
+        </p>
 
-        <h3 className={styles.subheading}>Points</h3>
-        {/* Focusable so a keyboard user can scroll the table at phone width. */}
-        <div className={styles.tableWrap} role="region" aria-label="Priority points" tabIndex={0}>
-          <table className={styles.points} data-testid="points-table">
-            <thead>
-              <tr>
-                <th scope="col">Reason</th>
-                <th scope="col">From</th>
-                <th scope="col" className={styles.num}>
-                  Points
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {assessment.factors.map((f, i) => (
-                <tr key={`${f.code}-${i}`} data-factor={f.code}>
-                  <td>{f.sentence}</td>
-                  <td>
-                    {f.source === 'ai' ? (
-                      <span className={styles.stack}>
-                        <AiMark state={f.aiState ?? 'PROPOSED'} />
-                      </span>
-                    ) : (
-                      factorSourceText(f)
-                    )}
-                  </td>
-                  <td className={styles.num} data-points={f.points}>
-                    {formatPoints(f.points)}
+        <TechnicalDetail label="How this was worked out">
+          <p className={styles.muted}>
+            Each reason below adds or takes away points. The total sets the suggested priority (
+            {BANDS_TEXT}, below that P3).
+          </p>
+          {/* Focusable so a keyboard user can scroll the table at phone width. */}
+          <div className={styles.tableWrap} role="region" aria-label="Priority points" tabIndex={0}>
+            <table className={styles.points} data-testid="points-table">
+              <thead>
+                <tr>
+                  <th scope="col">Reason</th>
+                  <th scope="col">From</th>
+                  <th scope="col" className={styles.num}>
+                    Points
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {assessment.factors.map((f, i) => (
+                  <tr key={`${f.code}-${i}`} data-factor={f.code}>
+                    <td>{f.sentence}</td>
+                    <td>
+                      {f.source === 'ai' ? (
+                        <span className={styles.stack}>
+                          <AiMark state={f.aiState ?? 'PROPOSED'} />
+                        </span>
+                      ) : (
+                        factorSourceText(f)
+                      )}
+                    </td>
+                    <td className={styles.num} data-points={f.points}>
+                      {formatPoints(f.points)}
+                    </td>
+                  </tr>
+                ))}
+                <tr className={styles.total}>
+                  <td>Total: {bandSentence(recommended.score)}</td>
+                  <td />
+                  <td className={styles.num} data-testid="points-total">
+                    {recommended.score}
                   </td>
                 </tr>
-              ))}
-              <tr className={styles.total}>
-                <td>Total: {bandSentence(recommended.score)}</td>
-                <td />
-                <td className={styles.num} data-testid="points-total">
-                  {recommended.score}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {assessment.severityReasons.length ? (
-          <>
-            <h3 className={styles.subheading}>Severity</h3>
-            <ul className={styles.list}>
-              {assessment.severityReasons.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-
-        <h3 className={styles.subheading}>Confidence</h3>
-        <p className={`${styles.text} ${styles.tabular}`} data-testid="confidence">
-          {formatPercent(confidence.value)}
-          {confidence.confirmed ? ' · Confirmed by a person' : ''}
-        </p>
-        {confidence.reasons.length ? (
-          <ul className={styles.list}>
-            {confidence.reasons.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
-        ) : null}
-
-        <TechnicalDetail>
+              </tbody>
+            </table>
+          </div>
+          {assessment.severityReasons.length ? (
+            <>
+              <h3 className={styles.subheading}>Why this severity</h3>
+              <ul className={styles.list}>
+                {assessment.severityReasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {confidence.reasons.length ? (
+            <>
+              <h3 className={styles.subheading}>Why this confidence</h3>
+              <ul className={styles.list}>
+                {confidence.reasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
           <EvidenceList refs={assessment.factors.flatMap((f) => f.evidence)} index={data.index} />
         </TechnicalDetail>
         {slots.severityPriority}
@@ -386,7 +384,7 @@ export function ReportsSection({ data, slots }: { data: IssueViewData; slots: Is
   return (
     <Panel
       title="Reports"
-      description={`${plural(detail.reports.length, 'report')} from ${plural(reporters, 'tester')}.`}
+      description={`${plural(detail.reports.length, 'report')} from ${plural(reporters, 'tester')}. Comments are on each report.`}
     >
       <ul className={styles.plainList}>
         {detail.reports.map((r) => {
@@ -429,7 +427,7 @@ export function ReportsSection({ data, slots }: { data: IssueViewData; slots: Is
   )
 }
 
-// ─── 5. Possible duplicates and related reports ──────────────────────────────
+// ─── 5. Possible duplicates ──────────────────────────────────────────────────
 
 function refOf(index: EvidenceIndex, bugId: string): string {
   return index.bugs.get(bugId) ?? 'another report'
@@ -447,7 +445,7 @@ export function MatchesSection({ data, slots }: { data: IssueViewData; slots: Is
   const matches = currentMatches(detail)
   const shared = detail.impact.sharedCause
   return (
-    <Panel title="Possible duplicates and related reports">
+    <Panel title="Possible duplicates">
       <div className={styles.stack}>
         {matches.length === 0 && shared.length === 0 ? (
           <p className={styles.muted}>No suggested duplicates or related issues.</p>
@@ -467,7 +465,7 @@ export function MatchesSection({ data, slots }: { data: IssueViewData; slots: Is
                 </p>
                 <p className={styles.text}>{m.explanation}</p>
                 {m.signals.length ? (
-                  <TechnicalDetail>
+                  <TechnicalDetail label="Why they match">
                     <ul className={styles.list}>
                       {m.signals.map((s, i) => (
                         <li key={i}>
@@ -499,8 +497,9 @@ export function MatchesSection({ data, slots }: { data: IssueViewData; slots: Is
             </ul>
           </>
         ) : null}
-        {slots.link}
-        {slots.merge}
+        {detail.group?.reasons.length ? (
+          <p className={styles.muted}>Grouped because: {detail.group.reasons.join('; ')}</p>
+        ) : null}
       </div>
     </Panel>
   )
@@ -532,8 +531,8 @@ export function CauseSection({ data, slots }: { data: IssueViewData; slots: Issu
             ) : null}
             {current.rec ? (
               <>
-                <TechnicalDetail>
-                  <p className={styles.muted}>Why: {current.rec.rationale}</p>
+                <TechnicalDetail label="Why the AI says this">
+                  <p className={styles.muted}>{current.rec.rationale}</p>
                   <EvidenceList refs={current.rec.evidence} index={index} />
                 </TechnicalDetail>
                 {current.rec.state === 'PROPOSED' ? slots.recommendation?.(current.rec) : null}
@@ -570,8 +569,7 @@ export function CauseSection({ data, slots }: { data: IssueViewData; slots: Issu
           </>
         ) : null}
         {similar.length ? (
-          <>
-            <h3 className={styles.subheading}>Similar causes in this project</h3>
+          <TechnicalDetail label={`Similar causes in this project (${similar.length})`}>
             <ul className={styles.list}>
               {similar.map((s) => (
                 <li key={s.issueId}>
@@ -583,7 +581,7 @@ export function CauseSection({ data, slots }: { data: IssueViewData; slots: Issu
                 </li>
               ))}
             </ul>
-          </>
+          </TechnicalDetail>
         ) : null}
       </div>
     </Panel>
@@ -698,7 +696,10 @@ export function ImpactSection({ data, slots }: { data: IssueViewData; slots: Iss
           )}
         </div>
         {hasTests ? (
-          <div className={styles.stack} data-testid="impact-tests">
+          <TechnicalDetail
+            label={`Tests (${impact.testCases.length + impact.executions.length})`}
+            testId="impact-tests"
+          >
             <h3 className={styles.subheading}>Related test cases ({impact.testCases.length})</h3>
             {impact.testCases.length ? (
               <ul className={styles.list}>
@@ -723,7 +724,7 @@ export function ImpactSection({ data, slots }: { data: IssueViewData; slots: Iss
                 ))}
               </ul>
             ) : null}
-          </div>
+          </TechnicalDetail>
         ) : null}
         <TechnicalDetail>
           <SourcedBlock title="Pages" none="affected pages" items={impact.pages} render={asText} />
@@ -778,54 +779,58 @@ export function HistorySection({ data }: { data: IssueViewData }) {
             </ul>
           </>
         ) : null}
-        {h.areas.length ? (
-          <>
-            <h3 className={styles.subheading}>Same area</h3>
-            <ul className={styles.list}>
-              {h.areas.map((a) => (
-                <li key={a.area}>
-                  {a.area}: {plural(a.issueCount, 'other issue')}, {a.reopenedCount} reopened
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {h.environments.length ? (
-          <>
-            <h3 className={styles.subheading}>Same environment</h3>
-            <ul className={styles.list}>
-              {h.environments.map((e) => (
-                <li key={`${e.dimension}-${e.value}`}>
-                  {e.value} ({e.dimension}): also in {plural(e.otherIssueCount, 'other issue')}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {h.priorDecisions.length ? (
-          <>
-            <h3 className={styles.subheading}>Earlier decisions in this project</h3>
-            <ul className={styles.list}>
-              {h.priorDecisions.map((d) => (
-                <li key={d.decisionId}>
-                  {formatDate(d.at)}:{' '}
-                  {decisionSentence(
-                    { action: d.action, fromValue: null, toValue: null, bugId: null },
-                    index,
-                    people,
-                  )}
-                  {d.note ? `: ${d.note}` : ''}
-                </li>
-              ))}
-            </ul>
-          </>
+        {h.areas.length || h.environments.length || h.priorDecisions.length ? (
+          <TechnicalDetail label="More history">
+            {h.areas.length ? (
+              <>
+                <h3 className={styles.subheading}>Same area</h3>
+                <ul className={styles.list}>
+                  {h.areas.map((a) => (
+                    <li key={a.area}>
+                      {a.area}: {plural(a.issueCount, 'other issue')}, {a.reopenedCount} reopened
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {h.environments.length ? (
+              <>
+                <h3 className={styles.subheading}>Same environment</h3>
+                <ul className={styles.list}>
+                  {h.environments.map((e) => (
+                    <li key={`${e.dimension}-${e.value}`}>
+                      {e.value} ({e.dimension}): also in {plural(e.otherIssueCount, 'other issue')}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {h.priorDecisions.length ? (
+              <>
+                <h3 className={styles.subheading}>Earlier decisions in this project</h3>
+                <ul className={styles.list}>
+                  {h.priorDecisions.map((d) => (
+                    <li key={d.decisionId}>
+                      {formatDate(d.at)}:{' '}
+                      {decisionSentence(
+                        { action: d.action, fromValue: null, toValue: null, bugId: null },
+                        index,
+                        people,
+                      )}
+                      {d.note ? `: ${d.note}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </TechnicalDetail>
         ) : null}
       </div>
     </Panel>
   )
 }
 
-// ─── 9. What to investigate next ─────────────────────────────────────────────
+// ─── 9. What to do next ──────────────────────────────────────────────────────
 
 export function PlanSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
   const { detail, index } = data
@@ -835,7 +840,7 @@ export function PlanSection({ data, slots }: { data: IssueViewData; slots: Issue
     .map((k) => latestRec(detail, k))
     .filter((r): r is RecommendationView => !!r && r.state === 'PROPOSED')
   return (
-    <Panel title="What to investigate next">
+    <Panel title="What to do next">
       <div className={styles.stack}>
         {plan.investigate.length ? (
           <ol className={styles.list}>
@@ -920,10 +925,6 @@ export function PlanSection({ data, slots }: { data: IssueViewData; slots: Issue
             </ul>
           </>
         ) : null}
-        {detail.group?.reasons.length ? (
-          <p className={styles.muted}>Grouped because: {detail.group.reasons.join('; ')}</p>
-        ) : null}
-
         {plan.evidence.length ? (
           <TechnicalDetail label="Evidence">
             <ul className={styles.list}>
@@ -941,17 +942,18 @@ export function PlanSection({ data, slots }: { data: IssueViewData; slots: Issue
   )
 }
 
-// ─── 10. Decisions and comments ──────────────────────────────────────────────
+// ─── 10. Activity ────────────────────────────────────────────────────────────
 
-export function DecisionsSection({ data }: { data: IssueViewData }) {
+const RUN_KIND: Record<string, string> = { INGEST: 'Reading the report', ANALYSE: 'AI analysis' }
+
+/** Every decision, newest first; the first report date; the latest AI runs, collapsed. */
+export function ActivitySection({ data }: { data: IssueViewData }) {
   const { detail, index } = data
   const people = peopleIndex(detail)
   const rows = [...detail.decisions].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const runs = detail.runs.slice(0, 5)
   return (
-    <Panel
-      title="Decisions"
-      description="Every change to this issue, newest first. Comments live on each report."
-    >
+    <Panel title="Activity" description="Every change, newest first.">
       <div className={styles.stack}>
         {rows.length ? (
           <ul className={styles.plainList}>
@@ -969,98 +971,25 @@ export function DecisionsSection({ data }: { data: IssueViewData }) {
         ) : (
           <p className={styles.muted}>No decisions yet.</p>
         )}
-        {detail.externalIssues.length ? (
-          <>
-            <h3 className={styles.subheading}>Jira</h3>
-            <ul className={styles.list}>
-              {detail.externalIssues.map((x) => {
-                const href = safeHttpUrl(x.url)
-                const label = `${x.key ?? 'Issue'} (${x.status})`
-                return (
-                  <li key={`${x.bugId}-${x.key}`}>
-                    {href ? (
-                      <a className={styles.link} href={href} rel="noreferrer" target="_blank">
-                        {label}
-                      </a>
-                    ) : (
-                      label
-                    )}{' '}
-                    for {index.bugs.get(x.bugId) ?? 'a report'}
-                  </li>
-                )
-              })}
+        <p className={styles.muted}>First reported {formatDate(detail.issue.firstReportedAt)}.</p>
+        {runs.length ? (
+          <TechnicalDetail label="AI runs">
+            <ul className={styles.plainList}>
+              {runs.map((r) => (
+                <li key={r.id} className={styles.item} data-run={r.status}>
+                  <span className={styles.row}>
+                    <strong>{RUN_KIND[r.kind] ?? r.kind}</strong>
+                    <span className={styles.chip}>{titleCase(r.status)}</span>
+                    <span className={styles.muted}>
+                      {formatDateTime(r.finishedAt ?? r.createdAt)}
+                    </span>
+                  </span>
+                  {r.message ? <p className={styles.text}>{r.message}</p> : null}
+                  {r.model ? <p className={styles.muted}>Model: {r.model}</p> : null}
+                </li>
+              ))}
             </ul>
-          </>
-        ) : null}
-      </div>
-    </Panel>
-  )
-}
-
-// ─── 11. Analysis (technical) ────────────────────────────────────────────────
-
-const RUN_KIND: Record<string, string> = { INGEST: 'Reading the report', ANALYSE: 'AI analysis' }
-
-export function RunsSection({ data }: { data: IssueViewData }) {
-  const runs = data.detail.runs.slice(0, 5)
-  if (runs.length === 0) return null
-  return (
-    <Panel title="Analysis">
-      <TechnicalDetail>
-        <ul className={styles.plainList}>
-          {runs.map((r) => (
-            <li key={r.id} className={styles.item} data-run={r.status}>
-              <span className={styles.row}>
-                <strong>{RUN_KIND[r.kind] ?? r.kind}</strong>
-                <span className={styles.chip}>{titleCase(r.status)}</span>
-                <span className={styles.muted}>{formatDateTime(r.finishedAt ?? r.createdAt)}</span>
-              </span>
-              {r.message ? <p className={styles.text}>{r.message}</p> : null}
-              {r.model ? <p className={styles.muted}>Model: {r.model}</p> : null}
-            </li>
-          ))}
-        </ul>
-      </TechnicalDetail>
-    </Panel>
-  )
-}
-
-// ─── Aside: facts ────────────────────────────────────────────────────────────
-
-export function IssueFacts({ data }: { data: IssueViewData }) {
-  const { issue, reports } = data.detail
-  const testers = new Set(reports.map((r) => r.reportedBy.id)).size
-  return (
-    <Panel title="Issue">
-      <div className={styles.stack}>
-        <dl className={styles.facts}>
-          <dt>Status</dt>
-          <dd>
-            <TriageStatusBadge status={issue.status} />
-          </dd>
-          <dt>Assigned to</dt>
-          <dd>{issue.assignee?.name ?? 'Unassigned'}</dd>
-          <dt>Reports</dt>
-          <dd className={styles.tabular}>
-            {plural(reports.length, 'report')} from {plural(testers, 'tester')}
-          </dd>
-          <dt>First reported</dt>
-          <dd>{formatDate(issue.firstReportedAt)}</dd>
-          <dt>Last reported</dt>
-          <dd>{formatDate(issue.lastReportedAt)}</dd>
-        </dl>
-        {issue.status === 'MERGED' ? (
-          <p className={styles.text}>
-            Merged into{' '}
-            {issue.mergedIntoId ? (
-              <a className={styles.link} href={`${data.portalBase}/triage/${issue.mergedIntoId}`}>
-                {data.index.issues.get(issue.mergedIntoId) ?? 'another issue'}
-              </a>
-            ) : (
-              'another issue'
-            )}
-            .
-          </p>
+          </TechnicalDetail>
         ) : null}
       </div>
     </Panel>

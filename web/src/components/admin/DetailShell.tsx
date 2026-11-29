@@ -6,8 +6,8 @@ export interface DetailShellProps {
   crumbs: readonly { label: string; href?: string }[]
   /** The portal's own home crumb. Default `{ label: 'Admin', href: '/app/admin' }`. */
   root?: RootCrumb
-  /** Sidebar group, shown as the eyebrow. */
-  eyebrow: string
+  /** Sidebar group, shown as the eyebrow. Omit when the breadcrumb already says it. */
+  eyebrow?: string
   /** The record's name. */
   title: string
   /** Reference / email / slug — whatever identifies the record besides its name. */
@@ -64,9 +64,11 @@ export function DetailShell({
         }}
       >
         <header style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-          <p className="c4t-eyebrow" style={{ color: 'var(--text-muted)', margin: 0 }}>
-            {eyebrow}
-          </p>
+          {eyebrow ? (
+            <p className="c4t-eyebrow" style={{ color: 'var(--text-muted)', margin: 0 }}>
+              {eyebrow}
+            </p>
+          ) : null}
           <div
             style={{
               display: 'flex',

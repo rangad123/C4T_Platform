@@ -11,6 +11,22 @@
   .layout {
     grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
   }
+
+  /* DOM order is top, aside, rest (the phone order); on desktop the aside spans both rows. */
+  .top {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .aside {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .rest {
+    grid-column: 1;
+    grid-row: 2;
+  }
 }
 
 .column {
@@ -186,24 +202,6 @@
 .link:focus-visible {
   outline: 2px solid var(--ink-950);
   outline-offset: 2px;
-}
-
-.facts {
-  margin: 0;
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-2) var(--space-4);
-  font-size: var(--type-body-sm-size);
-}
-
-.facts dt {
-  color: var(--text-muted);
-}
-
-.facts dd {
-  margin: 0;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
 }
 
 .tabular {

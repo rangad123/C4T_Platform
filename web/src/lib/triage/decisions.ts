@@ -119,6 +119,31 @@ export function controlsFor(detail: Pick<IssueDetail, 'can' | 'issue'>): Set<Con
   return out
 }
 
+export type NextAction = 'CONFIRM' | 'ASSIGN' | 'MARK_FIXED' | 'SEND_RETEST'
+
+/**
+ * The one primary decision for the issue's state (KEEP-CUT 2e), or null when
+ * nothing is waiting on the reader (RETESTING, VERIFIED, NOT_A_BUG, MERGED).
+ */
+export function nextAction(detail: Pick<IssueDetail, 'can' | 'issue'>): NextAction | null {
+  const c = controlsFor(detail)
+  const pick = (k: NextAction) => (c.has(k) ? k : null)
+  switch (detail.issue.status) {
+    case 'NEW':
+    case 'NEEDS_INFO':
+      return pick('CONFIRM')
+    case 'CONFIRMED':
+      return detail.issue.assignee ? pick('MARK_FIXED') : (pick('ASSIGN') ?? pick('MARK_FIXED'))
+    case 'IN_PROGRESS':
+    case 'REOPENED':
+      return pick('MARK_FIXED')
+    case 'FIXED':
+      return pick('SEND_RETEST')
+    default:
+      return null
+  }
+}
+
 const PANEL_CONTROL: Record<string, Control> = {
   confirm: 'CONFIRM',
   reopen: 'REOPEN',

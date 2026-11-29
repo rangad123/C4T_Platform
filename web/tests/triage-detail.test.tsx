@@ -5,16 +5,15 @@ import assert from 'node:assert/strict'
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
+  ActivitySection,
   CauseSection,
-  DecisionsSection,
   HistorySection,
   ImpactSection,
   MatchesSection,
   PlanSection,
-  PrioritySection,
+  RecommendationSection,
   ReportsSection,
   ReproduceSection,
-  RunsSection,
   SummarySection,
 } from '@/components/triage/detail/IssueSections'
 import { IssueView } from '@/components/triage/detail/IssueView'
@@ -354,11 +353,11 @@ test('an AI plan step is marked; a data lead reads "From the report data"', () =
   assert.match(out, /From the report data/)
 })
 
-// ─── Why this priority ───────────────────────────────────────────────────────
+// ─── Recommendation ──────────────────────────────────────────────────────────
 
 test("the points table shows each factor's points and recommended.score as the total", () => {
   const d = makeDetail()
-  const out = html(<PrioritySection data={view(d)} slots={none} />)
+  const out = html(<RecommendationSection data={view(d)} slots={none} />)
   const table = out.slice(out.indexOf('data-testid="points-table"'), out.indexOf('</table>'))
   const points = [...table.matchAll(/data-points="(-?\d+)"/g)].map((m) => Number(m[1]))
   assert.deepEqual(points, [40, 20, -5, 30])
@@ -370,13 +369,13 @@ test("the points table shows each factor's points and recommended.score as the t
 })
 
 test('confidence is shown apart from the points table', () => {
-  const out = html(<PrioritySection data={view(makeDetail())} slots={none} />)
+  const out = html(<RecommendationSection data={view(makeDetail())} slots={none} />)
   const table = out.slice(out.indexOf('data-testid="points-table"'), out.indexOf('</table>'))
   assert.doesNotMatch(table, /64%/)
   assert.match(out, /data-testid="confidence"[^>]*>64%/)
 })
 
-test('a person-set priority reads "Set by a person; the recommendation was P2"', () => {
+test('a person-set priority reads "Set by a person; the suggestion was P2"', () => {
   const d = makeDetail({}, { priority: 'P1' })
   d.assessment = {
     ...d.assessment,
@@ -384,11 +383,11 @@ test('a person-set priority reads "Set by a person; the recommendation was P2"',
     effective: { ...d.assessment.effective, priority: 'P1', source: 'human' },
   }
   assert.match(
-    html(<PrioritySection data={view(d)} slots={none} />),
-    /Set by a person; the recommendation was P2/,
+    html(<RecommendationSection data={view(d)} slots={none} />),
+    /Priority P1\. Set by a person; the suggestion was P2\./,
   )
   assert.doesNotMatch(
-    html(<PrioritySection data={view(makeDetail())} slots={none} />),
+    html(<RecommendationSection data={view(makeDetail())} slots={none} />),
     /Set by a person/,
   )
 })
@@ -562,14 +561,14 @@ test('the decision list shows the note verbatim, "Automatic" for system rows, ne
       }),
     ],
   })
-  const out = html(<DecisionsSection data={view(d)} />)
+  const out = html(<ActivitySection data={view(d)} />)
   assert.ok(out.indexOf('Marked not a bug') < out.indexOf('Created this issue from BUG-1'))
   assert.match(out, /Works as designed &lt;b&gt;/)
   assert.match(out, /Automatic/)
   assert.match(out, /Priya Manager/)
 })
 
-test('a BLOCKED run shows its message verbatim, inside closed technical detail', () => {
+test('a BLOCKED run shows its message verbatim, in the closed "AI runs" at the end of Activity', () => {
   const d = makeDetail({
     runs: [
       {
@@ -590,9 +589,9 @@ test('a BLOCKED run shows its message verbatim, inside closed technical detail',
       },
     ],
   })
-  const out = html(<RunsSection data={view(d)} />)
+  const out = html(<ActivitySection data={view(d)} />)
   assert.match(out, /The project manager has no AI key\./)
-  assert.match(out, /<details[^>]*><summary>Technical detail<\/summary>/)
+  assert.match(out, /<details[^>]*><summary>AI runs<\/summary>(?:(?!<\/details>).)*no AI key/s)
   assert.doesNotMatch(out, /<details[^>]* open/)
 })
 
@@ -614,10 +613,7 @@ test('the view places every decision slot, and offers review only on PROPOSED su
         notice: tag('notice'),
         status: tag('status'),
         assign: tag('assign'),
-        edit: tag('edit'),
         severityPriority: tag('severityPriority'),
-        link: tag('link'),
-        merge: tag('merge'),
         requestInfo: tag('requestInfo'),
         recommendation: (r) => (reviewed.push(r.id), tag(`rec-${r.kind}`)),
         match: (m) => tag(`match-${m.id}`),
@@ -629,10 +625,7 @@ test('the view places every decision slot, and offers review only on PROPOSED su
     'notice',
     'status',
     'assign',
-    'edit',
     'severityPriority',
-    'link',
-    'merge',
     'requestInfo',
     'match-m1',
     'report-bugA',
@@ -642,4 +635,44 @@ test('the view places every decision slot, and offers review only on PROPOSED su
     assert.match(out, new RegExp(`data-slot="${s}"`), s)
   }
   assert.deepEqual(reviewed, [proposed.id], 'an accepted suggestion gets no review control')
+})
+
+// ─── Simplified layout (KEEP-CUT 2a) ─────────────────────────────────────────
+
+test('the AI summary, recommendation and plan come first; the evidence follows', () => {
+  const out = html(<IssueView data={view(makeDetail())} slots={none} />)
+  const order = [
+    'What is happening',
+    'Recommendation',
+    'What to do next',
+    'How to reproduce',
+    'Reports',
+    'Possible duplicates',
+    'Likely cause',
+    'Impact',
+    'History',
+    'Activity',
+  ].map((t) => out.indexOf(`>${t}</h2>`))
+  assert.ok(
+    order.every((i) => i >= 0),
+    JSON.stringify(order),
+  )
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  )
+  assert.doesNotMatch(out, />Issue<\/h2>/, 'the facts panel is gone (badges and subtitle say it)')
+})
+
+test('the points sit in a closed "How this was worked out", which says what points are', () => {
+  const out = html(<RecommendationSection data={view(makeDetail())} slots={none} />)
+  const at = out.indexOf('<summary>How this was worked out</summary>')
+  assert.ok(at >= 0)
+  assert.ok(out.indexOf('data-testid="points-table"') > at, 'table inside the disclosure')
+  assert.match(
+    out,
+    /Each reason below adds or takes away points\. The total sets the suggested priority \(75 or more is P0, 50 or more is P1, 25 or more is P2, below that P3\)/,
+  )
+  assert.doesNotMatch(out, /<details[^>]* open/)
+  assert.match(out, /Suggested priority P/)
 })

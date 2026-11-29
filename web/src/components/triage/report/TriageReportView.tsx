@@ -31,6 +31,27 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+/** Context that nobody needs in order to act: closed until asked for. */
+function Collapsed({ summary, children }: { summary: string; children: React.ReactNode }) {
+  return (
+    <details>
+      <summary className="c4t-heading-sm" style={{ cursor: 'pointer', width: 'fit-content' }}>
+        {summary}
+      </summary>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-6)',
+          marginTop: 'var(--space-3)',
+        }}
+      >
+        {children}
+      </div>
+    </details>
+  )
+}
+
 function Counts<K extends string>({
   counts,
   labels,
@@ -73,14 +94,8 @@ export function TriageReportView({
         />
         <KpiCard
           icon="link-2"
-          label="Duplicate reports"
-          value={intake.duplicateReports}
-          href={workspaceHref}
-        />
-        <KpiCard
-          icon="gauge"
-          label="Duplicate rate"
-          value={pct(intake.duplicateRate)}
+          label="Duplicates"
+          value={`${intake.duplicateReports} (${pct(intake.duplicateRate)})`}
           href={workspaceHref}
         />
       </div>
@@ -108,12 +123,14 @@ export function TriageReportView({
       <Section title="Issues by status (created in this window)">
         <Counts counts={report.byStatus} labels={STATUS_LABELS} />
       </Section>
-      <Section title="Open issues by priority">
-        <Counts counts={report.byPriority} labels={PRIORITY_LABELS} />
-      </Section>
-      <Section title="Open issues by severity">
-        <Counts counts={report.bySeverity} labels={SEVERITY_LABELS} />
-      </Section>
+      <Collapsed summary="Breakdown of open issues">
+        <Section title="Open issues by priority">
+          <Counts counts={report.byPriority} labels={PRIORITY_LABELS} />
+        </Section>
+        <Section title="Open issues by severity">
+          <Counts counts={report.bySeverity} labels={SEVERITY_LABELS} />
+        </Section>
+      </Collapsed>
 
       <Section title="Decisions">
         <DescriptionList
@@ -129,7 +146,7 @@ export function TriageReportView({
             { key: 'kind', header: 'AI suggestion', render: (r) => KIND_WORDS[r.kind] ?? r.kind },
             { key: 'accepted', header: 'Accepted', align: 'right', render: (r) => r.accepted },
             { key: 'rejected', header: 'Rejected', align: 'right', render: (r) => r.rejected },
-            { key: 'open', header: 'Waiting', align: 'right', render: (r) => r.open },
+            { key: 'open', header: 'Not reviewed', align: 'right', render: (r) => r.open },
           ]}
           rows={decisions.ai}
           rowKey={(r) => r.kind}
@@ -199,7 +216,7 @@ export function TriageReportView({
         />
       </Section>
 
-      <Section title="Week by week">
+      <Collapsed summary="Week by week">
         <Table
           ariaLabel="Week by week"
           columns={[
@@ -211,7 +228,7 @@ export function TriageReportView({
           rows={report.weekly}
           rowKey={(r) => String(r.weekStart)}
         />
-      </Section>
+      </Collapsed>
     </div>
   )
 }

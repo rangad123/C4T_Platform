@@ -51,6 +51,9 @@ function detail(platform: boolean, status: IssueDetail['issue']['status'] = 'NEW
     },
     matches: [{ id: 'm1', kind: 'LIKELY_DUPLICATE', state: 'PROPOSED' }],
     can: { manage: true, platform },
+    plan: { missing: [], requestInfo: null },
+    regression: { rounds: [] },
+    decisions: [],
     assessment: {
       recommended: { severity: 'HIGH', priority: 'P2', score: 47 },
       effective: { severity: 'HIGH', priority: 'P2', source: 'engine' },
@@ -72,15 +75,12 @@ async function everything(c: DecisionContext): Promise<string> {
   return html(
     <>
       <d.DecisionNotice ctx={c} />
-      <d.StatusActions ctx={c} />
+      <d.NextActions ctx={c} />
       <d.SeverityPriorityControls ctx={c} />
       <d.AssignControl ctx={c} />
-      <d.EditIssueControl ctx={c} />
       <d.RecommendationReview ctx={c} rec={c.detail.recommendations.latest[0]!} />
       <d.MatchReview ctx={c} match={c.detail.matches[0]!} />
       <d.ReportControls ctx={c} bugId="b1" />
-      <d.LinkReportControl ctx={c} />
-      <d.MergeIssueControl ctx={c} />
       <d.RequestInfoControl ctx={c} />
     </>,
   )
@@ -122,7 +122,7 @@ test('the platform side sees every control, and the recommendation it overrides'
     assert.ok(out.includes(`value="${action}"`), `platform sees ${action}`)
   for (const label of [...PLATFORM_LABELS, 'Confirm issue', 'Mark not a bug'])
     assert.ok(out.includes(label), `platform sees ${label}`)
-  assert.match(out, /Recommended: P2, high severity \(score <span[^>]*>47<\/span>\)/)
+  assert.match(out, /The suggestion \(P2, high severity\) stays in the activity/)
   assert.match(out, /Priya PM/)
   assert.match(out, /Unassigned/)
 })
@@ -186,11 +186,11 @@ test('an error whose control is gone (the issue moved meanwhile) shows at the to
   const moved = ctx(true, { panel: 'confirm', edit: 'confirm', error: msg })
   moved.detail = detail(true, 'CONFIRMED')
   assert.ok(html(<d.DecisionNotice ctx={moved} />).includes('cannot move to CONFIRMED'))
-  assert.ok(!html(<d.StatusActions ctx={moved} />).includes('cannot move to CONFIRMED'))
+  assert.ok(!html(<d.NextActions ctx={moved} />).includes('cannot move to CONFIRMED'))
   // While the control is still there, the error stays in its panel only.
   const still = ctx(true, { panel: 'confirm', edit: 'confirm', error: msg })
   assert.equal(html(<d.DecisionNotice ctx={still} />), '')
-  assert.ok(html(<d.StatusActions ctx={still} />).includes('cannot move to CONFIRMED'))
+  assert.ok(html(<d.NextActions ctx={still} />).includes('cannot move to CONFIRMED'))
   // A suggestion someone else already decided.
   const gone = ctx(true, { panel: 'rec-r1', error: 'This recommendation was already accepted.' })
   gone.detail = { ...gone.detail, recommendations: { latest: [], history: [] } }
@@ -210,4 +210,110 @@ test('every visible control has a label that points at it (axe label / select-na
       assert.ok(id && fors.has(id), `unlabelled control (edit=${edit}): ${controls[i]}`)
     assert.equal(new Set(ids).size, ids.length, `ids are unique (edit=${edit})`)
   }
+})
+
+// ─── Next-action bar ─────────────────────────────────────────────────────────
+
+const primaries = (out: string) => out.split('c4t-btn--primary').length - 1
+
+function at(
+  platform: boolean,
+  status: IssueDetail['issue']['status'],
+  extra: Partial<DecisionContext> = {},
+) {
+  const c = ctx(platform, extra)
+  c.detail = detail(platform, status)
+  return c
+}
+
+test('the bar offers one primary decision per state, with the other legal moves beside it', async () => {
+  const d = await load()
+  const expect: [IssueDetail['issue']['status'], string | null][] = [
+    ['NEW', 'Confirm issue'],
+    ['NEEDS_INFO', 'Confirm issue'],
+    ['IN_PROGRESS', 'Mark fixed'],
+    ['REOPENED', 'Mark fixed'],
+    ['FIXED', 'Send for retesting'],
+    ['RETESTING', null],
+    ['VERIFIED', null],
+    ['NOT_A_BUG', null],
+  ]
+  for (const platform of [true, false]) {
+    for (const [status, label] of expect) {
+      const out = html(<d.NextActions ctx={at(platform, status)} />)
+      assert.equal(
+        primaries(out),
+        label ? 1 : 0,
+        `${status} (platform=${platform}) has one primary at most`,
+      )
+      if (label)
+        assert.match(
+          out,
+          new RegExp(`c4t-btn--primary[^>]*>(?:(?!</a>|</button>).)*${label}`),
+          status,
+        )
+    }
+  }
+  // REOPENED still offers Confirm (secondary) next to the primary Mark fixed.
+  assert.match(html(<d.NextActions ctx={at(true, 'REOPENED')} />), /Confirm issue/)
+  // Retesting: nothing to press, but Reopen stays reachable.
+  assert.match(html(<d.NextActions ctx={at(false, 'RETESTING')} />), /Reopen issue/)
+})
+
+test('a confirmed, unassigned issue makes Assign the primary, in the bar instead of the aside', async () => {
+  const d = await load()
+  const c = at(true, 'CONFIRMED')
+  const bar = html(<d.NextActions ctx={c} />)
+  assert.ok(bar.includes('value="ASSIGN"'))
+  assert.equal(primaries(bar), 1)
+  assert.match(bar, /c4t-btn--primary[^>]*>(?:(?!<\/button>).)*Assign/)
+  assert.equal(html(<d.AssignControl ctx={c} />), '', 'not twice')
+  const assigned = at(true, 'CONFIRMED')
+  assigned.detail = {
+    ...assigned.detail,
+    issue: { ...assigned.detail.issue, assignee: { id: 'u1', name: 'Priya PM' } },
+  } as IssueDetail
+  assert.ok(!html(<d.NextActions ctx={assigned} />).includes('value="ASSIGN"'))
+  assert.ok(html(<d.AssignControl ctx={assigned} />).includes('value="ASSIGN"'))
+  // A customer has no Assign: Mark fixed is the primary.
+  assert.match(
+    html(<d.NextActions ctx={at(false, 'CONFIRMED')} />),
+    /c4t-btn--primary[^>]*>(?:(?!<\/button>).)*Mark fixed/,
+  )
+})
+
+test('link, merge and edit sit under More actions, open while one of their modals is; customers get no empty menu', async () => {
+  const d = await load()
+  const closed = html(<d.NextActions ctx={at(true, 'NEW')} />)
+  assert.match(closed, /<details[^>]*><summary>More actions<\/summary>/)
+  for (const l of ['Link a report', 'Mark as duplicate', 'Edit issue'])
+    assert.ok(closed.includes(l), l)
+  assert.doesNotMatch(closed, /<details[^>]* open/)
+  for (const edit of ['link', 'merge', 'edit'])
+    assert.match(
+      html(<d.NextActions ctx={at(true, 'NEW', { edit })} />),
+      /<details[^>]* open/,
+      edit,
+    )
+  assert.ok(!html(<d.NextActions ctx={at(false, 'NEW')} />).includes('More actions'))
+})
+
+test('the bar says where the issue stands, with the reason behind it', async () => {
+  const d = await load()
+  const c = at(false, 'REOPENED')
+  c.detail = {
+    ...c.detail,
+    decisions: [
+      { action: 'REOPEN', note: 'Old reason', createdAt: '2026-11-01T00:00:00.000Z' },
+      { action: 'REOPEN', note: 'Still fails on Safari', createdAt: '2026-11-03T00:00:00.000Z' },
+    ],
+  } as unknown as IssueDetail
+  assert.match(html(<d.NextActions ctx={c} />), /Reopened: Still fails on Safari/)
+  const r = at(true, 'RETESTING')
+  r.detail = {
+    ...r.detail,
+    regression: { rounds: [{ reports: [{ outcome: 'VERIFIED' }, { outcome: 'PENDING' }] }] },
+  } as unknown as IssueDetail
+  assert.match(html(<d.NextActions ctx={r} />), /Waiting for the retest: 1 of 2 reports verified\./)
+  assert.match(html(<d.NextActions ctx={at(true, 'NEW')} />), /Waiting for a decision\./)
 })

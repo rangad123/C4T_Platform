@@ -61,7 +61,6 @@ test('every number of every block is on the page', () => {
     701,
     502,
     103,
-    204,
     41,
     ...Array.from({ length: 10 }, (_, i) => 11 + i),
     21,
@@ -95,7 +94,10 @@ test('every number of every block is on the page', () => {
     96,
   ]
   for (const n of numbers) assert.match(html, new RegExp(`>${n}<`), String(n))
-  assert.match(html, />29%</)
+  assert.match(html, />204 \(29%\)</, 'duplicates and their rate in one tile')
+  assert.match(html, /<summary[^>]*>Breakdown of open issues<\/summary>/)
+  assert.match(html, /<summary[^>]*>Week by week<\/summary>/)
+  assert.match(html, /Not reviewed/)
   assert.match(html, />33%</)
   assert.match(html, /3.5 hours/)
   assert.match(html, /4.5 days/)

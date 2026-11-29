@@ -24,16 +24,13 @@ import {
   REJECTABLE_KINDS,
   clip,
   controlsFor,
+  nextAction,
   panelShown,
   type DecisionContext,
   type PickerRow,
 } from '@/lib/triage/decisions'
-import {
-  MATCH_KIND_LABELS,
-  PRIORITY_LABELS,
-  SEVERITY_LABELS,
-  severityLabel,
-} from '@/lib/triage/labels'
+import { statusLine } from '@/components/triage/detail/text'
+import { PRIORITY_LABELS, SEVERITY_LABELS, severityLabel } from '@/lib/triage/labels'
 import type { IssueDetail } from '@/lib/triage/types'
 import styles from './decisions.module.css'
 
@@ -153,41 +150,50 @@ function NoteField({ label, required }: { label: string; required?: boolean }) {
   )
 }
 
-// ─── Status decisions (aside) ────────────────────────────────────────────────
+// ─── Next-action bar (top of the page) ───────────────────────────────────────
 
-/** Confirm, Not a bug, Mark fixed, Send for retesting, Reopen: the customer's five, and the platform's. */
-export function StatusActions({ ctx }: { ctx: DecisionContext }) {
-  const { issue } = ctx.detail
+type Variant = 'primary' | 'secondary' | 'ghost'
+const MORE_KEYS = ['link', 'merge', 'edit']
+
+/**
+ * Where the issue stands, the one primary decision for its state
+ * (`nextAction`), the other legal status moves beside it, and the rare
+ * platform actions under "More actions". Every control keeps its own rules.
+ */
+export function NextActions({ ctx }: { ctx: DecisionContext }) {
+  const { detail } = ctx
+  const { issue } = detail
   if (issue.status === 'MERGED') {
     return (
-      <p className={styles.muted}>
-        This issue was merged into another one.{' '}
-        {issue.mergedIntoId ? (
-          <a
-            className={styles.link}
-            href={`${ctx.basePath}/${encodeURIComponent(issue.mergedIntoId)}`}
-          >
-            Open that issue
-          </a>
-        ) : null}
-      </p>
+      <div className={styles.bar} data-panel="status">
+        <p className={styles.text}>
+          This issue was merged into another one.{' '}
+          {issue.mergedIntoId ? (
+            <a
+              className={styles.link}
+              href={`${ctx.basePath}/${encodeURIComponent(issue.mergedIntoId)}`}
+            >
+              Open that issue
+            </a>
+          ) : null}
+        </p>
+      </div>
     )
   }
-  const c = controlsFor(ctx.detail)
-  if (
-    !c.has('CONFIRM') &&
-    !c.has('NOT_A_BUG') &&
-    !c.has('MARK_FIXED') &&
-    !c.has('SEND_RETEST') &&
-    !c.has('REOPEN')
-  ) {
-    return null
-  }
+  const c = controlsFor(detail)
+  const next = nextAction(detail)
+  const v = (k: string, fallback: Variant = 'secondary'): Variant =>
+    next === k ? 'primary' : fallback
   const panel = 'status'
+  const askFirst = c.has('REQUEST_INFO') && issue.status === 'NEW' && detail.plan.missing.length > 0
+  const more = c.has('LINK_REPORT') || c.has('MERGE_ISSUE') || c.has('EDIT')
+  const moreOpen = MORE_KEYS.includes(ctx.edit ?? '') || MORE_KEYS.includes(ctx.panel ?? '')
   return (
-    <div className={styles.panel} data-panel={panel}>
+    <div className={styles.bar} data-panel={panel}>
+      <p className={styles.text}>{statusLine(detail)}</p>
       <PanelError ctx={ctx} panel={panel} />
       <div className={styles.row}>
+        {next === 'ASSIGN' ? <AssignControl ctx={ctx} inBar /> : null}
         {c.has('CONFIRM') ? (
           <ModalControl
             ctx={ctx}
@@ -195,7 +201,7 @@ export function StatusActions({ ctx }: { ctx: DecisionContext }) {
             label="Confirm issue"
             title="Confirm issue"
             icon="check-check"
-            variant="primary"
+            variant={v('CONFIRM')}
           >
             <DecisionForm ctx={ctx} action="CONFIRM" panel="confirm" edit="confirm">
               <PanelError ctx={ctx} panel="confirm" />
@@ -206,17 +212,28 @@ export function StatusActions({ ctx }: { ctx: DecisionContext }) {
         ) : null}
         {c.has('MARK_FIXED') ? (
           <DecisionForm ctx={ctx} action="MARK_FIXED" panel={panel}>
-            <SubmitButton size="sm" variant="secondary" iconLeft="check-check">
+            <SubmitButton size="sm" variant={v('MARK_FIXED')} iconLeft="check-check">
               Mark fixed
             </SubmitButton>
           </DecisionForm>
         ) : null}
         {c.has('SEND_RETEST') ? (
           <DecisionForm ctx={ctx} action="SEND_RETEST" panel={panel}>
-            <SubmitButton size="sm" variant="primary" iconLeft="repeat">
+            <SubmitButton size="sm" variant={v('SEND_RETEST')} iconLeft="repeat">
               Send for retesting
             </SubmitButton>
           </DecisionForm>
+        ) : null}
+        {askFirst ? (
+          // The modal itself lives in "What to do next", beside Missing information.
+          <Button
+            href={issueHref(ctx, 'request-info')}
+            variant="secondary"
+            size="sm"
+            iconLeft="message-square"
+          >
+            Request information
+          </Button>
         ) : null}
         {c.has('REOPEN') ? (
           <ModalControl ctx={ctx} editKey="reopen" label="Reopen issue" title="Reopen issue">
@@ -250,6 +267,17 @@ export function StatusActions({ ctx }: { ctx: DecisionContext }) {
           re-run them.
         </p>
       ) : null}
+      {more ? (
+        // Forced open while one of its modals or errors is showing: a closed <details> hides its dialog.
+        <details className={styles.more} open={moreOpen || undefined}>
+          <summary>More actions</summary>
+          <div className={styles.row}>
+            <LinkReportControl ctx={ctx} />
+            <MergeIssueControl ctx={ctx} />
+            <EditIssueControl ctx={ctx} />
+          </div>
+        </details>
+      ) : null}
     </div>
   )
 }
@@ -266,10 +294,8 @@ export function SeverityPriorityControls({ ctx }: { ctx: DecisionContext }) {
     <div className={styles.panel} data-panel={panel}>
       <PanelError ctx={ctx} panel={panel} />
       <p className={styles.muted}>
-        Recommended: {recommended.priority},{' '}
-        {severityLabel(recommended.severity).label.toLowerCase()} severity (score{' '}
-        <span className={styles.num}>{recommended.score}</span>). A value you set overrides it; the
-        history keeps the recommendation.
+        Disagree? Set your own. The suggestion ({recommended.priority},{' '}
+        {severityLabel(recommended.severity).label.toLowerCase()} severity) stays in the activity.
       </p>
       <div className={styles.row}>
         <DecisionForm ctx={ctx} action="SET_SEVERITY" panel={panel}>
@@ -315,8 +341,10 @@ export function SeverityPriorityControls({ ctx }: { ctx: DecisionContext }) {
 
 // ─── Assign (aside) ──────────────────────────────────────────────────────────
 
-export function AssignControl({ ctx }: { ctx: DecisionContext }) {
+/** In the aside, or in the next-action bar (`inBar`) while assigning is the next step. */
+export function AssignControl({ ctx, inBar = false }: { ctx: DecisionContext; inBar?: boolean }) {
   if (!controlsFor(ctx.detail).has('ASSIGN')) return null
+  if ((nextAction(ctx.detail) === 'ASSIGN') !== inBar) return null
   const panel = 'assign'
   const options = [
     { value: '', label: 'Unassigned' },
@@ -342,7 +370,7 @@ export function AssignControl({ ctx }: { ctx: DecisionContext }) {
             />
           )}
         </IdField>
-        <SubmitButton size="sm" variant="secondary" iconLeft="user-check">
+        <SubmitButton size="sm" variant={inBar ? 'primary' : 'secondary'} iconLeft="user-check">
           Assign
         </SubmitButton>
       </DecisionForm>
@@ -372,14 +400,14 @@ export function RecommendationReview({ ctx, rec }: { ctx: DecisionContext; rec: 
           <DecisionForm ctx={ctx} action="ACCEPT_RECOMMENDATION" panel={panel}>
             <input type="hidden" name="recommendationId" value={rec.id} />
             <SubmitButton size="sm" variant="secondary" iconLeft="check-check">
-              Accept suggestion
+              Accept
             </SubmitButton>
           </DecisionForm>
         ) : null}
         <DecisionForm ctx={ctx} action="REJECT_RECOMMENDATION" panel={panel}>
           <input type="hidden" name="recommendationId" value={rec.id} />
           <SubmitButton size="sm" variant="ghost">
-            {acceptable ? 'Reject suggestion' : 'Not useful'}
+            {acceptable ? 'Reject' : 'Dismiss'}
           </SubmitButton>
         </DecisionForm>
         {writable && c.has('EDIT') ? (
@@ -392,11 +420,10 @@ export function RecommendationReview({ ctx, rec }: { ctx: DecisionContext; rec: 
   )
 }
 
-/** Accept (the two reports end up in one issue, never splitting a group) or reject a suggested match. */
+/** "Same issue" accepts (the two reports end up in one issue, never splitting a group); "Not the same" rejects. */
 export function MatchReview({ ctx, match }: { ctx: DecisionContext; match: Match }) {
   if (!controlsFor(ctx.detail).has('REVIEW_MATCH') || match.state !== 'PROPOSED') return null
   const panel = `match-${match.id}`
-  const kind = MATCH_KIND_LABELS[match.kind] ?? 'Match'
   return (
     <div className={styles.panel} data-panel={panel}>
       <PanelError ctx={ctx} panel={panel} />
@@ -404,13 +431,13 @@ export function MatchReview({ ctx, match }: { ctx: DecisionContext; match: Match
         <DecisionForm ctx={ctx} action="ACCEPT_MATCH" panel={panel}>
           <input type="hidden" name="matchId" value={match.id} />
           <SubmitButton size="sm" variant="secondary" iconLeft="link-2">
-            Accept: {kind.toLowerCase()}
+            Same issue
           </SubmitButton>
         </DecisionForm>
         <DecisionForm ctx={ctx} action="REJECT_MATCH" panel={panel}>
           <input type="hidden" name="matchId" value={match.id} />
           <SubmitButton size="sm" variant="ghost">
-            Reject match
+            Not the same
           </SubmitButton>
         </DecisionForm>
       </div>

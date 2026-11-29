@@ -1,5 +1,5 @@
 export {
-  StatusActions,
+  NextActions,
   SeverityPriorityControls,
   AssignControl,
   RecommendationReview,

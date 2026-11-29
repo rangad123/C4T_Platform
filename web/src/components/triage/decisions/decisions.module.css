@@ -76,3 +76,38 @@
 .link {
   color: var(--text-link);
 }
+
+/* Next-action bar: where the issue stands and the one primary decision. */
+.bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+}
+
+.text {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.more > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--text-secondary);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--fw-medium);
+  border-radius: var(--radius-sm);
+}
+
+.more > summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.more[open] > summary {
+  margin-bottom: var(--space-3);
+}

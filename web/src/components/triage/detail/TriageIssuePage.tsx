@@ -5,19 +5,17 @@ import { Button } from '@/components/ds/core/Button'
 import {
   AssignControl,
   DecisionNotice,
-  EditIssueControl,
-  LinkReportControl,
   MatchReview,
-  MergeIssueControl,
+  NextActions,
   RecommendationReview,
   ReportControls,
   RequestInfoControl,
   SeverityPriorityControls,
-  StatusActions,
 } from '@/components/triage/decisions'
 import { SeenElsewhere } from '@/components/triage/crossproject/SeenElsewhere'
 import { JiraPanel } from '@/components/triage/jira/JiraPanel'
 import { RegressionSection } from '@/components/triage/regression/RegressionSection'
+import { formatDate } from '@/lib/admin/format'
 import { issueSearchParams, loadIssuePage } from '@/lib/triage/load-detail'
 import { TriagePrioritySeverity } from './IssueHeader'
 import { IssueView } from './IssueView'
@@ -42,14 +40,14 @@ export async function TriageIssuePage({
   searchParams: Record<string, string | string[] | undefined>
 }) {
   const basePath = `/app/${portal}/triage`
+  const projects = `/app/${portal}/projects`
   const loaded = await loadIssuePage(id, portal, issueSearchParams(searchParams))
   if (loaded.kind === 'missing') notFound()
   if (loaded.kind === 'error') {
     return (
       <DetailShell
         root={ROOTS[portal]}
-        crumbs={[{ label: 'Bug triage', href: basePath }, { label: 'Error' }]}
-        eyebrow="Delivery"
+        crumbs={[{ label: 'Projects', href: projects }, { label: 'Error' }]}
         title="Issue unavailable"
       >
         <EmptyState
@@ -57,7 +55,7 @@ export async function TriageIssuePage({
           title="We could not load this issue"
           description="The triage service did not answer. Refresh in a moment."
           action={
-            <Button href={basePath} variant="secondary" iconLeft="arrow-left">
+            <Button href={projects} variant="secondary" iconLeft="arrow-left">
               Back to bug triage
             </Button>
           }
@@ -72,12 +70,9 @@ export async function TriageIssuePage({
   const testers = new Set(reports.map((r) => r.reportedBy.id)).size
   const slots: IssueSlots = {
     notice: <DecisionNotice ctx={ctx} />,
-    status: <StatusActions ctx={ctx} />,
+    status: <NextActions ctx={ctx} />,
     assign: <AssignControl ctx={ctx} />,
-    edit: <EditIssueControl ctx={ctx} />,
     severityPriority: <SeverityPriorityControls ctx={ctx} />,
-    link: <LinkReportControl ctx={ctx} />,
-    merge: <MergeIssueControl ctx={ctx} />,
     requestInfo: <RequestInfoControl ctx={ctx} />,
     recommendation: (rec) => <RecommendationReview ctx={ctx} rec={rec} />,
     match: (match) => <MatchReview ctx={ctx} match={match} />,
@@ -91,14 +86,16 @@ export async function TriageIssuePage({
     <DetailShell
       root={ROOTS[portal]}
       crumbs={[
-        { label: 'Bug triage', href: basePath },
-        ...(projectTitle ? [{ label: projectTitle, href: workspace }] : []),
+        { label: 'Projects', href: projects },
+        ...(projectTitle
+          ? [{ label: projectTitle, href: `${projects}/${issue.projectId}?section=triage` }]
+          : []),
+        { label: 'Bug triage', href: workspace },
         { label: issue.reference },
       ]}
-      eyebrow="Bug triage"
       title={issue.title}
       badges={<TriagePrioritySeverity detail={data.detail} />}
-      subtitle={`${issue.reference} · ${reports.length} ${reports.length === 1 ? 'report' : 'reports'} from ${testers} ${testers === 1 ? 'tester' : 'testers'} · ${issue.assignee ? `Assigned to ${issue.assignee.name}` : 'Unassigned'}`}
+      subtitle={`${issue.reference} · ${reports.length} ${reports.length === 1 ? 'report' : 'reports'} from ${testers} ${testers === 1 ? 'tester' : 'testers'} · ${issue.assignee ? `Assigned to ${issue.assignee.name}` : 'Unassigned'} · last reported ${formatDate(issue.lastReportedAt)}`}
     >
       <IssueView data={data} slots={slots} />
     </DetailShell>

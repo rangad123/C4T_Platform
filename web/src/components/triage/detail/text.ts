@@ -273,3 +273,45 @@ export function requestInfoText(state: IssueDetail['plan']['requestInfo']): stri
   if (!state) return null
   return `Asked on ${formatDate(state.askedAt)}; ${state.answered ? 'reply received' : 'no reply yet'}.`
 }
+
+/** The latest note on a decision of this kind (the reason behind the current state). */
+function latestNote(detail: IssueDetail, action: string): string | null {
+  const rows = detail.decisions.filter((d) => d.action === action && d.note)
+  rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return rows[0]?.note ?? null
+}
+
+/** The plain line beside the next-action bar: where the issue stands and who it waits on. */
+export function statusLine(detail: IssueDetail): string {
+  const { issue } = detail
+  const why = (s: string, note: string | null) => (note ? `${s}: ${note}` : `${s}.`)
+  switch (issue.status) {
+    case 'NEW':
+      return 'Waiting for a decision.'
+    case 'NEEDS_INFO': {
+      const asked = requestInfoText(detail.plan.requestInfo)
+      return `Waiting for the reporter's answer.${asked ? ` ${asked}` : ''}`
+    }
+    case 'CONFIRMED':
+      return 'Confirmed, waiting for a fix.'
+    case 'IN_PROGRESS':
+      return issue.assignee ? `Being fixed by ${issue.assignee.name}.` : 'Being fixed.'
+    case 'FIXED':
+      return 'Fixed, not yet retested.'
+    case 'RETESTING': {
+      const reports = detail.regression.rounds[0]?.reports ?? []
+      const verified = reports.filter((r) => r.outcome === 'VERIFIED').length
+      return reports.length
+        ? `Waiting for the retest: ${verified} of ${reports.length} reports verified.`
+        : 'Waiting for the retest.'
+    }
+    case 'VERIFIED':
+      return 'Verified. Nothing to do.'
+    case 'REOPENED':
+      return why('Reopened', latestNote(detail, 'REOPEN'))
+    case 'NOT_A_BUG':
+      return why('Closed as not a bug', latestNote(detail, 'NOT_A_BUG'))
+    default:
+      return statusLabel(issue.status).label
+  }
+}

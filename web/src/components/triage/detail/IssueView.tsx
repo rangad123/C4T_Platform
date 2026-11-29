@@ -1,47 +1,53 @@
 import {
+  ActivitySection,
   CauseSection,
-  DecisionsSection,
   HistorySection,
   ImpactSection,
-  IssueFacts,
   MatchesSection,
   PlanSection,
-  PrioritySection,
+  RecommendationSection,
   ReportsSection,
   ReproduceSection,
-  RunsSection,
   SummarySection,
 } from './IssueSections'
 import type { IssueSlots, IssueViewData } from './types'
 import styles from './detail.module.css'
 
-/** The issue page body: sections in §4 order, decision slots where §7.3 puts them. */
+/** While a fix is out for retest, its verification is the live state, so it moves up. */
+const RETEST_LIVE = ['FIXED', 'RETESTING', 'REOPENED']
+
+/**
+ * The issue page body (KEEP-CUT 2a): the result line and the next-action bar,
+ * then the AI's summary, recommendation and plan, then the evidence. The aside
+ * (assign, Jira) sits beside them on desktop and after the plan on a phone.
+ */
 export function IssueView({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
+  const live = RETEST_LIVE.includes(data.detail.issue.status)
   return (
     <div className={styles.column}>
       {slots.notice}
+      {slots.status}
       <div className={styles.layout}>
-        <div className={styles.column}>
+        <div className={`${styles.column} ${styles.top}`}>
           <SummarySection data={data} slots={slots} />
-          <PrioritySection data={data} slots={slots} />
+          <RecommendationSection data={data} slots={slots} />
+          <PlanSection data={data} slots={slots} />
+          {live ? slots.regression : null}
+        </div>
+        <div className={`${styles.column} ${styles.aside}`}>
+          {slots.assign}
+          {slots.jira}
+        </div>
+        <div className={`${styles.column} ${styles.rest}`}>
           <ReproduceSection data={data} />
           <ReportsSection data={data} slots={slots} />
           <MatchesSection data={data} slots={slots} />
-          {slots.elsewhere}
           <CauseSection data={data} slots={slots} />
           <ImpactSection data={data} slots={slots} />
+          {slots.elsewhere}
           <HistorySection data={data} />
-          {slots.regression}
-          <PlanSection data={data} slots={slots} />
-          <DecisionsSection data={data} />
-          <RunsSection data={data} />
-        </div>
-        <div className={styles.column}>
-          <IssueFacts data={data} />
-          {slots.status}
-          {slots.assign}
-          {slots.edit}
-          {slots.jira}
+          {live ? null : slots.regression}
+          <ActivitySection data={data} />
         </div>
       </div>
     </div>
