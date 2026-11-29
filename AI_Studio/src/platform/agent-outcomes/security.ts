@@ -201,9 +201,9 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
         const severity = result !== "problem" ? null : stateful ? ((SEVERITIES as readonly string[]).includes(f?.severity ?? "") ? (f!.severity as Severity) : ((area === "access" ? parseAccessReason(reason ?? "") : worstTag(reason ?? "")) ?? "low")) : (worstTag(reason ?? "") ?? null);
         // A person's verdict outranks the verification state.
         const dismissed = result === "problem" ? (notABug.get(t.id) ?? null) : null;
-        if (dismissed) void 0; // listed, never counted
-        else if (!stateful) for (const x of problems) counts[x.severity]++;
-        else if (severity) verified ? counts[severity]++ : counts.notVerified++;
+        // A dismissed problem is listed, never counted.
+        if (!dismissed && !stateful) for (const x of problems) counts[x.severity]++;
+        else if (!dismissed && severity) verified ? counts[severity]++ : counts.notVerified++;
         checks.push({
             testId: t.id,
             testKey: t.testKey,
@@ -215,7 +215,8 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
             finding: f ? { id: f.id, state: f.state, label: STATE_LABEL[f.state], verified, firstJobId: f.firstJobId, lastJobId: f.lastJobId } : null,
             severity,
             problems,
-            requested: t.spec.steps.flatMap((s) => (s.action === "request" ? [`${s.method} ${s.path}`] : [])),
+            // The made-up Origin is what makes a CORS problem reproducible: it is said with the request.
+            requested: t.spec.steps.flatMap((s) => (s.action === "request" ? [`${s.method} ${s.path}${s.headers?.Origin ? ` with Origin: ${s.headers.Origin}` : ""}`] : [])),
             jobId: runIds.find((r) => r === t.jobId || ranIn.has(`${r} ${t.id}`)) ?? null,
             dismissed,
         });

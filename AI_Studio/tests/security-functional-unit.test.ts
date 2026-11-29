@@ -24,14 +24,14 @@ const R_315 = { id: "3.15", text: "A note's title and text are always shown as p
 
 describe("sensitive fields in captured answers", () => {
     it("a password field with a value (masked or not) is a hit; names that hold no secret, empty values and refusals are not", () => {
-        expect(sensitiveFields([call({ name: "Alice", email: "[hidden]", address: "1 Quay Road", password: "[hidden]" })])).toEqual([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200 }]);
+        expect(sensitiveFields([call({ name: "Alice", email: "[hidden]", address: "1 Quay Road", password: "[hidden]" })])).toEqual([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200, shape: "object" }]);
         expect(sensitiveFields([call({ name: "Alice", email: "[hidden]", address: "1 Quay Road" })])).toEqual([]);
         expect(sensitiveFields([call({ passwordPolicy: { minLength: 8 }, hasPassword: true, password: null, pin: "", token: "abc", sessionId: "s1" })])).toEqual([]);
         expect(sensitiveFields([call({ password: "x" }, { status: 401 })])).toEqual([]);
         expect(sensitiveFields([call("<html>password: x</html>")])).toEqual([]);
         // A field that only shares a name with a credential word, holding a number, is not a secret: a food label's salt.
         expect(sensitiveFields([call([{ name: "Sea salt crisps", salt: 1.3 }])])).toEqual([]);
-        expect(sensitiveFields([call({ passwordSalt: "k3P9x0aZ" })])).toEqual([{ method: "GET", path: "/api/profile", fields: ["passwordSalt"], status: 200 }]);
+        expect(sensitiveFields([call({ passwordSalt: "k3P9x0aZ" })])).toEqual([{ method: "GET", path: "/api/profile", fields: ["passwordSalt"], status: 200, shape: "object" }]);
     });
     it("hash and secret names anywhere in the answer, and hash values under any name, one hit per method and path", () => {
         const bcrypt = `$2b$12$${"a".repeat(53)}`;
@@ -48,11 +48,11 @@ describe("sensitive fields in captured answers", () => {
         ]);
     });
     it("only a GET becomes a saved test, sourced from the stated requirement, checking each field is gone", () => {
-        const specs = sensitiveFieldSpecs([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200 }, { method: "POST", path: "/api/apps", fields: ["client_secret"], status: 201 }], [R_315, R_86]);
+        const specs = sensitiveFieldSpecs([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200, shape: "object" }, { method: "POST", path: "/api/apps", fields: ["client_secret"], status: 201, shape: "object" }], [R_315, R_86]);
         expect(specs).toHaveLength(1);
         expect(specs[0]!.source).toEqual({ origin: "security-check", requirements: ["8.6"] });
         expect(specs[0]!.steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "jsonType", path: "password", expected: "undefined", source: "8.6" }));
-        expect(sensitiveFieldSpecs([{ method: "GET", path: "/api/me", fields: ["password"], status: 200 }])[0]!.source).toEqual({ origin: "security-check" });
+        expect(sensitiveFieldSpecs([{ method: "GET", path: "/api/me", fields: ["password"], status: 200, shape: "object" }])[0]!.source).toEqual({ origin: "security-check" });
     });
 });
 

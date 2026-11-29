@@ -59,6 +59,12 @@ function secClip(s, n) {
 }
 function secPlural(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
 function secPath(url) { try { const u = new URL(url); return u.pathname + u.search; } catch (e) { return String(url); } }
+/** A redirect is not the page: judging its headers or cookies would pass or fail what visitors never get, so it cannot be judged. */
+function secNotRedirect(c, what) {
+    if (c.status < 300 || c.status >= 400) return;
+    const to = String(c.headers["location"] || "another address");
+    throw new Error(secPath(c.url) + " answered with a redirect (HTTP " + c.status + ") to " + secClip(to, 80) + ", not with the page, so its " + what + " could not be judged. This happens when the start page needs a sign-in: it says nothing either way about the page.");
+}
 function secIsHtml(call) { return /text\/html/i.test(call.headers["content-type"] || "") || /^\s*<(?:!doctype|html|\?xml)/i.test(call.text); }
 
 /** One failure: a headline plus at most SEC_MAX_LINES "- [severity] problem. Fix." lines. */
@@ -72,6 +78,7 @@ function secHeaders(calls, expected) {
     const want = new Set(String(expected || "csp,frame,nosniff,referrer,hsts").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
     const c = calls[calls.length - 1];
     if (!c) throw new Error("No response to check: the test sent no request");
+    secNotRedirect(c, "security headers");
     const h = c.headers;
     const csp = String(h["content-security-policy"] || "").trim();
     const lines = [];
@@ -114,6 +121,8 @@ function secCookies(calls, expected) {
             if (missing.length) lines.push("- [" + severity + '] Cookie "' + secClip(name, 40) + '" is missing ' + missing.join(", ") + ". Add the flag(s) where the cookie is set.");
         }
     }
+    // No session cookie seen on a redirect says nothing: the page it points to may set one.
+    if (lines.length === 0 && !seen.size && calls.length) secNotRedirect(calls[calls.length - 1], "cookies");
     if (lines.length === 0) return;
     secFail(secPlural(lines.length, "session cookie") + " not fully protected", lines);
 }

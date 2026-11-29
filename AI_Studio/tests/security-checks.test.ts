@@ -195,6 +195,17 @@ describe("check helper on synthetic responses", () => {
         expect(await message("cookieFlags", [call({ setCookies: [] })])).toBeUndefined();
     });
 
+    it("securityHeaders and cookieFlags: a redirect to the sign-in page is not the page, so it cannot be judged either way", async () => {
+        const toLogin = call({ status: 303, headers: { location: "/login" } });
+        // Without the guard a redirect with no session cookie passes the cookie check (a false clean) and fails every header.
+        for (const check of ["securityHeaders", "cookieFlags"] as const) {
+            await expect(message(check, [toLogin])).rejects.toThrow(/^\/ answered with a redirect \(HTTP 303\) to \/login, not with the page/);
+        }
+        // A session cookie the redirect sets is still judged: it is a real cookie.
+        expect(await message("cookieFlags", [{ ...toLogin, setCookies: ["sid=1; Path=/"] }])).toMatch(/"sid" is missing HttpOnly/);
+        expect(await message("cookieFlags", [{ ...toLogin, setCookies: ["sid=1; Path=/; HttpOnly; SameSite=Lax"] }])).toBeUndefined();
+    });
+
     it("corsPolicy: wildcard / echoed origin with credentials is high, an echoed origin alone medium, a plain wildcard is fine", async () => {
         const sent = { origin: "https://untrusted-origin.example" };
         const cors = (headers: Record<string, string>) => message("corsPolicy", [call({ url: "http://shop.example/api/x", sent, headers })]);

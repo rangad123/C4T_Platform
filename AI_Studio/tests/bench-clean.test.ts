@@ -54,18 +54,26 @@ describe.each(["bench-shop", "bench-rbac"] as const)("%s, nothing switched", (ap
             const apis = await Promise.all(["/api/products", "/api/cart", "/api/notes", "/api/me", "/openapi.json", "/app.js", "/styles.css"].map((p) => call(`${b}${p}`, { headers: { cookie: sid }, sentOrigin: PROBE_ORIGIN })));
             const probes = await Promise.all([...EXPOSED_FILE_GROUPS.secrets, ...EXPOSED_FILE_GROUPS.other, ...LISTING_PATHS].map((p) => call(`${b}${p}`)));
             const findings: string[] = [];
+            const notJudged: string[] = [];
             for (const check of SECURITY_CHECKS) {
                 if (check === "tlsCertificate") continue; // plain http on loopback: nothing to check
                 const sets: SecurityCall[][] =
                     check === "securityHeaders" ? [...pages, ...apis].map((c) => [c]) : check === "cookieFlags" ? [[login]] : check === "corsPolicy" ? [apis] : [[...pages, ...apis, ...probes]];
                 for (const calls of sets) {
-                    const m = await evaluateSecurity(check, calls);
+                    // A visitor's request for a page behind the sign-in is a redirect: it cannot be judged (checks.ts secNotRedirect), which is no finding.
+                    const m = await evaluateSecurity(check, calls).catch((e: Error) => {
+                        if (!/answered with a redirect .* could not be judged/.test(e.message)) throw e;
+                        notJudged.push(`${check} ${new URL(calls.at(-1)!.url).pathname}`);
+                        return undefined;
+                    });
                     if (m) findings.push(`${check} ${calls.at(-1)?.url}: ${m}`);
                 }
             }
             expect(login.status).toBe(303);
             expect(login.setCookies?.[0]).toMatch(/HttpOnly; SameSite=Lax/);
             expect(findings).toEqual([]);
+            // The visitor's gated page, and on bench-rbac also the signed-in "/" (it sends a signed-in person on to /notes).
+            expect(notJudged).toEqual([...GATED[app], ...(app === "bench-rbac" ? ["/"] : [])].map((p) => `securityHeaders ${p}`));
         } finally {
             await running.stop();
         }

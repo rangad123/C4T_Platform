@@ -123,7 +123,7 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         name: "Security Testing Agent",
         summary: "A read-only look at security headers, cookies, exposed files and the HTTPS certificate, and that restricted pages stay closed.",
         description: "Passive checks only: it reads what the application already sends and never attacks, floods or changes anything. With test accounts, it also checks that pages and API calls meant for one account stay closed to lesser accounts and visitors. A full security assessment is a separate, authorised activity.",
-        checks: ["Security headers and cookie settings", "Files that should not be public", "The HTTPS certificate and redirects", "Restricted pages stay closed to lesser accounts (needs test accounts)"],
+        checks: ["Security headers and cookie settings", "Files that should not be public", "The HTTPS certificate", "Restricted pages stay closed to lesser accounts (needs test accounts)"],
         platforms: ["web"],
         needs: [EXPLORE_NEEDS, "Test accounts in the project's settings for the access checks."],
         available: true,

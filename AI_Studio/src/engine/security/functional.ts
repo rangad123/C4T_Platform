@@ -46,6 +46,8 @@ export interface SensitiveHit {
     /** Dotted paths of the fields that held a credential (0.password for a list's first record). At most 10. */
     fields: string[];
     status: number;
+    /** The answer's JSON shape, which a re-read must have again: a sign-in page or an app shell answering 200 holds no field either. */
+    shape: "object" | "array";
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -81,7 +83,7 @@ export function sensitiveFields(calls: readonly CapturedCall[]): SensitiveHit[] 
         credentialFields(body, "", fields);
         const path = c.path.split(/[?#]/)[0]!;
         const key = `${c.method} ${path}`;
-        if (fields.length && !hits.has(key)) hits.set(key, { method: c.method, path, fields, status: c.status });
+        if (fields.length && !hits.has(key)) hits.set(key, { method: c.method, path, fields, status: c.status, shape: Array.isArray(body) ? "array" : "object" });
     }
     return [...hits.values()];
 }
@@ -109,6 +111,7 @@ export function sensitiveFieldSpecs(hits: readonly SensitiveHit[], reqs: readonl
             steps: [
                 { action: "request", method: "GET", path: h.path, auth: "default", description: `Read ${h.path} signed in` },
                 { action: "assertResponse", check: "statusClass", expected: 2, description: `${h.path} answers` },
+                { action: "assertResponse", check: "jsonType", expected: h.shape, description: `${h.path} answers with its data, not a sign-in page` },
                 ...h.fields.map((f): Step => ({ action: "assertResponse", check: "jsonType", path: f, expected: "undefined", source, description: `The answer holds no “${f}”` })),
             ],
             expectedResults: [req ? `No API response contains a password or other sign-in secret (requirement ${req.id})` : "No API response contains a password or other sign-in secret"],

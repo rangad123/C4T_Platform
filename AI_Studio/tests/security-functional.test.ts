@@ -10,6 +10,7 @@
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/security-functional.test.ts
  */
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { MockLanguageModelV3 } from "ai/test";
 import type { Browser } from "playwright";
@@ -121,6 +122,19 @@ describe("BS-20: sensitive fields in captured answers", () => {
         const r = await runSpec(specs[0]!, clean, alice);
         expect(r.status, r.error).toBe("passed");
     }, 300_000);
+
+    it("a re-read that answers a sign-in page (200 HTML) is not a clean answer: the check fails", async () => {
+        // An app shell or a sign-in page answering 200 holds no password field either; it must never pass as "no secret returned".
+        const [spec] = sensitiveFieldSpecs([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200, shape: "object" }]);
+        const shell = http.createServer((_req, res) => (res.writeHead(200, { "content-type": "text/html" }), res.end('<!doctype html><form><input type="password" name="password"></form>')));
+        await new Promise<void>((r) => shell.listen(9782, "127.0.0.1", r));
+        try {
+            const r = await runSpec(spec!, "http://127.0.0.1:9782", alice);
+            expect(r.status).toBe("failed");
+        } finally {
+            await new Promise((r) => shell.close(r));
+        }
+    }, 120_000);
 });
 
 describe("BR-09: the bounded rate-limit check from requirement 2.14", () => {
