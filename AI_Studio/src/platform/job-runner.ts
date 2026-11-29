@@ -1,3 +1,4 @@
+import { allJourneysFailed, journeyOutcomes, storeJourneyOutcomes } from "./journey-outcomes.js";
 import type { KnownBugFailure } from "../engine/generators/types.js";
 import fs from "node:fs/promises";
 import { concurrencyAllowed, riskyGateFor } from "../engine/api/concurrency.js";
@@ -87,7 +88,7 @@ import { preflightForJob } from "./preflight/service.js";
 import { maxRunnerWaits, waitForRunner } from "./preflight/runner-grace.js";
 import { jobOwnerId } from "./agent-store.js";
 import { LEASE_LOST, onHandover } from "./runner-handover.js";
-import { TERMINAL_STATES, type JobRow, type Repo } from "./repo.js";
+import { PHASES, TERMINAL_STATES, type JobRow, type Repo } from "./repo.js";
 import type { Platform } from "./bootstrap.js";
 import { verifyAfterJob } from "./findings/verify-service.js";
 import { checkFix } from "./findings/regression-service.js";
@@ -681,7 +682,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 ...(fromPlan ? { plan: fromPlan, excludeIdeas: o.excludeIdeas } : {}),
                 // Continuing a stopped exploration or creation (explore-resume.ts): what it had found and made is used, not done again.
                 ...(fromPlan && o.carryFrom?.length ? { carry: carriedTests(repo, job.projectId, o.carryFrom) } : {}),
-                ...(!fromPlan && o.planOnly && o.resumeFrom ? await resumeOf(repo, store, o.resumeFrom, emit) : {}),
+                ...(!fromPlan && o.resumeFrom ? await resumeOf(repo, store, o.resumeFrom, emit) : {}),
                 url: app.url,
                 // The level's numbers (engine/levels), never below thorough's: a job stored before levels existed runs as thorough.
                 level: levelOf(o),
@@ -799,8 +800,12 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         // Test cases this generation job wrote and did not run (runTestCases not true): still "Not run yet", here or on a runner.
         // So are the scripts a test case's job built and did not run (case-scripts.ts, sheet #27).
         const leftToRun = () => (((o.mode ?? "generate") === "generate" && o.runTestCases !== true) || (o.mode === "plain" && o.plainCaseId) ? repo.listTests(job.projectId, { jobId: job.id, validationStatus: "PENDING" }).length : 0);
+        // Which planned journeys became no script, and why (sheet row 34.6), for the run view.
+        await sink.writes.flush();
+        const journeys = journeyOutcomes(repo, job.id, (t) => sink.mask(t));
+        if (journeys) storeJourneyOutcomes(repo, job.id, journeys);
         if (total === 0) {
-            await finish("FAILED", summary.errors[0] ?? (o.mode === "variants" ? "None of the selected tests can be checked on other browsers" : validateOnly ? "No executable tests to validate" : "No tests could be generated for this application"));
+            await finish("FAILED", allJourneysFailed(journeys) ?? summary.errors[0] ?? (o.mode === "variants" ? "None of the selected tests can be checked on other browsers" : validateOnly ? "No executable tests to validate" : "No tests could be generated for this application"));
         } else if (summary.testsValidated + leftToRun() === total && summary.errors.length === 0) {
             // A stage that errored (e.g. no LLM for web planning) means part of the job did not run:
             // never report COMPLETED then, even if every test that *was* produced validated. Test cases left for the person to run
@@ -839,6 +844,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                     // Tests this job had started must not stay VALIDATING forever (runs that finished were recorded).
                     repo.resetValidatingTests(o.testIds ?? [], "FAILED_VALIDATION", sink.mask(`Validation interrupted: ${msg}`));
                 }
+                // The stage that was going failed with the run: a finished run never shows a stage as still running (sheet 34.3, 35.4).
+                if (!cancelled && repo.ownsJob(job.id, owner)) for (const ph of PHASES) if (repo.getJob(job.id)?.progress[ph] === "running") repo.setPhase(job.id, ph, "failed");
             }
             await finish("FAILED", msg);
         }
@@ -1010,6 +1017,6 @@ export function staleLine(s: KnowledgeStaleData): string {
 async function resumeOf(repo: Repo, store: ArtifactStore, stoppedJobId: string, emit: (e: EngineEvent) => void): Promise<{ resume?: ExploreCheckpoint }> {
     const checkpoint = await loadCheckpoint(repo, store, stoppedJobId);
     if (checkpoint) return { resume: checkpoint };
-    emit({ stage: "discovery", kind: "resume_from_start", message: "The stopped exploration was still crawling the application, and a half-finished crawl is not kept, so it starts again from the beginning." });
+    emit({ stage: "discovery", kind: "resume_from_start", message: "The earlier run was still crawling the application, and a half-finished crawl is not kept, so it starts again from the beginning." });
     return {};
 }

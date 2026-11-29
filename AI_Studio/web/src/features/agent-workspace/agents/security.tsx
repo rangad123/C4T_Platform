@@ -1,7 +1,7 @@
 import { ArrowLeft, ShieldCheck, ShieldOff, Sparkles } from "lucide-react";
 import { Fragment } from "react";
 import type { Job } from "../../../api";
-import { JobProgress } from "../../../components/JobProgress";
+import { RunProgress } from "../RunStatus";
 import { Badge, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric } from "../../../components/ui";
 import type { Tone } from "../../../lib/labels";
 import { isActive } from "../../../lib/labels";
@@ -89,7 +89,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     if (!outcome.data && !outcome.error) return <ListSkeleton rows={4} />;
     if (!outcome.data) return <ErrorState error={{ title: "What the Security agent found could not be loaded", body: outcome.error?.message ?? "" }} onRetry={() => void outcome.reload()} />;
     const o = outcome.data;
-    const progress = job && active ? <JobProgress job={job} onChanged={() => void runs.reload()} /> : null;
+    const progress = job ? <RunProgress job={job} onChanged={() => void runs.reload()} /> : null;
     const assessment = can("ai_studio.security.use") ? (
         <p className="t-meta" data-testid="security-assessment-link">
             <ShieldCheck size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 6 }} />

@@ -1,6 +1,6 @@
 import { ArrowLeft, MonitorSmartphone, Sparkles } from "lucide-react";
 import { artifactUrl, type Job } from "../../../api";
-import { JobProgress } from "../../../components/JobProgress";
+import { RunProgress } from "../RunStatus";
 import { BadgeKey } from "../../../components/Tooltip";
 import { Badge, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton } from "../../../components/ui";
 import type { Tone } from "../../../lib/labels";
@@ -202,7 +202,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     if (!outcome.data && !outcome.error) return <ListSkeleton rows={4} />;
     if (!outcome.data) return <ErrorState error={{ title: "What the Responsive UI agent found could not be loaded", body: outcome.error?.message ?? "" }} onRetry={() => void outcome.reload()} />;
     const o = outcome.data;
-    const progress = job && active ? <JobProgress job={job} onChanged={() => void runs.reload()} /> : null;
+    const progress = job ? <RunProgress job={job} onChanged={() => void runs.reload()} /> : null;
     const notStarted = o.notStarted ?? [];
     const findings = o.findings ?? [];
     if (!o.pages.length)
@@ -425,8 +425,11 @@ export function SizePicker({ value, onChange }: { value: string[]; onChange: (v:
     return (
         <fieldset className="stack-sm" style={{ border: 0, margin: 0, padding: 0 }} data-testid="size-picker">
             <legend className="t-card" style={{ marginBottom: 8 }}>
-                Screen sizes
+                Screen sizes <span className="t-meta">({value.filter((id) => SIZE_DEFAULT.includes(id)).length} of {SIZE_DEFAULT.length} chosen)</span>
             </legend>
+            <p className="hint" style={{ margin: 0 }} data-testid="size-picker-help">
+                All {SIZE_DEFAULT.length} are ticked to start with. Untick a size to leave it out; tick it again to bring it back. With none ticked, only Laptop 1280×800 is checked.
+            </p>
             {SIZES.filter((s) => !s.legacy || value.includes(s.id)).map((s) => (
                 <label key={s.id} className="check">
                     <input type="checkbox" checked={value.includes(s.id)} onChange={(e) => onChange(e.target.checked ? [...value, s.id] : value.filter((x) => x !== s.id))} />

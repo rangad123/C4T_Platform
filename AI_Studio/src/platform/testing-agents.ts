@@ -354,7 +354,9 @@ export class TestingAgentStore {
         const ok = AgentSettingsSchema.safeParse(parsed);
         if (!ok.success) return {};
         const keys = agentSettingKeys(agentId);
-        return Object.fromEntries(Object.entries(ok.data).filter(([k]) => keys.includes(k as AgentSettingKey))) as AgentSettings;
+        // The earlier default (phone and tablet, all there was then) is no choice of the person's: it reads as today's, every size (sheet 35.9).
+        const old = ok.data.variants?.length === 2 && ok.data.variants.includes("phone-375") && ok.data.variants.includes("tablet-768");
+        return Object.fromEntries(Object.entries(ok.data).filter(([k]) => keys.includes(k as AgentSettingKey) && !(k === "variants" && old))) as AgentSettings;
     }
 
     /** Replaces one agent's saved defaults (already checked by parseAgentSettings). */

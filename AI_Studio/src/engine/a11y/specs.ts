@@ -3,6 +3,7 @@
  * page = open the page + `assert check:"a11y"` (axe-core, WCAG 2.0/2.1 A + AA, fails at "serious"
  * impact or above). Also classifies a failed a11y run as an application finding.
  */
+import { sameSiteLanding } from "../discovery/start-url.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../understanding/app-model.js";
@@ -109,9 +110,10 @@ function pattern(path: string): string {
     );
 }
 
+/** On the application's origin, or where the site moved it on the same host (http to https, "www.": discovery/start-url.ts). */
 function sameOrigin(p: PageModel, origin: string): boolean {
     try {
-        return new URL(p.url).origin === origin;
+        return new URL(p.url).origin === origin || sameSiteLanding(origin, p.url) !== undefined;
     } catch {
         return true;
     }

@@ -15,6 +15,7 @@ import { AGENT_VIEWS } from "./registry";
 import { AgentReportView } from "./report/AgentReportView";
 import { PreflightCheck } from "./Preflight";
 import { RunStatus } from "./RunStatus";
+import { RunFailed, RunFailedOf } from "./RunFailed";
 import { failedWhy, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
 import "./workspace.css";
 
@@ -40,11 +41,13 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                     {/* Test Case Generation's Outcome says why its run failed in its own words; every other agent's says it here. */}
                     {/* Before Run: the checks its start makes, so a missing piece shows here and not inside a failed report. */}
                     {a!.status !== "running" && <PreflightCheck projectId={id} agentId={agentId} />}
-                    {agentId !== "test-generation" && failedWhy(a!) && (
-                        <Callout tone={a!.status === "not-started" ? statusWords(a!).tone : "danger"} title={a!.status === "not-started" ? "The last run did not start" : "The last run failed"}>
+                    {agentId !== "test-generation" && a!.status === "not-started" && failedWhy(a!) && (
+                        <Callout tone={statusWords(a!).tone} title="The last run did not start">
                             <span data-testid="agent-failed-why">{failedWhy(a!)}</span>
                         </Callout>
                     )}
+                    {/* Where it stopped, why, what to do next, and Retry from the failed step (sheet 34.4, 34.5, 35.3, 35.7). */}
+                    {agentId !== "test-generation" && a!.status === "failed" && a!.lastRun && <RunFailed projectId={id} agentId={agentId} job={a!.lastRun} title="The last run failed" onStarted={() => void ws.reload()} />}
                     {/* The report first (summary, key findings, what to do next), refetched when a run ends; the full outcome below it. */}
                     {view && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}
                     {view ? <view.Outcome projectId={id} /> : <NotShownYet name={a!.name} />}
@@ -59,7 +62,9 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
             hint: "This agent’s runs only",
             render: body(() =>
                 runId ? (
-                    <div className="stack">
+                    // Keyed by the run: Retry opens the new run's page, whose parts must not keep the failed run's answers.
+                    <div className="stack" key={runId}>
+                        <RunFailedOf projectId={id} agentId={agentId} jobId={runId} onStarted={() => void ws.reload()} />
                         {view && <AgentReportView key={`${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}
                         {view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} />}
                         {/* What this run knew and reused (RunDetail has it already); it shows itself only when the run recorded something.

@@ -9,6 +9,7 @@ export default defineConfig({
     test: {
         include: [
             "tests/levels-unit.test.ts",
+            "tests/checkpoint-cap-unit.test.ts",
             "tests/report-analysis-unit.test.ts",
             "tests/unique-parallel-unit.test.ts",
             "tests/bench-root-cause-unit.test.ts",
@@ -467,6 +468,9 @@ export default defineConfig({
             "tests/navigate-own-origin-unit.test.ts",
             "tests/fault-runs-no-trace-unit.test.ts",
             "tests/bench-replay-poll-unit.test.ts",
+            // Sheet rows 34–35 (browser-free; explore-tree-unit is listed above).
+            "tests/run-failed-progress-unit.test.ts",
+            "tests/journey-outcomes-unit.test.ts",
         ],
         testTimeout: 60_000,
         hookTimeout: 30_000,

@@ -33,6 +33,12 @@ export type JobStatus = "QUEUED" | "DISCOVERING" | "ANALYZING" | "PLANNING" | "G
 export type { PreflightItem, PreflightResult } from "../../src/engine/preflight/types.js";
 import type { PreflightResult } from "../../src/engine/preflight/types.js";
 
+/** The user journeys a run could not turn into test scripts, each with its reason in plain words (progress_json.journeys). */
+export interface JourneyFailures {
+    total: number;
+    failed: Array<{ scenarioId: string; title: string; reason: string }>;
+}
+
 export interface Job {
     jobId: string;
     projectId: string;
@@ -64,7 +70,7 @@ export interface Job {
     /** Deploy runs: what the pipeline said about the deploy. */
     deploy?: { commit?: string; environment?: string; label?: string } | null;
     /** Each phase's state, and the checks made before the run (preflight; the server and the runner's results merged, src/platform/preflight). */
-    progress: Record<PhaseKey, PhaseState> & { preflight?: PreflightResult };
+    progress: Record<PhaseKey, PhaseState> & { preflight?: PreflightResult; journeys?: JourneyFailures };
     counters: Counters;
     /** A job that builds a written test case's script (Generate test scripts): that case's id. */
     caseId?: string;

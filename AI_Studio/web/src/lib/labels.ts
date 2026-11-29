@@ -187,6 +187,18 @@ export function phaseText(phase: PhaseKey, state: PhaseState, c: Counters): { ti
     }
 }
 
+/** The stage a failed run stopped at, by its plain name ("Create test scripts"), or null when no stage says it failed. */
+export function failedStage(job: Pick<Job, "progress" | "counters">): string | null {
+    const p = PHASES.find((x) => job.progress[x] === "failed");
+    return p ? phaseText(p, "pending", job.counters).title : null;
+}
+
+/** What Retry keeps, said before the person chooses (the server decides exactly where it carries on, explore-resume.ts). */
+export function retryNote(job: Pick<Job, "progress">): string {
+    if (job.progress.discovery !== "done") return "Retry runs it again with the same inputs. This run kept nothing yet, so it explores the application again.";
+    return `Retry runs it again from the step that failed, with the same inputs: the pages it explored${job.progress.understanding === "done" ? " and the user journeys it found are" : " are"} reused, not explored again.`;
+}
+
 /** Overall progress 0–100 from phase states. */
 /** A going run on an agent's card: "Running n%", or, while nothing has started it (no worker, or the person's runner is off), what it waits for (fresh review a8). */
 export function runningLabel(job: Pick<Job, "progress" | "status">): string {
@@ -194,9 +206,11 @@ export function runningLabel(job: Pick<Job, "progress" | "status">): string {
 }
 
 export function progressPercent(job: Pick<Job, "progress" | "status">): number {
-    if (!isActive(job.status)) return 100;
-    const weights: Record<PhaseState, number> = { done: 1, skipped: 1, failed: 1, running: 0.5, pending: 0 };
-    const total = PHASES.reduce((a, p) => a + weights[job.progress[p]], 0);
+    if (!isActive(job.status) && job.status !== "FAILED") return 100;
+    // A failed stage is not progress, and nor are the stages skipped after it (sheet 34.3, 35.4: "100%" although scripts failed).
+    const failedAt = PHASES.findIndex((p) => job.progress[p] === "failed");
+    const weights: Record<PhaseState, number> = { done: 1, skipped: 1, failed: 0, running: 0.5, pending: 0 };
+    const total = PHASES.reduce((a, p, i) => a + (failedAt >= 0 && i > failedAt ? 0 : weights[job.progress[p]]), 0);
     return Math.max(4, Math.round((total / PHASES.length) * 100));
 }
 

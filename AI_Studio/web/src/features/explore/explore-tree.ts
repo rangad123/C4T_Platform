@@ -128,7 +128,10 @@ export function foldExploreTree(input: TreeInput): StageNode[] {
                 const path = /^Visited (\S+)/.exec(e.message)?.[1] ?? str(d.url) ?? e.message;
                 const since = day(d.reusedFrom);
                 const n: TreeNode = { id: `page:${e.id}`, label: path, state: "done", ...(since ? { badge: REUSED(since), detail: `Unchanged since ${since}: its menus, conditional fields and validation messages were taken from then, not tried again` } : {}), children: [] };
-                pages.push(n);
+                // A page visited again (signed out, then signed in) is one page, as the stage's count says: the latest visit, in its first place.
+                const seen = pageByPath.get(path);
+                if (seen) pages[pages.indexOf(seen)] = n;
+                else pages.push(n);
                 pageByPath.set(path, n);
                 break;
             }

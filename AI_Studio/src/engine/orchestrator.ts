@@ -24,6 +24,7 @@ import { deleteOperationsOf } from "./cleanup/helper.js";
 import type { FinishedItem } from "./cleanup/ledger.js";
 import { cleanupHeaders, type CleanupRequest } from "./cleanup/run.js";
 import { generateA11ySpecs, selectKeyPages } from "./a11y/specs.js";
+import { followSameSiteRedirect, sameSiteLanding } from "./discovery/start-url.js";
 import { generateHealthSpecs } from "./health/specs.js";
 import { generateAccessSpecs, generateApiAccessSpecs, generateApiListSpecs, rolePageBudget, signedInRequests, surveyAccess, surveyApiAccess, surveyApiLists, type ApiAccessRow, type ApiListRow, type ApiRequester, type Reach, type RoleLogin } from "./identity/access.js";
 import { generateIdentityWriteSpecs } from "./identity/identity-writes.js";
@@ -469,7 +470,6 @@ export async function runGeneration(ctx: EngineContext, req: GenerationRequest, 
 
 async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest, sink: GenerationSink): Promise<GenerationSummary> {
     const started = Date.now();
-    const origin = new URL(req.url).origin;
     const summary: GenerationSummary = { model: null, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
     const wantWeb = req.targets.includes("web");
     // AI screen review: the request's own choice, else the level's default when the model can read images.
@@ -483,6 +483,13 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
     const creds: Credentials | undefined = req.credentials?.username && req.credentials.password ? { username: req.credentials.username, password: req.credentials.password, ...(req.credentials.totpSecret ? { totpSecret: req.credentials.totpSecret } : {}) } : undefined;
 
     const browser = await launchChromium(ctx.config.HEADLESS);
+    // An address the site moves to on the same host (http to https, "www."): explored there, or every page counts as another site's.
+    // A run from a plan or a checkpoint (Retry) goes where that exploration landed, or its tests would aim at the address it left.
+    const earlier = req.plan ?? req.resume;
+    const landed = !wantWeb ? undefined : earlier ? sameSiteLanding(req.url, earlier.model.origin) : await followSameSiteRedirect(browser, req.url);
+    if (landed && !earlier) ctx.emit({ stage: "discovery", kind: "start_redirected", message: `${req.url} sends visitors to ${landed}, so the application is explored there.`, data: { from: req.url, to: landed } });
+    if (landed) req = { ...req, url: landed };
+    const origin = new URL(req.url).origin;
     /** C10: the run's database check service, while its tests validate. */
     let dbService: DbCheckService | undefined;
     try {
@@ -529,7 +536,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             summary.model = stored;
             await sink.phase("DISCOVERING", "discovery", "done");
             if (req.plan) ctx.emit({ stage: "discovery", kind: "plan_reused", message: `Starting from the plan you approved: ${pages.length} pages and ${apis.length} API endpoints (nothing is explored again)` });
-            else ctx.emit({ stage: "discovery", kind: "exploration_resumed", message: `Continuing the stopped exploration: the ${pages.length} pages and ${apis.length} API endpoints it found are not explored again.`, data: { pages: pages.length, apis: apis.length, stage: req.resume!.stage } });
+            else ctx.emit({ stage: "discovery", kind: "exploration_resumed", message: `Continuing the earlier run: the ${pages.length} pages and ${apis.length} API endpoints it found are not explored again.`, data: { pages: pages.length, apis: apis.length, stage: req.resume!.stage } });
         } else {
             // ── 1. DISCOVERY ───────────────────────────────────────────────────────
             await sink.phase("DISCOVERING", "discovery", "running");
@@ -745,8 +752,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             } finally {
                 await session.close();
             }
-            // Checkpoint: a stop from here on keeps what the crawl found (GenerationRequest.resume).
-            if (summary.model && req.planOnly) await saveCheckpoint(ctx, sink, { version: 1, stage: "discovered", model: summary.model, specBaseTrusted, accessReach, apiAccess, apiLists });
+            // Checkpoint: a stop or a failure from here on keeps what the crawl found (GenerationRequest.resume: Continue, or Retry of a failed run).
+            if (summary.model) await saveCheckpoint(ctx, sink, { version: 1, stage: "discovered", model: summary.model, specBaseTrusted, accessReach, apiAccess, apiLists });
         }
         throwIfAborted(ctx.signal);
 
@@ -789,7 +796,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 await sink.phase("ANALYZING", "understanding", "running");
                 memory.noteCrawl(model);
                 if (understood) {
-                    ctx.emit({ stage: "analysis", kind: "understanding_resumed", message: `The stopped exploration had already read the application (${model.journeys.length} user journeys): that reading is used, not asked for again.` });
+                    ctx.emit({ stage: "analysis", kind: "understanding_resumed", message: `The earlier run had already read the application (${model.journeys.length} user journeys): that reading is used, not asked for again.` });
                 } else {
                     const { siteType: _s, purpose: _p, features: _f, journeys: _j, ...base } = model;
                     // Exploration reuse (memory/reuse.ts): pages unchanged since the last exploration are not sent to the AI again.
@@ -805,8 +812,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 await sink.counters({ journeysIdentified: model.journeys.length });
                 await sink.phase("ANALYZING", "understanding", "done");
                 throwIfAborted(ctx.signal);
-                // Checkpoint: a stop during planning keeps the AI's reading of the application too.
-                if (!understood && req.planOnly) await saveCheckpoint(ctx, sink, { version: 1, stage: "understood", model, specBaseTrusted, accessReach, apiAccess, apiLists });
+                // Checkpoint: a stop or a failure from here on keeps the AI's reading of the application too.
+                if (!understood) await saveCheckpoint(ctx, sink, { version: 1, stage: "understood", model, specBaseTrusted, accessReach, apiAccess, apiLists });
 
                 await sink.phase("PLANNING", "planning", "running");
                 const warningsBefore = summary.errors.length;
@@ -1236,7 +1243,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         await sink.counters({ scenariosSkipped: 1 }, true);
                         // Planned coverage was not delivered, so the job must not report COMPLETED.
                         summary.errors.push(`Scenario ${scenario.scenarioId} "${scenario.title}" could not be authored`);
-                        ctx.emit({ stage: "generation", kind: "scenario_skipped", level: "warn", message: `${scenario.scenarioId} "${scenario.title}" could not be authored: ${outcome.explanation}`, data: { scenarioId: scenario.scenarioId } });
+                        ctx.emit({ stage: "generation", kind: "scenario_skipped", level: "warn", message: `${scenario.scenarioId} "${scenario.title}" could not be authored: ${outcome.explanation}`, data: { scenarioId: scenario.scenarioId, title: scenario.title, reason: outcome.explanation } });
                         return;
                     }
                     await keepAuthored(as.scenario, outcome, asAccount, scenarioRules);
@@ -1254,11 +1261,11 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     if (isBudgetExceeded(r.error)) {
                         // One line for the whole job, however many scenarios were still waiting when the limit was reached.
                         if (!summary.errors.includes(msg)) summary.errors.push(msg);
-                        ctx.emit({ stage: "generation", kind: "scenario_skipped", level: "warn", message: `${r.item.scenarioId} was not authored: ${msg}`, data: { scenarioId: r.item.scenarioId } });
+                        ctx.emit({ stage: "generation", kind: "scenario_skipped", level: "warn", message: `${r.item.scenarioId} was not authored: ${msg}`, data: { scenarioId: r.item.scenarioId, title: r.item.title, reason: msg } });
                         continue;
                     }
                     summary.errors.push(`Authoring "${r.item.title}": ${msg}`);
-                    ctx.emit({ stage: "generation", kind: "scenario_failed", level: "error", message: `${r.item.scenarioId}: ${msg}`, data: { scenarioId: r.item.scenarioId } });
+                    ctx.emit({ stage: "generation", kind: "scenario_failed", level: "error", message: `${r.item.scenarioId}: ${msg}`, data: { scenarioId: r.item.scenarioId, title: r.item.title, reason: msg } });
                 }
             }
         }
@@ -1839,15 +1846,6 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     req.variants,
                 );
             }
-            // Responsive UI (PF3): layout defects measured at each chosen size on the key anonymous pages (engine/responsive). No size chosen: Laptop only.
-            if (wantWeb && req.visual && model.pages.length) {
-                throwIfAborted(ctx.signal);
-                const sizes = (req.variants ?? []).filter(isSizeVariant);
-                const paths = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => page.path || "/").filter((p) => !signedIn?.gated.has(p));
-                // Signed-in key pages: measured with the run's saved sign-in when there is one (no new sign-in), else named as not measured.
-                const behindSignIn = [...(signedIn?.gated ?? []), ...(model.authentication.loggedIn ? model.pages.filter((p) => p.type === "account" || p.type === "dashboard").map((p) => p.path || "/") : [])];
-                await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession ? { storageState: req.savedSession.storageState } : {}) } });
-            }
             // Deep and Everything: the key validated web tests also run under the level's conditions (dark mode, another locale), unless asked for already.
             const levelConditions = levelSettings(req).conditionVariants.filter((v) => !req.variants?.includes(v));
             if (levelConditions.length) {
@@ -1883,6 +1881,16 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             await sink.phase("VALIDATING", "validation", "done");
         } else {
             await sink.phase("VALIDATING", "validation", "skipped");
+        }
+        // Responsive UI (PF3): layout defects measured at each chosen size on the key anonymous pages (engine/responsive). No size chosen: Laptop only.
+        // Measured whenever pages were explored, also when no test script was made (sheet row 35.5).
+        if (wantWeb && req.visual && model.pages.length) {
+            throwIfAborted(ctx.signal);
+            const sizes = (req.variants ?? []).filter(isSizeVariant);
+            const paths = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => page.path || "/").filter((p) => !signedIn?.gated.has(p));
+            // Signed-in key pages: measured with the run's saved sign-in when there is one (no new sign-in), else named as not measured.
+            const behindSignIn = [...(signedIn?.gated ?? []), ...(model.authentication.loggedIn ? model.pages.filter((p) => p.type === "account" || p.type === "dashboard").map((p) => p.path || "/") : [])];
+            await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession ? { storageState: req.savedSession.storageState } : {}) } });
         }
 
         // The screen map: which transitions the authored web tests follow (and the ones they took that the crawl did not see).

@@ -1,7 +1,6 @@
 import { Fragment } from "react";
 import { Gauge, Play } from "lucide-react";
 import type { Job } from "../../../api";
-import { JobProgress } from "../../../components/JobProgress";
 import { Badge, ErrorState, EmptyState, LinkButton, ListSkeleton } from "../../../components/ui";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { friendlyError, isActive, type Tone } from "../../../lib/labels";
@@ -10,7 +9,7 @@ import type { AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import { formatValue, METRIC_LABEL, type Measured } from "../../performance/performance";
 import type { AgentView } from "../registry";
-import { RunStatus } from "../RunStatus";
+import { RunProgress, RunStatus } from "../RunStatus";
 import "../../environments/environments.css";
 
 const ID = "performance";
@@ -174,7 +173,7 @@ function Outcome({ projectId }: { projectId: string }) {
     const active = isActive(job?.status);
     return (
         <div className="stack">
-            {job && active && <JobProgress job={job} onChanged={() => void runs.reload()} />}
+            {job && <RunProgress job={job} onChanged={() => void runs.reload()} />}
             <Body projectId={projectId} active={active} />
         </div>
     );
@@ -199,7 +198,7 @@ function Run({ projectId, jobId }: { projectId: string; jobId: string }) {
                 <span className="spacer" />
                 <a href={routes.projectAgent(projectId, ID, "runs")}>All runs</a>
             </div>
-            {isActive(job.status) && <JobProgress job={job} onChanged={() => void runs.reload()} />}
+            <RunProgress job={job} onChanged={() => void runs.reload()} />
             <Body projectId={projectId} run={jobId} active={isActive(job.status)} />
         </div>
     );

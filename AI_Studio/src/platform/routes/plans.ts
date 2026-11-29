@@ -8,7 +8,7 @@ import { HttpError } from "../http-error.js";
 import { loadTargetProblem } from "../load-guard.js";
 import { discardStoredPlan, loadStoredPlan, planOptionsOf, PLAN_GONE } from "../plan-store.js";
 import { wasCancelled } from "../cancel-summary.js";
-import { carriedTests, ideasDealtWith, loadCheckpoint } from "../explore-resume.js";
+import { carriedTests, ideasDealtWith, resumeRun } from "../explore-resume.js";
 import { ACTIVE_STATES, type JobOptions, type JobRow } from "../repo.js";
 import { EXPLORING_OFF_MESSAGE, refuseUnlessRunsStart } from "../suite-run.js";
 import type { RouteCtx } from "./types.js";
@@ -265,10 +265,7 @@ export function registerPlanRoutes(ctx: RouteCtx): void {
         if (!job.options.planOnly) throw new HttpError(409, "Only an exploration that stops at a plan, or a creation of tests from a plan, can be continued. Explore again to start a new one.");
         refuseUnlessRunsStart(ctx.p, EXPLORING_OFF_MESSAGE);
         await ctx.assertNoActiveJob(id);
-        const checkpoint = await loadCheckpoint(repo, p.store, jobId);
-        const { startedBy: _s, ...kept } = job.options;
-        const created = await repo.createJob(id, job.applicationId, { ...kept, resumeFrom: jobId });
-        return reply.code(202).send({ jobId: created.id, status: created.status, from: !checkpoint ? "start" : checkpoint.stage === "understood" ? "reading" : "pages" });
+        return reply.code(202).send(await resumeRun(repo, p.store, job));
     });
 
     app.delete("/api/projects/:id/plans/:jobId", async (req) => {

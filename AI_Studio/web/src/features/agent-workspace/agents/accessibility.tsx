@@ -1,15 +1,14 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Accessibility, Play, type LucideIcon } from "lucide-react";
 import type { Job } from "../../../api";
-import { JobProgress } from "../../../components/JobProgress";
-import { Badge, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric } from "../../../components/ui";
-import { friendlyError, isActive, type Tone } from "../../../lib/labels";
+import { Badge, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric } from "../../../components/ui";
+import { isActive, type Tone } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import type { AgentView } from "../registry";
-import { RunStatus } from "../RunStatus";
+import { RunProgress, RunStatus } from "../RunStatus";
 
 const ID = "accessibility";
 
@@ -72,12 +71,7 @@ export function OutcomeFrame<T extends { runs: number }>(props: { projectId: str
                     <a href={routes.projectAgent(projectId, agentId, "runs")}>All runs</a>
                 </div>
             )}
-            {job && active && <JobProgress job={job} onChanged={() => void runs.reload()} />}
-            {jobId && job?.status === "FAILED" && job.error && job.error !== "Cancelled" && (
-                <Callout tone="danger" title="This run failed">
-                    {friendlyError(job.error).body}
-                </Callout>
-            )}
+            {job && <RunProgress job={job} onChanged={() => void runs.reload()} />}
             {!outcome.data ? (
                 <ErrorState error={{ title: "The outcome could not be loaded", body: outcome.error?.message ?? "" }} onRetry={() => void outcome.reload()} />
             ) : outcome.data.runs === 0 ? (

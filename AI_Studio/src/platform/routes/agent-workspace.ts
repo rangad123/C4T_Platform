@@ -15,6 +15,8 @@
  *                                                           every run with `reuseLine` (what it reused, reuse-metrics.ts; null when nothing)
  *   GET /api/projects/:id/workspace/:agentId/settings        → { keys, settings }: the defaults this agent has and the ones saved (testing-agents.ts)
  *   PUT /api/projects/:id/workspace/:agentId/settings        { level?, model?, variants?, visionChecks? } → the same; replaces them all
+ *   POST /api/projects/:id/workspace/:agentId/runs/:jobId/retry → { jobId, status, from }: a failed run again, with the same inputs, from where
+ *                                                           it failed (explore-resume.ts): what it explored and the journeys it found are reused
  *
  * Who may read the project reads them; saving an agent's settings is a project setting (auth/roles.ts). A model is saved only when the
  * person saving may use it (as the project's AI model, routes/project-ai-model.ts).
@@ -33,8 +35,11 @@ import type { AgentOutcomeCtx } from "../agent-outcomes/types.js";
 import { NO_ADDRESS_OR_REQUIREMENTS } from "../case-agent.js";
 import type { AppModelReader } from "../case-outcome.js";
 import { HttpError } from "../http-error.js";
+import { resumeRun } from "../explore-resume.js";
+import { EXPLORING_OFF_MESSAGE, refuseUnlessRunsStart } from "../suite-run.js";
 import type { Row } from "../db.js";
-import { TERMINAL_STATES } from "../repo.js";
+import { TERMINAL_STATES, type JobRow } from "../repo.js";
+import { isSizeVariant, VARIANTS } from "../../engine/validation/variants.js";
 import { RequirementStore } from "../requirement-store.js";
 import { agentById, agentSettingKeys, parseAgentSettings, type AgentId } from "../testing-agents.js";
 import { aiOwnerOfActor, modelChoicesOf, PROJECT_MODEL_NOT_YOURS } from "../ai-config.js";
@@ -49,6 +54,7 @@ import type { RouteCtx } from "./types.js";
 export const NOT_THIS_PROJECTS_AGENT = "This testing agent is not one of this project's agents.";
 export const outcomeNotBuilt = (name: string) => `The ${name}'s outcome is not shown here yet.`;
 export const NO_SUCH_AGENT_RUN = "This run is not one of this agent's runs.";
+export const ONLY_FAILED_RETRIES = "Only a failed run can be retried. Run the agent to start a new one.";
 
 export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelReader): void {
     const { app, p, repo } = ctx;
@@ -150,6 +156,14 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
     // The API agent's download address from before the shared report: the same report, a file by default (exporting only).
     app.get("/api/projects/:id/workspace/api/report", (req, reply) => report(req, reply, "api", "html"));
 
+    /** What a run was started with (sheet 35.6): its address, level, screen sizes and screen review, still shown on its page once it ends. */
+    const askedOf = (j: JobRow) => ({
+        url: repo.db.all<{ url: string }>("SELECT url FROM applications WHERE id = ?", j.applicationId)[0]?.url ?? null,
+        level: j.options.level ?? "thorough",
+        ...(j.options.variants?.length ? { sizes: j.options.variants.filter(isSizeVariant).map((v) => `${VARIANTS[v].label} ${VARIANTS[v].viewport.width} × ${VARIANTS[v].viewport.height}`) } : {}),
+        ...(j.options.visionChecks !== undefined ? { screenReview: j.options.visionChecks } : {}),
+    });
+
     app.get("/api/projects/:id/workspace/:agentId/runs", async (req) => {
         const { id, agentId } = req.params as { id: string; agentId: string };
         const { agent } = await agentOf(id, agentId);
@@ -170,7 +184,7 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
             } catch (err) {
                 console.error(`[agents] the ${agent.id} run ${j.id.slice(0, 8)} could not be read:`, err);
             }
-            out.push({ ...ctx.publicJob(j), headline, reuseLine: reuseLine(j.id) });
+            out.push({ ...ctx.publicJob(j), headline, reuseLine: reuseLine(j.id), asked: askedOf(j) });
         }
         return out;
     });
@@ -196,5 +210,21 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         if (changed && !(await modelChoicesOf({ sql: p.sql, config: p.config }, aiOwnerOfActor(currentActor()))).some((c) => c.provider === settings.model!.provider && c.model === settings.model!.model)) throw new HttpError(403, PROJECT_MODEL_NOT_YOURS);
         await store.setSettings(id, agent.id, settings, actorLabel(actorOf(req) ?? currentActor()));
         return settingsAnswer(id, agent.id);
+    });
+
+    /**
+     * Retry a failed run: a new run of the same agent with the same inputs that starts from the failed one's newest checkpoint (the crawl,
+     * and the AI's reading of the user journeys when it had finished), so it explores nothing again. `from` says where it carries on:
+     * "pages", "reading", or "start" when the failed run kept nothing yet. The new run makes its own checks before it starts (preflight).
+     */
+    app.post("/api/projects/:id/workspace/:agentId/runs/:jobId/retry", async (req, reply) => {
+        const { id, agentId, jobId } = req.params as { id: string; agentId: string; jobId: string };
+        const { agent } = await agentOf(id, agentId);
+        const job = runsOf(id, agent.id).find((j) => j.id === jobId);
+        if (!job) throw new HttpError(404, NO_SUCH_AGENT_RUN);
+        if (agentStatusOf(job, []) !== "failed" || (job.options.mode ?? "generate") !== "generate") throw new HttpError(409, ONLY_FAILED_RETRIES);
+        refuseUnlessRunsStart(p, EXPLORING_OFF_MESSAGE);
+        await ctx.assertNoActiveJob(id);
+        return reply.code(202).send(await resumeRun(repo, p.store, job));
     });
 }

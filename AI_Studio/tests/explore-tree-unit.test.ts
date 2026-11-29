@@ -46,6 +46,17 @@ describe("the progress tree, from recorded events", () => {
         expect(kids(stage(tree, "planning"))).toEqual(["S-001 Browse the product list=done", "S-002 Read the about page=done"]);
     });
 
+    it("a page visited twice (signed out, then after the sign-in) is listed once, so the list matches the stage's page count (sheet 34.2)", () => {
+        // As a production UX run recorded it: /, /login, then / again once signed in; the counter said 2 pages.
+        const events = [
+            ev("page_visited", "Visited / (home, 2 forms, 41 controls)", { url: "http://127.0.0.1:6731/", status: 200, depth: 0, type: "home" }),
+            ev("page_visited", "Visited /login (login, 2 forms, 36 controls)", { url: "http://127.0.0.1:6731/login", status: 200, depth: 0, type: "login" }),
+            ev("page_visited", "Visited / (home, 2 forms, 41 controls)", { url: "http://127.0.0.1:6731/", status: 200, depth: 0, type: "home" }),
+        ];
+        const tree = foldExploreTree({ phases: ["discovery"], progress: progress({ discovery: "done" }), events, tests: [], active: false, stopped: false });
+        expect(kids(stage(tree, "discovery"))).toEqual(["/=done", "/login=done"]);
+    });
+
     it("a creation: each idea waits, runs and is written, with its test under it; the checks are one group", () => {
         const tests = [test("t1", "WEB-001", "Browse the product list", "passed"), test("t2", "WEB-002", "Accessibility: /", "running"), test("t3", "API-001", "Security headers", "waiting")];
         const tree = foldExploreTree({ phases: ALL, progress: progress({ discovery: "done", understanding: "done", planning: "done", generation: "running" }), events: creationEvents, tests, active: true, stopped: false });

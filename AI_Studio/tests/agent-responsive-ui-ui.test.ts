@@ -298,4 +298,59 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         }
         expect(consoleErrors.filter((e) => !/Stopped by the test/.test(e))).toEqual([]);
     });
+
+    it("sheet 35.9: the form says how the size choice works and counts it; an older saved default (phone and tablet) starts as all eight", async () => {
+        const save = (body: unknown) => fetch(`${BASE}/api/projects/${pid}/workspace/responsive-ui/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        expect((await save({ variants: ["phone-375", "tablet-768"] })).status).toBe(200);
+        try {
+            // Read as no choice on the server too, so the agent's runs and schedules take every size, as its forms show.
+            expect((await (await fetch(`${BASE}/api/projects/${pid}/workspace/responsive-ui/settings`)).json()).settings.variants).toBeUndefined();
+            await page.goto("about:blank");
+            await page.goto(`${BASE}/${routes.newProject({ project: pid, agent: "responsive-ui" })}`);
+            const picker = page.getByTestId("size-picker");
+            await pwExpect(picker.getByRole("checkbox")).toHaveCount(8);
+            for (const box of await picker.getByRole("checkbox").all()) await pwExpect(box).toBeChecked();
+            await pwExpect(picker.getByTestId("size-picker-help")).toHaveText("All 8 are ticked to start with. Untick a size to leave it out; tick it again to bring it back. With none ticked, only Laptop 1280×800 is checked.");
+            await pwExpect(picker.locator("legend")).toContainText("(8 of 8 chosen)");
+            await picker.getByRole("checkbox", { name: /Laptop/ }).uncheck();
+            await pwExpect(picker.locator("legend")).toContainText("(7 of 8 chosen)");
+            await picker.getByRole("checkbox", { name: /Laptop/ }).check();
+            await pwExpect(picker.locator("legend")).toContainText("(8 of 8 chosen)");
+            await shot("run-form-sizes-explained.png");
+        } finally {
+            expect((await save({})).status).toBe(200);
+        }
+    });
+
+    it("sheet 35.8: with no test account the run form says signed-in pages are left out and links Settings → Sign-in; with one it names it", async () => {
+        await page.goto("about:blank");
+        await page.goto(`${BASE}/${routes.newProject({ project: pid, agent: "responsive-ui" })}`);
+        const form = page.getByTestId("agent-run-form");
+        const none = form.locator(".callout", { hasText: "Pages behind a sign-in are left out" });
+        await pwExpect(none).toContainText("explores and pictures only the pages a visitor can open");
+        await pwExpect(none.getByRole("link", { name: "Add a test account" })).toHaveAttribute("href", routes.projectSettings(pid, "signin"));
+        await axe("run form, no sign-in");
+        await shot("run-form-no-signin.png");
+        const put = await fetch(`${BASE}/api/projects/${pid}/agent-inputs`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "tester@shop.test", password: "a-test-password" }) });
+        expect(put.status).toBe(200);
+        await page.goto("about:blank");
+        await page.goto(`${BASE}/${routes.newProject({ project: pid, agent: "responsive-ui" })}`);
+        await pwExpect(form.getByTestId("signin-note")).toContainText("Signs in as tester@shop.test, so the pages behind the sign-in are explored too.");
+        await pwExpect(form.getByTestId("signin-note").getByRole("link", { name: "Settings → Sign-in" })).toHaveAttribute("href", routes.projectSettings(pid, "signin"));
+        await pwExpect(form.locator(".callout", { hasText: "Pages behind a sign-in are left out" })).toHaveCount(0);
+        await shot("run-form-signin.png");
+    });
+
+    it("sheet 35.6: a run that ended keeps its progress and what it was started with, on the Outcome page and on its own page", async () => {
+        await visit(routes.projectAgent(pid, "responsive-ui"));
+        // The newest run (stopped) is over: its stages stay, with the address and level it was started with.
+        const kept = page.getByTestId("run-progress");
+        await pwExpect(kept).toBeVisible();
+        await pwExpect(kept.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough");
+        await pwExpect(kept.getByRole("progressbar")).toBeVisible();
+        await visit(routes.projectAgentRun(pid, "responsive-ui", ids.first));
+        await pwExpect(page.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough · 2 screen sizes: Phone 375 × 812, Tablet 768 × 1024");
+        await axe("finished run kept");
+        await shot("run-kept-after-end.png");
+    });
 });

@@ -7,7 +7,8 @@ import { recordMetrics } from "./perf-store.js";
 import { testFilesFor } from "./test-data-reset-store.js";
 import path from "node:path";
 import type { RenderedScript } from "../engine/generators/index.js";
-import type { GenerationSink, TestHandle } from "../engine/orchestrator.js";
+import { CHECKPOINT_ARTIFACT, type GenerationSink, type TestHandle } from "../engine/orchestrator.js";
+import { dropOlderCheckpoints } from "./explore-resume.js";
 import type { ScriptRun } from "../engine/validation/runner.js";
 import type { Repo, JobCounters, JobMode, ValidationState } from "./repo.js";
 import { slugify, type ArtifactStore } from "./storage.js";
@@ -492,7 +493,8 @@ export class RepoSink implements GenerationSink {
     saveTextArtifact: GenerationSink["saveTextArtifact"] = async (kind, name, content) => {
         const rel = path.posix.join(this.job.projectId, "_artifacts", this.job.id, name);
         const saved = await putText(this.store, rel, content);
-        this.repo.addArtifact({ projectId: this.job.projectId, jobId: this.job.id, kind, path: rel, size: saved.size });
+        const id = this.repo.addArtifact({ projectId: this.job.projectId, jobId: this.job.id, kind, path: rel, size: saved.size });
+        if (kind === CHECKPOINT_ARTIFACT) await dropOlderCheckpoints(this.repo, this.store, this.job.projectId, this.job.id, id, rel);
     };
 
     /**

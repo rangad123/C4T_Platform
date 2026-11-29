@@ -187,6 +187,18 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
             This run starts from the agent’s <a href={routes.projectAgent(projectId, agentId, "settings")}>Settings</a>, its AI model too. What you change here is for this run only.
         </p>
     );
+    // A check agent that opens pages (all but the API agent) reaches the pages behind a sign-in only with the project's test account (sheet 35.8).
+    const signInNote = checkAgent && agentId !== "api" && inputs.data && (
+        inputs.data.signIn.username ? (
+            <p className="t-meta" data-testid="signin-note">
+                Signs in as {inputs.data.signIn.username}, so the pages behind the sign-in are explored too. Change it in <a href={routes.projectSettings(projectId, "signin")}>Settings → Sign-in</a>.
+            </p>
+        ) : (
+            <Callout tone="info" title="Pages behind a sign-in are left out" actions={<LinkButton size="sm" href={routes.projectSettings(projectId, "signin")}>Add a test account</LinkButton>}>
+                <span data-testid="signin-note">No test account is saved for this project, so this run explores{agentId === "responsive-ui" ? " and pictures" : ""} only the pages a visitor can open. To include the signed-in pages, add the account’s sign-in in Settings → Sign-in before you start.</span>
+            </Callout>
+        )
+    );
     // What may stop or change the run, said only when it applies: no AI key, runs that do not start here, a refusal.
     const blockers = (
         <>
@@ -220,6 +232,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                 />
                 <form className="card card-pad stack" onSubmit={submit} noValidate data-testid="agent-run-form">
                     {urlField("The address of the website this agent checks.")}
+                    {signInNote}
                     {agentId === "responsive-ui" && <SizePicker value={sizes} onChange={setSizes} />}
                     {offerReview && <ScreenReviewChoice level={chosenLevel} canReadImages value={screenReview} onChange={setScreenReview} />}
                     {loadCheckBox}
