@@ -37,7 +37,7 @@ export interface KeyView {
 /** GET /api/me/ai. */
 export interface MyAiAnswer {
     chosen: KeyView | null;
-    /** The exact sentence to show when the chosen key cannot be used now (none chosen, removed, unassigned, failing); null when it can. */
+    /** The exact sentence to show when the chosen key cannot be used now (none chosen, removed, unassigned, unreadable); null when it can. A failed last test only shows on the key. */
     problem: string | null;
     personal: KeyView[];
     /** Organisational keys assigned to this person. */

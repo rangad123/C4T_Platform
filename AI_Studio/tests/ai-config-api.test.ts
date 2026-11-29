@@ -310,7 +310,14 @@ describe("which key the work uses", () => {
         await as("t-sam", "PUT", "/api/me/ai/chosen", { keyId: o.id });
         platform.db.run("UPDATE users SET c4t_role = 'CUSTOMER' WHERE id = ?", ids["t-sam"]!);
         expect((await resolveAiFor(deps(), ids["t-sam"]!)).blocked).toBe(KEY_NOT_AVAILABLE);
+        // The admin's page sends the key's current assignees back with its changes: one who is no longer staff (and so not listed to
+        // untick) must not block the save; that assignment is dropped.
+        const resaved = await assign(o.id, ["t-sam", "t-admin"]);
+        expect(resaved.status, resaved.text).toBe(200);
+        expect(resaved.body.key.assignees.map((a: { id: string }) => a.id)).toEqual([ids["t-admin"]]);
         platform.db.run("UPDATE users SET c4t_role = 'SUB_ADMIN' WHERE id = ?", ids["t-sam"]!);
+        await assign(o.id, ["t-sam"]);
+        await as("t-sam", "PUT", "/api/me/ai/chosen", { keyId: o.id });
         // Removed by an admin while chosen: the choice clears.
         expect((await as("t-admin", "DELETE", `/api/admin/ai-keys/${o.id}`)).status).toBe(204);
         expect((await as("t-sam", "GET", "/api/me/ai")).body).toMatchObject({ chosen: null, problem: NO_AI_KEY, organisational: [] });
@@ -381,8 +388,12 @@ describe("Test this key, and usage", () => {
         expect(t.body.ok).toBe(false);
         expect(t.text).not.toContain(BAD);
         expect((await as("t-cora", "POST", `/api/me/ai/keys/${k.id}/test`, {})).status).toBe(429);
-        // A failing chosen key is told on the person's answer.
-        expect((await as("t-cora", "GET", "/api/me/ai")).body.problem).toMatch(/^Your chosen AI key cannot be used: /);
+        // A failing chosen key only warns, as aiGate lets its work start (the provider may only have been busy): the key says it failed,
+        // and nothing reports the person's AI as unusable.
+        const me = (await as("t-cora", "GET", "/api/me/ai")).body;
+        expect(me).toMatchObject({ chosen: { id: k.id, status: "failed" }, problem: null });
+        expect((await as("t-cora", "GET", "/api/config")).body.llm).toMatchObject({ configured: true });
+        expect(await aiGate({ ...deps(), llm: platform.llm }, ids["t-cora"]!)).toEqual({ ok: true });
     });
 
     it("work on a personal key is not held to the platform's monthly cap, which counts only what Crowd4Test pays for", async () => {

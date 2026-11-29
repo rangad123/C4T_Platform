@@ -23,7 +23,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { defaultModelOf, LLM_PROVIDERS, type LlmProviderId } from "../../engine/llm/provider.js";
 import { OPEN_OWNER_ID, ownerIdOfActor } from "../agent-store.js";
-import { aiConfigStore, billingOfKey, crowd4testOn, keyCannotBeUsed, keyProblemWords, mayHoldOrganisational, mayUseKey, NO_AI_KEY, resolveAiFor, serverHasKey, testConfiguration } from "../ai-config.js";
+import { aiConfigStore, billingOfKey, crowd4testOn, keyProblemWords, mayHoldOrganisational, mayUseKey, NO_AI_KEY, resolveAiFor, serverHasKey, testConfiguration } from "../ai-config.js";
 import { assignableSql, type AiConfiguration } from "../ai-config-store.js";
 import { accessControlOf, actorOf } from "../auth/access.js";
 import { actorLabel, currentActor, permissionsOf, sideOf, type Actor } from "../auth/actor.js";
@@ -178,7 +178,8 @@ export function registerAiConfigRoutes(ctx: RouteCtx): void {
         if (await mayHoldOrganisational(p, person)) organisational.push(...(await store.assignedTo(person)));
         const ai = await resolveAiFor(p, person);
         const chosen = ai.source === "configuration" ? ai.configuration! : null;
-        const problem = ai.source === "blocked" ? (ai.blocked ?? NO_AI_KEY) : chosen?.status === "failed" ? keyCannotBeUsed(chosen.statusNote ?? "its last test failed.") : ai.source === "server" && !serverHasKey(p.config) ? NO_AI_KEY : null;
+        // A chosen key whose last test failed is not a problem here: aiGate still starts its work, and the key's own status says it failed.
+        const problem = ai.source === "blocked" ? (ai.blocked ?? NO_AI_KEY) : ai.source === "server" && !serverHasKey(p.config) ? NO_AI_KEY : null;
         const open = person === OPEN_OWNER_ID;
         return {
             chosen: chosen ? viewOf(chosen, chosenId) : null,
@@ -342,8 +343,10 @@ export function registerAiConfigRoutes(ctx: RouteCtx): void {
         const { personIds } = parsePlain(AssigneesBody, req.body);
         const everyone = people();
         const allowed = new Set(everyone.map((r) => r.id));
-        if (personIds.some((id) => !allowed.has(id))) throw new HttpError(400, NOT_STAFF);
-        const { added, removed } = await store.setAssignees(keyId, [...new Set(personIds)], actorLabel(actor));
+        // A current assignee who is no longer staff is not listed on the admin's page, so it cannot be unticked: it is dropped, not refused.
+        const current = new Set(await store.assigneesOf(keyId));
+        if (personIds.some((id) => !allowed.has(id) && !current.has(id))) throw new HttpError(400, NOT_STAFF);
+        const { added, removed } = await store.setAssignees(keyId, [...new Set(personIds.filter((id) => allowed.has(id)))], actorLabel(actor));
         const name = (id: string) => personWords(everyone.find((r) => r.id === id) ?? { id, name: null, email: "someone", c4t_role: null, role: "" }).name;
         if (added.length) note(actor, "ai-key-assigned", `Organisational AI key “${key.label}” was assigned to ${added.map(name).join(", ")}.`);
         if (removed.length) note(actor, "ai-key-unassigned", `Organisational AI key “${key.label}” was taken away from ${removed.map(name).join(", ")}.`);

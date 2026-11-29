@@ -240,14 +240,13 @@ export const keyCannotBeUsed = (problem: string): string => `Your chosen AI key 
 
 /**
  * The person's AI as the "AI connected" signs show it: their chosen key's provider, model and label, or the open server's own key. Names
- * no key. A key whose last test failed does not count as connected.
+ * no key. A key whose last test failed still counts, as aiGate still starts its work.
  */
 export async function personAiView(d: AiDeps, ownerId: string | null, serverModel?: string): Promise<{ configured: boolean; provider: string; model: string; via: "personal" | "organisational" | "server" | "none"; label?: string; problem?: string }> {
     const ai = await resolveAiFor(d, ownerId);
     if (ai.source === "configuration") {
         const c = ai.configuration!;
-        const failed = c.status === "failed";
-        return { configured: !failed, provider: c.provider, model: c.model, via: c.kind, label: c.label, ...(failed ? { problem: keyCannotBeUsed(c.statusNote ?? "its last test failed.") } : {}) };
+        return { configured: true, provider: c.provider, model: c.model, via: c.kind, label: c.label };
     }
     if (ai.source === "server") {
         // The server's own model as the platform built it (a model given to the platform in code counts too), else its .env settings.
