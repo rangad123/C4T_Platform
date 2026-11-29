@@ -19,7 +19,7 @@ import { AgentReportView } from "./report/AgentReportView";
 import { PreflightCheck, RunAgentLink, RunBlocker } from "./Preflight";
 import { RunStatus } from "./RunStatus";
 import { RunFailed, RunFailedOf } from "./RunFailed";
-import { failedWhy, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
+import { failedWhy, QUEUED_HELP, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
 import "./workspace.css";
 
 /**
@@ -157,11 +157,16 @@ function AgentRuns({ projectId, agentId }: { projectId: string; agentId: string 
                 <AgentSchedulesLink projectId={projectId} agentId={agentId} />
             </div>
         );
-    const words = list.map((j) => ({ ...statusWords({ status: runStatusOf(j), lastRun: j }), help: RUN_STATUS_HELP[runStatusOf(j)] ?? "" }));
+    // The key names each status once: "Done", not "Done 2 hours ago" and "Done 3 days ago" as two statuses.
+    const key = list.map((j) => {
+        const s = runStatusOf(j);
+        const queued = j.status === "QUEUED";
+        return { word: s === "done" ? "Done" : s === "running" && !queued ? "Running" : statusWords({ status: s, lastRun: j }).label, text: (queued ? QUEUED_HELP : RUN_STATUS_HELP[s]) ?? "" };
+    });
     return (
         <div className="stack">
             <p className="t-meta">
-                <BadgeKey label="the run statuses" entries={words.map((w) => ({ word: w.label, text: w.help }))} />
+                <BadgeKey label="the run statuses" entries={key} />
             </p>
             <ul className="card divided ws-runs" data-testid="agent-runs">
                 {list.map((j, i) => (

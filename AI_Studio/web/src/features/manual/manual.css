@@ -25,7 +25,7 @@
 .mc-opt:first-of-type span { margin-left: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .mc-opt:last-of-type span { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .mc-opt:hover span { background: var(--surface-sunken); color: var(--text-primary); }
-.mc-opt input:focus-visible + span { box-shadow: var(--focus-ring-soft); position: relative; z-index: 1; }
+.mc-opt input:focus-visible + span { outline: 2px solid var(--focus-outline); outline-offset: 2px; position: relative; z-index: 1; }
 .mc-opt input:checked + span { font-weight: 600; position: relative; z-index: 1; }
 .mc-opt-not_run input:checked + span, .mc-opt-skipped input:checked + span { background: var(--surface-sunken); color: var(--text-primary); border-color: var(--text-muted); }
 .mc-opt-passed input:checked + span { background: var(--status-success-bg); color: var(--status-success-fg); border-color: var(--status-success-fg); }

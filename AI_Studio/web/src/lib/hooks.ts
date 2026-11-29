@@ -11,6 +11,15 @@ export interface Fetched<T> {
 }
 
 /**
+ * The next poll's delay: what `pollMs` says of the last good answer, made longer after failed looks in a row (2, 4, then 8 times) so a
+ * server that is down is not asked every few seconds. Null or undefined: no more polling.
+ */
+export function pollDelay<T>(pollMs: ((data: T | undefined) => number | null) | undefined, last: T | undefined, fails: number): number | null | undefined {
+    const d = pollMs?.(last);
+    return d === null || d === undefined ? d : d * Math.min(2 ** fails, 8);
+}
+
+/**
  * Fetch `path` (null = skip). With `pollMs`, fetch again after the returned delay; return null to stop
  * (e.g. once a job has finished). A failed background refresh keeps the data already on screen.
  */
@@ -31,8 +40,10 @@ export function useFetch<T>(path: string | null, pollMs?: (data: T | undefined) 
 
         // While the sign-in has ended (features/auth/AuthGate.tsx) a poll waits, and goes on once the person is back.
         let paused = false;
-        const schedule = (d: T | undefined) => {
-            const delay = pollRef.current?.(d);
+        let last: T | undefined;
+        let fails = 0;
+        const schedule = () => {
+            const delay = pollDelay(pollRef.current, last, fails);
             if (delay === null || delay === undefined) return;
             timer = window.setTimeout(() => {
                 if (sessionHasEnded()) paused = true;
@@ -50,12 +61,16 @@ export function useFetch<T>(path: string | null, pollMs?: (data: T | undefined) 
             try {
                 const d = await api<T>(path);
                 if (cancelled) return;
+                last = d;
+                fails = 0;
                 setState({ data: d, loading: false });
-                schedule(d);
+                schedule();
             } catch (e) {
                 if (cancelled) return;
                 setState((s) => (s.data !== undefined ? s : { error: e as Error, loading: false }));
-                schedule(undefined);
+                // One failed look must not end the polling: it goes on as the last answer said (a run going keeps being followed).
+                fails++;
+                schedule();
             }
         };
         runRef.current = run;

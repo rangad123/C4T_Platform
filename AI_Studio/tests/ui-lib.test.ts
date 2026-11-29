@@ -6,6 +6,7 @@ import { codeSpans } from "../web/src/components/code-spans.js";
 import { duration, plural, relativeTime } from "../web/src/lib/format.js";
 import { cleanReason, friendlyError, friendlyJobErrors, jobLabel, phaseText, progressPercent, stepSentence, VALIDATION } from "../web/src/lib/labels.js";
 import { normalizeUrl } from "../web/src/lib/url.js";
+import { pollDelay } from "../web/src/lib/hooks.js";
 
 const counters = { pagesDiscovered: 6, apisDiscovered: 4, journeysIdentified: 8, scenariosPlanned: 10, testsGenerated: 16, testsValidated: 14, testsFailedValidation: 0, testsNeedingReview: 2, scenariosSkipped: 0 };
 
@@ -128,5 +129,19 @@ describe("codeSpans (CodeViewer colours)", () => {
         const json = renderToStaticMarkup(createElement("code", null, codeSpans('{"a": 1, "b": true}', "json")));
         expect(json).toContain('<span class="tok-number">1</span>');
         expect(json).toContain('<span class="tok-bool">true</span>');
+    });
+});
+
+describe("polling after a failed look (lib/hooks.ts useFetch)", () => {
+    // A run's page polls while its last answer says the run is going.
+    const whileRunning = (d: { running: boolean } | undefined) => (d?.running ? 3000 : null);
+    it("goes on as the last good answer said, so one network blip does not freeze a run's status", () => {
+        expect(pollDelay(whileRunning, { running: true }, 0)).toBe(3000);
+        expect(pollDelay(whileRunning, { running: true }, 1)).toBe(6000);
+        expect(pollDelay(whileRunning, { running: false }, 1)).toBeNull();
+    });
+    it("waits longer after each failed look in a row, at most 8 times the usual delay", () => {
+        expect([0, 1, 2, 3, 4, 9].map((f) => pollDelay(whileRunning, { running: true }, f))).toEqual([3000, 6000, 12000, 24000, 24000, 24000]);
+        expect(pollDelay(undefined, { running: true }, 2)).toBeUndefined();
     });
 });
