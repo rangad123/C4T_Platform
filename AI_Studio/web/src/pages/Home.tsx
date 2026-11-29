@@ -197,7 +197,7 @@ export function Home() {
             {loading && !data ? (
                 <ListSkeleton rows={3} />
             ) : firstRun ? (
-                <FirstProject />
+                <FirstProject onShowArchived={() => setShowArchived(true)} />
             ) : rows.length === 0 ? (
                 <p className="t-secondary card card-pad">{page > 1 && total > 0 ? <>There is no page {page}. <a href={projectsPageHref(1)}>Go to the first page</a>.</> : filtering ? "No projects match. Clear the search or the folder to see every project." : "No projects here."}</p>
             ) : (
@@ -236,8 +236,10 @@ export function Home() {
  * The Projects page with no project: create one (Create a project asks the platform, testing mode and agents), or ask to be added.
  * What is still missing before tests can run (an AI key, the person's runner) is said here with where it is fixed.
  */
-function FirstProject() {
+function FirstProject({ onShowArchived }: { onShowArchived: () => void }) {
     const can = useCan();
+    // Only archived projects left: the list hides them, so the page says so and offers them (else they are out of reach from here).
+    const archived = useFetch<ProjectPage>("/projects?archived=include&limit=1").data?.total ?? 0;
     const myAi = useMyAi().data;
     const ready = useReadiness();
     const create = can("ai_studio.project.create");
@@ -257,6 +259,14 @@ function FirstProject() {
                                 Create a project
                             </LinkButton>
                         </div>
+                    )}
+                    {archived > 0 && (
+                        <p className="t-meta">
+                            {plural(archived, "archived project")} {archived === 1 ? "is" : "are"} left out of this list.{" "}
+                            <Button size="sm" variant="ghost" onClick={onShowArchived}>
+                                Show archived projects
+                            </Button>
+                        </p>
                     )}
                     <SeeHow topic="first-steps" query="start in 10 minutes" />
                 </div>

@@ -5,6 +5,7 @@ import { describeApiError } from "../../lib/labels";
 import { useFetch } from "../../lib/hooks";
 import type { ProjectAgents } from "../testing-agents/testing-agents";
 import { hasWorkspace } from "../agent-workspace/workspace";
+import { useHere } from "../auth/project-access";
 import { LEVEL_SETTINGS, LEVELS, isLevel, type ExploreLevel } from "../../../../src/engine/levels";
 
 const NAME: Record<ExploreLevel, string> = { thorough: "Thorough", deep: "Deep", everything: "Everything" };
@@ -28,9 +29,9 @@ export function projectLevel(project: ProjectDetail | null | undefined): Explore
 }
 
 /** "How much to explore": Thorough, Deep or Everything, each with its line. */
-export function LevelChoice({ value, onChange, name = "explore-level", caseAgent = false }: { value: ExploreLevel; onChange: (l: ExploreLevel) => void; name?: string; caseAgent?: boolean }) {
+export function LevelChoice({ value, onChange, name = "explore-level", caseAgent = false, disabled }: { value: ExploreLevel; onChange: (l: ExploreLevel) => void; name?: string; caseAgent?: boolean; disabled?: boolean }) {
     return (
-        <fieldset className="stack-sm" data-testid="explore-level" style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+        <fieldset className="stack-sm" data-testid="explore-level" disabled={disabled} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
             <legend className="t-section">How much to explore</legend>
             {LEVELS.map((l) => (
                 <label className="check" key={l}>
@@ -75,6 +76,7 @@ export function ExploreLevelSetting({ id }: { id: string }) {
     const project = useFetch<ProjectDetail>(`/projects/${id}`);
     // A Test Case Generation project's levels count test cases (the server's rule, FX14).
     const agents = useFetch<ProjectAgents>(`/projects/${id}/testing-agents`);
+    const may = useHere(id, project).may;
     const saved = projectLevel(project.data);
     const [level, setLevel] = useState<ExploreLevel>(saved);
     const [busy, setBusy] = useState(false);
@@ -84,6 +86,7 @@ export function ExploreLevelSetting({ id }: { id: string }) {
     if (!projectShape(project.data).platforms.includes("web") || projectKind(project.data) === "code") return null;
     // A project with the Agent Workspace: each agent has its own level, on its Settings tab (agent-workspace/AgentSettings.tsx).
     if (agents.loading || hasWorkspace(projectShape(project.data).testingModes, agents.data)) return null;
+    const canEdit = may("ai_studio.project.settings") && !project.data.archived_at;
     async function save() {
         setBusy(true);
         setMsg(null);
@@ -99,14 +102,18 @@ export function ExploreLevelSetting({ id }: { id: string }) {
     }
     return (
         <div className="card card-pad stack-sm" data-testid="explore-level-setting">
-            <LevelChoice value={level} onChange={(l) => (setLevel(l), setMsg(null))} name="project-explore-level" caseAgent={agents.data?.caseAgent === true} />
+            <LevelChoice value={level} onChange={(l) => (setLevel(l), setMsg(null))} name="project-explore-level" caseAgent={agents.data?.caseAgent === true} disabled={!canEdit} />
             {!project.data.application && <p className="t-meta">Saved once the application has been explored for the first time.</p>}
             {msg && <Callout tone={msg.ok ? "success" : "danger"}>{msg.text}</Callout>}
-            <div>
-                <Button variant="primary" loading={busy} disabled={!project.data.application || level === saved} onClick={() => void save()}>
-                    Save
-                </Button>
-            </div>
+            {canEdit ? (
+                <div>
+                    <Button variant="primary" loading={busy} disabled={!project.data.application || level === saved} onClick={() => void save()}>
+                        Save
+                    </Button>
+                </div>
+            ) : (
+                <p className="t-meta">{project.data.archived_at ? "This project is archived, so its settings are read-only." : "Only people who may change this project’s settings can change this."}</p>
+            )}
         </div>
     );
 }

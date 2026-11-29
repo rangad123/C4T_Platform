@@ -183,6 +183,9 @@ describe("platforms, testing modes and engines (US-010)", () => {
         expect(await asKey(off.app, "PATCH", `/api/projects/${id}`, { platforms: [] })).toMatchObject({ status: 400, body: { error: "Choose at least one platform." } });
         expect((await asKey(off.app, "PATCH", `/api/projects/${id}`, { owner_id: "someone" })).status).toBe(400);
         expect((await asKey(off.app, "PATCH", "/api/projects/nope", { name: "Y" })).status).toBe(404);
+        // A name of spaces is no name, as when creating; a padded one is saved trimmed.
+        expect(await asKey(off.app, "PATCH", `/api/projects/${id}`, { name: "   " })).toMatchObject({ status: 400, body: { error: "A project needs a name." } });
+        expect((await asKey(off.app, "PATCH", `/api/projects/${id}`, { name: "  Padded  " })).body).toMatchObject({ name: "Padded" });
     });
 
     it("a backup keeps the platforms and testing modes, and an older backup without them restores as the defaults", async () => {

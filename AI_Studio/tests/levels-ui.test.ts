@@ -261,6 +261,11 @@ describe("explore by objectives", () => {
         await pwExpect(card.getByRole("checkbox", { name: "Explore by objectives" })).toBeDisabled();
         await pwExpect(card).toContainText("Only people who may change this project’s settings can change this.");
         await pwExpect(card.getByRole("button", { name: "Save" })).toHaveCount(0);
+        // The level beside it is read-only for a viewer too, not a Save the server refuses.
+        const level = page.getByTestId("explore-level-setting");
+        await pwExpect(level.getByRole("radio", { name: /Deep/ })).toBeDisabled();
+        await pwExpect(level).toContainText("Only people who may change this project’s settings can change this.");
+        await pwExpect(level.getByRole("button", { name: "Save" })).toHaveCount(0);
         await page.context().close();
     });
 });

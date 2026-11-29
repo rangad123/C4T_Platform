@@ -35,7 +35,7 @@ export const C4T_ORGANISATION_UNKNOWN = "Crowd4Test does not know this project's
 
 const PatchBody = z
     .object({
-        name: z.string().min(1, "A project needs a name.").max(120, "A project name is at most 120 characters."),
+        name: z.string().trim().min(1, "A project needs a name.").max(120, "A project name is at most 120 characters."),
         description: z.string().max(1000, "A description is at most 1,000 characters.").nullable(),
         platforms: PlatformsSchema,
         testingModes: TestingModesSchema,

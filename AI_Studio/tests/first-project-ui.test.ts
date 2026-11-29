@@ -14,6 +14,7 @@ import { expect as pwExpect } from "@playwright/test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../src/config.js";
+import { accessControlOf } from "../src/platform/auth/access.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
@@ -28,6 +29,7 @@ const ACCOUNTS: Record<string, unknown> = {
     "t-ada": user("ada", "ADMIN", PERMISSIONS),
     "t-sam": user("sam", "SUB_ADMIN", PERMISSIONS.filter((c) => c !== "ai_studio.platform.settings")),
     "t-vic": user("vic", "SUB_ADMIN", ["ai_studio.access"]),
+    "t-ann": user("ann", "SUB_ADMIN", PERMISSIONS.filter((c) => c !== "ai_studio.platform.settings")),
 };
 
 let browser: Browser;
@@ -132,6 +134,21 @@ describe("the Projects page with no project", () => {
         await pwExpect(first.getByRole("heading", { name: "No projects yet" })).toBeVisible();
         await pwExpect(first).toContainText("You have not been added to a project yet.");
         await pwExpect(first.getByRole("link", { name: "Create a project" })).toHaveCount(0);
+    });
+
+    it("someone whose only projects are archived is offered them, not left with no way back", async () => {
+        const made = await server.inject({ method: "POST", url: "/api/projects", headers: { "x-api-key": "first-project-ui-key-1" }, payload: { name: "Old shop", platforms: ["web"], testingModes: ["agent"] } });
+        const id = made.json().id as string;
+        const ann = (await server.inject({ method: "GET", url: "/api/auth/state", headers: { cookie: "c4t_access=t-ann" } })).json().me.id as string;
+        accessControlOf(server).projects.store.addMember(id, ann, { role: "editor", projectAdmin: false, source: "added", addedBy: "test" });
+        expect((await server.inject({ method: "POST", url: `/api/projects/${id}/archive`, headers: { "x-api-key": "first-project-ui-key-1" } })).statusCode).toBe(200);
+        const page = await pageFor("t-ann");
+        await page.goto(`${BASE}/#/`);
+        const first = page.getByTestId("first-project");
+        await pwExpect(first).toContainText("1 archived project is left out of this list.");
+        await first.getByRole("button", { name: "Show archived projects" }).click();
+        await pwExpect(page.locator("a.list-row").filter({ hasText: "Old shop" })).toBeVisible();
+        await pwExpect(page.getByRole("checkbox", { name: "Show archived projects" })).toBeChecked();
     });
 
     it("an admin with projects still sees the project list", async () => {
