@@ -47,8 +47,9 @@
 
 @media (max-width: 900px) {
     .shell { grid-template-columns: minmax(0, 1fr); }
-    .sidebar { position: fixed; z-index: 40; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-102%); transition: transform var(--duration-base) var(--ease-standard); }
-    .shell.nav-open .sidebar { transform: none; box-shadow: var(--shadow-lg); }
+    /* Hidden while closed, so Tab skips its links; visibility switches after the slide out. */
+    .sidebar { position: fixed; z-index: 40; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-102%); visibility: hidden; transition: transform var(--duration-base) var(--ease-standard), visibility 0s linear var(--duration-base); }
+    .shell.nav-open .sidebar { transform: none; visibility: visible; transition-delay: 0s; box-shadow: var(--shadow-lg); }
     .shell.nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 30; background: var(--scrim); }
     .btn.menu-btn { display: inline-flex; }
     .topbar { padding: 0 16px; }

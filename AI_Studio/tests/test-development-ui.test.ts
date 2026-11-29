@@ -37,7 +37,9 @@ const signedIn = async (email: string, name: string, width = 1280): Promise<Page
     await p.getByLabel("Email").fill(email);
     await p.getByLabel("Password").fill(`${name}'s long password`);
     await p.getByRole("button", { name: "Sign in" }).click();
-    await pwExpect(p.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+    // On a phone, Sign out is in the closed navigation drawer, which is hidden until it is opened (styles.css): signed in = it is there.
+    if (width > 900) await pwExpect(p.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+    else await pwExpect(p.getByRole("button", { name: "Sign out", exact: true, includeHidden: true })).toBeAttached();
     return p;
 };
 
