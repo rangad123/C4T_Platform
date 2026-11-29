@@ -15,7 +15,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { cleanReplayPlan, signupPathOf } from "../../engine/explore/clean-account.js";
 import { dedupe } from "../../engine/findings/dedupe.js";
-import { attemptsSetting, carriedOver, resetHookProblem, verdictOf, withinBudget, VERIFY_BUDGET, type AttemptAccount, type BudgetRun, type Verdict, type VerifyBudget } from "../../engine/findings/reproduce.js";
+import { attemptIndependence, attemptsSetting, carriedOver, resetHookProblem, verdictOf, withinBudget, VERIFY_BUDGET, type AttemptAccount, type BudgetRun, type Verdict, type VerifyBudget } from "../../engine/findings/reproduce.js";
 import { confidenceScore, severityOf } from "../../engine/findings/score.js";
 import { concurrencyAllowed, riskyGateFor } from "../../engine/api/concurrency.js";
 import { hasCurrentAuthorization } from "../../security/authorization-gate.js";
@@ -346,7 +346,7 @@ function judgedView(view: ReturnType<typeof fromCandidate>, f: CandidateFindingR
 export async function classOf(llm: LlmClient | undefined, view: ReturnType<typeof fromCandidate>, tried: Attempt[], account: AttemptAccount, c: Verdict["classification"]) {
     const seen = { ...view, attempts: tried, independence: account.clean ? ("independent" as const) : ("not_on_clean_state" as const) };
     // The AI's pick is guarded against the same replays the rules saw (explain.ts unsupportedPick); the confidence keeps the attempts' account.
-    const shown = view.independence === "state_dependent" && account.clean ? { ...seen, independence: "state_dependent" as const } : seen;
+    const shown = { ...seen, independence: attemptIndependence(account, view.independence) };
     // Spec §5.1 item 3: the AI explains a class the rules left open and may pick only among its candidates; it never moves the state.
     // shortcut: one call per verified finding (the budget's 30 per run at most), not per duplicate group; group first if that costs too much.
     const ex = c.class === "open" && llm ? await explainGroup(llm, [shown], c).catch(() => undefined) : undefined;

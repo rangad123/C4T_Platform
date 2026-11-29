@@ -300,10 +300,11 @@ function foldTopLevel(sections: ReportSection[]): { sections: ReportSection[]; l
 function emptyRunLimitation(r: AgentReport, covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[]): Claim[] {
     if (r.summary.verdict !== "incomplete" || r.findings.length || r.limitations.length || !covered.length) return [];
     if (!covered.every(({ job }) => FINISHED_WELL.has(job.status))) return [];
-    const many = covered.length > 1;
-    const runs = `${many ? "Runs" : "Run"} ${listWords(covered.map((c) => c.number).sort((a, b) => a - b).map(String), 6)}`;
-    return [claim("fact", `${runs} finished but stored no results for this agent, so nothing was tested and the report says nothing either way. Check the application's address and the run's log, then run the agent again.`, runRefs.map((x) => x.id), "rules")];
+    return [claim("fact", `${runsLabel(covered.map((c) => c.number))} finished but stored no results for this agent, so nothing was tested and the report says nothing either way. Check the application's address and the run's log, then run the agent again.`, runRefs.map((x) => x.id), "rules")];
 }
+
+/** "Run 2" or "Runs 1, 3 and 4", in number order. */
+const runsLabel = (numbers: readonly number[]) => `${numbers.length > 1 ? "Runs" : "Run"} ${listWords([...numbers].sort((a, b) => a - b).map(String), 6)}`;
 
 function resultsFallback(headline: string | null, runIds: string[]): ReportSection {
     return {
@@ -334,7 +335,7 @@ function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs
     const out: Claim[] = [];
     for (const g of groups.values()) {
         const many = g.numbers.length > 1;
-        const runs = `${many ? "Runs" : "Run"} ${listWords([...g.numbers].sort((a, b) => a - b).map(String), 6)}`;
+        const runs = runsLabel(g.numbers);
         const said = g.error ? ` ${many ? "They" : "It"} reported: ${g.error}` : "";
         const text =
             g.how === "stopped"
@@ -402,9 +403,9 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
 }
 /** A run that did not finish and found nothing: lead with that, never with "No problems found" (RQ-FIX1). */
 function unfinishedHeadline(runs: AgentReport["scope"]["runs"]): string {
-    const open = runs.filter((x) => !FINISHED_WELL.has(x.status)).map((x) => x.number).sort((a, b) => a - b);
+    const open = runs.filter((x) => !FINISHED_WELL.has(x.status)).map((x) => x.number);
     const many = open.length > 1;
-    const who = open.length ? `${many ? "Runs" : "Run"} ${listWords(open.map(String), 6)}` : "The run";
+    const who = open.length ? runsLabel(open) : "The run";
     return `${who} did not finish, so this is not a clean result: see the limitations for what ${many ? "they" : "it"} reported. No problem was found before ${many ? "they" : "it"} stopped.`;
 }
 /** "Accessibility testing" → "accessibility testing"; "API testing" stays (an acronym). */

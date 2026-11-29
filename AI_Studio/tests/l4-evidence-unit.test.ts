@@ -331,4 +331,13 @@ describe("a payload the test sent, echoed inside a JSON answer, is the test's ow
         expect(ownCheckFault(api(XSS), [failed(JSON.stringify({ address: XSS })), failed(`{"address":"${XSS}`)])).toBeUndefined();
         expect(ownCheckFault(api('"password"'), [failed(JSON.stringify({ name: "x", password: "Password1!" }), '"password"')])).toBeUndefined();
     });
+    it("a sent secret given back inside a JSON answer stays the application's: only markup is harmless as data (REV-T1)", () => {
+        const register = TestSpecSchema.parse({ testId: "API-031", title: "POST /api/register: the answer does not give the password back", kind: "api", category: "security", type: "security", priority: "high", expectedResults: ["The password is not in the answer"], steps: [
+            { action: "request", method: "POST", path: "/api/register", body: { email: "a{{unique}}@x.test", password: "Secret-pass-9" }, auth: "none" },
+            { action: "assertResponse", check: "statusBelow", expected: 500 },
+            { action: "assertResponse", check: "bodyNotContains", expected: "Secret-pass-9" },
+        ] });
+        const leak = JSON.stringify({ id: 7, email: "a1@x.test", password: "Secret-pass-9" });
+        expect(ownCheckFault(register, [failed(leak, "Secret-pass-9"), failed(leak, "Secret-pass-9")])).toBeUndefined();
+    });
 });

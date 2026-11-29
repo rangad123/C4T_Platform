@@ -242,7 +242,7 @@ export async function appKnowledgeOf(repo: Repo, projectId: string): Promise<{ a
     const version = await intel.latest(projectId);
     if (!version) return {};
     const latest = { modelVersionId: version.id, workflows: withWorkflowDecisions(version.model.workflows, await intel.workflowDecisions(projectId)) };
-    const rules = usableRules(await intel.rules(projectId)).map((r) => ({ ref: r.ref, kind: r.kind, description: r.description, expected: r.expected, explicitness: r.explicitness, workflows: r.workflows, status: r.status, ...(r.sourceRef ? { sourceRef: r.sourceRef } : {}) }));
+    const rules = usableRules(await intel.rules(projectId)).map((r) => ({ ref: r.ref, kind: r.kind, description: r.description, expected: r.expected, explicitness: r.explicitness, workflows: r.workflows, status: r.status }));
     // A workflow a person rejected is left out; one they confirmed counts as confirmed by a person, whatever source guessed it.
     const decided = latest.workflows.filter((w) => w.decision?.status !== "rejected").map((w) => (w.decision?.status === "confirmed" ? { ...w, sourceType: "user_confirmed" as const } : w));
     const usable = usableWorkflows(decided);

@@ -62,12 +62,7 @@ export interface PlanOptions {
 }
 
 /** A rule as the engine receives it: what it expects, whether a source states it, and what people decided about it. */
-export type KnowledgeRule = Pick<Rule, "ref" | "kind" | "description" | "expected" | "explicitness" | "workflows"> & {
-    status: RuleStatus;
-    evidenceGone?: { version: number; at: string; reason?: "requirement_retired" };
-    /** The source the rule was read from (a requirement's ref, "5.4"): links a finding that cites it to the rule. Never part of a prompt. */
-    sourceRef?: string;
-};
+export type KnowledgeRule = Pick<Rule, "ref" | "kind" | "description" | "expected" | "explicitness" | "workflows"> & { status: RuleStatus; evidenceGone?: { version: number; at: string; reason?: "requirement_retired" } };
 export type KnowledgeWorkflow = Pick<z.infer<typeof WorkflowSchema>, "id" | "name" | "preconditions" | "postconditions" | "sourceType"> & { steps: Array<{ order: number; action: string }> };
 
 /** The project's application knowledge for one exploration: the model version it comes from, its rules and workflows. */

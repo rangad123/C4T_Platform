@@ -237,7 +237,7 @@ type OwnFaultAttempts = ReadonlyArray<{ outcome: string; failedStep?: number; er
  *    the opened page answered 401/403 itself: the access was refused, so the failure is about the page's words, not about access;
  *  - the action the test is about (its title: delete, remove, archive) is done by none of its steps, so the checks after it never saw its
  *    result (paid L4 rbac-1 WEB-027, rbac-2 WEB-047, rbac-5 WEB-049: "delete a note" tests that never press Delete).
- * And for an API test: a check that the answer does not contain a payload, where the answer it read is JSON in every failed attempt. A
+ * And for an API test: a check that the answer does not contain a markup payload the test sent, where the answer it read is JSON in every failed attempt. A
  * payload echoed inside a JSON answer is data, not markup, the rule the API test writer keeps (api/test-specs.ts answersJson); tests
  * saved before it still carry the check (paid L4 shop-1 API-024, shop-3/shop-5 API-048: {"address":"<script>alert(1)</script>"}).
  */
@@ -323,6 +323,8 @@ function echoedInJson(spec: TestSpec, failed: OwnFaultAttempts): string | undefi
     if (check?.action !== "assertResponse" || check.check !== "bodyNotContains" || !failed.every((a) => a.failedStep === failed[0]!.failedStep && jsonBody(a.error))) return undefined;
     // Only a value the test itself sent: a text it never sent (a "password" field) in a JSON answer is still the application's.
     const want = String(check.expected ?? "");
+    // Only markup is harmless as data: a sent secret (a password) given back in JSON is still a leak.
+    if (!/[<>]/.test(want)) return undefined;
     const sent = spec.steps.slice(0, failed[0]!.failedStep! - 1).some((s) => s.action === "request" && want && JSON.stringify([s.body ?? null, s.query ?? null]).includes(JSON.stringify(want).slice(1, -1)));
     if (!sent) return undefined;
     return `The check expects the answer not to contain “${String(check.expected).slice(0, 80)}”, but the answer is JSON: a value sent and given back inside a JSON answer is data, not markup a browser runs, so a correct application can echo it. The test needs a check of a page that shows the value, or none.`;

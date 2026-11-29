@@ -12,6 +12,7 @@
  * Nothing of another agent: only visual checks, and the tests its runs repeated on other sizes, are read.
  */
 import { STATE_LABEL } from "../../engine/findings/lifecycle.js";
+import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
 import { CONDITION_VARIANT_IDS, VARIANT_IDS, VARIANTS, type VariantId } from "../../engine/validation/variants.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { redactText } from "../../shared/redact-text.js";
@@ -34,7 +35,7 @@ export interface GridCell {
     status: CellStatus;
     testKey: string;
     /** A desktop change's stored finding severity, when it has one (candidate_findings.severity). */
-    severity?: "critical" | "high" | "medium" | "low";
+    severity?: Severity;
     /** Why it changed, failed, could not run or was not checked, in the run's words. */
     reason: string | null;
     /** The picture kept for this cell (GET /api/artifacts/:id), or null when none was kept. */
@@ -137,7 +138,7 @@ async function responsiveOutcome(p: Platform, projectId: string, runIds: readonl
                 shot: status === "changed" ? (artifactsOf(id, "visual-actual") ?? artifactsOf(id, "screenshot")) : status === "not-run" ? null : (artifactsOf(id, "screenshot") ?? baseline),
                 diff: status === "changed" ? artifactsOf(id, "visual-diff") : null,
                 finding: status === "changed" && f ? { id: f.id, label: STATE_LABEL[f.state], verified: VERIFIED_STATES.includes(f.state) } : null,
-                ...(status === "changed" && f && ["critical", "high", "medium", "low"].includes(f.severity ?? "") ? { severity: f.severity as NonNullable<GridCell["severity"]> } : {}),
+                ...(status === "changed" && f && SEVERITIES.includes(f.severity as Severity) ? { severity: f.severity as Severity } : {}),
             });
         } else {
             put(path, "desktop", { status: t.validationStatus === "VALIDATED" ? "passed" : "failed", testKey: t.testKey, reason: t.validationStatus === "VALIDATED" ? null : why(t.validationReason), shot: artifactsOf(id, "screenshot"), diff: null, finding: null });

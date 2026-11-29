@@ -1036,7 +1036,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
          * Saves what the test writer made of a scenario: a defect test with its candidate finding (S1, replayed twice in fresh browsers
          * without AI) for review, or a complete test for validation. Returns the saved test's key.
          */
-        const keepAuthored = async (
+        const keepOne = async (
             scenario: Scenario,
             outcome: Exclude<AuthorOutcome, { status: "blocked" }>,
             asAccount: ReturnType<typeof roleCredentials>,
@@ -1180,6 +1180,13 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             ctx.emit({ stage: "generation", kind: "script_generated", message: `${spec.testId} ${spec.title} (${spec.steps.length} steps)`, data: { scenarioId: scenario.scenarioId, testId: spec.testId } });
             return spec.testId;
         };
+        /** keepOne, and a UI–API disagreement beside the writer's own defect as a test of its own (web/author.ts `correlation`). */
+        const keepAuthored = async (...args: Parameters<typeof keepOne>): Promise<string> => {
+            const key = await keepOne(...args);
+            const [scenario, outcome, ...rest] = args;
+            if (outcome.status === "defect" && outcome.correlation) await keepOne(scenario, outcome.correlation, ...rest);
+            return key;
+        };
 
         /** The job's requirements (C5 invariants, C10 rules and C11 checks cite them). */
         const requirementList = parsedRequirements ?? (req.requirements ? parseRequirementsDeterministic(req.requirements.text) : []);
@@ -1230,8 +1237,6 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         return;
                     }
                     await keepAuthored(as.scenario, outcome, asAccount, scenarioRules);
-                    // A UI–API disagreement beside the writer's own defect is a test of its own (web/author.ts `correlation`).
-                    if (outcome.status === "defect" && outcome.correlation) await keepAuthored(as.scenario, outcome.correlation, asAccount, scenarioRules);
                 } catch (err) {
                     await sink.finishAgentRun(runId, "error", err instanceof Error ? err.message : String(err));
                     throw err;
@@ -1359,7 +1364,6 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         return { status: "completed", result: { applied: false, authoring: outcome.status } };
                     }
                     const testKey = await keepAuthored(as.scenario, outcome, roleAs, rules, actionGate.replay);
-                    if (outcome.status === "defect" && outcome.correlation) await keepAuthored(as.scenario, outcome.correlation, roleAs, rules, actionGate.replay);
                     saved.push({ objective: { id: p.objective.id, operator: p.operator }, steps: outcome.steps });
                     return { status: "completed", result: { applied: true, authoring: outcome.status, testKey } };
                 };

@@ -164,8 +164,6 @@ describe("an exploration reads what is known about the application", () => {
         const rejected = await intel.addRule(projectId, { ...base, ref: "R-3", description: "Refunds", expected: "SENTINEL-REJECTED: refunds are instant", sourceType: "requirement", explicitness: "explicit" }, { modelVersionId: version.id });
         await intel.decide(projectId, rejected.id, "rejected", "person-1");
 
-        // A usable rule carries the source it was read from (never part of a prompt), so a finding citing it can be linked.
-        expect((await appKnowledgeOf(platform.repo, projectId)).appKnowledge!.rules.map((x) => [x.ref, x.sourceRef])).toEqual([["R-1", "requirements.md#browse"]]);
         const r = await explore(projectId);
         expect(planningPrompts.length).toBeGreaterThan(0);
         expect(writing.length).toBeGreaterThan(0);

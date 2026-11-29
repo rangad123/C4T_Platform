@@ -80,11 +80,16 @@ export function carriedOver(attempts: readonly Attempt[]): Attempt[] {
     });
 }
 
+/**
+ * How independent of the shared state verification's attempts are: the attempts' account, except that the detection's own replays that
+ * did not reproduce the finding (V10 R10) stay "state_dependent" on a clean account too, so the class stays open.
+ */
+export const attemptIndependence = (account: AttemptAccount, detection: FindingView["independence"]) =>
+    !account.clean ? ("not_on_clean_state" as const) : detection === "state_dependent" ? ("state_dependent" as const) : ("independent" as const);
+
 /** The move out of Verification pending that these attempts make. */
 export function verdictOf(f: Pick<FindingView, "expected" | "layer"> & Partial<Pick<FindingView, "independence">>, attempts: readonly Attempt[], account: AttemptAccount): Verdict {
-    // The detection's own replays that did not reproduce it (V10 R10) leave the class open, as they keep the state from Confirmed below.
-    const independence = !account.clean ? "not_on_clean_state" : f.independence === "state_dependent" ? "state_dependent" : "independent";
-    const classification = classify({ attempts: [...attempts], expected: f.expected, layer: f.layer, independence });
+    const classification = classify({ attempts: [...attempts], expected: f.expected, layer: f.layer, independence: attemptIndependence(account, f.independence) });
     const n = attempts.length;
     const v = (to: Verdict["to"], reason: string): Verdict => ({ to, reason, classification });
     if (n === 0) return v("unconfirmed", "No verification attempt ran, so nothing shows the failure comes back.");

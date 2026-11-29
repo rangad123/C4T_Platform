@@ -125,7 +125,6 @@ function expectationOf(spec: TestSpec, run: Pick<ScriptRun, "failedStepIndex">):
     return { text: redactText(text || spec.title, 2000), source };
 }
 
-/** The failed step's error, else the run's. */
 const failedError = (run: Pick<ScriptRun, "steps" | "error">): string => run.steps.find((st) => st.status === "failed")?.error ?? run.error ?? "";
 
 /** A failed run of an ordinary test (or Phase 4 layer check) as a candidate finding to store (V1; S2 noted none were written). */

@@ -89,11 +89,12 @@ const severityOf = (i: LayoutIssue, o: ResponsiveOutcome) => (i.finding ? (o.pag
 function findingOf(i: LayoutIssue, o: ResponsiveOutcome, ev: EvidenceIndex): ReportFinding {
     const v = o.viewports.find((x) => x.id === i.viewport);
     const refs = ids(i.shots.map((s, n) => shotRef(ev, s, `${n && i.kind === "changed" ? "Difference" : "Picture"} of ${i.path} at ${v?.label ?? i.viewport}`)));
+    const severity = severityOf(i, o);
     return {
         id: i.finding?.id ?? `layout:${i.testKey}:${i.viewport}`,
         title: i.kind === "changed" ? `${i.path} looks different on ${v?.label ?? i.viewport}` : `${i.path} fails on ${v?.label ?? i.viewport} but passes on desktop`,
-        severity: severityOf(i, o),
-        severityBasis: severityOf(i, o) ? "the stored finding's severity" : null,
+        severity,
+        severityBasis: severity ? "the stored finding's severity" : null,
         impact: cited("observation", `Visitors on ${sizeLabel(v)} see ${i.path} ${i.kind === "changed" ? "differently from the approved design" : "fail where desktop visitors do not"}.`, refs)[0] ?? null,
         confidence: null,
         confidenceBasis: i.kind === "changed" ? `${i.finding?.label ?? "Verified"}: a picture compared with the approved one` : "A real run at this size failed; repeats at other sizes are not replayed for verification",
