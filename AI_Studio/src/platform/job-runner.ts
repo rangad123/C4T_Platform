@@ -57,8 +57,8 @@ import { AgentInputsStore } from "./agent-inputs-store.js";
 import { envSecrets } from "./agent-routing.js";
 import { prepareJobSignIn, type JobSignIn } from "./hard-signin-service.js";
 import { meterFor, PERSONAL_KEY_MODEL, usageStoreFor } from "./usage-store.js";
-import { fastModelAnswer, routedLlmForJob } from "./llm-routing.js";
-import { JobResponseCache, ResponseCacheStore, responseCacheOn, type AiIdentity } from "./llm-response-cache.js";
+import { routedLlmForJob } from "./llm-routing.js";
+import { aiIdentityOf, JobResponseCache, ResponseCacheStore, responseCacheOn } from "./llm-response-cache.js";
 import { NotesStore } from "./notes-store.js";
 import type { SiteNote } from "../engine/memory/notes.js";
 import { aiOwnerOfJob, configuredLlmForJob, jobSentenceOf, resolveAiFor, type WorkAi } from "./ai-config.js";
@@ -74,6 +74,10 @@ import { handOverExploreLlm } from "./explore-llm.js";
 import { handOverExploreSinks } from "./explore-sink.js";
 import { EXPLORE_ADAPTER_ID } from "./explore-task.js";
 import { knownApisOf, knownPagesOf } from "../engine/memory/probe-reuse.js";
+import { accessContextOf, KnowledgeStore } from "./knowledge-store.js";
+import { KNOWLEDGE_STALE, STALE_KINDS, type KnowledgeStaleData, type StaleKind } from "./reuse-metrics.js";
+import { claimDiscovery, discoveryClaimKey } from "./knowledge-claim.js";
+import { openApiHintOf } from "./http-reuse.js";
 import { secretValues } from "../engine/memory/session.js";
 import { noteRunInMemory, type RunJourneyResult } from "./memory-store.js";
 import { runnersOnly } from "./runner-only.js";
@@ -280,10 +284,10 @@ export async function jobLlm(deps: JobLlmDeps, job: JobRow, emit: (e: EngineEven
         ai.source === "server"
             ? routedLlmForJob({ db: repo.db, config, emit }, job, (deps.makeLlm ?? createLlmClientOrUnavailable)(config), deps.makeFastLlm ? { fast: deps.makeFastLlm(config) } : {})
             : configuredLlmForJob({ sql: repo.db.sql, db: repo.db, config }, job, ai, deps.makeLlm);
-    const metered = meter ? meter.wrap(rawLlm) : rawLlm;
+    const withMeter = (c: LlmClient) => (meter ? meter.wrap(c) : c);
     // The AI response cache sits outside the meter: a stored answer is no model call and counts against no limit (llm-response-cache.ts).
     const responseCache = responseCacheFor(deps, job, ai, rawLlm, emit);
-    return { ai, meter, rawLlm, llm: responseCache ? responseCache.wrap(metered) : metered, responseCache };
+    return { ai, meter, rawLlm, llm: responseCache ? responseCache.wrap(rawLlm, withMeter) : withMeter(rawLlm), responseCache };
 }
 
 /** The run's sign-in secrets as its events mask them (an answer holding one is never kept by the response cache). */
@@ -294,24 +298,22 @@ function jobSecretsOf(repo: Repo, job: JobRow): string[] {
 
 /**
  * The job's view of the AI response cache, or null when it is off: for the server (LLM_RESPONSE_CACHE), for this run (`responseCache: false`,
- * or "Explore everything again"), or when there is no AI to answer. The AI's identity in the key names the provider, the endpoint, the models
- * and, for a key, which one and when it last changed, so another model or key never gets this one's answers.
+ * or "Explore everything again"), or when there is no AI to answer. The AI's identity in the key names the provider, the endpoint and the
+ * models (aiIdentityOf), so another AI never gets this one's answers; keys of the project on the same AI share them (owner decision Q1).
  */
 function responseCacheFor(deps: JobLlmDeps, job: JobRow, ai: WorkAi, rawLlm: LlmClient, emit: (e: EngineEvent) => void): JobResponseCache | null {
     const { repo, config } = deps;
     if (!responseCacheOn(config) || job.options.responseCache === false || job.options.fullExploration || ai.blocked || rawLlm.modelName === "unavailable") return null;
     try {
-        const c = ai.configuration;
-        const identity: AiIdentity =
-            ai.source === "configuration" && c
-                ? { source: "configuration", id: c.id, provider: c.provider, model: c.model, fast: c.fastModel, base: c.baseUrl, changed: c.updatedAt }
-                : { source: "server", provider: config.LLM_PROVIDER, model: rawLlm.modelName, fast: fastModelAnswer(config, rawLlm.modelName).entry || null, base: config.LLM_BASE_URL ?? null };
+        // The server's key is routed for a job (fast and planning models, llm-routing.ts): they are in its identity, with the fallbacks.
+        const { identity, answerers } = aiIdentityOf(config, ai, rawLlm.modelName, true);
         const usage = usageStoreFor(repo.db, config);
         return new JobResponseCache({
             store: new ResponseCacheStore(repo.db.sql),
             projectId: job.projectId,
             jobId: job.id,
             ai: identity,
+            answerers,
             secrets: jobSecretsOf(repo, job),
             addUsage: (d) => usage.addUsage(d),
             billing: ai.billing,
@@ -334,7 +336,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
     const going = new Set<Promise<unknown>>();
     // What the engine writes through: the same sink, closed by a hand-over (fenceSink).
     const engineSink = fenceSink(sink, () => handingOver, going);
-    const { ai, meter, rawLlm, llm } = await jobLlm(deps, job, (e) => (job.options.mode === "validate" || handingOver ? undefined : sink.event(e)));
+    const llmEmit = (e: EngineEvent) => (job.options.mode === "validate" || handingOver ? undefined : sink.event(e));
+    const { ai, meter, rawLlm, llm, responseCache } = await jobLlm(deps, job, llmEmit);
     // A person's own key: the tests' provenance does not name its model.
     if (ai.billing.owner === "personal") sink.modelShownAs = PERSONAL_KEY_MODEL;
     const app = repo.getApplication(job.applicationId);
@@ -448,7 +451,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         }
         // A Test Case Generation run from the requirements alone (SPEC R16): no address, no browser; the requirements generator writes the cases.
         if (o.requirementsOnly) {
-            const written = await writeCasesFromRequirements(repo, job.projectId, llm, emit, abort.signal);
+            // Cases of unchanged requirements come from the last such run (case-agent.ts, knowledge-cache P2-3); "Explore everything again" writes all.
+            const reuse = o.fullExploration ? undefined : { store, ai: aiIdentityOf(config, ai, rawLlm.modelName, true).identity };
+            const written = await writeCasesFromRequirements(repo, job.projectId, llm, emit, abort.signal, reuse);
             await finish(written ? "COMPLETED" : "FAILED", written ? undefined : "The AI wrote no test cases from the requirements.");
             return;
         }
@@ -670,6 +675,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         } else {
             // Creating from a plan the person approved: the plan is read back here, so a missing one fails before anything is touched.
             const fromPlan = o.fromPlan ? await requireStoredPlan(repo, store, o.fromPlan) : undefined;
+            const known = await knownRequestOf(repo, job, app, { fromPlan: !!fromPlan, savedSession: !!signIn.savedSession, signal: abort.signal, emit });
             const request: GenerationRequest = {
                 ...(o.planOnly ? { planOnly: true } : {}),
                 ...(fromPlan ? { plan: fromPlan, excludeIdeas: o.excludeIdeas } : {}),
@@ -687,6 +693,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 allowMutatingApiTests: o.allowMutatingApiTests,
                 riskyChecksGate: riskyChecksGateOf(config, deps.hasCurrentAuthorization?.(job.projectId, app.url) ?? false),
                 openApiUrl: o.openApiUrl,
+                // Where the last analysis found the OpenAPI document: tried first, then the usual places (http-reuse.ts). Still fetched and checked.
+                openApiHint: await openApiHintOf(repo, job.projectId),
                 apiBaseUrl: o.apiBaseUrl,
                 ...(o.functionalTests === false ? { functionalTests: false } : {}),
                 // Only a job that asked for it (evaluation) runs its new test cases; every other one only writes them.
@@ -722,11 +730,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 // What the project's last exploration by objectives explored: the others rank higher ("not explored yet", priority.ts).
                 ...(await exploredObjectivesOf(repo, store, job.projectId)),
                 ...(o.fullExploration ? { fullExploration: true } : {}),
-                // Reuse earlier runs: this project's own latest model, as known pages (the engine uses them only for the same origin).
-                // (The latest model that crawled pages: an API-only run's model has none.)
-                ...(!fromPlan && !o.resumeFrom && !o.fullExploration && o.useMemory !== false && !o.understandingBaseline ? knownPagesRequest(repo.getLatestCrawledAppModel(job.projectId)) : {}),
-                // An API-only run (the API agent's): the calls earlier explorations captured, which it tests beside the OpenAPI document's.
-                ...(!fromPlan && !o.resumeFrom && o.targets?.includes("api") && !o.targets.includes("web") ? knownApisRequest(repo.getLatestAppModel(job.projectId)) : {}),
+                // Reuse earlier runs: known pages (the engine uses them only for the same origin) and, for an API-only run (the API agent's): the calls earlier explorations captured, which it tests beside the OpenAPI document's.
+                // Both come from the project's shared knowledge for this site and sign-in (knownRequestOf), whoever's runs recorded it.
+                ...known,
                 ...(o.understandingBaseline ? { pageUnderstanding: false } : {}),
                 // "Keep page thumbnails" (Settings → General; never saved means on): a covered thumbnail of each page, kept with this job.
                 ...(new AgentInputsStore(repo.db, new SecretBox(config.dataDir, config.SECRET_KEY)).keepThumbnails(job.projectId) ? { pageThumbnails: true } : {}),
@@ -843,6 +849,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         // Nothing about the Explorer view outlives its job.
         frameHub.drop(job.id);
         meter?.finish();
+        // What the AI response cache did for this job: lookups, hits, misses, answers not kept and why (llm-response-cache.ts).
+        const cacheSummary = responseCache?.summary();
+        if (cacheSummary) llmEmit(cacheSummary);
         // Writes still waiting (a lease lost, an early return) are stored before the finished-job hook reads the job.
         await sink.writes.flush();
         // Each execution names the test version it ran (review-store.ts).
@@ -960,16 +969,42 @@ async function noteRunForMemory(
     }
 }
 
-/** The project's latest model as the known pages an exploration may start from (none when nothing was explored with the probes dated). */
-function knownPagesRequest(model: Parameters<typeof knownPagesOf>[0]): Pick<GenerationRequest, "knownPages"> {
-    const knownPages = knownPagesOf(model);
-    return knownPages ? { knownPages } : {};
+/**
+ * What an exploration starts from (Phase 1 §6): the pages and captured calls any member's runs recorded in the project's shared knowledge
+ * (knowledge-store.ts) for this site and the sign-in this run uses. A project with no rows yet reuses its latest model, as before. Every
+ * agent's run reads the same structure; its own checks (axe, timings, viewports, access checks) still run fresh in the engine. A run that
+ * crawls the site first takes the discovery claim (knowledge-claim.ts): a second one waits for the first, then reuses what it recorded.
+ */
+async function knownRequestOf(repo: Repo, job: JobRow, app: { url: string; credentials?: { username?: string } }, x: { fromPlan: boolean; savedSession: boolean; signal: AbortSignal; emit: (e: EngineEvent) => void }): Promise<Pick<GenerationRequest, "knownPages" | "knownApis">> {
+    const o = job.options;
+    // A phone-only project may have no address: no site knowledge to read or claim, only the fallback below.
+    const origin = app.url ? new URL(app.url).origin : "";
+    const username = app.credentials?.username;
+    const access = accessContextOf(job.projectId, { signedIn: x.savedSession || !!username, ...(username ? { username } : {}), savedSession: x.savedSession });
+    if (origin && !x.fromPlan && o.targets?.includes("web")) await claimDiscovery(repo.db.sql, { projectId: job.projectId, key: discoveryClaimKey(origin, access), jobId: job.id, signal: x.signal, emit: x.emit });
+    const knowledge = new KnowledgeStore(repo.db.sql);
+    // Today's fallback only while the project has no knowledge at all: rows of another sign-in are never stood in for by the model.
+    const empty = async () => !(await knowledge.any(job.projectId));
+    const out: Pick<GenerationRequest, "knownPages" | "knownApis"> = {};
+    if (!x.fromPlan && !o.resumeFrom && !o.fullExploration && o.useMemory !== false && !o.understandingBaseline) {
+        const knownPages = (await knowledge.knownPages(job.projectId, origin, access)) ?? ((await empty()) ? knownPagesOf(repo.getLatestCrawledAppModel(job.projectId)) : undefined);
+        if (knownPages) out.knownPages = knownPages;
+        // N2: the stored pages this run does not take as they were, and why (a refresh someone asked for is told apart from age or a new reader).
+        const stale = origin ? await knowledge.staleOf(job.projectId, origin, access) : undefined;
+        if (stale) x.emit({ stage: "discovery", kind: KNOWLEDGE_STALE, message: staleLine(stale), data: { ...stale } });
+    }
+    if (!x.fromPlan && !o.resumeFrom && o.targets?.includes("api") && !o.targets.includes("web")) {
+        const knownApis = (await knowledge.knownApis(job.projectId, origin, access)) ?? ((await empty()) ? knownApisOf(repo.getLatestAppModel(job.projectId)) : undefined);
+        if (knownApis) out.knownApis = knownApis;
+    }
+    return out;
 }
 
-/** The calls the project's latest model captured, for an API-only run (none when it captured none). */
-function knownApisRequest(model: Parameters<typeof knownApisOf>[0]): Pick<GenerationRequest, "knownApis"> {
-    const knownApis = knownApisOf(model);
-    return knownApis ? { knownApis } : {};
+/** One sentence for knowledge_stale: how many stored pages this run does not take as they were, by reason. */
+export function staleLine(s: KnowledgeStaleData): string {
+    const why: Record<StaleKind, string> = { refresh: "a refresh was asked for", notSeen: "they were not seen for a while", detector: "an older page reader read them", gone: "they no longer opened", refused: "they were refused for this sign-in" };
+    const parts = STALE_KINDS.filter((k) => s.reasons[k] > 0).map((k) => `${s.reasons[k]} because ${why[k]}`);
+    return `${s.pages} stored ${s.pages === 1 ? "page is not taken as it was" : "pages are not taken as they were"} this run: ${parts.join(", ")}.`;
 }
 
 async function resumeOf(repo: Repo, store: ArtifactStore, stoppedJobId: string, emit: (e: EngineEvent) => void): Promise<{ resume?: ExploreCheckpoint }> {

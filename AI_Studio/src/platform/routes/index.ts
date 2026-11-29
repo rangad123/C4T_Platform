@@ -15,6 +15,7 @@ import { registerEnvironmentRoutes } from "./environments.js";
 import { registerEvidenceRoutes } from "./evidence.js";
 import { registerExplorerRoutes } from "./explorer.js";
 import { registerKnowledgeRoutes } from "./knowledge.js";
+import { registerProjectKnowledgeRoutes } from "./project-knowledge.js";
 import { registerExploreFindingRoutes } from "./explore-findings.js";
 import { registerFindingRoutes } from "./findings.js";
 import { registerCaseOutcomeRoutes } from "./case-outcome.js";
@@ -160,6 +161,7 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerPlanRoutes(ctx);
     registerExplorerRoutes(ctx);
     registerKnowledgeRoutes(ctx);
+    registerProjectKnowledgeRoutes(ctx);
     // The Test Case Generation outcome: its tree, pages and test cases, and the workbook (routes/case-outcome.ts, founder 2026-11-19).
     registerCaseOutcomeRoutes(ctx, (id) => latestAppModel(ctx.p, id));
     // The Agent Workspace: each chosen agent's status, its outcome and its runs (routes/agent-workspace.ts).

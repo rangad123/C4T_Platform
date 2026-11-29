@@ -60,7 +60,10 @@ export const AnswerSchema = z.object({
 
 const PLATFORM_WORDS: Record<AppForCases["platform"], string> = { web: "a web application in a browser", android: "an Android phone app", ios: "an iPhone app" };
 
-const SYSTEM = `You write test cases for software testers from the requirements of an application.
+/** Raise when the meaning of the cases changes (prompt, schema or cleaning), so reused cases of an older generator are written again. */
+export const CASE_GENERATOR_VERSION = 1;
+
+export const SYSTEM = `You write test cases for software testers from the requirements of an application.
 A test case is a written check a person can follow: a short title, steps, and for each step what should happen.
 For each requirement, write the test cases that check it: the main path, then the failures and edge cases its acceptance criteria name. Write between 1 and ${MAX_CASES_PER_REQUIREMENT} cases per requirement.
 Give each case a priority (critical, high, medium or low) from how much the requirement matters to the people who use the application.
@@ -90,10 +93,13 @@ function requirementBlock(r: RequirementForCases): string {
     return `<requirement>\n${clip(unmarked(text), MAX_REQUIREMENT_CHARS)}\n</requirement>`;
 }
 
-export function casesPrompt(batch: readonly RequirementForCases[], app: AppForCases): string {
-    return `The application is ${PLATFORM_WORDS[app.platform]}${app.address ? ` at ${app.address}` : ""}.
+/** The start of every batch's prompt: the same for all batches of one run, so it is sent as the cache prefix (provider.ts `cachePrefix`). */
+const appBlock = (app: AppForCases) => `The application is ${PLATFORM_WORDS[app.platform]}${app.address ? ` at ${app.address}` : ""}.
 
-Requirements (${batch.length}):
+`;
+
+export function casesPrompt(batch: readonly RequirementForCases[], app: AppForCases): string {
+    return `${appBlock(app)}Requirements (${batch.length}):
 ${batch.map(requirementBlock).join("\n")}`;
 }
 
@@ -130,7 +136,7 @@ export function casesFromAnswer(answer: z.input<typeof AnswerSchema>, batch: rea
 
 /** One model call for one batch of requirements (at most GENERATE_BATCH). Throws what the model call throws. */
 export async function generateCasesForBatch(llm: LlmClient, batch: readonly RequirementForCases[], app: AppForCases): Promise<GeneratedCase[]> {
-    const answer = await llm.object({ system: SYSTEM, prompt: casesPrompt(batch, app), schema: AnswerSchema, maxOutputTokens: 16_000, purpose: "planning" });
+    const answer = await llm.object({ system: SYSTEM, prompt: casesPrompt(batch, app), cachePrefix: appBlock(app), schema: AnswerSchema, maxOutputTokens: 16_000, purpose: "planning" });
     return casesFromAnswer(answer, batch);
 }
 

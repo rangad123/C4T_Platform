@@ -21,3 +21,6 @@
     .xk-row { flex-direction: column; gap: 6px; }
     .xk-thumb { width: 100%; max-width: 320px; height: auto; aspect-ratio: 16 / 10; }
 }
+.xk-run { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); font-variant-numeric: tabular-nums; }
+.xk-run dt { color: var(--text-muted); }
+.xk-run dd { margin: 0; overflow-wrap: anywhere; }

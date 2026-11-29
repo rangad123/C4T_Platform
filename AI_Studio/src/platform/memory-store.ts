@@ -117,7 +117,10 @@ export function latestMemory(db: Db, projectId: string): StoredMemory | null {
 export function forgetMemory(db: Db, projectId: string): number {
     // The AI's stored answers for the project go too (llm-response-cache.ts): the next exploration asks everything again.
     const answers = Number(db.run("DELETE FROM llm_response_cache WHERE project_id = ?", projectId).changes);
-    return Number(db.run("DELETE FROM site_memory WHERE project_id = ?", projectId).changes) + answers;
+    // The shared page knowledge and its discovery claims go too (knowledge-store.ts): the next exploration starts from no known pages.
+    const pages = Number(db.run("DELETE FROM page_knowledge WHERE project_id = ?", projectId).changes);
+    db.run("DELETE FROM knowledge_claims WHERE project_id = ?", projectId);
+    return Number(db.run("DELETE FROM site_memory WHERE project_id = ?", projectId).changes) + answers + pages;
 }
 
 /** One test of a person's Run that belongs to a planned journey, and how it ended in that Run. */

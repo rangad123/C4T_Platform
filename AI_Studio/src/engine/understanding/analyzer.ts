@@ -204,12 +204,22 @@ export async function splitAnalysis(
     // The slices are typed as the linked schema's (a plain step is one of its forms); the merged whole is parsed by the caller's own schema.
     const linked = a.schema as typeof LinkedAnalysisSchema;
     const screensSchema = linked.pick({ siteType: true, purpose: true, features: true, pagePurposes: true, authenticationMechanisms: true });
+    // Each part's answer may only name its own pages, and the journeys only crawled ones: checked by the schema too, so such an answer is
+    // asked again, never kept by the AI response cache and never given back from it (the checks below then still refuse it).
+    const only = (own: Set<string>, what: string) => (paths: string[], issue: { addIssue: (i: { code: "custom"; message: string }) => void }) => {
+        const stray = paths.find((p) => p && !own.has(bare(p)));
+        if (stray !== undefined) issue.addIssue({ code: "custom", message: `${what} named the page "${stray.slice(0, 200)}", which the crawl does not have` });
+    };
+    const partSchema = (area: (typeof areas)[number]) =>
+        screensSchema.superRefine((s, issue) => only(new Set(area.pages.flatMap((p) => [bare(p.path), bare(new URL(p.url).pathname)])), "The description of a part of the pages")(s.pagePurposes.map((p) => p.path), issue));
     const parts = await mapLimit(areas, ctx.config.CONCURRENCY, (area) =>
         ctx.llm.object({
             system: a.system,
-            schema: screensSchema,
+            schema: partSchema(area),
             maxOutputTokens: Math.min(16_000, 3_000 + 40 * area.pages.length),
             purpose: "analysis",
+            cachePrefix: `${a.head}\n\n`,
+            cacheAs: "understanding",
             prompt: `${a.head}
 
 Describe the application and these pages only (part of ${pages.length} pages; the other pages and the journeys are asked in other calls).
@@ -229,11 +239,16 @@ ${a.pagesText(area.pages)}`,
     const pagePurposes = screens.flatMap((s) => s.pagePurposes).filter((p) => !seen.has(p.path) && !!seen.add(p.path));
     const purposeOf = new Map(pagePurposes.map((p) => [bare(p.path), p]));
     const pageList = pages.map((p) => `- ${p.path} [${purposeOf.get(bare(p.path))?.type ?? p.type}] ${purposeOf.get(bare(p.path))?.purpose ?? p.title}${p.apiCalls.length ? ` | api calls: ${p.apiCalls.join(", ")}` : ""}`).join("\n");
+    const journeysSchema = linked
+        .pick({ journeys: true })
+        .superRefine((f, issue) => only(crawled, "A journey")(f.journeys.flatMap((j) => [...j.pages, ...j.steps.map((x) => (typeof x === "string" ? "" : x.page.trim()))]), issue));
     const flows = await ctx.llm.object({
         system: a.system,
-        schema: linked.pick({ journeys: true }),
+        schema: journeysSchema,
         maxOutputTokens: 16_000,
         purpose: "analysis",
+        cachePrefix: `${a.head}\n\n`,
+        cacheAs: "understanding",
         prompt: `${a.head}
 
 The pages of the application (path [type] purpose), described in earlier calls. Give the journeys only, over these exact paths.

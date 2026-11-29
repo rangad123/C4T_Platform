@@ -9,27 +9,38 @@
  *
  * The rules:
  *  - only the allowed calls (response-cache-calls.ts), and on a runner only a structured call without tools and without images;
- *  - the key is a sha256 over the project, the AI in use (provider, endpoint, model, fast model, and for a key its id and last change),
- *    the call and its version, the system text, the prompt, the answer's schema and the answer size; any byte different misses;
+ *  - the key is a sha256 over the project, the AI in use (provider, endpoint, model, fast model; for the server's key also its planning
+ *    model and fallback chain; not which key: keys of one project on the same AI share answers, owner decision Q1), the call and its version, the system text, the prompt, the answer's
+ *    schema and the answer size; any byte different misses;
  *  - rows are read and written by project id: one project never reads another's, even for the same bytes;
  *  - only an answer that passed its schema is kept, never a failed, refused, cut or empty one; and only when the run's secrets and the
  *    shared redaction patterns (redact-text.ts) find nothing in it: an answer that would need masking is not kept at all, so a stored
- *    answer is always exactly the answer the model gave;
+ *    answer is always exactly the answer the model gave; nor an answer that was salvaged, made partial or had items dropped
+ *    (json-tolerance.ts), nor one a fallback model gave;
+ *  - the same question asked twice at once in one process is asked of the model once (`once`); a failure is never shared;
  *  - 14 days from when it was made, then asked again; per project at most RESPONSE_CACHE_LIMITS (least recently used go first);
  *  - removed with the project and by "Forget what we learned" (memory-store.ts); off for the server with LLM_RESPONSE_CACHE=false and
  *    for a run with `responseCache: false` or "Explore everything again" (`fullExploration`).
  * Nothing here may break a job: a cache that cannot be read or written is a miss. A runner's calls: llm-response-cache-runner.ts.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { wrapLanguageModel, type LanguageModel } from "ai";
 import { z } from "zod";
 import type { Config } from "../config.js";
 import type { EngineEvent } from "../engine/context.js";
-import type { LlmClient } from "../engine/llm/provider.js";
+import { configuredFallbacks, type LlmClient } from "../engine/llm/provider.js";
+import { answeredSlot } from "../engine/llm/resilience.js";
+import { configuredFastModel, configuredPlanningModel } from "../engine/llm/routing.js";
 import { isResponseCacheCall, RESPONSE_CACHE_CALLS, type ResponseCacheCall } from "../engine/llm/response-cache-calls.js";
 import { envSwitch } from "../engine/llm/without-ai.js";
 import type { UsageBilling } from "../engine/llm/usage.js";
+import type { WorkAi } from "./ai-config.js";
+import type { Db } from "./db.js";
+import { fastModelAnswer } from "./llm-routing.js";
 import { maskValue } from "./redact-text.js";
 import type { Sql } from "./sql.js";
+import { usageStoreFor } from "./usage-store.js";
 
 /** Migration slot 68. */
 export const RESPONSE_CACHE_MIGRATION = `
@@ -63,7 +74,7 @@ export const RESPONSE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const RESPONSE_CACHE_LIMITS = { entries: 1000, bytes: 20 * 1024 * 1024, entryBytes: 512 * 1024 } as const;
 
 /** Bumped when the key's make-up changes, so keys of the old make-up are never matched. */
-const KEY_FORMAT = 1;
+const KEY_FORMAT = 2;
 
 /** The server's switch: on unless LLM_RESPONSE_CACHE says off. */
 export const responseCacheOn = (cfg: Partial<Pick<Config, "LLM_RESPONSE_CACHE">> | undefined): boolean => envSwitch(cfg?.LLM_RESPONSE_CACHE);
@@ -169,13 +180,73 @@ export class ResponseCacheStore {
 }
 
 /** What identifies the AI a job uses, for the key: a different provider, endpoint, model or key configuration never shares an answer. */
-export type AiIdentity = Record<string, string | null | undefined>;
+export type AiIdentity = Record<string, string | readonly string[] | null | undefined>;
+
+/**
+ * The AI's identity for the key, and the models whose answers may be kept under it. A key configuration: its provider, endpoint and models
+ * (it has no planning model and no fallbacks), not which key it is when that endpoint is the provider's own: two keys of one project on the
+ * same first-party provider, endpoint and models share answers (owner decisions Q1 and item 7, 2026-11-28; a custom base URL keeps its key; the cached calls only describe the project's own pages, documents and requirements, and rows never
+ * leave their project). The server's own key: its provider, endpoint and
+ * main model, and for a job (`routed`, llm-routing.ts) its fast and planning models, and the fallback chain in force. An answer that came
+ * from any other model (a fallback answered) is not kept.
+ */
+/** The providers' own endpoints (no trailing slash). Any other base URL is a custom endpoint or gateway. */
+const FIRST_PARTY: Record<string, readonly string[]> = {
+    anthropic: ["https://api.anthropic.com", "https://api.anthropic.com/v1"],
+    openai: ["https://api.openai.com", "https://api.openai.com/v1"],
+    google: ["https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/v1beta"],
+};
+
+/** A key configuration on its provider's own endpoint (no base URL, or the official one); openai-compatible never is. */
+export function firstPartyEndpoint(provider: string, baseUrl: string | null | undefined): boolean {
+    const known = FIRST_PARTY[provider];
+    if (!known) return false;
+    const base = (baseUrl ?? "").trim().replace(/\/+$/, "").toLowerCase();
+    return base === "" || known.includes(base);
+}
+
+export function aiIdentityOf(config: Config, ai: Pick<WorkAi, "source" | "configuration">, modelName: string, routed: boolean): { identity: AiIdentity; answerers: string[] } {
+    const c = ai.configuration;
+    if (ai.source === "configuration" && c) {
+        // Owner decision 2026-11-28 (item 7): keys share answers only on a provider's own endpoint. A custom base URL or gateway may serve
+        // another model under the same name, so its key reuses only its own answers (its id and last change are in the identity).
+        const firstParty = firstPartyEndpoint(c.provider, c.baseUrl);
+        const own = firstParty ? {} : { key: c.id, changed: c.updatedAt };
+        return {
+            identity: { source: "configuration", provider: c.provider, model: c.model, fast: c.fastModel || null, base: firstParty ? null : c.baseUrl, ...own },
+            answerers: [c.model, c.fastModel].filter((m): m is string => typeof m === "string" && m.length > 0),
+        };
+    }
+    const routing = routed ? fastModelAnswer(config, modelName) : undefined;
+    const fast = routed ? configuredFastModel(config).model : null;
+    const strong = routed ? configuredPlanningModel(config).model : null;
+    return {
+        identity: {
+            source: "server",
+            provider: config.LLM_PROVIDER,
+            model: modelName,
+            fast: routing?.entry || null,
+            strong: routing?.planning.entry || null,
+            fallbacks: configuredFallbacks(config).entries.map((f) => `${f.provider}:${f.model}`),
+            base: config.LLM_BASE_URL ?? null,
+        },
+        answerers: [modelName, fast, strong].filter((m): m is string => typeof m === "string" && m.length > 0),
+    };
+}
+
+/** Why an answer was not kept (counted in the job's summary). */
+export type NotKept = "masking" | "salvaged" | "fallback" | "tooBig" | "unreadable";
+
+/** The event a job writes at its end with what the cache did for it (lookups, hits, misses, answers not kept and why). */
+export const RESPONSE_CACHE_SUMMARY = "response_cache_summary";
 
 export interface JobResponseCacheOptions {
     store: ResponseCacheStore;
     projectId: string;
     jobId: string;
     ai: AiIdentity;
+    /** The models whose answers may be kept (aiIdentityOf); an answer from another one (a fallback) is not kept. Missing = any. */
+    answerers?: readonly string[];
     /** The run's own secrets (sign-in passwords, tokens): an answer that holds one is not kept. */
     secrets: readonly string[];
     /** Writes the cached-call counts (usage-store.ts addUsage). */
@@ -188,8 +259,62 @@ export interface JobResponseCacheOptions {
 
 type ObjectArgs = Parameters<LlmClient["object"]>[0];
 
+/** Which model answered the call the cache is making: written by `observeAnswers`, inside the usage meter, read by the cache outside it. */
+const answeredBy = new AsyncLocalStorage<{ model?: string }>();
+
+/**
+ * Identical cacheable questions asked at the same time in one process (per project and key): the first asks the model, the others wait for
+ * it and then read the stored answer. Only cacheable lookups enter; an entry goes when its call ends, whatever the outcome.
+ */
+const inFlight = new Map<string, { done: Promise<void> }>();
+
+/**
+ * The client the meter wraps, as the cache needs it: a call the cache makes learns which model answered it (resilience.ts writes that into
+ * the meter's slot, which the cache outside the meter cannot see). Every other call passes through untouched.
+ */
+function observeAnswers(inner: LlmClient): LlmClient {
+    const observe = async <T>(run: () => PromiseLike<T>): Promise<T> => {
+        const mine = answeredBy.getStore();
+        if (!mine) return run();
+        const parent = answeredSlot.getStore();
+        const slot: { model?: string } = {};
+        try {
+            return await answeredSlot.run(slot, run);
+        } finally {
+            if (slot.model) {
+                mine.model = slot.model;
+                // The meter's own slot still learns it (usage is recorded per answering model).
+                if (parent) parent.model = slot.model;
+            }
+        }
+    };
+    let wrappedModel: LanguageModel | undefined;
+    const out: LlmClient = {
+        modelName: inner.modelName,
+        usage: inner.usage,
+        get model(): LanguageModel {
+            if (wrappedModel) return wrappedModel;
+            const real = inner.model;
+            wrappedModel = typeof real === "string" || !real || real.specificationVersion !== "v3" ? real : wrapLanguageModel({ model: real, middleware: { specificationVersion: "v3", wrapGenerate: ({ doGenerate }) => observe(doGenerate) } });
+            return wrappedModel;
+        },
+        text: (args) => inner.text(args),
+        object: ((args: ObjectArgs) => observe(() => inner.object(args))) as LlmClient["object"],
+    };
+    if (typeof inner.imageObject === "function") out.imageObject = (args) => inner.imageObject!(args);
+    if (typeof inner.setEventSink === "function") out.setEventSink = (fn) => inner.setEventSink!(fn);
+    return out;
+}
+
+const structuredLosses = (u: LlmClient["usage"]) => {
+    const s = u.structured;
+    return (s?.salvaged ?? 0) + (s?.partial ?? 0) + (s?.itemsDropped ?? 0);
+};
+
 /** One job's view of the cache: its project, its AI, its secrets. */
 export class JobResponseCache {
+    readonly counts = { lookups: 0, hits: 0, kept: 0, notKept: { masking: 0, salvaged: 0, fallback: 0, tooBig: 0, unreadable: 0 } as Record<NotKept, number> };
+
     constructor(private readonly o: JobResponseCacheOptions) {}
 
     key(call: ResponseCacheCall, kind: "client" | "runner", question: unknown): string {
@@ -216,10 +341,21 @@ export class JobResponseCache {
 
     async keep(key: string, call: ResponseCacheCall, answer: unknown, tokens: { input: number; output: number }): Promise<void> {
         try {
-            await this.o.store.put(this.o.projectId, key, call, answer, tokens);
+            if (await this.o.store.put(this.o.projectId, key, call, answer, tokens)) this.counts.kept++;
+            else this.counts.notKept.tooBig++;
         } catch (e) {
             console.warn("[ai-cache] write failed:", e instanceof Error ? e.message : e);
         }
+    }
+
+    /** Counts an answer not kept, and why. */
+    skip(why: NotKept): void {
+        this.counts.notKept[why]++;
+    }
+
+    /** The model that answered may have its answer kept under this identity (not a fallback). */
+    answeredByOwnModel(model: string | undefined): boolean {
+        return !model || !this.o.answerers || this.o.answerers.includes(model);
     }
 
     used(call: ResponseCacheCall, purpose: string, hit: { inputTokens: number; outputTokens: number }): void {
@@ -235,9 +371,59 @@ export class JobResponseCache {
         }
     }
 
-    /** A job's model client whose allowed structured calls are answered from the cache when they can be. */
-    wrap(inner: LlmClient): LlmClient {
-        if (inner.modelName === "unavailable") return inner;
+    /**
+     * One cacheable question: the stored answer (`hit`, which counts and returns it, or undefined), else `make` asks the model and keeps
+     * what may be kept, with `answered` telling it which model answered. An identical question already being asked in this process is
+     * waited for first; a failure is never shared (the next caller asks for itself).
+     */
+    async once<T>(key: string, hit: () => Promise<{ value: T } | undefined>, make: (answered: { model?: string }) => Promise<T>): Promise<T> {
+        this.counts.lookups++;
+        const k = `${this.o.projectId}\u0000${key}`;
+        for (;;) {
+            const going = inFlight.get(k);
+            if (going) await going.done;
+            const h = await hit();
+            if (h) {
+                this.counts.hits++;
+                return h.value;
+            }
+            if (!inFlight.has(k)) break;
+        }
+        const answered: { model?: string } = {};
+        const run = answeredBy.run(answered, () => make(answered));
+        const done = run.then(
+            () => undefined,
+            () => undefined,
+        );
+        const entry = { done };
+        inFlight.set(k, entry);
+        try {
+            return await run;
+        } finally {
+            if (inFlight.get(k) === entry) inFlight.delete(k);
+        }
+    }
+
+    /** What the cache did for this job, as one event; nothing when the job asked nothing cacheable. */
+    summary(): EngineEvent | undefined {
+        const c = this.counts;
+        if (c.lookups === 0) return undefined;
+        const notKept = Object.values(c.notKept).reduce((s, n) => s + n, 0);
+        return {
+            stage: "orchestration",
+            kind: RESPONSE_CACHE_SUMMARY,
+            message: `${c.hits} of ${c.lookups} AI questions that may reuse an answer were answered from an earlier answer; ${c.kept} new ${c.kept === 1 ? "answer was" : "answers were"} kept for next time${notKept ? ` and ${notKept} not kept` : ""}.`,
+            data: { lookups: c.lookups, hits: c.hits, misses: c.lookups - c.hits, kept: c.kept, notKept: { ...c.notKept } },
+        };
+    }
+
+    /**
+     * A model client whose allowed structured calls are answered from the cache when they can be. `meter` wraps the client in between (the
+     * usage meter): the cache sits outside it, so a stored answer is no model call.
+     */
+    wrap(raw: LlmClient, meter: (c: LlmClient) => LlmClient = (c) => c): LlmClient {
+        if (raw.modelName === "unavailable") return meter(raw);
+        const inner = meter(observeAnswers(raw));
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const cache = this;
         const wrapped: LlmClient = {
@@ -256,33 +442,73 @@ export class JobResponseCache {
                 } catch {
                     return inner.object(args);
                 }
-                const hit = await cache.lookup(key);
-                if (hit) {
-                    const read = args.schema.safeParse(hit.answer);
-                    if (read.success) {
-                        cache.used(call, args.purpose ?? "other", hit);
-                        return read.data;
+                const hit = async () => {
+                    const found = await cache.lookup(key);
+                    const read = found ? args.schema.safeParse(found.answer) : undefined;
+                    if (!found || !read?.success) return undefined;
+                    cache.used(call, args.purpose ?? "other", found);
+                    return { value: read.data };
+                };
+                return cache.once(key, hit, async (answered) => {
+                    const before = { input: inner.usage.inputTokens, output: inner.usage.outputTokens, lost: structuredLosses(inner.usage) };
+                    // A failed or refused call throws here and keeps nothing.
+                    const answer = await inner.object(args);
+                    // An answer json-tolerance.ts salvaged, made partial or dropped items from is not the whole answer: not kept.
+                    if (structuredLosses(inner.usage) !== before.lost) {
+                        cache.skip("salvaged");
+                        return answer;
                     }
-                }
-                const before = { input: inner.usage.inputTokens, output: inner.usage.outputTokens };
-                // A failed or refused call throws here and keeps nothing.
-                const answer = await inner.object(args);
-                // Kept only when reading the stored text with the schema gives back this same answer, and nothing in it needs masking.
-                let again: unknown;
-                try {
-                    const read = args.schema.safeParse(JSON.parse(JSON.stringify(answer)));
-                    again = read.success ? read.data : undefined;
-                } catch {
-                    again = undefined;
-                }
-                if (again !== undefined && canonicalJson(again) === canonicalJson(answer) && cache.clean(answer)) {
-                    await cache.keep(key, call, answer, { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output });
-                }
-                return answer;
+                    if (!cache.answeredByOwnModel(answered.model)) {
+                        cache.skip("fallback");
+                        return answer;
+                    }
+                    // Kept only when reading the stored text with the schema gives back this same answer, and nothing in it needs masking.
+                    let again: unknown;
+                    try {
+                        const read = args.schema.safeParse(JSON.parse(JSON.stringify(answer)));
+                        again = read.success ? read.data : undefined;
+                    } catch {
+                        again = undefined;
+                    }
+                    if (again === undefined || canonicalJson(again) !== canonicalJson(answer)) cache.skip("unreadable");
+                    else if (!cache.clean(answer)) cache.skip("masking");
+                    else await cache.keep(key, call, answer, { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output });
+                    return answer;
+                });
             }) as LlmClient["object"],
         };
         if (typeof inner.imageObject === "function") wrapped.imageObject = (args) => inner.imageObject!(args);
         if (typeof inner.setEventSink === "function") wrapped.setEventSink = (fn) => inner.setEventSink!(fn);
         return wrapped;
+    }
+}
+
+/**
+ * The cache for AI work a person starts outside a job (a route: reading requirements with AI, a manual analysis), on that person's AI
+ * (ai-config.ts personLlm's `ai`): the same identity, project scope and rules as a job's. `purposeId` is the id the work's usage rows
+ * carry (`requirements-<uuid>`, `analysis-<uuid>`). Null when the cache is off or there is no AI. Use: `cache.wrap(llm, (c) => meter.wrap(c))`.
+ */
+export function personResponseCache(
+    deps: { db: Db; config: Config },
+    o: { projectId: string; ai: Pick<WorkAi, "source" | "configuration" | "blocked" | "billing">; llm: LlmClient; purposeId: string; secrets?: readonly string[]; emit?: (e: EngineEvent) => void },
+): JobResponseCache | null {
+    if (!responseCacheOn(deps.config) || o.ai.blocked || o.ai.source === "blocked" || o.llm.modelName === "unavailable") return null;
+    try {
+        const { identity, answerers } = aiIdentityOf(deps.config, o.ai, o.llm.modelName, false);
+        const usage = usageStoreFor(deps.db, deps.config);
+        return new JobResponseCache({
+            store: new ResponseCacheStore(deps.db.sql),
+            projectId: o.projectId,
+            jobId: o.purposeId,
+            ai: identity,
+            answerers,
+            secrets: o.secrets ?? [],
+            addUsage: (d) => usage.addUsage(d),
+            billing: o.ai.billing,
+            ...(o.emit ? { emit: o.emit } : {}),
+            modelName: o.llm.modelName,
+        });
+    } catch {
+        return null;
     }
 }

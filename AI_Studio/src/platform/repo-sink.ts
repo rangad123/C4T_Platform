@@ -27,6 +27,8 @@ import { CandidateFindingStore } from "./candidate-finding-store.js";
 import { CandidateFindingSchema } from "../engine/explore/finding.js";
 import { FRAME_LIMITS } from "../engine/frames/shoot.js";
 import { saveExploration } from "./exploration-store.js";
+import { accessContextOf, KnowledgeStore } from "./knowledge-store.js";
+import { KNOWLEDGE_RECORDED, type KnowledgeRecordedData } from "./reuse-metrics.js";
 
 /**
  * Stores a rendered script as the test's current version for its framework. An unchanged script
@@ -112,7 +114,50 @@ export class RepoSink implements GenerationSink {
 
     counters: GenerationSink["counters"] = (patch, add = false) => this.writes.run(() => this.repo.updateCounters(this.job.id, patch as Partial<JobCounters>, add));
 
-    saveModel: GenerationSink["saveModel"] = (model) => this.writes.run(() => this.repo.setAppModel(this.job.applicationId, model));
+    /**
+     * The run's model, and its pages into the project's shared knowledge (knowledge-store.ts) under the access context it crawled with:
+     * pages only (never rolePages), masked with the run's secrets. A failure there is a warning event; the model is saved either way.
+     */
+    saveModel: GenerationSink["saveModel"] = (model) =>
+        this.writes.run(async () => {
+            this.repo.setAppModel(this.job.applicationId, model);
+            if (!model.pages?.length) return;
+            let warning: string | undefined;
+            try {
+                const username = this.repo.getApplication(this.job.applicationId)?.credentials?.username;
+                const signedIn = model.authentication?.loggedIn === true;
+                const access = accessContextOf(this.job.projectId, { signedIn, ...(username ? { username } : {}) });
+                const r = await new KnowledgeStore(this.repo.db.sql).recordCrawl(this.job.projectId, model, { jobId: this.job.id, access, secrets: this.secretsToMask() });
+                warning = r.warning;
+                if (!warning) this.recorded(r, signedIn);
+            } catch (err) {
+                warning = `What this exploration learned about its pages could not be kept for the next one (${err instanceof Error ? err.message : String(err)}).`;
+            }
+            if (warning) this.event({ stage: "discovery", kind: "knowledge_not_saved", level: "warn", message: warning });
+        });
+
+    /**
+     * N1 (PHASE_3_DESIGN.md §2): what this job's saves added to the project's knowledge, as one running tally. saveModel runs 2–3 times a
+     * job with the same crawl: a later save sees the pages an earlier one added or changed as validated (so they are taken off its
+     * validated count) and counts the gone pages again (so gone is the largest seen, not a sum). Emitted on every save; readers take the
+     * last event.
+     */
+    private readonly tally: KnowledgeRecordedData = { added: 0, validated: 0, changed: 0, gone: 0, signedIn: false };
+    private recorded(r: { added: number; validated: number; changed: number; gone: number }, signedIn: boolean): void {
+        const t = this.tally;
+        t.validated = Math.max(t.validated, r.validated - (t.added + t.changed));
+        t.added += r.added;
+        t.changed += r.changed;
+        t.gone = Math.max(t.gone, r.gone);
+        t.signedIn ||= signedIn;
+        const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
+        this.event({
+            stage: "discovery",
+            kind: KNOWLEDGE_RECORDED,
+            message: `Kept for the next exploration: ${n(t.added, "new page")}, ${n(t.changed, "changed page")}, ${n(t.validated, "page")} confirmed unchanged${t.gone ? `, ${n(t.gone, "page")} that no longer open${t.gone === 1 ? "s" : ""}` : ""}.`,
+            data: { ...t },
+        });
+    }
 
     /** The device a phone exploration or run used, and the screen that opens the app there (phone-run-store.ts): this job's project only. */
     rememberPhone: NonNullable<GenerationSink["rememberPhone"]> = (d) => this.writes.run(() => rememberPhone(this.repo, this.job.projectId, d));

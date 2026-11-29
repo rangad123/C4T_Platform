@@ -15,12 +15,15 @@
  *     `cache_control` passed through in the Chat Completions body, on the system message and, for agent loops, on the first user message
  *     (the long scenario + first page snapshot that every later step repeats); without tools, a first user message of several text parts
  *     only (the shared prefix, then the rest) gets it on its first part. The SDK has no option for this, so a `fetch` wrapper adds it.
- *   - OpenAI, Google (Gemini 2.5 and later) and OpenRouter's other models cache repeated prefixes on their own: nothing is sent.
+ *   - OpenAI caches repeated prefixes on its own; a call that names its family (provider.ts `cacheKeyHint`) also gets `promptCacheKey`, a
+ *     hash that only routes the calls of one project and family to the same cache shard (no secret or person in it).
+ *   - Google (Gemini 2.5 and later) and OpenRouter's other models cache repeated prefixes on their own: nothing is sent.
  *   - Other OpenAI-compatible endpoints (local servers): nothing is sent (unknown fields could be refused).
  *
  * The switch (`LLM_PROMPT_CACHE`, Settings, AI model) is read at every call, so turning it off applies to the next request of a running job.
  * Usage: providers report cache reads and writes inside the input tokens; `addUsage` keeps them as separate counters next to the total.
  */
+import { createHash } from "node:crypto";
 import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
 import type { Config } from "../../config.js";
 import type { LlmProviderId, Usage } from "./provider.js";
@@ -41,6 +44,18 @@ export const MAX_BREAKPOINTS = 4;
 /** The provider options of the text part that is the shared prefix of a series of calls (provider.ts `promptWithPrefix`). No provider reads this key. */
 export const SHARED_PREFIX_TAG = { aitp: { sharedPrefix: true } } as const;
 const isSharedPrefix = (po: unknown): boolean => (po as { aitp?: { sharedPrefix?: unknown } } | undefined)?.aitp?.sharedPrefix === true;
+
+/** OpenAI's `promptCacheKey` for one call family of one project: a hash, so nothing readable leaves in it. */
+export function promptCacheKeyOf(hint: string): string {
+    return `aitp:${createHash("sha256").update(hint).digest("hex").slice(0, 32)}`;
+}
+
+/** The provider options that carry a call's cache key to the OpenAI middleware (`markOpenAiRequest`). No provider reads this key. */
+export const cacheKeyTag = (hint: string) => ({ aitp: { cacheKey: promptCacheKeyOf(hint) } }) as const;
+const cacheKeyOf = (po: unknown): string | undefined => {
+    const k = (po as { aitp?: { cacheKey?: unknown } } | undefined)?.aitp?.cacheKey;
+    return typeof k === "string" && k ? k : undefined;
+};
 
 /** An OpenAI-compatible model name that is an Anthropic model behind a gateway (OpenRouter `anthropic/claude-...`, LiteLLM `anthropic/...`). */
 export function isAnthropicBehindGateway(modelName: string): boolean {
@@ -137,10 +152,17 @@ export function markAnthropicRequest(params: CallOptions): CallOptions {
     return { ...params, prompt, ...(loop ? { providerOptions: withAnthropicCache(params.providerOptions) } : {}) };
 }
 
-function anthropicMiddleware(isOn: () => boolean): LanguageModelMiddleware {
+/** OpenAI direct: the call's tagged cache key (`cacheKeyTag`) as `promptCacheKey`. Pure; the prompt is not touched. */
+export function markOpenAiRequest(params: CallOptions): CallOptions {
+    const key = cacheKeyOf(params.providerOptions);
+    if (!key) return params;
+    return { ...params, providerOptions: { ...params.providerOptions, openai: { ...params.providerOptions?.openai, promptCacheKey: key } } };
+}
+
+function markingMiddleware(isOn: () => boolean, mark: (p: CallOptions) => CallOptions): LanguageModelMiddleware {
     return {
         specificationVersion: "v3",
-        transformParams: async ({ params }) => (isOn() ? markAnthropicRequest(params) : params),
+        transformParams: async ({ params }) => (isOn() ? mark(params) : params),
     };
 }
 
@@ -206,14 +228,15 @@ export interface CachePlan {
 
 export function cachePlan(provider: LlmProviderId, modelName: string, isOn: () => boolean, inner?: typeof fetch): CachePlan {
     const style = cacheStyleFor(provider, modelName);
-    if (style === "anthropic")
-        return {
-            style,
-            wrap: <M>(model: M): M => {
-                const m = model as unknown as ModelV3;
-                return (typeof m === "object" && m?.specificationVersion === "v3" ? wrapLanguageModel({ model: m, middleware: anthropicMiddleware(isOn) }) : model) as M;
-            },
+    const wrapWith =
+        (middleware: LanguageModelMiddleware) =>
+        <M>(model: M): M => {
+            const m = model as unknown as ModelV3;
+            return (typeof m === "object" && m?.specificationVersion === "v3" ? wrapLanguageModel({ model: m, middleware }) : model) as M;
         };
+    if (style === "anthropic") return { style, wrap: wrapWith(markingMiddleware(isOn, markAnthropicRequest)) };
+    // Only OpenAI direct: an OpenAI-compatible endpoint could refuse the unknown field, and Google has no such option.
+    if (provider === "openai") return { style, wrap: wrapWith(markingMiddleware(isOn, markOpenAiRequest)) };
     if (style === "anthropic-passthrough") return { style, fetch: passthroughCacheFetch(isOn, inner), wrap: (m) => m };
     return { style, wrap: (m) => m };
 }

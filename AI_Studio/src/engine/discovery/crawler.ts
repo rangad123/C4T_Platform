@@ -25,7 +25,7 @@ import { readFrameElements } from "../web/frame-elements.js";
 import { captchaMessage, detectCaptcha } from "../auth/captcha.js";
 import type { CrawlTransition } from "../screenmap/map.js";
 import { redactText } from "../../shared/redact-text.js";
-import { clearProbes, type ProbeReuse } from "../memory/probe-reuse.js";
+import { clearProbes, probesOf, type PageProbes, type ProbeReuse } from "../memory/probe-reuse.js";
 import type { Thumbnailer } from "./thumbnails.js";
 
 export interface CrawlOptions {
@@ -747,6 +747,14 @@ async function replayClickPath(page: Page, via: ClickPath, target: string): Prom
     }
 }
 
+/**
+ * The probe actions a page's results record (N3, an estimate of the browser actions a reuse avoided): interactions + menus + dialogs +
+ * revealed + the conditional and validation entries of its forms.
+ */
+export function probeActions(p: PageProbes): number {
+    return p.interactions.length + p.menus.length + p.dialogs.length + p.revealed.length + p.conditional.reduce((n, c) => n + (c?.length ?? 0), 0) + p.validation.reduce((n, f) => n + f.filter(Boolean).length, 0);
+}
+
 export async function crawl(session: BrowserSession, ctx: EngineContext, opts: CrawlOptions): Promise<CrawlResult> {
     const { page } = session;
     const origin = new URL(opts.startUrl).origin;
@@ -781,7 +789,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             kind: "reuse_off",
             level: "warn",
             message: `Reuse of the last exploration is off for the rest of this run: ${known.off}. Every page is tried again${n ? `, including the ${n} whose results were already taken` : ""}.`,
-            data: { reason: known.off, changed: known.changedPaths.length, spotChecked: known.spotChecked },
+            data: { reason: known.off, changed: known.changedPaths.length, spotChecked: known.spotChecked, changedPaths: known.changedPaths.slice(0, 20) },
         });
     };
 
@@ -978,7 +986,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             } catch (err) {
                 // Not probed again: it keeps the earlier results and says so (reusedFrom), never shown as tried this run.
                 known.reused.push(p);
-                ctx.emit({ stage: "discovery", kind: "page_failed", level: "warn", message: `Could not try ${p.path} again: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}; it keeps the results of ${p.reusedFrom?.at.slice(0, 10) ?? "the last exploration"}` });
+                ctx.emit({ stage: "discovery", kind: "page_failed", level: "warn", message: `Could not try ${p.path} again: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}; it keeps the results of ${p.reusedFrom?.at.slice(0, 10) ?? "the last exploration"}`, data: { reprobeFailed: true, path: p.path } });
             }
         }
         if (done) ctx.emit({ stage: "discovery", kind: "reuse_reprobed", message: `Tried again the ${done} ${done === 1 ? "page" : "pages"} whose earlier results were taken before reuse was switched off.`, data: { pages: done } });
@@ -991,7 +999,16 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             stage: "discovery",
             kind: "probes_reused",
             message: `reused: ${n} ${n === 1 ? "page" : "pages"} unchanged since ${since}. Their menus, tabs, conditional fields and validation messages were taken from then, not tried again this run (${list}${n > 8 ? ` and ${n - 8} more` : ""}). ${known.spotChecked} ${known.spotChecked === 1 ? "page was" : "pages were"} spot-checked and matched.`,
-            data: { pages: n, since: known.since(), spotChecked: known.spotChecked, expired: known.expired, changed: known.changedPaths.length, paths: known.reused.slice(0, 50).map((p) => p.path) },
+            data: {
+                pages: n,
+                since: known.since(),
+                spotChecked: known.spotChecked,
+                expired: known.expired,
+                changed: known.changedPaths.length,
+                paths: known.reused.slice(0, 50).map((p) => p.path),
+                changedPaths: known.changedPaths.slice(0, 20),
+                actionsSkipped: known.reused.reduce((sum, p) => sum + probeActions(probesOf(p)), 0),
+            },
         });
     }
     if (foundBy.known || knownGone) {

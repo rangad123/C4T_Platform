@@ -79,12 +79,26 @@ the AI usage page in Settings has the cost.
   reused: { pages: [{ path, since }], total, spotChecked, expired, changed, reprobed, signIn, pagesFromMemory, understanding, requirements, memory },
   reuseOff: [{ reason, message }],
   thumbnails: { keep, count },
-  cacheSavings?: { aiCalls, inputTokens, cacheReadTokens, cacheWriteTokens, cacheReadPercent, aiCallsSaved, savedInputTokens, savedOutputTokens }
+  run: { running, agentId, discoveryMs, newPages, changedPaths, stale, waited, casesReused, actionsSkipped, freshChecks },
+  cacheSavings?: { aiCalls, inputTokens, cacheReadTokens, cacheWriteTokens, cacheReadPercent, aiCallsSaved, savedInputTokens, savedOutputTokens,
+                   lookups, misses, notKept }
 }
 ```
 
+`run` (Phase 3) is this run by the definitions in `src/platform/reuse-metrics.ts`: discovery time (first to last discovery event), pages
+new to the shared knowledge (`knowledge_recorded`), pages whose structure changed (`probes_reused.changedPaths`), pages looked at again
+and why (`knowledge_stale`: asked for, not seen for 30 days, another page reader, gone, refused), whether it waited for another run,
+Test Case Generation's reused cases, the probe actions the reused results record (an estimate), and the agent's fixed sentence of what
+always runs fresh. A fact an older run or runner did not record is `null` ("not counted"), never 0. `lookups` and `misses` are the
+response cache's own count (`response_cache_summary`); `aiCallsSaved` are calls it answered, kept apart from the provider's cache tokens.
+Money never appears here; the Workspace's Knowledge and reuse section has the estimates (docs/features/site-memory.md).
+
+`GET /api/projects/:id/workspace/:agentId/runs` gives each run a `reuseLine` (for example "Reused 9 of 12 pages · 3 new pages · 1 looked at
+again because it changed", or "Reused cases of 5 of 7 requirements"), `null` when nothing was reused. It carries no AI or cost figure.
+
 It is built only from what the job recorded: its events (`page_visited`, `probes_reused`, `reuse_off`, `reuse_reprobed`, `pages_from_memory`,
-`signin_reused`, `understanding_reused`, `full_exploration`, `requirements_retrieved`, `memory_used`, `response_cache_hit`), the model it
+`signin_reused`, `understanding_reused`, `full_exploration`, `requirements_retrieved`, `memory_used`, `response_cache_hit`, and from Phase 3
+`knowledge_recorded`, `knowledge_stale`, `response_cache_summary`, `cases_reused`, `discovery_wait`, `page_failed`), the model it
 saved, its tests and its AI usage rows. Another project's job is a `404`.
 
 ## For developers

@@ -135,7 +135,7 @@ export class JobMeter {
                 return wrappedModel;
             },
             object: (async (args: Parameters<LlmClient["object"]>[0]) =>
-                meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt), 0, () => inner.object(args), (r) => estimateTokens(JSON.stringify(r) ?? ""))) as LlmClient["object"],
+                meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt), 0, () => inner.object(Object.assign({}, args, { cacheKeyHint: `${meter.opts.projectId}\u0000${args.cacheKeyHint ?? normalisePurpose(args.purpose)}` })), (r) => estimateTokens(JSON.stringify(r) ?? ""))) as LlmClient["object"],
             text: async (args) => meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt), 0, () => inner.text(args), (r) => estimateTokens(r)),
         };
         if (typeof inner.setEventSink === "function") wrapped.setEventSink = (fn) => inner.setEventSink!(fn);

@@ -36,10 +36,11 @@ import { AgentInputsStore } from "./agent-inputs-store.js";
 import { envSecrets } from "./agent-routing.js";
 import { EnvironmentStore } from "./environments-store.js";
 import { IdentityStore } from "./identity-store.js";
-import type { Credentials } from "./repo.js";
+import { TERMINAL_STATES, type Credentials, type JobOptions } from "./repo.js";
 import { secretBoxOf } from "./ai-config.js";
 import { randomUUID } from "node:crypto";
 import { AppIntelStore, MAX_RULES_PER_PROJECT, type SourceRow } from "./app-intel-store.js";
+import { conditionalHeaders, validatorsOf, type HttpValidators } from "./http-reuse.js";
 import type { Platform } from "./bootstrap.js";
 import { GitRepoStore } from "./custom-script-store.js";
 import { GitSession } from "./git-checkout.js";
@@ -52,12 +53,14 @@ import { RequirementStore } from "./requirement-store.js";
 import { aiSkipReason, usageStoreFor } from "./usage-store.js";
 import { JobMeter } from "../engine/llm/metered.js";
 import { jobSentenceOf, personLlm } from "./ai-config.js";
+import { personResponseCache } from "./llm-response-cache.js";
 import type { Sql } from "./sql.js";
 
 /** Everything an analysis reads, gathered by the caller (gatherAnalysisInputs for a project; a test passes its own). */
 export interface AnalysisInputs {
     exploration?: { ref: string; model: UnderstandingModel; reach?: Reach[]; roleDifferences?: string[] };
-    openapi?: { ref: string; read: () => Promise<string> };
+    /** `read` gets the validators kept for the document (slot 78) and may answer that it has not changed (http-reuse.ts); a plain text is a fresh read. */
+    openapi?: { ref: string; read: (validators?: HttpValidators | null) => Promise<string | OpenApiRead> };
     requirements: Array<{ ref: string; title: string; description: string; acceptanceCriteria: string }>;
     tests: { cases: WrittenCase[]; scripts: StoredScript[] };
     /** Imported repositories at their commit; `read` checks the repository out and finds its artefacts (sources/repo.ts). */
@@ -87,6 +90,11 @@ export const ANALYSIS_OVER_TIME = "The time limit was reached while the applicat
 export const ANALYSIS_RUNNING = "The application is already being read. Wait for it to finish, or stop it first.";
 export const MAX_SCHEMA_FILES = 20;
 const TESTS_REF = "Existing tests";
+/**
+ * The version of how sources are processed into fragments (design §6). It is part of every stored source fingerprint once it is above 1,
+ * so raising it processes every source again; at 1 the fingerprints are the ones stored before it existed.
+ */
+export const INTEL_PROCESSOR_VERSION = 1;
 export const pagesRefOf = (explorationRef: string): string => `${explorationRef} (page text)`.slice(0, 500);
 
 export const fragmentKey = (projectId: string, sourceId: string): string => path.posix.join(projectId, "intel", "fragments", `${sourceId}.json`);
@@ -170,10 +178,19 @@ interface IndexEntry {
 export class AppAnalysis {
     private readonly intel: AppIntelStore;
     private readonly now: () => string;
+    private readonly processorVersion: number;
 
-    constructor(private readonly d: { sql: Sql; store: ObjectStore; now?: () => string }) {
+    /** `processorVersion`: INTEL_PROCESSOR_VERSION unless a test says otherwise. */
+    constructor(private readonly d: { sql: Sql; store: ObjectStore; now?: () => string; processorVersion?: number }) {
         this.now = d.now ?? (() => new Date().toISOString());
         this.intel = new AppIntelStore(d.sql, this.now);
+        this.processorVersion = d.processorVersion ?? INTEL_PROCESSOR_VERSION;
+    }
+
+    /** A source fingerprint as stored by this processor version (idempotent; unchanged at version 1 and for "", which means none). */
+    private tag(fp: string): string {
+        const suffix = `~p${this.processorVersion}`;
+        return !fp || this.processorVersion === 1 || fp.endsWith(suffix) ? fp : fp + suffix;
     }
 
     private async readFragment(projectId: string, id: string): Promise<ModelFragment | undefined> {
@@ -229,6 +246,12 @@ export class AppAnalysis {
         const repoIndexes: Array<{ ref: string; entries: IndexEntry[] }> = [];
         const repoFailures = new Map<string, string>();
         const kept = new Set<string>();
+        // The OpenAPI document's unit and the validators of its 200 answer (null: none may be kept), saved once its fingerprint is stored.
+        let openApiUnit: Unit | undefined;
+        let openApiValidators: HttpValidators | null | undefined;
+        const saveValidators = async () => {
+            if (openApiUnit && openApiValidators !== undefined) await this.intel.setValidators(projectId, "openapi", openApiUnit.ref, openApiUnit.fingerprint, openApiValidators);
+        };
 
         // The exploration: pages, traffic, journeys, roles (no AI) and the page text (AI).
         let oldRunner = false;
@@ -240,7 +263,10 @@ export class AppAnalysis {
             const pages = crawl.model.pages;
             const docs = new Map(pages.map((p) => [p.path, fingerprintJson(pageDocument(p))]));
             const before = previous.get(keyOf("exploration", crawl.source.ref));
-            const unchanged = new Set(before ? before.model.pages.filter((p) => docs.get(p.path) === fingerprintJson(pageDocument(p))).map((p) => p.path) : []);
+            // Pages whose text was read by an older processor are read again.
+            const pagesRow = rowOf.get(keyOf("exploration", pagesRefOf(e.ref)));
+            const current = !pagesRow || this.tag(pagesRow.fingerprint) === pagesRow.fingerprint;
+            const unchanged = new Set(before && current ? before.model.pages.filter((p) => docs.get(p.path) === fingerprintJson(pageDocument(p))).map((p) => p.path) : []);
             const ref = pagesRefOf(e.ref);
             ai.push((known) => ({
                 kind: "exploration",
@@ -254,20 +280,36 @@ export class AppAnalysis {
 
         if (inputs.openapi) {
             const a = inputs.openapi;
+            const ref = a.ref.slice(0, 500);
+            const row = rowOf.get(keyOf("openapi", ref));
+            // Validators are sent only when "not modified" can reuse something: this processor's fragment of the stored fingerprint.
+            const reusable = row && row.status === "processed" && row.fingerprint && this.tag(row.fingerprint) === row.fingerprint && previous.has(keyOf("openapi", ref));
             let text: string | undefined;
             let error: string | undefined;
+            let fingerprint = "";
             try {
-                text = await a.read();
+                const got = await a.read(reusable ? await this.intel.validators(projectId, "openapi", ref) : null);
+                if (typeof got === "string") text = got;
+                else if ("notModified" in got) {
+                    if (!reusable) throw new Error("the address answered 304 to a request that asked for the document.");
+                    fingerprint = row!.fingerprint;
+                } else {
+                    text = got.text;
+                    openApiValidators = got.validators;
+                }
             } catch (e) {
                 error = `The API description could not be fetched: ${redactText(e instanceof Error ? e.message : String(e), 200)}`;
             }
-            deterministic.push({
+            if (text !== undefined) fingerprint = fingerprintText(text);
+            openApiUnit = {
                 kind: "openapi",
-                ref: a.ref.slice(0, 500),
-                fingerprint: text === undefined ? "" : fingerprintText(text),
+                ref,
+                fingerprint,
                 ai: false,
-                process: async () => (text === undefined ? failedFragment("openapi", a.ref, error!, now) : openApiFragmentFromText(text, { ref: a.ref, now })),
-            });
+                // A "not modified" source is settled from its stored fragment and never processed.
+                process: async () => (text === undefined ? failedFragment("openapi", a.ref, error ?? "It could not be read again.", now) : openApiFragmentFromText(text, { ref: a.ref, now })),
+            };
+            deterministic.push(openApiUnit);
         }
 
         // Uploaded schema files: rows whose file is in the object store.
@@ -290,7 +332,7 @@ export class AppAnalysis {
             const row = rowOf.get(keyOf("repository", ref));
             const index = row ? await this.readIndex(projectId, row.id) : undefined;
             const last = previous.get(keyOf("repository", ref));
-            if (row && row.fingerprint === fp && row.status === "processed" && index && last && index.every((x) => previous.has(keyOf(x.kind, x.ref)))) {
+            if (row && row.fingerprint === this.tag(fp) && row.status === "processed" && index && last && index.every((x) => previous.has(keyOf(x.kind, x.ref)))) {
                 unchangedRepos.push({ row, fragment: last, entries: index });
                 continue;
             }
@@ -317,8 +359,9 @@ export class AppAnalysis {
             });
             for (const a of found.artefacts) {
                 const textFp = fingerprintText(a.text);
-                entries.push({ kind: a.kind, ref: a.ref, path: a.path, text: textFp });
-                const old = index?.find((x) => x.kind === a.kind && x.path === a.path && x.text === textFp);
+                // The processor version is part of what an artefact is carried by: an older processor's fragment is not carried.
+                entries.push({ kind: a.kind, ref: a.ref, path: a.path, text: this.tag(textFp) });
+                const old = index?.find((x) => x.kind === a.kind && x.path === a.path && x.text === this.tag(textFp));
                 const carried = old ? previous.get(keyOf(old.kind, old.ref)) : undefined;
                 const reuse = carried && old ? retarget(carried, old.ref, a.ref) : undefined;
                 if (a.kind === "openapi" || a.kind === "db_schema") {
@@ -372,6 +415,7 @@ export class AppAnalysis {
         const processed: Array<{ unit: Unit; fragment: ModelFragment }> = [];
         const failed: AnalysisResult["failed"] = [];
         const settle = async (u: Unit): Promise<ModelFragment> => {
+            u.fingerprint = this.tag(u.fingerprint);
             const k = keyOf(u.kind, u.ref);
             kept.add(k);
             const row = rowOf.get(k);
@@ -421,7 +465,10 @@ export class AppAnalysis {
         const latest = await this.intel.latest(projectId);
         const merged = merge(latest?.model, fragments, { oldRunner });
         const result: AnalysisResult = { changed: merged.changed, version: null, processed: processed.map((p) => `${p.unit.kind} ${p.unit.ref}`), failed, rules: { carried: 0, added: 0, evidenceGone: 0, leftOut: 0 } };
-        if (!merged.changed && !gone.length && !processed.length) return result;
+        if (!merged.changed && !gone.length && !processed.length) {
+            await saveValidators();
+            return result;
+        }
 
         // Fragments and indexes first: a crash after this re-processes the source next time (its row still has the old fingerprint).
         const ids = new Map<string, string>();
@@ -472,6 +519,7 @@ export class AppAnalysis {
             });
         }
         for (const r of gone) await this.deleteSource(projectId, r.id);
+        await saveValidators();
         return result;
     }
 }
@@ -522,7 +570,20 @@ export const OPENAPI_LIMITS = { bytes: 2 * 1024 * 1024, timeoutMs: 30_000 };
 
 /** The project's OpenAPI document through the guarded fetch (no redirects, public addresses only when the install blocks private ones). */
 export async function fetchOpenApiText(url: string, fetchImpl: typeof fetch = guardedFetch, signal?: AbortSignal): Promise<string> {
-    const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(OPENAPI_LIMITS.timeoutMs)]) : AbortSignal.timeout(OPENAPI_LIMITS.timeoutMs), headers: { accept: "application/json, application/yaml, text/yaml, */*" } });
+    return ((await fetchOpenApi(url, fetchImpl, signal)) as { text: string }).text;
+}
+
+/** One read of the OpenAPI document: its text and the validators that may be kept, or "not modified" when `validators` were sent and still hold. */
+export type OpenApiRead = { text: string; validators: HttpValidators | null } | { notModified: true };
+
+/** fetchOpenApiText as a conditional GET (http-reuse.ts): no cookies, no authorization, the same request headers every time. */
+export async function fetchOpenApi(url: string, fetchImpl: typeof fetch = guardedFetch, signal?: AbortSignal, validators?: HttpValidators | null): Promise<OpenApiRead> {
+    const ask = conditionalHeaders(validators);
+    const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(OPENAPI_LIMITS.timeoutMs)]) : AbortSignal.timeout(OPENAPI_LIMITS.timeoutMs), headers: { accept: "application/json, application/yaml, text/yaml, */*", ...ask } });
+    if (res.status === 304 && Object.keys(ask).length) {
+        await res.body?.cancel().catch(() => undefined);
+        return { notModified: true };
+    }
     if (!res.ok) throw new Error(`the address answered ${res.status}.`);
     const declared = Number(res.headers.get("content-length") ?? 0);
     if (declared > OPENAPI_LIMITS.bytes) throw new Error(`the document is larger than ${OPENAPI_LIMITS.bytes / 1024 / 1024} MB.`);
@@ -540,7 +601,7 @@ export async function fetchOpenApiText(url: string, fetchImpl: typeof fetch = gu
         }
         chunks.push(Buffer.from(value));
     }
-    return Buffer.concat(chunks).toString("utf8");
+    return { text: Buffer.concat(chunks).toString("utf8"), validators: validatorsOf(res) };
 }
 
 /**
@@ -598,7 +659,7 @@ export async function gatherAnalysisInputs(p: Pick<Platform, "db" | "sql" | "rep
     const git = o.git ?? (repos.length ? new GitSession({ scratchRoot: path.join(p.config.scratchDir, "intel-repos") }) : undefined);
     return {
         ...(model && app ? { exploration: { ref: String(app.url ?? model.url).slice(0, 500), model } } : {}),
-        ...(saved?.openApiUrl ? { openapi: { ref: saved.openApiUrl, read: () => (o.fetchText ? o.fetchText(saved.openApiUrl!, o.signal) : fetchOpenApiText(saved.openApiUrl!, guardedFetch, o.signal)) } } : {}),
+        ...(saved?.openApiUrl ? { openapi: { ref: saved.openApiUrl, read: (v) => (o.fetchText ? o.fetchText(saved.openApiUrl!, o.signal) : fetchOpenApi(saved.openApiUrl!, guardedFetch, o.signal, v)) } } : {}),
         requirements: requirements.map((r) => ({ ref: r.ref, title: r.title, description: r.description, acceptanceCriteria: r.acceptanceCriteria })),
         tests: {
             cases: cases.map((c) => ({ ref: c.ref, title: c.title, area: c.area || undefined, requirement: c.requirement || undefined, steps: c.steps.map((x) => ({ action: x.action, expected: x.expected || undefined })) })),
@@ -685,7 +746,9 @@ function track(db: object, projectId: string, maxMinutes: number, work: (signal:
 export async function startAnalysis(p: Pick<Platform, "db" | "sql" | "repo" | "config" | "store">, projectId: string, ownerId: string | null, o: { now?: () => string; fetchText?: (url: string, signal?: AbortSignal) => Promise<string> } = {}): Promise<{ since: string; done: Promise<AnalysisResult | undefined> }> {
     const now = o.now ?? (() => new Date().toISOString());
     if (of(running, p.db).has(projectId)) throw new HttpError(409, ANALYSIS_RUNNING);
-    const { llm, billing, blocked } = await personLlm({ sql: p.sql, config: p.config }, ownerId, projectId);
+    // The worker's exploration job analyses when it ends (analyseAfterExploration), in another process this one cannot stop: refused meanwhile.
+    if (await explorationWillAnalyse(p.sql, projectId)) throw new HttpError(409, ANALYSIS_RUNNING);
+    const { llm, billing, blocked, ai } = await personLlm({ sql: p.sql, config: p.config }, ownerId, projectId);
     const usage = usageStoreFor(p.db, p.config);
     const skip = aiSkipReason(usage, projectId);
     const usable = llm.modelName !== "unavailable" && !blocked && !skip;
@@ -695,12 +758,18 @@ export async function startAnalysis(p: Pick<Platform, "db" | "sql" | "repo" | "c
         projectId,
         p.config.JOB_MAX_MINUTES ?? 120,
         async (signal) => {
-            const meter = usable ? new JobMeter({ backend: usage, jobId: `analysis-${randomUUID()}`, projectId, billing }) : undefined;
+            const purposeId = `analysis-${randomUUID()}`;
+            const meter = usable ? new JobMeter({ backend: usage, jobId: purposeId, projectId, billing }) : undefined;
+            const note = await noteManualAnalysis(p.sql, projectId);
             try {
                 const inputs = await gatherAnalysisInputs(p, projectId, { signal, fetchText: o.fetchText });
-                return await new AppAnalysis({ sql: p.sql, store: p.store, now }).run(projectId, inputs, { ...(meter ? { llm: meter.wrap(llm) } : { noAi }), signal, createdBy: ownerId });
+                // The AI response cache sits outside the meter, as for a job: a kept answer is no model call (llm-response-cache.ts).
+                const cache = meter ? personResponseCache(p, { projectId, ai, llm, purposeId, secrets: inputs.secrets }) : null;
+                const client = meter ? (cache ? cache.wrap(llm, (c) => meter.wrap(c)) : meter.wrap(llm)) : undefined;
+                return await new AppAnalysis({ sql: p.sql, store: p.store, now }).run(projectId, inputs, { ...(client ? { llm: client } : { noAi }), signal, createdBy: ownerId });
             } finally {
                 meter?.finish();
+                await note.end();
             }
         },
         now,
@@ -708,20 +777,91 @@ export async function startAnalysis(p: Pick<Platform, "db" | "sql" | "repo" | "c
 }
 
 /**
+ * A manual analysis runs in the API process; an exploration job's analysis may run in the worker process, which cannot see the other's
+ * `running` map. So a manual analysis also keeps a note both processes see: an `ops_heartbeats` row named `analysis:<project>`
+ * (shared-state.ts), rewritten every MANUAL_ANALYSIS_BEAT_MS and removed when it ends. A note older than three beats is a crashed API's.
+ * Writing it never fails the analysis: without it the job's analysis simply does not wait (the Phase 2 behaviour).
+ */
+export const MANUAL_ANALYSIS_BEAT_MS = 15_000;
+const manualNoteName = (projectId: string) => `analysis:${projectId}`;
+
+async function noteManualAnalysis(sql: Sql, projectId: string): Promise<{ end: () => Promise<void> }> {
+    const name = manualNoteName(projectId);
+    const beat = async () => {
+        try {
+            await sql.run("INSERT INTO ops_heartbeats (name, at, pid) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET at = excluded.at, pid = excluded.pid", name, Date.now(), process.pid);
+        } catch {
+            /* no note: the job's analysis does not wait for this one */
+        }
+    };
+    await beat();
+    const timer = setInterval(() => void beat(), MANUAL_ANALYSIS_BEAT_MS);
+    timer.unref?.();
+    return {
+        end: async () => {
+            clearInterval(timer);
+            try {
+                await sql.run("DELETE FROM ops_heartbeats WHERE name = ?", name);
+            } catch {
+                /* goes stale after three beats */
+            }
+        },
+    };
+}
+
+/** True while another process's manual analysis of the project is live (its note is younger than three beats). */
+async function manualAnalysisElsewhere(sql: Sql, projectId: string, nowMs = Date.now()): Promise<boolean> {
+    try {
+        const r = await sql.get<{ at: number | string | null }>("SELECT at FROM ops_heartbeats WHERE name = ?", manualNoteName(projectId));
+        return r !== undefined && Number(r.at) >= nowMs - 3 * MANUAL_ANALYSIS_BEAT_MS;
+    } catch {
+        return false;
+    }
+}
+
+/** Waits while another process's manual analysis of the project runs; false when `signal` stopped the wait. */
+async function waitForManualElsewhere(sql: Sql, projectId: string, signal: AbortSignal, pollMs: number): Promise<boolean> {
+    while (await manualAnalysisElsewhere(sql, projectId)) {
+        if (signal.aborted) return false;
+        await new Promise<void>((resolve) => {
+            const t = setTimeout(done, pollMs);
+            function done() {
+                clearTimeout(t);
+                signal.removeEventListener("abort", done);
+                resolve();
+            }
+            signal.addEventListener("abort", done, { once: true });
+        });
+    }
+    return !signal.aborted;
+}
+
+/** True while the project has an unfinished job that analyses at its end: an exploration (job-runner.ts runs analyseAfterExploration for it). */
+async function explorationWillAnalyse(sql: Sql, projectId: string): Promise<boolean> {
+    const open = await sql.all<{ options_json: string }>(`SELECT options_json FROM generation_jobs WHERE project_id = ? AND status NOT IN (${TERMINAL_STATES.map(() => "?").join(",")})`, projectId, ...TERMINAL_STATES);
+    return open.some((r) => {
+        const o = JSON.parse(r.options_json) as JobOptions;
+        return (o.mode ?? "generate") === "generate" && !o.fromPlan && !o.requirementsOnly;
+    });
+}
+
+/**
  * The analysis an exploration job runs after it saved its model, under the job's own lease, cancel signal and time limit, with the job's
- * model client (the starter's key, already metered). A manual analysis of the same project still running is stopped first. Its failure
- * never fails the exploration: the caller reports it as a warning.
+ * model client (the starter's key, already metered). A manual analysis of the same project still running in this process is stopped
+ * first. One running in another process (the API, while this is the worker) cannot be stopped from here: this one waits for it to end,
+ * then runs and reuses what it stored (a source whose fingerprint has not changed is not processed again), so the two never run at once.
+ * Its failure never fails the exploration: the caller reports it as a warning.
  */
 export async function analyseAfterExploration(
     p: { db: object; sql: Sql; repo: Platform["repo"]; config: Platform["config"]; store: ObjectStore },
     projectId: string,
-    o: { llm?: LlmClient; noAi?: string; signal: AbortSignal; createdBy?: string | null; now?: () => string; fetchText?: (url: string, signal?: AbortSignal) => Promise<string> },
+    o: { llm?: LlmClient; noAi?: string; signal: AbortSignal; createdBy?: string | null; now?: () => string; fetchText?: (url: string, signal?: AbortSignal) => Promise<string>; pollMs?: number },
 ): Promise<{ result?: AnalysisResult; error?: string }> {
     const before = of(running, p.db).get(projectId);
     if (before) {
         before.abort.abort();
         await before.done;
-    }
+    } else if (!(await waitForManualElsewhere(p.sql, projectId, o.signal, o.pollMs ?? 2000))) return { error: ANALYSIS_STOPPED };
     const now = o.now ?? (() => new Date().toISOString());
     // Registered like a manual one: a second start is refused meanwhile, and the job's cancel or time limit stops it.
     const task = track(

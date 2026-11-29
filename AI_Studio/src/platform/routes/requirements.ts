@@ -6,6 +6,7 @@ import { classifyLlmError, describeLlmError } from "../../engine/llm/errors.js";
 import { aiNoteOf, aiOwnerOfActor, personLlm } from "../ai-config.js";
 import { currentActor } from "../auth/actor.js";
 import { JobMeter } from "../../engine/llm/metered.js";
+import { personResponseCache } from "../llm-response-cache.js";
 import { ManualCaseStore } from "../manual-case-store.js";
 import { projectSetupOf } from "../project-setup.js";
 import { extractDocumentText, REQUIREMENTS_MAX_CHARS, RequirementsDocumentError } from "../../engine/requirements/extract.js";
@@ -161,14 +162,18 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
         const pid = projectId(req);
         const text = await sourceText(req.body);
         // The asking person's chosen AI key and who pays for it (ai-config.ts): a signed-in person never reaches the server's key.
-        const { llm, billing, blocked, note: aiNote } = await personLlm(p, aiOwnerOfActor(currentActor()), pid);
+        const { llm, billing, blocked, note: aiNote, ai } = await personLlm(p, aiOwnerOfActor(currentActor()), pid);
         if (llm.modelName === "unavailable") throw new HttpError(422, blocked ?? NO_MODEL, { modelMissing: true });
         const usage = usageStoreFor(p.db, p.config);
         const skip = aiSkipReason(usage, pid);
         if (skip) throw new HttpError(409, "The AI token limit was reached, so the AI cannot read these now. Reading without AI still works.");
         // Counted against the AI budgets like a job's calls, under an id of its own (ai_usage keeps no foreign key on it).
-        const meter = new JobMeter({ backend: usage, jobId: `requirements-${randomUUID()}`, projectId: pid, billing });
-        const r = await candidatesWithAi({ config: p.config, llm: meter.wrap(llm) }, text).finally(() => meter.finish());
+        const purposeId = `requirements-${randomUUID()}`;
+        const meter = new JobMeter({ backend: usage, jobId: purposeId, projectId: pid, billing });
+        // The same text read again with the same AI key in this project gets the answer kept the first time (llm-response-cache.ts).
+        const cache = personResponseCache(p, { projectId: pid, ai, llm, purposeId });
+        const client = cache ? cache.wrap(llm, (c) => meter.wrap(c)) : meter.wrap(llm);
+        const r = await candidatesWithAi({ config: p.config, llm: client }, text).finally(() => meter.finish());
         return { ...(await preview(pid, r.candidates, r.usedAi, r.note)), ...aiNoteOf(aiNote) };
     });
 

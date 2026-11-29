@@ -4,7 +4,7 @@
  *
  * The runner's word is a hint only. A call is looked up only for an allowed id (engine/llm/response-cache-calls.ts) on a structured call
  * without tools, tool messages or images, at no sampling temperature; an answer is kept only when it is whole (finished, not refused or
- * cut), plain text, JSON that the call's own schema here reads, and needs no masking. The key is made from the call as the platform runs
+ * cut), plain text, JSON that the call's own schema here reads, from the AI's own model (not a fallback), and needs no masking. The key is made from the call as the platform runs
  * it, so a runner can only ever get back the answer to the exact question it asks, in its own job's project.
  */
 import type { z } from "zod";
@@ -92,28 +92,36 @@ export async function runnerCall<R extends RunnerResult>(
     } catch {
         return { hit: false, result: await generate() };
     }
-    const found = await cache.lookup(key);
-    if (found && typeof found.answer === "string" && answerValid(call, found.answer) !== undefined) {
+    const hit = async (): Promise<{ value: { hit: true; result: CachedRunnerResult } } | undefined> => {
+        const found = await cache.lookup(key);
+        if (!found || typeof found.answer !== "string" || answerValid(call, found.answer) === undefined) return undefined;
         cache.used(call, purpose, found);
         return {
-            hit: true,
-            result: {
-                content: [{ type: "text", text: found.answer }],
-                finishReason: { unified: "stop" },
-                usage: { inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 0, text: 0, reasoning: 0 } },
-                warnings: [],
+            value: {
+                hit: true,
+                result: {
+                    content: [{ type: "text", text: found.answer }],
+                    finishReason: { unified: "stop" },
+                    usage: { inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 0, text: 0, reasoning: 0 } },
+                    warnings: [],
+                },
             },
         };
-    }
-    // A failed or refused call throws here and keeps nothing.
-    const result = await generate();
-    const texts = result.content.filter((c) => c.type === "text");
-    const others = result.content.filter((c) => c.type !== "text" && c.type !== "reasoning");
-    // Only a whole, plain answer: finished (not cut short, filtered or refused), no tool call, something there.
-    if (result.finishReason.unified === "stop" && others.length === 0 && texts.length > 0) {
-        const text = texts.map((c) => c.text ?? "").join("");
-        const value = answerValid(call, text);
-        if (value !== undefined && cache.clean(value)) await cache.keep(key, call, text, { input: result.usage.inputTokens.total ?? 0, output: result.usage.outputTokens.total ?? 0 });
-    }
-    return { hit: false, result };
+    };
+    return cache.once<{ hit: false; result: R } | { hit: true; result: CachedRunnerResult }>(key, hit, async (answered) => {
+        // A failed or refused call throws here and keeps nothing.
+        const result = await generate();
+        const texts = result.content.filter((c) => c.type === "text");
+        const others = result.content.filter((c) => c.type !== "text" && c.type !== "reasoning");
+        // Only a whole, plain answer: finished (not cut short, filtered or refused), no tool call, something there, from the AI's own model.
+        if (result.finishReason.unified === "stop" && others.length === 0 && texts.length > 0) {
+            const text = texts.map((c) => c.text ?? "").join("");
+            const value = answerValid(call, text);
+            if (value === undefined) cache.skip("unreadable");
+            else if (!cache.answeredByOwnModel(answered.model)) cache.skip("fallback");
+            else if (!cache.clean(value)) cache.skip("masking");
+            else await cache.keep(key, call, text, { input: result.usage.inputTokens.total ?? 0, output: result.usage.outputTokens.total ?? 0 });
+        }
+        return { hit: false, result };
+    });
 }

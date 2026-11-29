@@ -7,9 +7,16 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
-import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, type A11yImpact } from "./audit.js";
+import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, WCAG_TAGS, type A11yImpact } from "./audit.js";
 
 export { A11Y_ALL_RULES_TAG } from "./audit.js";
+
+/**
+ * The rule version an audit runs (axe-core release and the WCAG tags), stamped on every generated spec's tags so results of different
+ * rule versions are never compared as one. Written out, not read from axe-core: the runner program loads axe-core only when it audits.
+ * Short enough to be a test-as-text tag (DSL_LIMITS.tag). tests/a11y-ruleset-unit.test.ts fails when the installed axe-core is another version.
+ */
+export const A11Y_RULESET = `axe-core@4.13.0 wcag ${WCAG_TAGS.map((t) => t.replace(/^wcag/, "")).join(",")}`;
 
 export interface A11yGenOptions {
     maxPages: number;
@@ -181,7 +188,7 @@ function a11ySpec(page: PageModel, type: PageType, threshold: string, allRules: 
         steps,
         expectedResults: [`No WCAG 2.0/2.1 A or AA violations with "${threshold}" impact or above`],
         testData: {},
-        tags: ["a11y", "wcag", ...(allRules ? [A11Y_ALL_RULES_TAG] : [])],
+        tags: ["a11y", "wcag", A11Y_RULESET, ...(allRules ? [A11Y_ALL_RULES_TAG] : [])],
         source: { origin: "a11y-audit" },
     };
 }

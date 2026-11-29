@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { AppModelSchema, AppVersionSchema, diffModels, RuleSchema, ruleFingerprint, workflowFingerprint, SourceRecordSchema, type AppModel, type AppVersion, type ModelDiff, type Rule, type RuleStatus, type SourceKind, type SourceStatus } from "../engine/intel/model.js";
 import type { CarriedRule, EvidenceGone } from "../engine/intel/carry-forward.js";
 import { HttpError } from "./http-error.js";
+import type { HttpValidators } from "./http-reuse.js";
 import type { Sql } from "./sql.js";
 
 export const APP_INTEL_MIGRATION = `
@@ -427,7 +428,10 @@ export class AppIntelStore {
             const fingerprint = s.fingerprint || existing?.fingerprint || "";
             if (existing) {
                 await t.run(
-                    "UPDATE app_sources SET fingerprint = ?, status = ?, processed_at = ?, error = ?, model_version_id = COALESCE(?, model_version_id) WHERE id = ?",
+                    // Validators (slot 78) belong to the fingerprint they were kept with: a new fingerprint drops them.
+                    "UPDATE app_sources SET etag = CASE WHEN fingerprint = ? THEN etag END, last_modified = CASE WHEN fingerprint = ? THEN last_modified END, fingerprint = ?, status = ?, processed_at = ?, error = ?, model_version_id = COALESCE(?, model_version_id) WHERE id = ?",
+                    fingerprint,
+                    fingerprint,
                     fingerprint,
                     s.status,
                     processedAt,
@@ -441,6 +445,20 @@ export class AppIntelStore {
             await t.run("INSERT INTO app_sources (id, project_id, kind, ref, fingerprint, status, processed_at, error, model_version_id) VALUES (?,?,?,?,?,?,?,?,?)", id, projectId, s.kind, s.ref, fingerprint, s.status, processedAt, s.error ?? null, versionId);
             return toSource((await t.get<SourceDbRow>("SELECT * FROM app_sources WHERE id = ?", id))!);
         });
+    }
+
+    /** The HTTP validators (slot 78) kept for a source fetched from an address, or null when it has none. */
+    async validators(projectId: string, kind: SourceKind, ref: string): Promise<HttpValidators | null> {
+        const r = await this.sql.get<{ etag: string | null; last_modified: string | null }>("SELECT etag, last_modified FROM app_sources WHERE project_id = ? AND kind = ? AND ref = ?", projectId, kind, ref);
+        return r && (r.etag || r.last_modified) ? { etag: r.etag, lastModified: r.last_modified } : null;
+    }
+
+    /**
+     * Keeps (or with null, clears) a source's HTTP validators, only while its stored fingerprint is `fingerprint`: validators always describe
+     * the text the stored fingerprint was taken from, so a later "not modified" answer may reuse that fingerprint's fragment.
+     */
+    async setValidators(projectId: string, kind: SourceKind, ref: string, fingerprint: string, v: HttpValidators | null): Promise<void> {
+        await this.sql.run("UPDATE app_sources SET etag = ?, last_modified = ? WHERE project_id = ? AND kind = ? AND ref = ? AND fingerprint = ?", v?.etag ?? null, v?.lastModified ?? null, projectId, kind, ref, fingerprint);
     }
 
     /** Removes a source row of this project; what is kept for it in the object store is the caller's to remove (app-analysis.ts). */

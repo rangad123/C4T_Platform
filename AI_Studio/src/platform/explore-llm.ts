@@ -60,13 +60,23 @@ interface TaskState {
     calls: number;
     /** Provider names in provider metadata, as the runner sees them ("p1"), and back. */
     aliases: Map<string, string>;
+    /** Writes an event to the task's job (best effort). */
+    emit: (e: EngineEvent) => void;
 }
 
 const tasks = new Map<string, TaskState>();
 
+/**
+ * The task's model ends: its usage is written and (N4, PHASE_3_DESIGN.md §2) what the AI response cache did for it goes to the job as a
+ * `response_cache_summary`, as a job run here says at its end. One event per task attempt that looked anything up; readers sum them.
+ */
 const finishOf = (s: TaskState): Promise<void> =>
     s.built.then(
-        (b) => b.meter?.finish(),
+        (b) => {
+            b.meter?.finish();
+            const summary = b.responseCache?.summary();
+            if (summary) s.emit(summary);
+        },
         () => undefined,
     );
 
@@ -144,6 +154,7 @@ function stateFor(p: JobLlmDeps, task: ExploreTaskRef): TaskState {
         built,
         calls: 0,
         aliases: loadAliases(p, task),
+        emit,
     };
     tasks.set(task.taskId, s);
     return s;

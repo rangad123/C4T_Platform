@@ -3,6 +3,9 @@ import { actorOf } from "../auth/access.js";
 import { AgentInputsStore } from "../agent-inputs-store.js";
 import { HttpError } from "../http-error.js";
 import { SecretBox } from "../secrets.js";
+import { TERMINAL_STATES } from "../repo.js";
+import { caseReuseOf, changedPathsOf, freshChecksOf, KNOWLEDGE_RECORDED, KNOWLEDGE_STALE, runReuseOf, staleOfRun, type ReuseEvent } from "../reuse-metrics.js";
+import { agentOfJob } from "./project-knowledge.js";
 import type { RouteCtx } from "./types.js";
 
 /**
@@ -13,8 +16,11 @@ import type { RouteCtx } from "./types.js";
  *       reused: { pages: [{ path, since }], spotChecked, expired, changed, reprobed, signIn, pagesFromMemory, understanding, requirements, memory },
  *       reuseOff: [{ reason, message }],
  *       thumbnails: { keep, count },
- *       cacheSavings?: { aiCalls, inputTokens, cacheReadTokens, cacheWriteTokens, cacheReadPercent, aiCallsSaved, savedInputTokens, savedOutputTokens }
+ *       run: { running, agentId, discoveryMs, newPages, changedPaths, stale, waited, casesReused, actionsSkipped, freshChecks },
+ *       cacheSavings?: { aiCalls, inputTokens, cacheReadTokens, cacheWriteTokens, cacheReadPercent, aiCallsSaved, savedInputTokens, savedOutputTokens, lookups, misses, notKept }
  *   }
+ *
+ * `run` is this run by the definitions of reuse-metrics.ts (null = not recorded by this run or its runner); it carries no AI figure.
  *
  * Built only from what the job recorded: its events (crawler.ts probes_reused / page_visited / reuse_off / reuse_reprobed / pages_from_memory,
  * orchestrator.ts signin_reused / understanding_reused / full_exploration, planner.ts requirements_retrieved, memory_used), the model it
@@ -25,12 +31,33 @@ import type { RouteCtx } from "./types.js";
  * job's screenshots) and only when it is this project's. `cacheSavings` is left out for anyone without `ai_studio.usage.view` (its fields
  * are cost fields too, auth/cost-hiding.ts). Another project's job is a 404.
  */
-const KINDS = ["page_visited", "probes_reused", "reuse_off", "reuse_reprobed", "pages_from_memory", "signin_reused", "understanding_reused", "full_exploration", "requirements_retrieved", "memory_used", "response_cache_hit"];
+const KINDS = [
+    "page_visited",
+    "probes_reused",
+    "reuse_off",
+    "reuse_reprobed",
+    "pages_from_memory",
+    "signin_reused",
+    "understanding_reused",
+    "full_exploration",
+    "requirements_retrieved",
+    "memory_used",
+    "response_cache_hit",
+    // Phase 3 (reuse-metrics.ts): N1, N2, the response cache summary, TCG's reused cases, waits for another run, refresh failures.
+    KNOWLEDGE_RECORDED,
+    KNOWLEDGE_STALE,
+    "response_cache_summary",
+    "cases_reused",
+    "discovery_wait",
+    "page_failed",
+];
 
 interface EventFacts {
     kind: string;
+    stage: string;
     message: string;
     data: Record<string, unknown>;
+    createdAt: string;
 }
 
 interface SitePage {
@@ -53,6 +80,14 @@ const pathOf = (url: string): string => {
     }
 };
 
+/** Answers not kept, summed over the run's cache summaries, or null when none was recorded. */
+function notKeptOf(summaries: EventFacts[]): number | null {
+    if (!summaries.length) return null;
+    let n = 0;
+    for (const e of summaries) for (const v of Object.values((e.data.notKept as Record<string, unknown> | undefined) ?? {})) n += num(v);
+    return n;
+}
+
 export function registerKnowledgeRoutes(ctx: RouteCtx): void {
     const { app, repo, p } = ctx;
 
@@ -63,7 +98,11 @@ export function registerKnowledgeRoutes(ctx: RouteCtx): void {
         if (!job || job.projectId !== id) throw new HttpError(404, "Job not found");
 
         const events: EventFacts[] = repo.db
-            .all<{ kind: string; message: string; data_json: string | null }>(`SELECT kind, message, data_json FROM agent_events WHERE job_id = ? AND kind IN (${KINDS.map(() => "?").join(",")}) ORDER BY id LIMIT 5000`, jobId, ...KINDS)
+            .all<{ kind: string; stage: string; message: string; data_json: string | null; created_at: string }>(
+                `SELECT kind, stage, message, data_json, created_at FROM agent_events WHERE job_id = ? AND kind IN (${KINDS.map(() => "?").join(",")}) ORDER BY id LIMIT 5000`,
+                jobId,
+                ...KINDS,
+            )
             .map((r) => {
                 let data: Record<string, unknown> = {};
                 try {
@@ -72,7 +111,7 @@ export function registerKnowledgeRoutes(ctx: RouteCtx): void {
                 } catch {
                     /* the message is still there */
                 }
-                return { kind: r.kind, message: r.message, data };
+                return { kind: r.kind, stage: r.stage, message: r.message, data, createdAt: r.created_at };
             });
         const of = (kind: string) => events.filter((e) => e.kind === kind);
         const last = (kind: string) => of(kind).at(-1);
@@ -155,8 +194,30 @@ export function registerKnowledgeRoutes(ctx: RouteCtx): void {
             ...of("reuse_off").map((e) => ({ reason: str(e.data.reason) ?? e.message, message: e.message })),
         ];
 
+        // This run, as reuse-metrics.ts defines it (the bench reads the same definitions). Discovery time is first to last discovery event.
+        const span = repo.db.get<{ a: string | null; b: string | null }>("SELECT MIN(created_at) AS a, MAX(created_at) AS b FROM agent_events WHERE job_id = ? AND stage = 'discovery'", jobId);
+        const facts: ReuseEvent[] = [
+            ...events.map((e) => ({ kind: e.kind, stage: e.stage, data: e.data, createdAt: e.createdAt })),
+            ...(span?.a && span.b ? [{ kind: "discovery_span", stage: "discovery", data: {}, createdAt: span.a }, { kind: "discovery_span", stage: "discovery", data: {}, createdAt: span.b }] : []),
+        ];
+        const m = runReuseOf(facts);
+        const cases = caseReuseOf(facts);
+        const agentId = agentOfJob(job) ?? null;
+        const run = {
+            running: !TERMINAL_STATES.includes(job.status),
+            agentId,
+            discoveryMs: m.discoveryMs,
+            newPages: m.newPages,
+            changedPaths: changedPathsOf(facts),
+            stale: staleOfRun(facts),
+            waited: (m.waited ?? 0) > 0,
+            casesReused: cases ? { reused: cases.reused, generated: cases.generated } : null,
+            actionsSkipped: m.actionsSkipped,
+            freshChecks: freshChecksOf(agentId ?? undefined, cases?.generated),
+        };
+
         const keep = new AgentInputsStore(repo.db, new SecretBox(p.config.dataDir, p.config.SECRET_KEY)).keepThumbnails(id);
-        const answer: Record<string, unknown> = { siteMap: { pages, from }, reused, reuseOff, thumbnails: { keep, count: pages.filter((pg) => pg.thumbnail).length } };
+        const answer: Record<string, unknown> = { siteMap: { pages, from }, reused, reuseOff, thumbnails: { keep, count: pages.filter((pg) => pg.thumbnail).length }, run };
 
         if (!hidesCost(actorOf(req))) {
             const u = repo.db.get<{ calls: number | null; i: number | null; cr: number | null; cw: number | null; cc: number | null; si: number | null; so: number | null }>(
@@ -177,6 +238,10 @@ export function registerKnowledgeRoutes(ctx: RouteCtx): void {
                 aiCallsSaved: Number(u?.cc ?? 0),
                 savedInputTokens: Number(u?.si ?? 0),
                 savedOutputTokens: Number(u?.so ?? 0),
+                // What the response cache was asked and could not answer (response_cache_summary; null when the run did not record it).
+                lookups: m.lookups,
+                misses: m.misses,
+                notKept: notKeptOf(of("response_cache_summary")),
             };
         }
         return answer;

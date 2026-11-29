@@ -130,6 +130,8 @@ export interface GenerationRequest {
      */
     riskyChecksGate?: ConcurrencyGate;
     openApiUrl?: string;
+    /** Where the project's OpenAPI document was last found (platform http-reuse.ts): tried first when there is no openApiUrl. */
+    openApiHint?: string;
     apiBaseUrl?: string;
     credentials?: { username?: string; password?: string; totpSecret?: string; apiToken?: string; apiAuthHeader?: string; oauth2?: OAuth2ClientCredentials };
     /** Named test accounts (user, admin...): used to survey what each can reach and to generate access-control checks. */
@@ -627,7 +629,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
 
                 // API discovery: OpenAPI/Swagger documents + traffic observed while crawling.
                 const apiOrigin = req.apiBaseUrl ? new URL(req.apiBaseUrl).origin : origin;
-                let probe = wantApi || wantWeb ? await probeOpenApi(session.context.request, apiOrigin, req.openApiUrl) : null;
+                let probe = wantApi || wantWeb ? await probeOpenApi(session.context.request, apiOrigin, req.openApiUrl, req.openApiHint) : null;
                 if (!probe && !req.openApiUrl) {
                     // Swagger-UI style apps fetch their own spec; try spec-looking URLs seen on the wire.
                     const ours = new Set([origin, apiOrigin]);

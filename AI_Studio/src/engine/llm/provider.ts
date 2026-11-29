@@ -21,7 +21,7 @@ import { candidates, tolerate } from "./json-tolerance.js";
 import { isResilientModel, ResilientModel, type ChainEntry, type ModelV3, type OwnKeyHandling, type ResiliencePolicy, type ResilientOptions } from "./resilience.js";
 import type { LlmPurpose } from "./usage.js";
 import type { ResponseCacheCall } from "./response-cache-calls.js";
-import { addUsage, cachePlan, promptCacheSetting, SHARED_PREFIX_TAG } from "./prompt-cache.js";
+import { addUsage, cacheKeyTag, cachePlan, promptCacheSetting, SHARED_PREFIX_TAG } from "./prompt-cache.js";
 
 export type LlmProviderId = Config["LLM_PROVIDER"];
 export const LLM_PROVIDERS: readonly LlmProviderId[] = ["anthropic", "openai", "google", "openai-compatible"];
@@ -123,6 +123,11 @@ export interface LlmClient {
          * asked in the same project within the cache's time gets the stored answer. Never changes what is sent to the model.
          */
         cacheAs?: ResponseCacheCall;
+        /**
+         * The project and call family this call belongs to (the usage meter sets it): OpenAI gets a hash of it as `promptCacheKey`, so the
+         * calls of one family share a cache shard (prompt-cache.ts). Never changes the question; other providers get nothing.
+         */
+        cacheKeyHint?: string;
     }): Promise<z.infer<T>>;
     text(args: { system: string; prompt: string; maxOutputTokens?: number; purpose?: LlmPurpose }): Promise<string>;
     /**
@@ -535,7 +540,8 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
         modelName,
         model,
         usage,
-        async object({ system, prompt, cachePrefix, schema, maxOutputTokens, items, purpose }) {
+        async object({ system, prompt, cachePrefix, schema, maxOutputTokens, items, purpose, cacheKeyHint }) {
+            const providerOptions = cacheKeyHint ? { ...PROVIDER_OPTIONS, ...cacheKeyTag(cacheKeyHint) } : PROVIDER_OPTIONS;
             const output = await structured(schema, items, purpose, (note) =>
                 retry(() =>
                     generateText({
@@ -543,7 +549,7 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
                         system,
                         ...promptWithPrefix(note ? `${prompt}\n\n${note}` : prompt, cachePrefix),
                         maxOutputTokens,
-                        providerOptions: PROVIDER_OPTIONS,
+                        providerOptions,
                         maxRetries,
                         output: Output.object({ schema: requestSchema(schema) }),
                     }),

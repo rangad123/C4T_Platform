@@ -21,6 +21,8 @@ import { inProcessClient, ok, remoteClient, type PlatformClient } from "../clien
 import type { EntryResult } from "../run.js";
 import { appVersion, BENCH_APPS, benchApp, requirementsDocument, type BenchApp } from "./apps.js";
 import { CATALOGUE_FILE, isExtension, isUnreachable, loadCatalogue, loadCatalogueVersion, type Catalogue } from "./catalogue.js";
+import { ARMS } from "./repeat/run.js";
+import type { Arm } from "./repeat/report.js";
 import { catalogueRoles, plannedTestsLeft, runBenchmark, runUsageSoFar, type BenchReset } from "./controller.js";
 import { calibrationOf, estimate, estimateLines, loadPrices, tokenLimitsLeft } from "./cost.js";
 import { engineVersion, promptFingerprints, writeBaseline } from "./record.js";
@@ -79,6 +81,9 @@ export const BENCH_USAGE = `Usage: node scripts/eval.mjs bench [options]
   --isolated-replays         replay each finding alone, in a job of its own, on a freshly started app (every replay stage; slower, no AI)
   --verify-attempts <n>      verify each app's findings as the platform does after a job, n attempts each (1 to 5; AI explains open classes), and keep what
                              it left in the result (bench-report --verification scores it)
+  --warm-run <arm>           explore each app's project once first, unscored, so the scored run has caching in play: on (reuse and
+                             caches on) or off (them off, and the scored run explores everything again); run both arms for a matched
+                             pair (same seeds, catalogue and level); the warm run's AI use is left out of the numbers
   --port-base <n>            first port for the apps (default 5291)
   --prices <file>            price table: [{ "model", "inputPerMTok", "outputPerMTok", "cachedInputPerMTok"?, "cacheWritePerMTok"?, "note"? }] in US dollars
   --approved-budget-usd <n>  the most this run may spend (required with a real AI model; 0 for a free model); AI work stops at it
@@ -113,6 +118,7 @@ interface Args {
     dirtyStart?: boolean;
     dataChangesOff?: boolean;
     verifyAttempts?: number;
+    warmRun?: Arm;
     portBase: number;
     prices?: string;
     budget?: number;
@@ -175,6 +181,11 @@ export function parseBenchArgs(argv: string[]): Args {
         else if (k === "--dirty-start") a.dirtyStart = true;
         else if (k === "--data-changes-off") a.dataChangesOff = true;
         else if (k === "--verify-attempts") a.verifyAttempts = whole(1, 5);
+        else if (k === "--warm-run") {
+            const w = value();
+            if (w !== "on" && w !== "off") throw new Error("--warm-run is on or off");
+            a.warmRun = w;
+        }
         else if (k === "--port-base") a.portBase = whole(1024, 65000);
         else if (k === "--prices") a.prices = path.resolve(value());
         else if (k === "--approved-budget-usd") {
@@ -199,7 +210,8 @@ export function parseBenchArgs(argv: string[]): Args {
     }
     if (a.dataChangesOff && a.allowDataChanges) throw new Error("--data-changes-off cannot be combined with --allow-data-changes or --max");
     if (a.dataDir && path.resolve(a.dataDir) === path.resolve(REPO_ROOT, "data")) throw new Error("--data-dir must not be the platform's own ./data folder");
-    if (!a.out) a.out = path.join(REPO_ROOT, "eval/results", defaultOutName(a.mode, a.login));
+    if (a.warmRun && a.baseline) throw new Error("--warm-run cannot be recorded as the baseline");
+    if (!a.out) a.out = path.join(REPO_ROOT, "eval/results", `${defaultOutName(a.mode, a.login)}${a.warmRun ? `-warm-${a.warmRun}` : ""}`);
     if (a.layersOnly) {
         a.catalogue ??= "2026-11-21.1";
         a.roles ??= "catalogue";
@@ -395,7 +407,9 @@ export async function benchMain(argv: string[], deps: BenchDeps = {}): Promise<n
             // platform's own default stays off.
             // The risky checks (C8, C3e; Q4) run on the benchmark's own platform only, against its loopback apps.
             // --data-changes-off: neither, so no risky-check gate and no data operators (L9/L12 gate-off trial).
-            const started = await startPlatform(dataDir, args.dataChangesOff ? { ...env, EXPLORE_DATA_OPERATORS: "false", BENCH_RISKY_CHECKS: "false" } : { ...env, EXPLORE_DATA_OPERATORS: "true", BENCH_RISKY_CHECKS: "true" }, deps);
+            // --warm-run: the arm's switches (repeat/run.ts ARMS), the same ones the repeat bench uses.
+            const armEnv = args.warmRun ? ARMS[args.warmRun].env : {};
+            const started = await startPlatform(dataDir, args.dataChangesOff ? { ...env, ...armEnv, EXPLORE_DATA_OPERATORS: "false", BENCH_RISKY_CHECKS: "false" } : { ...env, ...armEnv, EXPLORE_DATA_OPERATORS: "true", BENCH_RISKY_CHECKS: "true" }, deps);
             stop = started.stop;
             client = started.client;
             platform = started.platform;
@@ -430,6 +444,7 @@ export async function benchMain(argv: string[], deps: BenchDeps = {}): Promise<n
                 ...(args.db ? { database: args.db } : {}),
                 ...(args.dirtyStart ? { dirtyStart: true } : {}),
                 ...(args.dataChangesOff ? { dataChangesOff: true } : {}),
+                ...(args.warmRun ? { warmRun: args.warmRun } : {}),
                 ...configLimits(args).options,
             };
             config = {
@@ -466,6 +481,7 @@ export async function benchMain(argv: string[], deps: BenchDeps = {}): Promise<n
             const est = estimate({ apps: fresh, ...(continued.length ? { continued } : {}), maxScenarios: limits.maxScenarios, authoringMaxSteps: limits.authoringMaxSteps, ...(previous ? { previous } : {}) });
             const price = prices?.find((p) => p.model === model) ?? prices?.find((p) => model.endsWith(p.model) || p.model.endsWith(model));
             for (const line of estimateLines({ ...est, ...withCost(est, price) })) log(line);
+            if (args.warmRun) log(`Warm run (${args.warmRun}): one more exploration per app before the scored one, stopping at its plan (not in the estimate above).`);
             if (price?.note) log(`Price: ${price.note}.`);
             if (args.dailyCallCap !== undefined && est.mid.calls > args.dailyCallCap) log(`The likely ${est.mid.calls.toLocaleString("en-US")} calls are more than the daily cap of ${args.dailyCallCap}: the run will stop at the cap and continue with --resume.`);
             if (args.estimateOnly) return 0;
@@ -531,6 +547,7 @@ export async function benchMain(argv: string[], deps: BenchDeps = {}): Promise<n
             ...(args.db ? { database: args.db === "bench-data" ? { kind: "bench-data" as const } : { kind: "bench-sqlite" as const, dir: path.join(dataDir, "bench-db") } } : {}),
             ...configLimits(args).run,
             ...(args.verifyAttempts !== undefined ? { verify: verifierOf(platform, args.verifyAttempts, deps.root) } : {}),
+            ...(args.warmRun ? { warmRun: { scored: ARMS[args.warmRun].repeat } } : {}),
         });
 
         const kept = await client.call("POST", "/api/eval/runs", run);

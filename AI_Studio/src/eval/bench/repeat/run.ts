@@ -6,8 +6,11 @@
  *   on   reuse and caches on (ARMS.on.env); the repeat run is an ordinary exploration;
  *   off  reuse and caches off (ARMS.off.env); the repeat run also asks for everything to be explored again (`fullExploration`) without site memory.
  * A trial, per app and arm: the benchmark app starts fresh (its data reset, the understanding seed sent), a new project is made, and the
- * app is explored and planned twice in it through a loopback proxy (change-proxy.ts): the cold run, then the repeat run. Between them the
- * health checks are created from the cold run's plan (no AI), which is when the product keeps site memory (keepKnowledge). With a change
+ * app is explored and planned twice in it through a loopback proxy (change-proxy.ts): the cold run, then the repeat run. Between them
+ * only the app's data is reset to the cold run's start (no AI): an exploration that stops at its plan keeps what it learned (site memory,
+ * page knowledge, cached answers) when it ends, as the product does, so every AI call of a trial is in one of the two measured runs (Phase
+ * 2 created tests from the plan in between, which with a real model authored operator tests: 100–230 unmeasured calls per trial arm; that
+ * step is gone). With a change
  * (the regression trial, the default), one page's HTML is changed between the two runs, and the repeat run must report it (its stored
  * model of that page differs from the cold run's). The arms alternate within every trial (on first in odd trials, off first in even ones).
  *
@@ -35,6 +38,7 @@ import type { PriceRow } from "../schema.js";
 import { INPUTS_DIR } from "../understanding/answer-key.js";
 import { requirementsOf, seedApp } from "../understanding/run.js";
 import { ChangeProxy, PAGE_CHANGES, type PageChange } from "./change-proxy.js";
+import { runReuseOf, type ReuseEvent } from "../../../platform/reuse-metrics.js";
 import { buildRepeatReport, renderRepeatMd, type Arm, type RepeatTrial, type RunMetrics } from "./report.js";
 
 /**
@@ -223,19 +227,24 @@ async function untilDone(client: PlatformClient, jobId: string, what: string, de
     }
 }
 
-/**
- * The step between the runs that keeps what the cold run learned, as the product does: site memory is saved when tests are created from
- * a plan (an exploration that only plans saves none). The plan's ideas are left out and only the health checks are made (no AI), so this
- * costs no AI call; it is not part of either run's measures.
- */
-async function keepKnowledge(side: Side, projectId: string, planJobId: string, ideas: string[], deps: RepeatDeps): Promise<void> {
-    const off = Object.fromEntries(["accessibility", "securityChecks", "performanceChecks", "loadChecks", "inputChecks", "visionChecks", "contractChecks", "accessChecks", "visual"].map((k) => [k, false]));
-    const started = ok(await side.client.call("POST", `/api/projects/${projectId}/plans/${planJobId}/create`, { targets: ["web"], excludeIdeas: ideas, healthChecks: true, ...off }), "Creating the health checks from the plan");
-    await untilDone(side.client, String(started.jobId), "the creation from the plan", deps);
+/** Distinct routes of a stored model: each path's id-like segments (holding a digit) folded to ":id", the query left out. */
+export function routesOf(model: Pick<AppModel, "pages">): number {
+    return new Set(model.pages.map((p) => (p.path.split("?")[0] || "/").split("/").map((seg) => (/\d/.test(seg) ? ":id" : seg)).join("/"))).size;
+}
+
+/** Every event of a job (the route returns 500 a page). */
+async function allEvents(client: PlatformClient, jobId: string): Promise<ReuseEvent[]> {
+    const out: ReuseEvent[] = [];
+    for (let after = 0; ; ) {
+        const page = ok(await client.call("GET", `/api/test-generation/${jobId}/events?after=${after}`), "Reading the exploration's events") as Array<ReuseEvent & { id: number }>;
+        out.push(...page);
+        if (page.length < 500) return out;
+        after = page[page.length - 1]!.id;
+    }
 }
 
 /** One exploration and plan of the project; its measures, the stored model, the job and its idea ids. */
-async function exploreOnce(side: Side, projectId: string, body: Record<string, unknown>, deps: RepeatDeps): Promise<{ metrics: RunMetrics; model: AppModel; jobId: string; ideas: string[] }> {
+async function exploreOnce(side: Side, projectId: string, body: Record<string, unknown>, deps: RepeatDeps): Promise<{ metrics: RunMetrics; model: AppModel; jobId: string }> {
     const { client, platform } = side;
     const before = await projectUsage(client, projectId);
     const t0 = Date.now();
@@ -243,7 +252,7 @@ async function exploreOnce(side: Side, projectId: string, body: Record<string, u
     const jobId = String(started.jobId);
     await untilDone(client, jobId, "the exploration", deps);
     const clientMs = Date.now() - t0;
-    const events = ok(await client.call("GET", `/api/test-generation/${jobId}/events`), "Reading the exploration's events") as Array<{ kind: string }>;
+    const events = await allEvents(client, jobId);
     // The analysis after the exploration is metered under the project, maybe a moment after the job ends: wait until it has settled.
     let after = await projectUsage(client, projectId);
     for (let i = 0; i < 20; i++) {
@@ -261,7 +270,6 @@ async function exploreOnce(side: Side, projectId: string, body: Record<string, u
     return {
         model,
         jobId,
-        ideas: loaded.plan.scenarios.map((x) => x.scenarioId),
         metrics: {
             wallMs,
             aiCalls: after.calls - before.calls,
@@ -272,9 +280,12 @@ async function exploreOnce(side: Side, projectId: string, body: Record<string, u
             cacheWriteTokens: after.cacheWriteTokens - before.cacheWriteTokens,
             cost,
             pages: model.pages.length,
+            routes: routesOf(model),
             scenarios: loaded.plan.scenarios.length,
             requirementsCovered: Number(row?.counters.requirementsCovered ?? 0),
             reuseEvents: events.filter((e) => REUSE_EVENTS.has(e.kind)).length,
+            // The same definitions the product's run card and Workspace use (PHASE_3_DESIGN.md §4).
+            reuse: runReuseOf(events),
         },
     };
 }
@@ -311,7 +322,10 @@ async function runTrial(
             ...(o.deps.exploration ?? {}),
         };
         const cold = await exploreOnce(side, projectId, exploration, o.deps);
-        await keepKnowledge(side, projectId, cold.jobId, cold.ideas, o.deps);
+        // The app's data back to how the cold run found it: records the cold run created (bench-shop's orders, each its own detail page)
+        // would otherwise count as pages the repeat run found, and the arms create different numbers of them (P3-B).
+        await o.host.reset();
+        await seedApp(o.host.url, account, o.app.understanding?.seed);
         proxy.changed = Boolean(o.change);
         const repeat = await exploreOnce(side, projectId, { ...exploration, ...ARMS[side.arm].repeat }, o.deps);
         proxy.changed = false;

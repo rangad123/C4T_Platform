@@ -102,8 +102,8 @@ const CALLS: Array<[string, string, z.ZodTypeAny]> = [
     // analyzer.ts: `schema` is LinkedAnalysisSchema or AnalysisSchema; the split asks for slices of the linked one.
     ["src/engine/understanding/analyzer.ts", "schema", LinkedAnalysisSchema],
     ["src/engine/understanding/analyzer.ts", "schema", AnalysisSchema],
-    ["src/engine/understanding/analyzer.ts", "screensSchema", linked.pick({ siteType: true, purpose: true, features: true, pagePurposes: true, authenticationMechanisms: true })],
-    ["src/engine/understanding/analyzer.ts", "linked.pick({ journeys: true })", linked.pick({ journeys: true })],
+    ["src/engine/understanding/analyzer.ts", "partSchema(area)", linked.pick({ siteType: true, purpose: true, features: true, pagePurposes: true, authenticationMechanisms: true })],
+    ["src/engine/understanding/analyzer.ts", "journeysSchema", linked.pick({ journeys: true })],
     ["src/engine/validation/invariants.ts", "InvariantAnswerSchema", InvariantAnswerSchema],
     ["src/engine/validation/repair.ts", "TriageSchema", TriageSchema],
     ["src/engine/validation/repair.ts", "ApiRepairSchema", ApiRepairSchema],

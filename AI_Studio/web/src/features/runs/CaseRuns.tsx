@@ -26,7 +26,8 @@ import "./runs.css";
  */
 export function CaseRuns({ id, jobsPath }: { id: string; /** Whose runs to count: the agent's own in the Agent Workspace (W3 review M2); default every run of the project. */ jobsPath?: string }) {
     const project = useFetch<ProjectDetail>(`/projects/${id}`);
-    const jobs = useFetch<Job[]>(jobsPath ?? `/projects/${id}/jobs`, (d) => (d?.some((j) => isActive(j.status)) ? 3000 : null));
+    // An agent's runs list adds what each run reused in one line (routes/agent-workspace.ts reuseLine).
+    const jobs = useFetch<Array<Job & { reuseLine?: string | null }>>(jobsPath ?? `/projects/${id}/jobs`, (d) => (d?.some((j) => isActive(j.status)) ? 3000 : null));
     const anyActive = Boolean(jobs.data?.some((j) => isActive(j.status)));
     const outcome = useCaseOutcome(id, null, (o) => anyActive || Boolean(o?.runs.some((r) => r.status === "running")));
     const live = useProjectStream(id, anyActive, () => {
@@ -96,6 +97,11 @@ export function CaseRuns({ id, jobsPath }: { id: string; /** Whose runs to count
                                 <p className="t-secondary" data-testid="case-run-line">
                                     {caseRunLine(r)}
                                 </p>
+                                {j?.reuseLine && (
+                                    <p className="t-meta" data-testid="run-reuse-line">
+                                        {j.reuseLine}
+                                    </p>
+                                )}
                                 {j && isActive(j.status) && live.live && live.latestByJob[r.jobId] && <p className="t-meta">{live.latestByJob[r.jobId]}</p>}
                                 {problems.map((e) => (
                                     <Callout key={e.title + e.body} tone={j?.status === "FAILED" ? "danger" : "warning"} title={e.title}>

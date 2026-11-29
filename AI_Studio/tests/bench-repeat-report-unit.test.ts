@@ -4,6 +4,7 @@
  * the "no loss" checks (pages, test ideas, requirements covered, the changed page reported), and when a series cannot be judged.
  */
 import { describe, expect, it } from "vitest";
+import { routesOf } from "../src/eval/bench/repeat/run.js";
 import { buildRepeatReport, median, renderRepeatMd, REPEAT_TARGETS, type RepeatTrial, type RunMetrics } from "../src/eval/bench/repeat/report.js";
 
 const run = (o: Partial<RunMetrics> = {}): RunMetrics => ({ wallMs: 10_000, aiCalls: 10, cachedCalls: 0, inputTokens: 50_000, outputTokens: 5_000, cacheReadTokens: 0, cacheWriteTokens: 0, cost: null, pages: 8, scenarios: 20, requirementsCovered: 6, reuseEvents: 0, ...o });
@@ -106,5 +107,41 @@ describe("the repeat-run report", () => {
         const r = buildRepeatReport({ apps: ["bench-shop"], trials: series({ inputTokens: 40_000, cacheReadTokens: 10_000 }, {}), repeat: 5 });
         expect(r.apps[0]!.arms.on.repeat.cacheReadShare.median).toBeCloseTo(0.25);
         expect(r.apps[0]!.arms.off.repeat.cacheReadShare.median).toBe(0);
+    });
+
+    it("counts stale incidents per arm: the page had changed but the repeat run's model still showed it as before", () => {
+        const r = buildRepeatReport({ apps: ["bench-shop"], trials: series({ aiCalls: 2, wallMs: 2_000 }, { aiCalls: 10, wallMs: 10_000 }, { change: { on: false, off: true } }), repeat: 5 });
+        expect(r.apps[0]!.staleIncidents).toEqual({ on: 5, off: 0 });
+        expect(renderRepeatMd(r)).toMatch(/Stale incidents \(the page had changed but the repeat run's model still showed it as before\): 5 with reuse on, 0 with it off/);
+        const clean = buildRepeatReport({ apps: ["bench-shop"], trials: series({ aiCalls: 6, wallMs: 7_000 }, { aiCalls: 10, wallMs: 10_000 }, { change: { on: true, off: true } }), repeat: 5 });
+        expect(clean.apps[0]!.staleIncidents).toEqual({ on: 0, off: 0 });
+        // A change that was not applied is no incident: nothing had changed.
+        const trials = series({ aiCalls: 6, wallMs: 7_000 }, { aiCalls: 10, wallMs: 10_000 }, { change: { on: true, off: true } });
+        trials[0] = { ...trials[0]!, change: { id: "fewer-fields", applied: false, seen: false } };
+        expect(buildRepeatReport({ apps: ["bench-shop"], trials, repeat: 5 }).apps[0]!.staleIncidents).toEqual({ on: 0, off: 0 });
+    });
+
+    it("reports the reuse measures over the runs that counted them, and 'not counted' where none did", () => {
+        const reuse = (o: Partial<NonNullable<RunMetrics["reuse"]>>): RunMetrics["reuse"] => ({ pagesVisited: 10, pagesReused: 0, routeReuse: 0, interactionReuse: 0, newPages: null, actionsSkipped: 0, discoveryMs: 4000, lookups: null, misses: null, waited: 0, ...o });
+        const r = buildRepeatReport({ apps: ["bench-shop"], trials: series({ reuse: reuse({ pagesReused: 8, routeReuse: 0.9, interactionReuse: 0.8, actionsSkipped: 40, discoveryMs: 1500, lookups: 20, misses: 6 }) }, { reuse: reuse({}) }), repeat: 5 });
+        const on = r.apps[0]!.arms.on.repeat.reuse;
+        expect(on.pagesReused).toEqual({ median: 8, min: 8, max: 8, counted: 5 });
+        expect(on.newPages).toBeNull();
+        expect(r.apps[0]!.arms.off.repeat.reuse.lookups).toBeNull();
+        const md = renderRepeatMd(r);
+        expect(md).toMatch(/\| Route reuse \(known pages started from ÷ visited\) \| 90% \(90%–90%\) \| 0% \(0%–0%\) \|/);
+        expect(md).toMatch(/\| Response-cache misses \| 6 \(6–6\) \| not counted \|/);
+        expect(md).toMatch(/\| New pages recorded \| not counted \| not counted \|/);
+        // Trial files from before Phase 3 have no reuse measures: no reuse table, and the rest is unchanged.
+        expect(renderRepeatMd(buildRepeatReport({ apps: ["bench-shop"], trials: series({}, {}), repeat: 5 }))).not.toMatch(/Reuse \(repeat runs\)/);
+    });
+
+    it("routes fold id-like path segments, so detail pages of records a run created count once", () => {
+        const pages = ["/", "/orders", "/orders/ord-1000", "/orders/ord-1004", "/orders/ord-1005?tab=lines", "/products/p1", "/products/p2", "/login?next=%2Fcart", "/login"].map((path) => ({ path }));
+        expect(routesOf({ pages } as never)).toBe(5);
+        const r = buildRepeatReport({ apps: ["bench-shop"], trials: series({ routes: 9 }, { routes: 9 }), repeat: 5 });
+        expect(r.apps[0]!.arms.on.repeat.routes.median).toBe(9);
+        // Trial files from before Phase 3 have no route count: their page count stands in.
+        expect(buildRepeatReport({ apps: ["bench-shop"], trials: series({}, {}), repeat: 5 }).apps[0]!.arms.on.repeat.routes.median).toBe(8);
     });
 });

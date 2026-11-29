@@ -366,12 +366,13 @@ export function configuredLlmForJob(deps: AiDeps & { db: Db; emit?: (e: EngineEv
 }
 
 /** The client for a model call outside a job (a route), for the person acting: with who pays, and the sentence when it cannot run. */
-export async function personLlm(p: AiDeps, ownerId: string | null, projectId?: string | null): Promise<{ llm: LlmClient; billing: UsageBilling; blocked?: string; note?: string }> {
+export async function personLlm(p: AiDeps, ownerId: string | null, projectId?: string | null): Promise<{ llm: LlmClient; billing: UsageBilling; blocked?: string; note?: string; ai: WorkAi }> {
     const ai = await resolveAiFor(p, ownerId, projectId);
     // Said to the person themselves: the route puts it in its answer (aiNoteOf).
     const note = ai.note ? { note: PROJECT_MODEL_FALLBACK_YOU } : {};
-    if (ai.source === "server") return { llm: createLlmClientOrUnavailable(p.config), billing: ai.billing, ...note };
-    return { llm: clientOfConfiguration(p, ai), billing: ai.billing, ...(ai.blocked ? { blocked: ai.blocked } : {}), ...note };
+    // `ai`: which AI this is, for the AI response cache's identity (llm-response-cache.ts personResponseCache); never sent to anyone.
+    if (ai.source === "server") return { llm: createLlmClientOrUnavailable(p.config), billing: ai.billing, ...note, ai };
+    return { llm: clientOfConfiguration(p, ai), billing: ai.billing, ...(ai.blocked ? { blocked: ai.blocked } : {}), ...note, ai };
 }
 
 /**

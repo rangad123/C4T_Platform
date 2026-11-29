@@ -13,7 +13,7 @@ import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../src/config.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations } from "../src/engine/a11y/audit.js";
-import { A11Y_ALL_RULES_TAG, a11yFinding, generateA11ySpecs } from "../src/engine/a11y/specs.js";
+import { A11Y_ALL_RULES_TAG, A11Y_RULESET, a11yFinding, generateA11ySpecs } from "../src/engine/a11y/specs.js";
 import { launchChromium } from "../src/engine/discovery/browser.js";
 import { renderScript } from "../src/engine/generators/index.js";
 import { TestSpecSchema, type Locator, type TestSpec } from "../src/engine/spec/schema.js";
@@ -88,7 +88,7 @@ describe("generateA11ySpecs", () => {
             ["/", "/login", "/join", "/contact", "/products", "/products/1", "/account", "/about"].map((url) => expect.objectContaining({ action: "navigate", url })),
         );
         const home = specs[0]!;
-        expect(home).toMatchObject({ kind: "web", type: "accessibility", category: "Accessibility", priority: "high", tags: ["a11y", "wcag"], source: { origin: "a11y-audit" } });
+        expect(home).toMatchObject({ kind: "web", type: "accessibility", category: "Accessibility", priority: "high", tags: ["a11y", "wcag", A11Y_RULESET], source: { origin: "a11y-audit" } });
         expect(home.steps[1]).toMatchObject({ action: "assert", check: "a11y", expected: "serious" });
         expect(specs.find((s) => (s.steps[0] as { url: string }).url === "/about")!.priority).toBe("low");
         // Every draft is a valid canonical spec.

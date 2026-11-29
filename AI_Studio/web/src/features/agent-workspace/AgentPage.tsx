@@ -5,6 +5,7 @@ import { friendlyError, isActive } from "../../lib/labels";
 import { BadgeKey } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
 import { routes, type AgentTab } from "../../lib/router";
+import { ExplorerKnowledge } from "../explore/ExplorerKnowledge";
 import { CandidateFindings } from "../runs/CandidateFindings";
 import { RunDetail } from "../runs/RunDetail";
 import { RelTime } from "../runs/RunTime";
@@ -61,6 +62,9 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                     <div className="stack">
                         {view && <AgentReportView key={`${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}
                         {view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} />}
+                        {/* What this run knew and reused (RunDetail has it already); it shows itself only when the run recorded something.
+                            Not on a Test Case Generation run: its page shows only what it added to the tree (founder, case-agent-run-ui OLD_RUN_WORDS). */}
+                        {view?.Run && agentId !== "test-generation" && <ExplorerKnowledge projectId={id} jobId={runId} />}
                     </div>
                 ) : view?.Runs ? (
                     <view.Runs projectId={id} />
@@ -164,6 +168,11 @@ function AgentRuns({ projectId, agentId }: { projectId: string; agentId: string 
                         {j.headline && runStatusOf(j) !== "not-started" && (
                             <p className="ws-run-headline" data-testid="run-headline">
                                 {j.headline}
+                            </p>
+                        )}
+                        {j.reuseLine && (
+                            <p className="ws-run-headline t-meta" data-testid="run-reuse-line">
+                                {j.reuseLine}
                             </p>
                         )}
                     </li>

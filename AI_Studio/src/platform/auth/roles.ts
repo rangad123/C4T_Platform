@@ -176,6 +176,9 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/jobs/:jobId/frame": "read",
     // What the explorer knows (routes/knowledge.ts): its cost and cache figures are left out without ai_studio.usage.view.
     "GET /api/projects/:id/jobs/:jobId/knowledge": "read",
+    // The project's shared knowledge, the same for every member (routes/project-knowledge.ts); asking for pages to be looked at again changes what the next run does.
+    "GET /api/projects/:id/knowledge": "read",
+    "POST /api/projects/:id/knowledge/refresh": "ai_studio.tests.generate",
     "GET /api/projects/:id/stream": "read",
     "GET /api/projects/:id/storage": "read",
     "GET /api/projects/:id/performance": "read",

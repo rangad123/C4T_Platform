@@ -12,6 +12,8 @@
  *                 page, or the off arm made no AI call (nothing to compare against).
  */
 
+import type { RunReuse } from "../../../platform/reuse-metrics.js";
+
 export interface RunMetrics {
     wallMs: number;
     aiCalls: number;
@@ -24,11 +26,26 @@ export interface RunMetrics {
     /** Priced from the run's price table; null without one. */
     cost: number | null;
     pages: number;
+    /**
+     * Distinct routes in the stored model: paths with every id-like segment (one holding a digit) folded, the query left out. Detail pages
+     * of records a run created itself (bench-shop's /orders/ord-NNNN) count once, so this compares discovery, not app data (P3-B's
+     * reading of Phase 2's 14.5 against 18 pages). Missing on older trial files (read as `pages`).
+     */
+    routes?: number;
     scenarios: number;
     requirementsCovered: number;
     /** Events of the run that say something was reused (memory, unchanged pages, cached answers). */
     reuseEvents: number;
+    /**
+     * Knowledge & Caching Phase 3, from the run's events through reuse-metrics.ts runReuseOf (the definitions the product shows; rates
+     * 0–1). Missing on older
+     * trial files; null when the run recorded nothing to count it from ("not counted", never 0).
+     */
+    reuse?: RunReuse;
 }
+
+export const REUSE_MEASURES = ["pagesVisited", "pagesReused", "routeReuse", "interactionReuse", "newPages", "actionsSkipped", "discoveryMs", "lookups", "misses", "waited"] as const satisfies ReadonlyArray<keyof RunReuse>;
+type ReuseMeasure = (typeof REUSE_MEASURES)[number];
 
 export type Arm = "on" | "off";
 
@@ -54,8 +71,9 @@ export interface Spread {
     min: number;
     max: number;
 }
-type Measure = Exclude<keyof RunMetrics, "cost"> | "cost" | "cacheReadShare";
-export type ArmSummary = Record<Measure, Spread> & { trials: number };
+type Measure = Exclude<keyof RunMetrics, "reuse"> | "cacheReadShare";
+/** A reuse measure over the runs that counted it; null when none did. */
+export type ArmSummary = Record<Measure, Spread> & { trials: number; reuse: Record<ReuseMeasure, (Spread & { counted: number }) | null> };
 
 export interface AppReport {
     app: string;
@@ -64,6 +82,11 @@ export interface AppReport {
     savings: { aiCalls: number | null; wallMs: number | null; inputTokens: number | null };
     noLoss: { ok: boolean; lost: string[] };
     change?: { trials: number; applied: number; seenOn: number; seenOff: number };
+    /**
+     * Stale incidents: repeat runs where the page had changed (the change applied) but the run's model still showed the old page, so
+     * old knowledge was treated as current. Counted per arm; any on the on arm is a reason the series misses.
+     */
+    staleIncidents?: Record<Arm, number>;
 }
 
 export interface RepeatReport {
@@ -84,11 +107,17 @@ export function median(xs: number[]): number | null {
 
 const spread = (xs: number[]): Spread => (xs.length ? { median: median(xs)!, min: Math.min(...xs), max: Math.max(...xs) } : { median: 0, min: 0, max: 0 });
 
-const MEASURES: Measure[] = ["wallMs", "aiCalls", "cachedCalls", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "cost", "pages", "scenarios", "requirementsCovered", "reuseEvents", "cacheReadShare"];
+const MEASURES: Measure[] = ["wallMs", "aiCalls", "cachedCalls", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "cost", "pages", "routes", "scenarios", "requirementsCovered", "reuseEvents", "cacheReadShare"];
 
 function summary(runs: RunMetrics[]): ArmSummary {
-    const value = (r: RunMetrics, m: Measure): number => (m === "cacheReadShare" ? (r.inputTokens ? r.cacheReadTokens / r.inputTokens : 0) : m === "cost" ? (r.cost ?? 0) : r[m]);
-    return { trials: runs.length, ...(Object.fromEntries(MEASURES.map((m) => [m, spread(runs.map((r) => value(r, m)))])) as Record<Measure, Spread>) };
+    const value = (r: RunMetrics, m: Measure): number => (m === "cacheReadShare" ? (r.inputTokens ? r.cacheReadTokens / r.inputTokens : 0) : m === "cost" ? (r.cost ?? 0) : m === "routes" ? (r.routes ?? r.pages) : r[m]);
+    const reuse = Object.fromEntries(
+        REUSE_MEASURES.map((m) => {
+            const xs = runs.map((r) => r.reuse?.[m]).filter((x): x is number => typeof x === "number");
+            return [m, xs.length ? { ...spread(xs), counted: xs.length } : null];
+        }),
+    ) as ArmSummary["reuse"];
+    return { trials: runs.length, ...(Object.fromEntries(MEASURES.map((m) => [m, spread(runs.map((r) => value(r, m)))])) as Record<Measure, Spread>), reuse };
 }
 
 const saving = (on: number, off: number): number | null => (off > 0 ? 1 - on / off : null);
@@ -144,7 +173,8 @@ export function buildRepeatReport(o: { apps: string[]; trials: RepeatTrial[]; re
             if (change.seenOn < appliedOn) reasons.push(`${app}: the changed page was reported in ${change.seenOn} of ${appliedOn} repeat runs with reuse on.`);
             if (change.seenOff < appliedOff) reasons.push(`${app}: the changed page was reported in ${change.seenOff} of ${appliedOff} repeat runs with reuse off.`);
         }
-        return { app, arms, savings, noLoss: { ok: lost.length === 0, lost }, ...(change ? { change } : {}) };
+        const staleIncidents = change ? { on: withChange.filter((t) => t.arm === "on" && t.change!.applied && !t.change!.seen).length, off: withChange.filter((t) => t.arm === "off" && t.change!.applied && !t.change!.seen).length } : undefined;
+        return { app, arms, savings, noLoss: { ok: lost.length === 0, lost }, ...(change ? { change } : {}), ...(staleIncidents ? { staleIncidents } : {}) };
     });
     const verdict = inconclusive ? "inconclusive" : reasons.length ? "misses" : "meets";
     return { apps, repeat: o.repeat, complete: failed.length === 0, verdict, reasons, notes };
@@ -152,6 +182,27 @@ export function buildRepeatReport(o: { apps: string[]; trials: RepeatTrial[]; re
 
 const cell = (s: Spread, digits = 0) => `${s.median.toFixed(digits)} (${s.min.toFixed(digits)}–${s.max.toFixed(digits)})`;
 const savedCell = (x: number | null, word: string) => (x === null ? "–" : x >= 0 ? `${pct(x)} ${word}` : `${pct(-x)} more`);
+
+const reuseCell = (s: (Spread & { counted: number }) | null, rate: boolean) => (s ? (rate ? `${pct(s.median)} (${pct(s.min)}–${pct(s.max)})` : cell(s)) : "not counted");
+const REUSE_LABELS: Record<ReuseMeasure, string> = {
+    pagesVisited: "Pages visited",
+    pagesReused: "Pages reused (not tried again)",
+    routeReuse: "Route reuse (known pages started from ÷ visited)",
+    interactionReuse: "Element and interaction reuse (pages reused ÷ visited)",
+    newPages: "New pages recorded",
+    actionsSkipped: "Browser actions avoided (estimate: probe actions of reused pages)",
+    discoveryMs: "Discovery time (ms)",
+    lookups: "Response-cache lookups",
+    misses: "Response-cache misses",
+    waited: "Waited for another run (duplicate work prevented)",
+};
+
+/** The repeat runs' reuse measures (reuse-metrics.ts), on against off; "not counted" where no run recorded it. */
+function reuseRows(on: ArmSummary, off: ArmSummary): string[] {
+    if (!REUSE_MEASURES.some((m) => on.reuse?.[m] || off.reuse?.[m])) return [];
+    const rate = (m: ReuseMeasure) => m === "routeReuse" || m === "interactionReuse";
+    return ["| Reuse (repeat runs) | On | Off |", "|---|---|---|", ...REUSE_MEASURES.map((m) => `| ${REUSE_LABELS[m]} | ${reuseCell(on.reuse?.[m] ?? null, rate(m))} | ${reuseCell(off.reuse?.[m] ?? null, rate(m))} |`), ""];
+}
 
 export function renderRepeatMd(r: RepeatReport): string {
     const lines = [
@@ -178,13 +229,16 @@ export function renderRepeatMd(r: RepeatReport): string {
             `| Cache-read share | ${cell(on.cacheReadShare, 2)} | ${cell(off.cacheReadShare, 2)} | |`,
             `| Cost (USD) | ${cell(on.cost, 4)} | ${cell(off.cost, 4)} | |`,
             `| Pages found | ${cell(on.pages)} | ${cell(off.pages)} | |`,
+            `| Routes found (ids folded) | ${cell(on.routes)} | ${cell(off.routes)} | |`,
             `| Test ideas | ${cell(on.scenarios)} | ${cell(off.scenarios)} | |`,
             `| Requirements covered | ${cell(on.requirementsCovered)} | ${cell(off.requirementsCovered)} | |`,
             `| Reuse events | ${cell(on.reuseEvents)} | ${cell(off.reuseEvents)} | |`,
             "",
             `Cold runs: AI calls ${cell(a.arms.on.cold.aiCalls)} (on) and ${cell(a.arms.off.cold.aiCalls)} (off); time ${cell(a.arms.on.cold.wallMs)} ms and ${cell(a.arms.off.cold.wallMs)} ms.`,
             ...(a.change ? [`Changed page: applied in ${a.change.applied} of ${a.change.trials} trials; reported by ${a.change.seenOn} repeat runs with reuse on and ${a.change.seenOff} with it off.`] : []),
+            ...(a.staleIncidents ? [`Stale incidents (the page had changed but the repeat run's model still showed it as before): ${a.staleIncidents.on} with reuse on, ${a.staleIncidents.off} with it off.`] : []),
             "",
+            ...reuseRows(on, off),
         );
     }
     if (r.reasons.length) lines.push("## Why", "", ...r.reasons.map((x) => `- ${x}`), "");

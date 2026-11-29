@@ -116,6 +116,61 @@ Turning it off: **Explore everything again** for one exploration (`fullExplorati
 in Settings for every exploration. **Forget what we learned** clears the notes, so the next exploration starts from scratch. Each run's
 **What the explorer knows** view ([explorer-knowledge.md](explorer-knowledge.md)) lists what was reused and why reuse went off.
 
+## Shared page knowledge (accumulates across runs)
+
+Every exploration also records the pages it visited in the project's shared page knowledge (table `page_knowledge`, migration slot 77,
+`src/platform/knowledge-store.ts`). Unlike the notes above, it is per page and it accumulates: a run upserts the pages it visited and
+leaves every other page as it was, so a smaller run (another agent, fewer pages) forgets nothing.
+
+* **One record per page and sign-in**: the project, the site, the access context (signed out, or signed in as the project's account,
+  kept as a short hash and never as the username), the page address and its route pattern, the locale, the page reader's version,
+  the fingerprints, the structure (headings, form fields without values, controls, links), what the probes found and the endpoints the
+  page caused. Never stored: sign-ins, cookies, page text, accessibility snapshots, screenshots, timings, typed values, and the pages only
+  other test accounts reached. Everything is masked with the run's secrets and the shared patterns.
+* **The same for every member**: there is no person column. A page one person's run found is known to everyone's next run.
+* **Only for the same sign-in**: a signed-out run never gets the pages or endpoints a signed-in run saw, and one account never gets
+  another's.
+* **Fresh or stale**: a visit with the same fingerprints confirms a page; a different one replaces it and marks it changed. Only that
+  page changes: other pages, the API document and the notes of other pages stay valid. A page that answers an error is marked with why;
+  one that answers 401 or 403 is kept as an access boundary ("refused for this sign-in"), with no content. A page from another page
+  reader version, not seen for 30 days, or marked for a refresh is stale: the next crawl still starts from it, but tries its probes again.
+* **Limits**: at most 2,000 pages per project (the least recently confirmed go first), at most 32 KB a page (a bigger one is kept without
+  its probe results).
+* **Forget what we learned** deletes it too. The counts are in `GET /api/projects/:id/knowledge` (below).
+* A crawl without page understanding (the understanding benchmark's baseline) reads less of each page and keeps nothing here.
+
+### Knowledge and reuse on the Workspace (Phase 3)
+
+`GET /api/projects/:id/knowledge` (read access) answers every member with the same figures, per page (a page's rows of every sign-in
+merged), never with structure, probe results, endpoints, fingerprints or sign-in hashes:
+
+```
+{
+  status: "empty" | "fresh" | "needs-look",
+  summary: { pages, routes, understood, reusable, fresh, stale, staleBy: { refresh, notSeen, detector, gone, refused }, signedIn, visitor,
+             updatedAt, updatedBy: { agentId, agentName, jobId } | null },
+  pages: [{ pageKey, path, title, route, state: "fresh" | "stale", reason?, updatedAt, changedAt?, signedIn, visitor }], pagesMore,
+  activity: [{ at, jobId, agentId, agentName, line }],        // ≤ 10, newest first, the project's runs of the last 30 days
+  byAgent: [{ agentId, agentName, jobId, at, line }],          // each agent's latest finished run
+  duplicatesPrevented,                                         // runs that waited for another run exploring the site (30 days)
+  cacheSavings?: { window, appLevel: { callsAvoided, callsMade, lookups, misses, savedInputTokens, savedOutputTokens },
+                   provider: { cacheReadTokens, cacheWriteTokens, inputTokens, readPercent },
+                   estimate: { appLevelUsd, providerUsd, unpricedModels, personalKeyRowsLeftOut, method } | null }
+}
+```
+
+* A page is fresh only when every row of it is; its `reason` is the first stale row's, and a refusal says "refused for a sign-in" with no
+  account. `understood` is the pages the site-memory notes describe; `reusable` the fresh pages with probe results a later crawl reuses.
+* `cacheSavings` is shown only to people with `ai_studio.usage.view` (the shared cost filter removes it for others). It keeps two kinds
+  apart and never adds them: **answers reused** (calls the response cache answered, no model call) and the **provider prompt cache**
+  (tokens the provider read or wrote; those calls were made and billed). Money is only an estimate, with its method: a model without a
+  price is counted in `unpricedModels`, never as $0, and work paid by a personal key is left out of money (its model is not shown to
+  others). A figure with no data is `null` ("not counted").
+* `POST /api/projects/:id/knowledge/refresh { pageKey? }` (`ai_studio.tests.generate`) → `{ marked }`: marks one page (its rows of every
+  sign-in) or every page stale with "refresh asked on <date>". No person is named. It starts no run; the next run of any agent looks at
+  those pages again. An unknown page is a `404`; an archived project is refused. There is no delete, no cache clearing and no TTL control.
+* Every definition is in `src/platform/reuse-metrics.ts` (also used by the job route, the agent runs list and the repeat bench).
+
 ## Plan-only explorations and Runs
 
 * **Plan-only explorations save the notes too.** An exploration that only plans (no tests run) saves the pages, journeys and endpoints
@@ -160,6 +215,8 @@ in Settings for every exploration. **Forget what we learned** clears the notes, 
   more-than-half rule), `types.ts` (zod schemas, limits), `distill.ts` (AppModel → record, scrubbing, fingerprints, size cap),
   `diff.ts` (change summary), `context.ts` (bounded prompt section), `session.ts` (one run's use of memory; the orchestrator calls
   `openMemory`, `noteCrawl`, `context`, `analysed`, `remember`).
+* Shared page knowledge: `src/platform/knowledge-store.ts` (`staleOf`, `pageList`, `counts` for the routes), `routes/project-knowledge.ts`,
+  `reuse-metrics.ts`; tests `tests/project-knowledge-route.test.ts`, `tests/knowledge-refresh-route.test.ts`, `tests/reuse-metrics-unit.test.ts`.
 * Platform: `src/platform/memory-store.ts` (migration, save/load/forget), `src/platform/routes/memory.ts`; `RepoSink` implements the
   optional `loadMemory` / `saveMemory` of `GenerationSink`. `RunnerDeps.makeLlm` lets tests hand the worker a scripted model double.
 * UI: `web/src/features/memory/` (`SiteMemoryCard.tsx`), hooked into `ProjectOverview.tsx` and `NewProject.tsx`.

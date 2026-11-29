@@ -210,13 +210,19 @@ const CANDIDATE_PATHS = [
     "/.well-known/openapi.json",
 ];
 
-/** Try an explicit spec URL first, then well-known locations. Returns the first valid spec found. */
+/**
+ * Try an explicit spec URL first, then well-known locations. Returns the first valid spec found. `hint` (where the project's spec was
+ * last found) is tried before the well-known locations, only on this origin; it saves the guessing, never the fetch.
+ */
 export async function probeOpenApi(
     request: APIRequestContext,
     origin: string,
     explicitUrl?: string,
+    hint?: string,
 ): Promise<{ url: string; parsed: ParsedOpenApi } | null> {
-    const candidates = explicitUrl ? [explicitUrl] : CANDIDATE_PATHS.map((p) => origin + p);
+    const known = CANDIDATE_PATHS.map((p) => origin + p);
+    const onOrigin = hint && URL.canParse(hint) && new URL(hint).origin === origin ? hint : undefined;
+    const candidates = explicitUrl ? [explicitUrl] : onOrigin ? [onOrigin, ...known.filter((u) => u !== onOrigin)] : known;
     for (const url of candidates) {
         try {
             const res = await request.get(url, { timeout: 6_000, failOnStatusCode: false });

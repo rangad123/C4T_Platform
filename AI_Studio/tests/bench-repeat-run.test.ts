@@ -154,6 +154,13 @@ describe("a scripted series", () => {
         const off = result.trials.find((t: { arm: string }) => t.arm === "off");
         expect(on.repeat.reuseEvents).toBeGreaterThan(0);
         expect(off.repeat.reuseEvents).toBe(0);
+        // Phase 3: the reuse measures, read from the run's events with the product's own definitions (reuse-metrics.ts runReuseOf).
+        expect(on.repeat.reuse.pagesVisited).toBeGreaterThan(1);
+        expect(on.repeat.reuse.routeReuse).toBeGreaterThan(0);
+        expect(on.repeat.reuse.lookups).toBeGreaterThan(0);
+        expect(off.repeat.reuse.pagesVisited).toBeGreaterThan(1);
+        expect(off.repeat.reuse.routeReuse ?? 0).toBe(0);
+        expect(off.repeat.reuse.pagesReused).toBeNull();
         // The AI response cache: the on arm's repeat run asked the model less, answering the same questions from the cold run's answers;
         // the off arm's kept and used none. Nothing was lost for it.
         expect(on.repeat.cachedCalls).toBeGreaterThan(0);
@@ -169,6 +176,7 @@ describe("a scripted series", () => {
         expect(result.report.verdict).toBe("inconclusive");
         const md = fs.readFileSync(path.join(out, file.replace(/\.json$/, ".md")), "utf8");
         expect(md).toMatch(/Verdict: inconclusive/);
+        expect(md).toMatch(/\| Route reuse \(known pages started from ÷ visited\) \| \d+%/);
         expect(md).toMatch(/at least 5 each are needed/);
         expect(md).toMatch(/the account page no longer has the Default delivery address field/);
         expect(fs.existsSync(path.join(out, "trials", "bench-shop-on-1.json"))).toBe(true);

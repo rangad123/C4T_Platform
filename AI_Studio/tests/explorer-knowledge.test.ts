@@ -188,7 +188,7 @@ describe("what the explorer knows, from a recorded exploration", () => {
 
     it("shows the cache figures to a person who may see AI usage, and leaves them out for one who may not", async () => {
         const seen = (await knowledge("t-usage")).body;
-        expect(seen.cacheSavings).toEqual({ aiCalls: 3, inputTokens: 10_000, cacheReadTokens: 6000, cacheWriteTokens: 1500, cacheReadPercent: 60, aiCallsSaved: 2, savedInputTokens: 4200, savedOutputTokens: 700 });
+        expect(seen.cacheSavings).toEqual({ aiCalls: 3, inputTokens: 10_000, cacheReadTokens: 6000, cacheWriteTokens: 1500, cacheReadPercent: 60, aiCallsSaved: 2, savedInputTokens: 4200, savedOutputTokens: 700, lookups: null, misses: null, notKept: null });
         const viewer = await knowledge("t-viewer");
         expect(viewer.status).toBe(200);
         expect(viewer.body).not.toHaveProperty("cacheSavings");

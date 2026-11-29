@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-76 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 76;
+-- Equal to SQLite migration slots 1-78 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 78;
 -- later slots are written in the portable subset. tests/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -1866,7 +1866,9 @@ CREATE TABLE app_sources (
     status TEXT NOT NULL,
     processed_at TEXT,
     error TEXT,
-    model_version_id TEXT REFERENCES app_model_versions(id) ON DELETE SET NULL
+    model_version_id TEXT REFERENCES app_model_versions(id) ON DELETE SET NULL,
+    etag TEXT,
+    last_modified TEXT
 );
 CREATE UNIQUE INDEX idx_app_sources_ref ON app_sources (project_id, kind, ref);
 
@@ -2014,4 +2016,44 @@ CREATE TABLE project_agent_settings (
     updated_by TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (project_id, agent_id)
+);
+
+CREATE TABLE page_knowledge (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL,
+    access TEXT NOT NULL,
+    page_key TEXT NOT NULL,
+    route TEXT NOT NULL,
+    locale TEXT NOT NULL DEFAULT '',
+    env TEXT NOT NULL DEFAULT 'chromium-desktop',
+    detector BIGINT NOT NULL,
+    page_type TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    depth BIGINT NOT NULL,
+    status BIGINT NOT NULL,
+    fp TEXT NOT NULL,
+    ufp TEXT NOT NULL,
+    structure_json TEXT NOT NULL,
+    probes_json TEXT,
+    apis_json TEXT NOT NULL DEFAULT '[]',
+    via_from TEXT,
+    via_label TEXT,
+    probed_at TEXT,
+    reuses BIGINT NOT NULL DEFAULT 0,
+    first_seen_at TEXT NOT NULL,
+    validated_at TEXT NOT NULL,
+    changed_at TEXT,
+    stale_reason TEXT,
+    job_id TEXT,
+    size_bytes BIGINT NOT NULL,
+    PRIMARY KEY (project_id, origin, access, page_key)
+);
+CREATE INDEX idx_page_knowledge_validated ON page_knowledge (project_id, validated_at);
+
+CREATE TABLE knowledge_claims (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    claim_key TEXT NOT NULL,
+    job_id TEXT NOT NULL REFERENCES generation_jobs(id) ON DELETE CASCADE,
+    claimed_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, claim_key)
 );

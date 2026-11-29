@@ -31,3 +31,17 @@
 .pf-label { color: var(--text-primary); font-weight: var(--fw-medium); }
 .pf-detail { margin: 4px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .pf-diagnostics pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: 12px; }
+
+/* Knowledge and reuse (KnowledgeReuse.tsx). */
+.ws-kr-head { margin-bottom: 0; flex-wrap: wrap; }
+.ws-kr-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.ws-kr-list li { overflow-wrap: anywhere; }
+.ws-kr-list a { text-decoration: underline; text-underline-offset: 2px; }
+.ws-kr-pages { list-style: none; margin: 0; padding: 0; display: grid; }
+.ws-kr-pages li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--border-default); min-width: 0; }
+.ws-kr-pages li:last-child { border-bottom: 0; }
+.ws-kr-path { font-family: var(--font-mono); font-size: var(--type-body-sm-size); overflow-wrap: anywhere; color: var(--text-primary); }
+.ws-kr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.ws-kr-savings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
+.ws-kr-block { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--border-default); border-radius: var(--radius-card); }
+.ws-kr-eyebrow { margin: 0; font-family: var(--font-mono); font-size: var(--type-eyebrow-size); letter-spacing: var(--type-eyebrow-tracking); text-transform: uppercase; font-weight: var(--fw-medium); color: var(--text-secondary); }

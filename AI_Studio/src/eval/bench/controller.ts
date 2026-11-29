@@ -101,6 +101,13 @@ export interface BenchOptions {
      * `source` is the app's source folder (its server script's folder, relative to the repository root): the code source of root cause.
      */
     verify?: (projectId: string, jobIds: string[], findingTests: ReadonlySet<string> | undefined, source: string, reset?: BenchReset) => Promise<Verification>;
+    /**
+     * `--warm-run` (Knowledge & Caching Phase 3): each app's project is explored once first, unscored (`exploration` alone, stopping at its
+     * plan, which keeps what it learned), so the scored exploration runs with that knowledge and those cached answers in play. `scored` is
+     * added to the scored exploration only (the off arm's "explore everything again"). The warm run's AI use and time are left out of the
+     * app's numbers; the scorer is unchanged.
+     */
+    warmRun?: { scored: Record<string, unknown> };
 }
 
 export interface BenchOutcome {
@@ -236,6 +243,7 @@ async function benchApp(
     const pass = `BENCH_${key}_PASSWORD`;
     const entry: CorpusEntry = { id: app.id, kind: "web", url: host.url, ...(app.credentials ? { credentials: { username: user, password: pass } } : {}) };
     let collected: Collected | undefined;
+    let warm: Warm | undefined;
     const run = await runCorpus(client, { name: `benchmark-${o.mode}`, entries: [entry] }, {
         repeat: o.repeat,
         planOnly: false,
@@ -246,7 +254,7 @@ async function benchApp(
         env: app.credentials ? { [user]: app.credentials.username, [pass]: app.credentials.password } : {},
         pollMs: o.pollMs,
         jobTimeoutMs: o.jobTimeoutMs,
-        exploration: o.exploration,
+        exploration: o.warmRun ? { ...o.exploration, ...o.warmRun.scored } : o.exploration,
         onCreated: ({ at, tests }) => {
             collected = { at, tests: tests as TestRow[] };
         },
@@ -259,6 +267,10 @@ async function benchApp(
             if (roles?.length) {
                 ok(await client.call("PUT", `/api/projects/${projectId}/roles`, { roles }), "Setting the test accounts");
                 log(`  test accounts: ${roles.map((r) => r.name).join(", ")}`);
+            }
+            if (o.warmRun) {
+                const body = { url: host.url, plan: true, ...(app.credentials ? { credentials: { username: app.credentials.username, password: app.credentials.password } } : {}), ...o.exploration };
+                warm = await warmExploration(client, projectId, body, o, signal, log, benchStart);
             }
         },
     });
@@ -283,8 +295,55 @@ async function benchApp(
             ? { aiCalls: e.metrics.aiCalls, inputTokens: e.metrics.inputTokens, outputTokens: e.metrics.outputTokens, cost: e.metrics.cost, cacheReadTokens: e.usage?.cacheReadTokens ?? 0, cacheWriteTokens: e.usage?.cacheWriteTokens ?? 0 }
             : recorded;
     if (stopped) return { result: await stoppedResult(client, app, seeded, o, projectId, jobs, usage, stopped, log) };
-    return judgeApp(client, host, app, seeded, o, log, benchStart, t0, projectId, jobs, usage, e.metrics?.flaky ?? 0, e.status === "done" ? e : undefined, [], collected);
+    const caveats = warm ? [`Warm run first (job ${warm.jobId}, not scored): ${warm.usage.aiCalls} AI calls and ${Math.round(warm.ms / 1000)} s, left out of these numbers.`] : [];
+    return judgeApp(client, host, app, seeded, o, log, benchStart, t0 + (warm?.ms ?? 0), projectId, jobs, usage, e.metrics?.flaky ?? 0, e.status === "done" ? e : undefined, caveats, collected, warm?.usage);
 }
+
+type Warm = { jobId: string; usage: Usage; ms: number };
+
+/**
+ * `--warm-run`: one exploration of the project, stopping at its plan, before the scored one; then the project's AI use once it has settled
+ * (the analysis after an exploration is metered under the project a moment after the job ends). Everything the project used so far is the
+ * warm run's, so the app's numbers take it off. A failed warm run stops the app: a scored run without it would not be matched.
+ */
+export async function warmExploration(client: PlatformClient, projectId: string, body: Record<string, unknown>, o: Pick<BenchOptions, "jobTimeoutMs" | "pollMs">, signal: AbortSignal, log: (s: string) => void, benchStart: string): Promise<Warm> {
+    const t0 = Date.now();
+    log("  warm run (one exploration first, not scored)...");
+    const started = ok(await client.call("POST", `/api/projects/${projectId}/test-generation`, body), "Starting the warm run");
+    const end = Date.now() + (o.jobTimeoutMs ?? 45 * 60_000);
+    for (;;) {
+        const j = ok(await client.call("GET", `/api/test-generation/${started.jobId}`), "Reading the warm run");
+        if (j.status === "FAILED") throw new Error(`The warm run failed: ${j.error ?? "no reason given"}`);
+        if (DONE.includes(j.status)) break;
+        if (signal.aborted || Date.now() > end) {
+            await client.call("DELETE", `/api/test-generation/${started.jobId}`).catch(() => undefined);
+            throw new Error(signal.aborted ? "Stopped during the warm run." : "The warm run took too long and was stopped.");
+        }
+        await sleep(o.pollMs ?? 1000);
+    }
+    const ms = Date.now() - t0;
+    const from = (Number.isNaN(Date.parse(benchStart)) ? new Date() : new Date(benchStart)).toISOString().slice(0, 10);
+    const read = async () => addTotals(noUsage(), ok(await client.call("GET", `/api/usage?projectId=${encodeURIComponent(projectId)}&from=${from > today() ? today() : from}&to=${today()}`), "Reading the warm run's AI use")?.totals ?? {});
+    let usage = await read();
+    for (let i = 0; i < 20; i++) {
+        await sleep(Math.min(o.pollMs ?? 1000, 500));
+        const again = await read();
+        if (again.aiCalls === usage.aiCalls) break;
+        usage = again;
+    }
+    log(`  warm run: ${usage.aiCalls} AI calls in ${Math.round(ms / 1000)} s (not scored)`);
+    return { jobId: String(started.jobId), usage, ms };
+}
+
+/** `a` less `b`, field by field (the warm run's use taken off an app's). */
+export const lessUsage = (a: Usage, b: Usage): Usage => ({
+    aiCalls: Math.max(0, a.aiCalls - b.aiCalls),
+    inputTokens: Math.max(0, a.inputTokens - b.inputTokens),
+    outputTokens: Math.max(0, a.outputTokens - b.outputTokens),
+    cacheReadTokens: Math.max(0, a.cacheReadTokens - b.cacheReadTokens),
+    cacheWriteTokens: Math.max(0, a.cacheWriteTokens - b.cacheWriteTokens),
+    cost: a.cost === null ? null : Math.max(0, a.cost - (b.cost ?? 0)),
+});
 
 /**
  * The app's requirements document, imported into the project before it is explored, the way an owner does on the Requirements tab: the
@@ -414,7 +473,7 @@ export async function plannedTestsLeft(client: PlatformClient, prev: BenchAppRes
 }
 
 /** Judge an app's finished tests: replay the findings with and without the defects, attribute them, and work out the numbers. */
-async function judgeApp(client: PlatformClient, host: BenchAppHost, app: BenchApp, seeded: string[], o: BenchOptions, log: (s: string) => void, benchStart: string, t0: number, projectId: string, jobs: AppJobs, usage: Usage, flaky: number, entry: EntryResult | undefined, caveats: string[], collected?: Collected): Promise<{ entry?: EntryResult; result: BenchAppResult }> {
+async function judgeApp(client: PlatformClient, host: BenchAppHost, app: BenchApp, seeded: string[], o: BenchOptions, log: (s: string) => void, benchStart: string, t0: number, projectId: string, jobs: AppJobs, usage: Usage, flaky: number, entry: EntryResult | undefined, caveats: string[], collected?: Collected, warm?: Usage): Promise<{ entry?: EntryResult; result: BenchAppResult }> {
     const call = async (method: "GET" | "POST", url: string, what: string, body?: unknown) => ok(await client.call(method, url, body), what);
     const now = (await call("GET", `/api/projects/${projectId}/tests`, "Reading the tests")) as TestRow[];
     // Judged on the statuses (and reasons) the creation left, not what the harness's rerun made of them: a defect test in review becomes
@@ -533,7 +592,9 @@ async function judgeApp(client: PlatformClient, host: BenchAppHost, app: BenchAp
     const extensionSeeds = seeded.filter((id) => catalogue.get(id)?.set === "extension");
     // A seed seen only in the stored data is reachable only in a trial with a database back end (spec 4.4, D-a/D-b).
     const unreachable = seeded.filter((id) => catalogue.has(id) && isUnreachable(catalogue.get(id)!, !!o.database));
-    const spent = await spentOf(client, projectId, benchStart, usage);
+    const all = await spentOf(client, projectId, benchStart, usage);
+    // The usage records hold the warm run as well; the jobs' own figures (the fallback) never did.
+    const spent = warm && all !== usage ? lessUsage(all, warm) : all;
     const inputs = {
         seeded: seeded.filter((id) => !extensionSeeds.includes(id)),
         findings,
