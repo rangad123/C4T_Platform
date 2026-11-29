@@ -14,6 +14,12 @@ import {
 } from '@/components/admin/ProjectBugAnalytics'
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
+import {
+  ProjectTriagePanel,
+  TRIAGE_TAB,
+  seesProjectTriage,
+} from '@/components/triage/workspace/ProjectTriage'
+import { loadInsights } from '@/components/triage/workspace/load'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
   StatusBadge,
@@ -128,6 +134,7 @@ const SECTIONS = [
   { value: 'features', label: 'Features', icon: 'layout-grid' },
   { value: 'testing', label: 'Test reports', icon: 'test-tube-diagonal' },
   { value: 'bugs', label: 'Bugs', icon: 'clipboard-check' },
+  TRIAGE_TAB,
   { value: 'settings', label: 'Settings', icon: 'shield-alert' },
 ] as const
 
@@ -250,7 +257,14 @@ export default async function ProjectDetailPage({
    * than an exact match against a fixed value.
    */
   const isExploratory = (buildDetail?.testType ?? '').toLowerCase().includes('exploratory')
-  const visibleSections = isExploratory ? SECTIONS.filter((s) => s.value !== 'testing') : SECTIONS
+  const showsTriage = seesProjectTriage(
+    user,
+    project.managers.map((m) => m.manager.id),
+  )
+  const visibleSections = SECTIONS.filter(
+    (s) =>
+      !(isExploratory && s.value === 'testing') && (showsTriage || s.value !== TRIAGE_TAB.value),
+  )
   const section = resolveSection(visibleSections, resolvedSearchParams.section)
   const bugPage = parsePage(resolvedSearchParams.bugPage)
   /*
@@ -358,6 +372,7 @@ export default async function ProjectDetailPage({
         : Promise.resolve(null),
     ])
   const bugAnalytics = await bugAnalyticsPromise
+  const triageInsights = section === 'triage' ? await loadInsights(project.id) : null
 
   /**
    * The badge catalogue, for the award modal's options. Seeded platform
@@ -2740,6 +2755,10 @@ export default async function ProjectDetailPage({
             />
           )}
         </>
+      ) : null}
+
+      {triageInsights ? (
+        <ProjectTriagePanel insights={triageInsights} portal="admin" projectId={project.id} />
       ) : null}
 
       {section === 'settings' ? (

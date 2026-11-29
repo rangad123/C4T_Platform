@@ -10,7 +10,7 @@ import { Table } from '@/components/ds/admin/Table'
 import { TriageOverview } from '@/components/triage/workspace/TriageOverview'
 import { backlogColumns } from '@/components/triage/workspace/backlog-columns'
 import { apiQuery, parseWorkspaceQuery, FIX_ORDER_NOTE } from '@/components/triage/workspace/query'
-import { overviewTiles } from '@/components/triage/workspace/tiles'
+import { countsLine, overviewTiles } from '@/components/triage/workspace/tiles'
 import type { IssueListRow, TriageInsights } from '@/lib/triage/types'
 
 const P = 'cprojectaaaaaaaaaaaaaaaa1'
@@ -50,40 +50,45 @@ const insights: TriageInsights = {
 const OPEN = 'NEW,NEEDS_INFO,CONFIRMED,IN_PROGRESS,REOPENED'
 const LIVE = 'NEW,NEEDS_INFO,CONFIRMED,IN_PROGRESS,FIXED,RETESTING,VERIFIED,REOPENED,NOT_A_BUG'
 
-test('each Overview tile shows its own named count and links where §3.1 says', () => {
+test('five tiles, the decision queue first; each shows its own count and links to a list that filters', () => {
   const tiles = overviewTiles(counts, 'admin', P)
   const ws = (qs: string) => `/app/admin/triage?projectId=${P}&${qs}`
   const expected: [string, number, string][] = [
-    ['Unique issues', 11, ws(`status=${encodeURIComponent(LIVE)}`)],
-    ['New reports', 22, `/app/admin/bugs?projectId=${P}&status=NEW`],
-    ['Critical or high priority', 33, ws('sort=fixOrder')],
-    ['Duplicate reports', 44, ws('sort=fixOrder')],
-    ['Awaiting review', 55, ws(`status=${encodeURIComponent(OPEN)}`)],
-    ['Recurring', 66, ws('sort=lastReportedAt')],
-    ['Fixed', 77, ws(`status=${encodeURIComponent('FIXED,RETESTING,VERIFIED')}`)],
+    ['Needs a decision', 55, ws(`status=${encodeURIComponent(OPEN)}`)],
+    ['Critical or high', 33, ws(`priority=${encodeURIComponent('P0,P1')}`)],
     ['Reopened', 88, ws('status=REOPENED')],
+    ['Fixed or retesting', 77, ws(`status=${encodeURIComponent('FIXED,RETESTING,VERIFIED')}`)],
+    ['New reports', 22, `/app/admin/bugs?projectId=${P}&status=NEW`],
   ]
   assert.deepEqual(
     tiles.map((t) => [t.label, t.value, t.href]),
     expected,
   )
+  // Unique issues and duplicates are one line, not tiles.
+  assert.equal(countsLine(counts), '11 issues · 55 reports · 44 duplicates grouped')
+  assert.equal(countsLine({ ...counts, total: 1, duplicateReports: 0 }), '1 issue · 1 report')
+  // The tile link parses back to the P0,P1 filter the API takes.
+  assert.equal(parseWorkspaceQuery({ projectId: P, priority: 'P0,P1' }).priority, 'P0,P1')
+  assert.equal(parseWorkspaceQuery({ projectId: P, priority: 'P0,P9' }).priority, undefined)
   // The customer portal links into its own pages.
   assert.ok(overviewTiles(counts, 'customer', P).every((t) => t.href.startsWith('/app/customer/')))
 })
 
-test('the Overview renders the tiles and the three history lists, with the window', () => {
+test('the Overview renders the tiles, then the three history lists inside one closed Patterns disclosure', () => {
   const html = renderToStaticMarkup(
     <TriageOverview insights={insights} portal="customer" projectId={P} />,
   )
-  for (const n of [11, 22, 33, 44, 55, 66, 77, 88]) assert.match(html, new RegExp(`>${n}<`))
-  assert.doesNotMatch(html, />101</, 'open is not a tile')
+  for (const n of [22, 33, 55, 77, 88]) assert.match(html, new RegExp(`>${n}<`))
+  for (const n of [101, 11, 44, 66])
+    assert.doesNotMatch(html, new RegExp(`>${n}<`), `${n} is not a tile`)
+  assert.match(html, /<details[^>]*><summary>Patterns in the last 90 days<\/summary>/)
   assert.match(html, /Often affected areas/)
   assert.match(html, /Checkout/)
   assert.match(html, /Repeated environments/)
   assert.match(html, /Browser: Safari/)
   assert.match(html, /Came back/)
   assert.match(html, /href="\/app\/customer\/triage\/cissueaaaaaaaaaaaaaaaaaa1"/)
-  assert.match(html, /In the last 90 days/)
+  assert.equal((html.match(/last 90 days/g) ?? []).length, 1, 'the window is said once')
 })
 
 test('an empty history list is hidden', () => {
@@ -97,7 +102,7 @@ test('an empty history list is hidden', () => {
       projectId={P}
     />,
   )
-  assert.doesNotMatch(html, /Often affected areas|Repeated environments|Came back/)
+  assert.doesNotMatch(html, /Often affected areas|Repeated environments|Came back|Patterns/)
 })
 
 const row: IssueListRow = {
@@ -122,23 +127,11 @@ const row: IssueListRow = {
   fixRank: 5,
 }
 
-test('the backlog renders all 11 columns from one row', () => {
+test('the issue list renders its 8 columns from one row', () => {
   const cols = backlogColumns()
   assert.deepEqual(
     cols.map((c) => c.header),
-    [
-      'Bug',
-      'Severity',
-      'Priority',
-      'Confidence',
-      'Status',
-      'Affected functionality',
-      'Duplicates',
-      'Reporters',
-      'Assigned to',
-      'First reported',
-      'Last reported',
-    ],
+    ['Issue', 'Status', 'Priority', 'Severity', 'Assigned to', 'Area', 'Reports', 'Last reported'],
   )
   const html = renderToStaticMarkup(
     <Table
@@ -155,13 +148,13 @@ test('the backlog renders all 11 columns from one row', () => {
   assert.match(html, /P1 high/)
   assert.doesNotMatch(html, /P2 medium/)
   assert.equal((html.match(/suggested</g) ?? []).length, 1)
-  assert.match(html, />62%</)
+  assert.doesNotMatch(html, /62%/, 'confidence stays on the issue page')
   assert.match(html, /Needs information/)
   assert.match(html, /Payments, UPI \+2/)
-  assert.match(html, />7</)
-  assert.match(html, />3</)
+  // 7 duplicates + the first report = 8 reports, from 3 testers.
+  assert.match(html, />8 · 3 testers</)
   assert.match(html, /Unassigned/)
-  assert.match(html, /1 Nov 2026/)
+  assert.doesNotMatch(html, /1 Nov 2026/, 'first reported is a sort, not a column')
   assert.match(html, /25 Nov 2026/)
   assert.match(html, /href="\/app\/admin\/triage\/cissuebbbbbbbbbbbbbbbbbb1"/)
 })

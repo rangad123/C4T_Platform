@@ -5,17 +5,17 @@ import {
   TriageStatusBadge,
 } from '@/components/triage/TriageBadges'
 import { formatDate } from '@/lib/admin/format'
-import { firstAndMore, formatPercent } from '@/lib/triage/format'
+import { firstAndMore, plural } from '@/lib/triage/format'
 import { effectiveValue } from '@/lib/triage/labels'
 import type { IssueListRow } from '@/lib/triage/types'
 import styles from './workspace.module.css'
 
-/** The backlog's 11 columns (PHASE_3_DESIGN §3.2), each one named field of IssueListRow. */
+/** The issue list's 8 columns, what to act on first (at 390 the table scrolls sideways). */
 export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
   return [
     {
-      key: 'bug',
-      header: 'Bug',
+      key: 'issue',
+      header: 'Issue',
       render: (r) => r.title,
       renderSecondary: (r) => (
         <span className={styles.ref}>
@@ -23,14 +23,7 @@ export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
         </span>
       ),
     },
-    {
-      key: 'severity',
-      header: 'Severity',
-      render: (r) => {
-        const v = effectiveValue(r.severity, r.recommended.severity)
-        return <TriageSeverityBadge severity={v.value} suggested={v.suggested} />
-      },
-    },
+    { key: 'status', header: 'Status', render: (r) => <TriageStatusBadge status={r.status} /> },
     {
       key: 'priority',
       header: 'Priority',
@@ -40,27 +33,24 @@ export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
       },
     },
     {
-      key: 'confidence',
-      header: 'Confidence',
-      align: 'right',
-      render: (r) => <span className={styles.num}>{formatPercent(r.recommended.confidence)}</span>,
-    },
-    { key: 'status', header: 'Status', render: (r) => <TriageStatusBadge status={r.status} /> },
-    { key: 'areas', header: 'Affected functionality', render: (r) => firstAndMore(r.areas) },
-    {
-      key: 'duplicates',
-      header: 'Duplicates',
-      align: 'right',
-      render: (r) => <span className={styles.num}>{r.duplicateCount}</span>,
-    },
-    {
-      key: 'reporters',
-      header: 'Reporters',
-      align: 'right',
-      render: (r) => <span className={styles.num}>{r.reporterCount}</span>,
+      key: 'severity',
+      header: 'Severity',
+      render: (r) => {
+        const v = effectiveValue(r.severity, r.recommended.severity)
+        return <TriageSeverityBadge severity={v.value} suggested={v.suggested} />
+      },
     },
     { key: 'assignee', header: 'Assigned to', render: (r) => r.assignee?.name ?? 'Unassigned' },
-    { key: 'first', header: 'First reported', render: (r) => formatDate(r.firstReportedAt) },
+    { key: 'areas', header: 'Area', render: (r) => firstAndMore(r.areas) },
+    {
+      key: 'reports',
+      header: 'Reports',
+      render: (r) => (
+        <span className={styles.num}>
+          {r.duplicateCount + 1} · {plural(r.reporterCount, 'tester')}
+        </span>
+      ),
+    },
     { key: 'last', header: 'Last reported', render: (r) => formatDate(r.lastReportedAt) },
   ]
 }

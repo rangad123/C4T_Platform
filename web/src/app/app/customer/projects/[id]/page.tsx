@@ -17,6 +17,8 @@ import Link from 'next/link'
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { InlineFileUpload } from '@/components/admin/InlineFileUpload'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
+import { ProjectTriagePanel, TRIAGE_TAB } from '@/components/triage/workspace/ProjectTriage'
+import { loadInsights } from '@/components/triage/workspace/load'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
@@ -311,6 +313,7 @@ const SECTIONS = [
   { value: 'features', label: 'Features', icon: 'layout-grid' },
   { value: 'testing', label: 'Test reports', icon: 'test-tube-diagonal' },
   { value: 'bugs', label: 'Bugs', icon: 'clipboard-check' },
+  TRIAGE_TAB,
   { value: 'announcements', label: 'Announcements', icon: 'message-square' },
   { value: 'settings', label: 'Settings', icon: 'settings' },
 ] as const
@@ -403,6 +406,7 @@ export default async function CustomerProjectDetailPage({
     `projects/${project.id}/builds/${activeBuildId}`,
   )
   const section = resolveSection(SECTIONS, resolvedSearchParams.section)
+  const triageInsights = section === 'triage' ? await loadInsights(project.id) : null
   const bugPage = parsePage(resolvedSearchParams.bugPage)
   /*
     Project-wide by default — see the same note on the admin page. The Overview
@@ -2249,6 +2253,10 @@ export default async function CustomerProjectDetailPage({
             />
           )}
         </Panel>
+      ) : null}
+
+      {triageInsights ? (
+        <ProjectTriagePanel insights={triageInsights} portal="customer" projectId={project.id} />
       ) : null}
 
       {section === 'announcements' ? (

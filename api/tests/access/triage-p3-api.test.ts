@@ -219,6 +219,20 @@ describe('A2: severity and priority filter the effective value', () => {
     )
     expect(ids(res.body)).toEqual([humanOther])
   })
+
+  it('priority takes a comma list: both values match, and a bad value is refused', async () => {
+    const c = await Client.signIn(pm.email)
+    const other = (await prisma.triageIssue.findUniqueOrThrow({ where: { id: humanOther } }))
+      .priority!
+    const res = await c.get(
+      `/v1/triage/issues?projectId=${world.projectA.id}&q=A2-filter&priority=${x.priority},${other}`,
+    )
+    expect(ids(res.body)).toEqual([engine, humanSame, humanOther].sort())
+    const bad = await c.get(
+      `/v1/triage/issues?projectId=${world.projectA.id}&q=A2-filter&priority=${x.priority},P9`,
+    )
+    expect(bad.status).toBe(422)
+  })
 })
 
 describe('A3: sort by first reported', () => {

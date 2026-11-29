@@ -1,4 +1,4 @@
-/* Bug triage workspace: Overview tiles, the three history lists, backlog extras. Tokens only. */
+/* Bug triage workspace: Overview tiles, the Patterns disclosure, issue list extras. Tokens only. */
 
 .main {
   padding: var(--space-9);
@@ -11,11 +11,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-
-.eyebrow {
-  margin: 0;
-  color: var(--text-muted);
 }
 
 .title {
@@ -43,8 +38,32 @@
 
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--space-12) * 2.5)), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-12) * 1.5), 1fr));
   gap: var(--space-4);
+}
+
+.headingRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+}
+
+.patterns > summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--fw-medium);
+  border-radius: var(--radius-sm);
+}
+
+.patterns > summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.patterns[open] > summary {
+  margin-bottom: var(--space-3);
 }
 
 .lists {
@@ -107,8 +126,7 @@
   color: var(--text-link-hover);
 }
 
-.link:focus-visible,
-.pickerLink:focus-visible {
+.link:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
@@ -120,32 +138,6 @@
   background: var(--status-info-bg);
   color: var(--status-info-fg);
   font-size: var(--type-body-sm-size);
-}
-
-.picker {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.pickerLink {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  background: var(--surface-raised);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
-  color: var(--text-primary);
-  text-decoration: none;
-}
-
-.pickerLink:hover {
-  border-color: var(--border-strong);
 }
 
 .ref {

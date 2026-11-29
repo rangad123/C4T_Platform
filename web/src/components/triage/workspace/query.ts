@@ -7,7 +7,6 @@ import {
   type BugSeverity,
   type IssueSort,
   type TriageIssueStatus,
-  type TriagePriority,
 } from '@/lib/triage/types'
 
 /** Pure: the workspace's URL → the backlog query. Values that do not parse are dropped. */
@@ -17,8 +16,6 @@ export type Portal = 'admin' | 'customer'
 export const PAGE_SIZE = 25
 export const FIX_ORDER_NOTE = 'Recommended order covers open issues only.'
 export const OPEN_CSV = OPEN_STATUSES.join(',')
-/** Every status a person can still see in the backlog ("Unique issues"). */
-export const LIVE_CSV = TRIAGE_ISSUE_STATUSES.filter((s) => s !== 'MERGED').join(',')
 
 export interface WorkspaceParams {
   projectId?: string
@@ -40,7 +37,8 @@ export interface WorkspaceQuery {
   /** Sent to the API; undefined means every status. */
   apiStatus: string | undefined
   severity: BugSeverity | undefined
-  priority: TriagePriority | undefined
+  /** A priority, or a csv from a tile link ("Critical or high" is P0,P1). */
+  priority: string | undefined
   /** What the sort select shows. */
   sort: IssueSort
   /** Sent to the API (fixOrder is replaced for closed statuses). */
@@ -85,7 +83,10 @@ export function parseWorkspaceQuery(
   const forced = sort === 'fixOrder' && !onlyOpen
   const order = p.order === 'asc' || p.order === 'desc' ? p.order : undefined
   const severity = oneOf(BUG_SEVERITIES, p.severity)
-  const priority = oneOf(TRIAGE_PRIORITIES, p.priority)
+  const priorities = p.priority?.split(',').map((s) => s.trim())
+  const priority = priorities?.every((s) => oneOf(TRIAGE_PRIORITIES, s))
+    ? priorities.join(',')
+    : undefined
   const n = Number.parseInt(p.page ?? '1', 10)
 
   return {

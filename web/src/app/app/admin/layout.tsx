@@ -96,12 +96,6 @@ const SECTIONS: readonly SidebarSection[] = [
         permission: 'project.read',
       },
       {
-        href: '/app/admin/triage',
-        label: 'Bug triage',
-        icon: 'list-ordered',
-        permission: 'bug.read',
-      },
-      {
         href: '/app/admin/testing',
         label: 'Testing reviews',
         icon: 'check-check',

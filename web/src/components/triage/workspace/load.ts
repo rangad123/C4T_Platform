@@ -28,9 +28,7 @@ export async function loadWorkspace(
   q: WorkspaceQuery & { projectId: string },
 ): Promise<WorkspaceData> {
   const [insights, backlog, project] = await Promise.all([
-    guard(() =>
-      serverFetch<TriageInsights>('triage/insights', { query: { projectId: q.projectId } }),
-    ),
+    loadInsights(q.projectId),
     guard(async () => {
       const res = await serverFetchPage<IssueListRow>('triage/issues', { query: apiQuery(q) })
       return {
@@ -50,20 +48,7 @@ export async function loadWorkspace(
   return { insights, backlog, projectTitle: project?.title ?? null }
 }
 
-export interface PickerProject {
-  id: string
-  reference: string
-  title: string
-  status: string
-}
-
-/** The picker's projects (GET /v1/projects, already scoped to the caller). */
-export async function loadPickerProjects(
-  search: string | undefined,
-): Promise<Loaded<PickerProject[]>> {
-  return guard(
-    async () =>
-      (await serverFetchPage<PickerProject>('projects', { query: { search, page: 1, limit: 100 } }))
-        .data,
-  )
+/** The Overview counts alone (the project page's Bug triage tab). */
+export function loadInsights(projectId: string): Promise<Loaded<TriageInsights>> {
+  return guard(() => serverFetch<TriageInsights>('triage/insights', { query: { projectId } }))
 }

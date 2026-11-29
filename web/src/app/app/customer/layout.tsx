@@ -25,7 +25,6 @@ const CUSTOMER_SECTIONS: readonly SidebarSection[] = [
     label: 'Delivery',
     links: [
       { href: '/app/customer/projects', label: 'Projects', icon: 'briefcase' },
-      { href: '/app/customer/triage', label: 'Bug triage', icon: 'list-ordered' },
       { href: '/app/customer/crowdtesters', label: 'Crowdtesters', icon: 'users' },
     ],
   },

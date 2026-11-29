@@ -33,8 +33,8 @@ export const listIssuesQuery = paginationQuery.extend({
   status: csvEnum(TriageIssueStatus),
   /** Effective value: the person's, else the engine's recommendation (Phase 3, A2). */
   severity: z.nativeEnum(BugSeverity).optional(),
-  /** Effective value, as severity. */
-  priority: z.nativeEnum(TriagePriority).optional(),
+  /** Effective value, as severity; a comma list (the "Critical or high" tile sends P0,P1). */
+  priority: csvEnum(TriagePriority),
   q: z.string().trim().max(200).optional(),
   sort: z.enum(ISSUE_SORT_FIELDS).optional(),
 })

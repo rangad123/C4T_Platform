@@ -596,7 +596,7 @@ export async function listIssues(
   const effectiveMatch = (a: PriorityAssessment | undefined) =>
     !!a &&
     (!q.severity || a.effective.severity === q.severity) &&
-    (!q.priority || a.effective.priority === q.priority)
+    (!q.priority || q.priority.includes(a.effective.priority))
   const { skip, take } = toSkipTake(q)
 
   /** One page of ids (already filtered and ordered) into list rows. */

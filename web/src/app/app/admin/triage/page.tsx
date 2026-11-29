@@ -2,7 +2,7 @@ import { requireRole } from '@/lib/auth/session'
 import { TriageWorkspace } from '@/components/triage/workspace/TriageWorkspace'
 import type { WorkspaceParams } from '@/components/triage/workspace/query'
 
-/** `/app/admin/triage`: the Bug triage workspace (project picker, Overview, prioritised backlog). */
+/** `/app/admin/triage?projectId=`: a project's Bug triage (Overview, issue list); without a project it redirects to Projects. */
 export default async function AdminTriagePage({
   searchParams,
 }: {

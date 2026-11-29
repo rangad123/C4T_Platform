@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Topbar } from '@/components/admin/Topbar'
 import { ListFilters } from '@/components/admin/ListFilters'
@@ -6,7 +5,6 @@ import { Notice } from '@/components/admin/Notice'
 import { Table } from '@/components/ds/admin/Table'
 import { Pagination } from '@/components/ds/admin/Pagination'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
-import { titleCase } from '@/lib/admin/format'
 import {
   BUG_SEVERITIES,
   TRIAGE_ISSUE_STATUSES,
@@ -17,7 +15,8 @@ import type { PageMeta } from '@/lib/api/types'
 import { PRIORITY_LABELS, SEVERITY_LABELS, statusLabel } from '@/lib/triage/labels'
 import { TriageOverview } from './TriageOverview'
 import { backlogColumns } from './backlog-columns'
-import { loadPickerProjects, loadWorkspace } from './load'
+import { loadWorkspace } from './load'
+import { countsLine } from './tiles'
 import { parseWorkspaceQuery, workspaceHref, type Portal, type WorkspaceParams } from './query'
 import styles from './workspace.module.css'
 
@@ -29,9 +28,6 @@ const ROOTS = {
 const NOTICES = {
   gone: { tone: 'warning', message: 'That issue is no longer available to you.' },
 } as const
-
-const DESCRIPTION =
-  'Reports grouped into unique issues, in the order we recommend fixing them. Filter, sort or search, then open an issue to decide on it.'
 
 /**
  * The Bug triage workspace, shared by the admin and customer portals. The
@@ -48,59 +44,19 @@ export async function TriageWorkspace({
   const base = `/app/${portal}/triage`
   const root = ROOTS[portal]
 
-  if (!q.projectId) {
-    const projects = await loadPickerProjects(q.search)
-    if ('ok' in projects && projects.ok.length === 1 && !q.search)
-      redirect(`${base}?projectId=${projects.ok[0]!.id}`)
-    return (
-      <>
-        <Topbar root={root} crumbs={[{ label: 'Bug triage' }]} />
-        <main id="main" className={styles.main}>
-          <Header />
-          <Notice code={params.notice} notices={NOTICES} />
-          <section className={styles.section} aria-labelledby="triage-pick">
-            <h2 id="triage-pick" className={styles.sectionTitle}>
-              Pick a project
-            </h2>
-            <ListFilters
-              action={base}
-              search={{ value: q.search, placeholder: 'Project title or reference' }}
-            />
-            {'error' in projects ? (
-              <EmptyState
-                icon="alert-triangle"
-                title="Couldn't load your projects"
-                description="Refresh in a moment."
-              />
-            ) : projects.ok.length === 0 ? (
-              <EmptyState
-                icon="briefcase"
-                title="No projects to triage"
-                description="Projects you can see appear here."
-              />
-            ) : (
-              <ul className={styles.picker}>
-                {projects.ok.map((p) => (
-                  <li key={p.id}>
-                    <Link className={styles.pickerLink} href={`${base}?projectId=${p.id}`}>
-                      <span>{p.title}</span>
-                      <span className={styles.ref}>
-                        {p.reference} · {titleCase(p.status)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </main>
-      </>
-    )
-  }
+  // Triage lives inside each project: without one, the Projects list is the picker.
+  if (!q.projectId) redirect(`/app/${portal}/projects`)
 
   const projectId = q.projectId
   const data = await loadWorkspace({ ...q, projectId })
-  const crumbs = [{ label: 'Bug triage', href: base }, { label: data.projectTitle ?? 'Project' }]
+  const crumbs = [
+    { label: 'Projects', href: `/app/${portal}/projects` },
+    {
+      label: data.projectTitle ?? 'Project',
+      href: `/app/${portal}/projects/${projectId}?section=triage`,
+    },
+    { label: 'Bug triage' },
+  ]
   const denied =
     ('error' in data.insights && data.insights.error === 'denied') ||
     ('error' in data.backlog && data.backlog.error === 'denied')
@@ -134,7 +90,12 @@ export async function TriageWorkspace({
     <>
       <Topbar root={root} crumbs={crumbs} />
       <main id="main" className={styles.main}>
-        <Header title={data.projectTitle} />
+        <header className={styles.header}>
+          <h1 className={`c4t-display-md ${styles.title}`}>Bug triage</h1>
+          <p className={styles.lede}>
+            Reports grouped into issues, in the order we suggest fixing them.
+          </p>
+        </header>
         <Notice code={params.notice} notices={NOTICES} />
         {denied ? (
           <EmptyState
@@ -154,9 +115,14 @@ export async function TriageWorkspace({
               />
             )}
             <section className={styles.section} aria-labelledby="triage-backlog">
-              <h2 id="triage-backlog" className={styles.sectionTitle}>
-                Prioritised backlog
-              </h2>
+              <div className={styles.headingRow}>
+                <h2 id="triage-backlog" className={styles.sectionTitle}>
+                  Issues
+                </h2>
+                {'ok' in data.insights ? (
+                  <span className={styles.muted}>{countsLine(data.insights.ok.counts)}</span>
+                ) : null}
+              </div>
               <ListFilters
                 action={base}
                 hidden={{ projectId }}
@@ -182,10 +148,15 @@ export async function TriageWorkspace({
                   {
                     name: 'priority',
                     label: 'Priority',
-                    options: TRIAGE_PRIORITIES.map((p) => ({
-                      value: p,
-                      label: PRIORITY_LABELS[p].label,
-                    })),
+                    options: [
+                      ...TRIAGE_PRIORITIES.map((p) => ({
+                        value: p,
+                        label: PRIORITY_LABELS[p].label,
+                      })),
+                      ...(q.priority?.includes(',')
+                        ? [{ value: q.priority, label: q.priority.split(',').join(', ') }]
+                        : []),
+                    ],
                     value: q.priority,
                     allLabel: 'All priorities',
                   },
@@ -202,8 +173,8 @@ export async function TriageWorkspace({
                 }}
               />
               <p className={styles.muted}>
-                Default order is the recommended fix order. Severity and priority filter the value
-                shown: a person&apos;s, else the suggested one.
+                Severity and priority show a person&apos;s choice, or the suggestion until someone
+                decides.
               </p>
               {q.note ? <p className={styles.note}>{q.note}</p> : null}
               {'error' in data.backlog ? (
@@ -227,18 +198,6 @@ export async function TriageWorkspace({
         )}
       </main>
     </>
-  )
-}
-
-function Header({ title }: { title?: string | null }) {
-  return (
-    <header className={styles.header}>
-      <p className={`c4t-eyebrow ${styles.eyebrow}`}>Delivery</p>
-      <h1 className={`c4t-display-md ${styles.title}`}>
-        {title ? `Bug triage: ${title}` : 'Bug triage'}
-      </h1>
-      <p className={styles.lede}>{DESCRIPTION}</p>
-    </header>
   )
 }
 
