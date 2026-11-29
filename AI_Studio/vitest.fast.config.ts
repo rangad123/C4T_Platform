@@ -231,6 +231,7 @@ export default defineConfig({
             "tests/tcg-requirement-reuse-unit.test.ts",
             "tests/analysis-guard-unit.test.ts",
             "tests/migration-78.test.ts",
+            "tests/migration-79.test.ts",
             "tests/a11y-ruleset-unit.test.ts",
             "tests/a11y-signed-in-pages.test.ts",
             "tests/reuse-metrics-unit.test.ts",

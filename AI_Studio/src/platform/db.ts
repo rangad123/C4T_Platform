@@ -335,6 +335,10 @@ ALTER TABLE projects ADD COLUMN ai_model TEXT;`,
     /* 77: shared project knowledge: one row per page and sign-in that later explorations reuse, and the claim that keeps two runs from exploring the same site at once (schema lives in knowledge-store.ts; existing projects start with none and fall back to their latest model) */ KNOWLEDGE_MIGRATION,
     /* 78: the HTTP validators of a source fetched from an address (an OpenAPI document), so an unchanged one is not downloaded again (app-analysis.ts; existing rows have none and download as before) */ `ALTER TABLE app_sources ADD COLUMN etag TEXT;
 ALTER TABLE app_sources ADD COLUMN last_modified TEXT;`,
+    /* 79: indexes for lookups that scanned whole tables: a project's runs (listJobs, the Workspace, knowledge), an execution's steps and artifacts (reports, test detail), a run's artifacts (run outcomes) */ `CREATE INDEX idx_jobs_project ON generation_jobs(project_id, created_at);
+CREATE INDEX idx_steps_execution ON test_execution_steps(execution_id, idx);
+CREATE INDEX idx_artifacts_execution ON artifacts(execution_id);
+CREATE INDEX idx_artifacts_job ON artifacts(job_id);`,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */

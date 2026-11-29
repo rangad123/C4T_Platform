@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-78 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 78;
+-- Equal to SQLite migration slots 1-79 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 79;
 -- later slots are written in the portable subset. tests/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -123,6 +123,7 @@ CREATE TABLE generation_jobs (
     ran_on_json TEXT,
     seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
+CREATE INDEX idx_jobs_project ON generation_jobs (project_id, created_at);
 CREATE INDEX idx_jobs_status ON generation_jobs (status, created_at);
 
 CREATE TABLE test_cases (
@@ -220,6 +221,7 @@ CREATE TABLE test_execution_steps (
     status TEXT NOT NULL,
     error TEXT
 );
+CREATE INDEX idx_steps_execution ON test_execution_steps (execution_id, idx);
 
 CREATE TABLE agent_runs (
     id TEXT PRIMARY KEY,
@@ -258,6 +260,8 @@ CREATE TABLE artifacts (
     pruned_reason TEXT,
     seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
+CREATE INDEX idx_artifacts_execution ON artifacts (execution_id);
+CREATE INDEX idx_artifacts_job ON artifacts (job_id);
 CREATE INDEX idx_artifacts_project_pruned ON artifacts (project_id, pruned_at);
 CREATE INDEX idx_artifacts_test ON artifacts (test_case_id);
 
