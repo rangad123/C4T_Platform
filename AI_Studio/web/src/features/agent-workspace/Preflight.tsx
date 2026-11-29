@@ -7,7 +7,7 @@ import { NOT_STARTED_HELP } from "./workspace";
 
 /**
  * The checks before a run (preflight; CONTRACT.md §6): one row per requirement and its result, with what is wrong and what to do under a
- * row that is not ready. The agent page shows a dry run of them above Run (POST …/workspace/:agentId/preflight); a run's page shows the
+ * row that is not ready. The agent page shows a dry run of them above Run (GET …/workspace/:agentId/preflight); a run's page shows the
  * ones its start made (job.progress.preflight).
  */
 const RESULT: Record<PreflightItem["result"], { label: string; tone: (i: PreflightItem) => Tone }> = {
@@ -18,6 +18,8 @@ const RESULT: Record<PreflightItem["result"], { label: string; tone: (i: Preflig
     skipped: { label: "Not checked", tone: () => "neutral" },
     "not-needed": { label: "Not needed", tone: () => "neutral" },
     degraded: { label: "Reduced", tone: () => "warning" },
+    // The page's check installs nothing; the run sets it up when it starts (its preflight provisions).
+    "at-start": { label: "Set up at start", tone: () => "info" },
 };
 
 const levelWords = (i: PreflightItem) => (i.level === "optional" ? "Optional" : i.level === "conditional" && i.condition && i.result !== "not-needed" ? `Required because ${i.condition}` : null);
@@ -88,8 +90,9 @@ export function PreflightVerdict({ result, before }: { result: PreflightResult; 
     );
 }
 
-/** Above Run on the agent page: the checks, made once when the page opens and again with Check again (Retry preflight). Nothing is stored. */
-export function PreflightCheck({ projectId, agentId }: { projectId: string; agentId: string }) {
+/** Above Run on the agent page: the checks, made once when the page opens and again with Check again (Retry preflight). Nothing is stored
+ * or installed. `onResult` hears each answer, and null on an error or when this leaves the page, so Run says why it cannot start only while this shows it. */
+export function PreflightCheck({ projectId, agentId, onResult }: { projectId: string; agentId: string; onResult?: (r: PreflightResult | null) => void }) {
     const [result, setResult] = useState<PreflightResult | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -97,14 +100,18 @@ export function PreflightCheck({ projectId, agentId }: { projectId: string; agen
         setBusy(true);
         setError(null);
         try {
-            setResult(await api<PreflightResult>(`/projects/${projectId}/workspace/${agentId}/preflight`, { method: "POST" }));
+            const r = await api<PreflightResult>(`/projects/${projectId}/workspace/${agentId}/preflight`);
+            setResult(r);
+            onResult?.(r);
         } catch (e) {
+            onResult?.(null);
             setError(e instanceof Error ? e.message : String(e));
         } finally {
             setBusy(false);
         }
-    }, [projectId, agentId]);
+    }, [projectId, agentId, onResult]);
     useEffect(() => void check(), [check]);
+    useEffect(() => () => onResult?.(null), [onResult]);
     return (
         <section className="card card-pad stack-sm" aria-label="Checks before the run" data-testid="preflight-check">
             <div className="row">

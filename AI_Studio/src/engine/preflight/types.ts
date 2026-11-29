@@ -79,7 +79,7 @@ export interface CheckOutcome {
 export type CheckAdapter = (req: Requirement, input: PreflightInput, signal: AbortSignal) => Promise<CheckOutcome>;
 export type ProvisionAdapter = (req: Requirement, input: PreflightInput, signal: AbortSignal, log: (line: string) => void) => Promise<{ ok: boolean; reason?: string }>;
 
-export type ItemResult = "ready" | "missing" | "incompatible" | "skipped" | "not-needed" | "degraded";
+export type ItemResult = "ready" | "missing" | "incompatible" | "skipped" | "not-needed" | "degraded" | "at-start";
 export interface PreflightItem {
     id: string;
     label: string;
@@ -87,7 +87,7 @@ export interface PreflightItem {
     level: RequirementLevel;
     /** The condition's words; applied → shown as "required (because …)". */
     condition?: string;
-    /** not-needed: conditional that does not apply; degraded: optional that failed. */
+    /** not-needed: conditional that does not apply; degraded: optional that failed; at-start: a check-only run found it missing, and the run sets it up when it starts. */
     result: ItemResult;
     detected?: string;
     reason?: string;
@@ -113,6 +113,12 @@ export interface PreflightResult {
     blockedBy?: FailureOwner;
     /** degraded: the coverage strings of failed optional items, for the report's limitations. */
     reducedCoverage: string[];
+}
+
+export const okResult = (r: ItemResult): boolean => r === "ready" || r === "not-needed" || r === "at-start";
+/** The item a blocked run names: the first required one that is not ready, else the first required one left unchecked. */
+export function firstBlocker<T extends Pick<PreflightItem, "level" | "result">>(items: readonly T[]): T | undefined {
+    return items.find((i) => i.level !== "optional" && !okResult(i.result) && i.result !== "skipped") ?? items.find((i) => i.level !== "optional" && i.result === "skipped");
 }
 
 export const PREFLIGHT_BLOCKED = "Preflight: this run did not start. ";

@@ -140,6 +140,22 @@ describe("runPreflight: provisioning", () => {
         expect(r.items.map((i) => i.result)).toEqual(["ready", "ready", "ready"]);
         expect(r.items[2]!.recovery).toEqual({ attempted: false });
     });
+
+    it("check-only (the agent page's dry run) installs nothing: what the run would set up says so, and does not block", async () => {
+        const install = vi.fn<ProvisionAdapter>(async () => (fs.writeFileSync(path.join(dir, "five"), "x"), { ok: true }));
+        const launch = vi.fn(pass);
+        const reqs = [req("bin", { check: "bin", provision: "install" }), req("launch", { after: ["bin"] }), req("other", { check: "other" })];
+        const r = await runPreflight(reqs, input, { bin: fileCheck("five"), launch, other: fail }, { install }, never, { checkOnly: true });
+        expect(install).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(dir, "five"))).toBe(false);
+        expect(launch).not.toHaveBeenCalled(); // checked by the run, once the browser is there
+        expect(r.items.map((i) => [i.id, i.result])).toEqual([["bin", "at-start"], ["launch", "at-start"], ["other", "missing"]]);
+        expect(r.items[0]).toMatchObject({ reason: "Will be set up when the run starts.", recovery: { attempted: false } });
+        expect(r.items[0]!.remediation).toBeUndefined();
+        expect(r.blockedBy).toBe("platform"); // blocked by "other" only
+        const alone = await runPreflight(reqs.slice(0, 2), input, { bin: fileCheck("five"), launch }, { install }, never, { checkOnly: true });
+        expect(alone.readiness).toBe("ready");
+    });
 });
 
 describe("runPreflight: never throws", () => {

@@ -9,7 +9,7 @@
  *     - a requirements-only Test Case Generation run needs no browser and no runner: it runs and calls the model;
  *     - an agent whose application cannot be reached: the run does not start, the model is never called, nothing is explored, and its
  *       report says Not tested with no findings; the agent's status says Did not start;
- *     - the dry run (POST …/workspace/:agentId/preflight) answers the table and makes no job;
+ *     - the dry run (GET …/workspace/:agentId/preflight) answers the table, makes no job and installs nothing;
  *   the report: a degraded run's missing coverage is a limitation; a mid-run browser failure is an infrastructure event, never a finding.
  *
  *   TAQWRIGHT_HOME=/nonexistent-taqwright node scripts/with-lock.mjs tsc -- npx vitest run tests/preflight-agents.test.ts
@@ -25,6 +25,7 @@ import type { LlmClient } from "../src/engine/llm/provider.js";
 import { runPreflight } from "../src/engine/preflight/run.js";
 import { PREFLIGHT_BLOCKED, type CheckAdapter, type PreflightInput, type Requirement } from "../src/engine/preflight/types.js";
 import { agentStatusOf } from "../src/platform/agent-workspace.js";
+import { permissionRuleFor } from "../src/platform/auth/roles.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "../src/platform/agent-outcomes/types.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { startHeartbeat } from "../src/platform/ops/heartbeat.js";
@@ -374,12 +375,34 @@ describe("the lifecycle", () => {
         // Its saved address: a run would start with it (server.ts keeps the latest application).
         platform.repo.createApplication(id, url, {});
         const jobsBefore = platform.repo.listJobs(id).length;
-        const r = await call("POST", `/api/projects/${id}/workspace/security/preflight`);
+        // No browser where the runs look: the dry run must not install one (a real run would), and an installer it wrongly started fails at once.
+        const saved = { path: process.env.PLAYWRIGHT_BROWSERS_PATH, host: process.env.PLAYWRIGHT_DOWNLOAD_HOST };
+        const empty = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "pf-dry-empty-"));
+        process.env.PLAYWRIGHT_BROWSERS_PATH = empty;
+        process.env.PLAYWRIGHT_DOWNLOAD_HOST = `http://localhost:${await closedPort()}`;
+        let r: Awaited<ReturnType<typeof call>>;
+        try {
+            // A GET: the agent page asks on every view, so asking must change nothing.
+            r = await call("GET", `/api/projects/${id}/workspace/security/preflight`);
+        } finally {
+            for (const [k, v] of [["PLAYWRIGHT_BROWSERS_PATH", saved.path], ["PLAYWRIGHT_DOWNLOAD_HOST", saved.host]] as const) {
+                if (v === undefined) delete process.env[k];
+                else process.env[k] = v;
+            }
+        }
         expect(r.status, JSON.stringify(r.body)).toBe(200);
         expect(r.body.version).toBe(1);
         expect(r.body.items.map((i: { id: string }) => i.id)).toEqual(expect.arrayContaining(["ai.provider", "app.reachable", "browser.launch", "credentials.accounts"]));
         expect(r.body.readiness).toBe("blocked");
+        const binary = r.body.items.find((i: { id: string }) => i.id === "browser.binary");
+        expect(binary).toMatchObject({ result: "at-start", reason: "Will be set up when the run starts.", recovery: { attempted: false } });
+        expect(r.body.items.find((i: { id: string }) => i.id === "browser.launch").result).toBe("at-start");
+        expect(fs.readdirSync(empty)).toEqual([]);
+        fs.rmSync(empty, { recursive: true, force: true });
         expect(platform.repo.listJobs(id).length).toBe(jobsBefore);
-        expect((await call("POST", `/api/projects/${id}/workspace/ux/preflight`)).status).toBe(404); // not this project's agent
+        expect((await call("GET", `/api/projects/${id}/workspace/ux/preflight`)).status).toBe(404); // not this project's agent
+        expect((await call("POST", `/api/projects/${id}/workspace/security/preflight`)).status).toBe(404); // no longer a POST
+        // Asking needs what starting the run needs (auth/roles.ts), GET or not.
+        expect(permissionRuleFor("GET", "/api/projects/:id/workspace/:agentId/preflight")).toBe(permissionRuleFor("POST", "/api/projects/:id/test-generation"));
     }, 120_000);
 });

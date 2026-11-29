@@ -1,6 +1,9 @@
 import { CalendarClock, History, Play } from "lucide-react";
+import { useState } from "react";
+import type { PreflightResult } from "../../api";
+import { firstBlocker } from "../../../../src/engine/preflight/types.js";
 import { ProjectHub, type HubSection } from "../../components/ProjectHub";
-import { Badge, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
+import { Badge, Button, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
 import { friendlyError, isActive } from "../../lib/labels";
 import { BadgeKey } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
@@ -29,6 +32,9 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
     const a = ws.data?.agents.find((x) => x.id === agentId);
     const view = AGENT_VIEWS[agentId as AgentId] ?? null;
     const missing = Boolean(ws.data && !a) || Boolean(ws.error);
+    // The Outcome tab's checks: while they say a required item is not ready, Run says so instead of starting a run that cannot start.
+    const [pf, setPf] = useState<PreflightResult | null>(null);
+    const blocker = pf?.readiness === "blocked" ? firstBlocker(pf.items) : undefined;
     const body = (render: () => JSX.Element) => () =>
         missing ? <ErrorState error={friendlyError(ws.error?.message ?? "This testing agent is not one of this project's agents.")} onRetry={ws.error ? () => void ws.reload() : undefined} /> : !a ? <ListSkeleton rows={3} /> : render();
     const sections: HubSection[] = [
@@ -40,7 +46,7 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                 <div className="stack">
                     {/* Test Case Generation's Outcome says why its run failed in its own words; every other agent's says it here. */}
                     {/* Before Run: the checks its start makes, so a missing piece shows here and not inside a failed report. */}
-                    {a!.status !== "running" && <PreflightCheck projectId={id} agentId={agentId} />}
+                    {a!.status !== "running" && <PreflightCheck projectId={id} agentId={agentId} onResult={setPf} />}
                     {agentId !== "test-generation" && a!.status === "not-started" && failedWhy(a!) && (
                         <Callout tone={statusWords(a!).tone} title="The last run did not start">
                             <span data-testid="agent-failed-why">{failedWhy(a!)}</span>
@@ -106,7 +112,16 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                 )
             }
             actions={
-                a && a.status !== "running" ? (
+                a && a.status !== "running" && blocker ? (
+                    <div className="row">
+                        <span className="t-meta" id="run-blocked-why" data-testid="run-blocked-why">
+                            Cannot run yet: {blocker.label} is not ready (see Checks before the run).
+                        </span>
+                        <Button variant="primary" icon={Play} disabled aria-describedby="run-blocked-why" data-testid="run-blocked">
+                            Run
+                        </Button>
+                    </div>
+                ) : a && a.status !== "running" ? (
                     <LinkButton href={routes.newProject({ project: id, agent: agentId })} variant="primary" icon={Play}>
                         Run
                     </LinkButton>

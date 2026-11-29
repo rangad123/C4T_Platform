@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { redactText } from "../../shared/redact-text.js";
 import type { EngineEvent } from "../context.js";
-import { PREFLIGHT_BLOCKED } from "./types.js";
+import { firstBlocker, okResult, PREFLIGHT_BLOCKED } from "./types.js";
 import type { CheckAdapter, CheckOutcome, FailureOwner, ItemResult, PreflightInput, PreflightItem, PreflightResult, ProvisionAdapter, Requirement, RequirementKind } from "./types.js";
 
 /**
@@ -20,7 +20,7 @@ export const checkLimitMs = (kind: RequirementKind): number => (NETWORK_KINDS.ha
 export const PROVISION_LIMIT_MS = 10 * 60_000;
 
 const DIAGNOSTICS_MAX = 2000;
-const okResult = (r: ItemResult): boolean => r === "ready" || r === "not-needed";
+const AT_START = "Will be set up when the run starts.";
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Runs `fn` with a signal that fires at `ms` or when `outer` does; rejects at that moment even if `fn` ignores the signal. */
@@ -84,11 +84,6 @@ export function readinessOf(items: readonly PreflightItem[]): Pick<PreflightResu
     return { readiness: items.some((i) => i.level === "optional" && !okResult(i.result)) ? "degraded" : "ready" };
 }
 
-/** The item a blocked run names: the first required one that is not ready, else the first required one left unchecked. */
-export function firstBlocker<T extends Pick<PreflightItem, "level" | "result">>(items: readonly T[]): T | undefined {
-    return items.find((i) => i.level !== "optional" && !okResult(i.result) && i.result !== "skipped") ?? items.find((i) => i.level !== "optional" && i.result === "skipped");
-}
-
 /** The job's error for a blocked run: PREFLIGHT_BLOCKED, then the blocking item's reason and remediation. */
 export function blockedError(result: PreflightResult): string {
     const first = firstBlocker(result.items);
@@ -109,7 +104,8 @@ export async function runPreflight(
     adapters: Record<string, CheckAdapter>,
     provisioners: Record<string, ProvisionAdapter>,
     signal: AbortSignal,
-    meta: { where?: "server" | "runner"; runnerName?: string } = {},
+    /** checkOnly: never provision (the agent page's dry run); a failing item the run would set up is "at-start", and so is each item after it. */
+    meta: { where?: "server" | "runner"; runnerName?: string; checkOnly?: boolean } = {},
 ): Promise<PreflightResult> {
     const started = Date.now();
     const byId = new Map(reqs.map((r) => [r.id, r]));
@@ -131,7 +127,10 @@ export async function runPreflight(
         if (blocker) {
             return { ...baseOf(req), result: "skipped", reason: `Not checked: ${blocker.label} is not ready.`, owner: blocker.owner, recovery: { attempted: false } };
         }
+        const later = deps.find((d) => d.result === "at-start");
+        if (later) return { ...baseOf(req), result: "at-start", reason: `Checked when the run starts, after ${later.label} is set up.`, owner: later.owner, recovery: { attempted: false } };
         const first = await runCheck(req, input, adapters, signal);
+        if (first.status === "fail" && req.provision && meta.checkOnly) return { ...itemOf(req, first, { attempted: false }), result: "at-start", reason: AT_START, remediation: undefined };
         const provision = req.provision ? provisioners[req.provision] : undefined;
         if (first.status !== "fail" || !provision) return itemOf(req, first, { attempted: false });
         // Provision once, then check again: the re-check, never the installer's word, says whether it worked.

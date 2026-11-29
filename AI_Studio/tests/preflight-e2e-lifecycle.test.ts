@@ -130,7 +130,7 @@ describe("everything present", () => {
 describe("the dry run", () => {
     it("answers the preflight table for the agent and starts nothing", async () => {
         const before = platform.repo.listJobs(pid).length;
-        const r = await call("POST", `/api/projects/${pid}/workspace/responsive-ui/preflight`);
+        const r = await call("GET", `/api/projects/${pid}/workspace/responsive-ui/preflight`);
         expect(r.status, JSON.stringify(r.body)).toBe(200);
         expect(r.body.version).toBe(1);
         expect(r.body.agentId).toBe("responsive-ui");

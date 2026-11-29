@@ -1,15 +1,16 @@
 /**
  * Preflight before a run (CONTRACT.md §6 API):
  *
- *   POST /api/projects/:id/workspace/:agentId/preflight → PreflightResult (engine/preflight/types.ts)
+ *   GET /api/projects/:id/workspace/:agentId/preflight → PreflightResult (engine/preflight/types.ts)
  *
- * A dry run of the checks the agent's Run would make at its start (preflight/requirements.ts), with nothing stored and no job made: the
+ * A dry run of the checks the agent's Run would make at its start (preflight/requirements.ts), with nothing stored, no job made and nothing
+ * installed (a GET, since the agent page asks on every view; a browser the run would download is "at-start"): the
  * agent page shows it above Run, and "Check again" asks again. Where the engine runs on this server it checks everything, the browser and
  * the addresses included; on a platform whose runs go to runners it checks the server's part, the runner's last report of its browser among
  * them, and the runner checks the rest for real when the run starts. Same permission as starting the run (auth/roles.ts); one at a time per
  * project (a browser launch is not something to queue up).
  */
-import { BROWSER_CHECKS, BROWSER_PROVISIONERS } from "../../engine/preflight/browser.js";
+import { BROWSER_CHECKS } from "../../engine/preflight/browser.js";
 import { runPreflight } from "../../engine/preflight/run.js";
 import { aiOwnerOfActor, resolveAiFor } from "../ai-config.js";
 import { currentActor } from "../auth/actor.js";
@@ -33,7 +34,7 @@ export function registerPreflightRoutes(ctx: RouteCtx): void {
     const store = testingAgentsOf(p, repo);
     const going = new Set<string>();
 
-    app.post("/api/projects/:id/workspace/:agentId/preflight", async (req) => {
+    app.get("/api/projects/:id/workspace/:agentId/preflight", async (req) => {
         const { id, agentId } = req.params as { id: string; agentId: string };
         const row = ctx.project(id);
         const agent = agentById(agentId);
@@ -57,7 +58,7 @@ export function registerPreflightRoutes(ctx: RouteCtx): void {
             const onRunner = runnersOnly(p.config);
             const reqs = requirementsOf(job).filter((r) => !onRunner || r.site === "server");
             const adapters = { ...serverChecks({ repo, config: p.config, store: p.store, job, ai }), ...BROWSER_CHECKS };
-            return await runPreflight(reqs, preflightInputOf(repo, p.config, job), adapters, BROWSER_PROVISIONERS, AbortSignal.timeout(90_000), { where: "server" });
+            return await runPreflight(reqs, preflightInputOf(repo, p.config, job), adapters, {}, AbortSignal.timeout(90_000), { where: "server", checkOnly: true });
         } finally {
             going.delete(id);
         }
