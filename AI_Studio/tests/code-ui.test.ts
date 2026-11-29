@@ -1119,6 +1119,12 @@ describe("Loading and layout", () => {
         await visit(editorHash());
         await editorReady();
         await noOverflow();
+        // The code scrolls sideways on a phone, so its scroller takes keyboard focus; the focused editor has the 2 px outline.
+        expect(await page.locator(".cm-scroller").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        const scroller = await new AxeBuilder({ page }).include(".code-cm").withRules(["scrollable-region-focusable"]).analyze();
+        expect(scroller.violations.map((v) => v.id)).toEqual([]);
+        await page.locator(".cm-content").focus();
+        expect(await page.locator(".cm-editor").evaluate((el) => { const c = getComputedStyle(el); return `${c.outlineStyle} ${c.outlineWidth} ${c.outlineOffset}`; })).toBe("solid 2px 2px");
         const small = await page.evaluate(() =>
             Array.from(document.querySelectorAll<HTMLElement>(".code-toolbar .btn, .wb-hist .btn, .wb-hist-pick"))
                 .map((el) => ({ n: el.textContent?.trim() || el.className, h: Math.round(el.getBoundingClientRect().height) }))

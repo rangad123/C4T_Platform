@@ -71,6 +71,7 @@ describe("through the platform: a plain generated test opens as text and saves f
             kind: "web",
             category: "Shop",
             source: { origin: "browser-agent" },
+            pinnedTime: "2025-01-15",
             steps: [
                 { action: "navigate", url: "/products/1" },
                 { action: "click", locator: { by: "role", role: "button", value: "Add to cart" } },
@@ -102,5 +103,18 @@ describe("through the platform: a plain generated test opens as text and saves f
         const again = JSON.parse((await server.inject({ method: "GET", url: `/api/tests/${testId}/dsl` })).body);
         expect(again.text).toContain("Added to your cart");
         expect(again.expressible).toBe(true);
+    });
+
+    it("the text's Date line is saved: kept as it was, and changed when the text changes it", async () => {
+        // The save before this one queued a run (no worker here): ended, so the test can be edited again.
+        for (const j of platform.repo.listJobs(platform.repo.getTest(testId)!.projectId)) platform.repo.setJobStatus(j.id, "COMPLETED");
+        const got = JSON.parse((await server.inject({ method: "GET", url: `/api/tests/${testId}/dsl` })).body);
+        expect(got.text).toContain("Date: 2025-01-15");
+        const kept = await server.inject({ method: "PUT", url: `/api/tests/${testId}/dsl`, payload: { text: got.text.replace("Added to your cart", "Added to the cart"), run: false } });
+        expect(kept.statusCode, kept.body).toBeLessThan(300);
+        expect(platform.repo.getTest(testId)!.spec.pinnedTime).toBe("2025-01-15");
+        const moved = await server.inject({ method: "PUT", url: `/api/tests/${testId}/dsl`, payload: { text: got.text.replace("Date: 2025-01-15", "Date: 2025-02-01"), run: false } });
+        expect(moved.statusCode, moved.body).toBeLessThan(300);
+        expect(platform.repo.getTest(testId)!.spec.pinnedTime).toBe("2025-02-01");
     });
 });

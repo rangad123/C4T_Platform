@@ -223,6 +223,8 @@ export function Workbench({ id, tab }: { id: string; tab: Tab }) {
             if (r.family === "code") {
                 setRefreshKey((k) => k + 1);
                 setScriptKey((k) => k + 1);
+                // The restore is the newest code version: the History list shows it now, not only after its run.
+                setHistoryKey((k) => k + 1);
             }
             if (r.jobId) void followRun(r.jobId);
         },

@@ -597,6 +597,19 @@ describe("recorder: secrets, inspect refusals and a recording that fails on repl
         await until(() => !pidAlive(pid), "the browser process to end");
         await call("DELETE", `/api/recordings/${rid}`);
     }, 60_000);
+
+    it("a browser crash keeps the steps and they can still be saved, as the page says", async () => {
+        const { rid, page } = await startRec(pidB, "/shop");
+        await page.click("#add");
+        await stepsAre(rid, 2);
+        // Playwright pages are event emitters underneath: the crash event, without crashing a real renderer.
+        (page as unknown as { emit(e: string, p: unknown): void }).emit("crash", page);
+        const r = await until(async () => ((await getRec(rid)).status === "stopped" ? await getRec(rid) : undefined), "the session to stop");
+        expect(r.error).toMatch(/The browser crashed/);
+        expect(r.canSave).toBe(true);
+        const saved = await call("POST", `/api/recordings/${rid}/save`, { title: "Saved after a crash" });
+        expect(saved.status, saved.text ?? "").toBeLessThan(300);
+    }, 60_000);
 });
 
 describe("recorder: timeouts, blocked addresses, step cap (service level, short caps)", () => {

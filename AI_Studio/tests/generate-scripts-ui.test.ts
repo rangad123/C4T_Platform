@@ -164,8 +164,11 @@ describe("Generate test scripts, on Test cases", () => {
         await pwExpect(card).toContainText("The AI does each test case's steps in a real browser on the application, signed in with the project's sign-in");
         await pwExpect(card).toContainText("The scripts are not run: you run them with Run when you are ready.");
         fake.reset();
-        await card.getByRole("button", { name: "Generate 1 script", exact: true }).click();
+        // A double click sends the cases once: the second click finds no button, not a refusal that ends the following.
+        await card.getByRole("button", { name: "Generate 1 script", exact: true }).dblclick();
         await pwExpect(card.getByTestId("generate-scripts-building")).toContainText("Building test scripts: 0 of 1");
+        await pwExpect(card.getByText("No test scripts were made")).toHaveCount(0);
+        expect(platform.repo.listJobs(web)).toHaveLength(1);
         if (shots) await page.screenshot({ path: path.join(shots, "generate-web-scripts-building.png") });
         // Nothing was written without the application: the job builds it.
         expect(fake.seen).toHaveLength(0);

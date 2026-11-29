@@ -70,10 +70,12 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
         ctx.project(id);
         return id;
     };
+    /** A deleted script stays in the case's links (a test can be deleted many ways): the case is shown with the scripts that still exist. */
+    const live = <C extends { linkedTestIds: string[] }>(pid: string, c: C): C => ({ ...c, linkedTestIds: c.linkedTestIds.filter((t) => repo.getTest(t)?.projectId === pid) });
     const getCase = (pid: string, cid: string) => {
         const c = store.getCase(pid, cid);
         if (!c) throw new HttpError(404, "Test case not found");
-        return c;
+        return live(pid, c);
     };
     const getRelease = (pid: string, rid: string) => {
         const r = store.getRelease(pid, rid);
@@ -101,7 +103,7 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
     // ── manual cases ───────────────────────────────────────────────────────────
     app.get("/api/projects/:id/manual-cases", async (req) => {
         const pid = projectId(req);
-        const cases = store.listCases(pid);
+        const cases = store.listCases(pid).map((c) => live(pid, c));
         return { cases, total: cases.length, max: MAX_CASES, areas: [...new Set(cases.map((c) => c.area))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })) };
     });
 

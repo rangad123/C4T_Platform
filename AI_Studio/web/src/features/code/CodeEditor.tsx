@@ -33,7 +33,6 @@ interface Props {
 
 const theme = EditorView.theme({
     "&": { color: "var(--text-primary)", backgroundColor: "var(--surface-canvas)", fontSize: "13.5px", minHeight: "300px", maxHeight: "70vh" },
-    "&.cm-focused": { outline: "2px solid var(--focus-outline)", outlineOffset: "-2px" },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.6", overflow: "auto" },
     ".cm-content": { caretColor: "var(--text-primary)", padding: "10px 0" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text-primary)" },
@@ -164,6 +163,8 @@ const CodeEditor = forwardRef<EditorHandle, Props>(function CodeEditor({ value, 
             }),
         });
         view.current = v;
+        // Long lines scroll sideways: the scroller takes keyboard focus so they can be read with the arrow keys (axe scrollable-region-focusable).
+        v.scrollDOM.tabIndex = 0;
         return () => {
             v.destroy();
             view.current = null;

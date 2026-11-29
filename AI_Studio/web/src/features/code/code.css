@@ -5,6 +5,8 @@
 .code-note { padding: 12px var(--space-4); border-bottom: 1px solid var(--border-default); }
 .code-cm { min-width: 0; }
 .code-cm .cm-editor { min-height: 300px; }
+/* Above CodeMirror's own 1px dotted outline. */
+.code-cm .cm-editor.cm-focused { outline: 2px solid var(--focus-outline); outline-offset: 2px; }
 .code-cm-loading { display: grid; gap: 12px; padding: 20px; min-height: 300px; background: var(--surface-canvas); }
 .code-hint { padding: 10px var(--space-4); border-top: 1px solid var(--border-default); margin: 0; }
 .code-over { color: var(--status-error-fg); font-weight: var(--fw-medium); }

@@ -162,6 +162,7 @@ export default defineConfig({
             "tests/requirements.test.ts",
             "tests/planner-batched-unit.test.ts",
             "tests/retention-unit.test.ts",
+            "tests/variants-store-unit.test.ts",
             "tests/runner-kit-unit.test.ts",
             "tests/runner-refused-unit.test.ts",
             "tests/runner-browsers-unit.test.ts",

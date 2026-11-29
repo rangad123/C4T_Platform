@@ -164,6 +164,8 @@ function Runner({ testId, onChanged }: { testId: string; onChanged: () => void |
             const { jobId } = await api<{ jobId: string }>(`/tests/${testId}/variants`, { method: "POST", body: { variants: picked } });
             for (;;) {
                 await new Promise((r) => setTimeout(r, 1500));
+                // The page was left: stop following the check.
+                if (!alive.current) return;
                 const job = await api(`/test-generation/${jobId}`);
                 if (["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(job.status)) {
                     if (job.status === "FAILED" && job.error && job.error !== "Cancelled") setError(job.error);

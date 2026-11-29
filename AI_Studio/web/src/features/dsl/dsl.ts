@@ -30,6 +30,7 @@ export interface ParsedSpec {
     expectedResults: string[];
     tags: string[];
     testData: Record<string, string>;
+    pinnedTime?: string;
     steps: ParsedStep[];
 }
 export interface ParseAnswer {
@@ -108,4 +109,4 @@ export function downloadText(name: string, text: string): void {
 export const fileNameFor = (title: string): string => `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "test"}.txt`;
 
 /** The parts of a test that the text carries and the steps view does not show; they ride along when the view changes. */
-export type Extras = Partial<Pick<ParsedSpec, "description" | "type" | "priority" | "tags" | "preconditions" | "expectedResults">>;
+export type Extras = Partial<Pick<ParsedSpec, "description" | "type" | "priority" | "tags" | "preconditions" | "expectedResults" | "pinnedTime">>;

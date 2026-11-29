@@ -67,7 +67,7 @@ export function compatibilityFor(db: Db, testId: string): Record<string, CompatE
             ranAt: e.started_at,
             durationMs: e.duration_ms,
             ...(failed ? { failedStep: { index: failed.idx, title: failed.title } } : {}),
-            artifacts: db.all<Row>("SELECT id, kind FROM artifacts WHERE execution_id = ? ORDER BY created_at", e.id).map((a) => ({ id: a.id, kind: a.kind })),
+            artifacts: db.all<Row>("SELECT id, kind FROM artifacts WHERE execution_id = ? AND pruned_at IS NULL ORDER BY created_at", e.id).map((a) => ({ id: a.id, kind: a.kind })),
         };
     }
     return out;

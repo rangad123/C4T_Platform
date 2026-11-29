@@ -182,13 +182,14 @@ function useGenerateScripts(projectId: string, onDone?: () => void) {
         let aiNote: string | undefined;
         const refs = new Map<string, string>();
         const refOf = (id: string) => refs.get(id) ?? "A test case";
+        // Before the first wait: the confirm button goes at once, so a second click cannot send the cases again.
+        setState({ step: "writing", done: 0, total: eligible.length });
         try {
             for (const c of (await api<CaseList>(`/projects/${projectId}/manual-cases`)).cases) refs.set(c.id, c.ref);
         } catch {
             // The names are only for the sentences: "A test case" then.
         }
         const queue = [...eligible];
-        setState({ step: "writing", done: 0, total: eligible.length });
         while (queue.length) {
             const part = form === "text" ? queue.splice(0) : queue.splice(0, CHUNK);
             let r: GenerateAnswer;

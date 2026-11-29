@@ -70,6 +70,8 @@ export function Workbench(p: Props) {
 
     const dirty = text !== baseline;
     useEffect(() => p.onDirty?.(dirty), [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Gone (back to the generated version): nothing of this editor is unsaved any more.
+    useEffect(() => () => p.onDirty?.(false), []); // eslint-disable-line react-hooks/exhaustive-deps
     const size = bytesOf(text);
     const tooBig = p.maxBytes !== undefined && size > p.maxBytes;
     const errors = diags.filter((d) => d.severity === "error");

@@ -343,6 +343,7 @@ function Editor({ id, data, embed, liveTitle, onRetry, onExtracted, onShared, ju
         keep("tags", []);
         keep("preconditions", []);
         keep("expectedResults", []);
+        keep("pinnedTime", undefined);
         setExtras(next);
     }
 

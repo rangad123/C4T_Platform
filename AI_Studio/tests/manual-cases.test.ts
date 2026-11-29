@@ -188,6 +188,21 @@ describe("manual cases", () => {
         for (const c of all) await call("DELETE", `${cases(ready)}/${c.id}`);
     });
 
+    it("a deleted script leaves its case: the case shows no script and can still be edited", async () => {
+        const s = seedProject(platform, "Deleted script", "https://deleted-script.example.test");
+        const script = addTest(platform, s, "a");
+        const id = await newCase(s, "Has a script", "medium", { automation: "automated", linkedTestIds: [script] });
+        platform.repo.deleteTest(script);
+        const listed = (await call("GET", cases(s))).body.cases.find((c: { id: string }) => c.id === id);
+        expect(listed.linkedTestIds).toEqual([]);
+        const one = (await call("GET", `${cases(s)}/${id}`)).body;
+        expect(one.linkedTestIds).toEqual([]);
+        // The page sends the case back as it was loaded.
+        const { id: _id, ref: _ref, createdAt: _c, updatedAt: _u, number: _n, ...input } = one;
+        const saved = await call("PUT", `${cases(s)}/${id}`, { ...input, title: "Renamed" });
+        expect(saved.status, saved.text).toBe(200);
+    });
+
     it("keeps markup as text", async () => {
         const id = await newCase(ready, "<img src=x onerror=alert(1)>", "low");
         expect((await call("GET", `${cases(ready)}/${id}`)).body.title).toBe("<img src=x onerror=alert(1)>");

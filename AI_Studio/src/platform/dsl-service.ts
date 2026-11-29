@@ -115,6 +115,7 @@ export class DslService {
             expectedResults: spec.expectedResults,
             testData: spec.testData,
             tags: spec.tags,
+            ...(spec.pinnedTime !== undefined ? { pinnedTime: spec.pinnedTime } : {}),
         };
         try {
             return await this.edit.save(testId, input, note ?? "Edited as text", undefined, opts);

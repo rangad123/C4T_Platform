@@ -359,7 +359,8 @@ export class RecorderSession {
                 });
             });
             page.on("close", () => void this.finish("stopped", "The recording window was closed."));
-            page.on("crash", () => void this.finish("failed", "The browser crashed. The steps recorded so far are kept.", true));
+            // "stopped" with the message, not "failed": the steps recorded so far can still be saved, as the message says.
+            page.on("crash", () => void this.finish("stopped", "The browser crashed. The steps recorded so far are kept: save them, or start again.", true));
             this.armTimers();
             this.addStep({ kind: "goto", url: s.rec.startUrl, describe: describeRecStep({ kind: "goto", url: s.rec.startUrl }), at: new Date().toISOString() });
             s.rec.status = "recording";
