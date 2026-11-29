@@ -4,7 +4,7 @@ export interface BackoffOptions {
     maxMs?: number;
 }
 
-/** Delay before retry number `attempt` (0 = first retry). Never more than `maxMs`, never less than half the plain step. */
+/** Delay before retry number `attempt` (0 = first retry). Never more than `maxMs`, never less than 75% of the plain step. */
 export function backoffDelay(attempt: number, opts: BackoffOptions = {}, random: () => number = Math.random): number {
     const base = opts.baseMs ?? 1000;
     const max = opts.maxMs ?? 30_000;

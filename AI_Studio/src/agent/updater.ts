@@ -374,7 +374,7 @@ export class RunnerUpdater {
         this.state.backoffUntil = this.now() + HOUR;
         this.state.last = { state: "needs-manual", from: this.version, to, error: reason.slice(0, 380), at: new Date(this.now()).toISOString() };
         this.save();
-        this.log?.warn(`Version ${to} was not installed: ${reason} This runner keeps running version ${this.version}. Choose Update now in Settings, Your runner, or download the runner again there.`);
+        this.log?.warn(`Version ${to} was not installed: ${reason} This runner keeps running version ${this.version}. To get the new version, download the runner again from Settings, Your runner.`);
     }
 
     private fail(to: string, e: unknown): void {

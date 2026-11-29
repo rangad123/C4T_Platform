@@ -29,6 +29,7 @@ import { agentRouteOf, isAgentRoute } from "../src/platform/agent-routing.js";
 import { ROUTE_ROLES } from "../src/platform/auth/roles.js";
 import { keyIdOf, partListBytes as partListBytesTs, verifySignedManifest } from "../src/agent-protocol/update-manifest.js";
 import { PINNED_UPDATE_KEYS, UPDATE_KEYS } from "../src/agent/update-keys.js";
+import { updateSentence } from "../web/src/features/runners/runners.js";
 // @ts-expect-error plain JavaScript script (no type declarations)
 import { buildUpdateManifest, newKeyPair, partListBytes as partListBytesMjs, publicKeyOf, signUpdate } from "../scripts/sign-runner-update.mjs";
 
@@ -553,7 +554,7 @@ describe("signed updates (round 39)", () => {
             expect(st.retryAt, label).toBeDefined();
             expect(fs.readFileSync(path.join(kit, "runner.mjs"), "utf8"), label).toBe(before);
             expect(fs.existsSync(path.join(kit, ".update", "next")), label).toBe(false);
-            expect(lines.join("\n"), label).toMatch(/was not installed: .* Choose Update now in Settings, Your runner, or download the runner again there\./);
+            expect(lines.join("\n"), label).toMatch(/was not installed: .* To get the new version, download the runner again from Settings, Your runner\./);
             // The platform writes it to Activity once and Settings can say "download the new version".
             rows.length = 0;
             updates.observe({ id: "agent-1", name: "Maya" }, caps(u, versionA));
@@ -572,6 +573,12 @@ describe("signed updates (round 39)", () => {
         expect(u.status().state, lines.join("\n")).toBe("ready");
         expect(await u.hold(idle)).toBe(RUNNER_UPDATE_EXIT);
         expect(fs.readFileSync(path.join(kit, "runner.mjs"), "utf8")).toBe(fs.readFileSync(path.join(bundleB, "runner.mjs"), "utf8"));
+    });
+
+    it("Settings says an update needs a new download only while the runner is behind (a needs-manual left from before is not news)", () => {
+        const view = { can: true, auto: true, latest: "2.2.0", requested: false, state: "needs-manual" as const };
+        expect(updateSentence({ ...view, outOfDate: true }, "2.1.0", true)?.text).toMatch(/Download the runner again/);
+        expect(updateSentence({ ...view, outOfDate: false }, "2.2.0", true)).toBeUndefined();
     });
 
     it("prepare() checks the signature too, so no caller can skip it", async () => {
