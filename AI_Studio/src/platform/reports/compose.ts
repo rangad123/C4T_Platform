@@ -180,6 +180,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
         for (const f of draft.findings) f.impact ??= analysis.findingImpact[f.id] ?? null;
     }
 
+    draft.limitations.push(...emptyRunLimitation(draft, covered, runRefs));
     draft.summary = rulesSummary(draft, headlineLine, runIds);
     if (opts.llm && parts.narrate) {
         // A failed or malformed AI call leaves the rules' summary; an exhausted AI budget is the caller's to report.
@@ -292,6 +293,18 @@ function foldTopLevel(sections: ReportSection[]): { sections: ReportSection[]; l
     return out;
 }
 
+/**
+ * A run that finished well but left nothing to report (no finding, no limitation): one limitation that names it, so the summary's
+ * "see the limitations" points to something and the reader knows nothing was tested.
+ */
+function emptyRunLimitation(r: AgentReport, covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[]): Claim[] {
+    if (r.summary.verdict !== "incomplete" || r.findings.length || r.limitations.length || !covered.length) return [];
+    if (!covered.every(({ job }) => FINISHED_WELL.has(job.status))) return [];
+    const many = covered.length > 1;
+    const runs = `${many ? "Runs" : "Run"} ${listWords(covered.map((c) => c.number).sort((a, b) => a - b).map(String), 6)}`;
+    return [claim("fact", `${runs} finished but stored no results for this agent, so nothing was tested and the report says nothing either way. Check the application's address and the run's log, then run the agent again.`, runRefs.map((x) => x.id), "rules")];
+}
+
 function resultsFallback(headline: string | null, runIds: string[]): ReportSection {
     return {
         id: "results",
@@ -366,7 +379,7 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
                 ? `${counted(f.length, "problem")} found so far, but the run did not finish, so the result is partial; start with ${quoteTitle(top[0]!.title)}.`
                 : r.scope.runs.every((x) => FINISHED_WELL.has(x.status))
                   ? "The run finished but left nothing to report, so this is not a clean result: see the limitations."
-                  : "No problems found so far, but the run did not finish, so this is not a clean result.";
+                  : unfinishedHeadline(r.scope.runs);
             break;
         default:
             line = "No problems found in what was checked.";
@@ -386,6 +399,13 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
         claims.push(claim("observation", `${sev}${x.title.replace(/[.\s]+$/, "")}${where}.`, x.evidence.slice(0, 6), "rules"));
     }
     return { headline: line, verdict: r.summary.verdict, claims: dedupeClaims(claims).slice(0, 5), author: "rules" };
+}
+/** A run that did not finish and found nothing: lead with that, never with "No problems found" (RQ-FIX1). */
+function unfinishedHeadline(runs: AgentReport["scope"]["runs"]): string {
+    const open = runs.filter((x) => !FINISHED_WELL.has(x.status)).map((x) => x.number).sort((a, b) => a - b);
+    const many = open.length > 1;
+    const who = open.length ? `${many ? "Runs" : "Run"} ${listWords(open.map(String), 6)}` : "The run";
+    return `${who} did not finish, so this is not a clean result: see the limitations for what ${many ? "they" : "it"} reported. No problem was found before ${many ? "they" : "it"} stopped.`;
 }
 /** "Accessibility testing" → "accessibility testing"; "API testing" stays (an acronym). */
 const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);

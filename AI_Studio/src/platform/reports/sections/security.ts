@@ -130,7 +130,8 @@ function checkFinding(c: SecurityCheckItem, ev: EvidenceIndex): ReportFinding {
         impact: null,
         confidence: null,
         confidenceBasis: stateful(c) ? `${c.finding?.label ?? "Not verified yet"}: depends on the accounts' and data's state, so it counts once verified` : "A rule-based check of what the server answered; not verified by replay",
-        verified: false,
+        // The stored finding's verification (VERIFIED_STATES), as the outcome says; never raised here.
+        verified: c.finding?.verified ?? false,
         stateLabel: c.finding?.label ?? null,
         affected: surfaces(c),
         claims: stateful(c) ? cited("observation", firstLine(c.reason, 400) || c.title, refs) : parts.flatMap((x, n) => cited("fact", `[${x.severity}] ${x.what}`, ids(problemRef(ev, c, n, x.what), checkRef(ev, c)))),

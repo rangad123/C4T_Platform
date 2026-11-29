@@ -203,7 +203,35 @@ describe("composeAgentReport", () => {
         const quiet: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((x) => x.id), tests: [], findings: [] }) };
         const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ sections: { api: clean }, outcomes: { api: quiet } })))!;
         expect(r.summary.verdict).toBe("incomplete");
-        expect(r.summary.headline).toBe("No problems found so far, but the run did not finish, so this is not a clean result.");
+        // RQ-FIX1: a run that did not finish never leads with "No problems found"; the limitations say why.
+        expect(r.summary.headline).toBe("Run 2 did not finish, so this is not a clean result: see the limitations for what it reported. No problem was found before it stopped.");
+    });
+
+    it("a failed run with nothing found leads with the failure, never with \"No problems found\", and its limitation says what it reported (RQ-FIX1)", async () => {
+        const clean: SectionBuilder<Out> = { ...builder, verdict: () => "no-problems-found", findings: () => [], sections: () => [] };
+        const quiet: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((x) => x.id), tests: [], findings: [] }) };
+        const failed = [job("j1", "FAILED", "2026-11-26T09:00:00Z", { error: "The application could not be reached" })];
+        const r = (await composeAgentReport(ctx(failed), { now: NOW }, parts({ sections: { api: clean }, outcomes: { api: quiet } })))!;
+        expect(r.summary.verdict).toBe("incomplete");
+        expect(r.summary.headline).not.toMatch(/^No problems/);
+        expect(r.summary.headline).toMatch(/^Run 1 did not finish, so this is not a clean result/);
+        expect(r.limitations.map((l) => l.text)).toEqual(["Run 1 failed before it finished; the results cover only what it checked first. It reported: The application could not be reached."]);
+    });
+
+    it("an empty finished run's headline points to a limitation that names the run (RQ-FIX1, VERIFY.md D1)", async () => {
+        const empty: SectionBuilder<Out> = { ...builder, verdict: () => "incomplete", findings: () => [], sections: () => [], limitations: () => [] };
+        const quiet: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((x) => x.id), tests: [], findings: [] }), headline: () => null };
+        const r = (await composeAgentReport(ctx([job("j1", "COMPLETED", "2026-11-26T09:00:00Z")]), { now: NOW, strict: true }, parts({ sections: { api: empty }, outcomes: { api: quiet } })))!;
+        expect(r.summary.verdict).toBe("incomplete");
+        expect(r.summary.headline).toMatch(/see the limitations\.$/);
+        expect(r.limitations.map((l) => l.text)).toEqual([
+            "Run 1 finished but stored no results for this agent, so nothing was tested and the report says nothing either way. Check the application's address and the run's log, then run the agent again.",
+        ]);
+        expect(r.limitations[0]!.evidence).toEqual(["run:j1"]);
+        // A report that already has a limitation gets no extra one.
+        const limited: SectionBuilder<Out> = { ...empty, limitations: () => [claim("fact", "Calls that change data were not sent.", ["req:t3:1"])] };
+        const r2 = (await composeAgentReport(ctx([job("j1", "COMPLETED", "2026-11-26T09:00:00Z")]), { now: NOW }, parts({ sections: { api: limited }, outcomes: { api: quiet } })))!;
+        expect(r2.limitations.map((l) => l.text)).toEqual(["Calls that change data were not sent."]);
     });
 
     it("lists every problem the outcome holds when the agent has no section builder, verified only as stored", async () => {

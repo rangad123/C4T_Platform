@@ -431,6 +431,7 @@ export default defineConfig({
             "tests/report-compose-unit.test.ts",
             "tests/report-quality-unit.test.ts",
             "tests/report-sections-unit.test.ts",
+            "tests/report-fix1-unit.test.ts",
             "tests/report-evidence-unit.test.ts",
             "tests/agent-report-html-unit.test.ts",
             "tests/agent-outcome-finding-owner.test.ts",

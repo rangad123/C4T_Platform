@@ -33,6 +33,8 @@ export interface Viewport {
 export interface GridCell {
     status: CellStatus;
     testKey: string;
+    /** A desktop change's stored finding severity, when it has one (candidate_findings.severity). */
+    severity?: "critical" | "high" | "medium" | "low";
     /** Why it changed, failed, could not run or was not checked, in the run's words. */
     reason: string | null;
     /** The picture kept for this cell (GET /api/artifacts/:id), or null when none was kept. */
@@ -135,6 +137,7 @@ async function responsiveOutcome(p: Platform, projectId: string, runIds: readonl
                 shot: status === "changed" ? (artifactsOf(id, "visual-actual") ?? artifactsOf(id, "screenshot")) : status === "not-run" ? null : (artifactsOf(id, "screenshot") ?? baseline),
                 diff: status === "changed" ? artifactsOf(id, "visual-diff") : null,
                 finding: status === "changed" && f ? { id: f.id, label: STATE_LABEL[f.state], verified: VERIFIED_STATES.includes(f.state) } : null,
+                ...(status === "changed" && f && ["critical", "high", "medium", "low"].includes(f.severity ?? "") ? { severity: f.severity as NonNullable<GridCell["severity"]> } : {}),
             });
         } else {
             put(path, "desktop", { status: t.validationStatus === "VALIDATED" ? "passed" : "failed", testKey: t.testKey, reason: t.validationStatus === "VALIDATED" ? null : why(t.validationReason), shot: artifactsOf(id, "screenshot"), diff: null, finding: null });

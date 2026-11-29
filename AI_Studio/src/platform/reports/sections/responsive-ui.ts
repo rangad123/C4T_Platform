@@ -83,14 +83,17 @@ function defects(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection | null 
     };
 }
 
+/** The stored finding's severity of a desktop change (on its grid cell); a size-only failure has no finding, so none. */
+const severityOf = (i: LayoutIssue, o: ResponsiveOutcome) => (i.finding ? (o.pages.find((p) => p.path === i.path)?.cells[i.viewport]?.severity ?? null) : null);
+
 function findingOf(i: LayoutIssue, o: ResponsiveOutcome, ev: EvidenceIndex): ReportFinding {
     const v = o.viewports.find((x) => x.id === i.viewport);
     const refs = ids(i.shots.map((s, n) => shotRef(ev, s, `${n && i.kind === "changed" ? "Difference" : "Picture"} of ${i.path} at ${v?.label ?? i.viewport}`)));
     return {
         id: i.finding?.id ?? `layout:${i.testKey}:${i.viewport}`,
         title: i.kind === "changed" ? `${i.path} looks different on ${v?.label ?? i.viewport}` : `${i.path} fails on ${v?.label ?? i.viewport} but passes on desktop`,
-        severity: null,
-        severityBasis: null,
+        severity: severityOf(i, o),
+        severityBasis: severityOf(i, o) ? "the stored finding's severity" : null,
         impact: cited("observation", `Visitors on ${sizeLabel(v)} see ${i.path} ${i.kind === "changed" ? "differently from the approved design" : "fail where desktop visitors do not"}.`, refs)[0] ?? null,
         confidence: null,
         confidenceBasis: i.kind === "changed" ? `${i.finding?.label ?? "Verified"}: a picture compared with the approved one` : "A real run at this size failed; repeats at other sizes are not replayed for verification",
