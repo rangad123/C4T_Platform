@@ -7,6 +7,8 @@
 // take their lock on their own, so forgetting this script makes them wait, not overlap.
 // A lock cleared while this script was stopped or hung (see scripts/lock.mjs) is noticed at the next heartbeat and on resuming (SIGCONT):
 // the command is told to stop (SIGTERM, then SIGKILL) and this script exits with LOST_LOCK_EXIT (4) instead of going on without the lock.
+// Not on a terminal, a command that prints nothing for AITP_WITH_LOCK_STALL_MS (default 10 minutes) is taken for hung: its process group
+// is told to stop the same way and this script exits with STALL_EXIT (5), so a hung run does not hold the lock for everyone else.
 import { spawn } from "node:child_process";
 import os from "node:os";
 import tty from "node:tty";
@@ -59,8 +61,9 @@ let finished = false;
 const done = (code) => {
     if (finished) return;
     finished = true;
+    clearTimeout(stallTimer);
     releaseAll();
-    process.exit(lostCode ?? code);
+    process.exit(lostCode ?? (stalled ? STALL_EXIT : code));
 };
 // Not on a terminal (CI, scripts, agents), the command runs in a process group of its own (not on Windows), so everything it starts can
 // be reached and waited for: with `sh -c "a && b"` the shell is the command, and a signal to the shell alone would leave b and its
@@ -71,7 +74,28 @@ const done = (code) => {
 // Browsers Playwright starts run in process groups of their own in both cases, so they are not waited for here: what keeps two runs'
 // browsers apart is the launch guard (tests/fixtures/browser-launch-guard.ts), which refuses a start without the browser lock's token.
 const grouped = process.platform !== "win32" && !tty.isatty(0);
-const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env, detached: grouped });
+// Not on a terminal, the command's output passes through this script so silence can be noticed (on a terminal someone is watching).
+const child = spawn(cmd[0], cmd.slice(1), { stdio: grouped ? ["inherit", "pipe", "pipe"] : "inherit", env, detached: grouped });
+const STALL_EXIT = 5;
+const STALL_MS = ms("AITP_WITH_LOCK_STALL_MS", 10 * 60_000);
+let stalled = false;
+let stallTimer;
+const stallWatch = () => {
+    if (!grouped || finished || stalled) return;
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+        stalled = true;
+        console.error(`[lock] the command has printed no output for ${Math.round(STALL_MS / 1000)} s and looks hung; stopping it and what it started (exit ${STALL_EXIT}), then giving back ${names.join(" and ")}. Set AITP_WITH_LOCK_STALL_MS for a longer window`);
+        got.add("stall");
+        signalAll("SIGTERM");
+        hardKillLater();
+    }, STALL_MS);
+};
+if (grouped) {
+    child.stdout.on("data", (c) => (process.stdout.write(c), stallWatch()));
+    child.stderr.on("data", (c) => (process.stderr.write(c), stallWatch()));
+    stallWatch();
+}
 /** True while any process of the command's group is left (the command itself, or what it started and left behind). On a terminal (no
  * group of its own) only the command itself is waited for. */
 const groupAlive = () => {
@@ -144,6 +168,7 @@ process.on("SIGTSTP", () => {
 process.on("SIGCONT", () => {
     if (finished) return;
     signalAll("SIGCONT");
+    stallWatch(); // time spent stopped is not silence
     for (const r of [...releases]) r.check?.();
 });
 onLostCommand = () => {

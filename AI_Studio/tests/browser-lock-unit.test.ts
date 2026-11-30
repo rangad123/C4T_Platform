@@ -613,6 +613,40 @@ describe("with-lock stopped by a signal", () => {
     }, 30_000);
 });
 
+describe("with-lock and a command that hangs", () => {
+    const withLock = path.join(root, "scripts", "with-lock.mjs");
+    const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
+
+    it.skipIf(process.platform === "win32")("a command silent for the stall window is stopped with what it started, the lock is given back, and the exit is an error", async () => {
+        const dir = path.join(tmp, "stall");
+        const pids = path.join(tmp, "stall.pids");
+        // A shell that starts a silent sleeper and waits on it (as a hung vitest with its workers).
+        const inner = `require("fs").appendFileSync(${JSON.stringify(pids)},process.pid+"\\n");setInterval(()=>{},1000)`;
+        const s = run(process.execPath, [withLock, "browser", "--", "sh", "-c", `echo started; "${process.execPath}" -e '${inner}'`], {
+            cwd: tmp,
+            env: { ...cleanEnv(), AITP_LOCK_DIR: dir, AITP_LOCK_HELD: "", AITP_WITH_LOCK_STALL_MS: "1500" },
+        });
+        const r = await s.done;
+        expect(r.code, r.out).toBe(5);
+        expect(r.out).toContain("started");
+        expect(r.out).toMatch(/no output for 2 s and looks hung; stopping it/);
+        expect(holderOf("browser", { AITP_LOCK_DIR: dir })).toBeUndefined();
+        const sleeper = Number(read(pids).trim());
+        expect(() => process.kill(sleeper, 0)).toThrow();
+    }, 30_000);
+
+    it.skipIf(process.platform === "win32")("a command that keeps printing is left alone however long it runs", async () => {
+        const dir = path.join(tmp, "stall-busy");
+        const code = `let n=0;const t=setInterval(()=>{process.stderr.write("tick\\n");if(++n===8){clearInterval(t)}},300)`;
+        const r = await run(process.execPath, [withLock, "browser", "--", process.execPath, "-e", code], {
+            cwd: tmp,
+            env: { ...cleanEnv(), AITP_LOCK_DIR: dir, AITP_LOCK_HELD: "", AITP_WITH_LOCK_STALL_MS: "1000" },
+        }).done;
+        expect(r.code, r.out).toBe(0);
+        expect(r.out.match(/tick/g)).toHaveLength(8);
+    }, 30_000);
+});
+
 describe("a holder whose lock was cleared while it was stopped", () => {
     const withLock = path.join(root, "scripts", "with-lock.mjs");
     const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");

@@ -4,7 +4,7 @@
  * remote sink sends that call on its own, outside the numbered batches, and takes any refusal or error as "no screenshot": the other
  * saves carry on, and the exploration completes with its findings saved and `screenshots: []`.
  *
- * The seeded shop (tests/fixtures/objectives-shop.ts, port 9854) explored by objectives with a scripted model double (never a real model),
+ * The seeded shop (tests/fixtures/objectives-shop.ts, on a free port) explored by objectives with a scripted model double (never a real model),
  * saving through the real remote sink (agent/remote-sink.ts) to a stand-in for an older platform: it answers every call it knows and
  * refuses any request that holds `saveImageArtifact`, as SinkRequest's parse does on a platform without the method. Run under the browser lock:
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/explore-image-refused.test.ts
@@ -17,12 +17,11 @@ import { remoteGenerationSink } from "../src/agent/remote-sink.js";
 import { CandidateFindingSchema } from "../src/engine/explore/finding.js";
 import { COMPLIANT, exploreShop, scriptedShopModel, startShop, type ShopSite } from "./fixtures/objectives-shop.js";
 
-const PORT = 9854;
 let site: ShopSite;
 
 beforeAll(async () => {
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "LLM_API_KEY"]) process.env[k] = "";
-    site = await startShop(PORT);
+    site = await startShop();
 }, 60_000);
 afterAll(() => {
     site?.server.close();

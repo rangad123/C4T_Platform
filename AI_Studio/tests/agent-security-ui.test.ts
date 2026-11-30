@@ -249,7 +249,7 @@ describe("the Security Testing Agent's page (W2c)", () => {
         await at375("run-375.png");
     });
 
-    it("Setup: the address and the test accounts, where each is kept; a project not run yet offers to run", async () => {
+    it("Setup: the address and the test accounts, where each is kept; a project not run yet offers to run, held back with the reason while the checks block it", async () => {
         await visit(routes.projectAgent(pid, "security", "settings"));
         const s = page.getByTestId("agent-setup");
         await pwExpect(s).toContainText("http://127.0.0.1:7819");
@@ -260,7 +260,11 @@ describe("the Security Testing Agent's page (W2c)", () => {
         await at375("setup-375.png");
         await visit(routes.projectAgent(empty, "security"));
         await pwExpect(page.getByText("Not run yet").last()).toBeVisible();
-        await pwExpect(page.getByRole("link", { name: "Run the checks" })).toHaveAttribute("href", routes.newProject({ project: empty, agent: "security" }));
+        // Nothing listens on the project's address, so the checks before the run block it (PF-DRYRUN): Run is held back, with why.
+        const run = page.getByTestId("outcome-run-blocked");
+        await pwExpect(run).toHaveText("Run the checks");
+        await pwExpect(run).toBeDisabled();
+        await pwExpect(page.getByTestId("outcome-run-blocked-why")).toHaveText("Cannot run yet: Application URL is not ready (see Checks before the run).");
         await tabs().getByRole("link", { name: "Outcome" }).isVisible();
         expect(consoleErrors).toEqual([]);
     });
