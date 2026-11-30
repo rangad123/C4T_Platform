@@ -126,8 +126,9 @@ function GeneralSetting({ id }: { id: string }) {
 export function SetupPage({ id }: { id: string }) {
     const section = (useRoute().query.get("section") as SettingsSection | null) ?? "general";
     const project = useFetch<ProjectDetail>(`/projects/${id}`);
-    // Mobile app only for a project that tests a phone app (or already has one saved); shown while the project loads.
-    const phone = !project.data || projectShape(project.data).platforms.some((p) => p !== "web") || !!project.data.mobile;
+    // Mobile app only for a project that tests a phone app (or already has one saved). While the project loads it shows only when
+    // it is the open section (a link straight to it), so a web project's tabs don't change under the reader.
+    const phone = project.data ? projectShape(project.data).platforms.some((p) => p !== "web") || !!project.data.mobile : section === "mobile";
     const sections: HubSection[] = [
         { key: "general", label: "General", hint: "The project, its platform and testing mode, its AI model, frameworks, storage and backup", render: () => <GeneralSetting id={id} /> },
         {
