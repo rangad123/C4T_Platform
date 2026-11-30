@@ -169,12 +169,14 @@ describe("metrics pieces", () => {
     it("lets /metrics be read with the API key or the metrics token, and only openly when the platform is open", () => {
         const req = (h: Record<string, string>) => ({ headers: h }) as unknown as FastifyRequest;
         const TOKEN = "metrics-token-0123456789";
-        expect(metricsAllowed(req({}), undefined, undefined)).toBe(true);
-        expect(metricsAllowed(req({}), KEY, undefined)).toBe(false);
-        expect(metricsAllowed(req({ "x-api-key": KEY }), KEY, TOKEN)).toBe(true);
-        expect(metricsAllowed(req({ authorization: `Bearer ${TOKEN}` }), KEY, TOKEN)).toBe(true);
-        expect(metricsAllowed(req({ authorization: `Bearer ${TOKEN}` }), KEY, undefined)).toBe(false);
-        expect(metricsAllowed(req({ authorization: "Bearer wrong" }), undefined, TOKEN)).toBe(false);
-        expect(metricsAllowed(req({ "x-api-key": "wrong" }), KEY, TOKEN)).toBe(false);
+        expect(metricsAllowed(req({}), undefined, undefined, true)).toBe(true);
+        // No key and no token, but people sign in (or Crowd4Test does): the platform is not open, so neither are its numbers.
+        expect(metricsAllowed(req({}), undefined, undefined, false)).toBe(false);
+        expect(metricsAllowed(req({}), KEY, undefined, false)).toBe(false);
+        expect(metricsAllowed(req({ "x-api-key": KEY }), KEY, TOKEN, false)).toBe(true);
+        expect(metricsAllowed(req({ authorization: `Bearer ${TOKEN}` }), KEY, TOKEN, false)).toBe(true);
+        expect(metricsAllowed(req({ authorization: `Bearer ${TOKEN}` }), KEY, undefined, false)).toBe(false);
+        expect(metricsAllowed(req({ authorization: "Bearer wrong" }), undefined, TOKEN, false)).toBe(false);
+        expect(metricsAllowed(req({ "x-api-key": "wrong" }), KEY, TOKEN, false)).toBe(false);
     });
 });

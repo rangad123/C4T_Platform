@@ -10,7 +10,7 @@ These sit **outside `/api/`** (probes and Prometheus are not people). They are r
 |---|---|---|
 | `GET /healthz` | none | `200 {"status":"ok"}` while the process answers. Looks at nothing else, so a busy database never makes Docker restart a healthy process. `GET /api/health` still works as before. |
 | `GET /readyz` | none | `200 {"status":"ready"}`, or `503 {"status":"not ready","failing":[…]}` with the short names of failing checks only. |
-| `GET /metrics` | API key (`x-api-key`) or `METRICS_TOKEN` (`Authorization: Bearer …`) when either is set | Prometheus text format 0.0.4. Open only when the whole platform is open (no `API_KEY`, no `METRICS_TOKEN`). A person's own API token is not accepted here. |
+| `GET /metrics` | API key (`x-api-key`) or `METRICS_TOKEN` (`Authorization: Bearer …`) when either is set | Prometheus text format 0.0.4. Open only when the whole platform is open (no `API_KEY`, no `METRICS_TOKEN`, no people and no Crowd4Test sign-in). A person's own API token is not accepted here. |
 
 ### Readiness checks
 

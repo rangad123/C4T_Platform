@@ -26,6 +26,7 @@ import { readHeartbeat, writeHeartbeat } from "../src/platform/ops/heartbeat.js"
 import { createShutdown, INTERRUPTED_MESSAGE } from "../src/platform/ops/shutdown.js";
 import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { opsRuntimeFor } from "../src/platform/routes/ops.js";
+import { accessControlOf } from "../src/platform/auth/access.js";
 import { buildServer } from "../src/platform/server.js";
 
 const KEY = "SENTINEL-OPS-KEY-61803398";
@@ -140,6 +141,24 @@ describe("metrics", () => {
         const r = await app.inject({ url: "/metrics", headers: { authorization: `Bearer ${METRICS_TOKEN}` } });
         expect(r.statusCode).toBe(200);
         expect(r.headers["content-type"]).toMatch(/^text\/plain; version=0\.0\.4/);
+    });
+
+    it("stays closed without a key or token once people sign in (the platform is no longer open)", async () => {
+        const [key, token] = [process.env.API_KEY, process.env.METRICS_TOKEN];
+        delete process.env.API_KEY;
+        delete process.env.METRICS_TOKEN;
+        const local = bootstrap(loadConfig({ DATA_DIR: path.join(root, "no-key"), LLM_PROVIDER: "anthropic" }));
+        const server = await buildServer(local);
+        try {
+            expect((await server.inject("/metrics")).statusCode).toBe(200); // open: nobody has an account yet
+            accessControlOf(server).users.create({ email: "owner@example.com", name: "Owner", role: "owner" });
+            expect((await server.inject("/metrics")).statusCode).toBe(401);
+        } finally {
+            await server.close();
+            local.db.close();
+            process.env.API_KEY = key;
+            process.env.METRICS_TOKEN = token;
+        }
     });
 
     it("counts jobs by status, the queue, finished-job durations, AI calls, tokens and cost, runners, and HTTP traffic by route template", async () => {

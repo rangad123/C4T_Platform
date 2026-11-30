@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { REPO_ROOT } from "../../config.js";
+import { accessControlOf } from "../auth/access.js";
 import { readStatus } from "../ops/backup-schedule.js";
 import { checkReadiness, diskFreeBytes } from "../ops/health.js";
 import { readHeartbeat } from "../ops/heartbeat.js";
@@ -61,9 +62,9 @@ function sameSecret(got: string, expected: string): boolean {
     return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** May this request read /metrics? Open only when the whole platform is open (no API key and no metrics token). */
-export function metricsAllowed(req: FastifyRequest, apiKey: string | undefined, token: string | undefined): boolean {
-    if (!apiKey && !token) return true;
+/** May this request read /metrics? Open only when the whole platform is open (no API key, no metrics token, no people, no Crowd4Test sign-in). */
+export function metricsAllowed(req: FastifyRequest, apiKey: string | undefined, token: string | undefined, platformOpen: boolean): boolean {
+    if (!apiKey && !token) return platformOpen;
     const key = req.headers["x-api-key"];
     if (apiKey && typeof key === "string" && sameSecret(key, apiKey)) return true;
     const auth = req.headers.authorization;
@@ -104,7 +105,7 @@ export function registerOpsRoutes(ctx: RouteCtx, settings: OpsSettings = loadOps
     });
 
     app.get("/metrics", async (req, reply) => {
-        if (!metricsAllowed(req, p.config.API_KEY, settings.metricsToken)) {
+        if (!metricsAllowed(req, p.config.API_KEY, settings.metricsToken, accessControlOf(app).isOpen())) {
             return reply.code(401).header("www-authenticate", "Bearer").send({ error: "Send the API key in x-api-key, or METRICS_TOKEN as a Bearer token." });
         }
         const body = renderMetrics({
