@@ -94,6 +94,9 @@ const stallWatch = () => {
 if (grouped) {
     child.stdout.on("data", (c) => (process.stdout.write(c), stallWatch()));
     child.stderr.on("data", (c) => (process.stderr.write(c), stallWatch()));
+    // Our reader went away (`| head`): close the command's pipe too, so it ends as it would without this script, not with a crash here.
+    process.stdout.on("error", () => child.stdout.destroy());
+    process.stderr.on("error", () => child.stderr.destroy());
     stallWatch();
 }
 /** True while any process of the command's group is left (the command itself, or what it started and left behind). On a terminal (no

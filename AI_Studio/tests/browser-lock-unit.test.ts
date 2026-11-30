@@ -645,6 +645,18 @@ describe("with-lock and a command that hangs", () => {
         expect(r.code, r.out).toBe(0);
         expect(r.out.match(/tick/g)).toHaveLength(8);
     }, 30_000);
+
+    it.skipIf(process.platform === "win32")("output read only in part (| head) ends the command as without with-lock, and the lock is given back", async () => {
+        const dir = path.join(tmp, "stall-head");
+        const r = await run("sh", ["-c", `"${process.execPath}" "${withLock}" browser -- sh -c 'while :; do echo line; done' | head -1`], {
+            cwd: tmp,
+            env: { ...cleanEnv(), AITP_LOCK_DIR: dir, AITP_LOCK_HELD: "" },
+        }).done;
+        expect(r.code, r.out).toBe(0);
+        expect(r.out).toContain("line");
+        expect(r.out).not.toMatch(/EPIPE|Error/);
+        expect(holderOf("browser", { AITP_LOCK_DIR: dir })).toBeUndefined();
+    }, 30_000);
 });
 
 describe("a holder whose lock was cleared while it was stopped", () => {
