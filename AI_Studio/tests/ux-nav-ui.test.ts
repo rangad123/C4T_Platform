@@ -445,6 +445,43 @@ describe("sidebar and the Projects page", () => {
         await pwExpect(page.getByTestId("profile-account")).toBeVisible();
     });
 
+    it("a project's Security assessment pages mark Projects in the sidebar (it has no item of its own since round 37)", async () => {
+        await page.goto("about:blank");
+        await page.goto(`${BASE}/#/projects/${shop.projectId}/security`);
+        await pwExpect(page.getByRole("complementary", { name: "Main navigation" }).locator('a.nav-item[aria-current="page"]')).toHaveText("Projects");
+        await shot("security-page-projects-active");
+    });
+
+    it("the first Tab reaches Skip to main content, which moves focus into the page and keeps the address", async () => {
+        await visit(routes.dashboard);
+        const before = await hash();
+        await page.keyboard.press("Tab");
+        const skip = page.getByRole("link", { name: "Skip to main content", exact: true });
+        await pwExpect(skip).toBeFocused();
+        await pwExpect(skip).toBeInViewport();
+        await shot("skip-link-focused");
+        await page.keyboard.press("Enter");
+        await pwExpect(page.locator("main#content")).toBeFocused();
+        expect(await hash()).toBe(before);
+        // The next Tab goes into the page, not back through the sidebar.
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => Boolean(document.activeElement?.closest("main")))).toBe(true);
+    });
+
+    it("the phone menu button says whether the navigation is open", async () => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        try {
+            await visit(routes.dashboard);
+            const toggle = page.getByRole("button", { name: "Toggle navigation" });
+            await pwExpect(toggle).toHaveAttribute("aria-expanded", "false");
+            await toggle.click();
+            await pwExpect(toggle).toHaveAttribute("aria-expanded", "true");
+            await shot("phone-menu-open");
+        } finally {
+            await page.setViewportSize({ width: 1280, height: 900 });
+        }
+    });
+
     it("the emulator panel is in Settings, as Mobile tooling on this computer (round 45: no Runners page)", async () => {
         await visit(routes.settingsSection("platform")); // the Platform section of Settings
         const tooling = page.getByTestId("mobile-tooling");

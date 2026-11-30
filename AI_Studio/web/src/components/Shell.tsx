@@ -58,6 +58,17 @@ export function Shell({ children, routeKey }: { children: ReactNode; routeKey: s
     return (
         <Ctx.Provider value={setter}>
             <div className={`shell ${open ? "nav-open" : ""}${docked ? " help-docked" : ""}`}>
+                {/* The address is the router's (#/…), so the link focuses the page itself instead of following "#content". */}
+                <a
+                    className="skip-link"
+                    href="#content"
+                    onClick={(e) => {
+                        e.preventDefault();
+                        document.getElementById("content")?.focus();
+                    }}
+                >
+                    Skip to main content
+                </a>
                 <aside className="sidebar" aria-label="Main navigation">
                     <a className="brand" href={routes.dashboard} aria-label="Crowd4Test AI Studio dashboard">
                         <img className="brand-mark" src={crowd4testMark} alt="" width={24} height={24} />
@@ -100,7 +111,7 @@ export function Shell({ children, routeKey }: { children: ReactNode; routeKey: s
                 <div className="scrim" onClick={() => setOpen(false)} />
                 <div className="main">
                     <div className="topbar">
-                        <Button className="menu-btn" variant="ghost" iconOnly icon={open ? X : Menu} aria-label="Toggle navigation" onClick={() => setOpen((o) => !o)} />
+                        <Button className="menu-btn" variant="ghost" iconOnly icon={open ? X : Menu} aria-label="Toggle navigation" aria-expanded={open} onClick={() => setOpen((o) => !o)} />
                         <nav className="crumbs" aria-label="Breadcrumb">
                             {meta.crumbs.map((c, i) => (
                                 <span key={i} className={i > 0 && i < meta.crumbs.length - 1 ? "crumb mid" : "crumb"}>
@@ -111,7 +122,7 @@ export function Shell({ children, routeKey }: { children: ReactNode; routeKey: s
                         </nav>
                         <HelpButton />
                     </div>
-                    <main className="content" id="content">
+                    <main className="content" id="content" tabIndex={-1}>
                         {children}
                     </main>
                 </div>

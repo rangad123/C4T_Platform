@@ -63,7 +63,7 @@ export function SecurityLayout({ id, active, title, subtitle, actions, crumb, ch
     usePage({
         // Four crumbs at most (a phone's width): the section tabs already say which part of the security section this is.
         crumbs: active === "overview" && !crumb ? [{ label: "Projects", href: routes.home }, { label: name ?? "…", href: routes.project(id) }, { label: "Security assessment" }] : [{ label: "Projects", href: routes.home }, { label: name ?? "…", href: routes.project(id) }, { label: "Security assessment", href: sec.overview(id) }, { label: crumb?.[crumb.length - 1]?.label ?? title }],
-        nav: "security",
+        nav: "projects",
     });
 
     // The project's places stay on top, so the security tabs read as one place's sections, not a different app.

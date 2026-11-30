@@ -44,6 +44,10 @@
 .crumbs .sep { opacity: 0.7; flex: none; } .crumbs .here { color: var(--text-primary); font-weight: var(--fw-medium); }
 .content { width: 100%; max-width: var(--container-max); margin: 0 auto; padding: 32px 32px 96px; }
 .scrim { display: none; }
+/* Off screen until a keyboard user tabs to it; focus then moves to the page, which needs no ring of its own. */
+.skip-link { position: absolute; left: 16px; top: -100px; z-index: 50; padding: 10px 16px; border-radius: var(--radius-sm); background: var(--surface-raised); border: 1px solid var(--border-default); color: var(--text-primary); font-weight: var(--fw-medium); }
+.skip-link:focus { top: 12px; }
+.content:focus { outline: none; }
 
 @media (max-width: 900px) {
     .shell { grid-template-columns: minmax(0, 1fr); }
@@ -52,6 +56,8 @@
     .shell.nav-open .sidebar { transform: none; visibility: visible; transition-delay: 0s; box-shadow: var(--shadow-lg); }
     .shell.nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 30; background: var(--scrim); }
     .btn.menu-btn { display: inline-flex; }
+    /* Below the top bar, so it never covers the menu button. */
+    .skip-link:focus { top: 76px; }
     .topbar { padding: 0 16px; }
     .content { padding: 24px 16px 64px; }
 }
