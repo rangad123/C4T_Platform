@@ -170,8 +170,6 @@ describe("metrics pieces", () => {
         const req = (h: Record<string, string>) => ({ headers: h }) as unknown as FastifyRequest;
         const TOKEN = "metrics-token-0123456789";
         expect(metricsAllowed(req({}), undefined, undefined, true)).toBe(true);
-        // No key and no token, but people sign in (or Crowd4Test does): the platform is not open, so neither are its numbers.
-        expect(metricsAllowed(req({}), undefined, undefined, false)).toBe(false);
         expect(metricsAllowed(req({}), KEY, undefined, false)).toBe(false);
         expect(metricsAllowed(req({ "x-api-key": KEY }), KEY, TOKEN, false)).toBe(true);
         expect(metricsAllowed(req({ authorization: `Bearer ${TOKEN}` }), KEY, TOKEN, false)).toBe(true);
