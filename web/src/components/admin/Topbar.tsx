@@ -54,11 +54,12 @@ export async function Topbar({ crumbs, root = DEFAULT_ROOT }: TopbarProps) {
         {crumbs.map((crumb, index) => {
           const isLast = index === crumbs.length - 1
           return (
-            <span
-              key={`${crumb.label}-${index}`}
-              style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-            >
-              <Icon name="chevron-right" size={14} style={{ color: 'var(--text-muted)' }} />
+            <span key={`${crumb.label}-${index}`} className={styles.crumb}>
+              <Icon
+                name="chevron-right"
+                size={14}
+                style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+              />
               {crumb.href && !isLast ? (
                 <Link href={crumb.href} style={{ color: 'inherit', textDecoration: 'none' }}>
                   {crumb.label}

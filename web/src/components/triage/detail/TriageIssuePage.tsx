@@ -1,4 +1,3 @@
-import { notFound } from 'next/navigation'
 import { DetailShell } from '@/components/admin/DetailShell'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Button } from '@/components/ds/core/Button'
@@ -42,18 +41,22 @@ export async function TriageIssuePage({
   const basePath = `/app/${portal}/triage`
   const projects = `/app/${portal}/projects`
   const loaded = await loadIssuePage(id, portal, issueSearchParams(searchParams))
-  if (loaded.kind === 'missing') notFound()
-  if (loaded.kind === 'error') {
+  if (loaded.kind !== 'ok') {
+    const missing = loaded.kind === 'missing'
     return (
       <DetailShell
         root={ROOTS[portal]}
-        crumbs={[{ label: 'Projects', href: projects }, { label: 'Error' }]}
-        title="Issue unavailable"
+        crumbs={[{ label: 'Projects', href: projects }, { label: missing ? 'Not found' : 'Error' }]}
+        title={missing ? 'Issue not found' : 'Issue unavailable'}
       >
         <EmptyState
           icon="alert-triangle"
-          title="We could not load this issue"
-          description="The triage service did not answer. Refresh in a moment."
+          title={missing ? 'This issue was not found' : 'We could not load this issue'}
+          description={
+            missing
+              ? 'The link may be wrong, or the issue was removed. Open Bug triage from a project to see its issues.'
+              : 'The triage service did not answer. Refresh in a moment.'
+          }
           action={
             <Button href={projects} variant="secondary" iconLeft="arrow-left">
               Back to projects

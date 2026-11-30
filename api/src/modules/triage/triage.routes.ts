@@ -23,7 +23,8 @@ export const triageRouter = Router()
 triageRouter.use(authenticate)
 
 triageRouter.get('/issues', validate({ query: listIssuesQuery }), controller.listIssues)
-triageRouter.get('/issues/:id', validate({ params: idParam }), controller.getIssue)
+// No id-format check on the read: an id that cannot exist is just not found (404), not a 422.
+triageRouter.get('/issues/:id', controller.getIssue)
 triageRouter.get('/insights', validate({ query: insightsQuery }), controller.getInsights)
 triageRouter.get('/report', validate({ query: reportQuery }), controller.getReport)
 triageRouter.get('/assignees', validate({ query: assigneesQuery }), controller.listAssignees)

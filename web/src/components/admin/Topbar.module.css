@@ -19,6 +19,14 @@
   font-size: var(--type-body-sm-size);
   color: var(--text-muted);
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .crumbCurrent {
@@ -27,6 +35,7 @@
 }
 
 .actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -65,4 +74,34 @@
 .logoutButton:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
+}
+
+/* Phones: one line beside the bell. Only the last two crumbs show (the parent
+   and the current page), and a long label ends in an ellipsis instead of
+   wrapping into the bell or out of the 64px bar. */
+@media (max-width: 700px) {
+  .topbar {
+    padding: 0 var(--space-4);
+  }
+
+  .breadcrumb {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .breadcrumb > :not(:nth-last-child(-n + 2)) {
+    display: none;
+  }
+
+  /* The parent gives way first, so the current page (often an issue reference) stays readable. */
+  .breadcrumb > :last-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .crumb > :last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
