@@ -240,6 +240,29 @@ describe('sub-admin permissions', () => {
   })
 })
 
+describe('project managers on creation', () => {
+  const managersOf = (projectId: string) =>
+    prisma.managerAssignment.findMany({ where: { projectId }, select: { managerId: true } })
+
+  it('makes a staff creator the manager, and never a customer', async () => {
+    const byAdmin = await admin
+      .post('/v1/projects', { title: 'Made by admin', organisationId: world.orgA.id })
+      .expect(201)
+    expect(await managersOf(byAdmin.body.data.id)).toEqual([{ managerId: admin.userId }])
+
+    // `subFull` holds project.write; `subLimited` only reads, so gains nothing.
+    const body = (title: string) => ({ title, organisationId: world.orgA.id })
+    const byFull = await subFull.post('/v1/projects', body('Made by full sub-admin')).expect(201)
+    expect(await managersOf(byFull.body.data.id)).toEqual([{ managerId: subFull.userId }])
+    const byLimited = await subLimited.post('/v1/projects', body('Made by limited')).expect(201)
+    expect(await managersOf(byLimited.body.data.id)).toEqual([])
+
+    const byCustomer = await customerA.post('/v1/projects', { title: 'Made by customer' })
+    expect(byCustomer.status).toBe(201)
+    expect(await managersOf(byCustomer.body.data.id)).toEqual([])
+  })
+})
+
 describe('privilege escalation', () => {
   it('a customer cannot create an admin account', async () => {
     await customerA

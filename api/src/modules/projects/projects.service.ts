@@ -6,6 +6,7 @@ import {
   BugFieldType,
   Role,
 } from '@prisma/client'
+import { PERMISSIONS } from '../../config/permissions.js'
 import { prisma } from '../../lib/prisma.js'
 import { NotFoundError, ForbiddenError, BadRequestError, ConflictError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
@@ -705,6 +706,13 @@ export async function createProject(
       // never opens the build switcher (the tester portal, a bug report, an
       // older integration) always has a `buildId` to fall back to.
       builds: { create: { name: 'Original build', isDefault: true } },
+      // A staff creator manages the project: AI bug triage runs on a manager's key.
+      // A sub-admin needs project.write, since managing a project grants it there.
+      // Others can be added from the Managers section; a customer is never one.
+      ...(user.role === Role.ADMIN ||
+      (user.role === Role.SUB_ADMIN && user.permissions.includes(PERMISSIONS.PROJECT_WRITE))
+        ? { managers: { create: { manager: { connect: { id: user.id } } } } }
+        : {}),
     },
     select: projectSelect,
   })
