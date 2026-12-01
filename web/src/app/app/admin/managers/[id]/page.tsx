@@ -51,10 +51,6 @@ interface ManagerRecord {
   permissions: readonly { permission: { code: string; label: string; group: string } }[]
 }
 
-interface ManagerProjectEnvelope {
-  data: ManagerProject[]
-}
-
 interface ManagerProject {
   project: {
     id: string
@@ -72,10 +68,6 @@ interface ProjectOption {
   reference: string
   title: string
   status: string
-}
-
-interface ProjectListEnvelope {
-  data: ProjectOption[]
 }
 
 const NOTICES: Record<string, NoticeCopy> = {
@@ -133,13 +125,13 @@ export default async function ManagerDetailPage({
    * project on the platform still available.
    */
   const [projectsResult, candidatesResult] = await Promise.all([
-    serverFetchOrNull<ManagerProjectEnvelope>(`managers/${id}/projects`),
-    serverFetchOrNull<ProjectListEnvelope>(`managers/${id}/assignable-projects`),
+    serverFetchOrNull<ManagerProject[]>(`managers/${id}/projects`),
+    serverFetchOrNull<ProjectOption[]>(`managers/${id}/assignable-projects`),
   ])
 
-  const projects = projectsResult?.data ?? []
+  const projects = projectsResult ?? []
   const projectsFailed = projectsResult === null
-  const candidates = candidatesResult?.data ?? []
+  const candidates = candidatesResult ?? []
 
   const columns: readonly TableColumn<ManagerProject>[] = [
     {
