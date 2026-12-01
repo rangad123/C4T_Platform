@@ -74,10 +74,8 @@ function buildNarrative(
  * Deliberately no financial KPI: the only per-caller money endpoint,
  * `transactions/summary/mine`, is a TESTER earnings aggregate
  * (`counterpartyId: caller`, earnings/payouts only) — wrong for a customer,
- * and would silently read ₹0 regardless of reality. The correct org-scoped
- * `/transactions` list has no page to link through to yet (Transactions is
- * still a "coming soon" sidebar entry), so it is left out rather than shown
- * as a number that goes nowhere.
+ * and would silently read ₹0 regardless of reality. Customers are not shown
+ * transactions: the ledger names the testers who were paid.
  */
 /**
  * A Google sign-in that found an existing account of a different kind. One

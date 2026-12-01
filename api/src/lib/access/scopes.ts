@@ -182,9 +182,7 @@ export function threadScope(user: Express.AuthenticatedUser): Prisma.ThreadWhere
 export function transactionScope(user: Express.AuthenticatedUser): Prisma.TransactionWhereInput {
   if (lacksPermission(user, PERMISSIONS.TRANSACTION_READ)) return DENY_ALL
   if (isPlatform(user)) return {}
-  if (user.role === Role.CUSTOMER) {
-    return { organisation: { members: { some: { userId: user.id } } } }
-  }
+  // Customers get none: the ledger names the testers who were paid.
   if (user.role === Role.TESTER) return { counterpartyId: user.id }
   return DENY_ALL
 }

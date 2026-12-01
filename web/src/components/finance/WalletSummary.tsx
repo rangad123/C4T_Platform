@@ -77,7 +77,7 @@ const figure = {
 
 /**
  * The read-only wallet figures: balance, locked, the plan, and what is locked
- * per build. Shared by the admin wallet page and the customer's own view.
+ * per build. Used by the admin wallet page.
  */
 export function WalletSummary({ wallet, title }: { wallet: Wallet; title?: string }) {
   const funded = wallet.builds.filter((b) => b.lockedTotalMinor !== '0')

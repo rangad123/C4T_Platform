@@ -150,21 +150,13 @@ describe('GET /v1/transactions as a customer', () => {
     onB = (await record('TXN-CUST-0002', world.orgB.id)).id
   })
 
-  it("lists only the customer's own organisation's rows, without the payee's email", async () => {
+  it("shows a customer no ledger rows, even their own organisation's", async () => {
     const res = await customerA.get('/v1/transactions')
     expect(res.status).toBe(200)
-    expect(ids(res.body)).toEqual([onA])
-    expect(res.body.data[0].counterparty).not.toHaveProperty('email')
-    expect(res.body.meta.totalsByType).toEqual([
-      { type: 'TESTER_PAYOUT', currency: 'INR', amountMinor: '120000' },
-    ])
-  })
-
-  it("does not widen to another organisation's rows through a filter", async () => {
-    const res = await customerA.get(`/v1/transactions?organisationId=${world.orgB.id}`)
-    expect(res.status).toBe(200)
     expect(res.body.data).toEqual([])
-    expect(ids((await customerB.get('/v1/transactions')).body)).toEqual([onB])
+    expect(res.body.meta.totalsByType).toEqual([])
+    expect((await customerA.get(`/v1/transactions/${onA}`)).status).toBe(404)
+    expect((await customerB.get(`/v1/transactions/${onB}`)).status).toBe(404)
   })
 
   it("does not show a tester the organisation's invoices", async () => {

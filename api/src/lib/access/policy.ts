@@ -268,7 +268,7 @@ const POLICY: Record<Action, Rule> = {
 
   // ─── Money & feedback ──────────────────────────────────────────────────────
   'transaction.read': {
-    relations: ['platform:admin', 'platform:subadmin', 'org:member', 'self'],
+    relations: ['platform:admin', 'platform:subadmin', 'self'],
     permission: PERMISSIONS.TRANSACTION_READ,
   },
   'transaction.write': {

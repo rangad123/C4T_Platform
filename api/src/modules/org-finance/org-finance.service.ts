@@ -39,7 +39,7 @@ const walletRowSelect = {
   occurredAt: true,
   project: { select: { id: true, reference: true, title: true } },
   build: { select: { id: true, name: true } },
-  /// Name only: a customer reads this list too, and an email is not theirs to have.
+  /// Name only. The routes drop this whole list for a customer.
   counterparty: { select: { id: true, firstName: true, lastName: true } },
 } satisfies Prisma.TransactionSelect
 

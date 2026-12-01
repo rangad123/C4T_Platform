@@ -237,11 +237,12 @@ describe('top-up, lock, draw, release', () => {
     )
   })
 
-  it('a customer sees their history without any tester email', async () => {
+  it('a customer sees balances but no ledger rows, which name testers', async () => {
     const res = await customerA.get(`/v1/org-finance/organisations/${world.orgA.id}`)
-    const draw = (res.body.data as Wallet).history.find((h) => h.walletMove === WalletMove.DRAW)
-    expect(draw?.counterparty).toBeTruthy()
-    expect(draw?.counterparty).not.toHaveProperty('email')
+    expect(res.body.data.balanceMinor).toBeDefined()
+    expect(res.body.data.history).toEqual([])
+    const mine = await customerA.get('/v1/org-finance/mine')
+    expect(mine.body.data.map((w: Wallet) => w.history)).toEqual([[]])
   })
 })
 

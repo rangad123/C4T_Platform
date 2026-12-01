@@ -39,7 +39,6 @@ const CUSTOMER_SECTIONS: readonly SidebarSection[] = [
     label: 'Operations',
     links: [
       { href: '/app/customer/communication', label: 'Communication', icon: 'message-square' },
-      { href: '/app/customer/transactions', label: 'Transactions', icon: 'credit-card' },
     ],
   },
   {

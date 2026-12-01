@@ -92,12 +92,9 @@ const txSelect = {
  *
  * ── WHY THE EMAIL GOES
  *
- * A tester payout names the tester as the counterparty. A customer can
- * legitimately see their own ledger — including that a payout went to a named
- * tester — but the tester's email address is direct-contact PII with no
- * accounting purpose, and it let a client harvest addresses from the payments
- * list. The CSV export already only ever carried name and role; this brings
- * the JSON in line.
+ * A tester payout names the tester as the counterparty, and an email is
+ * direct-contact PII with no accounting purpose, so only the admin side gets it.
+ * Customers get no rows at all (`transactionScope`).
  *
  * `user` is a required parameter rather than an option so no call site can
  * quietly return an unmasked row by forgetting it.
@@ -112,8 +109,8 @@ function maskCounterparty<T extends { counterparty?: { email: string } | null }>
 }
 
 /**
- * Customers see transactions for their organisations; Testers see only rows
- * where they are the counterparty (their earnings and payouts).
+ * Testers see only rows where they are the counterparty (their earnings and
+ * payouts); customers see none.
  */
 /** Delegates to the shared scope. */
 const visibility = transactionScope

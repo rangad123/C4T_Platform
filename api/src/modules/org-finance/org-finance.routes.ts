@@ -15,7 +15,8 @@ import * as finance from './org-finance.service.js'
  * per-build tester reward. See `org-finance.service.ts` for the money rules.
  *
  *   Admin side — reads with `transaction.read`, every write with `transaction.write`.
- *   Customer   — reads the wallets of organisations they belong to. No writes.
+ *   Customer   — reads the balances of organisations they belong to, without
+ *                the ledger history. No writes.
  *   Tester     — nothing here; the reward reaches them on the build itself.
  */
 export const orgFinanceRouter = Router()
@@ -58,17 +59,21 @@ async function assertCanReadWallet(req: Request, orgId: string): Promise<void> {
   throw new ForbiddenError('Your role does not have access to this resource')
 }
 
+/** A customer sees balances only: the ledger rows name the testers who were paid. */
+const withoutLedger = <T extends { history: unknown[] }>(wallet: T) => ({ ...wallet, history: [] })
+
 /** A customer's own wallets, one per organisation they belong to. */
 orgFinanceRouter.get('/mine', requireRole(Role.CUSTOMER), async (req, res) => {
   const ids = await finance.memberOrganisationIds(req.user!.id)
   const wallets = await Promise.all(ids.map((id) => finance.getWallet(id)))
-  res.json({ data: wallets })
+  res.json({ data: wallets.map(withoutLedger) })
 })
 
 orgFinanceRouter.get('/organisations/:orgId', validate({ params: orgParam }), async (req, res) => {
   const orgId = param(req, 'orgId')
   await assertCanReadWallet(req, orgId)
-  res.json({ data: await finance.getWallet(orgId) })
+  const wallet = await finance.getWallet(orgId)
+  res.json({ data: req.user!.role === Role.CUSTOMER ? withoutLedger(wallet) : wallet })
 })
 
 const topUpSchema = z.object({
