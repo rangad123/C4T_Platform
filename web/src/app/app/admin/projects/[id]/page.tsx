@@ -15,11 +15,14 @@ import {
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
 import {
-  ProjectTriagePanel,
+  ProjectTriage,
   TRIAGE_TAB,
   seesProjectTriage,
 } from '@/components/triage/workspace/ProjectTriage'
-import { loadInsights } from '@/components/triage/workspace/load'
+import { loadTriageState } from '@/components/triage/workspace/load'
+import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
+import { BugTriageControl, TriageAllButton } from '@/components/triage/run/TriageControls'
+import { toTriage } from '@/lib/triage/run'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
   StatusBadge,
@@ -165,6 +168,15 @@ export default async function ProjectDetailPage({
     /** Bulk-update outcome counters — see `updateAssignments`. */
     count?: string
     failed?: string
+    /** The Bug triage tab's own filters and page. */
+    search?: string
+    status?: string
+    severity?: string
+    priority?: string
+    sort?: string
+    order?: string
+    page?: string
+    triageError?: string
   }>
 }) {
   const user = await requireRole(['ADMIN', 'SUB_ADMIN'])
@@ -372,7 +384,10 @@ export default async function ProjectDetailPage({
         : Promise.resolve(null),
     ])
   const bugAnalytics = await bugAnalyticsPromise
-  const triageInsights = section === 'triage' ? await loadInsights(project.id) : null
+  /* The Bugs tab shows where each report stands with triage, and offers it. */
+  const triageState = section === 'bugs' && showsTriage ? await loadTriageState(project.id) : null
+  const bugTriage = triageState && 'ok' in triageState ? triageState.ok : null
+  const canTriage = bugTriage?.canRun ?? false
 
   /**
    * The badge catalogue, for the award modal's options. Seeded platform
@@ -993,6 +1008,27 @@ export default async function ProjectDetailPage({
         ]),
     { key: 'reporter', header: 'Reported by', render: (row) => personName(row.reportedBy) },
     { key: 'logged', header: 'Logged', align: 'right', render: (row) => formatDate(row.createdAt) },
+    ...(bugTriage
+      ? [
+          {
+            key: 'triage',
+            header: 'Triage',
+            interactive: true,
+            render: (row: ProjectBugRow) => {
+              const state = bugTriage.bugs.find((b) => b.bugId === row.id)
+              return state ? (
+                <BugTriageControl
+                  state={state}
+                  projectId={project.id}
+                  back={bugPageHref(bugPage)}
+                  canRun={canTriage}
+                  issueHref={state.issueId ? `/app/admin/triage/${state.issueId}` : null}
+                />
+              ) : null
+            },
+          },
+        ]
+      : []),
   ]
 
   return (
@@ -2691,27 +2727,45 @@ export default async function ProjectDetailPage({
                   }.`
             }
             actions={
-              project.builds.length > 1 ? (
-                <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-                  <Button
-                    href={bugScopeHref('project')}
-                    variant={bugsScopedToBuild ? 'ghost' : 'secondary'}
-                    size="sm"
-                  >
-                    All builds
-                  </Button>
-                  <Button
-                    href={bugScopeHref('build')}
-                    variant={bugsScopedToBuild ? 'secondary' : 'ghost'}
-                    size="sm"
-                  >
-                    This build
-                  </Button>
-                </div>
-              ) : null
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                {bugTriage && canTriage ? (
+                  <TriageAllButton
+                    projectId={project.id}
+                    back={bugPageHref(bugPage)}
+                    count={toTriage(bugTriage.summary)}
+                  />
+                ) : null}
+                {project.builds.length > 1 ? (
+                  <>
+                    <Button
+                      href={bugScopeHref('project')}
+                      variant={bugsScopedToBuild ? 'ghost' : 'secondary'}
+                      size="sm"
+                    >
+                      All builds
+                    </Button>
+                    <Button
+                      href={bugScopeHref('build')}
+                      variant={bugsScopedToBuild ? 'secondary' : 'ghost'}
+                      size="sm"
+                    >
+                      This build
+                    </Button>
+                  </>
+                ) : null}
+              </div>
             }
             flush
           >
+            <AutoRefresh
+              active={canTriage && Boolean(bugTriage?.summary.running)}
+              projectId={project.id}
+            />
+            {canTriage && resolvedSearchParams.triageError ? (
+              <p role="alert" style={{ padding: '0 var(--space-6)' }}>
+                {resolvedSearchParams.triageError.slice(0, 300)}
+              </p>
+            ) : null}
             {'error' in bugs ? (
               <div style={{ padding: 'var(--space-6)' }}>
                 <Muted>
@@ -2757,8 +2811,8 @@ export default async function ProjectDetailPage({
         </>
       ) : null}
 
-      {triageInsights ? (
-        <ProjectTriagePanel insights={triageInsights} portal="admin" projectId={project.id} />
+      {section === 'triage' ? (
+        <ProjectTriage portal="admin" projectId={project.id} params={resolvedSearchParams} />
       ) : null}
 
       {section === 'settings' ? (

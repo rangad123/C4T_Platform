@@ -20,6 +20,9 @@ import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { Checkbox } from '@/components/ds/forms/Checkbox'
 import { TrackedForm } from '@/components/ds/forms/TrackedForm'
+import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
+import { BugTriageControl } from '@/components/triage/run/TriageControls'
+import type { TriageStateView } from '@/lib/triage/types'
 import { requireRole } from '@/lib/auth/session'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { JiraIssuePanel, type BugExport } from '@/components/bug-tracker/BugTracker'
@@ -264,12 +267,18 @@ export default async function BugDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ error?: string; section?: string; edit?: string; jiraError?: string }>
+  searchParams: Promise<{
+    error?: string
+    section?: string
+    edit?: string
+    jiraError?: string
+    triageError?: string
+  }>
 }) {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const { id } = await params
-  const { error, section: rawSection, edit, jiraError } = await searchParams
+  const { error, section: rawSection, edit, jiraError, triageError } = await searchParams
   const section = resolveSection(SECTIONS, rawSection)
 
   let bug: BugDetail
@@ -340,6 +349,11 @@ export default async function BugDetailPage({
   const detailPath = `${LIST_PATH}/${bug.id}`
   // Jira export: the link once exported, or the export button.
   const jira = await serverFetchOrNull<BugExport>(`bug-tracker/bugs/${bug.id}`)
+  // Where this report stands with triage. Null for a reader without triage on the project.
+  const triage = await serverFetchOrNull<TriageStateView>('triage/state', {
+    query: { projectId: bug.project.id },
+  })
+  const triageState = triage?.bugs.find((b) => b.bugId === bug.id)
   const closedHref = section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`
   const triageModalOpen = edit === 'triage' || Boolean(error?.startsWith('triage:'))
   const classificationModalOpen = edit === 'classification' || Boolean(error?.startsWith('triage:'))
@@ -446,9 +460,39 @@ export default async function BugDetailPage({
             connectHref={`/app/admin/organisations/${bug.project.organisationId}/bug-tracker`}
             error={jiraError}
           />
-          {/* ── Triage: severity ─────────────────────────────────────────── */}
+          {triageState ? (
+            <Panel title="Triage">
+              <AutoRefresh
+                active={triageState.state === 'running'}
+                projectId={bug.project.id}
+                bugIds={[bug.id]}
+              />
+              {triage?.canRun && triageError ? (
+                <p role="alert">{triageError.slice(0, 300)}</p>
+              ) : null}
+              <BugTriageControl
+                state={triageState}
+                projectId={bug.project.id}
+                back={detailPath}
+                canRun={triage?.canRun ?? false}
+                issueHref={triageState.issueId ? `/app/admin/triage/${triageState.issueId}` : null}
+              />
+              {triageState.state === 'failed' && triageState.message ? (
+                <Note>{triageState.message}</Note>
+              ) : null}
+              {triageState.issueId && triageState.state !== 'done' ? (
+                <p>
+                  <a href={`/app/admin/triage/${triageState.issueId}`} style={LINK_STYLE}>
+                    Open the triaged issue
+                  </a>
+                </p>
+              ) : null}
+            </Panel>
+          ) : null}
+
+          {/* ── Severity ─────────────────────────────────────────────────── */}
           <Panel
-            title="Triage"
+            title="Severity"
             description="Severity is the platform's judgement, not the customer's."
             actions={
               capabilities.canChangeSeverity ? (
@@ -473,7 +517,7 @@ export default async function BugDetailPage({
           </Panel>
 
           {capabilities.canChangeSeverity ? (
-            <Modal open={triageModalOpen} closedHref={closedHref} title="Triage">
+            <Modal open={triageModalOpen} closedHref={closedHref} title="Severity">
               <form action={triageBugSeverity} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
                 <input type="hidden" name="currentSeverity" value={bug.severity} />

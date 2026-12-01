@@ -31,7 +31,7 @@ import {
   type PickerRow,
 } from '@/lib/triage/decisions'
 import { statusLine } from '@/components/triage/detail/text'
-import { PRIORITY_LABELS, SEVERITY_LABELS, severityLabel } from '@/lib/triage/labels'
+import { PRIORITY_LABELS, SEVERITY_LABELS } from '@/lib/triage/labels'
 import type { IssueDetail } from '@/lib/triage/types'
 import styles from './decisions.module.css'
 
@@ -153,26 +153,18 @@ function NoteField({ label, required }: { label: string; required?: boolean }) {
 
 // ─── AI analysis ─────────────────────────────────────────────────────────────
 
-/** Starts (or repeats) the AI analysis, and says why the last one did not finish. */
+/** Repeats triage for this issue. The summary above it says how the last one went. */
 export function AnalyseControl({ ctx }: { ctx: DecisionContext }) {
   const { detail } = ctx
   if (!canAnalyse(detail)) return null
-  // The API lists runs newest first.
-  const last = detail.runs.find((r) => r.kind === 'ANALYSE')
-  const running = last?.status === 'QUEUED' || last?.status === 'RUNNING'
-  const stopped = last?.status === 'BLOCKED' || last?.status === 'FAILED'
   return (
     <div className={styles.panel} data-panel="analyse">
       <PanelError ctx={ctx} panel="analyse" />
-      {running ? (
-        <p className={styles.muted}>AI analysis is running. Refresh the page in a minute.</p>
-      ) : null}
-      {stopped && last.message ? <p className={styles.muted}>{last.message}</p> : null}
       <form action={analyse} className={styles.form}>
         <input type="hidden" name="issueId" value={detail.issue.id} />
         <input type="hidden" name="projectId" value={detail.issue.projectId} />
         <SubmitButton size="sm" variant="secondary" iconLeft="refresh-cw">
-          Run AI analysis
+          Triage again
         </SubmitButton>
       </form>
       <p className={styles.muted}>It uses your own AI key.</p>
@@ -318,15 +310,13 @@ export function NextActions({ ctx }: { ctx: DecisionContext }) {
 export function SeverityPriorityControls({ ctx }: { ctx: DecisionContext }) {
   const c = controlsFor(ctx.detail)
   if (!c.has('SET_SEVERITY') && !c.has('SET_PRIORITY')) return null
-  const { recommended, effective } = ctx.detail.assessment
+  const { effective } = ctx.detail.assessment
   const panel = 'severity'
   return (
-    <div className={styles.panel} data-panel={panel}>
+    // Open while its error is showing: a closed <details> would hide it.
+    <details className={styles.more} data-panel={panel} open={ctx.panel === panel || undefined}>
+      <summary>Change severity or priority</summary>
       <PanelError ctx={ctx} panel={panel} />
-      <p className={styles.muted}>
-        Disagree? Set your own. The suggestion ({recommended.priority},{' '}
-        {severityLabel(recommended.severity).label.toLowerCase()} severity) stays in the activity.
-      </p>
       <div className={styles.row}>
         <DecisionForm ctx={ctx} action="SET_SEVERITY" panel={panel}>
           <IdField label="Severity">
@@ -338,9 +328,6 @@ export function SeverityPriorityControls({ ctx }: { ctx: DecisionContext }) {
                 defaultValue={effective.severity}
               />
             )}
-          </IdField>
-          <IdField label="Why (optional)">
-            {(id) => <Input id={id} name="note" maxLength={2000} />}
           </IdField>
           <SubmitButton size="sm" variant="secondary">
             Set severity
@@ -357,15 +344,12 @@ export function SeverityPriorityControls({ ctx }: { ctx: DecisionContext }) {
               />
             )}
           </IdField>
-          <IdField label="Why (optional)">
-            {(id) => <Input id={id} name="note" maxLength={2000} />}
-          </IdField>
           <SubmitButton size="sm" variant="secondary">
             Set priority
           </SubmitButton>
         </DecisionForm>
       </div>
-    </div>
+    </details>
   )
 }
 

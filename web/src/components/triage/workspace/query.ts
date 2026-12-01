@@ -14,8 +14,6 @@ import {
 export type Portal = 'admin' | 'customer'
 
 export const PAGE_SIZE = 25
-export const FIX_ORDER_NOTE = 'Recommended order covers open issues only.'
-export const OPEN_CSV = OPEN_STATUSES.join(',')
 
 export interface WorkspaceParams {
   projectId?: string
@@ -45,8 +43,6 @@ export interface WorkspaceQuery {
   apiSort: IssueSort
   order: 'asc' | 'desc' | undefined
   page: number
-  /** Shown when the recommended order had to give way. */
-  note: string | null
   filtered: boolean
 }
 
@@ -100,7 +96,6 @@ export function parseWorkspaceQuery(
     apiSort: forced ? 'lastReportedAt' : sort,
     order,
     page: Number.isFinite(n) ? Math.max(1, n) : 1,
-    note: forced ? FIX_ORDER_NOTE : null,
     filtered:
       search !== undefined || severity !== undefined || priority !== undefined || status !== 'open',
   }
@@ -121,13 +116,14 @@ export function apiQuery(q: WorkspaceQuery & { projectId: string }) {
   }
 }
 
-/** A workspace URL with these params (empty values left out). */
+/** The project's Bug triage tab with these params (empty values left out). */
 export function workspaceHref(
   portal: Portal,
   params: Record<string, string | number | undefined>,
 ): string {
-  const sp = new URLSearchParams()
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') sp.set(k, String(v))
-  const qs = sp.toString()
-  return `/app/${portal}/triage${qs ? `?${qs}` : ''}`
+  const { projectId, ...rest } = params
+  if (!projectId) return `/app/${portal}/projects`
+  const sp = new URLSearchParams({ section: 'triage' })
+  for (const [k, v] of Object.entries(rest)) if (v !== undefined && v !== '') sp.set(k, String(v))
+  return `/app/${portal}/projects/${projectId}?${sp.toString()}`
 }

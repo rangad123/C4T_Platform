@@ -435,7 +435,7 @@ export const DECISION_NOTICES: Readonly<Record<string, string>> = {
   SET_PRIORITY: 'Priority saved.',
   ASSIGN: 'Assignee saved.',
   EDIT: 'Issue updated.',
-  ANALYSE: 'AI analysis started. Refresh the page in a minute.',
+  ANALYSE: 'Triage started. This page updates by itself.',
   ACCEPT_RECOMMENDATION: 'Suggestion accepted.',
   REJECT_RECOMMENDATION: 'Suggestion rejected.',
   ACCEPT_MATCH: 'Match accepted. The two reports are now in one issue.',

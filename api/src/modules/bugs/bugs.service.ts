@@ -26,7 +26,7 @@ import { nextReference } from '../../lib/reference.js'
 import { createNotification, createNotifications } from '../notifications/notifications.service.js'
 import { refreshTesterAggregates } from '../testers/testers.service.js'
 import { createDownloadUrl } from '../../lib/storage.js'
-import { onBugCreated, onBugStatusChanged } from '../triage/lifecycle/hooks.js'
+import { onBugStatusChanged } from '../triage/lifecycle/hooks.js'
 import { resolveBuildId, isProjectOpenForWork } from '../projects/projects.service.js'
 import { BUG_SORT_FIELDS, type ListBugsQuery } from './bugs.schema.js'
 
@@ -506,7 +506,6 @@ export async function createBug(
     body: bug.title,
     link: `/app/bugs/${bug.id}`,
   })
-  onBugCreated(bug.id)
 
   return maskReporter(user, bug)
 }

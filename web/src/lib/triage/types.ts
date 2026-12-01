@@ -637,29 +637,37 @@ export interface ProjectHistory {
   windowDays: number
 }
 
-/** GET /v1/triage/insights?projectId= (counts include the Phase 3 additions, A1). */
-export interface TriageInsights {
-  fixOrder: FixOrderEntry[]
-  groups: RootCauseGroup[]
-  history: ProjectHistory
-  counts: {
-    open: number
-    reopened: number
-    recurredAfterFix: number
-    needsReview: number
-    /** Live issues, status other than MERGED. */
-    total: number
-    /** Live member reports with bug status NEW. */
-    newReports: number
-    /** Open issues whose effective priority is P0 or P1. */
-    urgent: number
-    /** Live member reports minus live issues. */
-    duplicateReports: number
-    /** Live issues in FIXED, RETESTING or VERIFIED. */
-    fixed: number
-  }
-}
-
 /** GET /v1/triage/issues sort fields the UI offers (A3 adds firstReportedAt). */
 export const ISSUE_SORTS = ['fixOrder', 'lastReportedAt', 'firstReportedAt'] as const
 export type IssueSort = (typeof ISSUE_SORTS)[number]
+
+// ─── Triage on request (GET /v1/triage/state) ────────────────────────────────
+
+export interface BugTriageState {
+  bugId: string
+  issueId: string | null
+  /** none: never triaged. changed: triaged, and the report was updated since. */
+  state: 'none' | 'running' | 'failed' | 'changed' | 'done'
+  /** While running: 1 to 3, and its words. */
+  step: 1 | 2 | 3 | null
+  stepLabel: string | null
+  message: string | null
+}
+
+export interface TriageStateView {
+  /** May this reader start triage here. */
+  canRun: boolean
+  bugs: BugTriageState[]
+  summary: {
+    reports: number
+    issues: number
+    possibleDuplicates: number
+    analysed: number
+    running: number
+    failed: number
+    changed: number
+    notTriaged: number
+    failureReason: string | null
+    lastAnalysedAt: string | null
+  }
+}

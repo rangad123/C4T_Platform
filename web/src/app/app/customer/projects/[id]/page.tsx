@@ -17,8 +17,7 @@ import Link from 'next/link'
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { InlineFileUpload } from '@/components/admin/InlineFileUpload'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
-import { ProjectTriagePanel, TRIAGE_TAB } from '@/components/triage/workspace/ProjectTriage'
-import { loadInsights } from '@/components/triage/workspace/load'
+import { ProjectTriage, TRIAGE_TAB } from '@/components/triage/workspace/ProjectTriage'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
@@ -324,6 +323,15 @@ export default async function CustomerProjectDetailPage({
 }: {
   params: Promise<{ id: string }>
   searchParams: Promise<{
+    /** The Bug triage tab's own filters and page. */
+    search?: string
+    status?: string
+    severity?: string
+    priority?: string
+    sort?: string
+    order?: string
+    page?: string
+    triageError?: string
     /** Page of the Bugs tab. */
     bugPage?: string
     /** `build` narrows the Bugs tab to the active build; absent means all of them. */
@@ -406,7 +414,6 @@ export default async function CustomerProjectDetailPage({
     `projects/${project.id}/builds/${activeBuildId}`,
   )
   const section = resolveSection(SECTIONS, resolvedSearchParams.section)
-  const triageInsights = section === 'triage' ? await loadInsights(project.id) : null
   const bugPage = parsePage(resolvedSearchParams.bugPage)
   /*
     Project-wide by default — see the same note on the admin page. The Overview
@@ -2255,8 +2262,8 @@ export default async function CustomerProjectDetailPage({
         </Panel>
       ) : null}
 
-      {triageInsights ? (
-        <ProjectTriagePanel insights={triageInsights} portal="customer" projectId={project.id} />
+      {section === 'triage' ? (
+        <ProjectTriage portal="customer" projectId={project.id} params={resolvedSearchParams} />
       ) : null}
 
       {section === 'announcements' ? (

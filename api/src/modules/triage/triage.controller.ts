@@ -3,9 +3,11 @@ import { param } from '../../lib/http.js'
 import { recordAudit } from '../../lib/audit.js'
 import { validatedQuery } from '../../middleware/validate.js'
 import * as service from './triage.service.js'
+import { getState as readState, startProjectTriage } from './state/index.js'
 import type {
   AssigneesQuery,
   InsightsQuery,
+  StateQuery,
   ListIssuesQuery,
   ReportQuery,
 } from './triage.schema.js'
@@ -50,6 +52,24 @@ export async function decide(req: Request, res: Response): Promise<void> {
 
 export async function getBug(req: Request, res: Response): Promise<void> {
   res.json({ data: await service.getBugTriage(req.user!, param(req, 'bugId')) })
+}
+
+export async function getState(req: Request, res: Response): Promise<void> {
+  res.json({
+    data: await readState(req.user!, validatedQuery<StateQuery>(res).projectId),
+  })
+}
+
+export async function start(req: Request, res: Response): Promise<void> {
+  const result = await startProjectTriage(req.user!, req.body)
+  await recordAudit({
+    req,
+    action: 'triage.start',
+    entityType: 'Project',
+    entityId: req.body.projectId,
+    after: { ...req.body, ...result },
+  })
+  res.status(202).json({ data: result })
 }
 
 export async function analyse(req: Request, res: Response): Promise<void> {

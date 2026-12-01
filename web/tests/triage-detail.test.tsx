@@ -11,7 +11,7 @@ import {
   ImpactSection,
   MatchesSection,
   PlanSection,
-  RecommendationSection,
+  TriageDoneSection,
   ReportsSection,
   ReproduceSection,
   SummarySection,
@@ -355,26 +355,6 @@ test('an AI plan step is marked; a data lead reads "From the report data"', () =
 
 // ─── Recommendation ──────────────────────────────────────────────────────────
 
-test("the points table shows each factor's points and recommended.score as the total", () => {
-  const d = makeDetail()
-  const out = html(<RecommendationSection data={view(d)} slots={none} />)
-  const table = out.slice(out.indexOf('data-testid="points-table"'), out.indexOf('</table>'))
-  const points = [...table.matchAll(/data-points="(-?\d+)"/g)].map((m) => Number(m[1]))
-  assert.deepEqual(points, [40, 20, -5, 30])
-  const total = Number(/data-testid="points-total"[^>]*>(\d+)</.exec(table)?.[1])
-  assert.equal(total, 85)
-  assert.match(table, /−5/, 'true minus sign')
-  assert.match(table, /P0 because the score is 75 or more/)
-  assert.equal(marks(table), 1, 'only the AI factor is marked')
-})
-
-test('confidence is shown apart from the points table', () => {
-  const out = html(<RecommendationSection data={view(makeDetail())} slots={none} />)
-  const table = out.slice(out.indexOf('data-testid="points-table"'), out.indexOf('</table>'))
-  assert.doesNotMatch(table, /64%/)
-  assert.match(out, /data-testid="confidence"[^>]*>64%/)
-})
-
 test('a person-set priority reads "Set by a person; the suggestion was P2"', () => {
   const d = makeDetail({}, { priority: 'P1' })
   d.assessment = {
@@ -383,11 +363,11 @@ test('a person-set priority reads "Set by a person; the suggestion was P2"', () 
     effective: { ...d.assessment.effective, priority: 'P1', source: 'human' },
   }
   assert.match(
-    html(<RecommendationSection data={view(d)} slots={none} />),
+    html(<TriageDoneSection data={view(d)} slots={none} />),
     /Priority P1\. Set by a person; the suggestion was P2\./,
   )
   assert.doesNotMatch(
-    html(<RecommendationSection data={view(makeDetail())} slots={none} />),
+    html(<TriageDoneSection data={view(makeDetail())} slots={none} />),
     /Set by a person/,
   )
 })
@@ -434,17 +414,15 @@ test('each report shows how it joined, its comments, and a link to comment on th
 
 // ─── Impact ──────────────────────────────────────────────────────────────────
 
-test('empty impact lists read "No data in this project shows"; not-yet-reported builds are never "unaffected"', () => {
-  const empty = html(<ImpactSection data={view(makeDetail())} slots={none} />)
-  assert.match(empty, /No data in this project shows affected functionality/)
-  assert.match(empty, /No data in this project shows which roles are affected/)
+test('impact shows only what it holds; not-yet-reported builds are never "unaffected"', () => {
+  assert.equal(html(<ImpactSection data={view(makeDetail())} slots={none} />), '')
 
   const d = makeDetail()
   d.impact = { ...d.impact, environments: { reportedOn: [], notYetReportedOn: ['Safari / iOS'] } }
   const out = html(<ImpactSection data={view(d)} slots={none} />)
   assert.match(out, /Not reported on yet \(worth retesting\) \(1\)/)
   assert.match(out, /Safari \/ iOS/)
-  assert.doesNotMatch(out, /unaffected/i)
+  assert.doesNotMatch(out, /unaffected|No data|\(0\)/i)
 })
 
 test('no test-case block without test cases (readers without testcase.read get none)', () => {
@@ -474,10 +452,7 @@ test('history reads in sentences', () => {
     html(<HistorySection data={view(d)} />),
     /Came back 12 days after it was marked fixed \(BUG-2\)\./,
   )
-  assert.match(
-    html(<HistorySection data={view(makeDetail())} />),
-    /No earlier occurrences in this project\./,
-  )
+  assert.equal(html(<HistorySection data={view(makeDetail())} />), '')
 })
 
 test('a decision sentence is built from the fromValue/toValue objects', () => {
@@ -568,7 +543,7 @@ test('the decision list shows the note verbatim, "Automatic" for system rows, ne
   assert.match(out, /Priya Manager/)
 })
 
-test('a BLOCKED run shows its message verbatim, in the closed "AI runs" at the end of Activity', () => {
+test('the triage summary says why the AI analysis failed, in view', () => {
   const d = makeDetail({
     runs: [
       {
@@ -589,10 +564,11 @@ test('a BLOCKED run shows its message verbatim, in the closed "AI runs" at the e
       },
     ],
   })
-  const out = html(<ActivitySection data={view(d)} />)
-  assert.match(out, /The project manager has no AI key\./)
-  assert.match(out, /<details[^>]*><summary>AI runs<\/summary>(?:(?!<\/details>).)*no AI key/s)
-  assert.doesNotMatch(out, /<details[^>]* open/)
+  const out = html(<TriageDoneSection data={view(d)} slots={none} />)
+  assert.match(out, /2 reports grouped into this issue\./)
+  assert.match(out, /AI analysis failed\. The project manager has no AI key\./)
+  assert.match(out, /Suggested priority P/)
+  assert.doesNotMatch(out, /duplicate/i, 'duplicates are not reported for a failed analysis')
 })
 
 // ─── Slots ───────────────────────────────────────────────────────────────────
@@ -639,40 +615,12 @@ test('the view places every decision slot, and offers review only on PROPOSED su
 
 // ─── Simplified layout (KEEP-CUT 2a) ─────────────────────────────────────────
 
-test('the AI summary, recommendation and plan come first; the evidence follows', () => {
+test('the triage summary comes first; empty sections are left out', () => {
   const out = html(<IssueView data={view(makeDetail())} slots={none} />)
-  const order = [
-    'What is happening',
-    'Recommendation',
-    'What to do next',
-    'How to reproduce',
-    'Reports',
-    'Possible duplicates',
-    'Likely cause',
-    'Impact',
-    'History',
-    'Activity',
-  ].map((t) => out.indexOf(`>${t}</h2>`))
-  assert.ok(
-    order.every((i) => i >= 0),
-    JSON.stringify(order),
-  )
-  assert.deepEqual(
-    [...order].sort((a, b) => a - b),
-    order,
-  )
-  assert.doesNotMatch(out, />Issue<\/h2>/, 'the facts panel is gone (badges and subtitle say it)')
-})
-
-test('the points sit in a closed "How this was worked out", which says what points are', () => {
-  const out = html(<RecommendationSection data={view(makeDetail())} slots={none} />)
-  const at = out.indexOf('<summary>How this was worked out</summary>')
-  assert.ok(at >= 0)
-  assert.ok(out.indexOf('data-testid="points-table"') > at, 'table inside the disclosure')
-  assert.match(
-    out,
-    /Each reason below adds or takes away points\. The total sets the suggested priority \(75 or more is P0, 50 or more is P1, 25 or more is P2, below that P3\)/,
-  )
-  assert.doesNotMatch(out, /<details[^>]* open/)
-  assert.match(out, /Suggested priority P/)
+  const at = (t: string) => out.indexOf(`>${t}</h2>`)
+  assert.ok(at('Triage summary') >= 0)
+  for (const t of ['How to reproduce', 'Activity']) assert.ok(at(t) > at('Triage summary'), t)
+  for (const t of ['What is happening', 'Likely cause', 'Impact', 'History', 'Possible duplicates'])
+    assert.equal(at(t), -1, `${t} has nothing to say`)
+  assert.doesNotMatch(out, /Recommendation|confident|How this was worked out|AI runs/)
 })

@@ -254,6 +254,22 @@ describe('placeReport', () => {
     )
   })
 
+  it('an older copy triaged after the fix joins the issue without reopening it', async () => {
+    const older = await report('Same crash, filed first', STEPS, cartCrash, {
+      createdAt: new Date(Date.now() - 86_400_000),
+    })
+    const a = await report('Checkout crashes', STEPS, cartCrash)
+    const { issueId } = await placeReport(a)
+    await prisma.triageIssue.update({ where: { id: issueId }, data: { status: 'FIXED' } })
+    await prisma.triageDecision.create({
+      data: { projectId: world.projectA.id, issueId, action: 'MARK_FIXED', source: 'SYSTEM' },
+    })
+    expect(await placeReport(older)).toMatchObject({ issueId, attached: true, reopened: false })
+    expect((await prisma.triageIssue.findUnique({ where: { id: issueId } }))!.status).toBe('FIXED')
+    const newer = await report('It is back', STEPS, cartCrash)
+    expect(await placeReport(newer)).toMatchObject({ issueId, reopened: true })
+  })
+
   it('an open issue is not reopened', async () => {
     const a = await report('Checkout crashes', STEPS, cartCrash)
     const { issueId } = await placeReport(a)

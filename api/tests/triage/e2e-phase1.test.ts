@@ -358,7 +358,8 @@ describe('7. existing bug reporting still works', () => {
     expect(res.body.data.status).toBe('NEW')
     expect(res.body.data.reference).toMatch(/^BUG-/)
     expect(res.body.data).not.toHaveProperty('triage')
-    if (INTEGRATED) await settleBug(res.body.data.id as string)
+    // Nothing is triaged until someone asks.
+    expect(await prisma.triageRun.count({ where: { bugId: res.body.data.id as string } })).toBe(0)
   })
 
   it('a tester still cannot submit on a project they are not on', async () => {

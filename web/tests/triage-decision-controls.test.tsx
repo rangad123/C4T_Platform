@@ -117,13 +117,14 @@ test('a customer sees only the status decisions: no severity, priority, assign, 
   assert.match(out, /Mark not a bug/)
 })
 
-test('the platform side sees every control, and the recommendation it overrides', async () => {
+test('the platform side sees every control; severity and priority sit behind one Change', async () => {
   const out = await everything(ctx(true))
   for (const action of PLATFORM_ACTIONS)
     assert.ok(out.includes(`value="${action}"`), `platform sees ${action}`)
   for (const label of [...PLATFORM_LABELS, 'Confirm issue', 'Mark not a bug'])
     assert.ok(out.includes(label), `platform sees ${label}`)
-  assert.match(out, /The suggestion \(P2, high severity\) stays in the activity/)
+  assert.match(out, /<summary>Change severity or priority<\/summary>/)
+  assert.doesNotMatch(out, /Why \(optional\)/)
   assert.match(out, /Priya PM/)
   assert.match(out, /Unassigned/)
 })
@@ -319,21 +320,8 @@ test('the bar says where the issue stands, with the reason behind it', async () 
   assert.match(html(<d.NextActions ctx={at(true, 'NEW')} />), /Waiting for a decision\./)
 })
 
-test('Run AI analysis: offered to the platform side, with why the last run stopped', async () => {
+test('Triage again is offered to the platform side only', async () => {
   const d = await load()
   assert.equal(html(<d.AnalyseControl ctx={ctx(false)} />), '')
-
-  const c = ctx(true)
-  assert.match(html(<d.AnalyseControl ctx={c} />), /Run AI analysis/)
-  c.detail = {
-    ...c.detail,
-    runs: [
-      { kind: 'INGEST', status: 'DONE', message: 'Not this one' },
-      { kind: 'ANALYSE', status: 'BLOCKED', message: 'You have no AI key.' },
-    ],
-  } as unknown as IssueDetail
-  const out = html(<d.AnalyseControl ctx={c} />)
-  assert.match(out, /You have no AI key\./)
-  assert.match(out, /Run AI analysis/)
-  assert.doesNotMatch(out, /Not this one/)
+  assert.match(html(<d.AnalyseControl ctx={ctx(true)} />), /Triage again/)
 })

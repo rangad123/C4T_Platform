@@ -1,13 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { BugSeverity, FileScope, UserStatus } from '@prisma/client'
+import { BugSeverity, FileScope } from '@prisma/client'
 import { prisma } from '../../src/lib/prisma.js'
-import {
-  analysisRequesterFor,
-  buildAnalysisInput,
-  ingestReport,
-  normaliseReport,
-  NO_MANAGER_REASON,
-} from '../../src/modules/triage/ingest/index.js'
+import { buildAnalysisInput, normaliseReport } from '../../src/modules/triage/ingest/index.js'
 import { resetDatabase, seedWorld, type World } from '../helpers/fixtures.js'
 
 /**
@@ -201,51 +195,6 @@ describe('normaliseReport', () => {
       statusCode: 404,
     })
     expect(await prisma.triageReportProfile.count()).toBe(0)
-  })
-})
-
-describe('analysisRequesterFor / ingestReport', () => {
-  it('has no requester, with a sentence, when the project has no manager', async () => {
-    expect(await analysisRequesterFor(w.projectA.id)).toEqual({
-      userId: null,
-      reason: NO_MANAGER_REASON,
-    })
-  })
-
-  it('picks the earliest active manager of that project only', async () => {
-    await prisma.managerAssignment.create({
-      data: {
-        managerId: w.subAdminLimited.id,
-        projectId: w.projectB.id,
-        assignedAt: new Date('2026-01-01'),
-      },
-    })
-    expect((await analysisRequesterFor(w.projectA.id)).userId).toBeNull()
-
-    await prisma.managerAssignment.create({
-      data: {
-        managerId: w.subAdminFull.id,
-        projectId: w.projectA.id,
-        assignedAt: new Date('2026-03-01'),
-      },
-    })
-    await prisma.managerAssignment.create({
-      data: { managerId: w.admin.id, projectId: w.projectA.id, assignedAt: new Date('2026-02-01') },
-    })
-    expect(await analysisRequesterFor(w.projectA.id)).toEqual({ userId: w.admin.id })
-
-    await prisma.user.update({ where: { id: w.admin.id }, data: { status: UserStatus.SUSPENDED } })
-    expect(await analysisRequesterFor(w.projectA.id)).toEqual({ userId: w.subAdminFull.id })
-  })
-
-  it('ingestReport normalises and names the requester', async () => {
-    await prisma.managerAssignment.create({
-      data: { managerId: w.subAdminFull.id, projectId: w.projectA.id },
-    })
-    const out = await ingestReport(w.bugA.id)
-    expect(out.facts.bugId).toBe(w.bugA.id)
-    expect(out.requester).toEqual({ userId: w.subAdminFull.id })
-    expect(await prisma.triageReportProfile.count({ where: { bugId: w.bugA.id } })).toBe(1)
   })
 })
 

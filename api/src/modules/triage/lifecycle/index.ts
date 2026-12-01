@@ -4,7 +4,7 @@ import { scheduleRun } from './runs.js'
 import { onIssueStatusChanged } from './propagate.js'
 
 export { scheduleRun, executeRun, settleStaleRuns } from './runs.js'
-export { onBugCreated, onBugStatusChanged } from './hooks.js'
+export { onBugStatusChanged } from './hooks.js'
 export { onIssueStatusChanged } from './propagate.js'
 
 /** Plugs the lifecycle into BT1's decision and analyse paths. */

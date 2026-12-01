@@ -62,7 +62,7 @@ export interface IssueSlots {
   /** The next-action bar (status decisions plus "More actions": link, merge, edit). */
   status?: ReactNode
   assign?: ReactNode
-  /** "Run AI analysis", under "What is happening". */
+  /** "Triage again", in the triage summary. */
   analyse?: ReactNode
   severityPriority?: ReactNode
   requestInfo?: ReactNode

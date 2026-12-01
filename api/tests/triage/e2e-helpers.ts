@@ -35,7 +35,7 @@ export const LANES = {
   BT4: has('modules/triage/match/match.service.ts'),
   BT5:
     has('modules/triage/lifecycle/index.ts') &&
-    contains('modules/bugs/bugs.service.ts', 'onBugCreated('),
+    contains('modules/bugs/bugs.service.ts', 'onBugStatusChanged('),
 }
 export const INTEGRATED = Object.values(LANES).every(Boolean)
 
@@ -446,9 +446,20 @@ export const INCOMPLETE: BugBody = {
   severity: 'LOW',
 }
 
-/** Tester submits through the real route; returns the new bug id. */
+/**
+ * Tester submits through the real route, then triage is started as it is when
+ * someone clicks Triage (here for the project's manager). Returns the bug id.
+ */
 export async function submitBug(client: Client, projectId: string, body: BugBody): Promise<string> {
   const res = await client.post('/v1/bugs', { projectId, ...body })
   if (res.status !== 201) throw new Error(`POST /v1/bugs ${res.status} ${JSON.stringify(res.body)}`)
-  return res.body.data.id as string
+  const bugId = res.body.data.id as string
+  const manager = await prisma.managerAssignment.findFirst({
+    where: { projectId },
+    orderBy: { assignedAt: 'asc' },
+    select: { managerId: true },
+  })
+  const { scheduleRun } = await import('../../src/modules/triage/lifecycle/index.js')
+  await scheduleRun('INGEST', { projectId, bugId, requestedById: manager?.managerId })
+  return bugId
 }

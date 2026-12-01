@@ -499,15 +499,21 @@ describe('a test run is reported', () => {
     expect(notified).toEqual([])
   })
 
-  it('a FAIL with a linked bug raises nothing (INGEST owns it); a PASS raises nothing', async () => {
+  it('a FAIL linked to a triaged bug raises nothing, and a PASS raises nothing', async () => {
     const { bug, cases } = await issueInRetest(1)
-    const other = await makeBug(w)
     expect(
-      await handleTestReportCreated((await run(cases[0]!.id, 'FAIL', { bugId: other.id })).id),
+      await handleTestReportCreated((await run(cases[0]!.id, 'FAIL', { bugId: bug.id })).id),
     ).toEqual([])
     expect(await handleTestReportCreated((await run(cases[0]!.id, 'PASS')).id)).toEqual([])
     expect(notified).toEqual([])
-    expect(bug).toBeTruthy()
+  })
+
+  it('a FAIL linked to a bug nobody has triaged still counts as a failed retest', async () => {
+    const { issueId, cases } = await issueInRetest(1)
+    const other = await makeBug(w)
+    expect(
+      await handleTestReportCreated((await run(cases[0]!.id, 'FAIL', { bugId: other.id })).id),
+    ).toEqual([{ issueId, reason: 'failedRetest' }])
   })
 
   it('a FAIL after VERIFIED is a suspected regression, notified, and the status stays VERIFIED', async () => {
@@ -554,7 +560,7 @@ describe('a test run is reported', () => {
         },
       })
     await profile(bug.id)
-    const again = await makeBug(w)
+    const again = await makeBug(w, { createdAt: new Date() }) // filed after the fix
     await profile(again.id)
     expect(await placeReport(again.id)).toMatchObject({ issueId, attached: true, reopened: true })
     await new Promise((r) => setTimeout(r, 20))

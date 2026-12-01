@@ -9,41 +9,8 @@ import type {
   HistoryView,
   IssueDetail,
   MissingInfoCode,
-  PriorityFactor,
   RecommendationView,
-  TriagePriority,
 } from '@/lib/triage/types'
-
-/** Mirrors `api/src/modules/triage/priority/model.ts` BANDS (P0 75, P1 50, P2 25, else P3). */
-export const PRIORITY_BANDS: readonly { min: number; priority: TriagePriority }[] = [
-  { min: 75, priority: 'P0' },
-  { min: 50, priority: 'P1' },
-  { min: 25, priority: 'P2' },
-]
-
-/** "P1 because the score is 50 or more" / "P3 because the score is below 25". */
-export function bandSentence(score: number): string {
-  const band = PRIORITY_BANDS.find((b) => score >= b.min)
-  if (band) return `${band.priority} because the score is ${band.min} or more`
-  return `P3 because the score is below ${PRIORITY_BANDS[PRIORITY_BANDS.length - 1]?.min ?? 25}`
-}
-
-export function factorSourceText(factor: PriorityFactor): string {
-  switch (factor.source) {
-    case 'report':
-      return 'From the reports'
-    case 'execution':
-      return 'From test runs'
-    case 'history':
-      return 'History'
-    case 'ai':
-      return factor.aiState === 'ACCEPTED'
-        ? 'AI suggestion, accepted'
-        : 'AI suggestion, not yet confirmed'
-    default:
-      return String(factor.source)
-  }
-}
 
 export const MISSING_INFO_TEXT: Record<MissingInfoCode, string> = {
   steps: 'No steps to reproduce',

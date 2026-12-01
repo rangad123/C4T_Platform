@@ -54,6 +54,12 @@ export const reportQuery = z.object({
 })
 export type ReportQuery = z.infer<typeof reportQuery>
 
+export const stateQuery = z.object({ projectId: z.string().cuid() })
+export type StateQuery = z.infer<typeof stateQuery>
+export const startBody = z
+  .object({ projectId: z.string().cuid(), bugId: z.string().cuid().optional() })
+  .strict()
+
 export const idParam = z.object({ id: z.string().cuid() })
 export const bugIdParam = z.object({ bugId: z.string().cuid() })
 export const analyseBody = z.object({}).strict().default({})

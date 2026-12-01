@@ -225,7 +225,7 @@ export async function runEvents(runId: string, placed?: Placed): Promise<TriageE
   const attached = placed?.attached ? 1 : 0
   if (attached + proposed > 0) events.push({ kind: 'duplicates', issueId, attached, proposed })
   // A pipeline-created issue finished its first analysis (DONE or BLOCKED). An INGEST counts only for the issue
-  // it just created: with no project manager it records that first (BLOCKED) analysis itself.
+  // it just created.
   if (
     issue?.status === 'NEW' &&
     issue.createdById === null &&

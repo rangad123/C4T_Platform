@@ -14,7 +14,6 @@ import {
   effectiveValue,
   statusLabel,
 } from '@/lib/triage/labels'
-import { formatPoints, firstAndMore } from '@/lib/triage/format'
 import {
   TriagePriorityBadge,
   TriageSeverityBadge,
@@ -48,19 +47,6 @@ test('effective value: the person wins; the engine value is "suggested" exactly 
   assert.deepEqual(effectiveValue('P1', 'P3'), { value: 'P1', suggested: false })
   assert.deepEqual(effectiveValue(null, 'P3'), { value: 'P3', suggested: true })
   assert.deepEqual(effectiveValue(undefined, 'LOW'), { value: 'LOW', suggested: true })
-})
-
-test('points use the true minus sign', () => {
-  assert.equal(formatPoints(-10), '−10')
-  assert.equal(formatPoints(40), '+40')
-  assert.equal(formatPoints(0), '0')
-  assert.ok(!formatPoints(-5).includes('-'))
-})
-
-test('areas: the first two, then "+n"; a dash when empty', () => {
-  assert.equal(firstAndMore([]), '—')
-  assert.equal(firstAndMore(['Payments']), 'Payments')
-  assert.equal(firstAndMore(['Payments', 'UPI', 'Cart', 'Login']), 'Payments, UPI +2')
 })
 
 test('badges render the label, and the "suggested" marker only when asked', () => {

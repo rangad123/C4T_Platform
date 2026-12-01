@@ -1,0 +1,211 @@
+/**
+ * Triage on request: where each report of a project stands, and starting it
+ * for one report or all that need it. Nothing here is stored: the state comes
+ * from the runs, the memberships and the content fingerprint triage keeps.
+ * `triage.service` must not import this file: runs → match → it is a cycle.
+ */
+import { Role, TriageRunKind, TriageRunStatus, type TriageRun } from '@prisma/client'
+import { prisma } from '../../../lib/prisma.js'
+import { NotFoundError } from '../../../lib/errors.js'
+import { projectAccess, requirePlatform } from '../triage.service.js'
+import { contentHashOf } from '../ingest/extract.js'
+import { loadBugsForTriage } from '../ingest/normalise.js'
+import { scheduleRun, settleStaleRuns } from '../lifecycle/runs.js'
+import type { BugTriageState, TriageStateView } from '../triage.types.js'
+
+/**
+ * shortcut: one click starts at most this many, so the request stays short;
+ * the button is pressed again for the rest. A job queue would lift it.
+ */
+export const TRIAGE_BATCH = 100
+
+const STEPS = ['Reading the report', 'AI analysis', 'Checking for duplicates'] as const
+
+type Run = Pick<
+  TriageRun,
+  'id' | 'kind' | 'status' | 'bugId' | 'issueId' | 'message' | 'startedAt' | 'createdAt'
+>
+
+const isOpen = (r: Run) =>
+  r.status === TriageRunStatus.QUEUED || r.status === TriageRunStatus.RUNNING
+
+/** Every live report of the project with its triage state, oldest first. */
+export async function bugStates(projectId: string): Promise<BugTriageState[]> {
+  const [bugs, runs] = await Promise.all([
+    prisma.bug.findMany({
+      where: { projectId, deletedAt: null },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        reportedById: true,
+        triageMembership: { select: { issueId: true } },
+        triageProfile: { select: { contentHash: true } },
+      },
+    }),
+    prisma.triageRun.findMany({
+      where: { projectId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        kind: true,
+        status: true,
+        bugId: true,
+        issueId: true,
+        message: true,
+        startedAt: true,
+        createdAt: true,
+      },
+    }),
+  ])
+  const members = bugs.filter((b) => b.triageMembership).map((b) => b.id)
+  const [contents, comments, matching] = await Promise.all([
+    loadBugsForTriage(members),
+    prisma.bugComment.findMany({
+      where: { bugId: { in: members }, isInternal: false },
+      select: { bugId: true, authorId: true, createdAt: true },
+    }),
+    // A running analysis that already stored its suggestions is on its last step.
+    prisma.triageRecommendation.findMany({
+      where: { runId: { in: runs.filter(isOpen).map((r) => r.id) } },
+      distinct: ['runId'],
+      select: { runId: true },
+    }),
+  ])
+  const hashes = new Map(contents.map((c) => [c.id, contentHashOf(c)]))
+  // Newest first within each: an INGEST belongs to its report, an ANALYSE to its issue.
+  const byTarget = new Map<string, typeof runs>()
+  for (const r of runs) {
+    const key = r.kind === TriageRunKind.INGEST ? r.bugId : r.issueId
+    if (!key) continue
+    const list = byTarget.get(key)
+    if (list) list.push(r)
+    else byTarget.set(key, [r])
+  }
+  const suggested = new Set(matching.map((m) => m.runId))
+
+  return bugs.map((bug): BugTriageState => {
+    const issueId = bug.triageMembership?.issueId ?? null
+    const base = { bugId: bug.id, issueId, step: null, stepLabel: null, message: null }
+    const mine = [
+      ...(byTarget.get(bug.id) ?? []),
+      ...(issueId ? (byTarget.get(issueId) ?? []) : []),
+    ]
+    const open = mine.find(isOpen)
+    if (open) {
+      const step =
+        open.kind === TriageRunKind.INGEST ? 1 : suggested.has(open.id) ? 3 : (2 as const)
+      const waiting = open.status === TriageRunStatus.QUEUED
+      return { ...base, state: 'running', step, stepLabel: waiting ? 'Waiting' : STEPS[step - 1]! }
+    }
+    if (!issueId) {
+      const failed = mine.find((r) => r.status === TriageRunStatus.FAILED)
+      return failed
+        ? { ...base, state: 'failed', message: failed.message }
+        : { ...base, state: 'none' }
+    }
+    const last = mine.find((r) => r.kind === TriageRunKind.ANALYSE)
+    // Never analysed in this issue: the report was separated or linked into it by hand.
+    if (!last) return { ...base, state: 'changed' }
+    if (last.status !== TriageRunStatus.DONE) {
+      return { ...base, state: 'failed', message: last.message }
+    }
+    const since = last.startedAt ?? last.createdAt
+    const changed =
+      bug.triageProfile?.contentHash !== hashes.get(bug.id) ||
+      comments.some(
+        (c) => c.bugId === bug.id && c.authorId === bug.reportedById && c.createdAt > since,
+      )
+    return { ...base, state: changed ? 'changed' : 'done' }
+  })
+}
+
+/** Where each report stands and what triage has done. 404 without triage.read. */
+export async function getState(
+  user: Express.AuthenticatedUser,
+  projectId: string,
+): Promise<TriageStateView> {
+  const access = await projectAccess(user, projectId)
+  if (!access) throw new NotFoundError('Project')
+  const { platform } = access
+  await settleStaleRuns()
+  const all = await bugStates(projectId)
+  const issueIds = [...new Set(all.flatMap((b) => b.issueId ?? []))]
+  const [possibleDuplicates, lastRun] = await Promise.all([
+    prisma.triageMatch.count({
+      where: { projectId, state: 'PROPOSED', bug: { deletedAt: null } },
+    }),
+    prisma.triageRun.findFirst({
+      where: { projectId, kind: TriageRunKind.ANALYSE, status: TriageRunStatus.DONE },
+      orderBy: { finishedAt: 'desc' },
+      select: { finishedAt: true },
+    }),
+  ])
+  const count = (state: BugTriageState['state']) => all.filter((b) => b.state === state).length
+  const reasons = all.flatMap((b) => (b.state === 'failed' && b.message ? [b.message] : []))
+  const summary = {
+    reports: all.filter((b) => b.issueId).length,
+    issues: issueIds.length,
+    possibleDuplicates,
+    analysed: count('done') + count('changed'),
+    running: count('running'),
+    failed: count('failed'),
+    changed: count('changed'),
+    notTriaged: count('none'),
+    // The most common reason; reasons mention AI keys, so only the platform side reads one.
+    failureReason: platform ? mostCommon(reasons) : null,
+    lastAnalysedAt: lastRun?.finishedAt ?? null,
+  }
+  if (platform) return { canRun: true, bugs: all, summary }
+  const bugs = all.map((b) => ({ ...b, message: null }))
+  if (user.role !== Role.CUSTOMER) return { canRun: false, bugs, summary }
+  // A customer sees what was triaged, and nothing about what is pending or went wrong.
+  return {
+    canRun: false,
+    bugs: bugs
+      .filter((b) => b.issueId)
+      .map((b) => ({ ...b, state: 'done' as const, step: null, stepLabel: null })),
+    summary: { ...summary, running: 0, failed: 0, changed: 0, notTriaged: 0 },
+  }
+}
+
+function mostCommon(values: string[]): string | null {
+  const n = new Map<string, number>()
+  for (const v of values) n.set(v, (n.get(v) ?? 0) + 1)
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+}
+
+/**
+ * Starts triage on the caller's own AI key: one report, or every report that
+ * was never triaged, whose triage failed, or that changed since.
+ */
+export async function startProjectTriage(
+  user: Express.AuthenticatedUser,
+  { projectId, bugId }: { projectId: string; bugId?: string },
+): Promise<{ started: number; left: number }> {
+  const access = await projectAccess(user, projectId)
+  if (!access) throw new NotFoundError('Project')
+  requirePlatform(access, 'run triage')
+  const userId = user.id
+  await settleStaleRuns()
+  const eligible = (await bugStates(projectId)).filter(
+    (b) =>
+      (b.state === 'none' || b.state === 'failed' || b.state === 'changed') &&
+      (!bugId || b.bugId === bugId),
+  )
+  const batch = eligible.slice(0, TRIAGE_BATCH)
+  const issues = new Set<string>()
+  for (const b of batch) {
+    const target = { projectId, bugId: b.bugId, requestedById: userId }
+    if (!b.issueId) {
+      await scheduleRun(TriageRunKind.INGEST, target, { settle: false })
+    } else if (!issues.has(b.issueId)) {
+      issues.add(b.issueId)
+      await scheduleRun(
+        TriageRunKind.ANALYSE,
+        { ...target, issueId: b.issueId, payerId: userId },
+        { settle: false },
+      )
+    }
+  }
+  return { started: batch.length, left: eligible.length - batch.length }
+}

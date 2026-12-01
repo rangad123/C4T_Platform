@@ -54,7 +54,7 @@ function JiraForm({
 export function JiraPanel({ ctx, now }: { ctx: DecisionContext; now?: number }) {
   const at = now ?? new Date().getTime()
   const { detail } = ctx
-  const { jira, can } = detail
+  const { jira } = detail
   const keyFieldId = useId()
   const error =
     ctx.error && ctx.panel === 'jira' ? (
@@ -67,20 +67,15 @@ export function JiraPanel({ ctx, now }: { ctx: DecisionContext; now?: number }) 
       <p className={styles.muted}>{JIRA_NOTICES[ctx.notice]}</p>
     ) : null
 
+  // Nothing to show until Jira is connected, except a refusal that just happened.
   if (!jira.connected) {
-    if (!can.manage && !error) return null
-    return (
+    return error ? (
       <Panel title="Jira">
         <div className={styles.panel} data-panel="jira">
           {error}
-          {can.manage ? (
-            <p className={styles.muted}>
-              Connect Jira in organisation settings. An organisation owner or an admin can do it.
-            </p>
-          ) : null}
         </div>
       </Panel>
-    )
+    ) : null
   }
 
   const issues = jiraIssues(detail)

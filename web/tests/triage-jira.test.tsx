@@ -83,7 +83,7 @@ async function panel(c: DecisionContext) {
   return html(<JiraPanel ctx={c} now={NOW} />)
 }
 
-test('not in Jira: Create and Link for someone who may export; nothing for a reader when not connected', async () => {
+test('not in Jira: Create and Link for someone who may export; nothing at all when not connected', async () => {
   const out = await panel(ctx(detail({})))
   assert.match(out, /Create Jira issue/)
   assert.match(out, /Link existing issue/)
@@ -95,10 +95,7 @@ test('not in Jira: Create and Link for someone who may export; nothing for a rea
   )
   assert.match(reader, /Not in Jira yet/)
   assert.equal(await panel(ctx(detail({ connected: false, manage: false, canExport: false }))), '')
-  assert.match(
-    await panel(ctx(detail({ connected: false, canExport: false }))),
-    /Connect Jira in organisation settings/,
-  )
+  assert.equal(await panel(ctx(detail({ connected: false, canExport: false }))), '')
 })
 
 test('in Jira: the key links out with the status and the last check; no second create', async () => {

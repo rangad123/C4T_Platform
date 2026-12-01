@@ -269,7 +269,7 @@ export async function placeReport(
 ): Promise<{ issueId: string; created: boolean; attached: boolean; reopened: boolean }> {
   const bug = await prisma.bug.findFirst({
     where: { id: bugId, deletedAt: null },
-    select: { projectId: true },
+    select: { projectId: true, createdAt: true },
   })
   if (!bug) throw new NotFoundError('Bug')
   return withProjectLock(bug.projectId, async (tx) => {
@@ -290,7 +290,18 @@ export async function placeReport(
       const matchId = ids.get(v.candidateBugId)
       // attachReport records the SYSTEM LINK_REPORT decision (BT1).
       await attachReport(tx, bugId, issue.id, { source: 'SYSTEM', matchId, note: v.explanation })
-      const reopened = isFixedSide(issue.status)
+      // Triage is on request, so an older copy can arrive after the fix: only a
+      // report filed after it counts as the defect coming back.
+      let reopened = isFixedSide(issue.status)
+      if (reopened) {
+        const fixes = await tx.triageDecision.findMany({
+          where: { issueId: issue.id, action: { in: ['MARK_FIXED', 'VERIFY'] } },
+          orderBy: { createdAt: 'desc' },
+          select: { action: true, createdAt: true },
+        })
+        const fix = fixes.find((f) => f.action === 'MARK_FIXED') ?? fixes[0]
+        reopened = !fix || bug.createdAt > fix.createdAt
+      }
       if (reopened) {
         await reopenAfterFix(tx, issue, {
           bugId,

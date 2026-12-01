@@ -706,7 +706,7 @@ export async function createProject(
       // never opens the build switcher (the tester portal, a bug report, an
       // older integration) always has a `buildId` to fall back to.
       builds: { create: { name: 'Original build', isDefault: true } },
-      // A staff creator manages the project: AI bug triage runs on a manager's key.
+      // A staff creator manages the project.
       // A sub-admin needs project.write, since managing a project grants it there.
       // Others can be added from the Managers section; a customer is never one.
       ...(user.role === Role.ADMIN ||

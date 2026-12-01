@@ -3983,12 +3983,10 @@ model TriageRun {
   kind          TriageRunKind
   bugId         String?         @map("bug_id")
   issueId       String?         @map("issue_id")
-  /// Who started it: the person who pressed "analyse", or the submitter for
-  /// an automatic run on submission. Null = the pipeline with no person.
+  /// Who started it. Null = the pipeline with no person.
   requestedById String?         @map("requested_by_id")
-  /// Whose AI key pays: the project's manager for automatic runs, the
-  /// requester for manual ones. Null = no AI used (INGEST, or BLOCKED with no
-  /// manager). Never a server key.
+  /// Whose AI key pays: the person who started it. Null = no AI used (INGEST,
+  /// or nobody to pay). Never a server key.
   payerId       String?         @map("payer_id")
   status        TriageRunStatus @default(QUEUED)
   /// The plain reason for BLOCKED/FAILED; never a key or a stack.

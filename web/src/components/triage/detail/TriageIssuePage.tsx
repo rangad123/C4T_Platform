@@ -12,6 +12,7 @@ import {
   RequestInfoControl,
   SeverityPriorityControls,
 } from '@/components/triage/decisions'
+import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
 import { SeenElsewhere } from '@/components/triage/crossproject/SeenElsewhere'
 import { JiraPanel } from '@/components/triage/jira/JiraPanel'
 import { RegressionSection } from '@/components/triage/regression/RegressionSection'
@@ -102,6 +103,11 @@ export async function TriageIssuePage({
       badges={<TriagePrioritySeverity detail={data.detail} />}
       subtitle={`${issue.reference} · ${reports.length} ${reports.length === 1 ? 'report' : 'reports'} from ${testers} ${testers === 1 ? 'tester' : 'testers'} · ${issue.assignee ? `Assigned to ${issue.assignee.name}` : 'Unassigned'} · last reported ${formatDate(issue.lastReportedAt)}`}
     >
+      <AutoRefresh
+        active={data.detail.runs.some((r) => r.status === 'QUEUED' || r.status === 'RUNNING')}
+        projectId={issue.projectId}
+        bugIds={reports.map((r) => r.bugId)}
+      />
       <IssueView data={data} slots={slots} />
     </DetailShell>
   )

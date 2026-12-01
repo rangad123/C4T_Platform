@@ -5,7 +5,7 @@ import {
   ImpactSection,
   MatchesSection,
   PlanSection,
-  RecommendationSection,
+  TriageDoneSection,
   ReportsSection,
   ReproduceSection,
   SummarySection,
@@ -29,8 +29,9 @@ export function IssueView({ data, slots }: { data: IssueViewData; slots: IssueSl
       {slots.status}
       <div className={styles.layout}>
         <div className={`${styles.column} ${styles.top}`}>
+          <TriageDoneSection data={data} slots={slots} />
           <SummarySection data={data} slots={slots} />
-          <RecommendationSection data={data} slots={slots} />
+          <CauseSection data={data} slots={slots} />
           <PlanSection data={data} slots={slots} />
           {live ? slots.regression : null}
         </div>
@@ -40,9 +41,8 @@ export function IssueView({ data, slots }: { data: IssueViewData; slots: IssueSl
         </div>
         <div className={`${styles.column} ${styles.rest}`}>
           <ReproduceSection data={data} />
-          <ReportsSection data={data} slots={slots} />
+          {data.detail.reports.length > 1 ? <ReportsSection data={data} slots={slots} /> : null}
           <MatchesSection data={data} slots={slots} />
-          <CauseSection data={data} slots={slots} />
           <ImpactSection data={data} slots={slots} />
           {slots.elsewhere}
           <HistorySection data={data} />

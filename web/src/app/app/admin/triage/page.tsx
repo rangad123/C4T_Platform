@@ -1,13 +1,16 @@
+import { redirect } from 'next/navigation'
 import { requireRole } from '@/lib/auth/session'
-import { TriageWorkspace } from '@/components/triage/workspace/TriageWorkspace'
+import { parseWorkspaceQuery, workspaceHref } from '@/components/triage/workspace/query'
 import type { WorkspaceParams } from '@/components/triage/workspace/query'
 
-/** `/app/admin/triage?projectId=`: a project's Bug triage (Overview, issue list); without a project it redirects to Projects. */
+/** `/app/admin/triage?projectId=`: Bug triage is the project's tab; this keeps old links working. */
 export default async function AdminTriagePage({
   searchParams,
 }: {
   searchParams: Promise<WorkspaceParams>
 }) {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
-  return <TriageWorkspace portal="admin" params={await searchParams} />
+  const params = await searchParams
+  const { projectId } = parseWorkspaceQuery(params)
+  redirect(workspaceHref('admin', { projectId, notice: params.notice }))
 }

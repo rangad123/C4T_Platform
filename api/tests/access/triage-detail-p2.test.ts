@@ -148,7 +148,7 @@ describe('customers read triage and make only status decisions', () => {
     },
   )
 
-  it('a customer keeps the status moves: confirm, fixed, retest, reopen, not a bug; and may run analysis', async () => {
+  it('a customer keeps the status moves: confirm, fixed, retest, reopen, not a bug; but cannot run the AI', async () => {
     const c = await Client.signIn('customer-a@test.local')
     const k = await makeCase()
     for (const [action, status] of [
@@ -165,7 +165,7 @@ describe('customers read triage and make only status decisions', () => {
     const nab = await decide(c, other.issueId, { action: 'NOT_A_BUG', note: 'Works as designed' })
     expect(nab.status).toBe(200)
     expect(nab.body.data.issue.status).toBe('NOT_A_BUG')
-    expect((await c.post(`/v1/triage/issues/${k.issueId}/analyse`, {})).status).toBe(202)
+    expect((await c.post(`/v1/triage/issues/${k.issueId}/analyse`, {})).status).toBe(403)
   })
 
   it.each([

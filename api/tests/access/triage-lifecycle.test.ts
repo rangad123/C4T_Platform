@@ -13,9 +13,9 @@ import { resetDatabase, seedWorld, type World } from '../helpers/fixtures.js'
 import { Client } from '../helpers/client.js'
 
 /**
- * BT5 lifecycle: submission runs triage in the background (deterministic
- * placement, then AI analysis on the project manager's key), triage failures
- * never touch bug submission, and issue decisions move member bugs only
+ * BT5 lifecycle: a started triage run works in the background (deterministic
+ * placement, then AI analysis on the starter's key), triage failures never
+ * touch the bug, and issue decisions move member bugs only
  * through the existing bug matrix.
  *
  * BT2's ingestion and BT4's placement are scripted here (their own lanes test
@@ -33,39 +33,13 @@ const fakes = vi.hoisted(() => ({
   aiReply: 'ok',
 }))
 
-vi.mock('../../src/modules/triage/ingest/trigger.js', async () => {
-  const { prisma: db } = await import('../../src/lib/prisma.js')
-  return {
-    // BT2's contract: the project's manager, earliest first; none → a reason.
-    analysisRequesterFor: () => Promise.resolve({ userId: null, reason: 'unused' }),
-    ingestReport: async (bugId: string) => {
-      if (fakes.ingestFails) throw new Error('normaliser exploded at /secret/path.ts:12')
-      const bug = await db.bug.findUniqueOrThrow({
-        where: { id: bugId },
-        select: { projectId: true },
-      })
-      const manager = await db.managerAssignment.findFirst({
-        where: { projectId: bug.projectId },
-        orderBy: { assignedAt: 'asc' },
-        select: { managerId: true },
-      })
-      return {
-        facts: {},
-        requester: manager
-          ? { userId: manager.managerId }
-          : {
-              userId: null,
-              reason: 'This project has no project manager, so AI analysis was not started.',
-            },
-      }
-    },
-  }
-})
-
 vi.mock('../../src/modules/triage/ingest/index.js', async () => {
   const { prisma: db } = await import('../../src/lib/prisma.js')
   return {
-    normaliseReport: () => Promise.resolve({}),
+    normaliseReport: () =>
+      fakes.ingestFails
+        ? Promise.reject(new Error('normaliser exploded at /secret/path.ts:12'))
+        : Promise.resolve({}),
     buildAnalysisInput: async (issueId: string) => {
       const reports = await db.triageIssueReport.findMany({
         where: { issueId },
@@ -133,7 +107,6 @@ const { onIssueStatusChanged } = await import('../../src/modules/triage/lifecycl
 
 let world: World
 let tester: Client
-let customer: Client
 
 const unhandled: unknown[] = []
 const onUnhandled = (reason: unknown) => unhandled.push(reason)
@@ -142,10 +115,7 @@ beforeAll(async () => {
   process.on('unhandledRejection', onUnhandled)
   await resetDatabase()
   world = await seedWorld()
-  ;[tester, customer] = await Promise.all([
-    Client.signIn(world.testerActive.email),
-    Client.signIn(world.customerA.email),
-  ])
+  tester = await Client.signIn(world.testerActive.email)
   setTriageAiForTests({
     analyse: async (input, ctx) => {
       const issueId = (input as unknown as { issueId: string }).issueId
@@ -178,17 +148,13 @@ afterAll(async () => {
   await prisma.$disconnect()
 })
 
-beforeEach(async () => {
+beforeEach(() => {
   fakes.ingestFails = false
   fakes.sharedIssue = false
   fakes.aiReply = 'ok'
   fakes.analyseCalls.length = 0
   fakes.stored.length = 0
   fakes.maxActiveAnalyses = 0
-  await prisma.managerAssignment.deleteMany({ where: { projectId: world.projectA.id } })
-  await prisma.managerAssignment.create({
-    data: { projectId: world.projectA.id, managerId: world.subAdminFull.id },
-  })
 })
 
 async function waitFor<T>(
@@ -204,6 +170,7 @@ async function waitFor<T>(
   }
 }
 
+/** Files a report and starts its triage, as the Triage button does. */
 async function submit(title: string) {
   const res = await tester
     .post('/v1/bugs', {
@@ -216,7 +183,13 @@ async function submit(title: string) {
       severity: 'MEDIUM',
     })
     .expect(201)
-  return res.body.data.id as string
+  const bugId = res.body.data.id as string
+  await scheduleRun(TriageRunKind.INGEST, {
+    projectId: world.projectA.id,
+    bugId,
+    requestedById: world.subAdminFull.id,
+  })
+  return bugId
 }
 
 const terminal: TriageRunStatus[] = [
@@ -236,8 +209,8 @@ async function settledRuns(bugId: string, kinds: TriageRunKind[]) {
   })
 }
 
-describe('submission trigger', () => {
-  it('a submitted report is placed, then analysed on the project manager key, and both runs are recorded', async () => {
+describe('a started triage', () => {
+  it('places the report, then analyses it on the starter’s key, and records both runs', async () => {
     const bugId = await submit('Coupon total wrong')
     const runs = await settledRuns(bugId, [TriageRunKind.INGEST, TriageRunKind.ANALYSE])
 
@@ -245,28 +218,13 @@ describe('submission trigger', () => {
     const analyse = runs.find((r) => r.kind === TriageRunKind.ANALYSE)!
     expect(ingest.status).toBe(TriageRunStatus.DONE)
     expect(analyse.status).toBe(TriageRunStatus.DONE)
-    expect(analyse.payerId).toBe(world.subAdminFull.id) // the manager pays, never the tester
-    expect(analyse.requestedById).toBe(world.testerActive.id)
+    expect(analyse.payerId).toBe(world.subAdminFull.id)
+    expect(analyse.requestedById).toBe(world.subAdminFull.id)
     expect(analyse.model).toBe('fake/scripted')
     expect(fakes.analyseCalls.map((c) => c.userId)).toEqual([world.subAdminFull.id])
     expect(fakes.stored).toEqual([analyse.id])
     const member = await prisma.triageIssueReport.findUnique({ where: { bugId } })
     expect(member?.issueId).toBe(analyse.issueId)
-  })
-
-  it('with no project manager only deterministic triage runs, and the reason is recorded', async () => {
-    await prisma.managerAssignment.deleteMany({ where: { projectId: world.projectA.id } })
-    const bugId = await submit('No manager here')
-    const runs = await settledRuns(bugId, [TriageRunKind.INGEST, TriageRunKind.ANALYSE])
-
-    const analyse = runs.find((r) => r.kind === TriageRunKind.ANALYSE)!
-    expect(analyse.status).toBe(TriageRunStatus.BLOCKED)
-    expect(analyse.payerId).toBeNull()
-    expect(analyse.message).toBe(
-      'This project has no project manager, so AI analysis was not started.',
-    )
-    expect(fakes.analyseCalls).toHaveLength(0)
-    expect(await prisma.triageIssueReport.findUnique({ where: { bugId } })).not.toBeNull()
   })
 
   it('an AI Studio refusal (no key) ends the analysis BLOCKED with its own sentence', async () => {
@@ -279,7 +237,7 @@ describe('submission trigger', () => {
     expect(fakes.stored).toHaveLength(0)
   })
 
-  it('a triage failure leaves bug submission exactly as it was and the API running', async () => {
+  it('a triage failure leaves the bug as it was and the API running', async () => {
     fakes.ingestFails = true
     const bugId = await submit('Triage will fail on this one')
     const runs = await settledRuns(bugId, [TriageRunKind.INGEST])
@@ -293,28 +251,15 @@ describe('submission trigger', () => {
     expect(bug.status).toBe(BugStatus.NEW)
     expect(bug.statusHistory).toHaveLength(1)
     expect(unhandled).toEqual([])
-    // The next submission still works.
+    // The next one still works.
     fakes.ingestFails = false
     await submit('After the failure')
   })
 
-  it('a report that failed triage is ingested again on its next change', async () => {
-    fakes.ingestFails = true
-    const bugId = await submit('Retry me')
-    await settledRuns(bugId, [TriageRunKind.INGEST])
-    fakes.ingestFails = false
-
-    await customer.post(`/v1/bugs/${bugId}/status`, { status: 'CONFIRMED' }).expect(200)
-    await waitFor('retried placement', () =>
-      prisma.triageIssueReport.findUnique({ where: { bugId } }),
-    )
-    const ingests = (await settledRuns(bugId, [TriageRunKind.INGEST])).filter(
-      (r) => r.kind === TriageRunKind.INGEST,
-    )
-    expect(ingests.map((r) => r.status).sort()).toEqual([
-      TriageRunStatus.DONE,
-      TriageRunStatus.FAILED,
-    ])
+  it('runs at most two at once, however many are started', async () => {
+    const ids = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => submit(`Queued ${n}`)))
+    for (const id of ids) await settledRuns(id, [TriageRunKind.INGEST, TriageRunKind.ANALYSE])
+    expect(fakes.maxActiveAnalyses).toBe(2)
   })
 
   it('concurrent submissions each get one placement, and one issue is never analysed twice at once', async () => {

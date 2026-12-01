@@ -141,22 +141,22 @@ export interface ExecutionEvent {
 }
 
 /**
- * Awaited in tests. A FAIL without a linked bug on a case in an issue's retest
- * set (or linked to one of its reports) tells the issue's people. It never
- * changes a status. A linked bug goes through INGEST instead.
+ * Awaited in tests. A FAIL on a case in an issue's retest set (or linked to one
+ * of its reports) tells the issue's people. It never changes a status. A FAIL
+ * whose linked bug is already triaged raises nothing: that bug is on its issue.
  */
 export async function handleTestReportCreated(testReportId: string): Promise<ExecutionEvent[]> {
   const report = await prisma.testReport.findUnique({
     where: { id: testReportId },
     select: {
       result: true,
-      linkedBugId: true,
+      linkedBug: { select: { triageMembership: { select: { issueId: true } } } },
       testCaseId: true,
       testerId: true,
       build: { select: { projectId: true } },
     },
   })
-  if (report?.result !== 'FAIL' || report.linkedBugId) return []
+  if (report?.result !== 'FAIL' || report.linkedBug?.triageMembership) return []
   const projectId = report.build.projectId
   const caseId = report.testCaseId
 

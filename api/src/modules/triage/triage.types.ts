@@ -1006,3 +1006,35 @@ export const FIXED_SIDE = [
 ] as const satisfies readonly TriageIssueStatus[]
 export const isFixedSide = (s: TriageIssueStatus): boolean =>
   (FIXED_SIDE as readonly TriageIssueStatus[]).includes(s)
+
+// ─── Triage on request ───────────────────────────────────────────────────────
+
+export interface BugTriageState {
+  bugId: string
+  issueId: string | null
+  /** none: never triaged. changed: triaged, and the report was updated since. */
+  state: 'none' | 'running' | 'failed' | 'changed' | 'done'
+  /** While running: 1 to 3, and its words. */
+  step: 1 | 2 | 3 | null
+  stepLabel: string | null
+  /** Why it failed. */
+  message: string | null
+}
+
+export interface TriageStateView {
+  /** May this reader start triage here. */
+  canRun: boolean
+  bugs: BugTriageState[]
+  summary: {
+    reports: number
+    issues: number
+    possibleDuplicates: number
+    analysed: number
+    running: number
+    failed: number
+    changed: number
+    notTriaged: number
+    failureReason: string | null
+    lastAnalysedAt: Date | null
+  }
+}

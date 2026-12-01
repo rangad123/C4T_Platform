@@ -185,7 +185,9 @@ describe('role boundaries for decisions', () => {
 
 describe('analysis runs', () => {
   it('starting analysis records who asked and whose key pays; no usage or cost fields', async () => {
-    const c = await Client.signIn('customer-a@test.local')
+    const customer = await Client.signIn('customer-a@test.local')
+    expect((await customer.post(`/v1/triage/issues/${issueA.issueId}/analyse`)).status).toBe(403)
+    const c = await Client.signIn(world.admin.email)
     const res = await c.post(`/v1/triage/issues/${issueA.issueId}/analyse`)
     expect(res.status).toBe(202)
     const run = res.body.data

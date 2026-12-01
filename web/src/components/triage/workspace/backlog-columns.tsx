@@ -4,14 +4,17 @@ import {
   TriageSeverityBadge,
   TriageStatusBadge,
 } from '@/components/triage/TriageBadges'
-import { formatDate } from '@/lib/admin/format'
-import { firstAndMore, plural } from '@/lib/triage/format'
+import { TriageProgress } from '@/components/triage/run/TriageControls'
+import { plural } from '@/lib/triage/format'
 import { effectiveValue } from '@/lib/triage/labels'
-import type { IssueListRow } from '@/lib/triage/types'
+import { STATE_LABELS } from '@/lib/triage/run'
+import type { BugTriageState, IssueListRow } from '@/lib/triage/types'
 import styles from './workspace.module.css'
 
-/** The issue list's 8 columns, what to act on first (at 390 the table scrolls sideways). */
-export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
+/** The triaged issues, what to act on first (at 390 the table scrolls sideways). */
+export function backlogColumns(
+  states: ReadonlyMap<string, BugTriageState>,
+): readonly TableColumn<IssueListRow>[] {
   return [
     {
       key: 'issue',
@@ -19,7 +22,9 @@ export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
       render: (r) => r.title,
       renderSecondary: (r) => (
         <span className={styles.ref}>
-          {r.fixRank !== null ? `${r.reference} · #${r.fixRank}` : r.reference}
+          {r.duplicateCount > 0
+            ? `${r.reference} · ${plural(r.duplicateCount + 1, 'report')}`
+            : r.reference}
         </span>
       ),
     },
@@ -27,30 +32,30 @@ export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
     {
       key: 'priority',
       header: 'Priority',
-      render: (r) => {
-        const v = effectiveValue(r.priority, r.recommended.priority)
-        return <TriagePriorityBadge priority={v.value} suggested={v.suggested} />
-      },
+      render: (r) => (
+        <TriagePriorityBadge priority={effectiveValue(r.priority, r.recommended.priority).value} />
+      ),
     },
     {
       key: 'severity',
       header: 'Severity',
-      render: (r) => {
-        const v = effectiveValue(r.severity, r.recommended.severity)
-        return <TriageSeverityBadge severity={v.value} suggested={v.suggested} />
-      },
-    },
-    { key: 'assignee', header: 'Assigned to', render: (r) => r.assignee?.name ?? 'Unassigned' },
-    { key: 'areas', header: 'Area', render: (r) => firstAndMore(r.areas) },
-    {
-      key: 'reports',
-      header: 'Reports',
       render: (r) => (
-        <span className={styles.num}>
-          {r.duplicateCount + 1} · {plural(r.reporterCount, 'tester')}
-        </span>
+        <TriageSeverityBadge severity={effectiveValue(r.severity, r.recommended.severity).value} />
       ),
     },
-    { key: 'last', header: 'Last reported', render: (r) => formatDate(r.lastReportedAt) },
+    { key: 'assignee', header: 'Assigned to', render: (r) => r.assignee?.name ?? 'Unassigned' },
+    {
+      key: 'triage',
+      header: 'Triage',
+      render: (r) => {
+        const state = states.get(r.id)
+        if (!state) return '—'
+        return state.state === 'running' ? (
+          <TriageProgress state={state} />
+        ) : (
+          STATE_LABELS[state.state]
+        )
+      },
+    },
   ]
 }

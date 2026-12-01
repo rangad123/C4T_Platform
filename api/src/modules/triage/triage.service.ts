@@ -227,7 +227,7 @@ const PLATFORM_ONLY_WHAT: Partial<Record<DecisionInput['action'], string>> = {
   VERIFY: 'verify an issue',
 }
 
-function requirePlatform(access: ProjectAccess, what: string): void {
+export function requirePlatform(access: ProjectAccess, what: string): void {
   if (!access.platform) {
     throw new ForbiddenError(`Only an administrator or the project manager can ${what}.`)
   }
@@ -834,7 +834,8 @@ async function issueDetailCore(issueId: string, access: ProjectAccess): Promise<
     matches,
     decisions: decisions.map(({ actor, ...d }) => ({ ...d, actor: person(actor) })),
     recurrences,
-    runs,
+    // A run's message can name someone's AI key problem: the platform side only.
+    runs: access.platform ? runs : runs.map((r) => ({ ...r, message: null })),
     externalIssues: members.flatMap((m) =>
       m.bug.externalIssues.map((e) => ({
         bugId: m.bug.id,
@@ -1045,8 +1046,9 @@ export async function getReport(
 
 export async function getRun(user: Express.AuthenticatedUser, runId: string): Promise<RunView> {
   const run = await prisma.triageRun.findUnique({ where: { id: runId }, select: RUN_SELECT })
-  if (!run || !(await projectAccess(user, run.projectId))) throw new NotFoundError('Triage run')
-  return run
+  const access = run && (await projectAccess(user, run.projectId))
+  if (!run || !access) throw new NotFoundError('Triage run')
+  return access.platform ? run : { ...run, message: null }
 }
 
 /** Manual analysis: the person who asks pays with their own AI key. */
@@ -1055,6 +1057,7 @@ export async function startAnalysis(
   issueId: string,
 ): Promise<RunView> {
   const access = await issueAccessFor(user, issueId, 'triage.manage')
+  requirePlatform(access, 'run triage')
   return hooks.scheduleRun('ANALYSE', {
     projectId: access.projectId,
     issueId,

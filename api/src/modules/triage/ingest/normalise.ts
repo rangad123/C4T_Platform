@@ -61,6 +61,22 @@ const BUG_FOR_TRIAGE = {
 export async function loadBugForTriage(bugId: string, db: Db = prisma): Promise<BugForTriage> {
   const bug = await db.bug.findUnique({ where: { id: bugId }, select: BUG_FOR_TRIAGE })
   if (!bug || bug.deletedAt) throw new NotFoundError('Bug')
+  return forTriage(bug)
+}
+
+/** The same shape for many live reports in one read. */
+export async function loadBugsForTriage(
+  bugIds: string[],
+  db: Db = prisma,
+): Promise<BugForTriage[]> {
+  const bugs = await db.bug.findMany({
+    where: { id: { in: bugIds }, deletedAt: null },
+    select: BUG_FOR_TRIAGE,
+  })
+  return bugs.map(forTriage)
+}
+
+function forTriage(bug: Prisma.BugGetPayload<{ select: typeof BUG_FOR_TRIAGE }>): BugForTriage {
   const { deletedAt: _deleted, feature, attachments, ...rest } = bug
   return {
     ...rest,

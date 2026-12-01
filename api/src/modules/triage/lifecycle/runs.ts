@@ -8,7 +8,6 @@ import {
 } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { logger } from '../../../lib/logger.js'
-import { ingestReport } from '../ingest/trigger.js'
 import { normaliseReport, buildAnalysisInput } from '../ingest/index.js'
 import { placeReport, findCandidates, classifyWithAi, recordMatches } from '../match/index.js'
 import { getTriageAi, storeRecommendations } from '../ai/index.js'
@@ -31,7 +30,7 @@ import { notifyRunFinished } from '../notify/index.js'
 const STALE_MS = 10 * 60_000
 export const INTERRUPTED = 'Interrupted by a restart.'
 const INTERNAL_FAILURE =
-  'Triage could not finish because of an internal error. It runs again on the next change to this report.'
+  'Triage could not finish because of an internal error. Triage the report again.'
 const UNCHANGED = 'Nothing has changed since the last analysis, so it was not run again.'
 const NO_PAYER =
   'There is no one whose AI key this analysis can run on, so only the automatic checks ran.'
@@ -41,9 +40,8 @@ const BLOCKING_REASONS = new Set(['AI_OFF', 'NO_KEY', 'KEY_UNUSABLE'])
 const AI_COMPARE_LIMIT = 5
 
 /**
- * `requestedById` is who started it (the submitter for automatic runs);
- * `payerId` is whose AI key pays (the project manager for automatic runs,
- * else the requester). Never a server key.
+ * `requestedById` is who started it; `payerId` is whose AI key pays (the same
+ * person). Never a server key.
  */
 interface Target {
   projectId: string
@@ -67,11 +65,30 @@ function lockKey(kind: TriageRunKind, t: { bugId?: string | null; issueId?: stri
   return `triage-run:${kind}:${kind === TriageRunKind.ANALYSE ? t.issueId : t.bugId}`
 }
 
-/** Starts a run without waiting; never rejects. */
+/** At most this many at once, so "Triage all" stays under the AI route's per-person limit. */
+const CONCURRENT = 2
+let active = 0
+const waiting: string[] = []
+
+/** Starts a run without waiting (or queues it behind the others); never rejects. */
 export function startDetached(runId: string): void {
-  void executeRun(runId).catch((err: unknown) => {
-    logger.error({ err, runId }, 'Triage run crashed outside its own error handling')
-  })
+  if (!waiting.includes(runId)) waiting.push(runId)
+  pump()
+}
+
+function pump(): void {
+  while (active < CONCURRENT && waiting.length) {
+    const runId = waiting.shift()!
+    active++
+    void executeRun(runId)
+      .catch((err: unknown) => {
+        logger.error({ err, runId }, 'Triage run crashed outside its own error handling')
+      })
+      .finally(() => {
+        active--
+        pump()
+      })
+  }
 }
 
 /**
@@ -228,43 +245,25 @@ async function startNextQueued(run: TriageRun) {
 /** INGEST: deterministic only. Normalise, place into an issue, then queue the analysis. */
 async function runIngest(run: TriageRun) {
   if (!run.bugId) throw new Error('INGEST run without a bug')
-  const { requester } = await ingestReport(run.bugId)
+  await normaliseReport(run.bugId)
   const placed = await placeReport(run.bugId)
   await prisma.triageRun.update({ where: { id: run.id }, data: { issueId: placed.issueId } })
 
   // The analysis is queued before this run ends, so "no open run" means settled.
-  if (requester.userId !== null) {
-    await scheduleRun(
-      TriageRunKind.ANALYSE,
-      {
-        projectId: run.projectId,
-        bugId: run.bugId,
-        issueId: placed.issueId,
-        ...(run.requestedById ? { requestedById: run.requestedById } : {}),
-        payerId: requester.userId,
-      },
-      { settle: false },
-    )
-    await finish(run.id, TriageRunStatus.DONE)
-    notifyRunFinished(run.id, placed) // events 1, 2, 7 (detached, never throws)
-    return
-  }
-  // No project manager: deterministic triage only, and the reason is on record
-  // where the issue's runs are shown.
-  await prisma.triageRun.create({
-    data: {
+  await scheduleRun(
+    TriageRunKind.ANALYSE,
+    {
       projectId: run.projectId,
-      kind: TriageRunKind.ANALYSE,
       bugId: run.bugId,
       issueId: placed.issueId,
-      requestedById: run.requestedById,
-      status: TriageRunStatus.BLOCKED,
-      message: requester.reason,
-      finishedAt: new Date(),
+      ...(run.requestedById
+        ? { requestedById: run.requestedById, payerId: run.requestedById }
+        : {}),
     },
-  })
-  await finish(run.id, TriageRunStatus.DONE, { message: requester.reason })
-  notifyRunFinished(run.id, placed) // events 1, 2, 3, 7 (detached, never throws)
+    { settle: false },
+  )
+  await finish(run.id, TriageRunStatus.DONE)
+  notifyRunFinished(run.id, placed) // events 1, 2, 7 (detached, never throws)
 }
 
 /** ANALYSE: AI on the requester's key (via AI Studio), then AI duplicate checks. */

@@ -607,15 +607,6 @@ describe('Phase 5 scenarios', () => {
         expect(d.runs.some((r: { message: string | null }) => r.message === run.message)).toBe(true)
       }
 
-      // No project manager: deterministic only, the reason on record, the AI never asked.
-      ai.reset()
-      const cBug = await submitBug(c.tester, w.projectC.id, tagged(UPI_500.first, 's11e'))
-      const cIssue = (await settleBug(cBug)).issueId
-      const blocked = await analyseRunOf(cIssue)
-      expect(blocked.status).toBe('BLOCKED')
-      expect(blocked.message).toMatch(/project manager/i)
-      expect(ai.calls).toHaveLength(0)
-
       // AI not set up on this server (the real client, no AI_STUDIO_INTERNAL_ORIGIN): no server-key fallback.
       if (!process.env.AI_STUDIO_INTERNAL_ORIGIN) {
         await setScriptedAi(null)
