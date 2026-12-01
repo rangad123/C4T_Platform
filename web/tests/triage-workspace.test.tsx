@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Table } from '@/components/ds/admin/Table'
+import { TriageAllButton } from '@/components/triage/run/TriageControls'
 import { backlogColumns } from '@/components/triage/workspace/backlog-columns'
 import { apiQuery, parseWorkspaceQuery, workspaceHref } from '@/components/triage/workspace/query'
 import {
@@ -52,9 +53,10 @@ test('the summary says what triage did; Triage all counts new, updated and faile
     /4 triaged and unchanged\. .*failed: The AI key was refused\.(?! Open)/,
   ) // nothing offers what the reader cannot do
   assert.equal(toTriage(summary), 6) // 3 new, 1 updated and 2 whose analysis failed
+  assert.match(triageAllQuestion(summary, false), /using your AI key\? The 4 already/) // no picker, nothing above to point at
   assert.equal(
-    triageAllQuestion(summary),
-    'Triage 3 new reports, 1 updated report and 2 reports whose AI analysis failed using your AI key? The 4 already triaged will be left alone.',
+    triageAllQuestion(summary, true),
+    'Triage 3 new reports, 1 updated report and 2 reports whose AI analysis failed using the AI key chosen above? The 4 already triaged will be left alone.',
   )
   const none = { ...summary, reports: 0, issues: 0, failed: 0, changed: 0, notTriaged: 0 }
   assert.deepEqual(summaryLines(none, true), ['No reports have been triaged yet.'])
@@ -238,5 +240,59 @@ test('values that do not parse are dropped', () => {
   assert.deepEqual(
     [ok.search, ok.severity, ok.priority, ok.page, ok.filtered],
     ['BUG-12', 'HIGH', 'P0', 3, true],
+  )
+})
+
+test('Triage all offers the keys above its button, the chosen one selected, and warns about one that failed its test', () => {
+  const html = (aiKeys: Parameters<typeof TriageAllButton>[0]['aiKeys'], s = summary) =>
+    renderToStaticMarkup(
+      <TriageAllButton
+        projectId={P}
+        back="/app/admin/projects/p?section=triage"
+        summary={s}
+        aiKeys={aiKeys}
+      />,
+    )
+  const keys = {
+    ok: true as const,
+    chosenId: 'b',
+    keys: [
+      {
+        id: 'a',
+        label: 'Mine',
+        kind: 'personal' as const,
+        model: 'm1',
+        status: 'working' as const,
+      },
+      {
+        id: 'b',
+        label: 'Shared',
+        kind: 'organisational' as const,
+        model: 'm2',
+        status: 'failed' as const,
+      },
+    ],
+  }
+  const withKeys = html(keys)
+  assert.match(withKeys, /name="keyId"/)
+  assert.match(withKeys, /<option value="b" selected="">Shared · m2 \(last test failed\)<\/option>/)
+  assert.match(withKeys, /<option value="a">Mine · m1<\/option>/)
+  assert.ok(
+    withKeys.indexOf('name="keyId"') < withKeys.indexOf('Triage all ('),
+    'the picker sits above the button',
+  )
+  assert.match(html({ ok: true, chosenId: null, keys: [] }), /You have no AI key yet/)
+  // Keys that could not be read say nothing wrong about the person's keys, and the question does not point at a picker.
+  assert.doesNotMatch(html(null), /no AI key yet|name="keyId"|chosen above/)
+  // No key chosen yet: the picker must be filled in before it submits.
+  assert.match(html({ ...keys, chosenId: null }), /<select[^>]*required/)
+  assert.match(
+    html({ ok: false, message: 'AI Studio could not be reached.' }),
+    /could not be reached/,
+  )
+  assert.equal(
+    html(keys, { ...summary, notTriaged: 0, changed: 0, failed: 0 }),
+    '',
+    'nothing to triage: no button, no picker',
   )
 })

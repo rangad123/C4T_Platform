@@ -208,3 +208,28 @@ describe('triage on request', () => {
     expect((await stateOf(second)).state).toBe('changed')
   })
 })
+
+describe('choosing the AI key', () => {
+  it('lists the keys the platform side may use, and nothing to anyone else', async () => {
+    ai.reset()
+    const res = await c.admin.get(`/v1/triage/ai-keys?projectId=${project()}`).expect(200)
+    expect(res.body.data).toMatchObject({ ok: true, chosenId: 'key-a' })
+    expect(res.body.data.keys.map((k: { label: string }) => k.label)).toEqual(['Key A', 'Key B'])
+    await c.customerA.get(`/v1/triage/ai-keys?projectId=${project()}`).expect(403)
+    await c.tester.get(`/v1/triage/ai-keys?projectId=${project()}`).expect(404)
+  })
+
+  it('starting with a key makes it the chosen key first; a key that is not theirs starts nothing', async () => {
+    ai.reset()
+    const lone = await file(INCOMPLETE)
+    await c.admin.post('/v1/triage/start', { projectId: project(), keyId: 'key-zzz' }).expect(422)
+    expect(ai.chosenId).toBe('key-a')
+    expect(await stateOf(lone)).toMatchObject({ state: 'none' })
+
+    const res = await c.admin
+      .post('/v1/triage/start', { projectId: project(), keyId: 'key-b' })
+      .expect(202)
+    expect(res.body.data.started).toBeGreaterThanOrEqual(1)
+    expect(ai.chosenId).toBe('key-b')
+  })
+})

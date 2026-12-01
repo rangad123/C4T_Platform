@@ -9,10 +9,10 @@ import { TriageAllButton } from '@/components/triage/run/TriageControls'
 import { formatDateTime } from '@/lib/admin/format'
 import type { SessionUser } from '@/lib/api/types'
 import { statusLabel } from '@/lib/triage/labels'
-import { statesByIssue, summaryLines } from '@/lib/triage/run'
+import { statesByIssue, summaryLines, toTriage } from '@/lib/triage/run'
 import { TRIAGE_ISSUE_STATUSES } from '@/lib/triage/types'
 import { backlogColumns } from './backlog-columns'
-import { loadWorkspace } from './load'
+import { loadAiKeys, loadWorkspace } from './load'
 import { parseWorkspaceQuery, workspaceHref, type Portal, type WorkspaceParams } from './query'
 import styles from './workspace.module.css'
 
@@ -80,6 +80,7 @@ export async function ProjectTriage({
   const summary = view?.summary ?? null
   const canRun = view?.canRun ?? false
   const byIssue = statesByIssue(view?.bugs ?? [])
+  const aiKeys = canRun && summary && toTriage(summary) > 0 ? await loadAiKeys(projectId) : null
   const statusOptions = [
     { value: 'all', label: 'All' },
     ...TRIAGE_ISSUE_STATUSES.map((s) => ({ value: s, label: statusLabel(s).label })),
@@ -98,7 +99,7 @@ export async function ProjectTriage({
         title="Triage summary"
         actions={
           canRun && summary ? (
-            <TriageAllButton projectId={projectId} back={tab} summary={summary} />
+            <TriageAllButton projectId={projectId} back={tab} summary={summary} aiKeys={aiKeys} />
           ) : undefined
         }
       >

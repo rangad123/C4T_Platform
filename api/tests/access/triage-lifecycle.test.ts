@@ -138,6 +138,7 @@ beforeAll(async () => {
         output: {},
       }
     },
+    keys: () => Promise.resolve({ ok: false, message: 'off' }),
     compare: () => Promise.resolve({ ok: false, reason: 'AI_OFF', message: 'off' }),
   })
 }, 60_000)

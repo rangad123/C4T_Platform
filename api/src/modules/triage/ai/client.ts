@@ -21,7 +21,20 @@ export type AiResult<T> =
   | { ok: true; model: string; promptVersion: string; output: T }
   | { ok: false; reason: AiFailure; message: string }
 
+/** An AI key the person may use, as AI Studio lists it: never the key itself. */
+export interface AiKeyChoice {
+  id: string
+  label: string
+  kind: 'personal' | 'organisational'
+  model: string
+  status: 'untested' | 'working' | 'failed'
+}
+export type AiKeys =
+  { ok: true; chosenId: string | null; keys: AiKeyChoice[] } | { ok: false; message: string }
+
 export interface TriageAi {
+  /** The keys this person may use; with `keyId`, that one first becomes their chosen key. */
+  keys(userId: string, keyId?: string): Promise<AiKeys>
   analyse(input: AnalysisInput, ctx: { userId: string }): Promise<AiResult<AnalysisOutput>>
   compare(
     report: AnalysisInput,
@@ -52,6 +65,19 @@ const answerSchema = z.discriminatedUnion('ok', [
 
 const fail = (reason: AiFailure, message: string) => ({ ok: false, reason, message }) as const
 
+const keysSchema = z.object({
+  chosenId: z.string().nullable(),
+  keys: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string().max(200),
+      kind: z.enum(['personal', 'organisational']),
+      model: z.string().max(200),
+      status: z.enum(['untested', 'working', 'failed']),
+    }),
+  ),
+})
+
 /** The JSON object in a model's answer; tolerates a code fence around it. */
 function jsonOf(text: string): unknown {
   const start = text.indexOf('{')
@@ -71,6 +97,7 @@ export function aiStudioTriageAi(o: {
 }): TriageAi {
   const doFetch = o.fetch ?? fetch
   const url = new URL('/api/internal/c4t/triage-ai', o.origin).toString()
+  const keysUrl = new URL('/api/internal/c4t/ai-keys', o.origin).toString()
 
   async function ask<T>(
     task: keyof typeof PROMPT_VERSIONS,
@@ -128,6 +155,30 @@ export function aiStudioTriageAi(o: {
   }
 
   return {
+    async keys(userId, keyId) {
+      let status: number
+      let body: unknown
+      try {
+        const res = await doFetch(keysUrl, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${o.token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ c4tUserId: userId, ...(keyId ? { keyId } : {}) }),
+          // Listing sits on page loads, so it gives up sooner than choosing a key.
+          signal: AbortSignal.timeout(keyId ? 15_000 : 4_000),
+        })
+        status = res.status
+        body = await res.json().catch(() => undefined)
+      } catch {
+        return { ok: false, message: 'AI Studio could not be reached. Try again later.' }
+      }
+      if (status === 404 && keyId)
+        return { ok: false, message: 'That AI key is not available to you.' }
+      const parsed = keysSchema.safeParse(body)
+      if (status !== 200 || !parsed.success) {
+        return { ok: false, message: 'AI Studio could not list your AI keys. Try again later.' }
+      }
+      return { ok: true, ...parsed.data }
+    },
     analyse: (input, ctx) => ask('analyse', input, ctx.userId, analysisOutputSchema),
     async compare(report, candidates, ctx) {
       const r = await ask('compare', { report, candidates }, ctx.userId, compareOutputSchema)
@@ -145,6 +196,7 @@ export function aiStudioTriageAi(o: {
 }
 
 const offAi: TriageAi = {
+  keys: () => Promise.resolve({ ok: false, message: AI_OFF_MESSAGE }),
   analyse: () => Promise.resolve(fail('AI_OFF', AI_OFF_MESSAGE)),
   compare: () => Promise.resolve(fail('AI_OFF', AI_OFF_MESSAGE)),
 }

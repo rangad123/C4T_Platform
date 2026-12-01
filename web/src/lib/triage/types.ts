@@ -654,6 +654,17 @@ export interface BugTriageState {
   message: string | null
 }
 
+/** GET /v1/triage/ai-keys: the keys the reader may run triage on (never a key itself), and the one in use. */
+export interface TriageAiKey {
+  id: string
+  label: string
+  kind: 'personal' | 'organisational'
+  model: string
+  status: 'untested' | 'working' | 'failed'
+}
+export type TriageAiKeys =
+  { ok: true; chosenId: string | null; keys: TriageAiKey[] } | { ok: false; message: string }
+
 /** One step triage took, in plain words, and why. */
 export interface TriageActivityItem {
   at: string

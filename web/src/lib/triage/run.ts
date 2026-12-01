@@ -8,7 +8,7 @@ export function toTriage(s: TriageStateView['summary']): number {
 }
 
 /** What clicking Triage all will do, and what it will leave alone: reports triaged and not edited since. */
-export function triageAllQuestion(s: TriageStateView['summary']): string {
+export function triageAllQuestion(s: TriageStateView['summary'], picker: boolean): string {
   const parts = [
     s.notTriaged > 0 ? plural(s.notTriaged, 'new report') : null,
     s.changed > 0 ? plural(s.changed, 'updated report') : null,
@@ -16,7 +16,7 @@ export function triageAllQuestion(s: TriageStateView['summary']): string {
   ].filter(Boolean)
   const left = s.analysed - s.changed
   return (
-    `Triage ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} using your AI key?` +
+    `Triage ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} using ${picker ? 'the AI key chosen above' : 'your AI key'}?` +
     (left > 0 ? ` The ${left} already triaged will be left alone.` : '')
   )
 }

@@ -19,9 +19,10 @@ import {
   TRIAGE_TAB,
   seesProjectTriage,
 } from '@/components/triage/workspace/ProjectTriage'
-import { loadTriageState } from '@/components/triage/workspace/load'
+import { loadAiKeys, loadTriageState } from '@/components/triage/workspace/load'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
 import { BugTriageStatus, TriageAllButton } from '@/components/triage/run/TriageControls'
+import { toTriage } from '@/lib/triage/run'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
   StatusBadge,
@@ -387,6 +388,8 @@ export default async function ProjectDetailPage({
   const triageState = section === 'bugs' && showsTriage ? await loadTriageState(project.id) : null
   const bugTriage = triageState && 'ok' in triageState ? triageState.ok : null
   const canTriage = bugTriage?.canRun ?? false
+  const triageKeys =
+    bugTriage && canTriage && toTriage(bugTriage.summary) > 0 ? await loadAiKeys(project.id) : null
 
   /**
    * The badge catalogue, for the award modal's options. Seeded platform
@@ -2729,6 +2732,7 @@ export default async function ProjectDetailPage({
                     projectId={project.id}
                     back={bugPageHref(bugPage)}
                     summary={bugTriage.summary}
+                    aiKeys={triageKeys}
                   />
                 ) : null}
                 {project.builds.length > 1 ? (

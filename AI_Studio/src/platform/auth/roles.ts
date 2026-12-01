@@ -56,6 +56,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/triggers/:token/status/:jobId": "own",
     "POST /api/code-host/github/:token": "own",
     "POST /api/internal/c4t/triage-ai": "own", // Crowd4Test's service token, checked by routes/c4t-triage-ai.ts
+    "POST /api/internal/c4t/ai-keys": "own", // the same token: the keys a person may use, and choosing one
     "POST /api/agent/hello": "own",
     "POST /api/agent/poll": "own",
     "POST /api/agent/tasks/:id/heartbeat": "own",

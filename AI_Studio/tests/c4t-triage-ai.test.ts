@@ -14,7 +14,7 @@ import { personFor, type C4tUser } from "../src/platform/auth/crowd4test.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { ProjectAccessStore } from "../src/platform/project-access-store.js";
-import { TRIAGE_AI_PATH, TRIAGE_CALLS_PER_MINUTE, TRIAGE_USAGE_PROJECT } from "../src/platform/routes/c4t-triage-ai.js";
+import { AI_KEYS_PATH, TRIAGE_AI_PATH, TRIAGE_CALLS_PER_MINUTE, TRIAGE_USAGE_PROJECT } from "../src/platform/routes/c4t-triage-ai.js";
 import { buildServer } from "../src/platform/server.js";
 import { UserStore } from "../src/platform/user-store.js";
 import { startFakeProvider, type FakeProvider } from "./fixtures/fake-llm-provider.js";
@@ -170,5 +170,63 @@ describe("only the triage prompts", () => {
         let last = 0;
         for (let i = 0; i <= TRIAGE_CALLS_PER_MINUTE; i++) last = (await post(body({ c4tUserId: "busy", promptVersion: "triage-compare/1", task: "compare" }))).status;
         expect(last).toBe(429);
+    });
+});
+
+describe("choosing the key for Triage all", () => {
+    const keys = (payload: unknown, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }, server = app) => post(payload, headers, server, AI_KEYS_PATH);
+
+    it("needs the service token, and is off on a server without one", async () => {
+        expect((await keys({ c4tUserId: "pm-1" }, {})).status).toBe(401);
+        expect((await keys({ c4tUserId: "pm-1" }, { authorization: `Bearer ${"x".repeat(40)}` })).status).toBe(401);
+        expect((await keys({ c4tUserId: "pm-1" }, undefined, offApp)).status).toBe(404);
+    });
+
+    it("lists the person's own keys and which is chosen, with nothing of the key, and chooses one of them", async () => {
+        const store = aiConfigStore(platform);
+        const first = (await store.personalOf(pmId))[0]!;
+        const second = await store.create({ kind: "personal", ownerPersonId: pmId, label: "Second", provider: "openai-compatible", model: "second-model", baseUrl: `${fake.url}/openai/v1`, apiKey: "second-key-sentinel-77aa" });
+        const listed = await keys({ c4tUserId: "pm-1" });
+        expect(listed.body.chosenId).toBe(first.id);
+        expect(listed.body.keys.map((k: { label: string; model: string }) => [k.label, k.model]).sort()).toEqual([["Mine", "pm-model"], ["Second", "second-model"]]);
+        expect(listed.text).not.toContain(PERSONAL_KEY);
+        expect(listed.text).not.toContain("second-key-sentinel-77aa");
+        expect(listed.text).not.toContain(fake.url);
+
+        const chosen = await keys({ c4tUserId: "pm-1", keyId: second.id });
+        expect(chosen.body.chosenId).toBe(second.id);
+        expect(await store.chosenOf(pmId)).toBe(second.id);
+        // The triage call now runs on it.
+        fake.queue("second-model", { text: "{}" });
+        expect((await post(body())).body).toMatchObject({ ok: true, model: "openai-compatible/second-model" });
+        await store.setChosen(pmId, first.id);
+        await store.remove(second.id);
+    });
+
+    it("refuses a key that is not theirs, and leaves their choice alone; an unknown person has no keys", async () => {
+        const store = aiConfigStore(platform);
+        const mine = await store.chosenOf(pmId);
+        const otherId = link(platform, "no-key");
+        const theirs = await store.create({ kind: "personal", ownerPersonId: otherId, label: "Theirs", provider: "openai-compatible", model: "their-model", baseUrl: `${fake.url}/openai/v1`, apiKey: "their-key-sentinel-55bb" });
+        expect((await keys({ c4tUserId: "pm-1", keyId: theirs.id })).status).toBe(404);
+        expect((await keys({ c4tUserId: "pm-1", keyId: "nope" })).status).toBe(404);
+        expect(await store.chosenOf(pmId)).toBe(mine);
+        expect((await keys({ c4tUserId: "stranger" })).body).toEqual({ chosenId: null, keys: [] });
+        expect((await keys({ c4tUserId: "stranger", keyId: theirs.id })).status).toBe(404);
+        await store.remove(theirs.id);
+    });
+
+    it("never lists or chooses an organisational key for someone who may not hold one, assigned or not", async () => {
+        const store = aiConfigStore(platform);
+        const org = await store.create({ kind: "organisational", label: "Team key", provider: "openai-compatible", model: "team-model", baseUrl: `${fake.url}/openai/v1`, apiKey: "team-key-sentinel-31cc" });
+        const ids = async () => (await keys({ c4tUserId: "pm-1" })).body.keys.map((k: { id: string }) => k.id);
+        expect((await keys({ c4tUserId: "pm-1", keyId: org.id })).status).toBe(404);
+        // Assigned, but this server holds organisational keys for its owners only (assignableSql), and this person is not one.
+        await store.setAssignees(org.id, [pmId], null);
+        expect(await ids()).not.toContain(org.id);
+        const mine = await store.chosenOf(pmId);
+        expect((await keys({ c4tUserId: "pm-1", keyId: org.id })).status).toBe(404);
+        expect(await store.chosenOf(pmId)).toBe(mine);
+        await store.remove(org.id);
     });
 });

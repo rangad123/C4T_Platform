@@ -203,6 +203,30 @@ describe('analyse through AI Studio', () => {
   })
 })
 
+describe('AI keys through AI Studio', () => {
+  const key = { id: 'k1', label: 'Mine', kind: 'personal', model: 'm', status: 'working' }
+
+  it('asks for the person’s keys with the service token and returns the list', async () => {
+    reply = { status: 200, body: { chosenId: 'k1', keys: [key] } }
+    expect(await ai().keys('pm-1')).toEqual({ ok: true, chosenId: 'k1', keys: [key] })
+    expect(seen[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
+    expect(seen[0]!.body).toEqual({ c4tUserId: 'pm-1' })
+  })
+
+  it('sends the key to choose, says plainly when it is not theirs, and when AI Studio cannot answer', async () => {
+    reply = { status: 200, body: { chosenId: 'k1', keys: [key] } }
+    await ai().keys('pm-1', 'k1')
+    expect(seen[0]!.body).toEqual({ c4tUserId: 'pm-1', keyId: 'k1' })
+    reply = { status: 404, body: { error: 'x' } }
+    expect(await ai().keys('pm-1', 'other')).toEqual({
+      ok: false,
+      message: 'That AI key is not available to you.',
+    })
+    reply = { status: 200, body: { keys: 'not a list' } }
+    expect(await ai().keys('pm-1')).toMatchObject({ ok: false })
+  })
+})
+
 describe('compare through AI Studio', () => {
   const candidate = inputOf({
     issueId: 'issue-2',
@@ -295,6 +319,7 @@ describe('getTriageAi', () => {
     const fake = {
       analyse: () =>
         Promise.resolve({ ok: true as const, model: 'fake/m', promptVersion: 'p', output: {} }),
+      keys: () => Promise.resolve({ ok: false as const, message: 'off' }),
       compare: () =>
         Promise.resolve({
           ok: true as const,

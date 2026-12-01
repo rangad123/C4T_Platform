@@ -1,7 +1,12 @@
 import 'server-only'
-import { serverFetch, serverFetchPage } from '@/lib/api/server'
+import { serverFetch, serverFetchOrNull, serverFetchPage } from '@/lib/api/server'
 import { ApiError, type PageMeta } from '@/lib/api/types'
-import type { IssueListRow, TriageActivityView, TriageStateView } from '@/lib/triage/types'
+import type {
+  IssueListRow,
+  TriageActivityView,
+  TriageAiKeys,
+  TriageStateView,
+} from '@/lib/triage/types'
 import { apiQuery, type WorkspaceQuery } from './query'
 
 /** A refused read is a state, never a crash: 403/404 → 'denied' ("You cannot see triage for this project."). */
@@ -53,4 +58,9 @@ export async function loadWorkspace(
 /** Where each report of the project stands, and what triage has done. */
 export function loadTriageState(projectId: string): Promise<Loaded<TriageStateView>> {
   return guard(() => serverFetch<TriageStateView>('triage/state', { query: { projectId } }))
+}
+
+/** The keys the reader may run triage on. Null when they cannot be read. */
+export function loadAiKeys(projectId: string): Promise<TriageAiKeys | null> {
+  return serverFetchOrNull<TriageAiKeys>('triage/ai-keys', { query: { projectId } })
 }

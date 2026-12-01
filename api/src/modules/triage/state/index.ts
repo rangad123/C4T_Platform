@@ -6,7 +6,8 @@
  */
 import { Role, TriageRunKind, TriageRunStatus, type TriageRun } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
-import { NotFoundError } from '../../../lib/errors.js'
+import { NotFoundError, ValidationError } from '../../../lib/errors.js'
+import { getTriageAi, type AiKeys } from '../ai/index.js'
 import { projectAccess, requirePlatform } from '../triage.service.js'
 import { contentHashOf } from '../ingest/extract.js'
 import { loadBugsForTriage } from '../ingest/normalise.js'
@@ -173,19 +174,38 @@ function mostCommon(values: string[]): string | null {
   return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
 }
 
+/** The AI keys the caller may run triage on, and the one in use. Platform side only. */
+export async function getAiKeys(
+  user: Express.AuthenticatedUser,
+  projectId: string,
+): Promise<AiKeys> {
+  const access = await projectAccess(user, projectId)
+  if (!access) throw new NotFoundError('Project')
+  requirePlatform(access, 'run triage')
+  return getTriageAi().keys(user.id)
+}
+
 /**
- * Starts triage on the caller's own AI key for every report that is new,
+ * Starts triage, on the AI key picked or else the caller's chosen one, for every report that is new,
  * changed since it was triaged, or whose AI analysis failed. A report triaged
  * successfully and not edited since is left alone.
  */
 export async function startProjectTriage(
   user: Express.AuthenticatedUser,
-  { projectId }: { projectId: string },
+  { projectId, keyId }: { projectId: string; keyId?: string },
 ): Promise<{ started: number; left: number }> {
   const access = await projectAccess(user, projectId)
   if (!access) throw new NotFoundError('Project')
   requirePlatform(access, 'run triage')
   const userId = user.id
+  if (keyId) {
+    // Choosing a key here is the same choice as in AI Studio's Settings, AI keys.
+    const chosen = await getTriageAi().keys(userId, keyId)
+    if (!chosen.ok || chosen.chosenId !== keyId) {
+      const message = chosen.ok ? 'That AI key is not available to you.' : chosen.message
+      throw new ValidationError([{ field: 'keyId', message, code: 'custom' }], message)
+    }
+  }
   await settleStaleRuns()
   const eligible = (await bugStates(projectId)).filter(
     (b) => b.state === 'none' || b.state === 'changed' || b.state === 'failed',

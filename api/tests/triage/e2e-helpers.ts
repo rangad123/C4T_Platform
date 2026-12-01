@@ -72,6 +72,25 @@ export class ScriptedAi {
   compareScript: (report: AnalysisInput, candidates: AnalysisInput[]) => CompareOutput['verdicts'] =
     () => []
   readonly calls: { task: 'analyse' | 'compare'; userId: string; bugIds: string[] }[] = []
+  /** The person's keys, and which is chosen; choosing one through `keys` changes it. */
+  keyList = [
+    { id: 'key-a', label: 'Key A', kind: 'personal', model: 'model-a', status: 'working' },
+    { id: 'key-b', label: 'Key B', kind: 'organisational', model: 'model-b', status: 'failed' },
+  ] as const
+  chosenId: string | null = 'key-a'
+
+  keys(_userId: string, keyId?: string) {
+    if (keyId) {
+      if (!this.keyList.some((k) => k.id === keyId)) {
+        return Promise.resolve({
+          ok: false as const,
+          message: 'That AI key is not available to you.',
+        })
+      }
+      this.chosenId = keyId
+    }
+    return Promise.resolve({ ok: true as const, chosenId: this.chosenId, keys: [...this.keyList] })
+  }
 
   analyse(input: AnalysisInput, ctx: { userId: string }): Promise<AiResult<AnalysisOutput>> {
     this.calls.push({
@@ -108,6 +127,7 @@ export class ScriptedAi {
   }
 
   reset() {
+    this.chosenId = 'key-a'
     this.mode = 'ok'
     this.compareScript = () => []
     this.calls.length = 0

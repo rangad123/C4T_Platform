@@ -8,18 +8,24 @@
  * (sso_subject crowd4test:<id>); their chosen key runs the call (resolveAiFor), and nothing else ever does: no server key, no
  * fallback. Only the triage prompts below run; Crowd4Test sends the reports as data, fenced, and validates the answer itself.
  * Usage is counted on the person like any other AI Studio call. Nothing of the reports, the answer or the key is logged.
+ *
+ *   POST /api/internal/c4t/ai-keys     Bearer C4T_SERVICE_TOKEN, { c4tUserId, keyId? }  →  { chosenId, keys: [{ id, label, kind, model, status }] }
+ *
+ * The keys this person may use, so Crowd4Test can offer them beside "Triage all". With keyId, that key first becomes their chosen key (the
+ * same choice as Settings, AI keys) if they may use it, else 404. Never a key, its hint or its address.
  */
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { JobMeter } from "../../engine/llm/metered.js";
 import { isLlmCallError } from "../../engine/llm/errors.js";
-import { AI_NO_ANSWER, AI_NOT_AVAILABLE, AI_REFUSED, clientOfConfiguration, jobSentenceOf, NO_AI_KEY, resolveAiFor } from "../ai-config.js";
+import { AI_NO_ANSWER, AI_NOT_AVAILABLE, AI_REFUSED, aiConfigStore, clientOfConfiguration, jobSentenceOf, NO_AI_KEY, resolveAiFor, usableKeysOf } from "../ai-config.js";
 import { subjectOf } from "../auth/crowd4test.js";
 import { HttpError } from "../http-error.js";
 import { aiSkipReason, usageStoreFor } from "../usage-store.js";
 import type { RouteCtx } from "./types.js";
 
 export const TRIAGE_AI_PATH = "/api/internal/c4t/triage-ai";
+export const AI_KEYS_PATH = "/api/internal/c4t/ai-keys";
 /** Usage rows of triage calls are kept under this project id (ai_usage keeps no foreign key on it). */
 export const TRIAGE_USAGE_PROJECT = "c4t-triage";
 /** Calls one person's key may make per minute. */
@@ -82,6 +88,8 @@ const Body = z.object({
     input: z.string().min(1).max(60_000),
 });
 
+const KeysBody = z.object({ c4tUserId: z.string().min(1).max(64), keyId: z.string().min(1).max(64).optional() });
+
 type Refusal = { ok: false; reason: "NO_KEY" | "KEY_UNUSABLE" | "PROVIDER_FAILED"; message: string };
 const refuse = (reason: Refusal["reason"], message: string): Refusal => ({ ok: false, reason, message });
 
@@ -94,12 +102,34 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
     /** Calls per person in the current minute. shortcut: in memory, per process (AI Studio's API runs one); a shared store if that changes. */
     const calls = new Map<string, { minute: number; n: number }>();
 
-    app.post(TRIAGE_AI_PATH, async (req) => {
-        // Off without a usable token, like Crowd4Test's own service routes.
+    /** Off without a usable token, like Crowd4Test's own service routes; else the token is the only credential. */
+    const authorise = (req: { headers: { authorization?: string } }): void => {
         if (!want) throw new HttpError(404, "Not found");
         const header = req.headers.authorization ?? "";
         const got = header.startsWith("Bearer ") ? digest(header.slice(7).trim()) : null;
         if (!got || !timingSafeEqual(got, want)) throw new HttpError(401, "This needs Crowd4Test's service token.");
+    };
+    const personOf = (c4tUserId: string) => p.sql.get<{ id: string }>("SELECT id FROM users WHERE sso_subject = ? AND role IS NOT NULL", subjectOf({ id: c4tUserId }));
+
+    app.post(AI_KEYS_PATH, async (req) => {
+        authorise(req);
+        const body = KeysBody.parse(req.body);
+        const person = await personOf(body.c4tUserId);
+        if (!person) {
+            if (body.keyId) throw new HttpError(404, "That AI key is not available to you.");
+            return { chosenId: null, keys: [] };
+        }
+        const keys = await usableKeysOf(p, person.id);
+        const store = aiConfigStore(p);
+        if (body.keyId) {
+            if (!keys.some((k) => k.id === body.keyId)) throw new HttpError(404, "That AI key is not available to you.");
+            await store.setChosen(person.id, body.keyId);
+        }
+        return { chosenId: await store.chosenOf(person.id), keys: keys.map((c) => ({ id: c.id, label: c.label, kind: c.kind, model: c.model, status: c.status })) };
+    });
+
+    app.post(TRIAGE_AI_PATH, async (req) => {
+        authorise(req);
 
         const body = Body.parse(req.body);
         const versions = PROMPTS[body.task];
@@ -113,7 +143,7 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
         if (calls.size > 5_000) for (const [k, v] of calls) if (v.minute !== minute) calls.delete(k);
         if (n > TRIAGE_CALLS_PER_MINUTE) throw new HttpError(429, "Too many AI triage requests for this person. Try again in a minute.");
 
-        const person = await p.sql.get<{ id: string }>("SELECT id FROM users WHERE sso_subject = ? AND role IS NOT NULL", subjectOf({ id: body.c4tUserId }));
+        const person = await personOf(body.c4tUserId);
         // Never seen here, so no key here: the same neutral sentence as a person without a key (read by everyone on the issue).
         if (!person) return refuse("NO_KEY", jobSentenceOf(NO_AI_KEY));
         const ai = await resolveAiFor(p, person.id);

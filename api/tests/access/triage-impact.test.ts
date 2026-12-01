@@ -462,6 +462,7 @@ describe('AI v2 through the real analysis run (scripted AI)', () => {
           output: output(input),
         })
       },
+      keys: () => Promise.resolve({ ok: false, message: 'off' }),
       compare: () =>
         Promise.resolve({
           ok: true,
@@ -577,6 +578,7 @@ describe('AI v2 through the real analysis run (scripted AI)', () => {
     })
     setTriageAiForTests({
       analyse: () => Promise.resolve({ ok: false, reason: 'NO_KEY', message: 'No key.' }),
+      keys: () => Promise.resolve({ ok: false, message: 'off' }),
       compare: () => Promise.resolve({ ok: false, reason: 'NO_KEY', message: 'No key.' }),
     })
     const manager = await makeManagerOfA(w)
