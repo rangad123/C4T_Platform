@@ -17,11 +17,12 @@ import { Field } from '@/components/ds/forms/Field'
 import { Input } from '@/components/ds/forms/Input'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
-import { decide } from '@/lib/triage/decision-actions'
+import { analyse, decide } from '@/lib/triage/decision-actions'
 import {
   ACCEPTABLE_KINDS,
   DECISION_NOTICES,
   REJECTABLE_KINDS,
+  canAnalyse,
   clip,
   controlsFor,
   nextAction,
@@ -147,6 +148,35 @@ function NoteField({ label, required }: { label: string; required?: boolean }) {
     <IdField label={label} required={required}>
       {(id) => <Textarea id={id} name="note" rows={3} maxLength={2000} />}
     </IdField>
+  )
+}
+
+// ─── AI analysis ─────────────────────────────────────────────────────────────
+
+/** Starts (or repeats) the AI analysis, and says why the last one did not finish. */
+export function AnalyseControl({ ctx }: { ctx: DecisionContext }) {
+  const { detail } = ctx
+  if (!canAnalyse(detail)) return null
+  // The API lists runs newest first.
+  const last = detail.runs.find((r) => r.kind === 'ANALYSE')
+  const running = last?.status === 'QUEUED' || last?.status === 'RUNNING'
+  const stopped = last?.status === 'BLOCKED' || last?.status === 'FAILED'
+  return (
+    <div className={styles.panel} data-panel="analyse">
+      <PanelError ctx={ctx} panel="analyse" />
+      {running ? (
+        <p className={styles.muted}>AI analysis is running. Refresh the page in a minute.</p>
+      ) : null}
+      {stopped && last.message ? <p className={styles.muted}>{last.message}</p> : null}
+      <form action={analyse} className={styles.form}>
+        <input type="hidden" name="issueId" value={detail.issue.id} />
+        <input type="hidden" name="projectId" value={detail.issue.projectId} />
+        <SubmitButton size="sm" variant="secondary" iconLeft="refresh-cw">
+          Run AI analysis
+        </SubmitButton>
+      </form>
+      <p className={styles.muted}>It uses your own AI key.</p>
+    </div>
   )
 }
 

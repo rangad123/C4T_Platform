@@ -2,6 +2,7 @@ import { DetailShell } from '@/components/admin/DetailShell'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Button } from '@/components/ds/core/Button'
 import {
+  AnalyseControl,
   AssignControl,
   DecisionNotice,
   MatchReview,
@@ -75,6 +76,7 @@ export async function TriageIssuePage({
     notice: <DecisionNotice ctx={ctx} />,
     status: <NextActions ctx={ctx} />,
     assign: <AssignControl ctx={ctx} />,
+    analyse: <AnalyseControl ctx={ctx} />,
     severityPriority: <SeverityPriorityControls ctx={ctx} />,
     requestInfo: <RequestInfoControl ctx={ctx} />,
     recommendation: (rec) => <RecommendationReview ctx={ctx} rec={rec} />,

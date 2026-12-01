@@ -131,6 +131,7 @@ export function SummarySection({ data, slots }: { data: IssueViewData; slots: Is
             {slots.recommendation?.(other)}
           </div>
         ) : null}
+        {slots.analyse}
       </div>
     </Panel>
   )

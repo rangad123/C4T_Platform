@@ -62,6 +62,8 @@ export interface IssueSlots {
   /** The next-action bar (status decisions plus "More actions": link, merge, edit). */
   status?: ReactNode
   assign?: ReactNode
+  /** "Run AI analysis", under "What is happening". */
+  analyse?: ReactNode
   severityPriority?: ReactNode
   requestInfo?: ReactNode
   recommendation?: (rec: RecommendationView) => ReactNode

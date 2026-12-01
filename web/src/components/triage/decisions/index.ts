@@ -1,4 +1,5 @@
 export {
+  AnalyseControl,
   NextActions,
   SeverityPriorityControls,
   AssignControl,

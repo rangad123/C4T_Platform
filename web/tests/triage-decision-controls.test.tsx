@@ -54,6 +54,7 @@ function detail(platform: boolean, status: IssueDetail['issue']['status'] = 'NEW
     plan: { missing: [], requestInfo: null },
     regression: { rounds: [] },
     decisions: [],
+    runs: [],
     assessment: {
       recommended: { severity: 'HIGH', priority: 'P2', score: 47 },
       effective: { severity: 'HIGH', priority: 'P2', source: 'engine' },
@@ -316,4 +317,23 @@ test('the bar says where the issue stands, with the reason behind it', async () 
   } as unknown as IssueDetail
   assert.match(html(<d.NextActions ctx={r} />), /Waiting for the retest: 1 of 2 reports verified\./)
   assert.match(html(<d.NextActions ctx={at(true, 'NEW')} />), /Waiting for a decision\./)
+})
+
+test('Run AI analysis: offered to the platform side, with why the last run stopped', async () => {
+  const d = await load()
+  assert.equal(html(<d.AnalyseControl ctx={ctx(false)} />), '')
+
+  const c = ctx(true)
+  assert.match(html(<d.AnalyseControl ctx={c} />), /Run AI analysis/)
+  c.detail = {
+    ...c.detail,
+    runs: [
+      { kind: 'INGEST', status: 'DONE', message: 'Not this one' },
+      { kind: 'ANALYSE', status: 'BLOCKED', message: 'You have no AI key.' },
+    ],
+  } as unknown as IssueDetail
+  const out = html(<d.AnalyseControl ctx={c} />)
+  assert.match(out, /You have no AI key\./)
+  assert.match(out, /Run AI analysis/)
+  assert.doesNotMatch(out, /Not this one/)
 })

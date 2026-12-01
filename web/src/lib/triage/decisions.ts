@@ -21,6 +21,11 @@ import {
 /** One entry of GET /v1/triage/assignees (A4). */
 export type Assignee = TriageAssignee
 
+/** The AI runs on the asker's own key, so only the platform side is offered it. */
+export function canAnalyse(detail: Pick<IssueDetail, 'can' | 'issue'>): boolean {
+  return detail.can.platform && detail.can.manage && detail.issue.status !== 'MERGED'
+}
+
 /** One search result in the link/merge pickers. */
 export interface PickerRow {
   id: string
@@ -169,6 +174,7 @@ export function panelShown(
   const c = controlsFor(detail)
   // P4J: JiraPanel renders on every readable issue and shows its own ?panel=jira&error= sentence.
   if (panel === 'jira') return true
+  if (panel === 'analyse') return canAnalyse(detail)
   if (panel === 'status')
     return ['CONFIRM', 'NOT_A_BUG', 'MARK_FIXED', 'SEND_RETEST', 'REOPEN'].some((k) =>
       c.has(k as Control),
@@ -394,6 +400,19 @@ export async function runDecision(
   return { kind: 'saved', action: parsed.input.action }
 }
 
+export async function runAnalysis(
+  issueId: string,
+  post: (path: string) => Promise<unknown>,
+): Promise<DecisionOutcome> {
+  try {
+    await post(`triage/issues/${encodeURIComponent(issueId)}/analyse`)
+  } catch (error) {
+    if (isIssueGone(error)) return { kind: 'gone' }
+    return { kind: 'failed', message: failureMessage(error) }
+  }
+  return { kind: 'saved', action: 'ANALYSE' }
+}
+
 /** Portal base from the session role, never from the form. */
 export function basePathFor(role: string): string | null {
   if (role === 'ADMIN' || role === 'SUB_ADMIN') return '/app/admin/triage'
@@ -416,6 +435,7 @@ export const DECISION_NOTICES: Readonly<Record<string, string>> = {
   SET_PRIORITY: 'Priority saved.',
   ASSIGN: 'Assignee saved.',
   EDIT: 'Issue updated.',
+  ANALYSE: 'AI analysis started. Refresh the page in a minute.',
   ACCEPT_RECOMMENDATION: 'Suggestion accepted.',
   REJECT_RECOMMENDATION: 'Suggestion rejected.',
   ACCEPT_MATCH: 'Match accepted. The two reports are now in one issue.',
