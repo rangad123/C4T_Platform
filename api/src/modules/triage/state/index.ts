@@ -174,9 +174,9 @@ function mostCommon(values: string[]): string | null {
 }
 
 /**
- * Starts triage on the caller's own AI key for every report that is new or
- * changed since it was triaged. Reports already triaged and unchanged are left
- * alone, and so is one whose AI analysis failed (that is retried from its issue).
+ * Starts triage on the caller's own AI key for every report that is new,
+ * changed since it was triaged, or whose AI analysis failed. A report triaged
+ * successfully and not edited since is left alone.
  */
 export async function startProjectTriage(
   user: Express.AuthenticatedUser,
@@ -188,7 +188,7 @@ export async function startProjectTriage(
   const userId = user.id
   await settleStaleRuns()
   const eligible = (await bugStates(projectId)).filter(
-    (b) => b.state === 'none' || b.state === 'changed',
+    (b) => b.state === 'none' || b.state === 'changed' || b.state === 'failed',
   )
   const batch = eligible.slice(0, TRIAGE_BATCH)
   const issues = new Set<string>()

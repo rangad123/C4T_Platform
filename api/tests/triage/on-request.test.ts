@@ -43,6 +43,12 @@ async function file(report: object): Promise<string> {
 async function view() {
   return (await c.admin.get(`/v1/triage/state?projectId=${project()}`).expect(200)).body.data
 }
+/** The reports the AI was asked to analyse since the n-th call. */
+const analysed = (since: number) =>
+  ai.calls
+    .slice(since)
+    .filter((x) => x.task === 'analyse')
+    .flatMap((x) => x.bugIds)
 const stateOf = async (bugId: string) =>
   (await view()).bugs.find((b: { bugId: string }) => b.bugId === bugId)
 async function start() {
@@ -83,18 +89,15 @@ describe('triage on request', () => {
     expect(ai.calls).toHaveLength(calls)
   })
 
-  it('Triage all takes only new and updated reports, never ones already triaged', async () => {
+  it('Triage all takes new, updated and failed reports, never ones triaged and not edited since', async () => {
     second = await file(INCOMPLETE) // unrelated: its own issue
     ai.mode = 'NO_KEY'
     const before = ai.calls.length
     expect(await start()).toBe(1)
-    expect(ai.calls.slice(before).flatMap((x) => x.bugIds)).toEqual([second])
+    expect(analysed(before)).toEqual([second])
     const failed = await stateOf(second)
     expect(failed).toMatchObject({ state: 'failed', message: AI_MESSAGES.NO_KEY })
     expect((await stateOf(first)).state).toBe('done')
-
-    // A failed analysis is not new: Triage all leaves it, and it is retried from its issue.
-    expect(await start()).toBe(0)
 
     // The customer sees it as triaged, with no word of the failure anywhere.
     const seen = (await c.customerA.get(`/v1/triage/state?projectId=${project()}`).expect(200)).body
@@ -113,12 +116,16 @@ describe('triage on request', () => {
     const ours = await c.admin.get(`/v1/triage/runs/${run.id}`).expect(200)
     expect(ours.body.data.message).toBe(AI_MESSAGES.NO_KEY)
 
+    // Triage all takes the failed one again, and only it: the triaged, unedited ones are left alone.
+    const asked0 = ai.calls.length
+    expect(await start()).toBe(1)
+    expect(analysed(asked0)).toEqual([second])
+    expect((await stateOf(second)).state).toBe('failed')
+
     ai.mode = 'ok'
-    await c.admin.post(`/v1/triage/issues/${failed.issueId}/analyse`, {}).expect(202)
-    const until = Date.now() + 20_000
-    while (!(await projectSettled(project())) && Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 50))
-    }
+    const asked1 = ai.calls.length
+    expect(await start()).toBe(1)
+    expect(analysed(asked1)).toEqual([second])
     expect((await view()).summary).toMatchObject({ failed: 0, changed: 0, notTriaged: 0 })
     expect(await start()).toBe(0)
 
@@ -126,8 +133,7 @@ describe('triage on request', () => {
     await c.tester.patch(`/v1/bugs/${first}`, { actualResult: 'Now it times out.' }).expect(200)
     expect((await stateOf(first)).state).toBe('changed')
     expect(await start()).toBe(1)
-    expect(ai.calls.slice(asked).flatMap((x) => x.bugIds)).toContain(first)
-    expect(ai.calls.slice(asked).flatMap((x) => x.bugIds)).not.toContain(second)
+    expect(analysed(asked)).toEqual([first])
     expect((await stateOf(first)).state).toBe('done')
   })
 

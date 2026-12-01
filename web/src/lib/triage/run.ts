@@ -2,20 +2,21 @@
 import { plural } from './format'
 import type { BugTriageState, TriageStateView } from './types'
 
-/** How many reports "Triage all" takes: the new ones and the updated ones. */
+/** How many reports "Triage all" takes: the new ones, the updated ones, and those whose analysis failed. */
 export function toTriage(s: TriageStateView['summary']): number {
-  return s.notTriaged + s.changed
+  return s.notTriaged + s.changed + s.failed
 }
 
-/** What clicking Triage all will do, and what it will leave alone. */
+/** What clicking Triage all will do, and what it will leave alone: reports triaged and not edited since. */
 export function triageAllQuestion(s: TriageStateView['summary']): string {
   const parts = [
     s.notTriaged > 0 ? plural(s.notTriaged, 'new report') : null,
     s.changed > 0 ? plural(s.changed, 'updated report') : null,
+    s.failed > 0 ? plural(s.failed, 'report') + ' whose AI analysis failed' : null,
   ].filter(Boolean)
-  const left = s.analysed - s.changed + s.failed
+  const left = s.analysed - s.changed
   return (
-    `Triage ${parts.join(' and ')} using your AI key?` +
+    `Triage ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} using your AI key?` +
     (left > 0 ? ` The ${left} already triaged will be left alone.` : '')
   )
 }
@@ -46,7 +47,7 @@ export function summaryLines(s: TriageStateView['summary'], canRun: boolean): st
   if (s.running > 0) lines.push(`${plural(s.running, 'report')} being triaged now.`)
   if (s.failed > 0) {
     lines.push(
-      `${s.failed} in an issue, but the AI analysis failed${s.failureReason ? `: ${s.failureReason}` : '.'}${canRun ? ' Open the issue and use Triage again.' : ''}`,
+      `${s.failed} in an issue, but the AI analysis failed${s.failureReason ? `: ${s.failureReason}` : '.'}${canRun ? ' Triage all tries them again.' : ''}`,
     )
   }
   if (s.changed > 0) lines.push(`${s.changed} updated since being triaged.`)
