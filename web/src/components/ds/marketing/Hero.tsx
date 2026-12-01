@@ -62,8 +62,6 @@ export interface HeroProps {
    * own 96px — 192px of empty band between the button and the next heading.
    */
   compact?: boolean
-  /** Small line under the CTAs — compliance or social proof. */
-  trustLine?: string
   style?: CSSProperties
   className?: string
 }
@@ -97,7 +95,6 @@ export function Hero({
   tone = 'canvas',
   align = 'split',
   compact,
-  trustLine,
   style,
   className,
 }: HeroProps) {
@@ -304,18 +301,6 @@ export function Hero({
             </Button>
           ) : null}
         </div>
-      ) : null}
-
-      {trustLine ? (
-        <p
-          style={{
-            marginTop: 'var(--space-6)',
-            fontSize: 'var(--type-caption-size)',
-            color: inverse ? 'var(--text-inverse-muted)' : 'var(--text-muted)',
-          }}
-        >
-          {trustLine}
-        </p>
       ) : null}
     </div>
   )

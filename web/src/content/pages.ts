@@ -265,9 +265,7 @@ export const PLATFORM_PAGE = {
   stack:
     'Bugs go to your tracker. Runs trigger from your pipeline. Reports go to your dashboards. Nobody has to check another tool.',
 
-  /** ⚠ The first item is an audited certification — see TRUST in content/home.ts. */
   security: [
-    'ISO/IEC 27001:2022',
     'SSO and SAML',
     'Role-based access control',
     'Audit logging',
@@ -449,12 +447,10 @@ export const CONTACT_PAGE = {
 
   note: "You'll get a written scope within two business days. No obligation.",
 
-  /** ⚠ The last item is an audited certification — see TRUST in content/home.ts. */
   trust: [
     `${STATS.testers} vetted testers`,
     `${STATS.countries} countries`,
     `${STATS.devices} real devices`,
-    'ISO 27001 certified',
   ] satisfies readonly string[],
 } as const
 

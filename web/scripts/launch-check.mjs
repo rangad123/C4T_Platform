@@ -39,21 +39,21 @@ const CHECKS = [
     severity: 'blocker',
     file: 'src/content/home.ts',
     find: 'ISO/IEC 27001',
-    why: 'Certification claim. Publishing it without a current certificate is a misrepresentation. Appears in the hero trust line, the homepage trust card, the platform security list, the contact rail and the Trust page.',
+    why: 'Removed from the site: the company does not hold it. Do not add it back without a current certificate.',
   },
   {
     id: 'soc2-claim',
     severity: 'blocker',
     file: 'src/content/home.ts',
     find: 'SOC 2 Type II',
-    why: 'Audited attestation. Same as above — needs the report in hand.',
+    why: 'Removed from the site: the company does not hold it. Do not add it back without the audit report.',
   },
   {
     id: 'trust-page-certifications',
     severity: 'blocker',
     file: 'src/content/company.ts',
     find: 'HIPAA-ready workflows',
-    why: 'The Trust page Certifications panel is where a security reviewer looks first. Every line needs its certificate, audit report or DPA, or must be deleted.',
+    why: 'The Trust page Certifications panel was removed. Do not add a line back without its certificate or audit report.',
   },
 
   // ── Figures presented as fact ────────────────────────────────────────────

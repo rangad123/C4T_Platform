@@ -12,25 +12,12 @@ export const metadata: Metadata = buildMetadata(PATH)
 /**
  * The trust centre, ported from `TrustPage` in `design/site/pages.jsx`.
  *
- * ──────────────────────────────────────────────────────────────────────────
- * ⚠ THIS IS THE HIGHEST-RISK PAGE ON THE SITE.
- *
- * It is where a buyer's security reviewer goes, and the first panel asserts
- * ISO/IEC 27001:2022, SOC 2 Type II, GDPR and DPDPA alignment, and HIPAA-ready
- * workflows. Every one of those is checkable, and a customer can act on it — a
- * false certification claim on a trust page is a misrepresentation, not
- * marketing licence.
- *
- * The page renders what the handoff specifies so it can be reviewed whole. It
- * must NOT go live until the client supplies, for each line in the
- * Certifications panel, the certificate, audit report or DPA behind it. Delete
- * the ones without evidence; the other three panels describe practices and need
- * only confirmation.
+ * It is where a buyer's security reviewer goes, so every line must be true. It
+ * claims no certification: the company holds none.
  *
  * The "documentation available on request" chips are not links, deliberately —
  * none of those documents exists yet, and a link to a 404 on this page is worse
  * than no link.
- * ──────────────────────────────────────────────────────────────────────────
  */
 export default function TrustPage() {
   return (

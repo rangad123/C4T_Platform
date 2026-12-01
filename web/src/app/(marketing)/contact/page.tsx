@@ -69,9 +69,6 @@ export default function ContactPage() {
             </p>
           </div>
 
-          {/* ⚠ The last chip is "ISO 27001 certified" — an audited claim sitting
-              directly above a form a buyer is about to fill in. See TRUST in
-              content/home.ts. */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 40 }}>
             {CONTACT_PAGE.trust.map((claim) => (
               <Tag key={claim} tone="inverse">

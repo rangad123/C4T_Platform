@@ -14,8 +14,7 @@ import { STATS } from './stats'
  * `content/nav.ts` and `content/stats.ts` — they are used site-wide, not only
  * here.
  *
- * ⚠ THREE BLOCKS ARE NOT REAL CONTENT and must not ship as written:
- * `TESTIMONIAL` and every certification claim in `TRUST`. Each is marked at its
+ * ⚠ NOT REAL CONTENT, must not ship as written: `TESTIMONIAL`, marked at its
  * definition. The case studies moved to `content/case-studies.ts`, which carries
  * its own warning.
  */
@@ -58,13 +57,6 @@ export const HOME_HERO = {
     "We combine AI agents that test at machine speed with a vetted global community of human testers who catch what automation can't — wrong answers, broken journeys, cultural misfires and accessibility failures.",
   primaryCta: 'Book a demo',
   secondaryCta: 'Start a pilot',
-  /**
-   * ⚠ UNVERIFIED. Four certification claims in one line. ISO/IEC 27001 and
-   * SOC 2 Type II are auditable facts — publishing either without a current
-   * certificate is a misrepresentation, not marketing licence. Do not render
-   * this until the Client supplies the certificates.
-   */
-  trustLine: 'ISO/IEC 27001 · SOC 2 Type II · GDPR · DPDPA',
 } as const
 
 /* ─── Section headers ──────────────────────────────────────────────────────── */
@@ -517,17 +509,10 @@ export const INTEGRATIONS: readonly string[] = [
 ]
 
 /**
- * ⚠ TWO OF THESE ARE AUDITED CERTIFICATIONS, not positioning. "ISO/IEC
- * 27001:2022 certified" and "SOC 2 Type II" are false until a current
- * certificate exists, and stating them is a misrepresentation a customer can
- * act on. The remaining five describe practices and are safe once confirmed
- * with the Client. The prototype's own card copy says "Confirm each badge
- * before launch".
+ * Practices only. No certification or standards-alignment claim belongs here:
+ * the company holds none.
  */
 export const TRUST: readonly string[] = [
-  'ISO/IEC 27001:2022 certified',
-  'SOC 2 Type II',
-  'GDPR and DPDPA aligned',
   'NDAs with every tester',
   'Role-based access',
   'Regional data residency options',
@@ -544,7 +529,7 @@ export const HOME_CARDS = {
   },
   trust: {
     title: 'Enterprise-ready by default.',
-    description: 'Certifications, access control and data residency, evidenced.',
+    description: 'Access control and data residency, evidenced.',
     action: { label: 'Read about our security', href: '/company/trust' },
   },
 } as const

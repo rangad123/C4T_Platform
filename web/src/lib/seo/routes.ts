@@ -330,7 +330,7 @@ export const ROUTES: readonly RouteDef[] = [
     path: '/platform/security',
     title: 'Security & Compliance',
     description:
-      "How we protect your data, unreleased products and users' privacy — certifications, controls and tester vetting.",
+      "How we protect your data, unreleased products and users' privacy — controls and tester vetting.",
     group: 'platform',
   },
 
@@ -362,8 +362,7 @@ export const ROUTES: readonly RouteDef[] = [
   {
     path: '/company/trust',
     title: 'Trust Centre — Security, Privacy & Compliance',
-    description:
-      'Our security certifications, privacy practices, sub-processors and compliance documentation in one place.',
+    description: 'Our privacy practices, sub-processors and compliance documentation in one place.',
     group: 'company',
   },
   {

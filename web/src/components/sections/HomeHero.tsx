@@ -45,7 +45,6 @@ export function HomeHero({ priority = true }: { priority?: boolean }) {
         'Named QA lead on every engagement',
         'Results triaged in your Jira',
       ]}
-      trustLine={HOME_HERO.trustLine}
       // The headline is long — nine words — and at the default measure it
       // broke over four lines, which reads as a paragraph rather than a
       // statement. `copy-led` narrows the media column and lifts the copy

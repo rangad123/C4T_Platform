@@ -135,7 +135,7 @@ const PLATFORM_EXTRA: readonly PlatformModule[] = [
     title: 'Security & Compliance',
     slug: 'security',
     description:
-      "You're giving an external partner access to unreleased software. Certifications, tester vetting, platform controls and product protection — documented.",
+      "You're giving an external partner access to unreleased software. Tester vetting, platform controls and product protection — documented.",
   },
 ]
 

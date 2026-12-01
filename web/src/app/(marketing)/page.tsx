@@ -59,8 +59,7 @@ export const metadata: Metadata = buildMetadata(PATH)
  *
  * WHAT IS NOT REAL YET. The testimonial is the handoff's visible placeholder —
  * "Testimonial quote goes here…" — and must be replaced before launch. See the
- * ⚠ notes in content/home.ts. The same goes for every photograph and the
- * certification line under the hero.
+ * ⚠ notes in content/home.ts. The same goes for every photograph.
  *
  * THE PROOF AND RESOURCES STRIPS ARE THE BLOG. Case studies are the posts filed
  * as one, and the resources are every other post, both newest first. The API

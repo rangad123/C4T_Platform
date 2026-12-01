@@ -9,8 +9,7 @@
  * analytics genuinely does not load until someone chooses. Under GDPR and the
  * India DPDPA, an analytics cookie is not strictly necessary, so it needs prior
  * consent; a banner that announces tracking already underway is the pattern
- * regulators have been fining. On a site whose Trust page claims GDPR and DPDPA
- * alignment, getting this wrong is a contradiction a prospect can screenshot.
+ * regulators have been fining.
  *
  * So: `analytics` defaults to false, nothing loads until the visitor decides,
  * and "Essential only" is a real outcome rather than a dismissal.

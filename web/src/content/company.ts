@@ -177,25 +177,8 @@ export const TRUST_PAGE = {
   description:
     "You're giving an external partner access to unreleased software. Here's exactly how we handle that.",
 
-  /**
-   * ⚠ THE CERTIFICATIONS GROUP IS THE HIGHEST-RISK COPY ON THE SITE. A trust
-   * page is precisely where a buyer's security reviewer looks, and every line
-   * in that first group is a checkable assertion. Publish none of them without
-   * the certificate, audit report or DPA in hand. The other three groups
-   * describe practices and need only the Client's confirmation.
-   */
+  /** No certifications group: the company holds none. These describe practices. */
   groups: [
-    {
-      title: 'Certifications',
-      icon: 'badge-check',
-      items: [
-        'ISO/IEC 27001:2022',
-        'SOC 2 Type II',
-        'GDPR aligned',
-        'India DPDPA aligned',
-        'HIPAA-ready workflows for healthcare engagements',
-      ],
-    },
     {
       title: 'Tester vetting',
       icon: 'user-check',

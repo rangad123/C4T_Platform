@@ -10,9 +10,9 @@
  *
  * ⚠ UNRESOLVED CONTENT lives in these modules and is marked at each definition:
  *  - `stats.ts`        every claim-bearing figure, all unverified
- *  - `home.ts`         TESTIMONIAL, CASE_STUDIES, TRUST certifications
+ *  - `home.ts`         TESTIMONIAL, CASE_STUDIES
  *  - `pages.ts`        "Up to X test hours" placeholders in the Pilot plan
- *  - `company.ts`      the Trust page certifications group, an empty roles list
+ *  - `company.ts`      an empty roles list
  *  - `media.ts`        every photograph is an Unsplash placeholder
  *  - `blog.ts`         page chrome only — post content is DB-backed, see
  *                       api/src/modules/blog/ and app/(marketing)/company/blog/

@@ -14,7 +14,7 @@ import { useConsent } from '@/lib/analytics/useConsent'
  * Nothing in the Service Agreement, the handoff README or content.md names an
  * analytics provider. Picking one unilaterally would commit the client to a
  * third-party processor they then have to name in their privacy policy and DPA —
- * their call, not a developer's, and exactly what a GDPR/DPDPA-aligned trust page
+ * their call, not a developer's, and exactly what a trust page
  * has to be able to answer.
  *
  * So the gate, the banner, the cookie contract and this loader are all built and

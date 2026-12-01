@@ -50,11 +50,11 @@ export function organizationJsonLd() {
 
 /**
  * ⚠ DELIBERATELY ABSENT: `aggregateRating`, `Review`, and any `award` or
- * `hasCredential` entry for the ISO / SOC 2 claims.
+ * `hasCredential` entry.
  *
  * Structured data is a machine-readable assertion. Google's guidelines treat
  * markup for content that is not visible, or not substantiable, as spam — and
- * the certification and testimonial claims on this site are exactly the ones
+ * the testimonial claims on this site are exactly the ones
  * flagged unverified in `content/home.ts`. Marking them up would turn a copy
  * problem into a manual-action risk on the whole domain. Add them only once the
  * evidence exists AND the claim is visible on the page.
