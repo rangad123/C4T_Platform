@@ -4,6 +4,7 @@ import { recordAudit } from '../../lib/audit.js'
 import { validatedQuery } from '../../middleware/validate.js'
 import * as service from './triage.service.js'
 import { getState as readState, startProjectTriage } from './state/index.js'
+import { getActivity } from './state/activity.js'
 import type {
   AssigneesQuery,
   InsightsQuery,
@@ -58,6 +59,10 @@ export async function getState(req: Request, res: Response): Promise<void> {
   res.json({
     data: await readState(req.user!, validatedQuery<StateQuery>(res).projectId),
   })
+}
+
+export async function getTriageActivity(req: Request, res: Response): Promise<void> {
+  res.json({ data: await getActivity(req.user!, validatedQuery<StateQuery>(res).projectId) })
 }
 
 export async function start(req: Request, res: Response): Promise<void> {

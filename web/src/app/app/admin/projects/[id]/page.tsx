@@ -21,8 +21,7 @@ import {
 } from '@/components/triage/workspace/ProjectTriage'
 import { loadTriageState } from '@/components/triage/workspace/load'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
-import { BugTriageControl, TriageAllButton } from '@/components/triage/run/TriageControls'
-import { toTriage } from '@/lib/triage/run'
+import { BugTriageStatus, TriageAllButton } from '@/components/triage/run/TriageControls'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
   StatusBadge,
@@ -1017,11 +1016,8 @@ export default async function ProjectDetailPage({
             render: (row: ProjectBugRow) => {
               const state = bugTriage.bugs.find((b) => b.bugId === row.id)
               return state ? (
-                <BugTriageControl
+                <BugTriageStatus
                   state={state}
-                  projectId={project.id}
-                  back={bugPageHref(bugPage)}
-                  canRun={canTriage}
                   issueHref={state.issueId ? `/app/admin/triage/${state.issueId}` : null}
                 />
               ) : null
@@ -2732,7 +2728,7 @@ export default async function ProjectDetailPage({
                   <TriageAllButton
                     projectId={project.id}
                     back={bugPageHref(bugPage)}
-                    count={toTriage(bugTriage.summary)}
+                    summary={bugTriage.summary}
                   />
                 ) : null}
                 {project.builds.length > 1 ? (

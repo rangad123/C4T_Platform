@@ -1012,13 +1012,21 @@ export const isFixedSide = (s: TriageIssueStatus): boolean =>
 export interface BugTriageState {
   bugId: string
   issueId: string | null
-  /** none: never triaged. changed: triaged, and the report was updated since. */
+  /** none: new. failed: in an issue, but its AI analysis failed. changed: triaged, then updated. */
   state: 'none' | 'running' | 'failed' | 'changed' | 'done'
   /** While running: 1 to 3, and its words. */
   step: 1 | 2 | 3 | null
   stepLabel: string | null
-  /** Why it failed. */
+  /** Why its triage failed. */
   message: string | null
+}
+
+/** One step triage took, in plain words, and why. */
+export interface TriageActivityItem {
+  at: Date
+  issueId: string
+  what: string
+  why: string | null
 }
 
 export interface TriageStateView {

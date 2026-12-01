@@ -29,9 +29,11 @@ import { notifyRunFinished } from '../notify/index.js'
 
 const STALE_MS = 10 * 60_000
 export const INTERRUPTED = 'Interrupted by a restart.'
+export const DUPLICATE_CHECK_FAILED =
+  'The analysis was saved, but the AI duplicate check could not finish.'
 const INTERNAL_FAILURE =
   'Triage could not finish because of an internal error. Triage the report again.'
-const UNCHANGED = 'Nothing has changed since the last analysis, so it was not run again.'
+export const UNCHANGED = 'Nothing has changed since the last analysis, so it was not run again.'
 const NO_PAYER =
   'There is no one whose AI key this analysis can run on, so only the automatic checks ran.'
 /** The AI refusals that mean "no usable key / AI off", not a failure. */
@@ -321,7 +323,7 @@ async function runAnalyse(run: TriageRun) {
       }
     } catch (err) {
       logger.error({ err, runId: run.id }, 'Triage AI duplicate check failed')
-      message = 'The analysis was saved, but the AI duplicate check could not finish.'
+      message = DUPLICATE_CHECK_FAILED
     }
   }
   await finish(run.id, TriageRunStatus.DONE, { ...meta, inputHash, message })

@@ -4,10 +4,9 @@ import {
   TriageSeverityBadge,
   TriageStatusBadge,
 } from '@/components/triage/TriageBadges'
-import { TriageProgress } from '@/components/triage/run/TriageControls'
+import { BugTriageStatus } from '@/components/triage/run/TriageControls'
 import { plural } from '@/lib/triage/format'
 import { effectiveValue } from '@/lib/triage/labels'
-import { STATE_LABELS } from '@/lib/triage/run'
 import type { BugTriageState, IssueListRow } from '@/lib/triage/types'
 import styles from './workspace.module.css'
 
@@ -49,12 +48,7 @@ export function backlogColumns(
       header: 'Triage',
       render: (r) => {
         const state = states.get(r.id)
-        if (!state) return '—'
-        return state.state === 'running' ? (
-          <TriageProgress state={state} />
-        ) : (
-          STATE_LABELS[state.state]
-        )
+        return state ? <BugTriageStatus state={state} issueHref={null} /> : '—'
       },
     },
   ]

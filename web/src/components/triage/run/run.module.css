@@ -1,12 +1,5 @@
 /* Triage on request: buttons and progress. Tokens only. */
 
-.control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
 .progress {
   display: flex;
   flex-direction: column;

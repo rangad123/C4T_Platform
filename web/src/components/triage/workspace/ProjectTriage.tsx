@@ -9,7 +9,7 @@ import { TriageAllButton } from '@/components/triage/run/TriageControls'
 import { formatDateTime } from '@/lib/admin/format'
 import type { SessionUser } from '@/lib/api/types'
 import { statusLabel } from '@/lib/triage/labels'
-import { statesByIssue, summaryLines, toTriage } from '@/lib/triage/run'
+import { statesByIssue, summaryLines } from '@/lib/triage/run'
 import { TRIAGE_ISSUE_STATUSES } from '@/lib/triage/types'
 import { backlogColumns } from './backlog-columns'
 import { loadWorkspace } from './load'
@@ -98,13 +98,13 @@ export async function ProjectTriage({
         title="Triage summary"
         actions={
           canRun && summary ? (
-            <TriageAllButton projectId={projectId} back={tab} count={toTriage(summary)} />
+            <TriageAllButton projectId={projectId} back={tab} summary={summary} />
           ) : undefined
         }
       >
         {summary ? (
           <ul className={styles.summary}>
-            {summaryLines(summary).map((line) => (
+            {summaryLines(summary, canRun).map((line) => (
               <li key={line}>{line}</li>
             ))}
             {summary.lastAnalysedAt ? (
@@ -116,6 +116,27 @@ export async function ProjectTriage({
         ) : (
           <p className={styles.muted}>Couldn&apos;t load the summary. Refresh in a moment.</p>
         )}
+        {'ok' in data.activity && data.activity.ok.items.length > 0 ? (
+          <>
+            <h3 className={styles.subheading}>What triage did, and why</h3>
+            <ul className={styles.activity}>
+              {data.activity.ok.items.map((item, i) => (
+                <li key={`${item.at}-${i}`}>
+                  <a className={styles.link} href={`/app/${portal}/triage/${item.issueId}`}>
+                    {item.what}
+                  </a>
+                  <span className={styles.muted}>
+                    {formatDateTime(item.at)}
+                    {item.why ? ` · Why: ${item.why}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {data.activity.ok.truncated ? (
+              <p className={styles.muted}>Showing the latest {data.activity.ok.items.length}.</p>
+            ) : null}
+          </>
+        ) : null}
       </Panel>
 
       <ListFilters

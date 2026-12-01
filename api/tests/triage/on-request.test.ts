@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { prisma } from '../../src/lib/prisma.js'
+import { DUPLICATE_CHECK_FAILED } from '../../src/modules/triage/lifecycle/runs.js'
 import { resetDatabase } from '../helpers/fixtures.js'
 import {
   AI_MESSAGES,
@@ -44,10 +45,8 @@ async function view() {
 }
 const stateOf = async (bugId: string) =>
   (await view()).bugs.find((b: { bugId: string }) => b.bugId === bugId)
-async function start(bugId?: string) {
-  const res = await c.admin
-    .post('/v1/triage/start', { projectId: project(), ...(bugId ? { bugId } : {}) })
-    .expect(202)
+async function start() {
+  const res = await c.admin.post('/v1/triage/start', { projectId: project() }).expect(202)
   const until = Date.now() + 20_000
   while (!(await projectSettled(project())) && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 50))
@@ -74,21 +73,28 @@ describe('triage on request', () => {
     expect(seen.body.data.summary.notTriaged).toBe(0)
   })
 
-  it('triages one report on the clicker’s key', async () => {
+  it('triages the new reports on the clicker’s key, and a second click does nothing', async () => {
     ai.reset()
-    expect(await start(first)).toBe(1)
+    expect(await start()).toBeGreaterThanOrEqual(1)
     expect(await stateOf(first)).toMatchObject({ state: 'done' })
     expect(ai.calls.map((x) => x.userId)).toContain(w.admin.id)
-    expect(await start(first)).toBe(0)
+    const calls = ai.calls.length
+    expect(await start()).toBe(0)
+    expect(ai.calls).toHaveLength(calls)
   })
 
-  it('Triage all takes only new, failed and updated reports', async () => {
+  it('Triage all takes only new and updated reports, never ones already triaged', async () => {
     second = await file(INCOMPLETE) // unrelated: its own issue
     ai.mode = 'NO_KEY'
-    expect(await start()).toBeGreaterThanOrEqual(1)
+    const before = ai.calls.length
+    expect(await start()).toBe(1)
+    expect(ai.calls.slice(before).flatMap((x) => x.bugIds)).toEqual([second])
     const failed = await stateOf(second)
     expect(failed).toMatchObject({ state: 'failed', message: AI_MESSAGES.NO_KEY })
     expect((await stateOf(first)).state).toBe('done')
+
+    // A failed analysis is not new: Triage all leaves it, and it is retried from its issue.
+    expect(await start()).toBe(0)
 
     // The customer sees it as triaged, with no word of the failure anywhere.
     const seen = (await c.customerA.get(`/v1/triage/state?projectId=${project()}`).expect(200)).body
@@ -108,13 +114,20 @@ describe('triage on request', () => {
     expect(ours.body.data.message).toBe(AI_MESSAGES.NO_KEY)
 
     ai.mode = 'ok'
-    await start()
+    await c.admin.post(`/v1/triage/issues/${failed.issueId}/analyse`, {}).expect(202)
+    const until = Date.now() + 20_000
+    while (!(await projectSettled(project())) && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 50))
+    }
     expect((await view()).summary).toMatchObject({ failed: 0, changed: 0, notTriaged: 0 })
     expect(await start()).toBe(0)
 
+    const asked = ai.calls.length
     await c.tester.patch(`/v1/bugs/${first}`, { actualResult: 'Now it times out.' }).expect(200)
     expect((await stateOf(first)).state).toBe('changed')
     expect(await start()).toBe(1)
+    expect(ai.calls.slice(asked).flatMap((x) => x.bugIds)).toContain(first)
+    expect(ai.calls.slice(asked).flatMap((x) => x.bugIds)).not.toContain(second)
     expect((await stateOf(first)).state).toBe('done')
   })
 
@@ -125,6 +138,61 @@ describe('triage on request', () => {
     expect((await stateOf(second)).state).toBe('done')
     await comment(w.testerActive.id)
     expect((await stateOf(second)).state).toBe('changed')
+  })
+
+  it('says what was done and why, newest first; a customer is not told what failed', async () => {
+    const mine = (await c.admin.get(`/v1/triage/activity?projectId=${project()}`).expect(200)).body
+      .data.items as { what: string; why: string | null }[]
+    const text = mine.map((i) => `${i.what} ${i.why ?? ''}`).join('\n')
+    expect(text).toMatch(/became its own issue/)
+    expect(text).toMatch(/AI analysed TRI-[\d-]+: suggested severity \w+, priority P\d/)
+    expect(text).toContain(AI_MESSAGES.NO_KEY)
+    expect(text).toMatch(/did not run/)
+    // A saved analysis whose duplicate check failed: the platform is told, the customer is not.
+    const done = await prisma.triageRun.findFirstOrThrow({
+      where: { projectId: project(), kind: 'ANALYSE', status: 'DONE', message: null },
+    })
+    await prisma.triageRun.update({
+      where: { id: done.id },
+      data: { message: DUPLICATE_CHECK_FAILED },
+    })
+    const note = (items: { why: string | null }[]) =>
+      items.some((i) => i.why?.includes('duplicate check'))
+
+    const theirs = (await c.customerA.get(`/v1/triage/activity?projectId=${project()}`).expect(200))
+      .body.data.items as { what: string; why: string | null }[]
+    const seen = theirs.map((i) => `${i.what} ${i.why ?? ''}`).join('\n')
+    expect(seen).toMatch(/AI analysed/)
+    expect(seen).not.toContain(AI_MESSAGES.NO_KEY)
+    expect(seen).not.toMatch(/did not run/)
+    expect(note(theirs)).toBe(false)
+    expect(
+      note(
+        (await c.admin.get(`/v1/triage/activity?projectId=${project()}`).expect(200)).body.data
+          .items,
+      ),
+    ).toBe(true)
+    await prisma.triageRun.update({ where: { id: done.id }, data: { message: null } })
+    await c.tester.get(`/v1/triage/activity?projectId=${project()}`).expect(404)
+  })
+
+  it('a report whose placement failed is new again', async () => {
+    const lost = await file(UPI_500.first)
+    await prisma.triageRun.create({
+      data: {
+        projectId: project(),
+        kind: 'INGEST',
+        bugId: lost,
+        status: 'FAILED',
+        message: 'Triage could not finish.',
+      },
+    })
+    expect(await stateOf(lost)).toMatchObject({
+      state: 'none',
+      message: 'Triage could not finish.',
+    })
+    expect(await start()).toBeGreaterThanOrEqual(1)
+    expect((await stateOf(lost)).state).toBe('done')
   })
 
   it('a report moved into an issue never analysed reads as updated, not failed', async () => {

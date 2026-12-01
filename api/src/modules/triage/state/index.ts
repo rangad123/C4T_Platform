@@ -1,6 +1,6 @@
 /**
  * Triage on request: where each report of a project stands, and starting it
- * for one report or all that need it. Nothing here is stored: the state comes
+ * for every report that is new or updated. Nothing here is stored: the state comes
  * from the runs, the memberships and the content fingerprint triage keeps.
  * `triage.service` must not import this file: runs → match → it is a cycle.
  */
@@ -98,10 +98,9 @@ export async function bugStates(projectId: string): Promise<BugTriageState[]> {
       return { ...base, state: 'running', step, stepLabel: waiting ? 'Waiting' : STEPS[step - 1]! }
     }
     if (!issueId) {
+      // A report whose placement failed is still new: Triage all takes it again.
       const failed = mine.find((r) => r.status === TriageRunStatus.FAILED)
-      return failed
-        ? { ...base, state: 'failed', message: failed.message }
-        : { ...base, state: 'none' }
+      return { ...base, state: 'none', message: failed?.message ?? null }
     }
     const last = mine.find((r) => r.kind === TriageRunKind.ANALYSE)
     // Never analysed in this issue: the report was separated or linked into it by hand.
@@ -175,12 +174,13 @@ function mostCommon(values: string[]): string | null {
 }
 
 /**
- * Starts triage on the caller's own AI key: one report, or every report that
- * was never triaged, whose triage failed, or that changed since.
+ * Starts triage on the caller's own AI key for every report that is new or
+ * changed since it was triaged. Reports already triaged and unchanged are left
+ * alone, and so is one whose AI analysis failed (that is retried from its issue).
  */
 export async function startProjectTriage(
   user: Express.AuthenticatedUser,
-  { projectId, bugId }: { projectId: string; bugId?: string },
+  { projectId }: { projectId: string },
 ): Promise<{ started: number; left: number }> {
   const access = await projectAccess(user, projectId)
   if (!access) throw new NotFoundError('Project')
@@ -188,9 +188,7 @@ export async function startProjectTriage(
   const userId = user.id
   await settleStaleRuns()
   const eligible = (await bugStates(projectId)).filter(
-    (b) =>
-      (b.state === 'none' || b.state === 'failed' || b.state === 'changed') &&
-      (!bugId || b.bugId === bugId),
+    (b) => b.state === 'none' || b.state === 'changed',
   )
   const batch = eligible.slice(0, TRIAGE_BATCH)
   const issues = new Set<string>()

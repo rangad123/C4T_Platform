@@ -654,6 +654,19 @@ export interface BugTriageState {
   message: string | null
 }
 
+/** One step triage took, in plain words, and why. */
+export interface TriageActivityItem {
+  at: string
+  issueId: string
+  what: string
+  why: string | null
+}
+
+export interface TriageActivityView {
+  items: TriageActivityItem[]
+  truncated: boolean
+}
+
 export interface TriageStateView {
   /** May this reader start triage here. */
   canRun: boolean
