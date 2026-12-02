@@ -1,6 +1,6 @@
 /**
- * The issue page sections, top to bottom: the description, its category, duplicates, the severity
- * and priority recommendations, who works on it, and the likely cause. Short facts only; the
+ * The issue page sections, top to bottom: what changed, the description, the category, severity and
+ * priority the AI set (one panel, three columns), duplicates, who works on it, and the likely cause. Short facts only; the
  * decision controls come in as slots. Presentational: no fetching, no `next/*`, so they render
  * under node:test. Every bug is named by the testers' reference, never the triage issue's.
  */
@@ -11,6 +11,7 @@ import { formatPercent, plural } from '@/lib/triage/format'
 import { categoryLabel } from '@/lib/triage/labels'
 import { TriagePriorityBadge, TriageSeverityBadge } from '@/components/triage/TriageBadges'
 import type { IssueDetail, MatchView, RecommendationView } from '@/lib/triage/types'
+import { changePoints } from './changes'
 import { currentText, recField } from './text'
 import type { IssueSlots, IssueViewData, TriageBugRead } from './types'
 import styles from './detail.module.css'
@@ -71,7 +72,7 @@ export function bugReferences(detail: IssueDetail): string[] {
     .map((r) => r.reference)
 }
 
-// ─── 1. Bug description analysis ─────────────────────────────────────────────
+// ─── Bug description analysis ─────────────────────────────────────────────
 
 export function DescriptionSection({ data }: { data: IssueViewData }) {
   const { detail } = data
@@ -120,41 +121,122 @@ export function DescriptionSection({ data }: { data: IssueViewData }) {
   )
 }
 
-// ─── 2. Bug categorization ───────────────────────────────────────────────────
+// ─── Category, severity and priority ──────────────────────────────────────
 
-/** The type most testers gave their reports, else the AI's classification. */
-function categoryOf(data: IssueViewData): string | null {
-  const counts = new Map<string, number>()
-  for (const b of data.bugs.values()) if (b.type) counts.set(b.type, (counts.get(b.type) ?? 0) + 1)
-  const tester = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const ai = latestRec(data.detail, 'CLASSIFICATION')
-  const aiCategory = ai ? recField(ai, 'category') : null
-  return tester ?? (aiCategory && aiCategory !== 'OTHER' ? aiCategory : null)
+/** One column of the result: its label, the value, and the short reasons behind it. */
+function ResultColumn({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={styles.pairCell} data-column={label}>
+      <h3 className={styles.subheading}>{label}</h3>
+      {children}
+    </div>
+  )
 }
 
-export function CategorizationSection({ data }: { data: IssueViewData }) {
+/** Category, severity and priority as the AI set them, side by side. A person's own value shows as theirs. */
+export function TriageResultSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
   const { detail } = data
+  const { assessment } = detail
   const ai = latestRec(detail, 'CLASSIFICATION')
-  const components = detail.plan.components
-    .map((c) => c.name)
-    .slice(0, 3)
-    .join(', ')
-  const area = ai ? recField(ai, 'area') : null
+  const area =
+    (ai ? recField(ai, 'area') : null) ??
+    (detail.plan.components
+      .map((c) => c.name)
+      .slice(0, 3)
+      .join(', ') ||
+      'Not identified')
   const first = firstReport(data)
+  const bySeverity = detail.issue.severity !== null
+  const byPriority = detail.issue.priority !== null
+  // The floors first (they decided the priority), then the factors that added the most points.
+  const why = [...assessment.factors]
+    .filter((f) => f.points > 0 || f.code.startsWith('FLOOR') || f.code === 'AI_PRIORITY')
+    .sort(
+      (a, b) =>
+        Number(b.code.startsWith('FLOOR') || b.code === 'AI_PRIORITY') -
+          Number(a.code.startsWith('FLOOR') || a.code === 'AI_PRIORITY') || b.points - a.points,
+    )
+    .slice(0, 3)
   return (
-    <Panel title="Bug Categorization">
-      <Facts
-        rows={[
-          ['Category', categoryLabel(categoryOf(data))],
-          ['Area', area ?? (components || 'Not identified')],
-          ['Reproducibility', first ? titleCase(first.bug.reproducibility) : NOT_GIVEN],
-        ]}
-      />
+    <Panel title="Category, Severity and Priority">
+      <div className={styles.triple}>
+        <ResultColumn label="Category">
+          <p className={styles.text}>{categoryLabel(assessment.category)}</p>
+          <Facts
+            rows={[
+              ['Area', area],
+              ['Reproducibility', first ? titleCase(first.bug.reproducibility) : NOT_GIVEN],
+            ]}
+          />
+        </ResultColumn>
+        <ResultColumn label="Severity">
+          <div className={styles.row}>
+            <TriageSeverityBadge severity={assessment.effective.severity} />
+            <span className={styles.muted}>
+              {bySeverity
+                ? 'Set by a person'
+                : `AI confidence ${formatPercent(assessment.confidence.value)}`}
+            </span>
+          </div>
+          {bySeverity && assessment.recommended.severity !== assessment.effective.severity ? (
+            <p className={styles.muted}>
+              The AI recommended {titleCase(assessment.recommended.severity)}.
+            </p>
+          ) : null}
+          <ul className={styles.list}>
+            {assessment.severityReasons.slice(0, 2).map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          {slots.severity}
+        </ResultColumn>
+        <ResultColumn label="Priority">
+          <div className={styles.row}>
+            <TriagePriorityBadge priority={assessment.effective.priority} />
+            <span className={styles.muted}>
+              {byPriority ? 'Set by a person' : `Score ${assessment.recommended.score}`}
+            </span>
+          </div>
+          {byPriority && assessment.recommended.priority !== assessment.effective.priority ? (
+            <p className={styles.muted}>The AI recommended {assessment.recommended.priority}.</p>
+          ) : null}
+          <ul className={styles.list}>
+            {why.map((f) => (
+              <li key={f.code}>{f.sentence}</li>
+            ))}
+          </ul>
+          {slots.priority}
+        </ResultColumn>
+      </div>
     </Panel>
   )
 }
 
-// ─── 3. Duplicate detection ──────────────────────────────────────────────────
+// ─── Summary of changes ──────────────────────────────────────────────────────
+
+export function ChangesSection({ data }: { data: IssueViewData }) {
+  const { detail } = data
+  const points = changePoints(
+    detail,
+    [...data.bugs.values()].map((b) => b.type),
+    { bugs: new Map(detail.reports.map((r) => [r.bugId, r.reference])), issues: new Map() },
+  )
+  return (
+    <Panel title="Summary of Changes">
+      {points.length ? (
+        <ul className={styles.list}>
+          {points.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.text}>Nothing has changed since the reports came in.</p>
+      )}
+    </Panel>
+  )
+}
+
+// ─── Duplicate detection ──────────────────────────────────────────────────
 
 const DUPLICATE_KINDS = ['EXACT_DUPLICATE', 'LIKELY_DUPLICATE']
 
@@ -218,72 +300,7 @@ export function DuplicateSection({ data, slots }: { data: IssueViewData; slots: 
   )
 }
 
-// ─── 4 and 5. Severity and priority recommendation ───────────────────────────
-
-export function SeveritySection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const { assessment } = data.detail
-  const set = assessment.effective.source === 'human'
-  return (
-    <Panel title="Severity Recommendation">
-      <div className={styles.stack}>
-        <div className={styles.row}>
-          <TriageSeverityBadge severity={assessment.effective.severity} />
-          <span className={styles.muted}>
-            Confidence {formatPercent(assessment.confidence.value)}
-          </span>
-        </div>
-        {set && assessment.recommended.severity !== assessment.effective.severity ? (
-          <p className={styles.muted}>
-            Set by a person. The recommendation was {titleCase(assessment.recommended.severity)}.
-          </p>
-        ) : null}
-        <ul className={styles.list}>
-          {assessment.severityReasons.slice(0, 2).map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-        </ul>
-        {slots.severity}
-      </div>
-    </Panel>
-  )
-}
-
-export function PrioritySection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const { assessment } = data.detail
-  const set = assessment.effective.source === 'human'
-  // The floors first (they decided the priority), then the factors that added the most points.
-  const why = [...assessment.factors]
-    .filter((f) => f.points > 0 || f.code.startsWith('FLOOR'))
-    .sort(
-      (a, b) =>
-        Number(b.code.startsWith('FLOOR')) - Number(a.code.startsWith('FLOOR')) ||
-        b.points - a.points,
-    )
-    .slice(0, 3)
-  return (
-    <Panel title="Priority Recommendation">
-      <div className={styles.stack}>
-        <div className={styles.row}>
-          <TriagePriorityBadge priority={assessment.effective.priority} />
-          <span className={styles.muted}>Score {assessment.recommended.score}</span>
-        </div>
-        {set && assessment.recommended.priority !== assessment.effective.priority ? (
-          <p className={styles.muted}>
-            Set by a person. The recommendation was {assessment.recommended.priority}.
-          </p>
-        ) : null}
-        <ul className={styles.list}>
-          {why.map((f) => (
-            <li key={f.code}>{f.sentence}</li>
-          ))}
-        </ul>
-        {slots.priority}
-      </div>
-    </Panel>
-  )
-}
-
-// ─── 6. Developer assignment ─────────────────────────────────────────────────
+// ─── Developer assignment ─────────────────────────────────────────────────
 
 export function AssignmentSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
   const { assignee } = data.detail.issue
@@ -297,7 +314,7 @@ export function AssignmentSection({ data, slots }: { data: IssueViewData; slots:
   )
 }
 
-// ─── 7. Root cause analysis ──────────────────────────────────────────────────
+// ─── Root cause analysis ──────────────────────────────────────────────────
 
 export function RootCauseSection({ data }: { data: IssueViewData }) {
   const { detail } = data

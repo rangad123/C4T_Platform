@@ -878,6 +878,14 @@ export interface PriorityFacts {
     state: 'PROPOSED' | 'ACCEPTED'
     recommendationId: string
   } | null
+  /** Latest non-REJECTED AI PRIORITY row. */
+  aiPriority: {
+    priority: TriagePriority
+    confidence: number
+    state: 'PROPOSED' | 'ACCEPTED'
+  } | null
+  /** Latest non-REJECTED AI CLASSIFICATION row. */
+  aiCategory: { category: BugType | 'OTHER'; confidence: number } | null
   /** Confidences of the non-rejected AI recommendations (for the confidence average). */
   aiConfidences: number[]
   human: {
@@ -903,6 +911,8 @@ export interface PriorityAssessment {
   /** Points add up exactly to recommended.score. */
   factors: PriorityFactor[]
   severityReasons: string[]
+  /** The AI's classification, else the type most reporters gave; null when neither exists. */
+  category: BugType | null
   effective: { severity: BugSeverity; priority: TriagePriority; source: 'human' | 'engine' }
 }
 

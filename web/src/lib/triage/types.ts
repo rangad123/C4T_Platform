@@ -461,6 +461,8 @@ export interface PriorityAssessment {
   confidence: { value: number; reasons: string[]; confirmed: boolean }
   factors: PriorityFactor[]
   severityReasons: string[]
+  /** The AI's classification, else the type most reporters gave. */
+  category: BugType | null
   effective: { severity: BugSeverity; priority: TriagePriority; source: 'human' | 'engine' }
 }
 

@@ -1,5 +1,5 @@
 import { TriageRecommendationKind, TriageReviewState, TriageSource } from '@prisma/client'
-import type { BugSeverity } from '@prisma/client'
+import type { BugSeverity, BugType, TriagePriority } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { historySignals } from '../history/index.js'
 import { loadSharedCauseEdges } from '../impact/index.js'
@@ -120,6 +120,8 @@ export async function loadPriorityFacts(
         recurrenceCount: 0,
         aiFlags: [],
         aiSeverity: null,
+        aiPriority: null,
+        aiCategory: null,
         aiConfidences: [],
         human: {
           severity: issue.severity,
@@ -180,6 +182,20 @@ export async function loadPriorityFacts(
           state,
           recommendationId: r.id,
         }
+      } else if (
+        r.kind === TriageRecommendationKind.PRIORITY &&
+        typeof value.priority === 'string'
+      ) {
+        f.aiPriority = {
+          priority: value.priority as TriagePriority,
+          confidence: r.confidence,
+          state,
+        }
+      } else if (
+        r.kind === TriageRecommendationKind.CLASSIFICATION &&
+        typeof value.category === 'string'
+      ) {
+        f.aiCategory = { category: value.category as BugType | 'OTHER', confidence: r.confidence }
       } else if (r.kind === TriageRecommendationKind.IMPACT && Array.isArray(value.flags)) {
         for (const item of value.flags as { flag?: unknown; evidence?: unknown }[]) {
           if (!(IMPACT_FLAGS as readonly unknown[]).includes(item?.flag)) continue

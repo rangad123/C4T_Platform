@@ -24,9 +24,9 @@ import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
 import {
   BugTriageStatus,
   TriageAllButton,
+  TriageKeyPanel,
   TriageBatchProgress,
 } from '@/components/triage/run/TriageControls'
-import { allReports } from '@/lib/triage/run'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
   StatusBadge,
@@ -392,10 +392,8 @@ export default async function ProjectDetailPage({
   const triageState = section === 'bugs' && showsTriage ? await loadTriageState(project.id) : null
   const bugTriage = triageState && 'ok' in triageState ? triageState.ok : null
   const canTriage = bugTriage?.canRun ?? false
-  const triageKeys =
-    bugTriage && canTriage && allReports(bugTriage.summary) > 0
-      ? await loadAiKeys(project.id)
-      : null
+  /* The key triage runs on is chosen in Settings; the API answers only for those who may run triage. */
+  const triageKeys = section === 'settings' && showsTriage ? await loadAiKeys(project.id) : null
 
   /**
    * The badge catalogue, for the award modal's options. Seeded platform
@@ -441,6 +439,11 @@ export default async function ProjectDetailPage({
   */
   const PAGE_NOTICES: Record<string, { tone: 'success' | 'error' | 'warning'; message: string }> = {
     invited: { tone: 'success', message: 'The testers have been invited.' },
+    'triage-key-saved': { tone: 'success', message: 'The AI key for triage is saved.' },
+    'triage-key-failed': {
+      tone: 'error',
+      message: 'That AI key could not be chosen. Pick one from the list and try again.',
+    },
     'status-changed': { tone: 'success', message: 'The project status has been updated.' },
     'status-illegal': {
       tone: 'error',
@@ -2738,7 +2741,6 @@ export default async function ProjectDetailPage({
                     projectId={project.id}
                     back={bugPageHref(bugPage)}
                     summary={bugTriage.summary}
-                    aiKeys={triageKeys}
                   />
                 ) : null}
                 {project.builds.length > 1 ? (
@@ -2828,6 +2830,7 @@ export default async function ProjectDetailPage({
 
       {section === 'settings' ? (
         <>
+          {triageKeys ? <TriageKeyPanel projectId={project.id} aiKeys={triageKeys} /> : null}
           {canDelete ? (
             <Panel
               title="Archive this project"

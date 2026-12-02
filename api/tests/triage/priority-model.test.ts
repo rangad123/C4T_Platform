@@ -41,6 +41,8 @@ function facts(over: Partial<PriorityFacts> = {}): PriorityFacts {
     recurrenceCount: 0,
     aiFlags: [],
     aiSeverity: null,
+    aiPriority: null,
+    aiCategory: null,
     aiConfidences: [],
     human: { severity: null, priority: null, status: 'NEW', confirmed: false },
     ...over,
@@ -130,43 +132,74 @@ describe('severity rules (first rule that fires)', () => {
   })
 })
 
-describe('the AI view only raises severity', () => {
-  it('raises Medium to High at 70% and the raise is its own factor line', () => {
-    const a = assessPriority(
-      facts({
-        aiSeverity: { severity: 'HIGH', confidence: 70, state: 'PROPOSED', recommendationId: 'r1' },
-      }),
-    )
+describe('the AI view sets severity, priority and category', () => {
+  const sevRec = (severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW', confidence: number) => ({
+    severity,
+    confidence,
+    state: 'PROPOSED' as const,
+    recommendationId: 'r1',
+  })
+  it('raises Medium to High at 70% and the change is its own factor line', () => {
+    const a = assessPriority(facts({ aiSeverity: sevRec('HIGH', 70) }))
     expect(a.recommended.severity).toBe('HIGH')
     const line = a.factors.find((f) => f.code === 'AI_VIEW')!
     expect(line.points).toBe(20) // High 40 − Medium 20
-    expect(line.sentence).toContain("The model's view: High, 70%")
+    expect(line.sentence).toContain("The AI's view: High, 70%")
     expect(a.factors.filter((f) => f.code === 'AI_VIEW')).toHaveLength(1)
   })
-  it('never lowers: a Critical report stays Critical when the model says Low', () => {
+  it('lowers too: a High report the AI rates Low becomes Low, and the points follow', () => {
     const a = assessPriority(
-      facts({
-        members: [member({ type: 'SECURITY' })],
-        aiSeverity: { severity: 'LOW', confidence: 95, state: 'ACCEPTED', recommendationId: 'r1' },
-      }),
+      facts({ members: [member({ severity: 'HIGH' })], aiSeverity: sevRec('LOW', 90) }),
     )
-    expect(a.recommended.severity).toBe('CRITICAL')
-    expect(a.factors.find((f) => f.code === 'AI_VIEW')!.points).toBe(0)
+    expect(a.recommended.severity).toBe('LOW')
+    expect(a.factors.find((f) => f.code === 'AI_VIEW')!.points).toBe(-35) // Low 5 − High 40
+    expect(a.severityReasons.at(-1)).toContain('Lowered to Low by the AI')
+    expect(sum(a)).toBe(a.recommended.score)
+  })
+  it('security or data loss stays Critical whatever the AI says', () => {
+    const security = assessPriority(
+      facts({ members: [member({ type: 'SECURITY' })], aiSeverity: sevRec('LOW', 95) }),
+    )
+    expect(security.recommended.severity).toBe('CRITICAL')
+    expect(security.factors.find((f) => f.code === 'AI_VIEW')!.points).toBe(0)
+    const loss = assessPriority(
+      facts({ aiFlags: [flag('DATA_LOSS')], aiSeverity: sevRec('LOW', 95) }),
+    )
+    expect(loss.recommended.severity).toBe('CRITICAL')
   })
   it('below 50% confidence it changes nothing; at exactly 50% it counts', () => {
-    const at = (c: number) =>
-      assessPriority(
-        facts({
-          aiSeverity: {
-            severity: 'CRITICAL',
-            confidence: c,
-            state: 'PROPOSED',
-            recommendationId: 'r',
-          },
-        }),
-      )
+    const at = (c: number) => assessPriority(facts({ aiSeverity: sevRec('CRITICAL', c) }))
     expect(at(49).recommended.severity).toBe('MEDIUM')
     expect(at(50).recommended.severity).toBe('CRITICAL')
+  })
+  it('the AI priority sets the priority, and the security floor still applies after it', () => {
+    const aiP = (priority: 'P0' | 'P1' | 'P2' | 'P3', confidence: number) => ({
+      priority,
+      confidence,
+      state: 'PROPOSED' as const,
+    })
+    const a = assessPriority(facts({ aiPriority: aiP('P1', 80) }))
+    expect(a.recommended.priority).toBe('P1') // the points alone give P3
+    expect(a.factors.find((f) => f.code === 'AI_PRIORITY')!.points).toBe(0)
+    expect(sum(a)).toBe(a.recommended.score)
+    expect(assessPriority(facts({ aiPriority: aiP('P1', 49) })).recommended.priority).toBe('P3')
+    const sec = assessPriority(
+      facts({ members: [member({ type: 'SECURITY' })], aiPriority: aiP('P3', 90) }),
+    )
+    expect(sec.recommended.priority).toBe('P1')
+  })
+  it('the category is the AI classification, else the type most reporters gave', () => {
+    const two = [member({ type: 'UI' }), member({ type: 'UI' }), member({ type: 'CRASH' })]
+    expect(assessPriority(facts({ members: two })).category).toBe('UI')
+    const ai = (category: 'FUNCTIONAL' | 'OTHER', confidence: number) => ({ category, confidence })
+    expect(assessPriority(facts({ members: two, aiCategory: ai('FUNCTIONAL', 80) })).category).toBe(
+      'FUNCTIONAL',
+    )
+    expect(assessPriority(facts({ members: two, aiCategory: ai('OTHER', 80) })).category).toBe('UI')
+    expect(assessPriority(facts({ members: two, aiCategory: ai('FUNCTIONAL', 30) })).category).toBe(
+      'UI',
+    )
+    expect(assessPriority(facts({ members: [member({ type: null })] })).category).toBeNull()
   })
 })
 
@@ -465,7 +498,7 @@ describe('properties over 2000 random issues', () => {
       expect(sevRank[after.recommended.severity]).toBe(sevRank[before.recommended.severity])
     }
   })
-  it('the AI severity view never lowers severity', () => {
+  it('the AI severity view never lowers security or data loss below Critical', () => {
     const r = rng(99)
     for (let i = 0; i < 2000; i++) {
       const f = { ...randomFacts(r), aiSeverity: null }
@@ -479,9 +512,10 @@ describe('properties over 2000 random issues', () => {
           recommendationId: 'r',
         },
       })
-      expect(sevRank[withAi.recommended.severity]).toBeGreaterThanOrEqual(
-        sevRank[without.recommended.severity],
-      )
+      const hard =
+        f.members.some((m) => m.type === 'SECURITY') ||
+        f.aiFlags.some((x) => x.flag === 'SECURITY' || x.flag === 'DATA_LOSS')
+      if (hard) expect(withAi.recommended.severity).toBe(without.recommended.severity)
     }
   })
   it('withHistory takes P2B signals and never lowers an existing count', () => {

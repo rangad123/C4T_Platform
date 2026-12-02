@@ -69,7 +69,7 @@ export async function makeManagerOfA(world: World) {
 export async function makeRecommendation(
   issueId: string,
   projectId: string,
-  kind: 'SEVERITY' | 'PRIORITY' | 'ROOT_CAUSE' | 'SUMMARY',
+  kind: 'SEVERITY' | 'PRIORITY' | 'ROOT_CAUSE' | 'SUMMARY' | 'CLASSIFICATION',
   value: Record<string, unknown>,
 ) {
   const run = await prisma.triageRun.create({

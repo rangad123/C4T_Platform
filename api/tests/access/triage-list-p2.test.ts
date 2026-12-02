@@ -18,6 +18,7 @@ vi.mock('../../src/modules/triage/priority/index.js', async (orig) => {
     confidence: { value: 61, reasons: [], confirmed: false },
     factors: [],
     severityReasons: [],
+    category: null,
     effective: { severity: 'HIGH', priority: 'P1', source: 'engine' },
   })
   return {

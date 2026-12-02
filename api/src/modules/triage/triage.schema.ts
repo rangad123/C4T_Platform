@@ -66,6 +66,10 @@ export const startBody = z
   })
   .strict()
 
+export const aiKeyBody = z
+  .object({ projectId: z.string().cuid(), keyId: z.string().min(1).max(64) })
+  .strict()
+
 export const idParam = z.object({ id: z.string().cuid() })
 export const bugIdParam = z.object({ bugId: z.string().cuid() })
 export const analyseBody = z.object({}).strict().default({})

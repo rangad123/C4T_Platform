@@ -1,4 +1,3 @@
-import type { BugType } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { loadImpact } from '../impact/index.js'
 import { loadHistory } from '../history/index.js'
@@ -189,7 +188,6 @@ export async function listRowExtras(
           select: {
             reportedById: true,
             reference: true,
-            type: true,
             createdAt: true,
             feature: { select: { name: true } },
             triageProfile: { select: { components: true } },
@@ -221,13 +219,11 @@ export async function listRowExtras(
     }
     const a = assessed.get(r.id)!
     const byAge = [...mine].sort((x, y) => x.bug.createdAt.getTime() - y.bug.createdAt.getTime())
-    const types = new Map<BugType, number>()
-    for (const m of mine) if (m.bug.type) types.set(m.bug.type, (types.get(m.bug.type) ?? 0) + 1)
     return {
       ...r,
       areas: [...areas],
       bugRefs: byAge.map((m) => m.bug.reference),
-      category: [...types].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
+      category: a.category,
       reporterCount: new Set(mine.map((m) => m.bug.reportedById)).size,
       duplicateCount: Math.max(0, r.reportCount - 1),
       recurrenceCount: recCount.get(r.id) ?? 0,

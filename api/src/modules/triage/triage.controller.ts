@@ -3,7 +3,7 @@ import { param } from '../../lib/http.js'
 import { recordAudit } from '../../lib/audit.js'
 import { validatedQuery } from '../../middleware/validate.js'
 import * as service from './triage.service.js'
-import { getAiKeys, getState as readState, startProjectTriage } from './state/index.js'
+import { chooseAiKey, getAiKeys, getState as readState, startProjectTriage } from './state/index.js'
 import { getSummary } from './state/summary.js'
 import type {
   AssigneesQuery,
@@ -67,6 +67,11 @@ export async function getTriageSummary(req: Request, res: Response): Promise<voi
 
 export async function aiKeys(req: Request, res: Response): Promise<void> {
   res.json({ data: await getAiKeys(req.user!, validatedQuery<StateQuery>(res).projectId) })
+}
+
+export async function chooseKey(req: Request, res: Response): Promise<void> {
+  await chooseAiKey(req.user!, req.body.projectId, req.body.keyId)
+  res.status(204).end()
 }
 
 export async function start(req: Request, res: Response): Promise<void> {

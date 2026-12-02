@@ -1,5 +1,5 @@
 import { BugSeverity, TriagePriority } from '@prisma/client'
-import type { BugReproducibility } from '@prisma/client'
+import type { BugReproducibility, BugType } from '@prisma/client'
 import type {
   EvidenceRef,
   ImpactFlag,
@@ -44,8 +44,8 @@ export const BANDS: { min: number; priority: TriagePriority }[] = [
   { min: 25, priority: TriagePriority.P2 },
 ]
 
-/** AI SEVERITY counts only at this confidence or above, and only to raise. */
-export const AI_SEVERITY_MIN_CONFIDENCE = 50
+/** The AI's severity, priority and category count only at this confidence or above. */
+export const AI_MIN_CONFIDENCE = 50
 
 export const CONFIDENCE_START = 50
 export const CONFIDENCE_REPRO = 15
@@ -144,7 +144,7 @@ function distinctEnvironments(f: PriorityFacts): number {
 interface SeverityResult {
   /** From the rules alone. */
   rule: BugSeverity
-  /** After the AI view (only ever higher). */
+  /** After the AI view: the AI's severity when it is confident, never below Critical for security or data loss. */
   severity: BugSeverity
   reasons: string[]
   ruleEvidence: EvidenceRef[]
@@ -227,13 +227,14 @@ function severityOf(f: PriorityFacts): SeverityResult {
 
   let severity = rule
   const ai = f.aiSeverity
-  if (
-    ai &&
-    ai.confidence >= AI_SEVERITY_MIN_CONFIDENCE &&
-    SEVERITY_RANK[ai.severity] > SEVERITY_RANK[rule]
-  ) {
-    severity = ai.severity
-    reasons.push(`Raised to ${SEVERITY_LABEL[severity]} by the model's view (${ai.confidence}%).`)
+  if (ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.severity !== rule) {
+    const lowers = SEVERITY_RANK[ai.severity] < SEVERITY_RANK[rule]
+    if (!(lowers && (security || dataLoss))) {
+      severity = ai.severity
+      reasons.push(
+        `${lowers ? 'Lowered' : 'Raised'} to ${SEVERITY_LABEL[severity]} by the AI (${ai.confidence}%).`,
+      )
+    }
   }
   return { rule, severity, reasons, ruleEvidence, blocks, security, dataLoss }
 }
@@ -257,22 +258,21 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     evidence: sev.ruleEvidence,
   })
 
-  // The model's own SEVERITY row (Phase 1): one line, an input only. It carries points only when it raised severity.
+  // The model's own SEVERITY row: one line; it carries points only when it moved severity.
   if (f.aiSeverity) {
-    const raised = sev.severity !== sev.rule
-    const points = raised ? SEVERITY_BASE[sev.severity] - SEVERITY_BASE[sev.rule] : 0
-    const state = f.aiSeverity.state
-    const effect = raised
-      ? `raises severity to ${SEVERITY_LABEL[sev.severity]}`
-      : f.aiSeverity.confidence < AI_SEVERITY_MIN_CONFIDENCE
-        ? `below ${AI_SEVERITY_MIN_CONFIDENCE}% confidence, so it changes nothing`
-        : 'it does not raise severity, so it changes nothing'
+    const moved = sev.severity !== sev.rule
+    const points = moved ? SEVERITY_BASE[sev.severity] - SEVERITY_BASE[sev.rule] : 0
+    const effect = moved
+      ? `severity becomes ${SEVERITY_LABEL[sev.severity]}`
+      : f.aiSeverity.confidence < AI_MIN_CONFIDENCE
+        ? `below ${AI_MIN_CONFIDENCE}% confidence, so it changes nothing`
+        : 'it agrees with the reports, or security or data loss keeps it Critical'
     add({
       code: 'AI_VIEW',
-      sentence: `The model's view: ${SEVERITY_LABEL[f.aiSeverity.severity]}, ${f.aiSeverity.confidence}%; ${effect}.`,
+      sentence: `The AI's view: ${SEVERITY_LABEL[f.aiSeverity.severity]}, ${f.aiSeverity.confidence}%; ${effect}.`,
       points,
       source: 'ai',
-      aiState: state,
+      aiState: f.aiSeverity.state,
       evidence: [{ type: 'issue', id: f.issueId, field: 'recommendations' }],
     })
   }
@@ -367,6 +367,18 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
 
   const score = factors.reduce((s, x) => s + x.points, 0)
   let priority = bandOf(score)
+  const aiP = f.aiPriority
+  if (aiP && aiP.confidence >= AI_MIN_CONFIDENCE && aiP.priority !== priority) {
+    add({
+      code: 'AI_PRIORITY',
+      sentence: `The AI's view: ${aiP.priority}, ${aiP.confidence}%; priority becomes ${aiP.priority} (0 points).`,
+      points: 0,
+      source: 'ai',
+      aiState: aiP.state,
+      evidence: [{ type: 'issue', id: f.issueId, field: 'recommendations' }],
+    })
+    priority = aiP.priority
+  }
   if ((sev.security || sev.dataLoss) && priorityRank(priority) > priorityRank(TriagePriority.P1)) {
     priority = TriagePriority.P1
     add({
@@ -401,12 +413,22 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     confidence,
     factors,
     severityReasons: sev.reasons,
+    category: categoryOf(f),
     effective: {
       severity: f.human.severity ?? sev.severity,
       priority: f.human.priority ?? priority,
       source: humanUsed ? 'human' : 'engine',
     },
   }
+}
+
+/** The AI's classification when it is confident, else the type most reporters gave. */
+function categoryOf(f: PriorityFacts): BugType | null {
+  const ai = f.aiCategory
+  if (ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.category !== 'OTHER') return ai.category
+  const counts = new Map<BugType, number>()
+  for (const m of f.members) if (m.type) counts.set(m.type, (counts.get(m.type) ?? 0) + 1)
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
 }
 
 function confidenceOf(

@@ -227,6 +227,27 @@ export async function getAiKeys(
   return getTriageAi().keys(user.id)
 }
 
+/** Makes `keyId` the caller's chosen AI key (the same choice as AI Studio's Settings, AI keys), or refuses. */
+async function useKey(userId: string, keyId: string): Promise<void> {
+  const chosen = await getTriageAi().keys(userId, keyId)
+  if (!chosen.ok || chosen.chosenId !== keyId) {
+    const message = chosen.ok ? 'That AI key is not available to you.' : chosen.message
+    throw new ValidationError([{ field: 'keyId', message, code: 'custom' }], message)
+  }
+}
+
+/** The project's Settings picks the AI key triage runs on. Platform side only. */
+export async function chooseAiKey(
+  user: Express.AuthenticatedUser,
+  projectId: string,
+  keyId: string,
+): Promise<void> {
+  const access = await projectAccess(user, projectId)
+  if (!access) throw new NotFoundError('Project')
+  requirePlatform(access, 'choose the triage AI key')
+  await useKey(user.id, keyId)
+}
+
 /**
  * Starts triage, on the AI key picked or else the caller's chosen one, for every report that is new,
  * changed since it was triaged, or whose AI analysis failed. A report triaged
@@ -240,14 +261,7 @@ export async function startProjectTriage(
   if (!access) throw new NotFoundError('Project')
   requirePlatform(access, 'run triage')
   const userId = user.id
-  if (keyId) {
-    // Choosing a key here is the same choice as in AI Studio's Settings, AI keys.
-    const chosen = await getTriageAi().keys(userId, keyId)
-    if (!chosen.ok || chosen.chosenId !== keyId) {
-      const message = chosen.ok ? 'That AI key is not available to you.' : chosen.message
-      throw new ValidationError([{ field: 'keyId', message, code: 'custom' }], message)
-    }
-  }
+  if (keyId) await useKey(userId, keyId)
   await settleStaleRuns()
   // Duplicates the AI was already sure of, from before such pairs merged by themselves.
   const sure = await prisma.triageMatch.findMany({

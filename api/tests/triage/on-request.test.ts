@@ -345,6 +345,20 @@ describe('triage on request', () => {
 })
 
 describe('choosing the AI key', () => {
+  it('Settings chooses the key without starting anything; a key that is not theirs, or another role, is refused', async () => {
+    ai.reset()
+    await c.admin.post('/v1/triage/ai-key', { projectId: project(), keyId: 'key-zzz' }).expect(422)
+    expect(ai.chosenId).toBe('key-a')
+    await c.admin.post('/v1/triage/ai-key', { projectId: project(), keyId: 'key-b' }).expect(204)
+    expect(ai.chosenId).toBe('key-b')
+    await c.customerA
+      .post('/v1/triage/ai-key', { projectId: project(), keyId: 'key-a' })
+      .expect(403)
+    await c.tester.post('/v1/triage/ai-key', { projectId: project(), keyId: 'key-a' }).expect(404)
+    expect(ai.chosenId).toBe('key-b')
+    ai.reset()
+  })
+
   it('lists the keys the platform side may use, and nothing to anyone else', async () => {
     ai.reset()
     const res = await c.admin.get(`/v1/triage/ai-keys?projectId=${project()}`).expect(200)

@@ -110,6 +110,18 @@
   }
 }
 
+.triple {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@media (min-width: 900px) {
+  .triple {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .pairCell {
   display: flex;
   flex-direction: column;

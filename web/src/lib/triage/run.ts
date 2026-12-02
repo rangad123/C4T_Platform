@@ -13,16 +13,16 @@ export function allReports(s: TriageStateView['summary']): number {
 }
 
 /** What clicking Fresh triage will do: everything again, the triaged and unchanged reports too. */
-export function freshTriageQuestion(s: TriageStateView['summary'], picker: boolean): string {
+export function freshTriageQuestion(s: TriageStateView['summary']): string {
   const done = s.analysed - s.changed
   return (
-    `Triage all ${plural(allReports(s), 'report')} again from scratch using ${picker ? 'the AI key chosen above' : 'your AI key'}?` +
+    `Triage all ${plural(allReports(s), 'report')} again from scratch using your AI key?` +
     (done > 0 ? ` The ${done} already triaged will be analysed again too.` : '')
   )
 }
 
 /** What clicking Triage all will do, and what it will leave alone: reports triaged and not edited since. */
-export function triageAllQuestion(s: TriageStateView['summary'], picker: boolean): string {
+export function triageAllQuestion(s: TriageStateView['summary']): string {
   const parts = [
     s.notTriaged > 0 ? plural(s.notTriaged, 'new report') : null,
     s.changed > 0 ? plural(s.changed, 'updated report') : null,
@@ -30,7 +30,7 @@ export function triageAllQuestion(s: TriageStateView['summary'], picker: boolean
   ].filter(Boolean)
   const left = s.analysed - s.changed
   return (
-    `Triage ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} using ${picker ? 'the AI key chosen above' : 'your AI key'}?` +
+    `Triage ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} using your AI key?` +
     (left > 0 ? ` The ${left} already triaged will be left alone.` : '')
   )
 }

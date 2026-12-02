@@ -3,6 +3,7 @@ import { authenticate } from '../../middleware/authenticate.js'
 import { validate } from '../../middleware/validate.js'
 import * as controller from './triage.controller.js'
 import {
+  aiKeyBody,
   analyseBody,
   assigneesQuery,
   bugIdParam,
@@ -31,6 +32,7 @@ triageRouter.get('/insights', validate({ query: insightsQuery }), controller.get
 triageRouter.get('/state', validate({ query: stateQuery }), controller.getState)
 triageRouter.get('/summary', validate({ query: stateQuery }), controller.getTriageSummary)
 triageRouter.get('/ai-keys', validate({ query: stateQuery }), controller.aiKeys)
+triageRouter.post('/ai-key', validate({ body: aiKeyBody }), controller.chooseKey)
 triageRouter.post('/start', validate({ body: startBody }), controller.start)
 triageRouter.get('/report', validate({ query: reportQuery }), controller.getReport)
 triageRouter.get('/assignees', validate({ query: assigneesQuery }), controller.listAssignees)

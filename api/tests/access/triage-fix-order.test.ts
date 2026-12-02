@@ -287,3 +287,27 @@ describe('root-cause groups', () => {
     expect(groups).toEqual([])
   })
 })
+
+describe('what the AI sets', () => {
+  it('the list shows the AI category, severity and priority, and filters by the AI category', async () => {
+    const A = world.projectA.id
+    const made = await issueWith('aiSet', { type: 'UI', severity: 'LOW' })
+    await makeRecommendation(made.issueId, A, 'CLASSIFICATION', { category: 'SECURITY' })
+    await makeRecommendation(made.issueId, A, 'SEVERITY', { severity: 'CRITICAL' })
+    await makeRecommendation(made.issueId, A, 'PRIORITY', { priority: 'P0', factors: [] })
+    const f = (await loadPriorityFacts(A, [made.issueId])).get(made.issueId)!
+    expect(f.aiCategory).toMatchObject({ category: 'SECURITY', confidence: 70 })
+    expect(f.aiPriority).toMatchObject({ priority: 'P0', confidence: 70 })
+
+    const admin = await Client.signIn('admin@test.local')
+    const res = await admin.get(`/v1/triage/issues?projectId=${A}&category=SECURITY`)
+    expect(res.status).toBe(200)
+    const row = res.body.data.find((r: { id: string }) => r.id === made.issueId)
+    // The tester filed it as a Low UI report; triage says Critical, P0, Security.
+    expect(row).toMatchObject({ category: 'SECURITY' })
+    expect(row.recommended).toMatchObject({ severity: 'CRITICAL', priority: 'P0' })
+    // The tester's own type no longer matches the filter, the AI's does.
+    const ui = await admin.get(`/v1/triage/issues?projectId=${A}&category=UI`)
+    expect(ui.body.data.some((r: { id: string }) => r.id === made.issueId)).toBe(false)
+  })
+})

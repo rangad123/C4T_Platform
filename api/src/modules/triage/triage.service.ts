@@ -585,13 +585,12 @@ export async function listIssues(
 ): Promise<{ items: IssueListRow[]; meta: PageMeta }> {
   if (!(await projectAccess(user, q.projectId))) throw new NotFoundError('Project')
 
-  // severity/priority filter the EFFECTIVE value (human, else engine), so they are applied after assessing, not here.
+  // severity/priority/category filter the EFFECTIVE value (human, else engine), so they are applied after assessing, not here.
   const where: Prisma.TriageIssueWhereInput = {
     AND: [
       { projectId: q.projectId, project: triageScope(user) },
       { reports: { some: LIVE } },
       q.status ? { status: { in: q.status } } : {},
-      q.category ? { reports: { some: { bug: { deletedAt: null, type: q.category } } } } : {},
       // The testers' bug references, never the issue's own.
       q.q
         ? {
@@ -612,7 +611,8 @@ export async function listIssues(
   const effectiveMatch = (a: PriorityAssessment | undefined) =>
     !!a &&
     (!q.severity || a.effective.severity === q.severity) &&
-    (!q.priority || q.priority.includes(a.effective.priority))
+    (!q.priority || q.priority.includes(a.effective.priority)) &&
+    (!q.category || a.category === q.category)
   const { skip, take } = toSkipTake(q)
 
   /** One page of ids (already filtered and ordered) into list rows. */
@@ -658,7 +658,7 @@ export async function listIssues(
       ? [{ [sort]: { sort: q.order, nulls: 'last' } }, { lastReportedAt: 'desc' }]
       : [{ [sort]: q.order }]
 
-  if (q.severity || q.priority) {
+  if (q.severity || q.priority || q.category) {
     // Same in-memory approach as fixOrder: the DB filters and orders, then the effective-value filter, then paging.
     const ids = (await prisma.triageIssue.findMany({ where, orderBy, select: { id: true } })).map(
       (r) => r.id,

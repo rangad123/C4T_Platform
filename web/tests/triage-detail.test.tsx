@@ -1,4 +1,4 @@
-/** Run with `npx tsx --test tests/triage-detail.test.tsx`. The issue page has seven sections; each says one thing, briefly. */
+/** Run with `npx tsx --test tests/triage-detail.test.tsx`. The issue page has a few sections; each says one thing, briefly. */
 import './css-modules-stub'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -6,12 +6,11 @@ import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   AssignmentSection,
-  CategorizationSection,
+  ChangesSection,
   DescriptionSection,
   DuplicateSection,
-  PrioritySection,
   RootCauseSection,
-  SeveritySection,
+  TriageResultSection,
 } from '@/components/triage/detail/IssueSections'
 import { IssueView } from '@/components/triage/detail/IssueView'
 import { decisionSentence } from '@/components/triage/detail/text'
@@ -202,6 +201,7 @@ function makeDetail(
           evidence: [],
         },
       ],
+      category: 'FUNCTIONAL',
       severityReasons: ['High: the severity most reporters gave.'],
       effective: { severity: 'CRITICAL', priority: 'P0', source: 'engine' },
     },
@@ -307,20 +307,45 @@ test('a person-written summary wins over the AI text, and without either the fir
   )
 })
 
-test('categorization gives one category, the area and how often it reproduces', () => {
+test('category, severity and priority sit in one panel of three columns', () => {
   const d = makeDetail({
     recommendations: {
-      latest: [rec('CLASSIFICATION', { category: 'UX', area: 'Payments' })],
+      latest: [rec('CLASSIFICATION', { category: 'FUNCTIONAL', area: 'Payments' })],
       history: [],
     },
   })
-  const out = html(<CategorizationSection data={view(d, [bugRead()])} />)
-  assert.match(out, />Bug Categorization</)
-  assert.match(out, /Category<\/dt><dd>Functional/) // the testers' type wins over the AI's
+  const out = html(
+    <TriageResultSection
+      data={view(d, [bugRead()])}
+      slots={{ severity: <i data-slot="sev" />, priority: <i data-slot="pri" /> }}
+    />,
+  )
+  assert.match(out, />Category, Severity and Priority<\/h2>/)
+  assert.equal((out.match(/data-column=/g) ?? []).length, 3)
+  assert.ok(out.indexOf('data-column="Category"') < out.indexOf('data-column="Severity"'))
+  assert.ok(out.indexOf('data-column="Severity"') < out.indexOf('data-column="Priority"'))
+  assert.match(out, /Functional/)
   assert.match(out, /Area<\/dt><dd>Payments/)
   assert.match(out, /Reproducibility<\/dt><dd>Always/)
-  const unset = html(<CategorizationSection data={view(makeDetail(), [bugRead({ type: null })])} />)
-  assert.match(unset, /Category<\/dt><dd>Not set/)
+  assert.match(out, /Critical/)
+  assert.match(out, /AI confidence 64%/)
+  assert.match(out, /High: the severity most reporters gave\./)
+  assert.match(out, /P0 critical/)
+  assert.match(out, /Score 85/)
+  // The three factors that added the most points, never the one that took points away.
+  assert.match(
+    out,
+    /Severity High from the reports\.[\s\S]*Came back once\.[\s\S]*The model thinks Critical\./,
+  )
+  assert.doesNotMatch(out, /Steps are missing/)
+  assert.match(out, /data-slot="sev"/)
+  assert.match(out, /data-slot="pri"/)
+  const none = makeDetail()
+  none.assessment.category = null
+  const unset = html(
+    <TriageResultSection data={view(none, [bugRead({ type: null })])} slots={{}} />,
+  )
+  assert.match(unset, /Not set/)
   assert.match(unset, /Area<\/dt><dd>Not identified/)
 })
 
@@ -350,41 +375,68 @@ test('duplicate detection names the testers bugs: merged ones, flagged ones, or 
   assert.match(html(<DuplicateSection data={view(clear)} slots={none} />), /No duplicates found\./)
 })
 
-test('severity and priority show the value, how sure, and the reasons that decided it', () => {
-  const sev = html(
-    <SeveritySection data={view(makeDetail())} slots={{ severity: <i data-slot="sev" /> }} />,
-  )
-  assert.match(sev, />Severity Recommendation</)
-  assert.match(sev, /Critical/)
-  assert.match(sev, /Confidence 64%/)
-  assert.match(sev, /High: the severity most reporters gave\./)
-  assert.match(sev, /data-slot="sev"/)
-
-  const pri = html(
-    <PrioritySection data={view(makeDetail())} slots={{ priority: <i data-slot="pri" /> }} />,
-  )
-  assert.match(pri, />Priority Recommendation</)
-  assert.match(pri, /P0 critical/)
-  assert.match(pri, /Score 85/)
-  // The three factors that added the most points, never the one that took points away.
-  assert.match(
-    pri,
-    /Severity High from the reports\.[\s\S]*Came back once\.[\s\S]*The model thinks Critical\./,
-  )
-  assert.doesNotMatch(pri, /Steps are missing/)
-  assert.match(pri, /data-slot="pri"/)
+test('a person-set severity and priority say what the AI recommended', () => {
+  const d = makeDetail({}, { severity: 'LOW', priority: 'P3' })
+  d.assessment.effective = { severity: 'LOW', priority: 'P3', source: 'human' }
+  const out = html(<TriageResultSection data={view(d)} slots={none} />)
+  assert.match(out, /Set by a person/)
+  assert.match(out, /The AI recommended Critical\./)
+  assert.match(out, /The AI recommended P0\./)
 })
 
-test('a person-set severity says what the recommendation was', () => {
+test('the summary of changes lists what triage changed, the merge, and the latest decisions', () => {
   const d = makeDetail()
-  d.assessment.effective = { severity: 'LOW', priority: 'P3', source: 'human' }
+  d.assessment.effective = { severity: 'CRITICAL', priority: 'P0', source: 'engine' }
+  d.reports[0]!.severity = 'LOW'
+  d.reports[1]!.severity = 'LOW'
+  d.assessment.category = 'SECURITY'
+  d.decisions = [
+    {
+      id: 'd1',
+      projectId: 'p1',
+      issueId: 'i1',
+      action: 'CREATE_ISSUE',
+      source: 'SYSTEM',
+      actorId: null,
+      actor: null,
+      fromValue: null,
+      toValue: null,
+      note: null,
+      bugId: null,
+      matchId: null,
+      recommendationId: null,
+      createdAt: '2026-11-03T00:00:00.000Z',
+    },
+    {
+      id: 'd2',
+      projectId: 'p1',
+      issueId: 'i1',
+      action: 'CONFIRM',
+      source: 'HUMAN',
+      actorId: 'u1',
+      actor: { id: 'u1', name: 'Dev Dana' },
+      fromValue: { status: 'NEW' },
+      toValue: { status: 'CONFIRMED' },
+      note: null,
+      bugId: null,
+      matchId: null,
+      recommendationId: null,
+      createdAt: '2026-11-04T00:00:00.000Z',
+    },
+  ]
+  const out = html(<ChangesSection data={view(d, [bugRead()])} />)
+  assert.match(out, />Summary of Changes<\/h2>/)
+  assert.match(out, /Severity raised from Low to Critical\./)
+  assert.match(out, /Category changed from Functional to Security\./)
+  assert.match(out, /1 duplicate report merged into BUG-1\./)
+  assert.match(out, /Gave final triage approval \(New to Approved\), by Dev Dana\./)
+  assert.doesNotMatch(out, /Created this issue/)
+  const same = makeDetail()
+  same.reports = same.reports.slice(0, 1)
+  same.reports[0]!.severity = 'CRITICAL'
   assert.match(
-    html(<SeveritySection data={view(d)} slots={none} />),
-    /Set by a person\. The recommendation was Critical\./,
-  )
-  assert.match(
-    html(<PrioritySection data={view(d)} slots={none} />),
-    /Set by a person\. The recommendation was P0\./,
+    html(<ChangesSection data={view(same, [bugRead()])} />),
+    /Nothing has changed since the reports came in\./,
   )
 })
 
@@ -430,11 +482,10 @@ test('the page has these sections in this order and no others', () => {
     />,
   )
   const titles = [
+    'Summary of Changes',
     'Bug Description Analysis',
-    'Bug Categorization',
+    'Category, Severity and Priority',
     'Duplicate Detection',
-    'Severity Recommendation',
-    'Priority Recommendation',
     'Developer Assignment',
     'Root Cause Analysis',
   ]

@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { Table } from '@/components/ds/admin/Table'
 import {
   TriageAllButton,
+  TriageKeyPanel,
   TriageBatchProgress,
   TriageProgress,
 } from '@/components/triage/run/TriageControls'
@@ -46,10 +47,9 @@ const summary: TriageStateView['summary'] = {
 
 test('Triage all counts new, updated and failed reports, and says what it leaves alone', () => {
   assert.equal(toTriage(summary), 6) // 3 new, 1 updated and 2 whose analysis failed
-  assert.match(triageAllQuestion(summary, false), /using your AI key\? The 4 already/) // no picker, nothing above to point at
   assert.equal(
-    triageAllQuestion(summary, true),
-    'Triage 3 new reports, 1 updated report and 2 reports whose AI analysis failed using the AI key chosen above? The 4 already triaged will be left alone.',
+    triageAllQuestion(summary),
+    'Triage 3 new reports, 1 updated report and 2 reports whose AI analysis failed using your AI key? The 4 already triaged will be left alone.',
   )
 })
 
@@ -266,16 +266,24 @@ test('values that do not parse are dropped', () => {
   )
 })
 
-test('Triage all offers the keys above its button, the chosen one selected, and warns about one that failed its test', () => {
-  const html = (aiKeys: Parameters<typeof TriageAllButton>[0]['aiKeys'], s = summary) =>
+test('the buttons carry no key picker; Fresh triage sits left of Triage all, and nothing shows without reports', () => {
+  const html = (s = summary) =>
     renderToStaticMarkup(
-      <TriageAllButton
-        projectId={P}
-        back="/app/admin/projects/p?section=triage"
-        summary={s}
-        aiKeys={aiKeys}
-      />,
+      <TriageAllButton projectId={P} back="/app/admin/projects/p?section=triage" summary={s} />,
     )
+  const both = html()
+  assert.doesNotMatch(both, /name="keyId"|AI key for triage/)
+  assert.ok(both.indexOf('Fresh triage') < both.indexOf('Triage all ('))
+  // Nothing new, updated or failed: only Fresh triage is left.
+  const settled = html({ ...summary, notTriaged: 0, changed: 0, failed: 0 })
+  assert.match(settled, /Fresh triage/)
+  assert.doesNotMatch(settled, /Triage all \(/)
+  assert.equal(html({ ...summary, reports: 0, notTriaged: 0 }), '')
+})
+
+test('Settings offers the keys, the chosen one selected, and warns about one that failed its test', () => {
+  const html = (aiKeys: Parameters<typeof TriageKeyPanel>[0]['aiKeys']) =>
+    renderToStaticMarkup(<TriageKeyPanel projectId={P} aiKeys={aiKeys} />)
   const keys = {
     ok: true as const,
     chosenId: 'b',
@@ -297,38 +305,23 @@ test('Triage all offers the keys above its button, the chosen one selected, and 
     ],
   }
   const withKeys = html(keys)
+  assert.match(withKeys, />AI key for triage</)
   assert.match(withKeys, /name="keyId"/)
   assert.match(withKeys, /<option value="b" selected="">Shared · m2 \(last test failed\)<\/option>/)
   assert.match(withKeys, /<option value="a">Mine · m1<\/option>/)
-  assert.ok(
-    withKeys.indexOf('name="keyId"') < withKeys.indexOf('Triage all ('),
-    'the picker sits above the button',
-  )
   assert.match(html({ ok: true, chosenId: null, keys: [] }), /You have no AI key yet/)
-  // Keys that could not be read say nothing wrong about the person's keys, and the question does not point at a picker.
-  assert.doesNotMatch(html(null), /no AI key yet|name="keyId"|chosen above/)
   // No key chosen yet: the picker must be filled in before it submits.
   assert.match(html({ ...keys, chosenId: null }), /<select[^>]*required/)
   assert.match(
     html({ ok: false, message: 'AI Studio could not be reached.' }),
     /could not be reached/,
   )
-  // Nothing new, updated or failed: only Fresh triage is left, still with the picker.
-  const settled = html(keys, { ...summary, notTriaged: 0, changed: 0, failed: 0 })
-  assert.match(settled, /Fresh triage/)
-  assert.doesNotMatch(settled, /Triage all \(/)
-  assert.match(settled, /name="keyId"/)
-  // No reports at all: nothing to offer.
-  assert.equal(html(keys, { ...summary, reports: 0, notTriaged: 0 }), '')
-  // Fresh triage sits to the left of Triage all.
-  assert.ok(withKeys.indexOf('Fresh triage') < withKeys.indexOf('Triage all ('))
 })
 
 test('Fresh triage takes every report again and says what it will redo', () => {
   assert.equal(allReports(summary), 10) // 7 in issues and 3 new
   assert.equal(
-    freshTriageQuestion(summary, true),
-    'Triage all 10 reports again from scratch using the AI key chosen above? The 4 already triaged will be analysed again too.',
+    freshTriageQuestion(summary),
+    'Triage all 10 reports again from scratch using your AI key? The 4 already triaged will be analysed again too.',
   )
-  assert.match(freshTriageQuestion(summary, false), /using your AI key\?/)
 })

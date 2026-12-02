@@ -114,6 +114,7 @@ const assessment: PriorityAssessment = {
   confidence: { value: 60, reasons: [], confirmed: false },
   factors: [],
   severityReasons: [],
+  category: null,
   effective: { severity: 'HIGH', priority: 'P1', source: 'engine' },
 }
 
