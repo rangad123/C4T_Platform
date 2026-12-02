@@ -71,7 +71,10 @@ The object has these optional keys; leave a key out when the data does not suppo
 - SEVERITY: value { "severity": "CRITICAL"|"HIGH"|"MEDIUM"|"LOW" }: a recommendation only.
 - PRIORITY: value { "priority": "P0"|"P1"|"P2"|"P3", "factors": [string] }: a recommendation only.
 - MISSING_INFO: value { "items": [string] }: what a developer would still need from the reporter.
-- INVESTIGATION: value { "steps": [string] }: the first checks a developer should make.`,
+- INVESTIGATION: value { "steps": [string] }: the first checks a developer should make.
+Every key you include has all four parts, and "value" is always its own key, also for SUMMARY. For example:
+"SUMMARY": { "value": { "text": "..." }, "rationale": "...", "evidence": [ { "type": "bug", "id": "...", "field": "description", "quote": "..." } ], "confidence": 80 }
+Write the object once, then stop.`,
     },
     compare: {
         "triage-compare/1": `You compare one new bug report ("report") with earlier reports of the same project ("candidates").

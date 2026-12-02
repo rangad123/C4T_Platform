@@ -78,17 +78,43 @@ const keysSchema = z.object({
   ),
 })
 
-/** The JSON object in a model's answer; tolerates a code fence around it. */
-function jsonOf(text: string): unknown {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end < start) return undefined
-  try {
-    return JSON.parse(text.slice(start, end + 1))
-  } catch {
-    return undefined
+/** The first JSON object in a model's answer: skips `<think>` text and code fences, and stops where that object closes, so a repeated object or trailing prose does not spoil it. */
+export function jsonOf(text: string): unknown {
+  const body = text.replace(/<think>[\s\S]*?<\/think>/gi, '')
+  const start = body.indexOf('{')
+  let depth = 0
+  let inString = false
+  for (let i = start; i >= 0 && i < body.length; i++) {
+    const c = body[i]
+    if (inString) {
+      if (c === '\\') i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) {
+      try {
+        return JSON.parse(body.slice(start, i + 1))
+      } catch {
+        return undefined
+      }
+    }
   }
+  return undefined
 }
+
+/** Each kind is read on its own and the invalid ones are left out, like a kind the model had no answer for, so one bad item does not lose the rest. */
+const analysisAnswer = z.record(z.unknown()).transform((answer, ctx) => {
+  const kept: Record<string, unknown> = {}
+  for (const [kind, item] of Object.entries(analysisOutputSchema.shape)) {
+    const read = item.safeParse(answer[kind])
+    if (read.success && read.data !== undefined) kept[kind] = read.data
+  }
+  if (Object.keys(kept).length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'No usable item.' })
+    return z.NEVER
+  }
+  return kept as AnalysisOutput
+})
 
 export function aiStudioTriageAi(o: {
   origin: string
@@ -103,7 +129,8 @@ export function aiStudioTriageAi(o: {
     task: keyof typeof PROMPT_VERSIONS,
     data: unknown,
     userId: string,
-    schema: z.ZodType<T>,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    retry = true,
   ): Promise<AiResult<T>> {
     const input = JSON.stringify(data)
     if (input.length > MAX_INPUT_CHARS) return fail('PROVIDER_FAILED', TOO_LONG_MESSAGE)
@@ -145,7 +172,11 @@ export function aiStudioTriageAi(o: {
     }
     if (!answer.data.ok) return fail(answer.data.reason, answer.data.message)
     const parsed = schema.safeParse(jsonOf(answer.data.text))
-    if (!parsed.success) return fail('INVALID_OUTPUT', INVALID_MESSAGE)
+    // A model sometimes answers in the wrong form; once more usually gets the right one.
+    if (!parsed.success)
+      return retry
+        ? ask(task, data, userId, schema, false)
+        : fail('INVALID_OUTPUT', INVALID_MESSAGE)
     return {
       ok: true,
       model: answer.data.model,
@@ -179,7 +210,7 @@ export function aiStudioTriageAi(o: {
       }
       return { ok: true, ...parsed.data }
     },
-    analyse: (input, ctx) => ask('analyse', input, ctx.userId, analysisOutputSchema),
+    analyse: (input, ctx) => ask('analyse', input, ctx.userId, analysisAnswer),
     async compare(report, candidates, ctx) {
       const r = await ask('compare', { report, candidates }, ctx.userId, compareOutputSchema)
       if (!r.ok) return r

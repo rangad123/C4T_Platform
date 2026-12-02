@@ -5,7 +5,7 @@ import { Table } from '@/components/ds/admin/Table'
 import { Pagination } from '@/components/ds/admin/Pagination'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
-import { TriageAllButton } from '@/components/triage/run/TriageControls'
+import { TriageAllButton, TriageBatchProgress } from '@/components/triage/run/TriageControls'
 import { formatDateTime } from '@/lib/admin/format'
 import type { SessionUser } from '@/lib/api/types'
 import { statusLabel } from '@/lib/triage/labels'
@@ -103,6 +103,7 @@ export async function ProjectTriage({
           ) : undefined
         }
       >
+        <TriageBatchProgress progress={view?.progress ?? null} />
         {summary ? (
           <ul className={styles.summary}>
             {summaryLines(summary, canRun).map((line) => (

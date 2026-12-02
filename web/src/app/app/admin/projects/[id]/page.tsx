@@ -21,7 +21,11 @@ import {
 } from '@/components/triage/workspace/ProjectTriage'
 import { loadAiKeys, loadTriageState } from '@/components/triage/workspace/load'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
-import { BugTriageStatus, TriageAllButton } from '@/components/triage/run/TriageControls'
+import {
+  BugTriageStatus,
+  TriageAllButton,
+  TriageBatchProgress,
+} from '@/components/triage/run/TriageControls'
 import { toTriage } from '@/lib/triage/run'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
@@ -2761,6 +2765,11 @@ export default async function ProjectDetailPage({
               active={canTriage && Boolean(bugTriage?.summary.running)}
               projectId={project.id}
             />
+            {canTriage ? (
+              <div style={{ padding: '0 var(--space-6)' }}>
+                <TriageBatchProgress progress={bugTriage?.progress ?? null} />
+              </div>
+            ) : null}
             {canTriage && resolvedSearchParams.triageError ? (
               <p role="alert" style={{ padding: '0 var(--space-6)' }}>
                 {resolvedSearchParams.triageError.slice(0, 300)}

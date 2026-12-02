@@ -65,6 +65,8 @@ let server: http.Server
 let origin = ''
 let seen: { headers: http.IncomingHttpHeaders; body: any }[] = []
 let reply: { status: number; body: unknown } = { status: 200, body: {} }
+/** Replies for the next calls, one each, before `reply` takes over. */
+let queue: (typeof reply)[] = []
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -72,9 +74,10 @@ beforeAll(async () => {
     req.on('data', (c) => (raw += c))
     req.on('end', () => {
       seen.push({ headers: req.headers, body: raw ? JSON.parse(raw) : null })
+      const next = queue.shift() ?? reply
       res
-        .writeHead(reply.status, { 'content-type': 'application/json' })
-        .end(JSON.stringify(reply.body))
+        .writeHead(next.status, { 'content-type': 'application/json' })
+        .end(JSON.stringify(next.body))
     })
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
@@ -83,6 +86,7 @@ beforeAll(async () => {
 afterAll(() => new Promise((r) => server.close(r)))
 beforeEach(() => {
   seen = []
+  queue = []
 })
 
 const ai = () => aiStudioTriageAi({ origin, token: TOKEN })
@@ -148,6 +152,43 @@ describe('analyse through AI Studio', () => {
       ok: false,
       reason: 'INVALID_OUTPUT',
     })
+  })
+
+  it('reads the answer past reasoning text, a code fence, a repeated object and trailing words', async () => {
+    const json = JSON.stringify(goodOutput)
+    for (const text of [
+      `<think>The shape is { "SUMMARY": { "value": 1 } } and then }</think>\n${json}`,
+      '```json\n' + json + '\n```\nHope that helps {',
+      `${json}\n${json}`,
+    ]) {
+      reply = okText(text)
+      const r = await ai().analyse(inputOf(), { userId: 'pm-1' })
+      expect(r.ok && r.output.SEVERITY?.value).toEqual({ severity: 'CRITICAL' })
+    }
+  })
+
+  it('keeps the kinds that are valid when another is not, and fails only when none is', async () => {
+    reply = okText(
+      JSON.stringify({
+        SUMMARY: { text: 'No value wrapper.', evidence: [{ type: 'bug', id: 'bug-1' }] },
+        SEVERITY: goodOutput.SEVERITY,
+      }),
+    )
+    const r = await ai().analyse(inputOf(), { userId: 'pm-1' })
+    expect(r.ok && Object.keys(r.output)).toEqual(['SEVERITY'])
+  })
+
+  it('asks once more when the first answer cannot be used, and not a third time', async () => {
+    queue = [okText('Sorry, no JSON.'), okText(JSON.stringify(goodOutput))]
+    expect(await ai().analyse(inputOf(), { userId: 'pm-1' })).toMatchObject({ ok: true })
+    expect(seen).toHaveLength(2)
+    seen = []
+    reply = okText('Still no JSON.')
+    expect(await ai().analyse(inputOf(), { userId: 'pm-1' })).toMatchObject({
+      ok: false,
+      reason: 'INVALID_OUTPUT',
+    })
+    expect(seen).toHaveLength(2)
   })
 
   it("passes AI Studio's plain refusal through (no key: no other key is tried)", async () => {

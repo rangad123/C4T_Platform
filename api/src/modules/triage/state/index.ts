@@ -27,7 +27,7 @@ type Run = Pick<
   'id' | 'kind' | 'status' | 'bugId' | 'issueId' | 'message' | 'startedAt' | 'createdAt'
 >
 
-const isOpen = (r: Run) =>
+const isOpen = (r: { status: TriageRunStatus }) =>
   r.status === TriageRunStatus.QUEUED || r.status === TriageRunStatus.RUNNING
 
 /** Every live report of the project with its triage state, oldest first. */
@@ -155,9 +155,12 @@ export async function getState(
     failureReason: platform ? mostCommon(reasons) : null,
     lastAnalysedAt: lastRun?.finishedAt ?? null,
   }
-  if (platform) return { canRun: true, bugs: all, summary }
+  if (platform) {
+    const progress = summary.running > 0 ? await batchProgress(projectId) : null
+    return { canRun: true, bugs: all, summary, progress }
+  }
   const bugs = all.map((b) => ({ ...b, message: null }))
-  if (user.role !== Role.CUSTOMER) return { canRun: false, bugs, summary }
+  if (user.role !== Role.CUSTOMER) return { canRun: false, bugs, summary, progress: null }
   // A customer sees what was triaged, and nothing about what is pending or went wrong.
   return {
     canRun: false,
@@ -165,7 +168,49 @@ export async function getState(
       .filter((b) => b.issueId)
       .map((b) => ({ ...b, state: 'done' as const, step: null, stepLabel: null })),
     summary: { ...summary, running: 0, failed: 0, changed: 0, notTriaged: 0 },
+    progress: null,
   }
+}
+
+/** A new report's INGEST queues its ANALYSE as it ends, so the two runs of one report are one chain. */
+const CHAIN_MS = 5_000
+
+/**
+ * How far the Triage all in progress has got: its reports (each counted once, whether it is still being placed or being analysed)
+ * and how many of them have no open run left. The batch starts where its oldest open report's chain started; a click creates all its
+ * first runs together, so the reports that already finished sit just before that.
+ */
+async function batchProgress(projectId: string): Promise<{ done: number; total: number } | null> {
+  const runs = await prisma.triageRun.findMany({
+    where: { projectId, createdAt: { gt: new Date(Date.now() - 12 * 3_600_000) } },
+    select: {
+      kind: true,
+      status: true,
+      bugId: true,
+      issueId: true,
+      createdAt: true,
+      finishedAt: true,
+    },
+  })
+  const open = runs.filter(isOpen)
+  if (open.length === 0) return null
+  const startOf = (r: (typeof runs)[number]) => {
+    const parent =
+      r.kind === TriageRunKind.ANALYSE &&
+      runs.find(
+        (p) =>
+          p.kind === TriageRunKind.INGEST &&
+          p.bugId === r.bugId &&
+          p.finishedAt &&
+          Math.abs(p.finishedAt.getTime() - r.createdAt.getTime()) <= CHAIN_MS,
+      )
+    return (parent || r).createdAt.getTime()
+  }
+  const from = Math.min(...open.map(startOf)) - CHAIN_MS
+  const key = (r: (typeof runs)[number]) => r.bugId ?? r.issueId
+  const batch = new Set(runs.filter((r) => r.createdAt.getTime() >= from).map(key))
+  const still = new Set(open.map(key))
+  return { done: batch.size - still.size, total: batch.size }
 }
 
 function mostCommon(values: string[]): string | null {

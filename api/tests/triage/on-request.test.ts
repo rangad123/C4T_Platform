@@ -146,6 +146,65 @@ describe('triage on request', () => {
     expect((await stateOf(second)).state).toBe('changed')
   })
 
+  it('shows how far this Triage all has got: its reports, counted once, and how many are finished', async () => {
+    expect((await view()).progress).toBeNull()
+    // Later than every run the earlier tests made, so only these rows make up the batch.
+    const t = Date.now() + 3_600_000
+    const issues = {
+      first: (await stateOf(first)).issueId,
+      second: (await stateOf(second)).issueId,
+    }
+    const at = (ms: number) => new Date(t + ms)
+    const row = (data: object) =>
+      prisma.triageRun.create({ data: { projectId: project(), ...data } as never })
+    const ids = (
+      await Promise.all([
+        // `first` was new: placed, and its analysis queued as that ended, which is still running.
+        row({
+          kind: 'INGEST',
+          bugId: first,
+          status: 'DONE',
+          createdAt: at(0),
+          finishedAt: at(2_000),
+        }),
+        row({
+          kind: 'ANALYSE',
+          bugId: first,
+          issueId: issues.first,
+          status: 'RUNNING',
+          createdAt: at(2_000),
+          startedAt: at(2_500),
+        }),
+        // `second` was retried and has finished.
+        row({
+          kind: 'ANALYSE',
+          bugId: second,
+          issueId: issues.second,
+          status: 'DONE',
+          createdAt: at(0),
+          finishedAt: at(9_000),
+        }),
+        // Triaged by an earlier click, hours ago: not part of this one.
+        row({
+          kind: 'ANALYSE',
+          bugId: second,
+          issueId: issues.second,
+          status: 'FAILED',
+          createdAt: new Date(t - 3 * 3_600_000),
+        }),
+      ])
+    ).map((r) => r.id)
+    try {
+      expect((await view()).progress).toEqual({ done: 1, total: 2 })
+      const theirs = (await c.customerA.get(`/v1/triage/state?projectId=${project()}`).expect(200))
+        .body.data
+      expect(theirs.progress).toBeNull()
+    } finally {
+      await prisma.triageRun.deleteMany({ where: { id: { in: ids } } })
+    }
+    expect((await view()).progress).toBeNull()
+  })
+
   it('says what was done and why, newest first; a customer is not told what failed', async () => {
     const mine = (await c.admin.get(`/v1/triage/activity?projectId=${project()}`).expect(200)).body
       .data.items as { what: string; why: string | null }[]

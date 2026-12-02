@@ -7,7 +7,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Table } from '@/components/ds/admin/Table'
-import { TriageAllButton } from '@/components/triage/run/TriageControls'
+import {
+  TriageAllButton,
+  TriageBatchProgress,
+  TriageProgress,
+} from '@/components/triage/run/TriageControls'
 import { backlogColumns } from '@/components/triage/workspace/backlog-columns'
 import { apiQuery, parseWorkspaceQuery, workspaceHref } from '@/components/triage/workspace/query'
 import {
@@ -172,9 +176,21 @@ test('a running issue shows its step', () => {
       rowKey={(r) => r.id}
     />,
   )
-  assert.match(html, /<progress[^>]*max="3"[^>]*value="2"/)
+  // Step 2 is on its way: one step is finished.
+  assert.match(html, /<progress[^>]*max="3"[^>]*value="1"/)
   assert.match(html, /Step 2 of 3: AI analysis/)
   assert.doesNotMatch(html, /1 report/)
+})
+
+test('a report waiting in line shows an empty bar, and the batch shows how many finished', () => {
+  const waiting = { ...done, state: 'running' as const, step: 2 as const, stepLabel: 'Waiting' }
+  const html = renderToStaticMarkup(<TriageProgress state={waiting} />)
+  assert.match(html, /<progress[^>]*max="3"[^>]*value="0"/)
+  assert.match(html, /Waiting in line/)
+  const batch = renderToStaticMarkup(<TriageBatchProgress progress={{ done: 3, total: 7 }} />)
+  assert.match(batch, /<progress[^>]*max="7"[^>]*value="3"/)
+  assert.match(batch, /3 of 7 reports triaged/)
+  assert.equal(renderToStaticMarkup(<TriageBatchProgress progress={null} />), '')
 })
 
 test('defaults: open statuses, recommended order, page 1', () => {

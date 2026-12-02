@@ -694,4 +694,6 @@ export interface TriageStateView {
     failureReason: string | null
     lastAnalysedAt: string | null
   }
+  /** While triage runs: the reports of this Triage all and how many have finished. */
+  progress: { done: number; total: number } | null
 }

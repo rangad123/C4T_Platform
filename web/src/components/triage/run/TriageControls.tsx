@@ -64,13 +64,31 @@ export function TriageAllButton({
   )
 }
 
-/** Step n of 3, with the words for it. */
+/** The steps this report has finished, of 3, and the one it is on; a report still waiting has finished none. */
 export function TriageProgress({ state }: { state: BugTriageState }) {
+  const waiting = state.stepLabel === 'Waiting'
   const step = state.step ?? 1
-  const label = `Step ${step} of 3: ${state.stepLabel ?? 'Waiting'}`
+  const label = waiting ? 'Waiting in line' : `Step ${step} of 3: ${state.stepLabel ?? 'Waiting'}`
   return (
     <span className={styles.progress} data-state="running">
-      <progress className={styles.bar} max={3} value={step} aria-label={label} />
+      <progress className={styles.bar} max={3} value={waiting ? 0 : step - 1} aria-label={label} />
+      <span className={styles.muted}>{label}</span>
+    </span>
+  )
+}
+
+/** The whole Triage all: how many of its reports have finished. Nothing when nothing runs. */
+export function TriageBatchProgress({ progress }: { progress: TriageStateView['progress'] }) {
+  if (!progress) return null
+  const label = `${progress.done} of ${progress.total} reports triaged`
+  return (
+    <span className={styles.progress} data-state="running">
+      <progress
+        className={styles.bar}
+        max={progress.total}
+        value={progress.done}
+        aria-label={label}
+      />
       <span className={styles.muted}>{label}</span>
     </span>
   )
