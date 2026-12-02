@@ -12,6 +12,7 @@ import { projectAccess, requirePlatform } from '../triage.service.js'
 import { contentHashOf } from '../ingest/extract.js'
 import { loadBugsForTriage } from '../ingest/normalise.js'
 import { scheduleRun, settleStaleRuns } from '../lifecycle/runs.js'
+import { AUTO_MERGE_CONFIDENCE, mergeConfidentDuplicates } from '../match/match.service.js'
 import type { BugTriageState, TriageStateView } from '../triage.types.js'
 
 /**
@@ -248,6 +249,28 @@ export async function startProjectTriage(
     }
   }
   await settleStaleRuns()
+  // Duplicates the AI was already sure of, from before such pairs merged by themselves.
+  const sure = await prisma.triageMatch.findMany({
+    where: {
+      projectId,
+      state: 'PROPOSED',
+      method: 'AI',
+      kind: { in: ['LIKELY_DUPLICATE', 'EXACT_DUPLICATE'] },
+      confidence: { gte: AUTO_MERGE_CONFIDENCE },
+    },
+    distinct: ['bugId'],
+    select: { bugId: true },
+  })
+  for (const { bugId } of sure) {
+    const joined = await mergeConfidentDuplicates(bugId)
+    if (joined) {
+      await scheduleRun(
+        TriageRunKind.ANALYSE,
+        { projectId, bugId, issueId: joined, requestedById: userId, payerId: userId },
+        { settle: false },
+      )
+    }
+  }
   const eligible = (await bugStates(projectId)).filter(
     (b) => b.state === 'none' || b.state === 'changed' || b.state === 'failed',
   )

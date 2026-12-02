@@ -318,6 +318,67 @@ export async function placeReport(
   })
 }
 
+/** A duplicate the AI is at least this sure of is merged without waiting for a person. */
+export const AUTO_MERGE_CONFIDENCE = 85
+
+/**
+ * Merges the reports the AI is sure repeat this one (a SYSTEM link, undone by "separate"). Only issues nobody has acted on yet
+ * (status NEW) take part, and one side must be a lone report: the lone one moves, the newer of two lone ones. Anything less sure
+ * stays a proposal. Returns the issue the reports ended up in, or null when nothing was merged.
+ */
+export async function mergeConfidentDuplicates(bugId: string): Promise<string | null> {
+  const bug = await prisma.bug.findFirst({
+    where: { id: bugId, deletedAt: null },
+    select: { projectId: true },
+  })
+  if (!bug) return null
+  return withProjectLock(bug.projectId, async (tx) => {
+    const rows = await tx.triageMatch.findMany({
+      where: {
+        projectId: bug.projectId,
+        state: 'PROPOSED',
+        method: 'AI',
+        kind: { in: ['LIKELY_DUPLICATE', 'EXACT_DUPLICATE'] },
+        confidence: { gte: AUTO_MERGE_CONFIDENCE },
+        OR: [{ bugId }, { candidateBugId: bugId }],
+      },
+      orderBy: { confidence: 'desc' },
+    })
+    let into: string | null = null
+    for (const m of rows) {
+      const members = await tx.triageIssueReport.findMany({
+        where: { bugId: { in: [m.bugId, m.candidateBugId] }, bug: { deletedAt: null } },
+        select: {
+          bugId: true,
+          issueId: true,
+          issue: { select: { status: true, firstReportedAt: true } },
+        },
+      })
+      const [a, b] = members
+      if (!a || !b || a.issueId === b.issueId) continue
+      if (a.issue.status !== 'NEW' || b.issue.status !== 'NEW') continue
+      const size = (issueId: string) =>
+        tx.triageIssueReport.count({ where: { issueId, bug: { deletedAt: null } } })
+      const [sizeA, sizeB] = [await size(a.issueId), await size(b.issueId)]
+      if (sizeA > 1 && sizeB > 1) continue
+      const aMoves =
+        sizeA === 1 && (sizeB > 1 || a.issue.firstReportedAt >= b.issue.firstReportedAt)
+      const [mover, target] = aMoves ? [a, b] : [b, a]
+      await tx.triageMatch.update({
+        where: { id: m.id },
+        data: { state: 'ACCEPTED', decidedAt: new Date(), decidedById: null },
+      })
+      await attachReport(tx, mover.bugId, target.issueId, {
+        source: 'SYSTEM',
+        matchId: m.id,
+        note: m.explanation,
+      })
+      into = target.issueId
+    }
+    return into
+  })
+}
+
 /**
  * Ask the model which candidates describe the same defect (semantic
  * similarity, similar steps or symptoms, a shared root cause). Returns only

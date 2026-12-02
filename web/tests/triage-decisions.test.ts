@@ -15,7 +15,6 @@ import {
   failureMessage,
   outcomeUrl,
   parseDecisionForm,
-  runAnalysis,
   runDecision,
   type Control,
 } from '@/lib/triage/decisions'
@@ -314,17 +313,4 @@ test('the portal comes from the session role', () => {
   assert.equal(basePathFor('SUB_ADMIN'), '/app/admin/triage')
   assert.equal(basePathFor('CUSTOMER'), '/app/customer/triage')
   assert.equal(basePathFor('TESTER'), null)
-})
-
-test('runAnalysis posts to the issue, and keeps the API sentence when refused', async () => {
-  const paths: string[] = []
-  const ok = await runAnalysis('iss1', async (path) => {
-    paths.push(path)
-  })
-  assert.deepEqual(paths, ['triage/issues/iss1/analyse'])
-  assert.deepEqual(ok, { kind: 'saved', action: 'ANALYSE' })
-  const refused = await runAnalysis('iss1', async () => {
-    throw api(403, 'You cannot start an analysis.')
-  })
-  assert.deepEqual(refused, { kind: 'failed', message: 'You cannot start an analysis.' })
 })

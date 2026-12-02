@@ -1,10 +1,7 @@
 export {
-  AnalyseControl,
   NextActions,
   SeverityPriorityControls,
   AssignControl,
-  RecommendationReview,
-  MatchReview,
   ReportControls,
   LinkReportControl,
   MergeIssueControl,

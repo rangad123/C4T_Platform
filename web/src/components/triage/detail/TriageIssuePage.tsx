@@ -2,14 +2,10 @@ import { DetailShell } from '@/components/admin/DetailShell'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Button } from '@/components/ds/core/Button'
 import {
-  AnalyseControl,
   AssignControl,
   DecisionNotice,
-  MatchReview,
   NextActions,
-  RecommendationReview,
   ReportControls,
-  RequestInfoControl,
   SeverityPriorityControls,
 } from '@/components/triage/decisions'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
@@ -77,11 +73,7 @@ export async function TriageIssuePage({
     notice: <DecisionNotice ctx={ctx} />,
     status: <NextActions ctx={ctx} />,
     assign: <AssignControl ctx={ctx} />,
-    analyse: <AnalyseControl ctx={ctx} />,
     severityPriority: <SeverityPriorityControls ctx={ctx} />,
-    requestInfo: <RequestInfoControl ctx={ctx} />,
-    recommendation: (rec) => <RecommendationReview ctx={ctx} rec={rec} />,
-    match: (match) => <MatchReview ctx={ctx} match={match} />,
     report: (bugId) => <ReportControls ctx={ctx} bugId={bugId} />,
     elsewhere: <SeenElsewhere ctx={ctx} />,
     regression: <RegressionSection ctx={ctx} />,

@@ -7,10 +7,8 @@ import type { ReactNode } from 'react'
 import { Panel } from '@/components/admin/Panel'
 import { AttachmentIdentity } from '@/components/admin/AttachmentIdentity'
 import { RecordingLink } from '@/components/admin/RecordingLink'
-import { AiMark } from '@/components/triage/AiMark'
 import { formatDate, formatDateTime, titleCase } from '@/lib/admin/format'
 import { evidenceLabel, type EvidenceIndex } from '@/lib/triage/evidence'
-import { controlsFor } from '@/lib/triage/decisions'
 import { formatPercent, plural } from '@/lib/triage/format'
 import { MATCH_KIND_LABELS, severityLabel, statusLabel } from '@/lib/triage/labels'
 import type {
@@ -22,7 +20,6 @@ import type {
 } from '@/lib/triage/types'
 import {
   MISSING_INFO_TEXT,
-  acceptedBy,
   currentText,
   decisionSentence,
   environmentText,
@@ -50,19 +47,6 @@ export function TechnicalDetail({
       <summary>{label}</summary>
       <div className={styles.stack}>{children}</div>
     </details>
-  )
-}
-
-/** The AI mark for a recommendation, with who accepted it. Only ever for `source: 'AI'`. */
-function RecMark({ detail, rec }: { detail: IssueDetail; rec: RecommendationView }) {
-  if (rec.source !== 'AI') return null
-  return (
-    <AiMark
-      state={rec.state}
-      actorName={rec.state === 'ACCEPTED' ? acceptedBy(detail, rec.id) : null}
-      model={rec.model}
-      promptVersion={rec.promptVersion}
-    />
   )
 }
 
@@ -95,99 +79,127 @@ function Reported({ text }: { text: string | null | undefined }) {
   )
 }
 
-// ─── 1. What is happening ────────────────────────────────────────────────────
+// ─── Description: what is happening, the likely cause, what to do next ───────
 
-export function SummarySection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const { detail } = data
-  const rec = latestRec(detail, 'SUMMARY')
-  const current = currentText(detail.issue.summary, rec, (r) => recField(r, 'text'))
-  const other = rec && current?.rec === null && rec.state === 'PROPOSED' ? rec : null
-  if (!current && !other) return null
+/** The AI's reasoning for a piece of text, closed by default. */
+function Why({ rec, index }: { rec: RecommendationView; index: EvidenceIndex }) {
   return (
-    <Panel title="What is happening">
+    <TechnicalDetail label="Why">
+      <p className={styles.muted}>{rec.rationale}</p>
+      <EvidenceList refs={rec.evidence} index={index} />
+    </TechnicalDetail>
+  )
+}
+
+const COMPONENT_SOURCE: Record<string, string> = {
+  human: 'set by a person',
+  feature: 'from the feature',
+  profile: 'from the report data',
+}
+
+/** The one description of the issue: what is happening, its likely cause, and what to do next. */
+export function DescriptionSection({ data }: { data: IssueViewData }) {
+  const { detail, index } = data
+  const { plan } = detail
+  const happening = currentText(detail.issue.summary, latestRec(detail, 'SUMMARY'), (r) =>
+    recField(r, 'text'),
+  )
+  const causeRec = latestRec(detail, 'ROOT_CAUSE')
+  const cause = currentText(detail.issue.rootCause, causeRec, (r) => recField(r, 'hypothesis'))
+  const similar = detail.history.similarRootCauses
+  const asked = requestInfoText(plan.requestInfo)
+  const hasNext =
+    plan.investigate.length > 0 ||
+    plan.missing.length > 0 ||
+    plan.together.length > 0 ||
+    Boolean(asked)
+  if (!happening && !cause && !hasNext) return null
+  return (
+    <Panel title="Description">
       <div className={styles.stack}>
-        {current ? (
+        {happening ? (
           <>
-            {current.rec ? <RecMark detail={detail} rec={current.rec} /> : null}
-            <p className={styles.text}>{current.text}</p>
-            {current.rec ? (
+            <h3 className={styles.subheading}>What is happening</h3>
+            <p className={styles.text}>{happening.text}</p>
+            {happening.rec ? <Why rec={happening.rec} index={index} /> : null}
+          </>
+        ) : null}
+        {cause ? (
+          <>
+            <h3 className={styles.subheading}>Likely cause</h3>
+            <p className={styles.text}>{cause.text}</p>
+            {cause.rec && recField(cause.rec, 'component') ? (
+              <p className={styles.muted}>Component: {recField(cause.rec, 'component')}</p>
+            ) : null}
+            {cause.rec ? <Why rec={cause.rec} index={index} /> : null}
+          </>
+        ) : null}
+        {plan.components.length ? (
+          <>
+            <h3 className={styles.subheading}>Likely components</h3>
+            <ul className={styles.list}>
+              {plan.components.map((c) => (
+                <li key={c.name}>
+                  {c.name}
+                  {c.source === 'ai' ? '' : ` (${COMPONENT_SOURCE[c.source] ?? c.source})`}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {similar.length ? (
+          <TechnicalDetail label={`Similar causes in this project (${similar.length})`}>
+            <ul className={styles.list}>
+              {similar.map((s) => (
+                <li key={s.issueId}>
+                  <a className={styles.link} href={`${data.portalBase}/triage/${s.issueId}`}>
+                    {s.reference}
+                  </a>
+                  : {s.rootCause}
+                  {s.component ? ` (${s.component})` : ''}
+                </li>
+              ))}
+            </ul>
+          </TechnicalDetail>
+        ) : null}
+        {hasNext ? (
+          <>
+            <h3 className={styles.subheading}>What to do next</h3>
+            {plan.investigate.length ? (
+              <ol className={styles.list}>
+                {plan.investigate.map((s, i) => (
+                  <li key={i}>{s.text}</li>
+                ))}
+              </ol>
+            ) : null}
+            {plan.missing.length ? (
               <>
-                <TechnicalDetail label="Why the AI says this">
-                  <p className={styles.muted}>{current.rec.rationale}</p>
-                  <EvidenceList refs={current.rec.evidence} index={data.index} />
-                </TechnicalDetail>
-                {current.rec.state === 'PROPOSED' ? slots.recommendation?.(current.rec) : null}
+                <h3 className={styles.subheading}>Missing information</h3>
+                <ul className={styles.list}>
+                  {plan.missing.map((m, i) => (
+                    <li key={i}>{m.text}</li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {asked ? <p className={styles.muted}>{asked}</p> : null}
+            {plan.together.length ? (
+              <>
+                <h3 className={styles.subheading}>Investigate together</h3>
+                <ul className={styles.list}>
+                  {plan.together.map((t) => (
+                    <li key={t.issueId}>
+                      <a className={styles.link} href={`${data.portalBase}/triage/${t.issueId}`}>
+                        {t.reference}
+                      </a>
+                      : {t.reason}
+                    </li>
+                  ))}
+                </ul>
               </>
             ) : null}
           </>
         ) : null}
-        {other ? (
-          <div className={styles.item}>
-            <RecMark detail={detail} rec={other} />
-            <p className={styles.text}>{recField(other, 'text')}</p>
-            {slots.recommendation?.(other)}
-          </div>
-        ) : null}
-      </div>
-    </Panel>
-  )
-}
-
-// ─── 2. What triage did ──────────────────────────────────────────────────────
-
-/** "Priority P1. Set by a person; the suggestion was P2." / "Suggested priority P2." */
-function valueSentence(kind: 'Priority' | 'Severity', human: string | null, suggested: string) {
-  return human
-    ? `${kind} ${human}. Set by a person; the suggestion was ${suggested}.`
-    : `Suggested ${kind.toLowerCase()} ${suggested}.`
-}
-
-/** The steps triage took on this issue, in plain sentences, then its suggestion. */
-export function TriageDoneSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const { detail, index } = data
-  const { assessment, issue, reports } = detail
-  const { recommended } = assessment
-  // The API lists runs newest first.
-  const last = detail.runs.find((r) => r.kind === 'ANALYSE')
-  const proposed = currentMatches(detail).filter((m) => m.state === 'PROPOSED').length
-  return (
-    <Panel title="Triage summary">
-      <div className={styles.stack}>
-        <ul className={styles.list}>
-          <li>
-            {reports.length > 1
-              ? `${reports.length} reports grouped into this issue.`
-              : `Created from ${reports[0] ? refOf(index, reports[0].bugId) : 'one report'}.`}
-          </li>
-          <li data-run={last?.status}>
-            {!last
-              ? 'Not analysed by AI yet.'
-              : last.status === 'DONE'
-                ? `AI analysis done on ${formatDateTime(last.finishedAt ?? last.createdAt)}${last.model ? ` with ${last.model}` : ''}.`
-                : last.status === 'BLOCKED' || last.status === 'FAILED'
-                  ? `AI analysis failed. ${last.message ?? ''}`
-                  : 'AI analysis is running.'}
-          </li>
-          {last?.status === 'DONE' ? (
-            <li>
-              {proposed > 0
-                ? `${plural(proposed, 'possible duplicate')} to review.`
-                : 'No possible duplicates to review.'}
-            </li>
-          ) : null}
-          <li data-testid={issue.severity ? 'severity-human' : undefined}>
-            {valueSentence(
-              'Severity',
-              issue.severity ? severityLabel(issue.severity).label : null,
-              severityLabel(recommended.severity).label,
-            )}
-          </li>
-          <li data-testid={issue.priority ? 'priority-human' : undefined}>
-            {valueSentence('Priority', issue.priority, recommended.priority)}
-          </li>
-        </ul>
-        {slots.analyse}
-        {slots.severityPriority}
       </div>
     </Panel>
   )
@@ -393,7 +405,7 @@ export function currentMatches(detail: IssueDetail): MatchView[] {
     .sort((a, b) => rank(a) - rank(b))
 }
 
-export function MatchesSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
+export function MatchesSection({ data }: { data: IssueViewData }) {
   const { detail, index } = data
   const matches = currentMatches(detail)
   const shared = detail.impact.sharedCause
@@ -408,8 +420,7 @@ export function MatchesSection({ data, slots }: { data: IssueViewData; slots: Is
                 <div className={styles.row}>
                   <strong>{MATCH_KIND_LABELS[m.kind] ?? m.kind}</strong>
                   <span className={styles.tabular}>{formatPercent(m.confidence)}</span>
-                  {m.method === 'AI' ? <AiMark state={m.state} /> : null}
-                  {m.state === 'ACCEPTED' ? <span className={styles.chip}>Accepted</span> : null}
+                  {m.state === 'ACCEPTED' ? <span className={styles.chip}>Merged</span> : null}
                 </div>
                 <p className={styles.muted}>
                   {refOf(index, m.bugId)} and {refOf(index, m.candidateBugId)}
@@ -426,7 +437,6 @@ export function MatchesSection({ data, slots }: { data: IssueViewData; slots: Is
                     </ul>
                   </TechnicalDetail>
                 ) : null}
-                {m.state === 'PROPOSED' ? slots.match?.(m) : null}
               </li>
             ))}
           </ul>
@@ -450,88 +460,6 @@ export function MatchesSection({ data, slots }: { data: IssueViewData; slots: Is
         ) : null}
         {detail.group?.reasons.length ? (
           <p className={styles.muted}>Grouped because: {detail.group.reasons.join('; ')}</p>
-        ) : null}
-      </div>
-    </Panel>
-  )
-}
-
-// ─── 6. Likely cause ─────────────────────────────────────────────────────────
-
-const COMPONENT_SOURCE: Record<string, string> = {
-  human: 'set by a person',
-  feature: 'from the feature',
-  profile: 'from the report data',
-}
-
-export function CauseSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const { detail, index } = data
-  const rec = latestRec(detail, 'ROOT_CAUSE')
-  const current = currentText(detail.issue.rootCause, rec, (r) => recField(r, 'hypothesis'))
-  const other = rec && current?.rec === null && rec.state === 'PROPOSED' ? rec : null
-  const similar = detail.history.similarRootCauses
-  if (!current && !other && !detail.plan.components.length && !similar.length) return null
-  return (
-    <Panel title="Likely cause">
-      <div className={styles.stack}>
-        {current ? (
-          <>
-            {current.rec ? <RecMark detail={detail} rec={current.rec} /> : null}
-            <p className={styles.text}>{current.text}</p>
-            {current.rec && recField(current.rec, 'component') ? (
-              <p className={styles.muted}>Component: {recField(current.rec, 'component')}</p>
-            ) : null}
-            {current.rec ? (
-              <>
-                <TechnicalDetail label="Why the AI says this">
-                  <p className={styles.muted}>{current.rec.rationale}</p>
-                  <EvidenceList refs={current.rec.evidence} index={index} />
-                </TechnicalDetail>
-                {current.rec.state === 'PROPOSED' ? slots.recommendation?.(current.rec) : null}
-              </>
-            ) : null}
-          </>
-        ) : null}
-        {other ? (
-          <div className={styles.item}>
-            <RecMark detail={detail} rec={other} />
-            <p className={styles.text}>{recField(other, 'hypothesis')}</p>
-            {slots.recommendation?.(other)}
-          </div>
-        ) : null}
-        {detail.plan.components.length ? (
-          <>
-            <h3 className={styles.subheading}>Likely components</h3>
-            <ul className={styles.list}>
-              {detail.plan.components.map((c) => (
-                <li key={c.name}>
-                  <span className={styles.row}>
-                    {c.name}
-                    {c.source === 'ai' ? (
-                      <AiMark state={rec?.state ?? 'PROPOSED'} />
-                    ) : (
-                      <span className={styles.muted}>{COMPONENT_SOURCE[c.source] ?? c.source}</span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {similar.length ? (
-          <TechnicalDetail label={`Similar causes in this project (${similar.length})`}>
-            <ul className={styles.list}>
-              {similar.map((s) => (
-                <li key={s.issueId}>
-                  <a className={styles.link} href={`${data.portalBase}/triage/${s.issueId}`}>
-                    {s.reference}
-                  </a>
-                  : {s.rootCause}
-                  {s.component ? ` (${s.component})` : ''}
-                </li>
-              ))}
-            </ul>
-          </TechnicalDetail>
         ) : null}
       </div>
     </Panel>
@@ -571,7 +499,7 @@ function SourcedBlock<T>({
 
 const asText = (v: string) => v
 
-export function ImpactSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
+export function ImpactSection({ data }: { data: IssueViewData }) {
   const { detail } = data
   const { impact } = detail
   const rec = latestRec(detail, 'IMPACT')
@@ -591,11 +519,7 @@ export function ImpactSection({ data, slots }: { data: IssueViewData; slots: Iss
     <Panel title="Impact">
       <div className={styles.stack}>
         {rec && recField(rec, 'text') ? (
-          <div className={styles.stack}>
-            <RecMark detail={detail} rec={rec} />
-            <p className={styles.text}>{recField(rec, 'text')}</p>
-            {rec.state === 'PROPOSED' ? slots.recommendation?.(rec) : null}
-          </div>
+          <p className={styles.text}>{recField(rec, 'text')}</p>
         ) : null}
         <SourcedBlock title="Affected functionality" items={impact.functionality} render={asText} />
         <SourcedBlock title="Affected workflows" items={impact.workflows} render={asText} />
@@ -619,11 +543,6 @@ export function ImpactSection({ data, slots }: { data: IssueViewData; slots: Iss
         {impact.roles.length ? (
           <div className={styles.stack}>
             <h3 className={styles.subheading}>Who is affected ({impact.roles.length})</h3>
-            <AiMark
-              state={rec?.state ?? 'PROPOSED'}
-              model={rec?.model}
-              promptVersion={rec?.promptVersion}
-            />
             <ul className={styles.list}>
               {impact.roles.map((r, i) => (
                 <li key={i}>{r.value}</li>
@@ -757,86 +676,6 @@ export function HistorySection({ data }: { data: IssueViewData }) {
               </>
             ) : null}
           </TechnicalDetail>
-        ) : null}
-      </div>
-    </Panel>
-  )
-}
-
-// ─── 9. What to do next ──────────────────────────────────────────────────────
-
-export function PlanSection({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const { detail } = data
-  const { plan } = detail
-  const asked = requestInfoText(plan.requestInfo)
-  const recs = (['INVESTIGATION', 'MISSING_INFO'] as const)
-    .map((k) => latestRec(detail, k))
-    .filter((r): r is RecommendationView => !!r && r.state === 'PROPOSED')
-  const canAsk = controlsFor(detail).has('REQUEST_INFO')
-  const nothing =
-    !plan.investigate.length && !plan.missing.length && !plan.together.length && !asked && !canAsk
-  if (nothing) return null
-  return (
-    <Panel title="What to do next">
-      <div className={styles.stack}>
-        {plan.investigate.length ? (
-          <ol className={styles.list}>
-            {plan.investigate.map((s, i) => (
-              <li key={i}>
-                <span className={styles.stack}>
-                  <span>{s.text}</span>
-                  {s.source === 'ai' ? (
-                    <AiMark state={latestRec(detail, 'INVESTIGATION')?.state ?? 'PROPOSED'} />
-                  ) : (
-                    <span className={styles.muted}>From the report data</span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ol>
-        ) : null}
-        {recs.length ? (
-          <div className={styles.row}>
-            {recs.map((r) => (
-              <span key={r.id}>{slots.recommendation?.(r)}</span>
-            ))}
-          </div>
-        ) : null}
-
-        {plan.missing.length ? (
-          <>
-            <h3 className={styles.subheading}>Missing information</h3>
-            <ul className={styles.list}>
-              {plan.missing.map((m, i) => (
-                <li key={i}>
-                  <span className={styles.row}>
-                    {m.text}
-                    {m.source === 'ai' ? (
-                      <AiMark state={latestRec(detail, 'MISSING_INFO')?.state ?? 'PROPOSED'} />
-                    ) : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {asked ? <p className={styles.muted}>{asked}</p> : null}
-        {slots.requestInfo}
-
-        {plan.together.length ? (
-          <>
-            <h3 className={styles.subheading}>Investigate together</h3>
-            <ul className={styles.list}>
-              {plan.together.map((t) => (
-                <li key={t.issueId}>
-                  <a className={styles.link} href={`${data.portalBase}/triage/${t.issueId}`}>
-                    {t.reference}
-                  </a>
-                  : {t.reason}
-                </li>
-              ))}
-            </ul>
-          </>
         ) : null}
       </div>
     </Panel>

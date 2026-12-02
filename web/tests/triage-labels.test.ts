@@ -19,7 +19,6 @@ import {
   TriageSeverityBadge,
   TriageStatusBadge,
 } from '@/components/triage/TriageBadges'
-import { AiMark } from '@/components/triage/AiMark'
 import { BUG_SEVERITIES, TRIAGE_ISSUE_STATUSES, TRIAGE_PRIORITIES } from '@/lib/triage/types'
 
 const TONES = new Set(['neutral', 'brand', 'accent', 'success', 'warning', 'error', 'info'])
@@ -43,46 +42,22 @@ test('every status, priority and severity has a label and a known tone', () => {
   assert.deepEqual(statusLabel('SOMETHING_NEW'), { label: 'SOMETHING_NEW', tone: 'neutral' })
 })
 
-test('effective value: the person wins; the engine value is "suggested" exactly when the person has not decided', () => {
-  assert.deepEqual(effectiveValue('P1', 'P3'), { value: 'P1', suggested: false })
-  assert.deepEqual(effectiveValue(null, 'P3'), { value: 'P3', suggested: true })
-  assert.deepEqual(effectiveValue(undefined, 'LOW'), { value: 'LOW', suggested: true })
+test('effective value: the person wins, else the engine value', () => {
+  assert.equal(effectiveValue('P1', 'P3'), 'P1')
+  assert.equal(effectiveValue(null, 'P3'), 'P3')
+  assert.equal(effectiveValue(undefined, 'LOW'), 'LOW')
 })
 
-test('badges render the label, and the "suggested" marker only when asked', () => {
-  const decided = renderToStaticMarkup(createElement(TriagePriorityBadge, { priority: 'P1' }))
-  const suggested = renderToStaticMarkup(
-    createElement(TriagePriorityBadge, { priority: 'P1', suggested: true }),
-  )
-  assert.match(decided, /P1 high/)
-  assert.doesNotMatch(decided, /suggested/)
-  assert.match(suggested, /P1 high.*suggested/)
+test('badges render the label alone, with no "suggested" marker', () => {
+  const priority = renderToStaticMarkup(createElement(TriagePriorityBadge, { priority: 'P1' }))
+  assert.match(priority, /P1 high/)
   assert.match(
-    renderToStaticMarkup(
-      createElement(TriageSeverityBadge, { severity: 'CRITICAL', suggested: true }),
-    ),
-    /Critical.*suggested/,
+    renderToStaticMarkup(createElement(TriageSeverityBadge, { severity: 'CRITICAL' })),
+    /Critical/,
   )
+  assert.doesNotMatch(priority, /suggested/)
   assert.match(
     renderToStaticMarkup(createElement(TriageStatusBadge, { status: 'IN_PROGRESS' })),
     /In progress/,
   )
-})
-
-test('AiMark says AI and its state; accepted names the person; the model sits in the title', () => {
-  const proposed = renderToStaticMarkup(
-    createElement(AiMark, {
-      state: 'PROPOSED',
-      model: 'fake/model',
-      promptVersion: 'triage-analyse/2',
-    }),
-  )
-  assert.match(proposed, /AI suggestion/)
-  assert.match(proposed, /not yet confirmed/)
-  assert.match(proposed, /title="Model: fake\/model · Prompt: triage-analyse\/2"/)
-  assert.match(
-    renderToStaticMarkup(createElement(AiMark, { state: 'ACCEPTED', actorName: 'Priya' })),
-    /accepted by Priya/,
-  )
-  assert.match(renderToStaticMarkup(createElement(AiMark, { state: 'REJECTED' })), /rejected/)
 })

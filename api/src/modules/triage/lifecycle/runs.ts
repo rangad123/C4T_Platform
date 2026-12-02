@@ -9,7 +9,13 @@ import {
 import { prisma } from '../../../lib/prisma.js'
 import { logger } from '../../../lib/logger.js'
 import { normaliseReport, buildAnalysisInput } from '../ingest/index.js'
-import { placeReport, findCandidates, classifyWithAi, recordMatches } from '../match/index.js'
+import {
+  placeReport,
+  findCandidates,
+  classifyWithAi,
+  mergeConfidentDuplicates,
+  recordMatches,
+} from '../match/index.js'
 import { getTriageAi, storeRecommendations } from '../ai/index.js'
 import { notifyRunFinished } from '../notify/index.js'
 
@@ -320,6 +326,15 @@ async function runAnalyse(run: TriageRun) {
       {
         const verdicts = await classifyWithAi(subject, candidates, ai, payerId)
         await recordMatches(subject, verdicts, run.id)
+      }
+      // Reports the AI is sure are the same defect become one issue, which is then read again with both reports in it.
+      const joined = await mergeConfidentDuplicates(subject)
+      if (joined) {
+        await scheduleRun(
+          TriageRunKind.ANALYSE,
+          { projectId: run.projectId, bugId: subject, issueId: joined, payerId },
+          { settle: false },
+        )
       }
     } catch (err) {
       logger.error({ err, runId: run.id }, 'Triage AI duplicate check failed')

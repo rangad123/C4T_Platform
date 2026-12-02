@@ -665,17 +665,9 @@ export interface TriageAiKey {
 export type TriageAiKeys =
   { ok: true; chosenId: string | null; keys: TriageAiKey[] } | { ok: false; message: string }
 
-/** One step triage took, in plain words, and why. */
-export interface TriageActivityItem {
-  at: string
-  issueId: string
-  what: string
-  why: string | null
-}
-
-export interface TriageActivityView {
-  items: TriageActivityItem[]
-  truncated: boolean
+/** What triage did in a project, as a few plain paragraphs. */
+export interface TriageSummaryView {
+  paragraphs: string[]
 }
 
 export interface TriageStateView {

@@ -54,13 +54,7 @@ export function severityLabel(severity: string): Labelled {
   return SEVERITY_LABELS[severity as BugSeverity] ?? { label: severity, tone: 'neutral' }
 }
 
-/**
- * The value to show: the person's when set, else the engine's recommendation,
- * which is then marked "suggested".
- */
-export function effectiveValue<T extends string>(
-  human: T | null | undefined,
-  recommended: T,
-): { value: T; suggested: boolean } {
-  return human ? { value: human, suggested: false } : { value: recommended, suggested: true }
+/** The value to show: the person's when set, else the engine's recommendation. */
+export function effectiveValue<T extends string>(human: T | null | undefined, recommended: T): T {
+  return human ?? recommended
 }

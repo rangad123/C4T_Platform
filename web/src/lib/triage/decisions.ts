@@ -21,11 +21,6 @@ import {
 /** One entry of GET /v1/triage/assignees (A4). */
 export type Assignee = TriageAssignee
 
-/** The AI runs on the asker's own key, so only the platform side is offered it. */
-export function canAnalyse(detail: Pick<IssueDetail, 'can' | 'issue'>): boolean {
-  return detail.can.platform && detail.can.manage && detail.issue.status !== 'MERGED'
-}
-
 /** One search result in the link/merge pickers. */
 export interface PickerRow {
   id: string
@@ -174,7 +169,6 @@ export function panelShown(
   const c = controlsFor(detail)
   // P4J: JiraPanel renders on every readable issue and shows its own ?panel=jira&error= sentence.
   if (panel === 'jira') return true
-  if (panel === 'analyse') return canAnalyse(detail)
   if (panel === 'status')
     return ['CONFIRM', 'NOT_A_BUG', 'MARK_FIXED', 'SEND_RETEST', 'REOPEN'].some((k) =>
       c.has(k as Control),
@@ -182,18 +176,6 @@ export function panelShown(
   const own = PANEL_CONTROL[panel]
   if (own) return c.has(own)
   const [kind, id] = [panel.slice(0, panel.indexOf('-')), panel.slice(panel.indexOf('-') + 1)]
-  if (kind === 'rec') {
-    const rec = detail.recommendations.latest.find((r) => r.id === id)
-    return (
-      c.has('REVIEW_RECOMMENDATION') &&
-      rec?.state === 'PROPOSED' &&
-      REJECTABLE_KINDS.includes(rec.kind)
-    )
-  }
-  if (kind === 'match')
-    return (
-      c.has('REVIEW_MATCH') && detail.matches.some((m) => m.id === id && m.state === 'PROPOSED')
-    )
   if (kind === 'separate') {
     return (
       c.has('SEPARATE_REPORT') &&
@@ -203,14 +185,6 @@ export function panelShown(
   }
   return false
 }
-
-/** Accept is offered on these suggestion kinds; reject also on the plan kinds ("Not useful"). */
-export const ACCEPTABLE_KINDS: readonly string[] = ['ROOT_CAUSE', 'SUMMARY', 'IMPACT']
-export const REJECTABLE_KINDS: readonly string[] = [
-  ...ACCEPTABLE_KINDS,
-  'INVESTIGATION',
-  'MISSING_INFO',
-]
 
 // ─── Form → DecisionInput ────────────────────────────────────────────────────
 
@@ -398,19 +372,6 @@ export async function runDecision(
     return { kind: 'failed', message: failureMessage(error) }
   }
   return { kind: 'saved', action: parsed.input.action }
-}
-
-export async function runAnalysis(
-  issueId: string,
-  post: (path: string) => Promise<unknown>,
-): Promise<DecisionOutcome> {
-  try {
-    await post(`triage/issues/${encodeURIComponent(issueId)}/analyse`)
-  } catch (error) {
-    if (isIssueGone(error)) return { kind: 'gone' }
-    return { kind: 'failed', message: failureMessage(error) }
-  }
-  return { kind: 'saved', action: 'ANALYSE' }
 }
 
 /** Portal base from the session role, never from the form. */

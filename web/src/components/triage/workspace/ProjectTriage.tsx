@@ -6,10 +6,9 @@ import { Pagination } from '@/components/ds/admin/Pagination'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
 import { TriageAllButton, TriageBatchProgress } from '@/components/triage/run/TriageControls'
-import { formatDateTime } from '@/lib/admin/format'
 import type { SessionUser } from '@/lib/api/types'
 import { statusLabel } from '@/lib/triage/labels'
-import { statesByIssue, summaryLines, toTriage } from '@/lib/triage/run'
+import { statesByIssue, toTriage } from '@/lib/triage/run'
 import { TRIAGE_ISSUE_STATUSES } from '@/lib/triage/types'
 import { backlogColumns } from './backlog-columns'
 import { loadAiKeys, loadWorkspace } from './load'
@@ -104,41 +103,17 @@ export async function ProjectTriage({
         }
       >
         <TriageBatchProgress progress={view?.progress ?? null} />
-        {summary ? (
-          <ul className={styles.summary}>
-            {summaryLines(summary, canRun).map((line) => (
-              <li key={line}>{line}</li>
+        {'ok' in data.summary ? (
+          <div className={styles.summary}>
+            {data.summary.ok.paragraphs.map((text) => (
+              <p key={text} className={styles.paragraph}>
+                {text}
+              </p>
             ))}
-            {summary.lastAnalysedAt ? (
-              <li className={styles.muted}>
-                Last AI analysis {formatDateTime(summary.lastAnalysedAt)}.
-              </li>
-            ) : null}
-          </ul>
+          </div>
         ) : (
           <p className={styles.muted}>Couldn&apos;t load the summary. Refresh in a moment.</p>
         )}
-        {'ok' in data.activity && data.activity.ok.items.length > 0 ? (
-          <>
-            <h3 className={styles.subheading}>What triage did, and why</h3>
-            <ul className={styles.activity}>
-              {data.activity.ok.items.map((item, i) => (
-                <li key={`${item.at}-${i}`}>
-                  <a className={styles.link} href={`/app/${portal}/triage/${item.issueId}`}>
-                    {item.what}
-                  </a>
-                  <span className={styles.muted}>
-                    {formatDateTime(item.at)}
-                    {item.why ? ` · Why: ${item.why}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {data.activity.ok.truncated ? (
-              <p className={styles.muted}>Showing the latest {data.activity.ok.items.length}.</p>
-            ) : null}
-          </>
-        ) : null}
       </Panel>
 
       <ListFilters

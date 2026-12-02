@@ -21,40 +21,6 @@ export function triageAllQuestion(s: TriageStateView['summary'], picker: boolean
   )
 }
 
-/** What triage has done in a project, one plain sentence per line. */
-export function summaryLines(s: TriageStateView['summary'], canRun: boolean): string[] {
-  const grouped = s.reports - s.issues
-  const lines = [
-    s.reports === 0
-      ? 'No reports have been triaged yet.'
-      : `${plural(s.reports, 'report')} triaged into ${plural(s.issues, 'issue')}` +
-        (grouped > 0 ? `, ${grouped} grouped as duplicates.` : '.'),
-  ]
-  if (s.reports > 0) {
-    lines.push(`AI analysis is done for ${s.analysed} of ${s.reports}.`)
-    const unchanged = s.analysed - s.changed
-    if (unchanged > 0) {
-      lines.push(
-        `${unchanged} triaged and unchanged${canRun ? ': Triage all leaves them alone.' : '.'}`,
-      )
-    }
-    lines.push(
-      s.possibleDuplicates > 0
-        ? `${plural(s.possibleDuplicates, 'possible duplicate')} to review.`
-        : 'No possible duplicates to review.',
-    )
-  }
-  if (s.running > 0) lines.push(`${plural(s.running, 'report')} being triaged now.`)
-  if (s.failed > 0) {
-    lines.push(
-      `${s.failed} in an issue, but the AI analysis failed${s.failureReason ? `: ${s.failureReason}` : '.'}${canRun ? ' Triage all tries them again.' : ''}`,
-    )
-  }
-  if (s.changed > 0) lines.push(`${s.changed} updated since being triaged.`)
-  if (s.notTriaged > 0) lines.push(`${plural(s.notTriaged, 'report')} not triaged yet.`)
-  return lines
-}
-
 const RANK: Record<BugTriageState['state'], number> = {
   running: 4,
   failed: 3,

@@ -18,7 +18,6 @@ import {
   progressSignature,
   safeBack,
   statesByIssue,
-  summaryLines,
   toTriage,
   triageAllQuestion,
 } from '@/lib/triage/run'
@@ -42,28 +41,13 @@ const summary: TriageStateView['summary'] = {
   lastAnalysedAt: null,
 }
 
-test('the summary says what triage did; Triage all counts new, updated and failed reports', () => {
-  assert.deepEqual(summaryLines(summary, true), [
-    '7 reports triaged into 6 issues, 1 grouped as duplicates.',
-    'AI analysis is done for 5 of 7.',
-    '4 triaged and unchanged: Triage all leaves them alone.',
-    '2 possible duplicates to review.',
-    '2 in an issue, but the AI analysis failed: The AI key was refused. Triage all tries them again.',
-    '1 updated since being triaged.',
-    '3 reports not triaged yet.',
-  ])
-  assert.match(
-    summaryLines(summary, false).join(' '),
-    /4 triaged and unchanged\. .*failed: The AI key was refused\.(?! Open)/,
-  ) // nothing offers what the reader cannot do
+test('Triage all counts new, updated and failed reports, and says what it leaves alone', () => {
   assert.equal(toTriage(summary), 6) // 3 new, 1 updated and 2 whose analysis failed
   assert.match(triageAllQuestion(summary, false), /using your AI key\? The 4 already/) // no picker, nothing above to point at
   assert.equal(
     triageAllQuestion(summary, true),
     'Triage 3 new reports, 1 updated report and 2 reports whose AI analysis failed using the AI key chosen above? The 4 already triaged will be left alone.',
   )
-  const none = { ...summary, reports: 0, issues: 0, failed: 0, changed: 0, notTriaged: 0 }
-  assert.deepEqual(summaryLines(none, true), ['No reports have been triaged yet.'])
 })
 
 test('an issue shows the most pressing state among its reports', () => {

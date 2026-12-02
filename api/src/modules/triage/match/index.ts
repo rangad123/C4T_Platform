@@ -10,6 +10,7 @@ export {
   findCandidates,
   placeReport,
   recordMatches,
+  mergeConfidentDuplicates,
   classifyWithAi,
   type CompareAi,
   type BuildAnalysisInput,

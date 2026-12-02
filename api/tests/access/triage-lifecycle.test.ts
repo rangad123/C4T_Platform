@@ -87,6 +87,7 @@ vi.mock('../../src/modules/triage/match/index.js', async () => {
     findCandidates: () => Promise.resolve([]),
     classifyWithAi: () => Promise.resolve([]),
     recordMatches: () => Promise.resolve(undefined),
+    mergeConfidentDuplicates: () => Promise.resolve(null),
   }
 })
 

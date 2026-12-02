@@ -40,8 +40,9 @@ describe('mergeAiVerdicts', () => {
     expect(v!.signals).toEqual([
       { signal: 'semantic', detail: expect.stringContaining('pay button') },
     ])
-    expect(v!.explanation).toMatch(/AI suggestion/)
-    expect(v!.explanation).toMatch(/person should confirm/)
+    // The explanation is the model's reason, read by people: no tag, no instruction.
+    expect(v!.explanation).toContain('pay button')
+    expect(v!.explanation).not.toMatch(/AI suggestion|person should confirm/)
   })
 
   it('raises a related pair and keeps its deterministic signals', () => {

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { prisma } from '../../src/lib/prisma.js'
-import { DUPLICATE_CHECK_FAILED } from '../../src/modules/triage/lifecycle/runs.js'
 import { resetDatabase } from '../helpers/fixtures.js'
 import {
   AI_MESSAGES,
@@ -205,40 +204,85 @@ describe('triage on request', () => {
     expect((await view()).progress).toBeNull()
   })
 
-  it('says what was done and why, newest first; a customer is not told what failed', async () => {
-    const mine = (await c.admin.get(`/v1/triage/activity?projectId=${project()}`).expect(200)).body
-      .data.items as { what: string; why: string | null }[]
-    const text = mine.map((i) => `${i.what} ${i.why ?? ''}`).join('\n')
-    expect(text).toMatch(/became its own issue/)
-    expect(text).toMatch(/AI analysed TRI-[\d-]+: suggested severity \w+, priority P\d/)
-    expect(text).toContain(AI_MESSAGES.NO_KEY)
-    expect(text).toMatch(/did not run/)
-    // A saved analysis whose duplicate check failed: the platform is told, the customer is not.
-    const done = await prisma.triageRun.findFirstOrThrow({
-      where: { projectId: project(), kind: 'ANALYSE', status: 'DONE', message: null },
-    })
-    await prisma.triageRun.update({
-      where: { id: done.id },
-      data: { message: DUPLICATE_CHECK_FAILED },
-    })
-    const note = (items: { why: string | null }[]) =>
-      items.some((i) => i.why?.includes('duplicate check'))
+  it('summarises what triage did in a few plain paragraphs, with no dates or references; a customer is not told what is pending', async () => {
+    const waiting = await file({ ...UPI_500.vague, title: 'Not triaged yet for the summary' })
+    const read = async (client: typeof c.admin) =>
+      (await client.get(`/v1/triage/summary?projectId=${project()}`).expect(200)).body.data
+        .paragraphs as string[]
+    const mine = await read(c.admin)
+    expect(mine.length).toBeLessThanOrEqual(4)
+    expect(mine[0]).toMatch(/^I read \d+ reports? and organised them into \d+ issues?\./)
+    expect(mine[0]).toMatch(/description with the likely cause, the impact and what to do next/)
+    expect(mine.join('\n')).not.toMatch(/TRI-|BUG-|\b20\d\d\b/)
+    expect(mine.at(-1)).toMatch(/Still to do: 1 report not triaged yet/)
 
-    const theirs = (await c.customerA.get(`/v1/triage/activity?projectId=${project()}`).expect(200))
-      .body.data.items as { what: string; why: string | null }[]
-    const seen = theirs.map((i) => `${i.what} ${i.why ?? ''}`).join('\n')
-    expect(seen).toMatch(/AI analysed/)
-    expect(seen).not.toContain(AI_MESSAGES.NO_KEY)
-    expect(seen).not.toMatch(/did not run/)
-    expect(note(theirs)).toBe(false)
+    const theirs = await read(c.customerA)
+    expect(theirs.join('\n')).not.toMatch(/Still to do|failed|not triaged/)
+    await c.tester.get(`/v1/triage/summary?projectId=${project()}`).expect(404)
+    await prisma.bug.update({ where: { id: waiting }, data: { deletedAt: new Date() } })
+  })
+
+  it('merges a duplicate the AI is sure of, reads the issue again with both reports, and leaves a less sure one proposed', async () => {
+    const original = await file(UPI_500.first)
+    await start()
+    const issueOf = async (bugId: string) =>
+      (await prisma.triageIssueReport.findUniqueOrThrow({ where: { bugId } })).issueId
+    const sameAs =
+      (confidence: number) => (_r: unknown, candidates: { reports: { bugId: string }[] }[]) =>
+        candidates
+          .filter((x) => x.reports[0]!.bugId === original)
+          .map(() => ({
+            candidateBugId: original,
+            kind: 'LIKELY_DUPLICATE' as const,
+            confidence,
+            explanation: 'Both describe the UPI payment failing at checkout.',
+            evidence: [{ type: 'bug' as const, id: original, field: 'title' }],
+          }))
+
+    // Not sure enough: it stays a proposal and its own issue.
+    ai.compareScript = sameAs(70)
+    const unsure = await file({ ...UPI_500.vague, title: 'UPI pay broken at checkout (unsure)' })
+    await start()
+    expect(await issueOf(unsure)).not.toBe(await issueOf(original))
+    expect((await prisma.triageMatch.findFirstOrThrow({ where: { bugId: unsure } })).state).toBe(
+      'PROPOSED',
+    )
+
+    // A proposal the AI was already sure of before pairs merged by themselves: Triage all merges it.
+    await prisma.triageMatch.updateMany({ where: { bugId: unsure }, data: { confidence: 90 } })
+    await start()
+    expect(await issueOf(unsure)).toBe(await issueOf(original))
+    expect((await prisma.triageMatch.findFirstOrThrow({ where: { bugId: unsure } })).state).toBe(
+      'ACCEPTED',
+    )
+
+    // Sure: it joins the issue of the report it repeats, with no click.
+    ai.compareScript = sameAs(92)
+    const sure = await file({ ...UPI_500.vague, title: 'UPI pay broken at checkout (sure)' })
+    const before = ai.calls.length
+    await start()
+    const target = await issueOf(original)
+    expect(await issueOf(sure)).toBe(target)
+    const match = await prisma.triageMatch.findFirstOrThrow({ where: { bugId: sure } })
+    expect(match).toMatchObject({ state: 'ACCEPTED', decidedById: null })
+    const left = await prisma.triageIssue.findFirstOrThrow({
+      where: { reports: { none: {} }, projectId: project(), status: 'MERGED' },
+    })
+    expect(left.status).toBe('MERGED')
+    // The merged issue was read again with both reports in it.
     expect(
-      note(
-        (await c.admin.get(`/v1/triage/activity?projectId=${project()}`).expect(200)).body.data
-          .items,
-      ),
+      ai.calls
+        .slice(before)
+        .some(
+          (x) => x.task === 'analyse' && x.bugIds.includes(original) && x.bugIds.includes(sure),
+        ),
     ).toBe(true)
-    await prisma.triageRun.update({ where: { id: done.id }, data: { message: null } })
-    await c.tester.get(`/v1/triage/activity?projectId=${project()}`).expect(404)
+    expect((await stateOf(sure)).state).toBe('done')
+    const summary = (
+      await c.admin.get(`/v1/triage/summary?projectId=${project()}`).expect(200)
+    ).body.data.paragraphs.join('\n')
+    expect(summary).toMatch(/described the same problem as .*, so I merged them into one issue\./)
+    ai.reset()
   })
 
   it('a report whose placement failed is new again', async () => {

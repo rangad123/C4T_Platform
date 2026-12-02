@@ -3,7 +3,7 @@ import { serverFetch, serverFetchOrNull, serverFetchPage } from '@/lib/api/serve
 import { ApiError, type PageMeta } from '@/lib/api/types'
 import type {
   IssueListRow,
-  TriageActivityView,
+  TriageSummaryView,
   TriageAiKeys,
   TriageStateView,
 } from '@/lib/triage/types'
@@ -24,7 +24,7 @@ async function guard<T>(fn: () => Promise<T>): Promise<Loaded<T>> {
 
 export interface WorkspaceData {
   state: Loaded<TriageStateView>
-  activity: Loaded<TriageActivityView>
+  summary: Loaded<TriageSummaryView>
   backlog: Loaded<{ items: IssueListRow[]; meta: PageMeta }>
 }
 
@@ -32,10 +32,10 @@ export interface WorkspaceData {
 export async function loadWorkspace(
   q: WorkspaceQuery & { projectId: string },
 ): Promise<WorkspaceData> {
-  const [state, activity, backlog] = await Promise.all([
+  const [state, summary, backlog] = await Promise.all([
     loadTriageState(q.projectId),
     guard(() =>
-      serverFetch<TriageActivityView>('triage/activity', { query: { projectId: q.projectId } }),
+      serverFetch<TriageSummaryView>('triage/summary', { query: { projectId: q.projectId } }),
     ),
     guard(async () => {
       const res = await serverFetchPage<IssueListRow>('triage/issues', { query: apiQuery(q) })
@@ -52,7 +52,7 @@ export async function loadWorkspace(
       }
     }),
   ])
-  return { state, activity, backlog }
+  return { state, summary, backlog }
 }
 
 /** Where each report of the project stands, and what triage has done. */

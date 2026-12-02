@@ -42,17 +42,16 @@ export function mergeAiVerdicts(offered: Verdict[], items: AiCompareItem[]): Ver
     const raw = Number.isFinite(item.confidence) ? Math.round(item.confidence) : 0
     const confidence = Math.max(0, Math.min(kind === 'LIKELY_DUPLICATE' ? 89 : 60, raw))
     const signals: MatchSignal[] = [...base.signals, { signal: 'semantic', detail: rationale }]
-    const label = kind === 'LIKELY_DUPLICATE' ? 'Likely duplicate' : 'Related'
     const facts = base.signals.length
       ? ` Shared facts: ${base.signals.map((s) => s.signal).join(', ')}.`
-      : ' No shared technical facts; a person should confirm.'
+      : ''
     out.push({
       candidateBugId: item.candidateBugId,
       kind,
       method: 'AI',
       confidence,
       signals,
-      explanation: `${label} (AI suggestion): ${rationale}${facts}`,
+      explanation: `${rationale}${facts}`,
     })
   }
   return out

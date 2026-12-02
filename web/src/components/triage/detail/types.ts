@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { EvidenceIndex } from '@/lib/triage/evidence'
-import type { IssueDetail, MatchView, RecommendationView } from '@/lib/triage/types'
+import type { IssueDetail } from '@/lib/triage/types'
 
 /** The GET /v1/bugs/:id fields the issue page shows (the bug route's own access checks apply). */
 export interface TriageBugRead {
@@ -62,12 +62,7 @@ export interface IssueSlots {
   /** The next-action bar (status decisions plus "More actions": link, merge, edit). */
   status?: ReactNode
   assign?: ReactNode
-  /** "Triage again", in the triage summary. */
-  analyse?: ReactNode
   severityPriority?: ReactNode
-  requestInfo?: ReactNode
-  recommendation?: (rec: RecommendationView) => ReactNode
-  match?: (match: MatchView) => ReactNode
   report?: (bugId: string) => ReactNode
   /** Phase 4: P4X "Seen in other projects", P4R "Fix verification", P4J Jira panel (aside). */
   elsewhere?: ReactNode

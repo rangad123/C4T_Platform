@@ -32,14 +32,14 @@ export function backlogColumns(
       key: 'priority',
       header: 'Priority',
       render: (r) => (
-        <TriagePriorityBadge priority={effectiveValue(r.priority, r.recommended.priority).value} />
+        <TriagePriorityBadge priority={effectiveValue(r.priority, r.recommended.priority)} />
       ),
     },
     {
       key: 'severity',
       header: 'Severity',
       render: (r) => (
-        <TriageSeverityBadge severity={effectiveValue(r.severity, r.recommended.severity).value} />
+        <TriageSeverityBadge severity={effectiveValue(r.severity, r.recommended.severity)} />
       ),
     },
     { key: 'assignee', header: 'Assigned to', render: (r) => r.assignee?.name ?? 'Unassigned' },

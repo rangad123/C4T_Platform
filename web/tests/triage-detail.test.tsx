@@ -6,15 +6,12 @@ import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   ActivitySection,
-  CauseSection,
+  DescriptionSection,
   HistorySection,
   ImpactSection,
   MatchesSection,
-  PlanSection,
-  TriageDoneSection,
   ReportsSection,
   ReproduceSection,
-  SummarySection,
 } from '@/components/triage/detail/IssueSections'
 import { IssueView } from '@/components/triage/detail/IssueView'
 import { decisionSentence } from '@/components/triage/detail/text'
@@ -261,115 +258,76 @@ function view(detail: IssueDetail, bugs: TriageBugRead[] = []): IssueViewData {
 }
 
 const html = (el: ReactElement) => renderToStaticMarkup(el)
-const marks = (s: string) => (s.match(/data-ai-mark="/g) ?? []).length
 const none: IssueSlots = {}
 
-// ─── AI marking ──────────────────────────────────────────────────────────────
+// ─── Description ─────────────────────────────────────────────────────────────
 
-test('an AI summary carries the AI mark; a person-written summary does not', () => {
-  const ai = makeDetail({
-    recommendations: { latest: [rec('SUMMARY', { text: 'Payment fails at UPI.' })], history: [] },
-  })
-  const out = html(<SummarySection data={view(ai)} slots={none} />)
-  assert.match(out, /Payment fails at UPI\./)
-  assert.match(out, /data-ai-mark="PROPOSED"/)
-  assert.match(out, /AI suggestion/)
-
-  const human = makeDetail({}, { summary: 'Written by the PM.' })
-  const out2 = html(<SummarySection data={view(human)} slots={none} />)
-  assert.match(out2, /Written by the PM\./)
-  assert.equal(marks(out2), 0)
-})
-
-test('an accepted AI summary stays marked as AI, "accepted by" the person who accepted it', () => {
-  const r = rec('SUMMARY', { text: 'Payment fails at UPI.' }, { state: 'ACCEPTED' })
-  const d = makeDetail(
-    {
-      recommendations: { latest: [r], history: [] },
-      decisions: [decision({ action: 'ACCEPT_RECOMMENDATION', recommendationId: r.id })],
-    },
-    { summary: 'Payment fails at UPI.' },
-  )
-  const out = html(<SummarySection data={view(d)} slots={none} />)
-  assert.match(out, /data-ai-mark="ACCEPTED"/)
-  assert.match(out, /accepted by Priya Manager/)
-})
-
-test('an AI root cause is marked; a person-written cause is not, and the AI one stays reviewable beside it', () => {
-  const r = rec('ROOT_CAUSE', { hypothesis: 'Null UPI handle.', component: 'payments' })
-  const ai = makeDetail({ recommendations: { latest: [r], history: [] } })
-  const out = html(<CauseSection data={view(ai)} slots={none} />)
-  assert.match(out, /Null UPI handle\./)
-  assert.match(out, /data-ai-mark="PROPOSED"/)
-
-  const human = makeDetail({}, { rootCause: 'The gateway timeout is 2 s.' })
-  assert.equal(marks(html(<CauseSection data={view(human)} slots={none} />)), 0)
-
-  const both = makeDetail(
-    { recommendations: { latest: [r], history: [] } },
-    { rootCause: 'The gateway timeout is 2 s.' },
-  )
-  const reviewed: string[] = []
-  const out3 = html(
-    <CauseSection
-      data={view(both)}
-      slots={{ recommendation: (x) => (reviewed.push(x.id), null) }}
-    />,
-  )
-  assert.match(out3, /The gateway timeout is 2 s\./)
-  assert.equal(marks(out3), 1, 'only the AI alternative is marked')
-  assert.deepEqual(reviewed, [r.id])
-})
-
-test('a non-AI recommendation is never marked as AI', () => {
+test('one Description holds what is happening, the likely cause and what to do next, with no AI marking', () => {
   const d = makeDetail({
     recommendations: {
-      latest: [rec('SUMMARY', { text: 'From rules.' }, { source: 'SYSTEM' })],
+      latest: [
+        rec('SUMMARY', { text: 'Payment fails at UPI.' }),
+        rec('ROOT_CAUSE', { hypothesis: 'Null UPI handle.', component: 'payments' }),
+      ],
       history: [],
     },
   })
-  assert.equal(marks(html(<SummarySection data={view(d)} slots={none} />)), 0)
+  const out = html(<DescriptionSection data={view(d)} />)
+  assert.equal((out.match(/<h2/g) ?? []).length, 1, 'one panel')
+  assert.match(out, />Description</)
+  assert.match(out, /What is happening[\s\S]*Payment fails at UPI\./)
+  assert.match(out, /Likely cause[\s\S]*Null UPI handle\./)
+  assert.match(out, /Component: payments/)
+  assert.match(out, /What to do next[\s\S]*Read the payment logs/)
+  assert.match(out, /<summary>Why<\/summary>/, 'the reasoning stays, closed')
+  assert.doesNotMatch(out, /data-ai-mark|AI suggestion|not yet confirmed|suggested/i)
 })
 
-test('an AI match is marked, a system match is not; rejected matches are not shown as current', () => {
+test('a person-written summary and cause win over the AI text', () => {
+  const d = makeDetail(
+    {
+      recommendations: {
+        latest: [
+          rec('SUMMARY', { text: 'The AI text.' }),
+          rec('ROOT_CAUSE', { hypothesis: 'AI cause.' }),
+        ],
+        history: [],
+      },
+    },
+    { summary: 'Written by the PM.', rootCause: 'The gateway timeout is 2 s.' },
+  )
+  const out = html(<DescriptionSection data={view(d)} />)
+  assert.match(out, /Written by the PM\./)
+  assert.match(out, /The gateway timeout is 2 s\./)
+  assert.doesNotMatch(out, /The AI text\.|AI cause\./)
+})
+
+test('a merged match says Merged, a rejected one is not shown, and nothing offers to accept or reject', () => {
   const d = makeDetail({
     matches: [
-      match({ id: 'mAi' }),
-      match({ id: 'mSys', method: 'SYSTEM', kind: 'EXACT_DUPLICATE', explanation: 'Same error.' }),
+      match({ id: 'mAi', state: 'ACCEPTED' }),
       match({ id: 'mRej', state: 'REJECTED', explanation: 'Rejected one.' }),
     ],
   })
-  const out = html(<MatchesSection data={view(d)} slots={none} />)
-  assert.equal(marks(out), 1)
+  const out = html(<MatchesSection data={view(d)} />)
   assert.match(out, /Likely duplicate/)
   assert.match(out, /81%/)
   assert.match(out, /BUG-2 and BUG-1/)
-  assert.doesNotMatch(out, /Rejected one\./)
+  assert.match(out, /Merged/)
+  assert.doesNotMatch(out, /Rejected one\.|data-ai-mark|Accept|Reject/)
 })
 
-test('an AI plan step is marked; a data lead reads "From the report data"', () => {
-  const out = html(<PlanSection data={view(makeDetail())} slots={none} />)
-  assert.equal(marks(out), 1)
-  assert.match(out, /From the report data/)
-})
-
-// ─── Recommendation ──────────────────────────────────────────────────────────
-
-test('a person-set priority reads "Set by a person; the suggestion was P2"', () => {
-  const d = makeDetail({}, { priority: 'P1' })
-  d.assessment = {
-    ...d.assessment,
-    recommended: { ...d.assessment.recommended, priority: 'P2' },
-    effective: { ...d.assessment.effective, priority: 'P1', source: 'human' },
-  }
-  assert.match(
-    html(<TriageDoneSection data={view(d)} slots={none} />),
-    /Priority P1\. Set by a person; the suggestion was P2\./,
-  )
+test('the issue page has no Triage summary, no Triage again and no AI tags', () => {
+  const d = makeDetail({
+    recommendations: { latest: [rec('SUMMARY', { text: 'Payment fails at UPI.' })], history: [] },
+    matches: [match({})],
+  })
+  const out = html(<IssueView data={view(d)} slots={none} />)
   assert.doesNotMatch(
-    html(<TriageDoneSection data={view(makeDetail())} slots={none} />),
-    /Set by a person/,
+    out,
+    /Triage summary|Triage again|data-ai-mark|AI suggestion|not yet confirmed/,
   )
+  assert.match(out, /Payment fails at UPI\./)
 })
 
 // ─── Reproduce and reports ───────────────────────────────────────────────────
@@ -415,27 +373,24 @@ test('each report shows how it joined, its comments, and a link to comment on th
 // ─── Impact ──────────────────────────────────────────────────────────────────
 
 test('impact shows only what it holds; not-yet-reported builds are never "unaffected"', () => {
-  assert.equal(html(<ImpactSection data={view(makeDetail())} slots={none} />), '')
+  assert.equal(html(<ImpactSection data={view(makeDetail())} />), '')
 
   const d = makeDetail()
   d.impact = { ...d.impact, environments: { reportedOn: [], notYetReportedOn: ['Safari / iOS'] } }
-  const out = html(<ImpactSection data={view(d)} slots={none} />)
+  const out = html(<ImpactSection data={view(d)} />)
   assert.match(out, /Not reported on yet \(worth retesting\) \(1\)/)
   assert.match(out, /Safari \/ iOS/)
   assert.doesNotMatch(out, /unaffected|No data|\(0\)/i)
 })
 
 test('no test-case block without test cases (readers without testcase.read get none)', () => {
-  assert.doesNotMatch(
-    html(<ImpactSection data={view(makeDetail())} slots={none} />),
-    /impact-tests/,
-  )
+  assert.doesNotMatch(html(<ImpactSection data={view(makeDetail())} />), /impact-tests/)
   const d = makeDetail()
   d.impact = {
     ...d.impact,
     testCases: [{ id: 'tc1', title: 'Pay with UPI', feature: 'Checkout', relation: 'linked' }],
   }
-  const out = html(<ImpactSection data={view(d)} slots={none} />)
+  const out = html(<ImpactSection data={view(d)} />)
   assert.match(out, /impact-tests/)
   assert.match(out, /Pay with UPI/)
 })
@@ -543,45 +498,11 @@ test('the decision list shows the note verbatim, "Automatic" for system rows, ne
   assert.match(out, /Priya Manager/)
 })
 
-test('the triage summary says why the AI analysis failed, in view', () => {
-  const d = makeDetail({
-    runs: [
-      {
-        id: 'r1',
-        projectId: 'p1',
-        kind: 'ANALYSE',
-        bugId: 'bugA',
-        issueId: 'i1',
-        requestedById: null,
-        payerId: null,
-        status: 'BLOCKED',
-        message: 'The project manager has no AI key.',
-        model: null,
-        promptVersion: null,
-        startedAt: null,
-        finishedAt: T,
-        createdAt: T,
-      },
-    ],
-  })
-  const out = html(<TriageDoneSection data={view(d)} slots={none} />)
-  assert.match(out, /2 reports grouped into this issue\./)
-  assert.match(out, /AI analysis failed\. The project manager has no AI key\./)
-  assert.match(out, /Suggested priority P/)
-  assert.doesNotMatch(out, /duplicate/i, 'duplicates are not reported for a failed analysis')
-})
-
 // ─── Slots ───────────────────────────────────────────────────────────────────
 
-test('the view places every decision slot, and offers review only on PROPOSED suggestions', () => {
-  const proposed = rec('ROOT_CAUSE', { hypothesis: 'Null handle.' })
-  const accepted = rec('SUMMARY', { text: 'Fails.' }, { state: 'ACCEPTED' })
-  const d = makeDetail(
-    { recommendations: { latest: [proposed, accepted], history: [] }, matches: [match({})] },
-    { summary: 'Fails.' },
-  )
+test('the view places every decision slot', () => {
+  const d = makeDetail({ matches: [match({})] })
   const tag = (name: string) => <i data-slot={name} />
-  const reviewed: string[] = []
   const out = html(
     <IssueView
       data={view(d)}
@@ -590,9 +511,6 @@ test('the view places every decision slot, and offers review only on PROPOSED su
         status: tag('status'),
         assign: tag('assign'),
         severityPriority: tag('severityPriority'),
-        requestInfo: tag('requestInfo'),
-        recommendation: (r) => (reviewed.push(r.id), tag(`rec-${r.kind}`)),
-        match: (m) => tag(`match-${m.id}`),
         report: (id) => tag(`report-${id}`),
       }}
     />,
@@ -602,25 +520,28 @@ test('the view places every decision slot, and offers review only on PROPOSED su
     'status',
     'assign',
     'severityPriority',
-    'requestInfo',
-    'match-m1',
     'report-bugA',
     'report-bugB',
-    'rec-ROOT_CAUSE',
   ]) {
     assert.match(out, new RegExp(`data-slot="${s}"`), s)
   }
-  assert.deepEqual(reviewed, [proposed.id], 'an accepted suggestion gets no review control')
 })
 
 // ─── Simplified layout (KEEP-CUT 2a) ─────────────────────────────────────────
 
-test('the triage summary comes first; empty sections are left out', () => {
+test('the description comes first; empty sections are left out', () => {
   const out = html(<IssueView data={view(makeDetail())} slots={none} />)
   const at = (t: string) => out.indexOf(`>${t}</h2>`)
-  assert.ok(at('Triage summary') >= 0)
-  for (const t of ['How to reproduce', 'Activity']) assert.ok(at(t) > at('Triage summary'), t)
-  for (const t of ['What is happening', 'Likely cause', 'Impact', 'History', 'Possible duplicates'])
-    assert.equal(at(t), -1, `${t} has nothing to say`)
+  assert.ok(at('Description') >= 0)
+  for (const t of ['How to reproduce', 'Activity']) assert.ok(at(t) > at('Description'), t)
+  for (const t of [
+    'Triage summary',
+    'What is happening',
+    'Likely cause',
+    'Impact',
+    'History',
+    'Possible duplicates',
+  ])
+    assert.equal(at(t), -1, `${t} is not a section of its own`)
   assert.doesNotMatch(out, /Recommendation|confident|How this was worked out|AI runs/)
 })

@@ -79,23 +79,13 @@ async function everything(c: DecisionContext): Promise<string> {
       <d.NextActions ctx={c} />
       <d.SeverityPriorityControls ctx={c} />
       <d.AssignControl ctx={c} />
-      <d.RecommendationReview ctx={c} rec={c.detail.recommendations.latest[0]!} />
-      <d.MatchReview ctx={c} match={c.detail.matches[0]!} />
       <d.ReportControls ctx={c} bugId="b1" />
       <d.RequestInfoControl ctx={c} />
     </>,
   )
 }
 
-const PLATFORM_ACTIONS = [
-  'SET_SEVERITY',
-  'SET_PRIORITY',
-  'ASSIGN',
-  'ACCEPT_RECOMMENDATION',
-  'REJECT_RECOMMENDATION',
-  'ACCEPT_MATCH',
-  'REJECT_MATCH',
-]
+const PLATFORM_ACTIONS = ['SET_SEVERITY', 'SET_PRIORITY', 'ASSIGN']
 const PLATFORM_LABELS = [
   'Set severity',
   'Set priority',
@@ -318,10 +308,4 @@ test('the bar says where the issue stands, with the reason behind it', async () 
   } as unknown as IssueDetail
   assert.match(html(<d.NextActions ctx={r} />), /Waiting for the retest: 1 of 2 reports verified\./)
   assert.match(html(<d.NextActions ctx={at(true, 'NEW')} />), /Waiting for a decision\./)
-})
-
-test('Triage again is offered to the platform side only', async () => {
-  const d = await load()
-  assert.equal(html(<d.AnalyseControl ctx={ctx(false)} />), '')
-  assert.match(html(<d.AnalyseControl ctx={ctx(true)} />), /Triage again/)
 })

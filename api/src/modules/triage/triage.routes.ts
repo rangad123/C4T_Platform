@@ -29,7 +29,7 @@ triageRouter.get('/issues', validate({ query: listIssuesQuery }), controller.lis
 triageRouter.get('/issues/:id', controller.getIssue)
 triageRouter.get('/insights', validate({ query: insightsQuery }), controller.getInsights)
 triageRouter.get('/state', validate({ query: stateQuery }), controller.getState)
-triageRouter.get('/activity', validate({ query: stateQuery }), controller.getTriageActivity)
+triageRouter.get('/summary', validate({ query: stateQuery }), controller.getTriageSummary)
 triageRouter.get('/ai-keys', validate({ query: stateQuery }), controller.aiKeys)
 triageRouter.post('/start', validate({ body: startBody }), controller.start)
 triageRouter.get('/report', validate({ query: reportQuery }), controller.getReport)

@@ -17,12 +17,9 @@ import { Field } from '@/components/ds/forms/Field'
 import { Input } from '@/components/ds/forms/Input'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
-import { analyse, decide } from '@/lib/triage/decision-actions'
+import { decide } from '@/lib/triage/decision-actions'
 import {
-  ACCEPTABLE_KINDS,
   DECISION_NOTICES,
-  REJECTABLE_KINDS,
-  canAnalyse,
   clip,
   controlsFor,
   nextAction,
@@ -32,11 +29,7 @@ import {
 } from '@/lib/triage/decisions'
 import { statusLine } from '@/components/triage/detail/text'
 import { PRIORITY_LABELS, SEVERITY_LABELS } from '@/lib/triage/labels'
-import type { IssueDetail } from '@/lib/triage/types'
 import styles from './decisions.module.css'
-
-type Rec = IssueDetail['recommendations']['latest'][number]
-type Match = IssueDetail['matches'][number]
 
 const SEVERITY_OPTIONS = Object.entries(SEVERITY_LABELS).map(([value, l]) => ({
   value,
@@ -148,27 +141,6 @@ function NoteField({ label, required }: { label: string; required?: boolean }) {
     <IdField label={label} required={required}>
       {(id) => <Textarea id={id} name="note" rows={3} maxLength={2000} />}
     </IdField>
-  )
-}
-
-// ─── AI analysis ─────────────────────────────────────────────────────────────
-
-/** Repeats triage for this issue. The summary above it says how the last one went. */
-export function AnalyseControl({ ctx }: { ctx: DecisionContext }) {
-  const { detail } = ctx
-  if (!canAnalyse(detail)) return null
-  return (
-    <div className={styles.panel} data-panel="analyse">
-      <PanelError ctx={ctx} panel="analyse" />
-      <form action={analyse} className={styles.form}>
-        <input type="hidden" name="issueId" value={detail.issue.id} />
-        <input type="hidden" name="projectId" value={detail.issue.projectId} />
-        <SubmitButton size="sm" variant="secondary" iconLeft="refresh-cw">
-          Triage again
-        </SubmitButton>
-      </form>
-      <p className={styles.muted}>It uses your own AI key.</p>
-    </div>
   )
 }
 
@@ -388,73 +360,6 @@ export function AssignControl({ ctx, inBar = false }: { ctx: DecisionContext; in
           Assign
         </SubmitButton>
       </DecisionForm>
-    </div>
-  )
-}
-
-// ─── Suggestions (sections 1, 6, 7, 9) ───────────────────────────────────────
-
-/** Accept or reject one suggestion that is still PROPOSED. */
-export function RecommendationReview({ ctx, rec }: { ctx: DecisionContext; rec: Rec }) {
-  const c = controlsFor(ctx.detail)
-  if (
-    !c.has('REVIEW_RECOMMENDATION') ||
-    rec.state !== 'PROPOSED' ||
-    !REJECTABLE_KINDS.includes(rec.kind)
-  )
-    return null
-  const panel = `rec-${rec.id}`
-  const acceptable = ACCEPTABLE_KINDS.includes(rec.kind)
-  const writable = rec.kind === 'ROOT_CAUSE' || rec.kind === 'SUMMARY'
-  return (
-    <div className={styles.panel} data-panel={panel}>
-      <PanelError ctx={ctx} panel={panel} />
-      <div className={styles.row}>
-        {acceptable ? (
-          <DecisionForm ctx={ctx} action="ACCEPT_RECOMMENDATION" panel={panel}>
-            <input type="hidden" name="recommendationId" value={rec.id} />
-            <SubmitButton size="sm" variant="secondary" iconLeft="check-check">
-              Accept
-            </SubmitButton>
-          </DecisionForm>
-        ) : null}
-        <DecisionForm ctx={ctx} action="REJECT_RECOMMENDATION" panel={panel}>
-          <input type="hidden" name="recommendationId" value={rec.id} />
-          <SubmitButton size="sm" variant="ghost">
-            {acceptable ? 'Reject' : 'Dismiss'}
-          </SubmitButton>
-        </DecisionForm>
-        {writable && c.has('EDIT') ? (
-          <Button href={issueHref(ctx, 'edit')} variant="link" size="sm">
-            Write your own
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  )
-}
-
-/** "Same issue" accepts (the two reports end up in one issue, never splitting a group); "Not the same" rejects. */
-export function MatchReview({ ctx, match }: { ctx: DecisionContext; match: Match }) {
-  if (!controlsFor(ctx.detail).has('REVIEW_MATCH') || match.state !== 'PROPOSED') return null
-  const panel = `match-${match.id}`
-  return (
-    <div className={styles.panel} data-panel={panel}>
-      <PanelError ctx={ctx} panel={panel} />
-      <div className={styles.row}>
-        <DecisionForm ctx={ctx} action="ACCEPT_MATCH" panel={panel}>
-          <input type="hidden" name="matchId" value={match.id} />
-          <SubmitButton size="sm" variant="secondary" iconLeft="link-2">
-            Same issue
-          </SubmitButton>
-        </DecisionForm>
-        <DecisionForm ctx={ctx} action="REJECT_MATCH" panel={panel}>
-          <input type="hidden" name="matchId" value={match.id} />
-          <SubmitButton size="sm" variant="ghost">
-            Not the same
-          </SubmitButton>
-        </DecisionForm>
-      </div>
     </div>
   )
 }
