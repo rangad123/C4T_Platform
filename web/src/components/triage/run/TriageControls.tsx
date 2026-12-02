@@ -3,7 +3,13 @@ import { ConfirmSubmit } from '@/components/admin/ConfirmSubmit'
 import { Button } from '@/components/ds/core/Button'
 import { Select } from '@/components/ds/forms/Select'
 import { runTriage } from '@/lib/triage/run-actions'
-import { STATE_LABELS, toTriage, triageAllQuestion } from '@/lib/triage/run'
+import {
+  STATE_LABELS,
+  allReports,
+  freshTriageQuestion,
+  toTriage,
+  triageAllQuestion,
+} from '@/lib/triage/run'
 import type { BugTriageState, TriageAiKey, TriageAiKeys, TriageStateView } from '@/lib/triage/types'
 import styles from './run.module.css'
 
@@ -23,8 +29,9 @@ export function TriageAllButton({
   aiKeys: TriageAiKeys | null
 }) {
   const count = toTriage(summary)
-  if (count === 0) return null
+  if (allReports(summary) === 0) return null
   const keys = aiKeys?.ok ? aiKeys : null
+  const picker = Boolean(keys && keys.keys.length > 0)
   return (
     <form action={runTriage} className={styles.runForm}>
       <input type="hidden" name="projectId" value={projectId} />
@@ -51,15 +58,30 @@ export function TriageAllButton({
           You have no AI key yet. Add one in AI Studio, Settings, AI keys.
         </p>
       ) : null}
-      <ConfirmSubmit
-        iconLeft="list-ordered"
-        size="sm"
-        question={triageAllQuestion(summary, Boolean(keys && keys.keys.length > 0))}
-        confirmLabel="Yes, triage"
-        pendingLabel="Starting…"
-      >
-        {`Triage all (${count})`}
-      </ConfirmSubmit>
+      <div className={styles.runButtons}>
+        <ConfirmSubmit
+          iconLeft="refresh-cw"
+          size="sm"
+          name="fresh"
+          value="1"
+          question={freshTriageQuestion(summary, picker)}
+          confirmLabel="Yes, triage again"
+          pendingLabel="Starting…"
+        >
+          Fresh triage
+        </ConfirmSubmit>
+        {count > 0 ? (
+          <ConfirmSubmit
+            iconLeft="list-ordered"
+            size="sm"
+            question={triageAllQuestion(summary, picker)}
+            confirmLabel="Yes, triage"
+            pendingLabel="Starting…"
+          >
+            {`Triage all (${count})`}
+          </ConfirmSubmit>
+        ) : null}
+      </div>
     </form>
   )
 }

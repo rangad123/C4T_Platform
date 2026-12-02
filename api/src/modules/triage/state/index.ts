@@ -234,7 +234,7 @@ export async function getAiKeys(
  */
 export async function startProjectTriage(
   user: Express.AuthenticatedUser,
-  { projectId, keyId }: { projectId: string; keyId?: string },
+  { projectId, keyId, fresh }: { projectId: string; keyId?: string; fresh?: boolean },
 ): Promise<{ started: number; left: number }> {
   const access = await projectAccess(user, projectId)
   if (!access) throw new NotFoundError('Project')
@@ -271,8 +271,11 @@ export async function startProjectTriage(
       )
     }
   }
-  const eligible = (await bugStates(projectId)).filter(
-    (b) => b.state === 'none' || b.state === 'changed' || b.state === 'failed',
+  // Fresh takes every report that is not running, the triaged and unchanged ones too.
+  const eligible = (await bugStates(projectId)).filter((b) =>
+    fresh
+      ? b.state !== 'running'
+      : b.state === 'none' || b.state === 'changed' || b.state === 'failed',
   )
   const batch = eligible.slice(0, TRIAGE_BATCH)
   const issues = new Set<string>()
@@ -284,7 +287,7 @@ export async function startProjectTriage(
       issues.add(b.issueId)
       await scheduleRun(
         TriageRunKind.ANALYSE,
-        { ...target, issueId: b.issueId, payerId: userId },
+        { ...target, issueId: b.issueId, payerId: userId, fresh },
         { settle: false },
       )
     }

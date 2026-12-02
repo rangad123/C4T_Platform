@@ -25,6 +25,9 @@ export interface ConfirmSubmitProps {
   /** Lucide icon on the resting button. Pass `""` for no icon. */
   iconLeft?: string
   size?: 'sm' | 'md' | 'lg'
+  /** Posted with the confirming button, for a form with more than one way to submit. */
+  name?: string
+  value?: string
 }
 
 /**
@@ -61,6 +64,8 @@ export function ConfirmSubmit({
   pendingLabel = 'Removing…',
   iconLeft = 'trash-2',
   size = 'sm',
+  name,
+  value,
 }: ConfirmSubmitProps) {
   const [armed, setArmed] = useState(false)
   const wrapRef = useRef<HTMLSpanElement>(null)
@@ -132,6 +137,8 @@ export function ConfirmSubmit({
         size={size}
         style={{ color: 'var(--status-error-fg)' }}
         pendingLabel={pendingLabel}
+        name={name}
+        value={value}
       >
         {confirmLabel}
       </SubmitButton>

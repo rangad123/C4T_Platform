@@ -7,6 +7,20 @@ export function toTriage(s: TriageStateView['summary']): number {
   return s.notTriaged + s.changed + s.failed
 }
 
+/** Every report Fresh triage takes: those with an issue and the new ones; a running one is left to finish. */
+export function allReports(s: TriageStateView['summary']): number {
+  return s.reports + s.notTriaged
+}
+
+/** What clicking Fresh triage will do: everything again, the triaged and unchanged reports too. */
+export function freshTriageQuestion(s: TriageStateView['summary'], picker: boolean): string {
+  const done = s.analysed - s.changed
+  return (
+    `Triage all ${plural(allReports(s), 'report')} again from scratch using ${picker ? 'the AI key chosen above' : 'your AI key'}?` +
+    (done > 0 ? ` The ${done} already triaged will be analysed again too.` : '')
+  )
+}
+
 /** What clicking Triage all will do, and what it will leave alone: reports triaged and not edited since. */
 export function triageAllQuestion(s: TriageStateView['summary'], picker: boolean): string {
   const parts = [

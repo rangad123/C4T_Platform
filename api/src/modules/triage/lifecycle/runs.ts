@@ -57,7 +57,15 @@ interface Target {
   issueId?: string
   requestedById?: string
   payerId?: string
+  /** Read the issue again even when nothing in it changed since the last analysis. */
+  fresh?: boolean
 }
+
+/**
+ * Runs asked to be fresh, by id. shortcut: kept in this process only, so a run a restart cut off and re-queued reads as usual
+ * (and may say "unchanged"); fine for a button pressed by hand, upgrade to a column if fresh runs must survive restarts.
+ */
+const freshRuns = new Set<string>()
 
 function payerOf(t: Target): string | null {
   return t.payerId ?? t.requestedById ?? null
@@ -186,6 +194,7 @@ export async function scheduleRun(
     return { run: created, start: running === 0 }
   })
 
+  if (t.fresh) freshRuns.add(run.id)
   if (start) startDetached(run.id)
   return run
 }
@@ -299,7 +308,8 @@ async function runAnalyse(run: TriageRun) {
     },
     select: { id: true },
   })
-  if (same) return finish(run.id, TriageRunStatus.DONE, { message: UNCHANGED, inputHash })
+  const fresh = freshRuns.delete(run.id)
+  if (same && !fresh) return finish(run.id, TriageRunStatus.DONE, { message: UNCHANGED, inputHash })
 
   const ai = getTriageAi()
   const result = await ai.analyse(input, { userId: payerId })

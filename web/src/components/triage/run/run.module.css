@@ -31,6 +31,13 @@
   gap: var(--space-3);
 }
 
+.runButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .keyPick {
   display: flex;
   flex-direction: column;

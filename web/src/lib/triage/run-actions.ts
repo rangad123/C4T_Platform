@@ -13,7 +13,7 @@ import { progressSignature, safeBack } from './run'
 import type { TriageStateView } from './types'
 
 /**
- * "Triage all": starts it on the AI key picked beside it (else the caller's chosen key) and returns
+ * "Triage all" (or "Fresh triage", which takes every report again): starts it on the AI key picked beside it (else the caller's chosen key) and returns
  * to the page, where the progress shows. A refusal comes back as `?triageError=`.
  */
 export async function runTriage(formData: FormData): Promise<void> {
@@ -21,12 +21,13 @@ export async function runTriage(formData: FormData): Promise<void> {
   const back = safeBack(formTrimmed(formData, 'back'))
   const projectId = formTrimmed(formData, 'projectId')
   const keyId = formTrimmed(formData, 'keyId')
+  const fresh = formTrimmed(formData, 'fresh') === '1'
 
   let failed: string | null = null
   try {
     await actionFetch('triage/start', {
       method: 'POST',
-      body: { projectId, ...(keyId ? { keyId } : {}) },
+      body: { projectId, ...(keyId ? { keyId } : {}), ...(fresh ? { fresh: true } : {}) },
     })
   } catch (error) {
     failed = failureMessage(error)

@@ -26,7 +26,7 @@ import {
   TriageAllButton,
   TriageBatchProgress,
 } from '@/components/triage/run/TriageControls'
-import { toTriage } from '@/lib/triage/run'
+import { allReports } from '@/lib/triage/run'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
 import {
   StatusBadge,
@@ -393,7 +393,9 @@ export default async function ProjectDetailPage({
   const bugTriage = triageState && 'ok' in triageState ? triageState.ok : null
   const canTriage = bugTriage?.canRun ?? false
   const triageKeys =
-    bugTriage && canTriage && toTriage(bugTriage.summary) > 0 ? await loadAiKeys(project.id) : null
+    bugTriage && canTriage && allReports(bugTriage.summary) > 0
+      ? await loadAiKeys(project.id)
+      : null
 
   /**
    * The badge catalogue, for the award modal's options. Seeded platform

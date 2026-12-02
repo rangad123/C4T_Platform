@@ -50,8 +50,8 @@ const analysed = (since: number) =>
     .flatMap((x) => x.bugIds)
 const stateOf = async (bugId: string) =>
   (await view()).bugs.find((b: { bugId: string }) => b.bugId === bugId)
-async function start() {
-  const res = await c.admin.post('/v1/triage/start', { projectId: project() }).expect(202)
+async function start(extra: object = {}) {
+  const res = await c.admin.post('/v1/triage/start', { projectId: project(), ...extra }).expect(202)
   const until = Date.now() + 20_000
   while (!(await projectSettled(project())) && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 50))
@@ -283,6 +283,24 @@ describe('triage on request', () => {
     ).body.data.paragraphs.join('\n')
     expect(summary).toMatch(/described the same problem as .*, so I merged them into one issue\./)
     ai.reset()
+  })
+
+  it('Fresh triage reads every issue again even when nothing changed, and Triage all still leaves them alone', async () => {
+    await start()
+    expect(await start()).toBe(0) // everything is triaged and unchanged
+    const before = ai.calls.length
+    const started = await start({ fresh: true })
+    const issues = await prisma.triageIssue.findMany({
+      where: { projectId: project(), status: { not: 'MERGED' }, reports: { some: {} } },
+      select: { reports: { select: { bugId: true } } },
+    })
+    const asked = new Set(analysed(before))
+    expect(started).toBeGreaterThanOrEqual(issues.length)
+    for (const issue of issues) {
+      expect(issue.reports.some((r) => asked.has(r.bugId))).toBe(true)
+    }
+    expect(await start()).toBe(0)
+    await c.customerA.post('/v1/triage/start', { projectId: project(), fresh: true }).expect(403)
   })
 
   it('a report whose placement failed is new again', async () => {

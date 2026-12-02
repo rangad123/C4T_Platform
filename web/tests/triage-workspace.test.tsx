@@ -15,6 +15,8 @@ import {
 import { backlogColumns } from '@/components/triage/workspace/backlog-columns'
 import { apiQuery, parseWorkspaceQuery, workspaceHref } from '@/components/triage/workspace/query'
 import {
+  allReports,
+  freshTriageQuestion,
   progressSignature,
   safeBack,
   statesByIssue,
@@ -290,9 +292,22 @@ test('Triage all offers the keys above its button, the chosen one selected, and 
     html({ ok: false, message: 'AI Studio could not be reached.' }),
     /could not be reached/,
   )
+  // Nothing new, updated or failed: only Fresh triage is left, still with the picker.
+  const settled = html(keys, { ...summary, notTriaged: 0, changed: 0, failed: 0 })
+  assert.match(settled, /Fresh triage/)
+  assert.doesNotMatch(settled, /Triage all \(/)
+  assert.match(settled, /name="keyId"/)
+  // No reports at all: nothing to offer.
+  assert.equal(html(keys, { ...summary, reports: 0, notTriaged: 0 }), '')
+  // Fresh triage sits to the left of Triage all.
+  assert.ok(withKeys.indexOf('Fresh triage') < withKeys.indexOf('Triage all ('))
+})
+
+test('Fresh triage takes every report again and says what it will redo', () => {
+  assert.equal(allReports(summary), 10) // 7 in issues and 3 new
   assert.equal(
-    html(keys, { ...summary, notTriaged: 0, changed: 0, failed: 0 }),
-    '',
-    'nothing to triage: no button, no picker',
+    freshTriageQuestion(summary, true),
+    'Triage all 10 reports again from scratch using the AI key chosen above? The 4 already triaged will be analysed again too.',
   )
+  assert.match(freshTriageQuestion(summary, false), /using your AI key\?/)
 })

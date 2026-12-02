@@ -8,7 +8,7 @@ import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
 import { TriageAllButton, TriageBatchProgress } from '@/components/triage/run/TriageControls'
 import type { SessionUser } from '@/lib/api/types'
 import { statusLabel } from '@/lib/triage/labels'
-import { statesByIssue, toTriage } from '@/lib/triage/run'
+import { allReports, statesByIssue } from '@/lib/triage/run'
 import { TRIAGE_ISSUE_STATUSES } from '@/lib/triage/types'
 import { backlogColumns } from './backlog-columns'
 import { loadAiKeys, loadWorkspace } from './load'
@@ -79,7 +79,7 @@ export async function ProjectTriage({
   const summary = view?.summary ?? null
   const canRun = view?.canRun ?? false
   const byIssue = statesByIssue(view?.bugs ?? [])
-  const aiKeys = canRun && summary && toTriage(summary) > 0 ? await loadAiKeys(projectId) : null
+  const aiKeys = canRun && summary && allReports(summary) > 0 ? await loadAiKeys(projectId) : null
   const statusOptions = [
     { value: 'all', label: 'All' },
     ...TRIAGE_ISSUE_STATUSES.map((s) => ({ value: s, label: statusLabel(s).label })),
