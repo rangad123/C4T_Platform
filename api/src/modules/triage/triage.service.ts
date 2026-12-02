@@ -291,11 +291,18 @@ function toRecommendation(r: Prisma.TriageRecommendationGetPayload<object>): Rec
   }
 }
 
-function toMatch(m: Prisma.TriageMatchGetPayload<object>): MatchView {
+const MATCH_INCLUDE = {
+  bug: { select: { reference: true } },
+  candidateBug: { select: { reference: true } },
+} satisfies Prisma.TriageMatchInclude
+
+function toMatch(m: Prisma.TriageMatchGetPayload<{ include: typeof MATCH_INCLUDE }>): MatchView {
   return {
     id: m.id,
     bugId: m.bugId,
     candidateBugId: m.candidateBugId,
+    bugReference: m.bug.reference,
+    candidateReference: m.candidateBug.reference,
     kind: m.kind,
     method: m.method,
     confidence: m.confidence,
@@ -341,6 +348,7 @@ async function matchesFor(db: Tx | typeof prisma, projectId: string, bugIds: str
       candidateBug: { deletedAt: null },
     },
     orderBy: [{ confidence: 'desc' }, { createdAt: 'desc' }],
+    include: MATCH_INCLUDE,
   })
   return rows.map(toMatch)
 }
@@ -583,11 +591,19 @@ export async function listIssues(
       { projectId: q.projectId, project: triageScope(user) },
       { reports: { some: LIVE } },
       q.status ? { status: { in: q.status } } : {},
+      q.category ? { reports: { some: { bug: { deletedAt: null, type: q.category } } } } : {},
+      // The testers' bug references, never the issue's own.
       q.q
         ? {
             OR: [
               { title: { contains: q.q, mode: 'insensitive' } },
-              { reference: { contains: q.q, mode: 'insensitive' } },
+              {
+                reports: {
+                  some: {
+                    bug: { deletedAt: null, reference: { contains: q.q, mode: 'insensitive' } },
+                  },
+                },
+              },
             ],
           }
         : {},

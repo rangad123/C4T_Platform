@@ -14,6 +14,8 @@ export interface TriageBugRead {
   actualResult: string | null
   videoUrl: string | null
   reproducibility: string
+  /** The type the tester gave the report. */
+  type: string | null
   deviceModel: string | null
   osName: string | null
   osVersion: string | null
@@ -59,13 +61,10 @@ export interface IssueViewData {
  */
 export interface IssueSlots {
   notice?: ReactNode
-  /** The next-action bar (status decisions plus "More actions": link, merge, edit). */
-  status?: ReactNode
+  /** Final Triage Approval and Bug Closure. */
+  actions?: ReactNode
   assign?: ReactNode
-  severityPriority?: ReactNode
+  severity?: ReactNode
+  priority?: ReactNode
   report?: (bugId: string) => ReactNode
-  /** Phase 4: P4X "Seen in other projects", P4R "Fix verification", P4J Jira panel (aside). */
-  elsewhere?: ReactNode
-  regression?: ReactNode
-  jira?: ReactNode
 }

@@ -77,7 +77,9 @@ async function everything(c: DecisionContext): Promise<string> {
     <>
       <d.DecisionNotice ctx={c} />
       <d.NextActions ctx={c} />
-      <d.SeverityPriorityControls ctx={c} />
+      <d.SeverityControl ctx={c} />
+      <d.PriorityControl ctx={c} />
+      <d.TriageActions ctx={c} />
       <d.AssignControl ctx={c} />
       <d.ReportControls ctx={c} bugId="b1" />
       <d.RequestInfoControl ctx={c} />
@@ -87,8 +89,8 @@ async function everything(c: DecisionContext): Promise<string> {
 
 const PLATFORM_ACTIONS = ['SET_SEVERITY', 'SET_PRIORITY', 'ASSIGN']
 const PLATFORM_LABELS = [
-  'Set severity',
-  'Set priority',
+  'Save severity',
+  'Save priority',
   'Assigned to',
   'Separate',
   'Link a report',
@@ -103,8 +105,8 @@ test('a customer sees only the status decisions: no severity, priority, assign, 
     assert.ok(!out.includes(`value="${action}"`), `customer must not see ${action}`)
   for (const label of PLATFORM_LABELS)
     assert.ok(!out.includes(label), `customer must not see ${label}`)
-  assert.match(out, /Confirm issue/)
-  assert.match(out, /Mark not a bug/)
+  assert.match(out, /Final Triage Approval/)
+  assert.match(out, /Bug Closure/)
 })
 
 test('the platform side sees every control; severity and priority sit behind one Change', async () => {
@@ -113,7 +115,8 @@ test('the platform side sees every control; severity and priority sit behind one
     assert.ok(out.includes(`value="${action}"`), `platform sees ${action}`)
   for (const label of [...PLATFORM_LABELS, 'Confirm issue', 'Mark not a bug'])
     assert.ok(out.includes(label), `platform sees ${label}`)
-  assert.match(out, /<summary>Change severity or priority<\/summary>/)
+  assert.match(out, /<summary>Change severity<\/summary>/)
+  assert.match(out, /<summary>Change priority<\/summary>/)
   assert.doesNotMatch(out, /Why \(optional\)/)
   assert.match(out, /Priya PM/)
   assert.match(out, /Unassigned/)
@@ -137,9 +140,7 @@ test('an error shows only in the panel that raised it, as text', async () => {
     html(<d.AssignControl ctx={ctx(true, { panel: 'assign', error: msg })} />).includes(msg),
   )
   assert.ok(
-    !html(<d.SeverityPriorityControls ctx={ctx(true, { panel: 'assign', error: msg })} />).includes(
-      msg,
-    ),
+    !html(<d.SeverityControl ctx={ctx(true, { panel: 'assign', error: msg })} />).includes(msg),
   )
   const nasty = await everything(ctx(true, { panel: 'status', error: '<script>alert(1)</script>' }))
   assert.ok(!nasty.includes('<script>alert(1)'))
@@ -252,25 +253,53 @@ test('the bar offers one primary decision per state, with the other legal moves 
   assert.match(html(<d.NextActions ctx={at(false, 'RETESTING')} />), /Reopen issue/)
 })
 
-test('a confirmed, unassigned issue makes Assign the primary, in the bar instead of the aside', async () => {
+test('Assign shows in its own place whether or not the issue is assigned; a customer never gets it', async () => {
   const d = await load()
   const c = at(true, 'CONFIRMED')
-  const bar = html(<d.NextActions ctx={c} />)
-  assert.ok(bar.includes('value="ASSIGN"'))
-  assert.equal(primaries(bar), 1)
-  assert.match(bar, /c4t-btn--primary[^>]*>(?:(?!<\/button>).)*Assign/)
-  assert.equal(html(<d.AssignControl ctx={c} />), '', 'not twice')
-  const assigned = at(true, 'CONFIRMED')
-  assigned.detail = {
-    ...assigned.detail,
-    issue: { ...assigned.detail.issue, assignee: { id: 'u1', name: 'Priya PM' } },
+  assert.ok(html(<d.AssignControl ctx={c} />).includes('value="ASSIGN"'))
+  assert.ok(!html(<d.NextActions ctx={c} />).includes('value="ASSIGN"'))
+  assert.equal(html(<d.AssignControl ctx={at(false, 'CONFIRMED')} />), '')
+})
+
+test('Final Triage Approval confirms; Bug Closure closes as not a bug before the fix and as fixed after it', async () => {
+  const d = await load()
+  const fresh = html(<d.TriageActions ctx={at(true, 'NEW')} />)
+  assert.match(fresh, /value="CONFIRM"/)
+  assert.match(fresh, /Final Triage Approval/)
+  assert.match(fresh, /Bug Closure/)
+  assert.ok(!fresh.includes('value="NOT_A_BUG"'), 'the closure form is inside its closed modal')
+  const open = html(<d.TriageActions ctx={at(true, 'NEW')} />)
+  assert.ok(open.includes('Bug Closure'))
+  const asNotABug = html(<d.TriageActions ctx={{ ...at(true, 'NEW'), edit: 'close' }} />)
+  assert.match(asNotABug, /value="NOT_A_BUG"/)
+  assert.match(asNotABug, /Close as not a bug/)
+  assert.match(asNotABug, /Each report moves to Rejected/)
+
+  const fixed = html(<d.TriageActions ctx={{ ...at(true, 'FIXED'), edit: 'close' }} />)
+  assert.doesNotMatch(fixed, /Final Triage Approval/)
+  assert.match(fixed, /value="VERIFY"/)
+  assert.match(fixed, /Close as fixed/)
+
+  // Once approved it says who approved; nothing is offered where nothing is legal (a person cannot close an issue being fixed).
+  const approved = at(true, 'CONFIRMED')
+  approved.detail = {
+    ...approved.detail,
+    decisions: [
+      {
+        action: 'CONFIRM',
+        createdAt: '2026-11-28T10:00:00.000Z',
+        actor: { id: 'pm', name: 'Priya PM' },
+      },
+    ],
   } as IssueDetail
-  assert.ok(!html(<d.NextActions ctx={assigned} />).includes('value="ASSIGN"'))
-  assert.ok(html(<d.AssignControl ctx={assigned} />).includes('value="ASSIGN"'))
-  // A customer has no Assign: Mark fixed is the primary.
-  assert.match(
-    html(<d.NextActions ctx={at(false, 'CONFIRMED')} />),
-    /c4t-btn--primary[^>]*>(?:(?!<\/button>).)*Mark fixed/,
+  const done = html(<d.TriageActions ctx={approved} />)
+  assert.match(done, /Final triage approval given by Priya PM\./)
+  assert.doesNotMatch(done, /Final Triage Approval<\/button>/)
+  assert.equal(html(<d.TriageActions ctx={at(true, 'IN_PROGRESS')} />), '')
+  // A customer can approve and close as not a bug, but only the platform side verifies a fix.
+  assert.doesNotMatch(
+    html(<d.TriageActions ctx={{ ...at(false, 'FIXED'), edit: 'close' }} />),
+    /VERIFY/,
   )
 })
 

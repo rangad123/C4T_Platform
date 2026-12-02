@@ -13,6 +13,7 @@ import {
   TriageProgress,
 } from '@/components/triage/run/TriageControls'
 import { backlogColumns } from '@/components/triage/workspace/backlog-columns'
+import { InsightLines } from '@/components/triage/workspace/Insights'
 import { apiQuery, parseWorkspaceQuery, workspaceHref } from '@/components/triage/workspace/query'
 import {
   allReports,
@@ -111,6 +112,8 @@ const row: IssueListRow = {
   lastReportedAt: '2026-11-25T10:00:00.000Z',
   createdAt: '2026-11-01T10:00:00.000Z',
   updatedAt: '2026-11-25T10:00:00.000Z',
+  bugRefs: ['BUG-2026-00101', 'BUG-2026-00107'],
+  category: 'FUNCTIONAL',
   areas: ['Payments', 'UPI', 'Cart', 'Login'],
   reporterCount: 3,
   duplicateCount: 7,
@@ -128,44 +131,61 @@ const done: BugTriageState = {
   message: null,
 }
 
-test('the issue list: what it is, where it stands, who has it, and its triage state', () => {
-  const cols = backlogColumns(new Map([[row.id, done]]))
+test('the bug list names the testers bug, never the triage issue, and shows what a developer reads first', () => {
+  const cols = backlogColumns()
   assert.deepEqual(
     cols.map((c) => c.header),
-    ['Issue', 'Status', 'Priority', 'Severity', 'Assigned to', 'Triage'],
+    [
+      'Bug ID',
+      'Title',
+      'Category',
+      'Severity',
+      'Priority',
+      'Assigned to',
+      'Status',
+      'AI confidence',
+    ],
   )
   const html = renderToStaticMarkup(
     <Table
       columns={cols}
-      rows={[row]}
+      rows={[row, { ...row, id: 'two', assignee: { id: 'u', name: 'Vikas K' }, duplicateCount: 0 }]}
       rowKey={(r) => r.id}
       rowHref={(r) => `/app/admin/triage/${r.id}`}
     />,
   )
-  // 7 duplicates + the first report = 8 reports.
-  assert.match(html, /TRI-2026-00042 · 8 reports/)
-  // The person's P1 wins over the suggested P2; severity falls back to the suggestion.
+  assert.match(html, /BUG-2026-00101/)
+  assert.match(html, /\+7 duplicates/)
+  assert.match(html, /Checkout fails when paying with UPI/)
+  assert.match(html, /Functional/)
+  // The person's P1 wins over the recommended P2; severity falls back to the recommendation.
   assert.match(html, /P1 high/)
   assert.match(html, /High/)
   assert.match(html, /Unassigned/)
-  assert.match(html, /Triaged/)
-  assert.doesNotMatch(html, /suggested|Payments|25 Nov 2026|P2 medium/)
+  assert.match(html, /VK/)
+  assert.match(html, /Needs information/)
+  assert.match(html, /62%/)
+  assert.doesNotMatch(html, /TRI-2026|suggested|Payments|25 Nov 2026|P2 medium/)
   assert.match(html, /href="\/app\/admin\/triage\/cissuebbbbbbbbbbbbbbbbbb1"/)
 })
 
-test('a running issue shows its step', () => {
-  const running = { ...done, state: 'running' as const, step: 2 as const, stepLabel: 'AI analysis' }
+test('the insights give the five counts, singular and plural, and say so when nothing is triaged', () => {
   const html = renderToStaticMarkup(
-    <Table
-      columns={backlogColumns(new Map([[row.id, running]]))}
-      rows={[{ ...row, duplicateCount: 0 }]}
-      rowKey={(r) => r.id}
+    <InsightLines
+      summary={{ triaged: 40, fixNow: 12, duplicates: 18, invalid: 1, deferred: 9, awaiting: 24 }}
     />,
   )
-  // Step 2 is on its way: one step is finished.
-  assert.match(html, /<progress[^>]*max="3"[^>]*value="1"/)
-  assert.match(html, /Step 2 of 3: AI analysis/)
-  assert.doesNotMatch(html, /1 report/)
+  assert.match(html, /<strong>12<\/strong> bugs should be fixed immediately/)
+  assert.match(html, /<strong>18<\/strong> possible duplicate bugs detected/)
+  assert.match(html, /<strong>1<\/strong> bug is invalid or cannot be reproduced/)
+  assert.match(html, /<strong>9<\/strong> bugs can be deferred to the next release/)
+  assert.match(html, /<strong>24<\/strong> bugs awaiting your approval for final triage/)
+  const none = renderToStaticMarkup(
+    <InsightLines
+      summary={{ triaged: 0, fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 }}
+    />,
+  )
+  assert.match(none, /Nothing has been triaged in this project yet/)
 })
 
 test('a report waiting in line shows an empty bar, and the batch shows how many finished', () => {
@@ -190,6 +210,7 @@ test('defaults: open statuses, recommended order, page 1', () => {
     status: OPEN,
     severity: undefined,
     priority: undefined,
+    category: undefined,
     sort: 'fixOrder',
     order: undefined,
     page: 1,

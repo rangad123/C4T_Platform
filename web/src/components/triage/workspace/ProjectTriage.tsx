@@ -7,10 +7,11 @@ import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
 import { TriageAllButton, TriageBatchProgress } from '@/components/triage/run/TriageControls'
 import type { SessionUser } from '@/lib/api/types'
-import { statusLabel } from '@/lib/triage/labels'
-import { allReports, statesByIssue } from '@/lib/triage/run'
-import { TRIAGE_ISSUE_STATUSES } from '@/lib/triage/types'
+import { CATEGORY_LABELS, PRIORITY_LABELS, SEVERITY_LABELS, statusLabel } from '@/lib/triage/labels'
+import { allReports } from '@/lib/triage/run'
+import { BUG_TYPES, TRIAGE_ISSUE_STATUSES } from '@/lib/triage/types'
 import { backlogColumns } from './backlog-columns'
+import { InsightLines } from './Insights'
 import { loadAiKeys, loadWorkspace } from './load'
 import { parseWorkspaceQuery, workspaceHref, type Portal, type WorkspaceParams } from './query'
 import styles from './workspace.module.css'
@@ -72,13 +73,13 @@ export async function ProjectTriage({
     status: q.status === 'open' ? undefined : q.status,
     severity: q.severity,
     priority: q.priority,
+    category: q.category,
     sort: q.sort === 'fixOrder' ? undefined : q.sort,
     order: q.order,
   }
   const view = 'ok' in data.state ? data.state.ok : null
   const summary = view?.summary ?? null
   const canRun = view?.canRun ?? false
-  const byIssue = statesByIssue(view?.bugs ?? [])
   const aiKeys = canRun && summary && allReports(summary) > 0 ? await loadAiKeys(projectId) : null
   const statusOptions = [
     { value: 'all', label: 'All' },
@@ -95,7 +96,7 @@ export async function ProjectTriage({
         </p>
       ) : null}
       <Panel
-        title="Triage summary"
+        title="AI Triage Insights"
         actions={
           canRun && summary ? (
             <TriageAllButton projectId={projectId} back={tab} summary={summary} aiKeys={aiKeys} />
@@ -104,23 +105,44 @@ export async function ProjectTriage({
       >
         <TriageBatchProgress progress={view?.progress ?? null} />
         {'ok' in data.summary ? (
-          <div className={styles.summary}>
-            {data.summary.ok.paragraphs.map((text) => (
-              <p key={text} className={styles.paragraph}>
-                {text}
-              </p>
-            ))}
-          </div>
+          <InsightLines summary={data.summary.ok} />
         ) : (
-          <p className={styles.muted}>Couldn&apos;t load the summary. Refresh in a moment.</p>
+          <p className={styles.muted}>Couldn&apos;t load the insights. Refresh in a moment.</p>
         )}
       </Panel>
 
       <ListFilters
         action={tab.split('?')[0]!}
         hidden={{ section: 'triage' }}
-        search={{ value: q.search, placeholder: 'Title or reference' }}
+        search={{ value: q.search, placeholder: 'Search bugs by ID, title or keyword' }}
         selects={[
+          {
+            name: 'severity',
+            label: 'Severity',
+            options: Object.entries(SEVERITY_LABELS).map(([value, l]) => ({
+              value,
+              label: l.label,
+            })),
+            value: keep.severity,
+            allLabel: 'All',
+          },
+          {
+            name: 'priority',
+            label: 'Priority',
+            options: Object.entries(PRIORITY_LABELS).map(([value, l]) => ({
+              value,
+              label: l.label,
+            })),
+            value: keep.priority,
+            allLabel: 'All',
+          },
+          {
+            name: 'category',
+            label: 'Category',
+            options: BUG_TYPES.map((value) => ({ value, label: CATEGORY_LABELS[value] })),
+            value: keep.category,
+            allLabel: 'All',
+          },
           {
             name: 'status',
             label: 'Status',
@@ -145,7 +167,7 @@ export async function ProjectTriage({
             title="No triaged bugs yet."
             description={
               canRun
-                ? 'Click Triage on a bug, or Triage all.'
+                ? 'Click Triage all to triage this project’s bugs.'
                 : 'Bugs appear here once they have been triaged.'
             }
           />
@@ -153,8 +175,8 @@ export async function ProjectTriage({
       ) : (
         <>
           <Table
-            ariaLabel="Triaged issues"
-            columns={backlogColumns(byIssue)}
+            ariaLabel="Triaged bugs"
+            columns={backlogColumns()}
             rows={data.backlog.ok.items}
             rowKey={(r) => r.id}
             rowHref={(r) => `/app/${portal}/triage/${r.id}`}

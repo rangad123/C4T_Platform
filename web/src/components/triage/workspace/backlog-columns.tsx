@@ -1,33 +1,50 @@
+import { Badge } from '@/components/ds/core/Badge'
 import type { TableColumn } from '@/components/ds/admin/Table'
 import {
   TriagePriorityBadge,
   TriageSeverityBadge,
   TriageStatusBadge,
 } from '@/components/triage/TriageBadges'
-import { BugTriageStatus } from '@/components/triage/run/TriageControls'
-import { plural } from '@/lib/triage/format'
-import { effectiveValue } from '@/lib/triage/labels'
-import type { BugTriageState, IssueListRow } from '@/lib/triage/types'
+import { formatPercent, plural } from '@/lib/triage/format'
+import { categoryLabel, effectiveValue } from '@/lib/triage/labels'
+import type { IssueListRow } from '@/lib/triage/types'
 import styles from './workspace.module.css'
 
-/** The triaged issues, what to act on first (at 390 the table scrolls sideways). */
-export function backlogColumns(
-  states: ReadonlyMap<string, BugTriageState>,
-): readonly TableColumn<IssueListRow>[] {
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .map((w) => w.charAt(0))
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+
+/** Confident enough to act on at 80, to read twice below 50. */
+const confidenceTone = (n: number) => (n >= 80 ? 'success' : n >= 50 ? 'info' : 'warning')
+
+/**
+ * The triaged bugs, what to act on first (at 390 the table scrolls sideways). The bug ID is the
+ * testers' reference of the report that started the issue, never the issue's own.
+ */
+export function backlogColumns(): readonly TableColumn<IssueListRow>[] {
   return [
     {
-      key: 'issue',
-      header: 'Issue',
-      render: (r) => r.title,
-      renderSecondary: (r) => (
-        <span className={styles.ref}>
-          {r.duplicateCount > 0
-            ? `${r.reference} · ${plural(r.duplicateCount + 1, 'report')}`
-            : r.reference}
-        </span>
+      key: 'bug',
+      header: 'Bug ID',
+      render: (r) => <span className={styles.ref}>{r.bugRefs[0] ?? '—'}</span>,
+      renderSecondary: (r) =>
+        r.duplicateCount > 0 ? (
+          <span className={styles.muted}>+{plural(r.duplicateCount, 'duplicate')}</span>
+        ) : null,
+    },
+    { key: 'title', header: 'Title', render: (r) => r.title },
+    { key: 'category', header: 'Category', render: (r) => categoryLabel(r.category) },
+    {
+      key: 'severity',
+      header: 'Severity',
+      render: (r) => (
+        <TriageSeverityBadge severity={effectiveValue(r.severity, r.recommended.severity)} />
       ),
     },
-    { key: 'status', header: 'Status', render: (r) => <TriageStatusBadge status={r.status} /> },
     {
       key: 'priority',
       header: 'Priority',
@@ -36,20 +53,29 @@ export function backlogColumns(
       ),
     },
     {
-      key: 'severity',
-      header: 'Severity',
-      render: (r) => (
-        <TriageSeverityBadge severity={effectiveValue(r.severity, r.recommended.severity)} />
-      ),
+      key: 'assignee',
+      header: 'Assigned to',
+      render: (r) =>
+        r.assignee ? (
+          <>
+            <span className={styles.avatar} aria-hidden="true">
+              {initials(r.assignee.name)}
+            </span>
+            {r.assignee.name}
+          </>
+        ) : (
+          <span className={styles.muted}>Unassigned</span>
+        ),
     },
-    { key: 'assignee', header: 'Assigned to', render: (r) => r.assignee?.name ?? 'Unassigned' },
+    { key: 'status', header: 'Status', render: (r) => <TriageStatusBadge status={r.status} /> },
     {
-      key: 'triage',
-      header: 'Triage',
-      render: (r) => {
-        const state = states.get(r.id)
-        return state ? <BugTriageStatus state={state} issueHref={null} /> : '—'
-      },
+      key: 'confidence',
+      header: 'AI confidence',
+      render: (r) => (
+        <Badge tone={confidenceTone(r.recommended.confidence)} uppercase={false}>
+          {formatPercent(r.recommended.confidence)}
+        </Badge>
+      ),
     },
   ]
 }

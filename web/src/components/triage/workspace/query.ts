@@ -1,10 +1,12 @@
 import {
   BUG_SEVERITIES,
+  BUG_TYPES,
   ISSUE_SORTS,
   OPEN_STATUSES,
   TRIAGE_ISSUE_STATUSES,
   TRIAGE_PRIORITIES,
   type BugSeverity,
+  type BugType,
   type IssueSort,
   type TriageIssueStatus,
 } from '@/lib/triage/types'
@@ -21,6 +23,7 @@ export interface WorkspaceParams {
   status?: string
   severity?: string
   priority?: string
+  category?: string
   sort?: string
   order?: string
   page?: string
@@ -37,6 +40,7 @@ export interface WorkspaceQuery {
   severity: BugSeverity | undefined
   /** A priority, or a csv from a tile link ("Critical or high" is P0,P1). */
   priority: string | undefined
+  category: BugType | undefined
   /** What the sort select shows. */
   sort: IssueSort
   /** Sent to the API (fixOrder is replaced for closed statuses). */
@@ -83,6 +87,7 @@ export function parseWorkspaceQuery(
   const priority = priorities?.every((s) => oneOf(TRIAGE_PRIORITIES, s))
     ? priorities.join(',')
     : undefined
+  const category = oneOf(BUG_TYPES, p.category)
   const n = Number.parseInt(p.page ?? '1', 10)
 
   return {
@@ -92,12 +97,17 @@ export function parseWorkspaceQuery(
     apiStatus,
     severity,
     priority,
+    category,
     sort,
     apiSort: forced ? 'lastReportedAt' : sort,
     order,
     page: Number.isFinite(n) ? Math.max(1, n) : 1,
     filtered:
-      search !== undefined || severity !== undefined || priority !== undefined || status !== 'open',
+      search !== undefined ||
+      severity !== undefined ||
+      priority !== undefined ||
+      category !== undefined ||
+      status !== 'open',
   }
 }
 
@@ -109,6 +119,7 @@ export function apiQuery(q: WorkspaceQuery & { projectId: string }) {
     status: q.apiStatus,
     severity: q.severity,
     priority: q.priority,
+    category: q.category,
     sort: q.apiSort,
     order: q.order,
     page: q.page,

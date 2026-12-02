@@ -43,6 +43,7 @@ const STATUS_TABLE: Record<string, TriageIssueStatus[]> = {
   NOT_A_BUG: ['NEW', 'NEEDS_INFO', 'CONFIRMED'],
   MARK_FIXED: ['CONFIRMED', 'IN_PROGRESS', 'REOPENED'],
   SEND_RETEST: ['FIXED'],
+  VERIFY: ['FIXED', 'RETESTING'],
   REOPEN: ['FIXED', 'RETESTING', 'VERIFIED'],
   MERGE_ISSUE: ['NEW', 'NEEDS_INFO', 'CONFIRMED'],
   REQUEST_INFO: ['NEW', 'NEEDS_INFO'],
@@ -90,6 +91,7 @@ test('every status button offered is a legal ISSUE_TRANSITIONS move (asking agai
     NOT_A_BUG: 'NOT_A_BUG',
     MARK_FIXED: 'FIXED',
     SEND_RETEST: 'RETESTING',
+    VERIFY: 'VERIFIED',
     REOPEN: 'REOPENED',
     MERGE_ISSUE: 'MERGED',
     REQUEST_INFO: 'NEEDS_INFO',
@@ -129,8 +131,12 @@ test('required notes: Not a bug and Separate refuse a blank reason with the fixe
   assert.equal(ri.ok, false)
 })
 
-test('an unknown action, or VERIFY (not built), is refused before any request', () => {
-  for (const action of ['DELETE_EVERYTHING', 'VERIFY', '']) {
+test('an unknown action is refused before any request; closing as fixed (VERIFY) needs no note', () => {
+  assert.deepEqual(parseDecisionForm(form({ action: 'VERIFY' })), {
+    ok: true,
+    input: { action: 'VERIFY' },
+  })
+  for (const action of ['DELETE_EVERYTHING', '']) {
     assert.deepEqual(parseDecisionForm(form({ action })), {
       ok: false,
       message: 'That decision is not available here.',

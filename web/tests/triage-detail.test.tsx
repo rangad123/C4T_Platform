@@ -1,17 +1,17 @@
-/** Run with `npx tsx --test tests/triage-detail.test.tsx`. Expected values come from PHASE_3_DESIGN §4. */
+/** Run with `npx tsx --test tests/triage-detail.test.tsx`. The issue page has seven sections; each says one thing, briefly. */
 import './css-modules-stub'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  ActivitySection,
+  AssignmentSection,
+  CategorizationSection,
   DescriptionSection,
-  HistorySection,
-  ImpactSection,
-  MatchesSection,
-  ReportsSection,
-  ReproduceSection,
+  DuplicateSection,
+  PrioritySection,
+  RootCauseSection,
+  SeveritySection,
 } from '@/components/triage/detail/IssueSections'
 import { IssueView } from '@/components/triage/detail/IssueView'
 import { decisionSentence } from '@/components/triage/detail/text'
@@ -52,6 +52,8 @@ function match(over: Partial<MatchView>): MatchView {
     id: 'm1',
     bugId: 'bugB',
     candidateBugId: 'bugA',
+    bugReference: 'BUG-2',
+    candidateReference: 'BUG-1',
     kind: 'LIKELY_DUPLICATE',
     method: 'AI',
     confidence: 81,
@@ -235,6 +237,7 @@ function bugRead(over: Partial<TriageBugRead> = {}): TriageBugRead {
     actualResult: null,
     videoUrl: null,
     reproducibility: 'ALWAYS',
+    type: 'FUNCTIONAL',
     deviceModel: null,
     osName: 'Windows',
     osVersion: '11',
@@ -260,155 +263,200 @@ function view(detail: IssueDetail, bugs: TriageBugRead[] = []): IssueViewData {
 const html = (el: ReactElement) => renderToStaticMarkup(el)
 const none: IssueSlots = {}
 
-// ─── Description ─────────────────────────────────────────────────────────────
+// ─── The seven sections ──────────────────────────────────────────────────────
 
-test('one Description holds what is happening, the likely cause and what to do next, with no AI marking', () => {
+test('the description is the summary, then expected, actual, environment, the testers bugs and what is missing', () => {
+  const d = makeDetail(
+    {
+      recommendations: {
+        latest: [rec('SUMMARY', { text: 'Paying with UPI returns an error.' })],
+        history: [],
+      },
+      plan: {
+        ...makeDetail().plan,
+        missing: [{ text: 'No screenshot, video or log', source: 'profile', bugIds: ['bugA'] }],
+      },
+    },
+    {},
+  )
+  const out = html(<DescriptionSection data={view(d, [bugRead()])} />)
+  assert.match(out, />Bug Description Analysis</)
+  assert.match(out, /Paying with UPI returns an error\./)
+  assert.match(out, /Order placed/)
+  assert.match(out, /Not given in the report/) // the actual result was empty
+  assert.match(out, /Chrome \/ Windows 11/)
+  assert.match(out, /href="\/app\/admin\/bugs\/bugA">BUG-1</)
+  assert.match(out, /href="\/app\/admin\/bugs\/bugB">BUG-2</)
+  assert.match(out, /by 2 testers/)
+  assert.match(out, /Missing<\/dt><dd>No screenshot, video or log/)
+  assert.match(out, /Steps to reproduce/)
+  assert.doesNotMatch(out, /TRI-|AI suggestion|not yet confirmed|Accept|Reject/)
+})
+
+test('a person-written summary wins over the AI text, and without either the first report is read', () => {
+  const both = makeDetail(
+    { recommendations: { latest: [rec('SUMMARY', { text: 'AI words.' })], history: [] } },
+    { summary: 'Person words.' },
+  )
+  const out = html(<DescriptionSection data={view(both, [bugRead()])} />)
+  assert.match(out, /Person words\./)
+  assert.doesNotMatch(out, /AI words/)
+  assert.match(
+    html(<DescriptionSection data={view(makeDetail(), [bugRead()])} />),
+    /Paying fails\./,
+  )
+})
+
+test('categorization gives one category, the area and how often it reproduces', () => {
+  const d = makeDetail({
+    recommendations: {
+      latest: [rec('CLASSIFICATION', { category: 'UX', area: 'Payments' })],
+      history: [],
+    },
+  })
+  const out = html(<CategorizationSection data={view(d, [bugRead()])} />)
+  assert.match(out, />Bug Categorization</)
+  assert.match(out, /Category<\/dt><dd>Functional/) // the testers' type wins over the AI's
+  assert.match(out, /Area<\/dt><dd>Payments/)
+  assert.match(out, /Reproducibility<\/dt><dd>Always/)
+  const unset = html(<CategorizationSection data={view(makeDetail(), [bugRead({ type: null })])} />)
+  assert.match(unset, /Category<\/dt><dd>Not set/)
+  assert.match(unset, /Area<\/dt><dd>Not identified/)
+})
+
+test('duplicate detection names the testers bugs: merged ones, flagged ones, or says none were found', () => {
+  const merged = html(
+    <DuplicateSection
+      data={view(makeDetail({ matches: [match({ state: 'ACCEPTED' })] }))}
+      slots={{ report: (id) => <i data-slot={id} /> }}
+    />,
+  )
+  assert.match(merged, />Duplicate Detection</)
+  assert.match(merged, /1 duplicate report merged into BUG-1\./)
+  assert.match(merged, /BUG-2<\/a>: UPI error/)
+  assert.match(merged, /81% match/)
+  assert.match(merged, /data-slot="bugB"/)
+
+  const single = makeDetail({
+    matches: [match({ state: 'PROPOSED', bugReference: 'BUG-9', candidateReference: 'BUG-1' })],
+  })
+  single.reports = single.reports.slice(0, 1)
+  const flagged = html(<DuplicateSection data={view(single)} slots={none} />)
+  assert.match(flagged, /BUG-9 may repeat BUG-1 \(81% match\)\. It is a separate bug for now\./)
+  assert.doesNotMatch(flagged, /another report|TRI-/)
+
+  const clear = makeDetail()
+  clear.reports = clear.reports.slice(0, 1)
+  assert.match(html(<DuplicateSection data={view(clear)} slots={none} />), /No duplicates found\./)
+})
+
+test('severity and priority show the value, how sure, and the reasons that decided it', () => {
+  const sev = html(
+    <SeveritySection data={view(makeDetail())} slots={{ severity: <i data-slot="sev" /> }} />,
+  )
+  assert.match(sev, />Severity Recommendation</)
+  assert.match(sev, /Critical/)
+  assert.match(sev, /Confidence 64%/)
+  assert.match(sev, /High: the severity most reporters gave\./)
+  assert.match(sev, /data-slot="sev"/)
+
+  const pri = html(
+    <PrioritySection data={view(makeDetail())} slots={{ priority: <i data-slot="pri" /> }} />,
+  )
+  assert.match(pri, />Priority Recommendation</)
+  assert.match(pri, /P0 critical/)
+  assert.match(pri, /Score 85/)
+  // The three factors that added the most points, never the one that took points away.
+  assert.match(
+    pri,
+    /Severity High from the reports\.[\s\S]*Came back once\.[\s\S]*The model thinks Critical\./,
+  )
+  assert.doesNotMatch(pri, /Steps are missing/)
+  assert.match(pri, /data-slot="pri"/)
+})
+
+test('a person-set severity says what the recommendation was', () => {
+  const d = makeDetail()
+  d.assessment.effective = { severity: 'LOW', priority: 'P3', source: 'human' }
+  assert.match(
+    html(<SeveritySection data={view(d)} slots={none} />),
+    /Set by a person\. The recommendation was Critical\./,
+  )
+  assert.match(
+    html(<PrioritySection data={view(d)} slots={none} />),
+    /Set by a person\. The recommendation was P0\./,
+  )
+})
+
+test('assignment names the developer or says nobody is assigned', () => {
+  assert.match(
+    html(
+      <AssignmentSection data={view(makeDetail())} slots={{ assign: <i data-slot="assign" /> }} />,
+    ),
+    /Not assigned yet\.[\s\S]*data-slot="assign"/,
+  )
+  const d = makeDetail({}, { assignee: { id: 'u1', name: 'Dev Dana' } })
+  assert.match(html(<AssignmentSection data={view(d)} slots={none} />), /Dev Dana/)
+})
+
+test('root cause gives the likely cause, its component and at most three next steps', () => {
   const d = makeDetail({
     recommendations: {
       latest: [
-        rec('SUMMARY', { text: 'Payment fails at UPI.' }),
-        rec('ROOT_CAUSE', { hypothesis: 'Null UPI handle.', component: 'payments' }),
+        rec('ROOT_CAUSE', { hypothesis: 'The UPI callback times out.', component: 'payments-api' }),
       ],
       history: [],
     },
   })
-  const out = html(<DescriptionSection data={view(d)} />)
-  assert.equal((out.match(/<h2/g) ?? []).length, 1, 'one panel')
-  assert.match(out, />Description</)
-  assert.match(out, /What is happening[\s\S]*Payment fails at UPI\./)
-  assert.match(out, /Likely cause[\s\S]*Null UPI handle\./)
-  assert.match(out, /Component: payments/)
-  assert.match(out, /What to do next[\s\S]*Read the payment logs/)
-  assert.match(out, /<summary>Why<\/summary>/, 'the reasoning stays, closed')
-  assert.doesNotMatch(out, /data-ai-mark|AI suggestion|not yet confirmed|suggested/i)
+  d.plan.investigate = [1, 2, 3, 4].map((n) => ({
+    text: `Step ${n}`,
+    source: 'data' as const,
+    evidence: [],
+  }))
+  const out = html(<RootCauseSection data={view(d)} />)
+  assert.match(out, />Root Cause Analysis</)
+  assert.match(out, /The UPI callback times out\./)
+  assert.match(out, /Component: payments-api/)
+  assert.match(out, /Step 3/)
+  assert.doesNotMatch(out, /Step 4/)
+  assert.match(html(<RootCauseSection data={view(makeDetail())} />), /Not analysed yet\./)
 })
 
-test('a person-written summary and cause win over the AI text', () => {
-  const d = makeDetail(
-    {
-      recommendations: {
-        latest: [
-          rec('SUMMARY', { text: 'The AI text.' }),
-          rec('ROOT_CAUSE', { hypothesis: 'AI cause.' }),
-        ],
-        history: [],
-      },
-    },
-    { summary: 'Written by the PM.', rootCause: 'The gateway timeout is 2 s.' },
-  )
-  const out = html(<DescriptionSection data={view(d)} />)
-  assert.match(out, /Written by the PM\./)
-  assert.match(out, /The gateway timeout is 2 s\./)
-  assert.doesNotMatch(out, /The AI text\.|AI cause\./)
-})
-
-test('a merged match says Merged, a rejected one is not shown, and nothing offers to accept or reject', () => {
-  const d = makeDetail({
-    matches: [
-      match({ id: 'mAi', state: 'ACCEPTED' }),
-      match({ id: 'mRej', state: 'REJECTED', explanation: 'Rejected one.' }),
-    ],
-  })
-  const out = html(<MatchesSection data={view(d)} />)
-  assert.match(out, /Likely duplicate/)
-  assert.match(out, /81%/)
-  assert.match(out, /BUG-2 and BUG-1/)
-  assert.match(out, /Merged/)
-  assert.doesNotMatch(out, /Rejected one\.|data-ai-mark|Accept|Reject/)
-})
-
-test('the issue page has no Triage summary, no Triage again and no AI tags', () => {
-  const d = makeDetail({
-    recommendations: { latest: [rec('SUMMARY', { text: 'Payment fails at UPI.' })], history: [] },
-    matches: [match({})],
-  })
-  const out = html(<IssueView data={view(d)} slots={none} />)
-  assert.doesNotMatch(
-    out,
-    /Triage summary|Triage again|data-ai-mark|AI suggestion|not yet confirmed/,
-  )
-  assert.match(out, /Payment fails at UPI\./)
-})
-
-// ─── Reproduce and reports ───────────────────────────────────────────────────
-
-test('steps and expected vs actual come from the first report; a missing field says so', () => {
-  const later = bugRead({ id: 'bugB', reference: 'BUG-2', stepsToReproduce: 'Later steps' })
-  const out = html(<ReproduceSection data={view(makeDetail(), [later, bugRead()])} />)
-  assert.match(out, /From <a[^>]*href="\/app\/admin\/bugs\/bugA"[^>]*>BUG-1<\/a>, the first report/)
-  assert.match(out, /2\. Pay with UPI/)
-  assert.match(out, /Order placed/)
-  assert.match(out, /Not given in the report/)
-  assert.doesNotMatch(out, /Later steps/)
-})
-
-test('each report shows how it joined, its comments, and a link to comment on the bug page', () => {
-  const b = bugRead({
-    comments: [
-      {
-        id: 'c1',
-        body: 'Still failing on 2.4.1',
-        isInternal: false,
-        createdAt: T,
-        author: { firstName: 'Tess', lastName: 'Tester' },
-      },
-    ],
-  })
+test('the page has these sections in this order and no others', () => {
   const out = html(
-    <ReportsSection
-      data={view(makeDetail(), [b])}
-      slots={{ report: (id) => <i data-slot={id} /> }}
+    <IssueView
+      data={view(makeDetail(), [bugRead()])}
+      slots={{ actions: <i data-slot="actions" /> }}
     />,
   )
-  assert.match(out, /Started this issue/)
-  assert.match(out, /Added automatically as an exact duplicate/)
-  assert.match(out, /Still failing on 2\.4\.1/)
-  assert.match(out, /Comment on BUG-1/)
-  assert.match(out, /Open BUG-2 for the full report/)
-  assert.match(out, /data-slot="bugA"/)
-  assert.match(out, /data-slot="bugB"/)
-  assert.match(out, /<details[^>]*><summary>Full report<\/summary>/, 'closed by default')
-})
-
-// ─── Impact ──────────────────────────────────────────────────────────────────
-
-test('impact shows only what it holds; not-yet-reported builds are never "unaffected"', () => {
-  assert.equal(html(<ImpactSection data={view(makeDetail())} />), '')
-
-  const d = makeDetail()
-  d.impact = { ...d.impact, environments: { reportedOn: [], notYetReportedOn: ['Safari / iOS'] } }
-  const out = html(<ImpactSection data={view(d)} />)
-  assert.match(out, /Not reported on yet \(worth retesting\) \(1\)/)
-  assert.match(out, /Safari \/ iOS/)
-  assert.doesNotMatch(out, /unaffected|No data|\(0\)/i)
-})
-
-test('no test-case block without test cases (readers without testcase.read get none)', () => {
-  assert.doesNotMatch(html(<ImpactSection data={view(makeDetail())} />), /impact-tests/)
-  const d = makeDetail()
-  d.impact = {
-    ...d.impact,
-    testCases: [{ id: 'tc1', title: 'Pay with UPI', feature: 'Checkout', relation: 'linked' }],
-  }
-  const out = html(<ImpactSection data={view(d)} />)
-  assert.match(out, /impact-tests/)
-  assert.match(out, /Pay with UPI/)
-})
-
-// ─── History, decisions, runs ────────────────────────────────────────────────
-
-test('history reads in sentences', () => {
-  const d = makeDetail()
-  d.history = {
-    ...d.history,
-    returnedAfterFix: [{ bugId: 'bugB', fixedAt: T, returnedAt: T, daysToReturn: 12 }],
-  }
-  assert.match(
-    html(<HistorySection data={view(d)} />),
-    /Came back 12 days after it was marked fixed \(BUG-2\)\./,
+  const titles = [
+    'Bug Description Analysis',
+    'Bug Categorization',
+    'Duplicate Detection',
+    'Severity Recommendation',
+    'Priority Recommendation',
+    'Developer Assignment',
+    'Root Cause Analysis',
+  ]
+  const at = titles.map((t) => out.indexOf(`>${t}</h2>`))
+  assert.ok(
+    at.every((n) => n >= 0),
+    `all present: ${at}`,
   )
-  assert.equal(html(<HistorySection data={view(makeDetail())} />), '')
+  assert.deepEqual(
+    [...at].sort((a, b) => a - b),
+    at,
+    'in order',
+  )
+  assert.equal((out.match(/<h2/g) ?? []).length, titles.length, 'nothing else')
+  assert.ok(out.indexOf('data-slot="actions"') > at.at(-1)!, 'the two decisions come last')
+  assert.doesNotMatch(
+    out,
+    /Triage summary|Possible duplicates|Activity|Impact|History|Recommendation<\/h2>.*AI suggestion/,
+  )
 })
+
+// ─── Sentences kept for the decision list elsewhere ──────────────────────────
 
 test('a decision sentence is built from the fromValue/toValue objects', () => {
   const refs = { bugs: new Map([['bugA', 'BUG-1']]), issues: new Map<string, string>() }
@@ -443,7 +491,7 @@ test('a decision sentence is built from the fromValue/toValue objects', () => {
       }),
       refs,
     ),
-    'Confirmed the issue (New to Confirmed)',
+    'Gave final triage approval (New to Approved)',
   )
   // A system REOPEN row seen with a bare-string fromValue still reads.
   assert.equal(
@@ -469,79 +517,4 @@ test('a decision sentence is built from the fromValue/toValue objects', () => {
     ),
     'Assigned to Priya Manager',
   )
-})
-
-test('the decision list shows the note verbatim, "Automatic" for system rows, newest first', () => {
-  const d = makeDetail({
-    decisions: [
-      decision({
-        action: 'CREATE_ISSUE',
-        source: 'SYSTEM',
-        actor: null,
-        actorId: null,
-        bugId: 'bugA',
-        createdAt: '2026-11-01T00:00:00.000Z',
-      }),
-      decision({
-        action: 'NOT_A_BUG',
-        note: 'Works as designed <b>',
-        fromValue: { status: 'NEW' },
-        toValue: { status: 'NOT_A_BUG' },
-        createdAt: '2026-11-03T00:00:00.000Z',
-      }),
-    ],
-  })
-  const out = html(<ActivitySection data={view(d)} />)
-  assert.ok(out.indexOf('Marked not a bug') < out.indexOf('Created this issue from BUG-1'))
-  assert.match(out, /Works as designed &lt;b&gt;/)
-  assert.match(out, /Automatic/)
-  assert.match(out, /Priya Manager/)
-})
-
-// ─── Slots ───────────────────────────────────────────────────────────────────
-
-test('the view places every decision slot', () => {
-  const d = makeDetail({ matches: [match({})] })
-  const tag = (name: string) => <i data-slot={name} />
-  const out = html(
-    <IssueView
-      data={view(d)}
-      slots={{
-        notice: tag('notice'),
-        status: tag('status'),
-        assign: tag('assign'),
-        severityPriority: tag('severityPriority'),
-        report: (id) => tag(`report-${id}`),
-      }}
-    />,
-  )
-  for (const s of [
-    'notice',
-    'status',
-    'assign',
-    'severityPriority',
-    'report-bugA',
-    'report-bugB',
-  ]) {
-    assert.match(out, new RegExp(`data-slot="${s}"`), s)
-  }
-})
-
-// ─── Simplified layout (KEEP-CUT 2a) ─────────────────────────────────────────
-
-test('the description comes first; empty sections are left out', () => {
-  const out = html(<IssueView data={view(makeDetail())} slots={none} />)
-  const at = (t: string) => out.indexOf(`>${t}</h2>`)
-  assert.ok(at('Description') >= 0)
-  for (const t of ['How to reproduce', 'Activity']) assert.ok(at(t) > at('Description'), t)
-  for (const t of [
-    'Triage summary',
-    'What is happening',
-    'Likely cause',
-    'Impact',
-    'History',
-    'Possible duplicates',
-  ])
-    assert.equal(at(t), -1, `${t} is not a section of its own`)
-  assert.doesNotMatch(out, /Recommendation|confident|How this was worked out|AI runs/)
 })

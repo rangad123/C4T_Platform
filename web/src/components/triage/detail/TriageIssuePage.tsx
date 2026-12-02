@@ -4,17 +4,16 @@ import { Button } from '@/components/ds/core/Button'
 import {
   AssignControl,
   DecisionNotice,
-  NextActions,
+  PriorityControl,
   ReportControls,
-  SeverityPriorityControls,
+  SeverityControl,
+  TriageActions,
 } from '@/components/triage/decisions'
 import { AutoRefresh } from '@/components/triage/run/AutoRefresh'
-import { SeenElsewhere } from '@/components/triage/crossproject/SeenElsewhere'
-import { JiraPanel } from '@/components/triage/jira/JiraPanel'
-import { RegressionSection } from '@/components/triage/regression/RegressionSection'
-import { formatDate } from '@/lib/admin/format'
+import { plural } from '@/lib/triage/format'
 import { issueSearchParams, loadIssuePage } from '@/lib/triage/load-detail'
 import { TriagePrioritySeverity } from './IssueHeader'
+import { bugReferences } from './IssueSections'
 import { IssueView } from './IssueView'
 import type { IssueSlots, Portal } from './types'
 
@@ -71,14 +70,13 @@ export async function TriageIssuePage({
   const testers = new Set(reports.map((r) => r.reportedBy.id)).size
   const slots: IssueSlots = {
     notice: <DecisionNotice ctx={ctx} />,
-    status: <NextActions ctx={ctx} />,
+    actions: <TriageActions ctx={ctx} />,
     assign: <AssignControl ctx={ctx} />,
-    severityPriority: <SeverityPriorityControls ctx={ctx} />,
+    severity: <SeverityControl ctx={ctx} />,
+    priority: <PriorityControl ctx={ctx} />,
     report: (bugId) => <ReportControls ctx={ctx} bugId={bugId} />,
-    elsewhere: <SeenElsewhere ctx={ctx} />,
-    regression: <RegressionSection ctx={ctx} />,
-    jira: <JiraPanel ctx={ctx} />,
   }
+  const refs = bugReferences(data.detail)
 
   return (
     <DetailShell
@@ -89,11 +87,11 @@ export async function TriageIssuePage({
           ? [{ label: projectTitle, href: `${projects}/${issue.projectId}?section=triage` }]
           : []),
         { label: 'Bug triage', href: workspace },
-        { label: issue.reference },
+        { label: refs[0] ?? issue.title },
       ]}
       title={issue.title}
       badges={<TriagePrioritySeverity detail={data.detail} />}
-      subtitle={`${issue.reference} · ${reports.length} ${reports.length === 1 ? 'report' : 'reports'} from ${testers} ${testers === 1 ? 'tester' : 'testers'} · ${issue.assignee ? `Assigned to ${issue.assignee.name}` : 'Unassigned'} · last reported ${formatDate(issue.lastReportedAt)}`}
+      subtitle={`${refs.join(', ')} · ${plural(reports.length, 'report')} from ${plural(testers, 'tester')}`}
     >
       <AutoRefresh
         active={data.detail.runs.some((r) => r.status === 'QUEUED' || r.status === 'RUNNING')}

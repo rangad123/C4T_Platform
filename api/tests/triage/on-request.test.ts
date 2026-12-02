@@ -204,22 +204,21 @@ describe('triage on request', () => {
     expect((await view()).progress).toBeNull()
   })
 
-  it('summarises what triage did in a few plain paragraphs, with no dates or references; a customer is not told what is pending', async () => {
-    const waiting = await file({ ...UPI_500.vague, title: 'Not triaged yet for the summary' })
+  it('counts what needs attention for the AI triage insights; testers get none', async () => {
     const read = async (client: typeof c.admin) =>
       (await client.get(`/v1/triage/summary?projectId=${project()}`).expect(200)).body.data
-        .paragraphs as string[]
     const mine = await read(c.admin)
-    expect(mine.length).toBeLessThanOrEqual(4)
-    expect(mine[0]).toMatch(/^I read \d+ reports? and organised them into \d+ issues?\./)
-    expect(mine[0]).toMatch(/description with the likely cause, the impact and what to do next/)
-    expect(mine.join('\n')).not.toMatch(/TRI-|BUG-|\b20\d\d\b/)
-    expect(mine.at(-1)).toMatch(/Still to do: 1 report not triaged yet/)
-
-    const theirs = await read(c.customerA)
-    expect(theirs.join('\n')).not.toMatch(/Still to do|failed|not triaged/)
+    const open = await prisma.triageIssue.count({
+      where: { projectId: project(), status: { not: 'MERGED' }, reports: { some: {} } },
+    })
+    expect(mine.triaged).toBe(open)
+    expect(Object.keys(mine).sort()).toEqual(
+      ['awaiting', 'deferred', 'duplicates', 'fixNow', 'invalid', 'triaged'].sort(),
+    )
+    // Nothing is confirmed yet, so every open bug waits for the final triage approval.
+    expect(mine.awaiting).toBe(open)
+    expect((await read(c.customerA)).triaged).toBe(open)
     await c.tester.get(`/v1/triage/summary?projectId=${project()}`).expect(404)
-    await prisma.bug.update({ where: { id: waiting }, data: { deletedAt: new Date() } })
   })
 
   it('merges a duplicate the AI is sure of, reads the issue again with both reports, and leaves a less sure one proposed', async () => {
@@ -278,10 +277,25 @@ describe('triage on request', () => {
         ),
     ).toBe(true)
     expect((await stateOf(sure)).state).toBe('done')
-    const summary = (
-      await c.admin.get(`/v1/triage/summary?projectId=${project()}`).expect(200)
-    ).body.data.paragraphs.join('\n')
-    expect(summary).toMatch(/described the same problem as .*, so I merged them into one issue\./)
+    const insights = (await c.admin.get(`/v1/triage/summary?projectId=${project()}`).expect(200))
+      .body.data
+    expect(insights.duplicates).toBeGreaterThanOrEqual(2) // the merged report and the earlier one
+    // The list names the testers' bugs, the first being the report that started the issue.
+    const row = (
+      await c.admin
+        .get(
+          `/v1/triage/issues?projectId=${project()}&q=${encodeURIComponent((await prisma.bug.findUniqueOrThrow({ where: { id: sure } })).reference)}`,
+        )
+        .expect(200)
+    ).body.data[0]
+    const refs = (
+      await prisma.bug.findMany({
+        where: { id: { in: [original, unsure, sure] } },
+        select: { reference: true },
+      })
+    ).map((b) => b.reference)
+    expect(row.bugRefs.sort()).toEqual(refs.sort())
+    expect(row.bugRefs).not.toContain(row.reference)
     ai.reset()
   })
 

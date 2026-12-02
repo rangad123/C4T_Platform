@@ -1,50 +1,31 @@
 import {
-  ActivitySection,
+  AssignmentSection,
+  CategorizationSection,
   DescriptionSection,
-  HistorySection,
-  ImpactSection,
-  MatchesSection,
-  ReportsSection,
-  ReproduceSection,
+  DuplicateSection,
+  PrioritySection,
+  RootCauseSection,
+  SeveritySection,
 } from './IssueSections'
 import type { IssueSlots, IssueViewData } from './types'
 import styles from './detail.module.css'
 
-/** While a fix is out for retest, its verification is the live state, so it moves up. */
-const RETEST_LIVE = ['FIXED', 'RETESTING', 'REOPENED']
-
 /**
- * The issue page body: the next-action bar, then one description (what is happening, the
- * likely cause, what to do next), then the evidence. The aside
- * (assign, Jira) sits beside them on desktop and after the plan on a phone.
+ * The issue page body: the seven sections a developer needs to understand the bug, then the two
+ * decisions that end triage (Final Triage Approval, Bug Closure).
  */
 export function IssueView({ data, slots }: { data: IssueViewData; slots: IssueSlots }) {
-  const live = RETEST_LIVE.includes(data.detail.issue.status)
   return (
     <div className={styles.column}>
       {slots.notice}
-      {slots.status}
-      <div className={styles.layout}>
-        <div className={`${styles.column} ${styles.top}`}>
-          <DescriptionSection data={data} />
-          {live ? slots.regression : null}
-        </div>
-        <div className={`${styles.column} ${styles.aside}`}>
-          {slots.assign}
-          {slots.severityPriority}
-          {slots.jira}
-        </div>
-        <div className={`${styles.column} ${styles.rest}`}>
-          <ReproduceSection data={data} />
-          {data.detail.reports.length > 1 ? <ReportsSection data={data} slots={slots} /> : null}
-          <MatchesSection data={data} />
-          <ImpactSection data={data} />
-          {slots.elsewhere}
-          <HistorySection data={data} />
-          {live ? null : slots.regression}
-          <ActivitySection data={data} />
-        </div>
-      </div>
+      <DescriptionSection data={data} />
+      <CategorizationSection data={data} />
+      <DuplicateSection data={data} slots={slots} />
+      <SeveritySection data={data} slots={slots} />
+      <PrioritySection data={data} slots={slots} />
+      <AssignmentSection data={data} slots={slots} />
+      <RootCauseSection data={data} />
+      {slots.actions}
     </div>
   )
 }

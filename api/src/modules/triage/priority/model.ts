@@ -129,12 +129,6 @@ function flagOf(f: PriorityFacts, flag: ImpactFlag) {
   return f.aiFlags.find((x) => x.flag === flag) ?? null
 }
 
-function aiNote(state: AiState) {
-  return state === 'PROPOSED'
-    ? ' (suggested by AI, not yet confirmed)'
-    : ' (AI, confirmed by a person)'
-}
-
 function distinctEnvironments(f: PriorityFacts): number {
   const keys = new Set<string>()
   for (const m of f.members) {
@@ -179,12 +173,10 @@ function severityOf(f: PriorityFacts): SeverityResult {
       reasons.push(`Critical: ${plural(securityBugs.length, 'report')} filed as a security defect.`)
       ruleEvidence = securityBugs.map((m) => bugRef(m.bugId, 'type'))
     } else if (securityFlag) {
-      reasons.push(
-        `Critical: a security risk is quoted from the report${aiNote(securityFlag.state)}.`,
-      )
+      reasons.push(`Critical: a security risk is quoted from the report.`)
       ruleEvidence = securityFlag.evidence
     } else if (dataLossFlag) {
-      reasons.push(`Critical: data loss is quoted from the report${aiNote(dataLossFlag.state)}.`)
+      reasons.push(`Critical: data loss is quoted from the report.`)
       ruleEvidence = dataLossFlag.evidence
     } else {
       reasons.push('Critical: the app crashes or freezes and this blocks the workflow.')
@@ -193,7 +185,7 @@ function severityOf(f: PriorityFacts): SeverityResult {
   } else if (blocks || crashBugs.length > 0) {
     rule = BugSeverity.HIGH
     if (blockFlag) {
-      reasons.push(`High: the report says it blocks the workflow${aiNote(blockFlag.state)}.`)
+      reasons.push(`High: the report says it blocks the workflow.`)
       ruleEvidence = blockFlag.evidence
     } else if (blockedRuns) {
       reasons.push(`High: ${plural(blockedRuns, 'linked test execution')} ended BLOCKED.`)
@@ -241,9 +233,7 @@ function severityOf(f: PriorityFacts): SeverityResult {
     SEVERITY_RANK[ai.severity] > SEVERITY_RANK[rule]
   ) {
     severity = ai.severity
-    reasons.push(
-      `Raised to ${SEVERITY_LABEL[severity]} by the model's view (${ai.confidence}%)${aiNote(ai.state)}.`,
-    )
+    reasons.push(`Raised to ${SEVERITY_LABEL[severity]} by the model's view (${ai.confidence}%).`)
   }
   return { rule, severity, reasons, ruleEvidence, blocks, security, dataLoss }
 }
@@ -279,7 +269,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
         : 'it does not raise severity, so it changes nothing'
     add({
       code: 'AI_VIEW',
-      sentence: `The model's view: ${SEVERITY_LABEL[f.aiSeverity.severity]}, ${f.aiSeverity.confidence}%${aiNote(state)}; ${effect}.`,
+      sentence: `The model's view: ${SEVERITY_LABEL[f.aiSeverity.severity]}, ${f.aiSeverity.confidence}%; ${effect}.`,
       points,
       source: 'ai',
       aiState: state,
@@ -292,7 +282,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     if (flag) {
       add({
         code: 'WORKFLOW_BLOCKED',
-        sentence: `Blocks the workflow${aiNote(flag.state)}.`,
+        sentence: `Blocks the workflow.`,
         points: BLOCKAGE_POINTS,
         source: 'ai',
         aiState: flag.state,
@@ -367,7 +357,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
   if (workaround && sev.severity !== BugSeverity.CRITICAL) {
     add({
       code: 'WORKAROUND',
-      sentence: `A workaround is quoted from the report${aiNote(workaround.state)}.`,
+      sentence: `A workaround is quoted from the report.`,
       points: WORKAROUND_POINTS,
       source: 'ai',
       aiState: workaround.state,

@@ -425,7 +425,7 @@ export const ISSUE_TRANSITIONS: Record<TriageIssueStatus, TriageIssueStatus[]> =
   NEEDS_INFO: ['NEW', 'CONFIRMED', 'NOT_A_BUG', 'MERGED'],
   CONFIRMED: ['IN_PROGRESS', 'FIXED', 'NOT_A_BUG', 'MERGED'],
   IN_PROGRESS: ['FIXED', 'CONFIRMED'],
-  FIXED: ['RETESTING', 'REOPENED'],
+  FIXED: ['RETESTING', 'VERIFIED', 'REOPENED'],
   RETESTING: ['VERIFIED', 'REOPENED'],
   VERIFIED: ['REOPENED'],
   REOPENED: ['CONFIRMED', 'IN_PROGRESS', 'FIXED'],
@@ -463,11 +463,31 @@ export interface IssueRow {
   updatedAt: Date
 }
 
+/** GET /v1/triage/summary: the AI triage insights counts of a project. */
+export interface TriageInsightsView {
+  /** Triaged bugs (issues, with duplicates merged). */
+  triaged: number
+  /** Open, and Critical or P0. */
+  fixNow: number
+  /** Reports found to repeat another one: merged, or flagged and left for a person. */
+  duplicates: number
+  /** Marked not a bug, or open and nobody could reproduce it. */
+  invalid: number
+  /** Open, P3, and not urgent otherwise. */
+  deferred: number
+  /** Not yet given the final triage approval. */
+  awaiting: number
+}
+
 /** GET /v1/triage/issues rows: IssueRow plus the Phase 2 list fields. */
 export interface IssueListRow extends IssueRow {
   /** Feature names + profile components of the live members, distinct. */
   areas: string[]
   reporterCount: number
+  /** The testers' bug references of the live members, oldest first: the first is the report that started the issue. */
+  bugRefs: string[]
+  /** The type the testers gave their reports (the most common one), or null when none did. */
+  category: BugType | null
   /** reportCount - 1 */
   duplicateCount: number
   recurrenceCount: number
@@ -512,6 +532,9 @@ export interface MatchView {
   id: string
   bugId: string
   candidateBugId: string
+  /** The testers' references of the two reports, so a page never has to say "another report". */
+  bugReference: string
+  candidateReference: string
   kind: TriageMatchKind
   method: TriageSource
   confidence: number

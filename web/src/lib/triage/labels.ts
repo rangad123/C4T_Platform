@@ -1,4 +1,10 @@
-import type { BugSeverity, TriageIssueStatus, TriageMatchKind, TriagePriority } from './types'
+import type {
+  BugSeverity,
+  BugType,
+  TriageIssueStatus,
+  TriageMatchKind,
+  TriagePriority,
+} from './types'
 
 /** Badge tones (same names as `Badge`'s `tone` prop). */
 export type TriageTone = 'neutral' | 'brand' | 'accent' | 'success' | 'warning' | 'error' | 'info'
@@ -12,7 +18,7 @@ interface Labelled {
 export const STATUS_LABELS: Record<TriageIssueStatus, Labelled> = {
   NEW: { label: 'New', tone: 'info' },
   NEEDS_INFO: { label: 'Needs information', tone: 'warning' },
-  CONFIRMED: { label: 'Confirmed', tone: 'info' },
+  CONFIRMED: { label: 'Approved', tone: 'success' },
   IN_PROGRESS: { label: 'In progress', tone: 'accent' },
   FIXED: { label: 'Fixed', tone: 'success' },
   RETESTING: { label: 'Retesting', tone: 'accent' },
@@ -34,6 +40,20 @@ export const SEVERITY_LABELS: Record<BugSeverity, Labelled> = {
   HIGH: { label: 'High', tone: 'warning' },
   MEDIUM: { label: 'Medium', tone: 'info' },
   LOW: { label: 'Low', tone: 'neutral' },
+}
+
+export const CATEGORY_LABELS: Record<BugType, string> = {
+  CRASH: 'Crash',
+  APP_FREEZE: 'App freeze',
+  FUNCTIONAL: 'Functional',
+  UI: 'UI',
+  UX: 'UX',
+  SECURITY: 'Security',
+  PERFORMANCE: 'Performance',
+}
+
+export function categoryLabel(category: string | null | undefined): string {
+  return category ? (CATEGORY_LABELS[category as BugType] ?? category) : 'Not set'
 }
 
 export const MATCH_KIND_LABELS: Record<TriageMatchKind, string> = {

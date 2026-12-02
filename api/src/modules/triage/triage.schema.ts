@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { BugSeverity, TriageIssueStatus, TriagePriority } from '@prisma/client'
+import { BugSeverity, BugType, TriageIssueStatus, TriagePriority } from '@prisma/client'
 import { paginationQuery } from '../../lib/pagination.js'
 
 export { decisionInputSchema } from './triage.types.js'
@@ -35,6 +35,8 @@ export const listIssuesQuery = paginationQuery.extend({
   severity: z.nativeEnum(BugSeverity).optional(),
   /** Effective value, as severity; a comma list (the "Critical or high" tile sends P0,P1). */
   priority: csvEnum(TriagePriority),
+  /** The type the testers gave their reports. */
+  category: z.nativeEnum(BugType).optional(),
   q: z.string().trim().max(200).optional(),
   sort: z.enum(ISSUE_SORT_FIELDS).optional(),
 })

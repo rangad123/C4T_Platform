@@ -63,10 +63,11 @@ describe('severity rules (first rule that fires)', () => {
     const a = assessPriority(facts({ members: [member({ type: 'SECURITY', severity: 'LOW' })] }))
     expect(a.recommended.severity).toBe('CRITICAL')
   })
-  it('an AI SECURITY flag, even only proposed, is Critical and says it is not yet confirmed', () => {
+  it('an AI SECURITY flag, even only proposed, is Critical, and the reason does not call it unconfirmed', () => {
     const a = assessPriority(facts({ aiFlags: [flag('SECURITY', 'PROPOSED')] }))
     expect(a.recommended.severity).toBe('CRITICAL')
-    expect(a.severityReasons.join(' ')).toContain('suggested by AI, not yet confirmed')
+    expect(a.severityReasons.join(' ')).toContain('a security risk is quoted from the report')
+    expect(a.severityReasons.join(' ')).not.toMatch(/AI|confirmed/)
   })
   it('a DATA_LOSS flag is Critical', () => {
     expect(assessPriority(facts({ aiFlags: [flag('DATA_LOSS')] })).recommended.severity).toBe(
@@ -288,11 +289,11 @@ describe('floors', () => {
 })
 
 describe('explanation', () => {
-  it('every factor line names its source; a PROPOSED flag says it is not yet confirmed', () => {
+  it('every factor line names its source and never says "not yet confirmed"', () => {
     const a = assessPriority(facts({ aiFlags: [flag('BLOCKS_WORKFLOW', 'PROPOSED')] }))
     const line = a.factors.find((f) => f.code === 'WORKFLOW_BLOCKED')!
     expect(line).toMatchObject({ source: 'ai', aiState: 'PROPOSED', points: 15 })
-    expect(line.sentence).toContain('suggested by AI, not yet confirmed')
+    expect(line.sentence).toBe('Blocks the workflow.')
     expect(line.evidence[0]?.quote).toBe('quote for BLOCKS_WORKFLOW')
   })
 })

@@ -59,6 +59,7 @@ export type Control =
   | 'NOT_A_BUG'
   | 'MARK_FIXED'
   | 'SEND_RETEST'
+  | 'VERIFY'
   | 'REOPEN'
   | 'MERGE_ISSUE'
   | 'REQUEST_INFO'
@@ -81,6 +82,7 @@ const SHOWN_IN: Partial<Record<Control, readonly TriageIssueStatus[]>> = {
   NOT_A_BUG: ['NEW', 'NEEDS_INFO', 'CONFIRMED'],
   MARK_FIXED: ['CONFIRMED', 'IN_PROGRESS', 'REOPENED'],
   SEND_RETEST: ['FIXED'],
+  VERIFY: ['FIXED', 'RETESTING'],
   REOPEN: ['FIXED', 'RETESTING', 'VERIFIED'],
   MERGE_ISSUE: ['NEW', 'NEEDS_INFO', 'CONFIRMED'],
   REQUEST_INFO: ['NEW', 'NEEDS_INFO'],
@@ -150,6 +152,7 @@ const PANEL_CONTROL: Record<string, Control> = {
   'not-a-bug': 'NOT_A_BUG',
   assign: 'ASSIGN',
   severity: 'SET_SEVERITY',
+  priority: 'SET_PRIORITY',
   edit: 'EDIT',
   link: 'LINK_REPORT',
   merge: 'MERGE_ISSUE',
@@ -169,8 +172,8 @@ export function panelShown(
   const c = controlsFor(detail)
   // P4J: JiraPanel renders on every readable issue and shows its own ?panel=jira&error= sentence.
   if (panel === 'jira') return true
-  if (panel === 'status')
-    return ['CONFIRM', 'NOT_A_BUG', 'MARK_FIXED', 'SEND_RETEST', 'REOPEN'].some((k) =>
+  if (panel === 'status' || panel === 'close')
+    return ['CONFIRM', 'NOT_A_BUG', 'VERIFY', 'MARK_FIXED', 'SEND_RETEST', 'REOPEN'].some((k) =>
       c.has(k as Control),
     )
   const own = PANEL_CONTROL[panel]
@@ -188,7 +191,6 @@ export function panelShown(
 
 // ─── Form → DecisionInput ────────────────────────────────────────────────────
 
-/** VERIFY is never sent from here (not built). */
 export type ParsedForm = { ok: true; input: DecisionInput } | { ok: false; message: string }
 
 const isSeverity = (v: string): v is BugSeverity =>
@@ -226,6 +228,7 @@ export function parseDecisionForm(form: Form): ParsedForm {
     case 'MARK_FIXED':
     case 'SEND_RETEST':
     case 'REOPEN':
+    case 'VERIFY':
       return ok(withNote({ action }, note))
     case 'NOT_A_BUG':
       return note ? ok({ action, note }) : fail(NOTE_REQUIRED)
@@ -383,10 +386,11 @@ export function basePathFor(role: string): string | null {
 
 /** Fixed copy for `?notice=<action>`. */
 export const DECISION_NOTICES: Readonly<Record<string, string>> = {
-  CONFIRM: 'Issue confirmed.',
-  NOT_A_BUG: 'Marked not a bug. Each report moved to Rejected with your reason.',
+  CONFIRM: 'Final triage approval given.',
+  NOT_A_BUG: 'Bug closed as not a bug. Each report moved to Rejected with your reason.',
   MARK_FIXED: 'Marked fixed.',
   SEND_RETEST: 'Sent for retesting. Reporters are asked to verify the fix.',
+  VERIFY: 'Bug closed as fixed. Each report moved to Verified.',
   REOPEN: 'Issue reopened.',
   MERGE_ISSUE: 'Issue merged. Its reports moved to the issue you picked.',
   REQUEST_INFO: 'Request sent. Reporters see it as a comment on their report.',

@@ -1,6 +1,8 @@
 export {
   NextActions,
-  SeverityPriorityControls,
+  SeverityControl,
+  PriorityControl,
+  TriageActions,
   AssignControl,
   ReportControls,
   LinkReportControl,

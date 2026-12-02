@@ -23,6 +23,16 @@ export type TriagePriority = (typeof TRIAGE_PRIORITIES)[number]
 
 export const BUG_SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const
 export type BugSeverity = (typeof BUG_SEVERITIES)[number]
+export const BUG_TYPES = [
+  'CRASH',
+  'APP_FREEZE',
+  'FUNCTIONAL',
+  'UI',
+  'UX',
+  'SECURITY',
+  'PERFORMANCE',
+] as const
+export type BugType = (typeof BUG_TYPES)[number]
 
 export type BugStatus = string
 export type TriageSource = 'SYSTEM' | 'AI' | 'HUMAN'
@@ -77,7 +87,7 @@ export const ISSUE_TRANSITIONS: Record<TriageIssueStatus, readonly TriageIssueSt
   NEEDS_INFO: ['NEW', 'CONFIRMED', 'NOT_A_BUG', 'MERGED'],
   CONFIRMED: ['IN_PROGRESS', 'FIXED', 'NOT_A_BUG', 'MERGED'],
   IN_PROGRESS: ['FIXED', 'CONFIRMED'],
-  FIXED: ['RETESTING', 'REOPENED'],
+  FIXED: ['RETESTING', 'VERIFIED', 'REOPENED'],
   RETESTING: ['VERIFIED', 'REOPENED'],
   VERIFIED: ['REOPENED'],
   REOPENED: ['CONFIRMED', 'IN_PROGRESS', 'FIXED'],
@@ -203,6 +213,10 @@ export interface IssueRow {
 /** GET /v1/triage/issues rows. */
 export interface IssueListRow extends IssueRow {
   areas: string[]
+  /** The testers' bug references, oldest first: the first started the issue. */
+  bugRefs: string[]
+  /** The type the testers gave their reports, or null. */
+  category: BugType | null
   reporterCount: number
   duplicateCount: number
   recurrenceCount: number
@@ -286,6 +300,9 @@ export interface MatchView {
   id: string
   bugId: string
   candidateBugId: string
+  /** The testers' references of the two reports. */
+  bugReference: string
+  candidateReference: string
   kind: TriageMatchKind
   method: TriageSource
   confidence: number
@@ -665,9 +682,14 @@ export interface TriageAiKey {
 export type TriageAiKeys =
   { ok: true; chosenId: string | null; keys: TriageAiKey[] } | { ok: false; message: string }
 
-/** What triage did in a project, as a few plain paragraphs. */
+/** The AI triage insights of a project: counts of triaged bugs. */
 export interface TriageSummaryView {
-  paragraphs: string[]
+  triaged: number
+  fixNow: number
+  duplicates: number
+  invalid: number
+  deferred: number
+  awaiting: number
 }
 
 export interface TriageStateView {

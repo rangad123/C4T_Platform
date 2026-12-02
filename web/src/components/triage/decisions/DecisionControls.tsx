@@ -187,7 +187,6 @@ export function NextActions({ ctx }: { ctx: DecisionContext }) {
       <p className={styles.text}>{statusLine(detail)}</p>
       <PanelError ctx={ctx} panel={panel} />
       <div className={styles.row}>
-        {next === 'ASSIGN' ? <AssignControl ctx={ctx} inBar /> : null}
         {c.has('CONFIRM') ? (
           <ModalControl
             ctx={ctx}
@@ -278,59 +277,75 @@ export function NextActions({ ctx }: { ctx: DecisionContext }) {
 
 // ─── Severity and priority (section 2) ───────────────────────────────────────
 
-/** The PM's override, next to the engine's recommendation it overrides. */
-export function SeverityPriorityControls({ ctx }: { ctx: DecisionContext }) {
-  const c = controlsFor(ctx.detail)
-  if (!c.has('SET_SEVERITY') && !c.has('SET_PRIORITY')) return null
-  const { effective } = ctx.detail.assessment
-  const panel = 'severity'
+/** The PM's override of the recommended severity or priority, closed until asked for. */
+function OverrideControl({
+  ctx,
+  control,
+  action,
+  field,
+  label,
+  options,
+  current,
+}: {
+  ctx: DecisionContext
+  control: 'SET_SEVERITY' | 'SET_PRIORITY'
+  action: string
+  field: string
+  label: string
+  options: { value: string; label: string }[]
+  current: string
+}) {
+  if (!controlsFor(ctx.detail).has(control)) return null
+  const panel = field
   return (
     // Open while its error is showing: a closed <details> would hide it.
     <details className={styles.more} data-panel={panel} open={ctx.panel === panel || undefined}>
-      <summary>Change severity or priority</summary>
+      <summary>Change {label.toLowerCase()}</summary>
       <PanelError ctx={ctx} panel={panel} />
-      <div className={styles.row}>
-        <DecisionForm ctx={ctx} action="SET_SEVERITY" panel={panel}>
-          <IdField label="Severity">
-            {(id) => (
-              <Select
-                id={id}
-                name="severity"
-                options={SEVERITY_OPTIONS}
-                defaultValue={effective.severity}
-              />
-            )}
-          </IdField>
-          <SubmitButton size="sm" variant="secondary">
-            Set severity
-          </SubmitButton>
-        </DecisionForm>
-        <DecisionForm ctx={ctx} action="SET_PRIORITY" panel={panel}>
-          <IdField label="Priority">
-            {(id) => (
-              <Select
-                id={id}
-                name="priority"
-                options={PRIORITY_OPTIONS}
-                defaultValue={effective.priority}
-              />
-            )}
-          </IdField>
-          <SubmitButton size="sm" variant="secondary">
-            Set priority
-          </SubmitButton>
-        </DecisionForm>
-      </div>
+      <DecisionForm ctx={ctx} action={action} panel={panel}>
+        <IdField label={label}>
+          {(id) => <Select id={id} name={field} options={options} defaultValue={current} />}
+        </IdField>
+        <SubmitButton size="sm" variant="secondary">
+          Save {label.toLowerCase()}
+        </SubmitButton>
+      </DecisionForm>
     </details>
+  )
+}
+
+export function SeverityControl({ ctx }: { ctx: DecisionContext }) {
+  return (
+    <OverrideControl
+      ctx={ctx}
+      control="SET_SEVERITY"
+      action="SET_SEVERITY"
+      field="severity"
+      label="Severity"
+      options={SEVERITY_OPTIONS}
+      current={ctx.detail.assessment.effective.severity}
+    />
+  )
+}
+
+export function PriorityControl({ ctx }: { ctx: DecisionContext }) {
+  return (
+    <OverrideControl
+      ctx={ctx}
+      control="SET_PRIORITY"
+      action="SET_PRIORITY"
+      field="priority"
+      label="Priority"
+      options={PRIORITY_OPTIONS}
+      current={ctx.detail.assessment.effective.priority}
+    />
   )
 }
 
 // ─── Assign (aside) ──────────────────────────────────────────────────────────
 
-/** In the aside, or in the next-action bar (`inBar`) while assigning is the next step. */
-export function AssignControl({ ctx, inBar = false }: { ctx: DecisionContext; inBar?: boolean }) {
+export function AssignControl({ ctx }: { ctx: DecisionContext }) {
   if (!controlsFor(ctx.detail).has('ASSIGN')) return null
-  if ((nextAction(ctx.detail) === 'ASSIGN') !== inBar) return null
   const panel = 'assign'
   const options = [
     { value: '', label: 'Unassigned' },
@@ -356,10 +371,79 @@ export function AssignControl({ ctx, inBar = false }: { ctx: DecisionContext; in
             />
           )}
         </IdField>
-        <SubmitButton size="sm" variant={inBar ? 'primary' : 'secondary'} iconLeft="user-check">
+        <SubmitButton size="sm" variant="secondary" iconLeft="user-check">
           Assign
         </SubmitButton>
       </DecisionForm>
+    </div>
+  )
+}
+
+// ─── Final approval and closure (the foot of the page) ──────────────────────
+
+/** Who gave the final triage approval, from the decision that did. */
+function approvedLine(ctx: DecisionContext): string | null {
+  const d = ctx.detail.decisions
+    .filter((x) => x.action === 'CONFIRM')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  if (!d || ctx.detail.issue.status === 'NEW' || ctx.detail.issue.status === 'NEEDS_INFO')
+    return null
+  return `Final triage approval given${d.actor ? ` by ${d.actor.name}` : ''}.`
+}
+
+/** What closing the bug does in each status the API allows it from. */
+const CLOSURE = {
+  NOT_A_BUG: {
+    title: 'Close as not a bug',
+    help: 'Each report moves to Rejected with this reason.',
+    label: 'Reason',
+  },
+  VERIFY: {
+    title: 'Close as fixed',
+    help: 'The fix is verified. Each report moves to Verified.',
+    label: 'Note (optional)',
+  },
+} as const
+
+/**
+ * The two decisions that end triage: "Final Triage Approval" (the AI's analysis is accepted; the
+ * bug can be fixed) and "Bug Closure" (the bug is done: not a bug, or fixed and verified).
+ */
+export function TriageActions({ ctx }: { ctx: DecisionContext }) {
+  const c = controlsFor(ctx.detail)
+  const closure = c.has('VERIFY') ? 'VERIFY' : c.has('NOT_A_BUG') ? 'NOT_A_BUG' : null
+  const approved = approvedLine(ctx)
+  if (!c.has('CONFIRM') && !closure && !approved) return null
+  const panel = 'status'
+  return (
+    <div className={styles.bar} data-panel={panel}>
+      {approved ? <p className={styles.text}>{approved}</p> : null}
+      <PanelError ctx={ctx} panel={panel} />
+      <div className={styles.row}>
+        {c.has('CONFIRM') ? (
+          <DecisionForm ctx={ctx} action="CONFIRM" panel={panel}>
+            <SubmitButton size="sm" iconLeft="check-check">
+              Final Triage Approval
+            </SubmitButton>
+          </DecisionForm>
+        ) : null}
+        {closure ? (
+          <ModalControl
+            ctx={ctx}
+            editKey="close"
+            label="Bug Closure"
+            title={CLOSURE[closure].title}
+            variant="secondary"
+          >
+            <DecisionForm ctx={ctx} action={closure} panel="close" edit="close">
+              <PanelError ctx={ctx} panel="close" />
+              <p className={styles.muted}>{CLOSURE[closure].help}</p>
+              <NoteField label={CLOSURE[closure].label} required={closure === 'NOT_A_BUG'} />
+              <SubmitButton size="sm">{CLOSURE[closure].title}</SubmitButton>
+            </DecisionForm>
+          </ModalControl>
+        ) : null}
+      </div>
     </div>
   )
 }

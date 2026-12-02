@@ -59,7 +59,7 @@ function str(v: unknown): string | null {
 }
 
 const STATUS_VERBS: Partial<Record<string, string>> = {
-  CONFIRM: 'Confirmed the issue',
+  CONFIRM: 'Gave final triage approval',
   MARK_FIXED: 'Marked fixed',
   SEND_RETEST: 'Sent for retesting',
   VERIFY: 'Verified',
@@ -260,7 +260,7 @@ export function statusLine(detail: IssueDetail): string {
       return `Waiting for the reporter's answer.${asked ? ` ${asked}` : ''}`
     }
     case 'CONFIRMED':
-      return 'Confirmed, waiting for a fix.'
+      return 'Approved, waiting for a fix.'
     case 'IN_PROGRESS':
       return issue.assignee ? `Being fixed by ${issue.assignee.name}.` : 'Being fixed.'
     case 'FIXED':
