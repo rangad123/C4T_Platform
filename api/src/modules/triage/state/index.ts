@@ -4,7 +4,7 @@
  * from the runs, the memberships and the content fingerprint triage keeps.
  * `triage.service` must not import this file: runs → match → it is a cycle.
  */
-import { Role, TriageRunKind, TriageRunStatus, type TriageRun } from '@prisma/client'
+import { Role, TriageRunKind, TriageRunStatus } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { NotFoundError, ValidationError } from '../../../lib/errors.js'
 import { getTriageAi, type AiKeys } from '../ai/index.js'
@@ -21,11 +21,6 @@ import type { BugTriageState, TriageStateView } from '../triage.types.js'
 export const TRIAGE_BATCH = 100
 
 const STEPS = ['Reading the report', 'AI analysis', 'Checking for duplicates'] as const
-
-type Run = Pick<
-  TriageRun,
-  'id' | 'kind' | 'status' | 'bugId' | 'issueId' | 'message' | 'startedAt' | 'createdAt'
->
 
 const isOpen = (r: { status: TriageRunStatus }) =>
   r.status === TriageRunStatus.QUEUED || r.status === TriageRunStatus.RUNNING
@@ -196,15 +191,16 @@ async function batchProgress(projectId: string): Promise<{ done: number; total: 
   if (open.length === 0) return null
   const startOf = (r: (typeof runs)[number]) => {
     const parent =
-      r.kind === TriageRunKind.ANALYSE &&
-      runs.find(
-        (p) =>
-          p.kind === TriageRunKind.INGEST &&
-          p.bugId === r.bugId &&
-          p.finishedAt &&
-          Math.abs(p.finishedAt.getTime() - r.createdAt.getTime()) <= CHAIN_MS,
-      )
-    return (parent || r).createdAt.getTime()
+      r.kind === TriageRunKind.ANALYSE
+        ? runs.find(
+            (p) =>
+              p.kind === TriageRunKind.INGEST &&
+              p.bugId === r.bugId &&
+              p.finishedAt &&
+              Math.abs(p.finishedAt.getTime() - r.createdAt.getTime()) <= CHAIN_MS,
+          )
+        : undefined
+    return (parent ?? r).createdAt.getTime()
   }
   const from = Math.min(...open.map(startOf)) - CHAIN_MS
   const key = (r: (typeof runs)[number]) => r.bugId ?? r.issueId

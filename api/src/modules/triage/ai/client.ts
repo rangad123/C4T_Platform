@@ -113,7 +113,7 @@ const analysisAnswer = z.record(z.unknown()).transform((answer, ctx) => {
     ctx.addIssue({ code: 'custom', message: 'No usable item.' })
     return z.NEVER
   }
-  return kept as AnalysisOutput
+  return kept
 })
 
 export function aiStudioTriageAi(o: {
