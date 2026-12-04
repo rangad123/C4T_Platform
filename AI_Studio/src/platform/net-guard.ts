@@ -5,7 +5,8 @@ import { HttpError } from "./http-error.js";
 /** Shared outbound-URL guard: used for tested applications, spec URLs, webhooks and issue-tracker URLs. */
 export function isPrivateHost(raw: string): boolean {
     // A name is any case and may end in a dot (`localhost.`), an address may come in brackets or written out in full (`0:0:0:0:0:0:0:1`).
-    let host = raw.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    // A zone id (`fe80::1%eth0`) is dropped: the URL parser refuses it, and it only comes with link-local addresses.
+    let host = raw.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "").replace(/%.*$/, "");
     if (net.isIPv6(host)) host = new URL(`http://[${host}]/`).hostname.slice(1, -1);
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) return true;
     if (net.isIPv4(host)) {
@@ -18,7 +19,7 @@ export function isPrivateHost(raw: string): boolean {
         );
     }
     if (net.isIPv6(host)) {
-        const h = host.toLowerCase();
+        const h = host;
         // IPv4-mapped addresses: the URL parser normalises ::ffff:127.0.0.1 to ::ffff:7f00:1.
         // The old IPv4-compatible form (::7f00:1) and NAT64 (64:ff9b::7f00:1) are checked the same way.
         const hex = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);

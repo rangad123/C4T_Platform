@@ -79,9 +79,9 @@ const JWT = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
 const URL_USERINFO = /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@:"'<>]+(?::[^\s/@"'<>]*)?@/gi;
 const SECRET_PARAM = new RegExp(String.raw`([?&;](?:${SECRET_KEY}|authori[sz]ation|key|code|otp|sig|ticket)=)[^&#\s"'<>]*`, "gi");
 /** `"password": "x"`, also with single quotes (a Python or JavaScript object printed) and escaped quotes (JSON inside a JSON string: `\"password\":\"x\"`). */
-const JSON_PAIR = new RegExp(String.raw`(${QUOTE}${SECRET_KEY}${QUOTE}\s*:\s*)(\\"[^"\\]*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^,}\s]+)`, "gi");
-/** `["X-Auth-Token", "x"]`: a header written as a name and a value in a list. */
-const PAIR_IN_LIST = new RegExp(String.raw`(\[\s*${QUOTE}${SECRET_KEY}${QUOTE}\s*,\s*)(\\"[^"\\]*\\"|"(?:[^"\\]|\\.)*"|'[^']*')`, "gi");
+const JSON_PAIR = new RegExp(String.raw`(${QUOTE}${SECRET_KEY}${QUOTE}\s*:\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,}\s]+)`, "gi");
+/** `["X-Auth-Token", "x"]`: a header (a name with a dash, or cookie or authorization) written as a name and a value in a list; a list of field names such as `["password", "email"]` stays. */
+const PAIR_IN_LIST = new RegExp(String.raw`(\[\s*${QUOTE}(?=[^"'\\]*-|cookie\b|authorization\b)${SECRET_KEY}${QUOTE}\s*,\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`, "gi");
 /** `curl -u user:password url` and `curl --user user:password url`. The scan is bounded so a long line of "curl" cannot make it slow. */
 const CURL_USER = /(\bcurl\b[^\r\n]{0,400}?\s(?:-u|--user)[\s=]+)(["']?)[^\s"':]{1,200}:[^\s"']{1,400}\2/gi;
 /** A word that only ever starts ordinary prose, never a secret value ("secret: is not documented", "authored: The …"). */

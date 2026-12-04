@@ -112,7 +112,7 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
         let data = body.input;
         for (let before = ""; before !== data; ) {
             before = data;
-            data = data.replace(/<\s*\/?\s*reports\s*>/gi, "");
+            data = data.replace(/<\s*\/?\s*reports\b[^>]*>/gi, "");
         }
         try {
             // Little thinking, as AI Studio's own triage asks (engine/llm/effort.ts); the limit stays, as Crowd4Test's prompt versions may be longer.
