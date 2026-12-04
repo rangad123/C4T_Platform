@@ -20,6 +20,7 @@ import { renderWithAdapter } from "../src/engine/frameworks/index.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
 import { LAUNCH_APP_PATCH } from "../src/engine/mobile/device/start-script.js";
 import { MOBILE_RUN_CONFIG } from "../src/engine/validation/mobile-runner.js";
+import { scratchDir } from "./helpers/scratch.js";
 
 const PKG = "com.linkedin.android";
 const phone = (serial: string, o: Partial<DeviceFacts> = {}): DeviceFacts => ({ serial, state: "device", emulator: false, model: "CPH2467", ...o });
@@ -285,7 +286,7 @@ describe("how a generated phone test starts", () => {
     });
 
     it("the script and the run configuration type-check against Taqwright's real types", () => {
-        const dir = fs.mkdtempSync(path.join(REPO_ROOT, ".validation", "phone-run-check-"));
+        const dir = scratchDir("phone-run-check-");
         try {
             const file = path.join(dir, "MOB-001.mobile.spec.ts");
             const config = path.join(dir, "taqwright.config.ts");

@@ -23,7 +23,7 @@ export const RUN_ADDRESS_IMPORT = `import { lookup as addressLookup } from "${RU
 /**
  * Plain JavaScript on purpose (no type annotations): the text is pasted into generated scripts and also compiled with `new Function`, so the
  * platform and its tests run the exact helper the scripts carry. A script has no access to platform/net-guard.ts, so `privateAddress` repeats
- * `isPrivateHost` (tests/run-address-unit.test.ts holds the two together).
+ * the rules of `isPrivateHost` for an address as the URL parser writes it (tests/run-address-unit.test.ts holds the two together).
  */
 export const RUN_ADDRESS_HELPER_SOURCE = String.raw`/** The rule of platform/net-guard.ts, for an address read by the URL parser. */
 function privateAddress(raw) {

@@ -151,3 +151,39 @@ describe("where the widened redaction is applied", () => {
         expect(text).toContain("/api/ping?");
     });
 });
+
+describe("secrets written as an object, a nested JSON string, a list or a curl user", () => {
+    const secret = "Zq8vLp2Xr9Tn4Wd7";
+    it("single-quoted pairs (a Python or JavaScript object printed) keep their quotes", () => {
+        expect(gone(`{'password': '${secret}', 'user': 'ana'}`, secret)).toBe(`{'password': '${HIDDEN}', 'user': 'ana'}`);
+    });
+    it("a JSON body held inside a JSON string", () => {
+        const out = gone(String.raw`{"body":"{\"password\":\"${secret}\"}"}`, secret);
+        expect(out).toBe(String.raw`{"body":"{\"password\":\"${HIDDEN}\"}"}`);
+    });
+    it("a header written as a name and a value in a list", () => {
+        expect(gone(`["X-Auth-Token","${secret}"]`, secret)).toBe(`["X-Auth-Token","${HIDDEN}"]`);
+        expect(redactText('["Accept","application/json"]')).toBe('["Accept","application/json"]');
+    });
+    it("curl -u and --user, but not another command's -u", () => {
+        expect(gone(`curl -u 'admin:${secret}' https://x.test`, secret)).toBe(`curl -u '${HIDDEN}' https://x.test`);
+        expect(gone(`curl --user admin:${secret} -X POST https://x.test`, secret)).toBe(`curl --user ${HIDDEN} -X POST https://x.test`);
+        expect(redactText("docker run -u 1000:1000 img")).toBe("docker run -u 1000:1000 img");
+    });
+    it("a field-name list is kept; a header list with single or escaped quotes is hidden", () => {
+        expect(redactText('["password","email"]')).toBe('["password","email"]');
+        expect(gone(`['X-Auth-Token','${secret}']`, secret)).toBe(`['X-Auth-Token','${HIDDEN}']`);
+        expect(gone(String.raw`{"h":"[\"Set-Cookie\",\"${secret}\"]"}`, secret)).not.toContain(secret);
+    });
+    it("a secret with a backslash or an escaped quote is hidden whole", () => {
+        const tricky = String.raw`ab\\cd-Zq8vLp2X`;
+        const out = redactText(String.raw`{"body":"{\"password\":\"${tricky}\"}"}`);
+        expect(out).toBe(String.raw`{"body":"{\"password\":\"${HIDDEN}\"}"}`);
+        expect(redactText(`{'password': 'it\\'s-Zq8vLp2X'}`)).toBe(`{'password': '${HIDDEN}'}`);
+    });
+    it("a very long line of curl words is cleaned at once, not slowly (the rule scans a bounded stretch)", () => {
+        const t0 = performance.now();
+        expect(secretsInText("curl -u ".repeat(25_000))).toEqual([]);
+        expect(performance.now() - t0).toBeLessThan(5000); // about 40 ms; the unbounded scan took seconds
+    });
+});

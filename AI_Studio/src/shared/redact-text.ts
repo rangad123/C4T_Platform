@@ -78,7 +78,12 @@ const BARE_BEARER = /\b(bearer)\s+([A-Za-z0-9._~+/=-]+)/gi;
 const JWT = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
 const URL_USERINFO = /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@:"'<>]+(?::[^\s/@"'<>]*)?@/gi;
 const SECRET_PARAM = new RegExp(String.raw`([?&;](?:${SECRET_KEY}|authori[sz]ation|key|code|otp|sig|ticket)=)[^&#\s"'<>]*`, "gi");
-const JSON_PAIR = new RegExp(String.raw`("${SECRET_KEY}"\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\s]+)`, "gi");
+/** `"password": "x"`, also with single quotes (a Python or JavaScript object printed) and escaped quotes (JSON inside a JSON string: `\"password\":\"x\"`). */
+const JSON_PAIR = new RegExp(String.raw`(${QUOTE}${SECRET_KEY}${QUOTE}\s*:\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,}\s]+)`, "gi");
+/** `["X-Auth-Token", "x"]`: a header (a name with a dash, or cookie or authorization) written as a name and a value in a list; a list of field names such as `["password", "email"]` stays. */
+const PAIR_IN_LIST = new RegExp(String.raw`(\[\s*${QUOTE}(?=[^"'\\]*-|cookie\b|authorization\b)${SECRET_KEY}${QUOTE}\s*,\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`, "gi");
+/** `curl -u user:password url` and `curl --user user:password url`. The scan is bounded so a long line of "curl" cannot make it slow. */
+const CURL_USER = /(\bcurl\b[^\r\n]{0,400}?\s(?:-u|--user)[\s=]+)(["']?)[^\s"':]{1,200}:[^\s"']{1,400}\2/gi;
 /** A word that only ever starts ordinary prose, never a secret value ("secret: is not documented", "authored: The …"). */
 const PROSE_VALUE = /^(?:is|are|was|were|not|the|a|an|this|that|none|missing|required|empty|unset|null|undefined|true|false|yes|no)$/i;
 const CONFIG_PAIR = new RegExp(String.raw`\b(${SECRET_KEY})(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)`, "gi");
@@ -191,6 +196,14 @@ function redactCore(input: string, found: Found = () => undefined, depth = 0): s
         if (out !== value) found(value.replace(TRAILING, ""));
         return out;
     };
+    /** A quoted pair's value hidden, in the quotes it had (plain, single or escaped); a bare value gets plain quotes. */
+    const hideQuotedPair = (m: string, head: string, value: string): string => {
+        const quote = /^(\\?["'])/.exec(value)?.[1] ?? "";
+        const bare = quote ? value.slice(quote.length, value.length - quote.length) : value;
+        if (MASKED.test(bare)) return m;
+        found(bare);
+        return `${head}${quote || '"'}${HIDDEN}${quote || '"'}`;
+    };
     if (depth === 0) {
         s = s.replace(QUERY_VALUE, (m: string, head: string, value: string) => {
             const plain = decoded(value);
@@ -214,7 +227,9 @@ function redactCore(input: string, found: Found = () => undefined, depth = 0): s
         .replace(KEY_FORMAT, (m: string) => (found(m), HIDDEN));
     s = hideAuthCredentials(s, undefined, { found })
         .replace(SECRET_PARAM, (m: string, head: string, offset: number, all: string) => `${head}${hid(m.slice(head.length), offset + m.length, all)}`)
-        .replace(JSON_PAIR, (m: string, head: string, value: string) => (MASKED.test(value.replace(/^"|"$/g, "")) ? m : (found(value.replace(/^"|"$/g, "")), `${head}"${HIDDEN}"`)))
+        .replace(JSON_PAIR, hideQuotedPair)
+        .replace(PAIR_IN_LIST, hideQuotedPair)
+        .replace(CURL_USER, (_m: string, head: string, q: string) => (found(_m.slice(head.length + q.length, _m.length - q.length)), `${head}${q}${HIDDEN}${q}`))
         // CORS answers name "credentials" but their values ("true") are the evidence, not a secret.
         .replace(CONFIG_PAIR, (m: string, k: string, sep: string, value: string, offset: number, all: string) =>
             /allow-credentials$/i.test(k) || isHostPort(all, offset, k, sep, value) || PROSE_VALUE.test(value) || schemeKept(all, offset + m.length, value)

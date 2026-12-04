@@ -16,6 +16,7 @@ import { convertMaestroFlow, convertMaestroFlows, MaestroSyntaxError, type FlowR
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
+import { scratchDir } from "./helpers/scratch.js";
 
 const PW_SENTINEL = "MAESTRO-Sentinel-Pw-4f81c2";
 
@@ -269,7 +270,7 @@ describe("the rendered Taqwright script is valid TypeScript against Taqwright's 
         for (const call of ["mobile.scroll(\"down\")", "mobile.swipe(\"left\")", "mobile.goBack()", "mobile.pressButton(\"HOME\")", ".scrollIntoView()", "mobile.press(\"Enter\")", "getByTestId(\"password_field\")"]) expect(script).toContain(call);
 
         // A real program over the real @taqwright/taqwright types, from a scratch folder inside the repo so the package resolves.
-        const dir = fs.mkdtempSync(path.join(REPO_ROOT, ".validation", "maestro-check-"));
+        const dir = scratchDir("maestro-check-");
         try {
             const file = path.join(dir, "MOB-001.mobile.spec.ts");
             fs.writeFileSync(file, script);
