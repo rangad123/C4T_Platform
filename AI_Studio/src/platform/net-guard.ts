@@ -3,7 +3,10 @@ import net from "node:net";
 import { HttpError } from "./http-error.js";
 
 /** Shared outbound-URL guard: used for tested applications, spec URLs, webhooks and issue-tracker URLs. */
-export function isPrivateHost(host: string): boolean {
+export function isPrivateHost(raw: string): boolean {
+    // A name is any case and may end in a dot (`localhost.`), an address may come in brackets or written out in full (`0:0:0:0:0:0:0:1`).
+    let host = raw.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    if (net.isIPv6(host)) host = new URL(`http://[${host}]/`).hostname.slice(1, -1);
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) return true;
     if (net.isIPv4(host)) {
         const [a, b] = host.split(".").map(Number) as [number, number];

@@ -1621,7 +1621,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             else if (cc.refused) ctx.emit({ stage: "generation", kind: "concurrency_tests_skipped", message: `Concurrency checks ${cc.refused}` });
 
             // 4c2. C11 sign-in limit (T25): once a run, only from a stated limit and behind the same gate as the concurrency checks.
-            const limit = rateLimitSpec({ apis, requirements: requirementList, gate: concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl) }).allowed });
+            // Not in a check agent's run (Security, Performance): it sends a burst of failed sign-ins, which the Security agent's "never attacks, floods" promise rules out.
+            const limit: ReturnType<typeof rateLimitSpec> = !ownApiTests ? {} : rateLimitSpec({ apis, requirements: requirementList, gate: concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl) }).allowed });
             if (limit.spec && !(await carried(limit.spec))) {
                 const spec = TestSpecSchema.parse({ ...limit.spec, testId: await sink.nextTestKey("API") });
                 await persistNew(spec, "playwright-api", "PENDING", undefined, { security: "functional" });

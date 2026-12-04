@@ -14,4 +14,9 @@ describe("isPrivateHost", () => {
         expect(isPrivateHost("::1")).toBe(true);
         expect(isPrivateHost("::")).toBe(true);
     });
+
+    it("sees through the case, a trailing dot, brackets and the long form of an address", () => {
+        for (const h of ["LOCALHOST", "localhost.", "app.localhost.", "metadata.google.internal.", "[::1]", "0:0:0:0:0:0:0:1", "0:0:0:0:0:ffff:7f00:1", "FE80::1", "127.0.0.1."]) expect(isPrivateHost(h), h).toBe(true);
+        for (const h of ["example.com.", "[2606:4700::1111]", "2606:4700:0:0:0:0:0:1111"]) expect(isPrivateHost(h), h).toBe(false);
+    });
 });

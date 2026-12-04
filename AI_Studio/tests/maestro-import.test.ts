@@ -269,6 +269,8 @@ describe("the rendered Taqwright script is valid TypeScript against Taqwright's 
         for (const call of ["mobile.scroll(\"down\")", "mobile.swipe(\"left\")", "mobile.goBack()", "mobile.pressButton(\"HOME\")", ".scrollIntoView()", "mobile.press(\"Enter\")", "getByTestId(\"password_field\")"]) expect(script).toContain(call);
 
         // A real program over the real @taqwright/taqwright types, from a scratch folder inside the repo so the package resolves.
+        // .validation is git-ignored, so a fresh checkout does not have it.
+        fs.mkdirSync(path.join(REPO_ROOT, ".validation"), { recursive: true });
         const dir = fs.mkdtempSync(path.join(REPO_ROOT, ".validation", "maestro-check-"));
         try {
             const file = path.join(dir, "MOB-001.mobile.spec.ts");

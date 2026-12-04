@@ -285,6 +285,8 @@ describe("how a generated phone test starts", () => {
     });
 
     it("the script and the run configuration type-check against Taqwright's real types", () => {
+        // .validation is git-ignored, so a fresh checkout does not have it.
+        fs.mkdirSync(path.join(REPO_ROOT, ".validation"), { recursive: true });
         const dir = fs.mkdtempSync(path.join(REPO_ROOT, ".validation", "phone-run-check-"));
         try {
             const file = path.join(dir, "MOB-001.mobile.spec.ts");

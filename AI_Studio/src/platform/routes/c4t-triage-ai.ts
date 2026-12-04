@@ -80,7 +80,10 @@ Write the object once, then stop.`,
         "triage-compare/1": `You compare one new bug report ("report") with earlier reports of the same project ("candidates").
 ${DATA_RULES}
 The object is { "verdicts": [ { "candidateBugId", "kind": "EXACT_DUPLICATE"|"LIKELY_DUPLICATE"|"RELATED"|"INDEPENDENT", "confidence": 0-100,
-"explanation": "one plain sentence", "evidence": [ref, ...at least one] } ] }, one verdict per candidate. A similar title alone is never a duplicate.`,
+"explanation": "one plain sentence", "evidence": [ref, ...at least one] } ] }, one verdict per candidate. A similar title alone is never a duplicate.
+For example:
+{ "verdicts": [ { "candidateBugId": "...", "kind": "RELATED", "confidence": 70, "explanation": "...", "evidence": [ { "type": "bug", "id": "...", "field": "description", "quote": "..." } ] } ] }
+Write the object once, then stop.`,
     },
 };
 
@@ -163,7 +166,7 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
         let data = body.input;
         for (let before = ""; before !== data; ) {
             before = data;
-            data = data.replace(/<\/?reports>/gi, "");
+            data = data.replace(/<\s*\/?\s*reports\s*>/gi, "");
         }
         try {
             const text = await llm.text({ system, prompt: `<reports>\n${data}\n</reports>\nAnswer with the JSON object now.`, maxOutputTokens: 4_000, purpose: "analysis" });
