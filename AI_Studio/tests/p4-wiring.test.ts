@@ -2,7 +2,7 @@
  * Phase 4 integration wiring (CP2): the C11 checks the orchestrator makes itself, through runGeneration on the real bench-rbac app (API
  * only, data changes on, no real model):
  *   - the sign-in limit check (T25 rateLimitSpec): made once from requirement 2.14 behind the bench gate; red on BR-09, green clean; not
- *     made without the gate;
+ *     made without the gate, and not made in a check agent's run (the API tests off);
  *   - the cross-account hand-over (T25): the access stage's two-account list evidence goes to the security module's hook with the list
  *     checks that found a problem (BR-01), and those findings carry the hand-over line.
  * Ports 9621-9624. Run under the browser lock: node scripts/with-lock.mjs browser -- npx vitest run tests/p4-wiring.test.ts
@@ -113,7 +113,8 @@ describe("C11 wiring through the engine on bench-rbac", () => {
     }, 1_500_000);
 
     it("a check agent's run (the API tests off) makes no sign-in limit check even with the gate open", async () => {
-        const { tests } = await generate(9624, "BR-09", { gate: true, access: false, apiTests: false });
+        const { tests } = await generate(9624, "BR-09", { gate: true, access: true, apiTests: false });
+        expect(tests.length).toBeGreaterThan(0); // the access checks still run, so an empty answer is not an empty run
         expect(limited(tests)).toEqual([]);
     }, 1_500_000);
 });

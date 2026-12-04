@@ -166,7 +166,7 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
         let data = body.input;
         for (let before = ""; before !== data; ) {
             before = data;
-            data = data.replace(/<\s*\/?\s*reports\s*>/gi, "");
+            data = data.replace(/<\s*\/?\s*reports\b[^>]*>/gi, "");
         }
         try {
             const text = await llm.text({ system, prompt: `<reports>\n${data}\n</reports>\nAnswer with the JSON object now.`, maxOutputTokens: 4_000, purpose: "analysis" });
