@@ -1,0 +1,19 @@
+/* The notification bell in the top bar (NotificationBell.tsx). */
+.notif { position: relative; flex: none; }
+.notif > .btn-icon { position: relative; min-height: 44px; min-width: 44px; }
+.notif-count { position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-full); background: var(--action-primary-bg); color: var(--text-on-brand); font-size: 11px; font-weight: var(--fw-semibold); line-height: 18px; text-align: center; }
+.notif-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; width: min(360px, calc(100vw - 32px)); max-height: min(480px, calc(100vh - 96px)); overflow-y: auto; background: var(--surface-raised); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-md); }
+.notif-pop:focus { outline: none; }
+.notif-pop:focus-visible { outline: 2px solid var(--border-brand); outline-offset: 2px; }
+.notif-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+.notif-title { margin: 0; font-size: 14px; font-weight: var(--fw-semibold); color: var(--text-primary); }
+.notif-empty { margin: 0; padding: var(--space-6) var(--space-4); color: var(--text-muted); font-size: 14px; }
+.notif-list { list-style: none; margin: 0; padding: var(--space-1); }
+.notif-item { display: grid; gap: 2px; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; font: inherit; color: var(--text-secondary); cursor: pointer; }
+.notif-item:hover { background: var(--surface-hover); }
+.notif-item:focus-visible { outline: 2px solid var(--border-brand); outline-offset: -2px; }
+.notif-item.unread { background: var(--surface-brand-subtle); color: var(--text-primary); }
+.notif-item.unread:hover { background: var(--surface-hover); }
+.notif-item-title { font-size: 14px; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.notif-item-body { font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.notif-item-time { font-size: 12px; color: var(--text-muted); }

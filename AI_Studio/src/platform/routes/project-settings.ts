@@ -22,7 +22,7 @@ import { C4T_SERVICE_OFF, c4tServiceOf, clientIpOf, type C4tOrganisation } from 
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db.js";
 import { HttpError } from "../http-error.js";
-import { PlatformsSchema, projectSetupOf, setupItems, TestingModesSchema } from "../project-setup.js";
+import { mergeTriageSettings, PlatformsSchema, projectSetupOf, setupItems, TestingModesSchema, TriageSettingsSchema } from "../project-setup.js";
 import { isProjectNameTaken, projectNameTaken } from "../project-folders.js";
 import { runsCanStartHere } from "../suite-run.js";
 import { isCaseAgentProject } from "../case-agent.js";
@@ -40,6 +40,8 @@ const PatchBody = z
         platforms: PlatformsSchema,
         testingModes: TestingModesSchema,
         c4tProjectId: z.string().min(1).max(64).nullable(),
+        // A Bug Triage project's sources and options (slot 80); what is left out keeps its value. The project type itself never changes.
+        triageSettings: TriageSettingsSchema,
     })
     .partial()
     .strict();
@@ -84,7 +86,9 @@ export function registerProjectSettingsRoutes(ctx: RouteCtx): void {
     app.patch("/api/projects/:id", async (req) => {
         const { id } = req.params as { id: string };
         const row = project(id);
-        const body = parsePlain(PatchBody, req.body);
+        const { triageSettings, ...body } = parsePlain(PatchBody, req.body);
+        const triage = projectSetupOf(row).triageSettings;
+        if (triageSettings && !triage) throw new HttpError(400, "Triage settings belong to a Bug Triage project only.");
         // A new name must not be one another project of the organisation already has (project-folders.ts).
         if (body.name !== undefined && body.name.trim().toLowerCase() !== String(row.name).trim().toLowerCase() && isProjectNameTaken(p.db, body.name, (row.organization_id as string | null) ?? null, id)) {
             throw new HttpError(409, projectNameTaken(body.name));
@@ -101,6 +105,7 @@ export function registerProjectSettingsRoutes(ctx: RouteCtx): void {
             if (!found) throw new HttpError(403, OTHER_ORGANIZATION_PROJECT);
             linked = found;
         }
+        if (triageSettings && triage) p.db.run("UPDATE projects SET triage_settings = ?, updated_at = ? WHERE id = ?", JSON.stringify(mergeTriageSettings(triage, triageSettings)), new Date().toISOString(), id);
         const updated = repo.updateProject(id, body)!;
         if (body.c4tProjectId !== undefined && body.c4tProjectId !== (row.c4t_project_id ?? null)) {
             const actor = actorOf(req) ?? currentActor();

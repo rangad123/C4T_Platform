@@ -49,6 +49,7 @@ import { agentInputsMigration } from "./agent-inputs-store.js";
 import { RESPONSE_CACHE_MIGRATION } from "./llm-response-cache.js";
 import { DB_PROBE_MIGRATION } from "./db-probe-store.js";
 import { KNOWLEDGE_MIGRATION } from "./knowledge-store.js";
+import { TRIAGE_MIGRATION } from "./triage/store.js";
 import { sqliteDialect, type Dialect } from "./sql-dialect.js";
 import { sqliteSql, type Sql } from "./sql.js";
 
@@ -339,6 +340,7 @@ ALTER TABLE app_sources ADD COLUMN last_modified TEXT;`,
 CREATE INDEX idx_steps_execution ON test_execution_steps(execution_id, idx);
 CREATE INDEX idx_artifacts_execution ON artifacts(execution_id);
 CREATE INDEX idx_artifacts_job ON artifacts(job_id);`,
+    /* 80: Bug Triage projects: the project type and its triage settings, the bugs, the AI's recommendations and duplicate matches, people's decisions, AI runs and in-app notifications (schema lives in triage/store.ts; existing projects become 'testing' and have no bugs) */ TRIAGE_MIGRATION,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */

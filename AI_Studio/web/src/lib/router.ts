@@ -101,6 +101,9 @@ export const routes = {
     tests: (id: string) => `#/projects/${id}/scripts`,
     /** The Test scripts list with one way of making a script already open: described in words, or step by step. */
     newTest: (id: string, how: "describe" | "build") => `#/projects/${id}/scripts?start=${how}`,
+    /** A Bug Triage project's dashboard with its list filters (`tab`, `q`, `severity`, …, `page`), and one bug opened from it (the query rides along so the bug page can go back). */
+    triage: (id: string, qs = "") => `#/projects/${id}/triage${qs ? `?${qs}` : ""}`,
+    triageBug: (id: string, bugId: string, qs = "") => `#/projects/${id}/triage/${encodeURIComponent(bugId)}${qs ? `?${qs}` : ""}`,
     /** What happened: the run list, Schedules, After a deploy, Trends. */
     runs: (id: string, section?: RunsSection) => place(id, "runs", "runs", section),
     /** One run opened: its tests, what changed, ways to run again. */

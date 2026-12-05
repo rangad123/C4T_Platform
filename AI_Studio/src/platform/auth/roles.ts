@@ -382,6 +382,16 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "PUT /api/projects/:id/usage-budget": "ai_studio.platform.settings",
 
     // ── manual cases and releases ──
+    // Bug Triage projects (routes/triage.ts); approver steps also need ai_studio.tests.approve, checked in the route.
+    "GET /api/projects/:id/triage/summary": "read",
+    "GET /api/projects/:id/triage/bugs": "read",
+    "GET /api/projects/:id/triage/bugs/:bugId": "read",
+    "POST /api/projects/:id/triage/bugs": "ai_studio.tests.write",
+    "PATCH /api/projects/:id/triage/bugs/:bugId": "ai_studio.tests.write",
+    "POST /api/projects/:id/triage/bugs/:bugId/decisions": "ai_studio.tests.write",
+    "GET /api/projects/:id/triage/assignees": "read",
+    "POST /api/projects/:id/triage/import/preview": "ai_studio.tests.write",
+    "POST /api/projects/:id/triage/import": "ai_studio.tests.write",
     "GET /api/projects/:id/manual-cases": "read",
     "POST /api/projects/:id/manual-cases": "ai_studio.tests.write",
     "POST /api/projects/:id/manual-cases/import": "ai_studio.tests.write",
@@ -710,6 +720,17 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "DELETE /api/projects/:id": "ai_studio.project.settings",
     "GET /api/me/preferences": "read",
     "PUT /api/me/preferences": "read",
+    // A person's own in-app notifications (routes/notifications.ts): every query is keyed by the person.
+    "GET /api/notifications": "read",
+    "POST /api/notifications/read": "read",
+    // Bug Triage: Jira for a bug, and the report workbook (routes/triage-jira.ts).
+    "POST /api/projects/:id/triage/bugs/:bugId/jira": "ai_studio.tests.write",
+    "POST /api/projects/:id/triage/bugs/:bugId/jira/link": "ai_studio.tests.write",
+    "POST /api/projects/:id/triage/bugs/:bugId/jira/refresh": "ai_studio.tests.write",
+    "GET /api/projects/:id/triage/report.xlsx": "ai_studio.reports.export",
+    // Bug Triage: the AI run (routes/triage-runs.ts).
+    "POST /api/projects/:id/triage/runs": "ai_studio.tests.generate",
+    "GET /api/projects/:id/triage/runs/latest": "read",
     // ── reusable libraries of an organisation (routes/libraries.ts, round 37) ──
     // Reading is narrowed by the handler to the organisations the person works in. Changing a library also needs a place in the whole
     // organisation (checked there): a person of that organisation, a Crowd4Test administrator, or a local account with every project.

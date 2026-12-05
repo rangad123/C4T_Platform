@@ -21,6 +21,7 @@ import { detectFlaky, getRunSummary, trendsFor } from "../trends.js";
 import { agentById, runAgentOf } from "../testing-agents.js";
 import { testingAgentsOf } from "./testing-agents.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 const MAX_SCHEDULES = 10;
 /** EXECUTION_MODE=runners: an "Explore again" schedule would fail at every fire (exploring needs a browser on the server). */
@@ -185,7 +186,7 @@ export function registerScheduleRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/schedules", async (req, reply) => {
         const { id } = req.params as { id: string };
-        project(id);
+        assertTestingProject(project(id));
         const body = ScheduleBody.parse(req.body);
         if (svc.store.list(id).length >= MAX_SCHEDULES) throw new HttpError(409, `A project can have up to ${MAX_SCHEDULES} schedules`);
         const agentId = await scheduleAgent(id, body.kind, body.agentId);

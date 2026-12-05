@@ -24,6 +24,7 @@ import { EnvironmentChoice, startEnvironmentRun } from "./environments.js";
 import { NEW_SECRET_NEEDED } from "./shared-integrations.js";
 import { adoptSignIn, assertMaySaveSignIn } from "./project-sign-in.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /**
  * Routes for the "integrations" feature: issue-tracker connections (GitHub, Jira), creating issues from
@@ -277,7 +278,7 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
      */
     app.post("/api/projects/:id/validation", async (req, reply) => {
         const { id } = req.params as { id: string };
-        ctx.project(id);
+        assertTestingProject(ctx.project(id));
         // A Test Case Generation project runs nothing: refused before anything (a new application record) is saved.
         await refuseTestsInCaseAgentProject(repo, id);
         const body = z.object({ baseUrl: z.string().url().optional(), apiBaseUrl: z.string().url().optional(), credentials: CiCredentials, ...EnvironmentChoice.shape }).parse(req.body ?? {});

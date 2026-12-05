@@ -1,4 +1,4 @@
-import { FolderPlus } from "lucide-react";
+import { Bot, Bug, Code2, FolderPlus, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { ApiError, MODE_WORDS, PLATFORM_WORDS, api, type Platform, type TestingMode } from "../../api";
 import { usePage } from "../../components/Shell";
@@ -10,12 +10,17 @@ import { sideOf, useCan } from "../auth/permissions";
 import { AppDetailsFields, EMPTY_APP_DRAFT, appDraftBody, appDraftProblem, appErrorText, uploadAppFiles, type AppDraft } from "./AppDetailsFields";
 import { SecurityStartGate } from "../security/TestingType";
 import { AgentPicker, defaultAgents, fitsPlatforms, type AgentId, type AgentList } from "../testing-agents/testing-agents";
+import { TriageSetupPanel, setupProblem } from "../triage/TriageSetupPanel";
+import { DEFAULT_TRIAGE_SETTINGS, type TriageSettings } from "../triage/types";
 
 const PLATFORM_HELP: Record<Platform, string> = { web: "A website or web application, tested in browsers.", android: "An Android app, tested on emulators and phones.", ios: "An iPhone or iPad app, tested on a Mac with Xcode." };
-const MODE_HELP: Record<TestingMode, string> = {
-    agent: "The AI explores the application and writes tests, and can test on its own towards an objective you give it.",
-    code: "Test cases with plain-English steps and the code that runs them, written, recorded or generated, reviewed and approved.",
-};
+/** The project type cards: the two testing modes, and a Bug Triage project (no platform, app, tests or runs). */
+type ProjectChoice = TestingMode | "triage";
+const TYPE_CARDS: Array<{ key: ProjectChoice; title: string; icon: LucideIcon; help: string }> = [
+    { key: "agent", title: MODE_WORDS.agent, icon: Bot, help: "The AI explores the application and writes tests, and can test on its own towards an objective you give it." },
+    { key: "code", title: MODE_WORDS.code, icon: Code2, help: "Test cases with plain-English steps and the code that runs them, written, recorded or generated, reviewed and approved." },
+    { key: "triage", title: "Bug Triage", icon: Bug, help: "Bring in existing bug data, then analyse it and manage the complete triage workflow." },
+];
 
 interface Organization {
     id: string;
@@ -40,7 +45,9 @@ export function CreateProjectPage() {
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
     const [platform, setPlatform] = useState<Platform>("web");
-    const [mode, setMode] = useState<TestingMode | null>(null);
+    const [choice, setChoice] = useState<ProjectChoice | null>(null);
+    const mode = choice === "triage" ? null : choice;
+    const [triage, setTriage] = useState<TriageSettings>(DEFAULT_TRIAGE_SETTINGS);
     // An address handed over by a link (`#/create?url=`, and the old `#/new?url=`) is the web address to start from.
     const initialUrl = useRoute().query.get("url") ?? "";
     const [app, setApp] = useState<AppDraft>({ ...EMPTY_APP_DRAFT, webUrl: initialUrl });
@@ -57,7 +64,7 @@ export function CreateProjectPage() {
 
     // A Test Case Generation project can write its test cases from a requirements document instead of an address (SPEC R16, F3 round 2 M4).
     const fromRequirements = mode === "agent" && agents.includes("test-generation");
-    const missing = !name.trim() ? "Give the project a name." : !mode ? "Choose how the project is tested: AI agent or code." : mode === "agent" && agentList.data && agents.length === 0 ? "Choose at least one testing agent." : appDraftProblem(platform, app, { required: !fromRequirements });
+    const missing = !name.trim() ? "Give the project a name." : !choice ? "Choose a project type: AI agent, Code or Bug Triage." : choice === "triage" ? setupProblem(triage) : mode === "agent" && agentList.data && agents.length === 0 ? "Choose at least one testing agent." : appDraftProblem(platform, app, { required: !fromRequirements });
 
     if (!can("ai_studio.project.create")) {
         return (
@@ -75,6 +82,10 @@ export function CreateProjectPage() {
         setBusy(true);
         setError(null);
         try {
+            if (choice === "triage") {
+                const t = await api<{ id: string }>("/projects", { method: "POST", body: { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}), projectType: "triage", triageSettings: triage, ...(organizationId ? { organizationId } : {}) } });
+                return go(routes.project(t.id));
+            }
             const p = await api<{ id: string }>("/projects", {
                 method: "POST",
                 body: { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}), platforms: [platform], testingModes: [mode!], ...(mode === "agent" && agentList.data ? { agents } : {}), ...appDraftBody(platform, app), ...(organizationId ? { organizationId } : {}) },
@@ -133,6 +144,27 @@ export function CreateProjectPage() {
                     </div>
                 )}
                 <fieldset className="choice-group stack-sm">
+                    <legend className="t-card">Project type</legend>
+                    <p className="t-meta">One type per project. A testing project’s mode can change later in Settings; tests already made stay.</p>
+                    <div className="tri-type-grid">
+                        {TYPE_CARDS.map((t) => (
+                            <label key={t.key} className="check tri-type">
+                                <span className="tri-type-icon">
+                                    <t.icon size={20} aria-hidden />
+                                </span>
+                                <input type="radio" name="project-mode" value={t.key} checked={choice === t.key} onChange={() => setChoice(t.key)} />
+                                <span className="choice-text">
+                                    <span className="title">{t.title}</span>
+                                    <span className="t-meta">{t.help}</span>
+                                </span>
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
+                {choice === "triage" && <TriageSetupPanel value={triage} onChange={setTriage} />}
+                {choice !== "triage" && (
+                    <>
+                <fieldset className="choice-group stack-sm">
                     <legend className="t-card">Platform</legend>
                     <p className="t-meta">One platform per project. To test the same product on another platform, make a second project.</p>
                     {(Object.keys(PLATFORM_WORDS) as Platform[]).map((p) => (
@@ -146,24 +178,13 @@ export function CreateProjectPage() {
                     ))}
                 </fieldset>
                 <AppDetailsFields platform={platform} draft={app} onChange={setApp} offerLater optionalHint={fromRequirements ? "Leave it empty to write test cases from a requirements document." : undefined} />
-                <fieldset className="choice-group stack-sm">
-                    <legend className="t-card">Testing mode</legend>
-                    <p className="t-meta">One mode per project. You can change it later in Settings; tests already made stay.</p>
-                    {(Object.keys(MODE_WORDS) as TestingMode[]).map((m) => (
-                        <label key={m} className="check">
-                            <input type="radio" name="project-mode" value={m} checked={mode === m} onChange={() => setMode(m)} />
-                            <span className="choice-text">
-                                <span className="title">{MODE_WORDS[m]}</span>
-                                <span className="t-meta">{MODE_HELP[m]}</span>
-                            </span>
-                        </label>
-                    ))}
-                </fieldset>
                 {mode === "agent" && agentList.data && <AgentPicker agents={allAgents} platforms={[platform]} value={agents} onChange={setPickedAgents} />}
                 {mode === "agent" && agentList.error && <Callout tone="warning">The testing agents could not be loaded, so the project starts with the usual checks. Choose its agents later in Settings.</Callout>}
                 <p className="t-meta">
                     The engine is chosen for you: {platform === "web" ? "Playwright for web" : "Taqwright for phone apps"}.
                 </p>
+                    </>
+                )}
                 {error && (
                     <Callout tone="danger" actions={created ? <LinkButton size="sm" href={routes.projectSettings(created)}>Open the project’s settings</LinkButton> : undefined}>
                         {error}

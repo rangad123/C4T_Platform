@@ -477,6 +477,28 @@ export default defineConfig({
             // Sheet rows 34–35 (browser-free; explore-tree-unit is listed above).
             "tests/run-failed-progress-unit.test.ts",
             "tests/journey-outcomes-unit.test.ts",
+            // Bug Triage lane N: notifications, Jira, the report (browser-free).
+            "tests/notification-store-unit.test.ts",
+            "tests/triage-notify-rules-unit.test.ts",
+            "tests/notifications-api.test.ts",
+            "tests/triage-jira.test.ts",
+            "tests/triage-report-unit.test.ts",
+            // Bug Triage lane P: the ported triage logic and the AI analysis (no database).
+            "tests/triage-extract-unit.test.ts",
+            "tests/triage-score-unit.test.ts",
+            "tests/triage-priority-unit.test.ts",
+            "tests/triage-ai-unit.test.ts",
+            "tests/triage-analyse-unit.test.ts",
+            // Bug Triage lane S1: schema, project type, workflow, import, the triage API.
+            "tests/migration-80.test.ts",
+            "tests/triage-project-api.test.ts",
+            "tests/triage-machine-unit.test.ts",
+            "tests/triage-import-unit.test.ts",
+            "tests/triage-api.test.ts",
+            // Bug Triage lane R: the AI run, history signals, seen elsewhere.
+            "tests/triage-run.test.ts",
+            "tests/triage-history-unit.test.ts",
+            "tests/triage-crossproject.test.ts",
         ],
         testTimeout: 60_000,
         hookTimeout: 30_000,

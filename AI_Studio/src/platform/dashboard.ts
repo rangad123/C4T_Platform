@@ -283,7 +283,7 @@ export function buildDashboard(db: Db, opts: DashboardFilter & { now?: number } 
     const now = opts.now ?? Date.now();
 
     // A person limited to some projects (auth/project-scope.ts) sees only those, and the fleet counts are of those only.
-    const projects = db.all<Row>(`SELECT p.id, p.name, (SELECT url FROM applications a WHERE a.project_id = p.id ORDER BY created_at DESC LIMIT 1) AS url FROM projects p WHERE p.archived_at IS NULL`).filter((r) => !opts.projectIds || opts.projectIds.has(r.id as string));
+    const projects = db.all<Row>(`SELECT p.id, p.name, (SELECT url FROM applications a WHERE a.project_id = p.id ORDER BY created_at DESC LIMIT 1) AS url FROM projects p WHERE p.archived_at IS NULL AND p.project_type <> 'triage'`).filter((r) => !opts.projectIds || opts.projectIds.has(r.id as string));
     const latestJob = groupBy(
         db.all<Row>(`SELECT * FROM (SELECT project_id, status, created_at, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC, ${db.dialect.insertionOrder()} DESC) AS rn FROM generation_jobs) AS j WHERE rn = 1`),
     );

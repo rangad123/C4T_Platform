@@ -15,6 +15,7 @@ import { releaseReportName, renderReleaseHtml } from "../reports/release-report.
 import { SecretBox } from "../secrets.js";
 import { workbookDisposition } from "./case-outcome.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /**
  * Written test cases (automated or manual by type; the "manual cases" of earlier versions) and release sign-off.
@@ -109,6 +110,7 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/manual-cases", async (req, reply) => {
         const pid = projectId(req);
+        assertTestingProject(ctx.project(pid));
         const input = ManualCaseInputSchema.parse(req.body);
         checkLinked(pid, input.linkedTestIds);
         await checkRequirement(pid, input.requirementId);
@@ -133,6 +135,7 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
     // A workbook of 10 MB is about 13.4 MB as base64; the server's usual limit is 8 MB.
     app.post("/api/projects/:id/manual-cases/import", { bodyLimit: Math.ceil((XLSX_MAX_BYTES * 4) / 3) + 64_000 }, async (req, reply) => {
         const pid = projectId(req);
+        assertTestingProject(ctx.project(pid));
         const body = ImportBody.parse(req.body);
         let parsed;
         try {

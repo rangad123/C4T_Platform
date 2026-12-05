@@ -294,7 +294,7 @@ export function registerReviewRoutes(ctx: RouteCtx): void {
     app.get("/api/reviews", async (req) => {
         const actor = who(req);
         const visible = visibleProjectsOf(req, actor);
-        const projects = repo.listProjects().filter((r) => !r.archived_at && (!visible || visible.has(r.id as string)) && scope.canApprove(actor, r.id as string));
+        const projects = repo.listProjects().filter((r) => !r.archived_at && r.project_type !== "triage" && (!visible || visible.has(r.id as string)) && scope.canApprove(actor, r.id as string));
         const items = [];
         for (const pr of projects) {
             const projectId = pr.id as string;

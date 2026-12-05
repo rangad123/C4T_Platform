@@ -6,6 +6,7 @@
 .pk-tile.pk-lg { width: 52px; height: 52px; border-radius: var(--radius-card); }
 .pk-tile.pk-agent { background: var(--status-info-bg); color: var(--status-info-fg); }
 .pk-tile.pk-code { background: var(--surface-brand-subtle); color: var(--text-brand); }
+.pk-tile.pk-triage { background: var(--pk-triage-bg); color: var(--pk-triage-fg); }
 .pk-platform { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--type-body-sm-size); white-space: nowrap; flex: none; }
 
 /* A project's tags (ProjectTags), the same in the list and the header: every tag is one height and centred on one line. */

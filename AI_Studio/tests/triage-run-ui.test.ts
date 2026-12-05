@@ -1,0 +1,129 @@
+/**
+ * "Run AI triage (N new)" on a Bug Triage dashboard: a started run is followed every 2 s with a progress bar and the button off, the
+ * dashboard reads its summary again when the run ends, and a run refused for want of an AI key says the server's sentence with a link
+ * to Settings, AI keys. The triage API is stood in for with browser routes. Port 9731. Requires `web/dist` (vite build).
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect as pwExpect } from "@playwright/test";
+import { chromium, type Browser, type Page, type Route } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadConfig, REPO_ROOT } from "../src/config.js";
+import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
+import { buildServer } from "../src/platform/server.js";
+import { DEFAULT_TRIAGE_SETTINGS } from "../src/platform/triage/types.js";
+import type { Run, TriageSummary } from "../web/src/features/triage/types.js";
+
+const PORT = 9731;
+const BASE = `http://localhost:${PORT}`;
+let browser: Browser;
+let platform: Platform;
+let server: Awaited<ReturnType<typeof buildServer>>;
+let dataDir = "";
+let projectId = "";
+
+const run = (over: Partial<Run>): Run => ({ id: "r1", status: "running", total: 3, done: 0, failed: 0, message: null, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: null, startedBy: null, ...over });
+const summary = (newOrChanged: number, latest: Run | null): TriageSummary => ({
+    tiles: { total: 3, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0 },
+    insights: { fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 },
+    tabs: { all: 3, needsReview: 0, duplicates: 0, critical: 0, defer: 0 },
+    newOrChanged,
+    lastAnalysisAt: null,
+    run: latest,
+    settings: DEFAULT_TRIAGE_SETTINGS,
+    can: { write: true, approve: true, run: true, export: true },
+});
+
+/** Opens the dashboard; `handle` answers the run routes, the rest of the triage reads get empty answers. Counts summary reads. */
+async function open(first: TriageSummary, handle: (rest: string, method: string, route: Route) => Promise<void> | undefined): Promise<{ page: Page; summaries: () => number }> {
+    const page = await (await browser.newContext()).newPage();
+    let summaries = 0;
+    let current = first;
+    await page.route(`**/api/projects/${projectId}/triage/**`, async (route) => {
+        const req = route.request();
+        const rest = new URL(req.url()).pathname.split("/triage/")[1]!;
+        if (rest === "summary") {
+            summaries++;
+            const s = current;
+            // After the first read the run has ended: the dashboard's reload sees nothing new.
+            current = summary(0, null);
+            return route.fulfill({ json: s });
+        }
+        const handled = handle(rest, req.method(), route);
+        if (handled) return handled;
+        if (rest.startsWith("bugs")) return route.fulfill({ json: { items: [], total: 0 } });
+        if (rest === "assignees") return route.fulfill({ json: { people: [] } });
+        return route.continue();
+    });
+    await page.goto(`${BASE}/#/projects/${projectId}/triage`);
+    await pwExpect(page.getByTestId("triage-run")).toBeVisible();
+    return { page, summaries: () => summaries };
+}
+
+beforeAll(async () => {
+    if (!fs.existsSync(path.join(REPO_ROOT, "web/dist/index.html"))) throw new Error("web/dist is missing: build the web UI first");
+    for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "LLM_API_KEY"]) process.env[k] = "";
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-triage-run-ui-"));
+    platform = bootstrap(loadConfig({ DATA_DIR: dataDir, HOST: "127.0.0.1", PORT: String(PORT), SCHEDULER_ENABLED: "false", WORKER_EMBEDDED: "false" }));
+    server = await buildServer(platform);
+    await server.listen({ port: PORT, host: "127.0.0.1" });
+    projectId = platform.repo.createProject({ name: "Shop bugs" }).id as string;
+    platform.db.run("UPDATE projects SET project_type = 'triage' WHERE id = ?", projectId);
+    browser = await chromium.launch();
+}, 60_000);
+afterAll(async () => {
+    await browser?.close();
+    await server?.close();
+    platform?.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+describe("Run AI triage", () => {
+    it("follows a run with a progress bar, keeps the button off, and reloads the dashboard when it ends", async () => {
+        const looks = [run({ done: 1 }), run({ done: 2, failed: 1 }), run({ status: "done", done: 2, failed: 1, finishedAt: "2026-12-05T09:01:00.000Z" })];
+        let starts = 0;
+        let latestReads = 0;
+        const { page, summaries } = await open(summary(3, null), (rest, method, route) => {
+            if (rest === "runs" && method === "POST") {
+                starts++;
+                return route.fulfill({ status: 202, json: { run: run({}) } });
+            }
+            if (rest === "runs/latest") return route.fulfill({ json: { run: looks[Math.min(latestReads++, looks.length - 1)] } });
+            return undefined;
+        });
+        const button = page.getByRole("button", { name: "Run AI triage (3 new)" });
+        await button.click();
+        expect(starts).toBe(1);
+        await pwExpect(page.getByRole("progressbar", { name: "AI triage progress" })).toBeVisible();
+        await pwExpect(button).toBeDisabled();
+        await pwExpect(page.getByText("Analysed 1 of 3 bugs")).toBeVisible({ timeout: 5000 });
+        await pwExpect(page.getByText("Analysed 2 of 3 bugs, 1 failed")).toBeVisible({ timeout: 5000 });
+        const before = summaries();
+        await pwExpect(page.getByRole("progressbar")).toHaveCount(0, { timeout: 5000 });
+        await pwExpect.poll(summaries).toBeGreaterThan(before);
+        // Followed until it ended: the third look found it done.
+        expect(latestReads).toBe(3);
+        await page.context().close();
+    });
+
+    it("says the server's sentence and links to AI keys when there is no key", async () => {
+        const { page } = await open(summary(2, null), (rest, method, route) =>
+            rest === "runs" && method === "POST" ? route.fulfill({ status: 422, json: { error: "Add your AI key in Settings, AI keys, then run again." } }) : undefined,
+        );
+        await page.getByRole("button", { name: "Run AI triage (2 new)" }).click();
+        const alert = page.getByTestId("triage-run").getByRole("alert");
+        await pwExpect(alert).toContainText("Add your AI key in Settings, AI keys, then run again.");
+        await pwExpect(alert.getByRole("link", { name: "Open Settings, AI keys" })).toHaveAttribute("href", "#/settings#ai-keys");
+        await page.context().close();
+    });
+
+    it("is off with the reason when nothing is new", async () => {
+        const { page } = await open(summary(0, null), () => undefined);
+        const button = page.getByRole("button", { name: "Run AI triage (0 new)" });
+        await pwExpect(button).toHaveAttribute("aria-disabled", "true");
+        await button.focus();
+        await pwExpect(page.getByText("No new or changed bugs to analyse.")).toBeVisible();
+        await page.context().close();
+    });
+});

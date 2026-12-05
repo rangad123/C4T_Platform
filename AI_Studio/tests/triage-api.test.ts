@@ -1,0 +1,268 @@
+/**
+ * The Bug Triage API through the real server (Fastify inject, real database), with Crowd4Test accounts from a stand-in sign-in
+ * service (port 9700): manual bugs numbered per project, the list's tabs, filters, search and paging, the summary counts against
+ * CONTRACT.md's definitions, the workflow with its permissions and retest rounds, a testing project's 404, the source switches, and
+ * importing a CSV and an XLSX bug list.
+ */
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { accessControlOf } from "../src/platform/auth/access.js";
+import { PERMISSIONS } from "../src/platform/auth/permissions.js";
+import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
+import { buildServer } from "../src/platform/server.js";
+import { buildXlsx } from "../src/shared/xlsx.js";
+
+type App = Awaited<ReturnType<typeof buildServer>>;
+const PAGE = { "x-requested-with": "ai-studio" };
+const API_PORT = 9700;
+const me = (id: string, permissions: readonly string[]) => ({
+    data: { user: { id, email: `${id}@people.example`, role: "CUSTOMER", status: "ACTIVE", firstName: id, lastName: "Person", emailVerified: true, permissions, organisationId: "org-a" } },
+});
+const BASE = ["ai_studio.access"];
+const ACCOUNTS: Record<string, unknown> = {
+    "t-cora": me("cora", PERMISSIONS),
+    // Edits bugs and moves them along, but may not approve, close or set aside.
+    "t-wren": me("wren", [...BASE, "ai_studio.tests.write"]),
+    "t-abe": me("abe", [...BASE, "ai_studio.tests.write", "ai_studio.tests.approve"]),
+    // Holds the approve permission but is not a Project Admin, so may not approve (as for tests).
+    "t-rita": me("rita", [...BASE, "ai_studio.tests.write", "ai_studio.tests.approve"]),
+};
+
+let api: http.Server;
+let platform: Platform;
+let app: App;
+let dir = "";
+const ids: Record<string, string> = {};
+
+const as = (token: string, method: string, url: string, payload?: unknown) =>
+    app
+        .inject({ method: method as "GET", url, headers: { cookie: `c4t_access=${token}`, ...(method === "GET" ? {} : PAGE) }, ...(payload !== undefined ? { payload: payload as object } : {}) })
+        .then((r) => ({ status: r.statusCode, body: r.body && /^[[{]/.test(r.body) ? JSON.parse(r.body) : r.body }));
+const newTriage = async (name: string, triageSettings?: unknown) => {
+    const r = await as("t-cora", "POST", "/api/projects", { name, projectType: "triage", ...(triageSettings ? { triageSettings } : {}) });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const pid = r.body.id as string;
+    for (const who of ["wren", "abe", "rita"]) accessControlOf(app).projects.store.addMember(pid, ids[who]!, { role: "editor", projectAdmin: who === "abe", source: "added", addedBy: "test" });
+    return pid;
+};
+const T = (pid: string) => `/api/projects/${pid}/triage`;
+
+beforeAll(async () => {
+    api = http.createServer((req, res) => {
+        const auth = String(req.headers.authorization ?? "").replace(/^Bearer /, "");
+        res.writeHead(ACCOUNTS[auth] ? 200 : 401, { "content-type": "application/json" });
+        res.end(JSON.stringify(ACCOUNTS[auth] ?? { error: { message: "Invalid access token" } }));
+    });
+    await new Promise<void>((r) => api.listen(API_PORT, "127.0.0.1", r));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-triage-api-"));
+    platform = bootstrap(loadConfig({ DATA_DIR: dir, SCHEDULER_ENABLED: "false", WORKER_EMBEDDED: "false", SECRET_KEY: "triage-api-secret-key-0123456789ab", C4T_API_ORIGIN: `http://127.0.0.1:${API_PORT}`, C4T_SITE_URL: "https://crowd4test.example" }));
+    app = await buildServer(platform);
+    await app.ready();
+    for (const t of Object.keys(ACCOUNTS)) ids[t.slice(2)] = (await as(t, "GET", "/api/auth/state")).body.me.id as string;
+}, 60_000);
+
+afterAll(async () => {
+    await app?.close();
+    platform?.db.close();
+    await new Promise((r) => api?.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("bugs entered by hand", () => {
+    it("numbers bugs per project from 1 and answers the bug page", async () => {
+        const pid = await newTriage("Numbers");
+        const one = await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Cart empties on reload", steps: "Add an item, reload", severity: "high" });
+        expect(one.status, JSON.stringify(one.body)).toBe(201);
+        expect(one.body).toMatchObject({ ref: "BUG-1", number: 1, source: "manual", status: "new", severity: "high", steps: "Add an item, reload", assignee: null, history: { signals: [] } });
+        const two = await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Search is slow" });
+        expect(two.body.ref).toBe("BUG-2");
+        const other = await newTriage("Numbers elsewhere");
+        expect((await as("t-wren", "POST", `${T(other)}/bugs`, { title: "First here" })).body.ref).toBe("BUG-1");
+        expect((await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "  " })).status).toBe(400);
+    });
+
+    it("refuses a bug entered by hand while that source is off, and a testing project answers 404", async () => {
+        const pid = await newTriage("Import only", { sources: ["import"] });
+        const r = await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Nope" });
+        expect(r.status).toBe(409);
+        const testing = await as("t-cora", "POST", "/api/projects", { name: "A testing one" });
+        for (const url of ["summary", "bugs", "assignees"]) expect((await as("t-cora", "GET", `${T(testing.body.id)}/${url}`)).status).toBe(404);
+        expect((await as("t-cora", "POST", `${T(testing.body.id)}/bugs`, { title: "x" })).status).toBe(404);
+    });
+});
+
+describe("the list and the summary", () => {
+    let pid = "";
+    const seed: Array<[string, string, string | null, string | null]> = [
+        // title, status, severity, priority
+        ["B1 crash on pay", "new", "critical", null],
+        ["B2 wrong total", "in_review", "high", "P0"],
+        ["B3 slow search", "ai_analysed", null, "P1"],
+        ["B4 search slow too", "assigned", null, "P2"],
+        ["B5 typo", "fixed", null, "P3"],
+        ["B6 old one", "closed", null, "P1"],
+        ["B7 same as B2", "duplicate", null, "P1"],
+        ["B8 works as designed", "not_a_bug", null, null],
+        ["B9 cannot reproduce", "needs_info", null, "P3"],
+    ];
+    const bug: string[] = [];
+
+    beforeAll(async () => {
+        pid = await newTriage("Counts");
+        for (const [title, status, severity, priority] of seed) {
+            const r = await as("t-wren", "POST", `${T(pid)}/bugs`, { title });
+            bug.push(r.body.id);
+            platform.db.run("UPDATE triage_bugs SET status = ?, severity = ?, priority = ?, assignee_id = ? WHERE id = ?", status, severity, priority, title.startsWith("B4") ? ids.wren! : null, r.body.id);
+        }
+        const t = new Date().toISOString();
+        const match = (id: string, a: number, b: number, kind: string, state: string) =>
+            platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES (?,?,?,?,?,?,?,?)", id, pid, bug[a]!, bug[b]!, kind, "system", state, t);
+        match("m1", 3, 2, "likely", "proposed"); // B4 ~ B3: counts
+        match("m2", 1, 0, "exact", "rejected"); // decided: does not count
+        match("m3", 5, 4, "related", "proposed"); // related: does not count
+    });
+
+    it("counts tiles, insights and tabs as the contract defines them", async () => {
+        const s = await as("t-wren", "GET", `${T(pid)}/summary`);
+        expect(s.status).toBe(200);
+        expect(s.body.tiles).toEqual({ total: 8, critical: 2, high: 1, medium: 1, low: 2, duplicates: 2, awaitingApproval: 2 });
+        expect(s.body.insights).toEqual({ fixNow: 2, duplicates: 2, invalid: 2, deferred: 2, awaiting: 2 });
+        expect(s.body.tabs).toEqual({ all: 9, needsReview: 2, duplicates: 3, critical: 2, defer: 2 });
+        expect(s.body.can).toEqual({ write: true, approve: false, run: false, export: false });
+        expect(s.body.settings.options.approval).toBe(true);
+        expect(s.body.run).toBeNull();
+    });
+
+    it("lists by tab, filters, searches and pages", async () => {
+        const refs = async (q: string) => {
+            const r = await as("t-wren", "GET", `${T(pid)}/bugs?${q}`);
+            expect(r.status, JSON.stringify(r.body)).toBe(200);
+            return { refs: (r.body.items as Array<{ ref: string }>).map((i) => i.ref), total: r.body.total as number };
+        };
+        expect(await refs("tab=critical")).toEqual({ refs: ["BUG-2", "BUG-1"], total: 2 });
+        expect(await refs("tab=needsReview&sort=oldest")).toEqual({ refs: ["BUG-2", "BUG-3"], total: 2 });
+        expect(await refs("tab=duplicates")).toEqual({ refs: ["BUG-7", "BUG-4", "BUG-3"], total: 3 });
+        expect(await refs("tab=defer")).toEqual({ refs: ["BUG-9", "BUG-5"], total: 2 });
+        expect(await refs("status=not_a_bug,needs_info")).toEqual({ refs: ["BUG-9", "BUG-8"], total: 2 });
+        expect(await refs("priority=P1&status=closed")).toEqual({ refs: ["BUG-6"], total: 1 });
+        expect(await refs("q=SEARCH")).toEqual({ refs: ["BUG-4", "BUG-3"], total: 2 });
+        expect(await refs("q=bug-5")).toEqual({ refs: ["BUG-5"], total: 1 });
+        expect(await refs("assignee=me")).toEqual({ refs: ["BUG-4"], total: 1 });
+        expect((await refs("assignee=none")).total).toBe(8);
+        expect(await refs("limit=2&offset=2")).toEqual({ refs: ["BUG-7", "BUG-6"], total: 9 });
+        expect((await as("t-wren", "GET", `${T(pid)}/bugs?status=new,lost`)).status).toBe(400);
+        expect((await as("t-wren", "GET", `${T(pid)}/bugs?tab=mine`)).status).toBe(400);
+    });
+});
+
+describe("decisions", () => {
+    it("approve needs the approve permission and Project Admin, severity, priority and an assignee; retest rounds are recorded", async () => {
+        const pid = await newTriage("Flow");
+        const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Checkout fails" })).body.id as string;
+        const decide = (who: string, body: object) => as(who, "POST", `${T(pid)}/bugs/${id}/decisions`, body);
+
+        expect((await decide("t-wren", { action: "APPROVE" })).status).toBe(403);
+        expect(await decide("t-rita", { action: "APPROVE" })).toMatchObject({ status: 403, body: { error: "Only a Project Admin with the approve permission can make this decision." } });
+        expect(await decide("t-abe", { action: "APPROVE" })).toMatchObject({ status: 400, body: { error: "Set the severity first." } });
+        expect((await decide("t-wren", { action: "SET_SEVERITY", value: "high" })).body).toMatchObject({ status: "in_review", severity: "high" });
+        expect(await decide("t-abe", { action: "APPROVE" })).toMatchObject({ status: 400, body: { error: "Set the priority first." } });
+        await decide("t-wren", { action: "SET_PRIORITY", value: "P1" });
+        expect(await decide("t-abe", { action: "APPROVE" })).toMatchObject({ status: 400, body: { error: "Choose who will fix it first." } });
+        expect((await decide("t-wren", { action: "ASSIGN", assigneeId: "not-a-member" })).status).toBe(400);
+        const assigned = await decide("t-wren", { action: "ASSIGN", assigneeId: ids.wren });
+        expect(assigned.body).toMatchObject({ status: "in_review", assignee: { id: ids.wren } });
+        expect(assigned.body.allowedActions).not.toContain("APPROVE"); // wren cannot approve
+        const approved = await decide("t-abe", { action: "APPROVE" });
+        expect(approved.body).toMatchObject({ status: "assigned" });
+        expect(approved.body.allowedActions).toContain("START");
+
+        await decide("t-wren", { action: "START" });
+        await decide("t-wren", { action: "MARK_FIXED" });
+        expect((await decide("t-wren", { action: "SEND_RETEST", retesterId: ids.rita })).body.status).toBe("retesting");
+        expect(await decide("t-rita", { action: "REOPEN" })).toMatchObject({ status: 400, body: { error: "Say why in a note." } });
+        expect((await decide("t-rita", { action: "REOPEN", note: "Still fails on mobile" })).body.status).toBe("reopened");
+        await decide("t-wren", { action: "MARK_FIXED" });
+        await decide("t-wren", { action: "SEND_RETEST", retesterId: ids.rita });
+        const verified = await decide("t-rita", { action: "VERIFY" });
+        expect(verified.body.status).toBe("verified");
+        expect(verified.body.retestRounds).toMatchObject([
+            { round: 1, retester: { id: ids.rita }, sentBy: { id: ids.wren }, result: "reopened", note: "Still fails on mobile" },
+            { round: 2, retester: { id: ids.rita }, result: "verified" },
+        ]);
+        expect(verified.body.decisions[0]).toMatchObject({ action: "VERIFY", fromValue: "retesting", toValue: "verified", actor: { id: ids.rita } });
+        expect(verified.body.decisions.map((d: { action: string }) => d.action).reverse()).toEqual(["SET_SEVERITY", "SET_PRIORITY", "ASSIGN", "APPROVE", "START", "MARK_FIXED", "SEND_RETEST", "REOPEN", "MARK_FIXED", "SEND_RETEST", "VERIFY"]);
+
+        expect((await decide("t-wren", { action: "CLOSE" })).status).toBe(403);
+        expect((await decide("t-abe", { action: "CLOSE" })).body.status).toBe("closed");
+        expect((await decide("t-wren", { action: "START" })).status).toBe(409);
+    });
+
+    it("an edit is recorded and moves a new bug to In review; an accepted match makes the newer bug a duplicate of the older", async () => {
+        const pid = await newTriage("Dups");
+        const a = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Login broken" })).body.id as string;
+        const b = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Cannot log in", description: "x" })).body.id as string;
+        const edited = await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "Cannot log in at all", description: "" });
+        expect(edited.body).toMatchObject({ status: "in_review", title: "Cannot log in at all", description: null, decisions: [{ action: "EDIT", fromValue: "new", toValue: "in_review" }] });
+        expect((await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "" })).status).toBe(400);
+        platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('mx', ?, ?, ?, 'likely', 'system', 'proposed', ?)", pid, b, a, new Date().toISOString());
+        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mx" })).status).toBe(403);
+        // Accepted on the older bug's page: still the newer one becomes the duplicate.
+        const older = await as("t-abe", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mx" });
+        expect(older.body).toMatchObject({ status: "new", matches: [{ state: "accepted", candidate: { ref: "BUG-2", status: "duplicate" } }] });
+        expect((await as("t-abe", "GET", `${T(pid)}/bugs/${b}`)).body).toMatchObject({ status: "duplicate", duplicateOf: { id: a, ref: "BUG-1" } });
+        expect((await as("t-abe", "POST", `${T(pid)}/bugs/${b}/decisions`, { action: "UNDO" })).body).toMatchObject({ status: "in_review", duplicateOf: null });
+        // A related match is not a duplicate: accepting it is refused and nothing changes.
+        const c = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Login page slow" })).body.id as string;
+        platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('mr', ?, ?, ?, 'related', 'system', 'proposed', ?)", pid, c, a, new Date().toISOString());
+        const related = await as("t-abe", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mr" });
+        expect(related.status).toBe(400);
+        expect((await as("t-abe", "GET", `${T(pid)}/bugs/${c}`)).body).toMatchObject({ status: "new", duplicateOf: null });
+    });
+
+    it("searches for the typed text literally: % and _ are not wildcards", async () => {
+        const pid = await newTriage("Search");
+        await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Load takes 500 ms" });
+        await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Coupon 50% off is not applied" });
+        const found = await as("t-wren", "GET", `${T(pid)}/bugs?q=${encodeURIComponent("50%")}`);
+        expect(found.body.items.map((b: { title: string }) => b.title)).toEqual(["Coupon 50% off is not applied"]);
+    });
+
+    it("lists the project's members as assignees", async () => {
+        const pid = await newTriage("People");
+        const people = (await as("t-wren", "GET", `${T(pid)}/assignees`)).body.people as Array<{ id: string; name: string }>;
+        expect(people.map((p) => p.id).sort()).toEqual([ids.abe, ids.cora, ids.rita, ids.wren].sort());
+    });
+});
+
+describe("import", () => {
+    it("previews and imports a CSV and an XLSX; a repeated external reference updates its bug", async () => {
+        const pid = await newTriage("Imported");
+        const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+        const csv = new TextEncoder().encode("Tracker export\nKey,Summary,Severity,Priority,Type\nS-1,Cart empties,Blocker,High,Crash\nS-2,Slow search,Minor,Low,Performance\n");
+        const preview = await as("t-wren", "POST", `${T(pid)}/import/preview`, { filename: "bugs.csv", contentBase64: b64(csv) });
+        expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+        expect(preview.body).toMatchObject({ headers: ["Key", "Summary", "Severity", "Priority", "Type"], total: 2, problems: [] });
+        const done = await as("t-wren", "POST", `${T(pid)}/import`, { filename: "bugs.csv", contentBase64: b64(csv), mapping: preview.body.mapping });
+        expect(done.body).toEqual({ added: 2, updated: 0, skipped: 0, problems: [] });
+
+        const xlsx = buildXlsx([{ name: "Bugs", rows: [["Key", "Title", "Severity"], ["S-1", "Cart empties on reload", "Critical"], ["S-3", "Logo blurry", "Low"]] }]);
+        const xPreview = await as("t-wren", "POST", `${T(pid)}/import/preview`, { filename: "bugs.xlsx", contentBase64: b64(xlsx) });
+        const xDone = await as("t-wren", "POST", `${T(pid)}/import`, { filename: "bugs.xlsx", contentBase64: b64(xlsx), mapping: xPreview.body.mapping });
+        expect(xDone.body).toEqual({ added: 1, updated: 1, skipped: 0, problems: [] });
+
+        const list = (await as("t-wren", "GET", `${T(pid)}/bugs?sort=oldest`)).body;
+        expect(list.items.map((i: { ref: string; externalRef: string; title: string; severity: string; priority: string; category: string; source: string }) => [i.ref, i.externalRef, i.title, i.severity, i.priority, i.category, i.source])).toEqual([
+            ["BUG-1", "S-1", "Cart empties on reload", "critical", "P1", "crash", "import"],
+            ["BUG-2", "S-2", "Slow search", "low", "P3", "performance", "import"],
+            ["BUG-3", "S-3", "Logo blurry", "low", null, null, "import"],
+        ]);
+        expect((await as("t-wren", "POST", `${T(pid)}/import/preview`, { filename: "bugs.xls", contentBase64: b64(csv) })).status).toBe(415);
+        expect((await as("t-rita", "PATCH", `/api/projects/${pid}`, { triageSettings: { sources: ["manual"] } })).status).toBe(403);
+        expect((await as("t-cora", "PATCH", `/api/projects/${pid}`, { triageSettings: { sources: ["manual"] } })).status).toBe(200);
+        expect((await as("t-wren", "POST", `${T(pid)}/import/preview`, { filename: "bugs.csv", contentBase64: b64(csv) })).status).toBe(409);
+    });
+});

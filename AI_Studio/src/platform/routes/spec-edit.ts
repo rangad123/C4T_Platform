@@ -4,6 +4,7 @@ import { RateLimiter } from "../agent-routing.js";
 import { HttpError } from "../http-error.js";
 import { SpecEditService } from "../spec-edit-service.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /** The visual test builder (Builder AT): read, check, save and start a test's steps. Contract: docs/features/visual-builder.md. */
 export function registerSpecEditRoutes(ctx: RouteCtx): void {
@@ -49,7 +50,7 @@ export function registerSpecEditRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/built-tests", async (req, reply) => {
         const { id } = req.params as { id: string };
-        ctx.project(id);
+        assertTestingProject(ctx.project(id));
         const body = z
             .object({
                 title: z.string().trim().min(3).max(160),

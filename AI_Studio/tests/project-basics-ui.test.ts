@@ -72,7 +72,7 @@ describe("Create a project", () => {
         await pwExpect(form.getByLabel("Project name")).toHaveValue("");
         await form.getByLabel("Project name").fill("Gift shop");
         await form.getByRole("button", { name: "Create project" }).click();
-        await pwExpect(form.getByText("Choose how the project is tested: AI agent or code.")).toBeVisible();
+        await pwExpect(form.getByText("Choose a project type: AI agent, Code or Bug Triage.")).toBeVisible();
         await form.getByRole("radio", { name: /^AI agent/ }).check();
         await form.getByRole("button", { name: "Create project" }).click();
         await page.waitForURL((u) => /^#\/projects\/[^/]+$/.test(u.hash));

@@ -84,6 +84,10 @@ import { registerTestingAgentRoutes } from "./testing-agents.js";
 import { registerAgentInputRoutes } from "./agent-inputs.js";
 import { registerProjectSignInRoutes } from "./project-sign-in.js";
 import { registerC4tTriageAiRoutes } from "./c4t-triage-ai.js";
+import { registerTriageRoutes } from "./triage.js";
+import { registerNotificationRoutes } from "./notifications.js";
+import { registerTriageJiraRoutes } from "./triage-jira.js";
+import { registerTriageRunRoutes } from "./triage-runs.js";
 import { registerSecurityRoutes } from "../../security/routes/index.js";
 
 export type { RouteCtx } from "./types.js";
@@ -199,6 +203,14 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerAiConfigRoutes(ctx);
     // AI bug triage for Crowd4Test on a person's own AI key, server to server (routes/c4t-triage-ai.ts).
     registerC4tTriageAiRoutes(ctx);
+    // Bug Triage projects: bugs, decisions, import (routes/triage.ts).
+    registerTriageRoutes(ctx);
+    // A person's in-app notifications, the bell in the top bar (routes/notifications.ts).
+    registerNotificationRoutes(ctx);
+    // Bug Triage: Jira for a bug and the report workbook (routes/triage-jira.ts).
+    registerTriageJiraRoutes(ctx);
+    // Bug Triage: the AI run (routes/triage-runs.ts).
+    registerTriageRunRoutes(ctx);
     // Repair without AI first and exploration reuse, Settings, AI model (platform/without-ai-settings.ts, docs/features/repair-and-reuse-without-ai.md).
     registerWithoutAiRoutes(ctx);
     // Downloadable "set up the Android emulator" script, Settings, Mobile testing (platform/emulator-setup.ts, docs/features/emulator-setup.md).

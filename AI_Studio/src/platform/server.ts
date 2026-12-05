@@ -85,7 +85,8 @@ import { sortedPermissions } from "./auth/permissions.js";
 import { visibleProjectsOf } from "./auth/project-scope.js";
 import { exportPath, portableFiles, type ExportScript } from "./portable-export.js";
 import { c4tServiceOf, clientIpOf } from "./c4t-service.js";
-import { NEW_PROJECT_TESTING_MODES, PlatformsSchema, TestingModesSchema } from "./project-setup.js";
+import { assertTestingProject, mergeTriageSettings, NEW_PROJECT_TESTING_MODES, PlatformsSchema, TestingModesSchema, TriageSettingsSchema } from "./project-setup.js";
+import { DEFAULT_TRIAGE_SETTINGS, PROJECT_TYPES } from "./triage/types.js";
 import { AppDetailsBody, checkedAppDetails, registerProjectAppRoutes } from "./routes/project-app.js";
 import { linkedC4tProject, parsePlain, withSetup } from "./routes/project-settings.js";
 import { isProjectNameTaken, projectNameTaken } from "./project-folders.js";
@@ -353,6 +354,14 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
                 organizationId: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, "An organization id is letters, digits, - and _ (at most 64).").optional(),
             })
             .parse(req.body);
+        // A Bug Triage project (slot 80) has no platform, app, testing mode or agents: refused before anything is created.
+        const kind = parsePlain(z.object({ projectType: z.enum(PROJECT_TYPES, { error: "A project type is testing or triage." }).optional(), triageSettings: TriageSettingsSchema.optional() }), req.body);
+        const triage = kind.projectType === "triage";
+        if (triage) {
+            const sent = req.body as Record<string, unknown>;
+            const extra = ["platforms", "testingModes", "webUrl", "playStoreUrl", "appStoreUrl", "agents"].find((k) => sent[k] !== undefined);
+            if (extra) throw new HttpError(400, `A Bug Triage project has no platforms, app or testing agents; leave out "${extra}".`);
+        } else if (kind.triageSettings) throw new HttpError(400, "Triage settings belong to a Bug Triage project only.");
         // Platforms and testing modes (US-010): one of each (round 37). Left out, web and agent mode, so older clients (CLI, MCP) keep working.
         const setup = parsePlain(z.object({ platforms: PlatformsSchema.optional(), testingModes: TestingModesSchema.optional() }), req.body);
         // The app by platform (routes/project-app.ts): checked before anything is created, saved right after.
@@ -382,11 +391,14 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         if (isProjectNameTaken(p.db, name, organizationId)) throw new HttpError(409, projectNameTaken(name));
         const made = repo.createProject({ name, description: body.description, platforms: setup.platforms, testingModes: setup.testingModes ?? NEW_PROJECT_TESTING_MODES });
         const id = made.id as string;
+        if (triage) p.db.run("UPDATE projects SET project_type = 'triage', triage_settings = ? WHERE id = ?", JSON.stringify(mergeTriageSettings(DEFAULT_TRIAGE_SETTINGS, kind.triageSettings ?? {})), id);
         if (organizationId) scope.store.setProjectOrganization(id, organizationId);
         if (actor && isCrowd4TestActor(actor) && actor.id) scope.store.addMember(id, actor.id, { role: actor.role, projectAdmin: true, source: "creator", addedBy: actorLabel(actor) });
-        await projectApp.apply(id, appDetails);
-        if (agentChoice) await testingAgentsOf(p).set(id, agentChoice, actor ? actorLabel(actor) : null);
-        return reply.code(201).send(withSetup(organizationId ? repo.getProject(id)! : made));
+        if (!triage) {
+            await projectApp.apply(id, appDetails);
+            if (agentChoice) await testingAgentsOf(p).set(id, agentChoice, actor ? actorLabel(actor) : null);
+        }
+        return reply.code(201).send(withSetup(organizationId || triage ? repo.getProject(id)! : made));
     });
     // A person limited to some projects sees only those (auth/project-scope.ts).
     // Archived projects are left out unless `?archived=include` asks for them (project-folders.ts).
@@ -443,7 +455,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     // ── generation jobs ────────────────────────────────────────────────────────
     app.post("/api/projects/:id/test-generation", async (req, reply) => {
         const { id } = req.params as { id: string };
-        project(id);
+        assertTestingProject(project(id));
         const body0 = GenerateSchema.parse(req.body);
         assertMaySaveSignIn(app, req, id, body0.credentials); // its sign-in would become the saved one: that needs the project-settings permission
         refuseUnlessRunsStart(p, EXPLORING_OFF_MESSAGE); // tests switched off on this server: said before anything is saved or queued
@@ -589,7 +601,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
 
     app.post("/api/projects/:id/specs", async (req, reply) => {
         const { id } = req.params as { id: string };
-        project(id);
+        assertTestingProject(project(id));
         await refuseTestsInCaseAgentProject(repo, id, CASE_AGENT_PLAN_REFUSED); // no test scripts in a Test Case Generation project
         const body = ImportSchema.parse(req.body);
         assertMaySaveSignIn(app, req, id, body.credentials); // its sign-in would become the saved one: that needs the project-settings permission

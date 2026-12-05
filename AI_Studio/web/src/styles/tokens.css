@@ -207,3 +207,9 @@
         --duration-base: 0ms;
     }
 }
+
+/* A Bug Triage project's kind tile (components/project-kind.css), apart from the agent (info) and code (brand) tiles. */
+:root {
+    --pk-triage-bg: var(--status-warning-bg);
+    --pk-triage-fg: var(--status-warning-fg);
+}

@@ -5,6 +5,7 @@ import { KEEP_DAYS, KEEP_FAILED_DAYS, limitProblem, MAX_ARTIFACT_MB, mergePolicy
 import { buildBackup, DEFAULT_EVIDENCE_MB, MAX_EVIDENCE_MB, restoreBackup } from "../backup.js";
 import { recordBackupWithoutSecurity, securityDataCounts } from "../../security/backup.js";
 import { HttpError } from "../http-error.js";
+import { projectTypeOf } from "../project-setup.js";
 import { activeJobOf } from "../scheduler.js";
 import { planFor, publicPlan, retentionStore, runNow } from "../retention-runner.js";
 import { databaseBytes, diskInfo, emptyUsage, usageJson, usageScan } from "../storage-usage.js";
@@ -143,7 +144,8 @@ export function registerRetentionRoutes(ctx: RouteCtx): void {
     // ── backup and restore ──
     app.get("/api/projects/:id/backup", async (req, reply) => {
         const { id } = req.params as { id: string };
-        project(id);
+        // A backup holds tests; a Bug Triage project restored from one would come back as an empty testing project.
+        if (projectTypeOf(project(id)) === "triage") throw new HttpError(409, "A Bug Triage project has no backup. Download the triage report from its Bug Triage tab instead.");
         const q = z
             .object({
                 evidence: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),

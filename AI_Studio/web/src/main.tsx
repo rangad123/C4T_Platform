@@ -18,6 +18,8 @@ import { IntegrationsPage } from "./features/integrations/IntegrationsPage";
 import { NewCodePage } from "./features/code/EditorPage";
 import { AgentDetailPage, AgentsPage } from "./features/testing-agents/AgentsPage";
 import { RecorderPage } from "./features/recorder/RecorderPage";
+import { BugPage } from "./features/triage/BugPage";
+import { TriagePage } from "./features/triage/TriagePage";
 import { ReleaseDetail } from "./features/manual/ReleaseDetail";
 import { GuidePage } from "./features/guide/GuidePage";
 import { SecurityHome, SecurityPage } from "./features/security/SecurityPage";
@@ -75,6 +77,8 @@ function Pages() {
         // The Security Assessment section: its own pages under #/projects/:id/security/... (separate from functional testing).
         if (c === "security") return <SecurityPage id={b} rest={parts.slice(3)} key={`${b}/security`} />;
         if (c === "record") return <RecorderPage id={b} key={b} />;
+        // A Bug Triage project's dashboard (its filters in the query) and one bug (features/triage).
+        if (c === "triage") return d ? <BugPage projectId={b} bugId={d} key={`${b}/${d}`} /> : <TriagePage id={b} key={b} />;
         return <ProjectOverview id={b} key={b} />;
     }
     return <Home />;

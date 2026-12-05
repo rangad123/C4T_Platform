@@ -1,0 +1,59 @@
+/* The bug page of a Bug Triage project, and its Run AI triage button. Tokens only. */
+.bug-head { display: grid; gap: var(--space-3); }
+.bug-back { display: inline-flex; align-items: center; gap: var(--space-2); width: fit-content; color: var(--text-link); font-size: var(--type-body-sm-size); min-height: 32px; }
+.bug-back:hover { color: var(--text-link-hover); }
+.bug-title-row { display: flex; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }
+.bug-title-row h1 { flex: 1 1 280px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.bug-ref { color: var(--text-muted); font-weight: var(--fw-medium); }
+
+.bug-section { display: grid; gap: var(--space-4); min-width: 0; }
+.bug-section-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.bug-section-head h2 { margin: 0; }
+.bug-section p { margin: 0; }
+.bug-sub { margin: 0; font-size: var(--type-body-sm-size); font-weight: var(--fw-semibold); color: var(--text-secondary); }
+.bug-value { font-weight: var(--fw-medium); }
+.bug-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Links inside sentences are underlined, not told by colour alone. */
+.bug-section a:not(.btn) { color: var(--text-link); text-decoration: underline; text-underline-offset: 3px; }
+
+.bug-facts { display: grid; gap: var(--space-2); margin: 0; }
+.bug-facts > div { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr); gap: var(--space-3); }
+.bug-facts dt { color: var(--text-muted); font-size: var(--type-body-sm-size); }
+.bug-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.ai-note { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-left: 3px solid var(--border-brand); background: var(--surface-brand-subtle); border-radius: var(--radius-sm); min-width: 0; }
+.ai-note .disclosure > summary { min-height: 32px; padding: 0; }
+.bug-quotes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.bug-quotes li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+
+.bug-triple { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+/* One column per shown part (an option can hide one). */
+@media (min-width: 900px) { .bug-triple { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+.bug-cell { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-sunken); min-width: 0; }
+.bug-cell .label { font-size: var(--type-label-size); font-weight: var(--fw-medium); }
+
+.bug-items { display: grid; gap: var(--space-3); }
+.bug-item { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); overflow-wrap: anywhere; }
+.bug-assign { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.bug-assign .field { flex: 1 1 220px; }
+.bug-steps { margin: 0; padding-left: var(--space-6); display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+
+.bug-table-wrap { overflow-x: auto; }
+.bug-table { width: 100%; border-collapse: collapse; font-size: var(--type-body-sm-size); }
+.bug-table th, .bug-table td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+.bug-table th { color: var(--text-muted); font-weight: var(--fw-medium); white-space: nowrap; }
+.bug-log { display: grid; gap: var(--space-3); }
+.bug-log li { display: grid; gap: 2px; }
+
+.bug-jira-actions { align-items: flex-end; }
+.bug-jira-link { display: flex; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+.bug-jira-link .field { flex: 1 1 200px; }
+.bug-jira-link .btn { margin-top: 28px; }
+
+.bug-bar { position: sticky; bottom: 0; z-index: 2; display: grid; gap: var(--space-2); padding: var(--space-4); background: var(--surface-raised); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-md); }
+.bug-failure { margin: 0; }
+@media (max-width: 700px) { .bug-bar { position: static; box-shadow: none; } }
+
+.triage-run { display: grid; gap: var(--space-2); min-width: 0; }
+.triage-run .btn { width: 100%; }
+.triage-run p { margin: 0; }

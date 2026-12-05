@@ -108,6 +108,9 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     // A person's own preferences; folders, whose handlers narrow them to the person's organisation and reachable projects (routes/project-folders.ts).
     "GET /api/me/preferences": "none",
     "PUT /api/me/preferences": "none",
+    // A person's own notifications (routes/notifications.ts).
+    "GET /api/notifications": "none",
+    "POST /api/notifications/read": "none",
     "POST /api/folders": "none",
     "PATCH /api/folders/:folderId": "none",
     "DELETE /api/folders/:folderId": "none",

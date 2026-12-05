@@ -141,7 +141,7 @@ export function registerSharedIntegrationRoutes(ctx: RouteCtx): void {
 
     const reachable = (req: FastifyRequest) => {
         const here = visibleProjectsOf(req, who(req));
-        return p.repo.listProjects().filter((r) => !here || here.has(r.id as string));
+        return p.repo.listProjects().filter((r) => (!here || here.has(r.id as string)) && r.project_type !== "triage");
     };
     /** What the person may see of a connection: theirs to manage, or one a project of theirs can use or uses. */
     const visibleTo = (req: FastifyRequest, s: SharedIntegration): boolean => {

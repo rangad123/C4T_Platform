@@ -13,6 +13,7 @@ import { getAgentServices } from "../agent-services.js";
 import { liveOpenWarnings } from "../live-warnings.js";
 import { browserInstalled, DEFAULT_CAPS, hasDisplay, RecorderService, type RecorderOptions } from "../recorder-service.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /** Tests set the service's caps, address guard and raw-message tap here before building the server. Normal runs leave it empty. */
 export const recorderOptions: RecorderOptions = {};
@@ -74,7 +75,7 @@ export function registerRecorderRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/recordings", async (req, reply) => {
         const { id } = req.params as { id: string };
-        project(id);
+        assertTestingProject(project(id));
         const body = StartBody.parse(req.body);
         const headed = body.headed ?? true;
         const agents = getAgentServices(p);

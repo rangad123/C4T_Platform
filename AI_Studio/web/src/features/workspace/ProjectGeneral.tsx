@@ -51,16 +51,18 @@ export function ProjectGeneral({ id }: { id: string }) {
     // An older project with several platforms or both modes: saving asks for one of each (nothing changes before).
     const severalPlatforms = shape.platforms.length > 1;
     const severalModes = shape.testingModes.length > 1;
-    const changed = name.trim() !== p.name || description.trim() !== ((p as { description?: string | null }).description ?? "") || [platform].join() !== shape.platforms.join() || [mode].join() !== shape.testingModes.join();
+    // A Bug Triage project has no platform, mode, app or agents: only its name and description are here.
+    const triage = p.projectType === "triage";
+    const changed = name.trim() !== p.name || description.trim() !== ((p as { description?: string | null }).description ?? "") || (!triage && ([platform].join() !== shape.platforms.join() || [mode].join() !== shape.testingModes.join()));
 
     const save = async () => {
         if (!name.trim()) return setNote({ tone: "danger", text: "Give the project a name." });
-        if (!platform) return setNote({ tone: "danger", text: "Choose the one platform this project tests. Tests of the others stay." });
-        if (!mode) return setNote({ tone: "danger", text: "Choose the one testing mode of this project. Tests already made stay." });
+        if (!triage && !platform) return setNote({ tone: "danger", text: "Choose the one platform this project tests. Tests of the others stay." });
+        if (!triage && !mode) return setNote({ tone: "danger", text: "Choose the one testing mode of this project. Tests already made stay." });
         setBusy(true);
         setNote(null);
         try {
-            await api(`/projects/${id}`, { method: "PATCH", body: { name: name.trim(), description: description.trim(), platforms: [platform], testingModes: [mode] } });
+            await api(`/projects/${id}`, { method: "PATCH", body: { name: name.trim(), description: description.trim(), ...(triage ? {} : { platforms: [platform], testingModes: [mode] }) } });
             await project.reload();
             announceProjectChanged(id);
             setNote({ tone: "success", text: "Saved." });
@@ -85,6 +87,8 @@ export function ProjectGeneral({ id }: { id: string }) {
                     <label htmlFor="general-description">Description</label>
                     <input id="general-description" className="input" maxLength={1000} disabled={!canEdit} value={description} onChange={(e) => setDescription(e.target.value)} />
                 </div>
+                {!triage && (
+                    <>
                 <fieldset className="choice-group stack-sm">
                     <legend className="t-card">Platform</legend>
                     {severalPlatforms && (
@@ -116,6 +120,8 @@ export function ProjectGeneral({ id }: { id: string }) {
                 <p className="t-meta">
                     Engine: {platform === "web" ? "Playwright for web" : platform ? "Taqwright for phone apps" : p.codeEngines ? [p.codeEngines.web && "Playwright for web", p.codeEngines.mobile && "Taqwright for phone apps"].filter(Boolean).join(", ") : "Playwright for web"}. Changing the platform or mode hides what the other needs; tests already made stay.
                 </p>
+                    </>
+                )}
                 {note && <Callout tone={note.tone}>{note.text}</Callout>}
                 {canEdit ? (
                     <div>
@@ -129,9 +135,9 @@ export function ProjectGeneral({ id }: { id: string }) {
                     <p className="t-meta">Changing these needs “Change project settings”. Ask your Crowd4Test administrator.</p>
                 )}
             </section>
-            <AppSection id={id} platforms={shape.platforms} canEdit={canEdit} />
+            {!triage && <AppSection id={id} platforms={shape.platforms} canEdit={canEdit} />}
             {/* The testing agents of an AI-agent project (features/testing-agents); read again when the platform or mode changes. */}
-            <ProjectAgentsPanel key={`${projectShape(p).platforms.join()}/${projectShape(p).testingModes.join()}`} id={id} canEdit={canEdit} />
+            {!triage && <ProjectAgentsPanel key={`${projectShape(p).platforms.join()}/${projectShape(p).testingModes.join()}`} id={id} canEdit={canEdit} />}
             <C4tLink id={id} project={p} canEdit={canEdit} onSaved={project.reload} />
             <ArchiveOrDelete id={id} project={p} onChanged={project.reload} />
         </div>

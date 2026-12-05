@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-79 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 79;
+-- Equal to SQLite migration slots 1-80 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 80;
 -- later slots are written in the portable subset. tests/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -66,7 +66,9 @@ CREATE TABLE projects (
     archived_at TEXT,
     archived_by TEXT,
     ai_provider TEXT,
-    ai_model TEXT
+    ai_model TEXT,
+    project_type TEXT NOT NULL DEFAULT 'testing',
+    triage_settings TEXT
 );
 CREATE INDEX idx_projects_folder ON projects (folder_id);
 CREATE INDEX idx_projects_organization ON projects (organization_id);
@@ -2061,3 +2063,119 @@ CREATE TABLE knowledge_claims (
     claimed_at TEXT NOT NULL,
     PRIMARY KEY (project_id, claim_key)
 );
+
+CREATE TABLE triage_bugs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    number BIGINT NOT NULL,
+    external_ref TEXT,
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    steps TEXT,
+    expected TEXT,
+    actual TEXT,
+    environment TEXT,
+    area TEXT,
+    reporter TEXT,
+    content_hash TEXT NOT NULL,
+    analysed_hash TEXT,
+    profile_json TEXT,
+    category TEXT,
+    severity TEXT,
+    priority TEXT,
+    status TEXT NOT NULL DEFAULT 'new',
+    assignee_id TEXT,
+    retester_id TEXT,
+    duplicate_of TEXT,
+    root_cause TEXT,
+    ai_confidence BIGINT,
+    jira_key TEXT,
+    jira_url TEXT,
+    jira_status TEXT,
+    jira_checked_at TEXT,
+    jira_error TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (project_id, number)
+);
+CREATE INDEX idx_triage_bugs_ref ON triage_bugs (project_id, external_ref);
+CREATE INDEX idx_triage_bugs_status ON triage_bugs (project_id, status);
+
+CREATE TABLE triage_recommendations (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bug_id TEXT NOT NULL REFERENCES triage_bugs(id) ON DELETE CASCADE,
+    run_id TEXT,
+    kind TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    rationale TEXT,
+    evidence_json TEXT,
+    confidence BIGINT,
+    state TEXT NOT NULL DEFAULT 'proposed',
+    model TEXT,
+    prompt_version TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_triage_recs_bug ON triage_recommendations (bug_id, state);
+
+CREATE TABLE triage_matches (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bug_id TEXT NOT NULL REFERENCES triage_bugs(id) ON DELETE CASCADE,
+    candidate_id TEXT NOT NULL REFERENCES triage_bugs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    method TEXT NOT NULL,
+    confidence BIGINT,
+    signals_json TEXT,
+    explanation TEXT,
+    state TEXT NOT NULL DEFAULT 'proposed',
+    decided_by TEXT,
+    decided_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (bug_id, candidate_id)
+);
+CREATE INDEX idx_triage_matches_candidate ON triage_matches (candidate_id);
+
+CREATE TABLE triage_decisions (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bug_id TEXT NOT NULL REFERENCES triage_bugs(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    from_value TEXT,
+    to_value TEXT,
+    note TEXT,
+    actor_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_triage_decisions_bug ON triage_decisions (bug_id, created_at);
+
+CREATE TABLE triage_runs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    total BIGINT NOT NULL DEFAULT 0,
+    done BIGINT NOT NULL DEFAULT 0,
+    failed BIGINT NOT NULL DEFAULT 0,
+    message TEXT,
+    model TEXT,
+    started_by TEXT,
+    heartbeat_at TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX idx_triage_runs_project ON triage_runs (project_id, created_at);
+
+CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    href TEXT,
+    read_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_notifications_user ON notifications (user_id, read_at, created_at);

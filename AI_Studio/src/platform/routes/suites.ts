@@ -32,6 +32,7 @@ import { chooseVersionsToRun, runsCanStartHere, splitExecutable, suiteJobOptions
 import { aiSkipReason, usageStoreFor } from "../usage-store.js";
 import { startEnvironmentRun } from "./environments.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /**
  * Test suites a person builds (suite-store.ts): create, rename, describe, delete, add and remove tests, reorder, duplicate, and run.
@@ -258,7 +259,7 @@ export function registerSuiteRoutes(ctx: RouteCtx): void {
     /** Queues a run of exactly the suite's tests, in its order, with its settings, through the same run path as "run these tests". */
     app.post("/api/projects/:id/test-suites/:sid/run", async (req, reply) => {
         const { id, sid } = req.params as { id: string; sid: string };
-        ctx.project(id);
+        assertTestingProject(ctx.project(id));
         await refuseTestsInCaseAgentProject(repo, id); // a Test Case Generation project runs no tests (case-agent.ts)
         const s = await suiteOf(id, sid);
         z.object({}).strict().parse(req.body ?? {});

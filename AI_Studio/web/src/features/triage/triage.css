@@ -1,0 +1,89 @@
+/* Bug Triage: the project type cards and setup on Create a project, and the dashboard. Tokens only. */
+
+/* Project type: three radio cards in a row (one column on a phone). */
+.tri-type-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.check.tri-type { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "icon radio" "text text"; gap: var(--space-3); padding: var(--space-4); }
+.tri-type .tri-type-icon { grid-area: icon; display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-sm); background: var(--surface-brand-subtle); color: var(--text-brand); }
+.tri-type input { grid-area: radio; margin: 0; }
+.tri-type .choice-text { grid-area: text; display: grid; gap: var(--space-1); }
+.tri-type:has(input:checked), .tri-choice:has(input:checked) { border-color: var(--border-brand); background: var(--surface-brand-subtle); }
+
+/* Bug Triage setup. */
+.tri-setup { border: 1px solid var(--border-default); border-radius: var(--radius-card); padding: var(--space-4); overflow: hidden; }
+.tri-setup-head { display: flex; align-items: center; gap: var(--space-3); margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0; padding: var(--space-4); background: var(--surface-brand-subtle); }
+.tri-setup-head p { margin: 0; }
+.tri-setup-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--radius-full); background: var(--surface-raised); color: var(--text-brand); }
+.tri-source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.tri-choice .tri-choice-icon { flex: none; margin-top: 2px; color: var(--text-brand); }
+.tri-choice .choice-text { display: grid; gap: 2px; }
+.tri-option-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+.check.tri-option { background: var(--surface-sunken); padding: var(--space-3); }
+.tri-problem { color: var(--status-error-fg); }
+
+/* Dashboard. */
+.tri-head-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.tri-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+.tri-tile { display: grid; gap: var(--space-1); padding: var(--space-4); min-width: 0; }
+.tri-tile .metric { padding: 0; }
+.tri-tile .metric .num { font-size: var(--type-heading-md-size); line-height: var(--type-heading-md-line); }
+.tri-tile .metric .lbl { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.tri-tile.tri-danger { background: var(--status-error-bg); border-color: var(--status-error-line); }
+.tri-brand .tri-tile-icon, .tri-insight-icon.tri-brand { color: var(--text-brand); }
+.tri-danger .tri-tile-icon, .tri-insight-icon.tri-danger { color: var(--status-error-fg); }
+.tri-warning .tri-tile-icon, .tri-insight-icon.tri-warning { color: var(--status-warning-fg); }
+.tri-success .tri-tile-icon, .tri-insight-icon.tri-success { color: var(--status-success-fg); }
+.tri-info .tri-tile-icon, .tri-insight-icon.tri-info { color: var(--status-info-fg); }
+.tri-neutral .tri-tile-icon, .tri-insight-icon.tri-neutral { color: var(--text-secondary); }
+
+.tri-flow { margin-bottom: var(--space-4); }
+.tri-flow ol { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-4); list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+.tri-flow li { position: relative; display: grid; justify-items: center; text-align: center; gap: var(--space-1); }
+.tri-flow .title { font-weight: var(--fw-semibold); font-size: var(--type-body-sm-size); }
+.tri-flow-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-full); background: var(--surface-brand-subtle); color: var(--text-brand); }
+.tri-flow-arrow { position: absolute; top: 12px; right: calc(-1 * var(--space-4) + 0px); transform: translateX(50%); color: var(--text-muted); }
+
+/* The page is capped in width, so the eight table columns need all of it: insights and actions sit above the list, side by side. */
+.tri-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.tri-layout > .tri-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.tri-tabs { display: flex; gap: var(--space-6); padding: 0 var(--space-4); border-bottom: 1px solid var(--border-default); overflow-x: auto; overflow-y: hidden; }
+.tri-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-4); }
+.tri-filters .input { min-height: 40px; padding-top: 8px; padding-bottom: 8px; font-size: var(--type-body-sm-size); width: auto; flex: 0 1 auto; }
+.tri-search { position: relative; flex: 1 1 240px; display: flex; align-items: center; }
+.tri-search > svg { position: absolute; left: 12px; color: var(--text-muted); pointer-events: none; }
+.tri-search .input { width: 100%; flex: 1; padding-left: 36px; }
+.tri-note { padding: 0 var(--space-4) var(--space-4); margin: 0; }
+
+.tri-scroll { overflow-x: auto; max-width: 100%; }
+.tri-table { width: 100%; border-collapse: collapse; font-size: var(--type-body-sm-size); }
+.tri-table caption { text-align: left; padding: 0 0 var(--space-2); }
+.tri-table th, .tri-table td { padding: var(--space-3); text-align: left; border-bottom: 1px solid var(--border-default); vertical-align: top; white-space: nowrap; }
+.tri-table thead th { color: var(--text-muted); font-weight: var(--fw-medium); font-size: var(--type-caption-size); }
+.tri-table .tri-title { white-space: normal; min-width: 220px; }
+.tri-table .tri-title .row { gap: var(--space-1); margin-top: 2px; }
+.tri-table .tri-num { font-variant-numeric: tabular-nums; }
+.tri-table td.truncate { max-width: 240px; }
+.tri-table .input { min-height: 40px; padding-top: 8px; padding-bottom: 8px; }
+.tri-person { gap: var(--space-2); flex-wrap: nowrap; }
+.tri-avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: var(--radius-full); background: var(--surface-brand-subtle); color: var(--text-brand); font-size: var(--type-caption-size); font-weight: var(--fw-semibold); }
+.tri-pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); }
+
+.tri-insights { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.tri-insights li { display: flex; align-items: flex-start; gap: var(--space-3); font-size: var(--type-body-sm-size); }
+.tri-insight-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--radius-sm); background: var(--surface-sunken); }
+.tri-side .btn { width: 100%; justify-content: flex-start; }
+.tri-side .triage-run .btn { justify-content: center; }
+
+.tri-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+
+@media (max-width: 1100px) {
+    .tri-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .tri-flow ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tri-flow-arrow { display: none; }
+}
+@media (max-width: 640px) {
+    .tri-layout > .tri-side { grid-template-columns: minmax(0, 1fr); }
+    .tri-type-grid, .tri-source-grid, .tri-option-grid, .tri-form-grid { grid-template-columns: minmax(0, 1fr); }
+    .tri-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tri-flow ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tri-filters .input { flex: 1 1 140px; }
+}

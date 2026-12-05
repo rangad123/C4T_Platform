@@ -7,6 +7,7 @@ import { DEFAULT_JOB_OPTIONS, unreadableTestSentence } from "../repo.js";
 import { buildRunDetail } from "../run-view.js";
 import { refuseUnlessRunsStart } from "../suite-run.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /**
  * Run control: start a run of chosen tests on this project's runner, and read one run test by test.
@@ -36,7 +37,7 @@ export function registerRunRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/runs", async (req, reply) => {
         const { id } = req.params as { id: string };
-        ctx.project(id);
+        assertTestingProject(ctx.project(id));
         await refuseTestsInCaseAgentProject(repo, id); // a Test Case Generation project runs no tests (case-agent.ts)
         const body = StartBody.parse(req.body ?? {});
         // Said plainly before anything is queued: a run nothing will pick up is not a run.

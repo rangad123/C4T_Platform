@@ -32,6 +32,7 @@ export type JobStatus = "QUEUED" | "DISCOVERING" | "ANALYZING" | "PLANNING" | "G
 
 export type { PreflightItem, PreflightResult } from "../../src/engine/preflight/types.js";
 import type { PreflightResult } from "../../src/engine/preflight/types.js";
+import type { TriageSettings } from "./features/triage/types.js";
 
 /** The user journeys a run could not turn into test scripts, each with its reason in plain words (progress_json.journeys). */
 export interface JourneyFailures {
@@ -140,6 +141,9 @@ export interface ProjectRow {
     testingModes?: TestingMode[];
     /** How many written test cases the project has (absent from older servers). */
     case_count?: number;
+    /** A Bug Triage project has no platform, URL, tests or runs (absent = "testing"). */
+    projectType?: ProjectType;
+    triageSettings?: TriageSettings;
 }
 
 export interface ProjectDetail {
@@ -166,8 +170,11 @@ export interface ProjectDetail {
     /** Round 34: set while the project is archived (read-only, no runs). */
     archived_at?: string | null;
     folder_id?: string | null;
+    projectType?: ProjectType;
+    triageSettings?: TriageSettings;
 }
 
+export type ProjectType = "testing" | "triage";
 export type Platform = "web" | "android" | "ios";
 export type TestingMode = "agent" | "code";
 export const PLATFORM_WORDS: Record<Platform, string> = { web: "Web", android: "Android", ios: "iOS" };
@@ -176,9 +183,10 @@ export const MODE_WORDS: Record<TestingMode, string> = { agent: "AI agent", code
 export function projectShape(p: Pick<ProjectDetail, "platforms" | "testingModes"> | null | undefined): { platforms: Platform[]; testingModes: TestingMode[] } {
     return { platforms: p?.platforms?.length ? p.platforms : ["web"], testingModes: p?.testingModes?.length ? p.testingModes : ["agent", "code"] };
 }
-/** The kind of project, which decides its tabs and dashboard: "agent" (tested by the AI agent only), "code" (code only), or "mixed" (both modes, made before a project had one). */
-export type ProjectKind = "agent" | "code" | "mixed";
-export function projectKind(p: Pick<ProjectDetail, "platforms" | "testingModes"> | null | undefined): ProjectKind {
+/** The kind of project, which decides its tabs and dashboard: "agent" (tested by the AI agent only), "code" (code only), "mixed" (both modes, made before a project had one), or "triage" (a Bug Triage project). */
+export type ProjectKind = "agent" | "code" | "mixed" | "triage";
+export function projectKind(p: (Pick<ProjectDetail, "platforms" | "testingModes"> & { projectType?: ProjectType }) | null | undefined): ProjectKind {
+    if (p?.projectType === "triage") return "triage";
     const m = projectShape(p).testingModes;
     return m.includes("agent") && m.includes("code") ? "mixed" : m.includes("code") ? "code" : "agent";
 }

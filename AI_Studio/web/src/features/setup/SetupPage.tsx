@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { projectKind, projectShape, type Job, type ProjectDetail } from "../../api";
 import { CollapsedSetting, ProjectHub, type HubSection } from "../../components/ProjectHub";
 import { MobileAppPanel } from "../../components/MobileAppPanel";
+import { Skeleton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { useConfig, useFetch, usePolled } from "../../lib/hooks";
 import { describeApiError, isActive } from "../../lib/labels";
@@ -34,6 +35,7 @@ import { SignInTab } from "../identity/SignInTab";
 import { ResetHookCard } from "../webpages/ResetHookCard";
 import { TestFilesCard } from "../webpages/TestFilesCard";
 import { AgentSettingsList } from "../agent-workspace/AgentSettings";
+import { TriageSettings } from "../triage/TriageSettings";
 import "./setup.css";
 
 function FrameworksSetting({ id }: { id: string }) {
@@ -129,7 +131,24 @@ export function SetupPage({ id }: { id: string }) {
     // Mobile app only for a project that tests a phone app (or already has one saved). While the project loads it shows only when
     // it is the open section (a link straight to it), so a web project's tabs don't change under the reader.
     const phone = project.data ? projectShape(project.data).platforms.some((p) => p !== "web") || !!project.data.mobile : section === "mobile";
-    const sections: HubSection[] = [
+    // A Bug Triage project has no tests, runs or app: only its details, triage setup, AI model, members and issue tracker.
+    const triageSections: HubSection[] = [
+        {
+            key: "general",
+            label: "General",
+            hint: "The project, its bug data sources and triage options, and its AI model",
+            render: () => (
+                <div className="stack">
+                    <ProjectGeneral id={id} />
+                    <TriageSettings id={id} />
+                    <ProjectAiModelSetting id={id} />
+                </div>
+            ),
+        },
+        { key: "members", label: "Members", hint: "Who can work on this project and who approves", render: () => <MembersPanel projectId={id} /> },
+        { key: "connections", label: "Connections", hint: "The issue tracker bugs are sent to", render: () => <IssueTrackerPanel projectId={id} /> },
+    ];
+    const testingSections: HubSection[] = [
         { key: "general", label: "General", hint: "The project, its platform and testing mode, its AI model, frameworks, storage and backup", render: () => <GeneralSetting id={id} /> },
         {
             key: "members",
@@ -182,5 +201,8 @@ export function SetupPage({ id }: { id: string }) {
         },
         ...(phone ? [{ key: "mobile", label: "Mobile app", hint: "The app your phone tests run against", render: () => <MobileSetting id={id} /> }] : []),
     ];
+    // Until the project is read its kind (and so its sections) is not known; the hub mounts once, so a link to a part still finds it.
+    if (project.loading) return <Skeleton h={220} />;
+    const sections = project.data?.projectType === "triage" ? triageSections : testingSections;
     return <ProjectHub id={id} place="settings" title="Settings" subtitle="The project, who works on it, what tests use, how they run, and who is told." sections={sections} current={section} hrefOf={(k) => routes.projectSettings(id, k as SettingsSection)} />;
 }

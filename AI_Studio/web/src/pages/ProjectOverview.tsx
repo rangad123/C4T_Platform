@@ -39,6 +39,7 @@ import { Workspace } from "../features/agent-workspace/WorkspacePage";
 import type { ProjectAgents } from "../features/testing-agents/testing-agents";
 import { help } from "../lib/help";
 import { routes } from "../lib/router";
+import { TriagePage } from "../features/triage/TriagePage";
 import { countedSentence } from "../features/quarantine/quarantine";
 import { stoppedLine } from "../features/runs/runs";
 import "../features/quarantine/quarantine.css";
@@ -61,6 +62,7 @@ export function ProjectTabs({
     count,
     modes,
     caseCount,
+    triage,
 }: {
     id: string;
     active: PlaceKey;
@@ -70,6 +72,8 @@ export function ProjectTabs({
     modes?: TestingMode[];
     /** The project's written test cases, shown on Test cases when the server says how many. */
     caseCount?: number;
+    /** A Bug Triage project, when the page already knows: its tabs are Bug Triage and Settings. */
+    triage?: boolean;
 }) {
     const nav = useRef<HTMLElement>(null);
     // A section shown inside a hub is under the hub's own tab bar.
@@ -78,7 +82,7 @@ export function ProjectTabs({
     useProjectChanged(id, fetched.reload);
     // Until the project is known no tab is drawn (a wrong row would flicker); if it cannot be read, every tab shows.
     const known = modes ?? (fetched.data ? projectShape(fetched.data).testingModes : fetched.error ? (["agent", "code"] as TestingMode[]) : undefined);
-    const kinded = known ? projectKind({ testingModes: known }) : null;
+    const kinded = triage || fetched.data?.projectType === "triage" ? "triage" : known ? projectKind({ testingModes: known }) : null;
     // An agent project with its agents chosen has the Agent Workspace: Workspace instead of Dashboard, and no Runs tab (each agent has its own).
     const choice = useFetch<ProjectAgents>(kinded === "agent" && !embedded ? `/projects/${id}/testing-agents` : null);
     const workspace = kinded === "agent" && known ? (choice.data ? hasWorkspace(known, choice.data) : choice.error ? false : undefined) : false;
@@ -121,7 +125,13 @@ export function ProjectTabs({
                     {tab(routes.runs(id), "Runs", "runs", undefined, "tab-runs")}
                 </>
             )}
-            {kind && (
+            {kind === "triage" && (
+                <>
+                    {tab(routes.project(id), "Bug Triage", "overview", undefined, "tab-overview")}
+                    {tab(routes.projectSettings(id), "Settings", "settings", undefined, "tab-settings")}
+                </>
+            )}
+            {kind && kind !== "triage" && (
                 <>
                     <SecurityProjectTab id={id} current={active === "security"} />
                     {tab(routes.projectSettings(id), "Settings", "settings", undefined, "tab-settings")}
@@ -146,6 +156,7 @@ export function ProjectOverview({ id }: { id: string }) {
 
     if (project.loading) return <Loading />;
     if (project.error || !p) return <ErrorState error={friendlyError(project.error?.message ?? "Project not found")} onRetry={project.reload} />;
+    if (p.projectType === "triage") return <TriagePage id={id} project={project} />;
     if (agents.loading) return <Loading />;
     if (hasWorkspace(projectShape(p).testingModes, agents.data)) return <Workspace id={id} p={p} needsSecrets={storage.data?.needsSecrets ?? []} />;
 

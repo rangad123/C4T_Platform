@@ -214,7 +214,7 @@ describe("the first screen", () => {
         await shot("first-project-light-1280");
         await first.getByRole("link", { name: "Create a project", exact: true }).click();
         await pwExpect(page.getByRole("heading", { name: "Create a project", level: 1 })).toBeVisible();
-        await pwExpect(page.getByRole("group", { name: "Testing mode" })).toBeVisible();
+        await pwExpect(page.getByRole("group", { name: "Project type" })).toBeVisible();
     });
 
     it("the old New project address opens Create a project, keeping an address it was given; Explore again stays on #/new?project=", async () => {

@@ -8,6 +8,7 @@ import { DOCK_QUERY, HelpPanel } from "../features/guide/HelpPanel";
 import { useMedia } from "../features/guide/useMedia";
 import { routes } from "../lib/router";
 import { Button } from "./ui";
+import { NotificationBell } from "./NotificationBell";
 import { AccountChip } from "../features/auth/AccountChip";
 import { SIDE_WORDS, sideOf, useCan } from "../features/auth/permissions";
 import { useAuth } from "../features/auth/auth";
@@ -121,6 +122,7 @@ export function Shell({ children, routeKey }: { children: ReactNode; routeKey: s
                             ))}
                         </nav>
                         <HelpButton />
+                        <NotificationBell />
                     </div>
                     <main className="content" id="content" tabIndex={-1}>
                         {children}

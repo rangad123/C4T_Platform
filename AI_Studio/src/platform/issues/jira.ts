@@ -41,4 +41,12 @@ export class JiraProvider implements IssueProvider {
         if (!issue?.key) throw new TrackerError("rejected", "Jira accepted the request but did not return the new issue.");
         return { externalId: issue.key, url: `${this.base}/browse/${issue.key}` };
     }
+
+    /** The issue's status name as Jira shows it ("In Progress"), and its address; read only. */
+    async issueStatus(key: string): Promise<{ status: string; url: string }> {
+        const { json } = await this.call("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=status`);
+        const status = (json as { fields?: { status?: { name?: unknown } } } | undefined)?.fields?.status?.name;
+        if (typeof status !== "string" || !status) throw new TrackerError("rejected", "Jira answered without the issue's status.");
+        return { status, url: `${this.base}/browse/${key}` };
+    }
 }

@@ -124,7 +124,7 @@ describe("the Projects page with no project", () => {
         // The link opens the current Create a project page (platform, testing mode, agents).
         await first.getByRole("link", { name: "Create a project", exact: true }).click();
         await pwExpect(page.getByRole("heading", { name: "Create a project", level: 1 })).toBeVisible();
-        await pwExpect(page.getByRole("group", { name: "Testing mode" })).toBeVisible();
+        await pwExpect(page.getByRole("group", { name: "Project type" })).toBeVisible();
     });
 
     it("a sub-admin who may not create projects is told to ask to be added", async () => {

@@ -4,6 +4,7 @@ import { RateLimiter } from "../agent-routing.js";
 import { callerCredentials } from "../auth/access.js";
 import { DslRefusal, DslService } from "../dsl-service.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /**
  * Text tests (Builder BC): a test written as one line per step. Read it (parse, nothing stored), create a test from it, and read or save
@@ -42,7 +43,7 @@ export function registerDslRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/dsl-tests", async (req, reply) => {
         const { id } = req.params as { id: string };
-        ctx.project(id);
+        assertTestingProject(ctx.project(id));
         const body = z.object({ text: Text }).parse(req.body);
         try {
             const made = await svc.create(id, body.text, callerCredentials(req));

@@ -17,6 +17,7 @@ import { currentActor } from "../auth/actor.js";
 import { agentById, runAgentOf } from "../testing-agents.js";
 import { testingAgentsOf } from "./testing-agents.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 const MAX_ACTIVE_TOKENS = 10;
 
@@ -60,7 +61,7 @@ export function registerTriggerRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/triggers", async (req, reply) => {
         const { id } = req.params as { id: string };
-        project(id);
+        assertTestingProject(project(id));
         const { runbookId, agentId: asked, ...body } = CreateBody.parse(req.body ?? {});
         if (runbookId && runbooks.get(runbookId)?.projectId !== id) throw new HttpError(404, "This project has no runbook with that id.");
         // A Workspace project's token runs one agent (refused with a sentence when it is not one of the project's agents); other projects' none.

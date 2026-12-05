@@ -428,8 +428,8 @@ describe("sidebar and the Projects page", () => {
         // Round 37: a project has exactly one platform and one testing mode, so they are radio choices. Web is the starting
         // platform; the testing mode is the person's own choice, so none is picked for them.
         await pwExpect(page.getByRole("group", { name: "Platform" }).getByRole("radio", { name: /Web/ })).toBeChecked();
-        await pwExpect(page.getByRole("group", { name: "Testing mode" }).getByRole("radio")).toHaveCount(2);
-        for (const r of await page.getByRole("group", { name: "Testing mode" }).getByRole("radio").all()) await pwExpect(r).not.toBeChecked();
+        await pwExpect(page.getByRole("group", { name: "Project type" }).getByRole("radio")).toHaveCount(3);
+        for (const r of await page.getByRole("group", { name: "Project type" }).getByRole("radio").all()) await pwExpect(r).not.toBeChecked();
     });
 
     it("each global place opens with its own title, and the open one is marked in the sidebar", async () => {
@@ -735,6 +735,8 @@ describe("old links keep working", () => {
 describe("every route builder opens a page without an error", () => {
     it("crawls each `routes.*` with a sample id (and fails if a builder has no sample)", async () => {
         const testId = [...shop.tests.values()][0]!;
+        const triage = (await api("POST", "/api/projects", { name: "Crawl triage", projectType: "triage" })).body.id as string;
+        const triageBug = (await api("POST", `/api/projects/${triage}/triage/bugs`, { title: "Crawl bug" })).body.id as string;
         const samples: Record<string, string[]> = {
             home: ["#/"],
             newProject: [routes.newProject(), routes.newProject({ project: P() }), routes.newProject({ url: "http://127.0.0.1:8787" })],
@@ -790,6 +792,8 @@ describe("every route builder opens a page without an error", () => {
             guide: [routes.guide],
             guideTopic: [routes.guideTopic("first-steps")],
             guideWords: [routes.guideWords],
+            triage: [routes.triage(triage), routes.triage(triage, "tab=critical&page=2")],
+            triageBug: [routes.triageBug(triage, triageBug, "tab=critical")],
         };
         const missing = Object.keys(routes).filter((k) => !(k in samples));
         expect(missing, "add a sample for the new route builder").toEqual([]);

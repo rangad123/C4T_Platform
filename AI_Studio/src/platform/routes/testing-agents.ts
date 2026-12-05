@@ -72,7 +72,7 @@ export function registerTestingAgentRoutes(ctx: RouteCtx): void {
     /** The asker's reachable, unarchived projects tested by the AI agent, with the agents of each. */
     const projectsUsing = async (req: Parameters<typeof actorOf>[0]) => {
         const visible = visibleProjectsOf(req, actorOf(req));
-        const rows = repo.listProjects().filter((r) => (!visible || visible.has(r.id as string)) && !r.archived_at);
+        const rows = repo.listProjects().filter((r) => (!visible || visible.has(r.id as string)) && !r.archived_at && r.project_type !== "triage");
         const out: Array<{ id: string; name: string; agents: AgentId[]; source: "chosen" | "matched"; caseAgent: boolean }> = [];
         for (const r of rows) {
             const a = await store.of(r);

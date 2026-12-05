@@ -1,0 +1,283 @@
+/**
+ * Pure extraction of triage facts from one bug (port of Crowd4Test's triage ingest/extract.ts).
+ *
+ * Nothing here invents a value: a field the bug does not state stays null or empty and, where triage needs it, adds a missing-information
+ * code. The bug is only read; the result (stored as profile_json) is a derived view.
+ */
+
+export const NORMALISER_VERSION = 1;
+
+/** The text fields of a triage_bugs row that extraction and matching read. */
+export interface TriageBugText {
+    id: string;
+    title: string;
+    description: string | null;
+    steps: string | null;
+    expected: string | null;
+    actual: string | null;
+    environment: string | null;
+    area: string | null;
+}
+
+export const MISSING_INFO_CODES = ["steps", "expected", "actual", "environment"] as const;
+export type MissingInfoCode = (typeof MISSING_INFO_CODES)[number];
+
+export interface Environment {
+    /** The environment text as the bug states it. */
+    text: string | null;
+    browser: string | null;
+    browserVersion: string | null;
+    os: string | null;
+    osVersion: string | null;
+    device: string | null;
+}
+
+export interface ReportFacts {
+    version: number;
+    errorSignature: string | null;
+    urls: string[];
+    endpoints: string[];
+    stackFrames: string[];
+    components: string[];
+    environment: Environment;
+    missingInfo: MissingInfoCode[];
+}
+
+// ─── text helpers ───────────────────────────────────────────────────────────
+
+/** Empty, or a placeholder a person types to get past a required field. */
+const PLACEHOLDER = /^(n\/?a|na|none|nil|null|-+|\.+|tbd|todo|same|same as above|see above|nothing|\?+)$/i;
+
+export function isBlank(value: string | null | undefined): boolean {
+    if (value == null) return true;
+    const t = value.trim();
+    return t.length === 0 || PLACEHOLDER.test(t);
+}
+
+function clean(value: string | null | undefined): string | null {
+    return isBlank(value) ? null : value!.trim();
+}
+
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+/** One path segment that is an identifier rather than a name. */
+function isIdSegment(seg: string): boolean {
+    if (/^\d+$/.test(seg)) return true;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
+    if (/^[0-9a-f]{12,}$/i.test(seg)) return true; // hex ids, object ids
+    if (/^c[a-z0-9]{20,}$/.test(seg)) return true; // cuid
+    // mixed letters+digits token of 10+ chars (order ids like ORD8F3K2Q9Z1)
+    if (seg.length >= 10 && /\d/.test(seg) && /[a-z]/i.test(seg) && /^[a-z0-9_-]+$/i.test(seg)) return true;
+    return false;
+}
+
+function normalisePath(path: string): string {
+    const segs = path
+        .split("/")
+        .filter((s) => s.length > 0)
+        .map((s) => {
+            let d = s;
+            try {
+                d = decodeURIComponent(s);
+            } catch {
+                /* keep raw */
+            }
+            return isIdSegment(d) ? ":id" : d.toLowerCase();
+        });
+    return "/" + segs.join("/");
+}
+
+const uniq = <T>(items: T[]): T[] => [...new Set(items)];
+
+// ─── URLs and endpoints ─────────────────────────────────────────────────────
+
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi;
+
+/** Every web address in the text: host lower-cased, query and fragment dropped, ids collapsed. */
+export function extractUrls(text: string): string[] {
+    const out: string[] = [];
+    for (const m of text.matchAll(URL_RE)) {
+        const raw = m[0].replace(/[.,;:!?]+$/, "");
+        try {
+            const u = new URL(raw);
+            const path = normalisePath(u.pathname);
+            out.push(`${u.protocol}//${u.host.toLowerCase()}${path === "/" ? "" : path}`);
+        } catch {
+            /* not a URL after all */
+        }
+    }
+    return uniq(out);
+}
+
+const METHOD_RE = /\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(?:https?:\/\/[^\s/]+)?(\/[^\s?#"'`)\],;]*)/g;
+
+/** "GET /api/cart/:id" style endpoints, only where the bug names the HTTP method next to the path: a bare page link is a URL. */
+export function extractEndpoints(text: string): string[] {
+    const out: string[] = [];
+    for (const m of text.matchAll(METHOD_RE)) out.push(`${m[1]} ${normalisePath(m[2]!.replace(/[.:!]+$/, ""))}`);
+    return uniq(out);
+}
+
+// ─── error signature ────────────────────────────────────────────────────────
+
+/** Numbers, ids, hex and quoted values removed, so two runs of the same failure compare equal. */
+export function normaliseMessage(message: string): string {
+    return message
+        .replace(/(["'`])(?:(?!\1).){0,200}\1/g, "<str>")
+        .replace(URL_RE, "<url>")
+        .replace(UUID, "<id>")
+        .replace(/\b0x[0-9a-f]+\b/gi, "<hex>")
+        .replace(/\b[0-9a-f]{12,}\b/gi, "<hex>")
+        .replace(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{10,}\b/gi, "<id>")
+        .replace(/\d+(?:\.\d+)*/g, "#")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+}
+
+const EXCEPTION_RE = /(?:^|[\s(:])((?:Uncaught\s+(?:\(in promise\)\s+)?)?(?:[A-Za-z_$][\w$]*\.)*[A-Z][\w$]*(?:Error|Exception)(?::[ \t]*[^\n]{0,300})?)/m;
+/** Error codes a bug quotes verbatim: Chrome/Node ERR_*, Node system errors, Oracle ORA-#####. */
+const ERROR_CODE_RE = /\b(ERR_[A-Z0-9_]{3,}|ORA-\d{5}|E(?:NOENT|CONNREFUSED|CONNRESET|TIMEDOUT|ACCES|PERM|ADDRINUSE|PIPE|NOTFOUND|HOSTUNREACH))\b/;
+const HTTP_STATUS_RE =
+    /\b(?:HTTP(?:\/[\d.]+)?\s*|status(?:\s*code)?\s*[:=]?\s*|error\s+|returns?\s+(?:an?\s+)?|got\s+(?:an?\s+)?)?([45]\d\d)\s*(Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Conflict|Gone|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)?\b/i;
+
+function statusFromMatch(m: RegExpMatchArray): string | null {
+    const prefix = m[0].slice(0, m[0].indexOf(m[1]!)).trim();
+    // A bare 3-digit number is not a status unless the text says so.
+    if (!prefix && !m[2]) return null;
+    return `http ${m[1]}${m[2] ? " " + m[2].toLowerCase().replace(/-/, "") : ""}`;
+}
+
+/** The first error the bug quotes (exception line, error code or HTTP failure status), searched in the texts in order; null when none. */
+export function extractErrorSignature(...texts: (string | null)[]): string | null {
+    for (const text of texts) {
+        if (!text) continue;
+        const ex = EXCEPTION_RE.exec(text);
+        if (ex) return normaliseMessage(ex[1]!.replace(/^Uncaught\s+(?:\(in promise\)\s+)?/i, ""));
+        const code = ERROR_CODE_RE.exec(text);
+        if (code) return code[1]!.toLowerCase();
+        const status = HTTP_STATUS_RE.exec(text);
+        if (status) {
+            const s = statusFromMatch(status);
+            if (s) return s;
+        }
+    }
+    return null;
+}
+
+// ─── stack frames ───────────────────────────────────────────────────────────
+
+const JS_FRAME = /^\s*at\s+(?:(.+?)\s+\()?((?:[a-z]+:\/\/)?[^\s()]+?)(?::\d+){1,2}\)?\s*$/i;
+const JAVA_FRAME = /^\s*at\s+([\w$.<>]+)\(([^():]+)(?::\d+)?\)\s*$/;
+const PY_FRAME = /^\s*File\s+"([^"]+)",\s+line\s+\d+,\s+in\s+(\S+)/;
+
+function frameFile(file: string): string {
+    let f = file;
+    try {
+        if (/^[a-z]+:\/\//i.test(f)) f = new URL(f).pathname;
+    } catch {
+        /* keep */
+    }
+    f = f.split(/[?#]/)[0] ?? f;
+    // bundle hashes: main.3f9a1c2b.js -> main.<hash>.js
+    return f.replace(/\.[0-9a-f]{6,}(?=\.[a-z]+$)/i, ".<hash>");
+}
+
+/** The top five stack frames quoted in the bug, from the first text that has any, line and column numbers removed. */
+export function extractStackFrames(...texts: (string | null)[]): string[] {
+    const out: string[] = [];
+    for (const text of texts) {
+        if (!text) continue;
+        for (const line of text.split(/\r?\n/)) {
+            let frame: string | null = null;
+            const java = JAVA_FRAME.exec(line);
+            const js = java ? null : JS_FRAME.exec(line);
+            const py = PY_FRAME.exec(line);
+            if (java) frame = `${java[1]} (${java[2]})`;
+            else if (js) frame = js[1] ? `${js[1]} (${frameFile(js[2]!)})` : frameFile(js[2]!);
+            else if (py) frame = `${py[2]} (${frameFile(py[1]!)})`;
+            if (frame) out.push(frame);
+        }
+        if (out.length) break; // frames from one block only
+    }
+    return uniq(out).slice(0, 5);
+}
+
+// ─── environment ────────────────────────────────────────────────────────────
+
+const OS_RE = /\b(windows|mac\s?os(?:\s?x)?|ipados|ios|android|chrome\s?os|ubuntu|linux)\b[\s/v]*(\d+(?:\.\d+)*)?/i;
+const BROWSER_RE = /\b(chrome|chromium|firefox|safari|microsoft edge|edge|opera|samsung internet|brave)\b(?!\s?os)[\s/v]*(\d+(?:\.\d+)*)?/i;
+const DEVICE_RE =
+    /\b(iphone(?:\s?\d+)?(?:\s(?:pro max|pro|plus|mini|max|se))?|ipad(?:\s(?:pro|air|mini))?|pixel\s?\d+a?(?:\spro)?|galaxy\s[a-z]?\d+\w*|oneplus\s?\d+\w*)/i;
+
+/** The bug's one environment text read into its parts; a part the text does not name stays null. */
+export function parseEnvironment(value: string | null): Environment {
+    const text = clean(value);
+    if (!text) return { text: null, browser: null, browserVersion: null, os: null, osVersion: null, device: null };
+    const os = OS_RE.exec(text);
+    const browser = BROWSER_RE.exec(text);
+    const device = DEVICE_RE.exec(text);
+    return {
+        text,
+        browser: browser?.[1] ?? null,
+        browserVersion: browser?.[2] ?? null,
+        os: os?.[1] ?? null,
+        osVersion: os?.[2] ?? null,
+        device: device?.[1] ?? null,
+    };
+}
+
+// ─── components ─────────────────────────────────────────────────────────────
+
+function componentsOf(area: string | null, urls: string[], endpoints: string[]): string[] {
+    const out: string[] = [];
+    if (area) out.push(area.trim().toLowerCase());
+    const paths = [
+        ...urls.map((u) => {
+            try {
+                return new URL(u).pathname;
+            } catch {
+                return "";
+            }
+        }),
+        ...endpoints.map((e) => e.split(" ")[1] ?? ""),
+    ];
+    for (const p of paths) {
+        for (const seg of p.split("/")) {
+            if (!seg || seg === ":id" || seg === "api" || /^v\d+$/.test(seg)) continue;
+            if (/\.[a-z0-9]+$/i.test(seg)) continue; // file names
+            out.push(seg);
+        }
+    }
+    return uniq(out);
+}
+
+// ─── the whole bug ──────────────────────────────────────────────────────────
+
+export function extractFacts(bug: TriageBugText): ReportFacts {
+    const steps = clean(bug.steps);
+    const expected = clean(bug.expected);
+    const actual = clean(bug.actual);
+    const description = clean(bug.description);
+    const allText = [bug.title, description, steps, expected, actual].filter(Boolean).join("\n");
+    const urls = extractUrls(allText);
+    const endpoints = extractEndpoints(allText);
+    const environment = parseEnvironment(bug.environment);
+
+    const missing: MissingInfoCode[] = [];
+    if (!steps) missing.push("steps");
+    if (!expected) missing.push("expected");
+    if (!actual) missing.push("actual");
+    if (!environment.text) missing.push("environment");
+
+    return {
+        version: NORMALISER_VERSION,
+        errorSignature: extractErrorSignature(actual, description, steps, bug.title),
+        urls,
+        endpoints,
+        stackFrames: extractStackFrames(actual, description, steps),
+        components: componentsOf(clean(bug.area), urls, endpoints),
+        environment,
+        missingInfo: missing,
+    };
+}

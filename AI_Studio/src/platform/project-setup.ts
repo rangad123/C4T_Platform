@@ -9,6 +9,8 @@
  * `c4t_project_id` is the optional reference to a Crowd4Test project of the same organisation (US-011, D-27). It grants nobody access.
  */
 import { z } from "zod";
+import { HttpError } from "./http-error.js";
+import { BUG_SOURCES, DEFAULT_TRIAGE_SETTINGS, PROJECT_TYPES, TRIAGE_OPTIONS, type ProjectType, type TriageOption, type TriageSettings } from "./triage/types.js";
 
 export const PLATFORMS = ["web", "android", "ios"] as const;
 export const TESTING_MODES = ["agent", "code"] as const;
@@ -97,12 +99,64 @@ export interface ProjectSetup {
     platforms: ProjectPlatform[];
     testingModes: TestingMode[];
     codeEngines: CodeEngines;
+    /** 'triage': a Bug Triage project (slot 80), with no tests or runs. Never changes after create. */
+    projectType: ProjectType;
+    /** Null on a testing project. */
+    triageSettings: TriageSettings | null;
+}
+
+/**
+ * The Triage settings as sent (create, PATCH): at least one bug source; options left out keep their current value (or the default),
+ * so the result always holds all nine.
+ */
+export const TriageSettingsSchema = z
+    .object({
+        sources: z
+            .array(z.enum(BUG_SOURCES, { error: "A bug source is import or manual." }), { error: "Bug sources are a list, such as [\"import\", \"manual\"]." })
+            .max(BUG_SOURCES.length * 2)
+            .min(1, "Choose at least one bug source: import a file, or enter bugs by hand.")
+            .transform((list) => BUG_SOURCES.filter((s) => list.includes(s))),
+        options: z.object(Object.fromEntries(TRIAGE_OPTIONS.map((o) => [o, z.boolean({ error: `The ${o} option is on or off (true or false).` }).optional()])) as Record<TriageOption, z.ZodOptional<z.ZodBoolean>>).strict(),
+    })
+    .partial()
+    .strict();
+
+/** `patch` laid over `base`: what is left out keeps its value. */
+export function mergeTriageSettings(base: TriageSettings, patch: z.infer<typeof TriageSettingsSchema>): TriageSettings {
+    const options = { ...base.options };
+    for (const o of TRIAGE_OPTIONS) if (patch.options?.[o] !== undefined) options[o] = patch.options[o]!;
+    return { sources: patch.sources ?? base.sources, options };
+}
+
+/** The stored triage_settings; unreadable or missing parts read as the defaults. */
+export function triageSettingsOf(raw: unknown): TriageSettings {
+    try {
+        const parsed = TriageSettingsSchema.safeParse(JSON.parse(String(raw ?? "null")) ?? {});
+        return parsed.success ? mergeTriageSettings(DEFAULT_TRIAGE_SETTINGS, parsed.data) : DEFAULT_TRIAGE_SETTINGS;
+    } catch {
+        return DEFAULT_TRIAGE_SETTINGS;
+    }
+}
+
+export const projectTypeOf = (row: Record<string, unknown>): ProjectType => ((PROJECT_TYPES as readonly unknown[]).includes(row.project_type) ? (row.project_type as ProjectType) : "testing");
+
+export const TRIAGE_HAS_NO_TESTS = "This is a Bug Triage project; it has no tests or runs.";
+/** For the create paths of tests, runs, schedules, triggers and agent runs: a Bug Triage project gets 409. */
+export function assertTestingProject(row: Record<string, unknown>): void {
+    if (projectTypeOf(row) === "triage") throw new HttpError(409, TRIAGE_HAS_NO_TESTS);
 }
 
 /** The camelCase view of a project row's columns (a row from before slot 35 reads as the defaults). */
 export function projectSetupOf(row: Record<string, unknown>): ProjectSetup {
     const platforms = parseList(row.platforms, PLATFORMS, DEFAULT_PLATFORMS);
-    return { platforms, testingModes: parseList(row.testing_modes, TESTING_MODES, DEFAULT_TESTING_MODES), codeEngines: codeEnginesFor(platforms) };
+    const projectType = projectTypeOf(row);
+    return {
+        platforms,
+        testingModes: parseList(row.testing_modes, TESTING_MODES, DEFAULT_TESTING_MODES),
+        codeEngines: codeEnginesFor(platforms),
+        projectType,
+        triageSettings: projectType === "triage" ? triageSettingsOf(row.triage_settings) : null,
+    };
 }
 
 // ── the setup check (GET /api/projects/:id/setup-check) ──

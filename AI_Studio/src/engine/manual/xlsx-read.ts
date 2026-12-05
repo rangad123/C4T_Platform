@@ -325,7 +325,7 @@ function columnIndex(letters: string): number {
  * is the sheet's row i + 1; empty rows inside the sheet are empty lists, trailing empty rows are dropped, and each row ends at its last
  * cell with text. Other sheets are not read.
  */
-export function readSheet(bytes: Uint8Array, name: string, opts: ReadSheetOptions = {}): string[][] {
+export function readSheet(bytes: Uint8Array, name: string | null, opts: ReadSheetOptions = {}): string[][] {
     const maxRows = opts.maxRows ?? XLSX_MAX_ROWS;
     const parts = readParts(bytes);
     const root = relsOf(parts, "").find((r) => r.type.endsWith("/officeDocument"));
@@ -335,7 +335,9 @@ export function readSheet(bytes: Uint8Array, name: string, opts: ReadSheetOption
 
     const sheets: Array<{ name: string; rid: string }> = [];
     for (const t of tags(wbXml)) if (t.name === "sheet" && !t.close) sheets.push({ name: attr(t, "name") ?? "", rid: attr(t, "id") ?? "" });
-    const sheet = sheets.find((s) => s.name === name) ?? sheets.find((s) => norm(s.name) === norm(name));
+    // name null: the first sheet, whatever it is called (a bug list import).
+    const sheet = name === null ? sheets[0] : (sheets.find((s) => s.name === name) ?? sheets.find((s) => norm(s.name) === norm(name)));
+    if (!sheet && name === null) throw new XlsxReadError("The workbook has no sheets. Save it again in Excel or LibreOffice and import it again.");
     if (!sheet) {
         const list = sheets.slice(0, 10).map((s) => `“${s.name.slice(0, 31)}”`).join(", ");
         throw new XlsxReadError(`The workbook has no sheet named “${name}”.${list ? ` Its sheets are ${list}${sheets.length > 10 ? " and more" : ""}.` : ""} Import the test case workbook, whose first sheet is “${name}”.`);

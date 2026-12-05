@@ -178,7 +178,7 @@ export function Home() {
                             label="the project statuses"
                             entries={rows.map((p) => {
                                 const o = outcomes.get(p.id);
-                                if (pendingOf(p)) return null;
+                                if (pendingOf(p) || projectKind(p) === "triage") return null;
                                 if (o) return p.last_job_status ? jobKey([caseJob(p, o)])[0] : { word: "Not explored yet", text: CASES_NOT_EXPLORED };
                                 if (projectKind(p) === "code") return p.test_count === 0 ? { word: "No test scripts yet", text: NO_SCRIPTS } : p.last_job_status ? jobKey([{ status: p.last_job_status, error: null }])[0] : { word: "Not run yet", text: NOT_RUN };
                                 return p.last_job_status && p.test_count === 0 && (p.last_job_status === "COMPLETED" || p.last_job_status === "PARTIALLY_COMPLETED")
@@ -288,7 +288,7 @@ function Legend({ agents }: { agents: Array<{ id: AgentId; name: string; availab
             <div className="pk-legend-group">
                 <h2>Project type</h2>
                 <ul>
-                    {(["agent", "code"] as const).map((k) => (
+                    {(["agent", "code", "triage"] as const).map((k) => (
                         <li key={k} title={KIND_HELP[k]}>
                             <KindTile kind={k} size="sm" />
                             {KIND_WORDS[k]}
@@ -339,7 +339,7 @@ function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; ag
                 <span className="main">
                     <span className="title truncate">{p.name}</span>
                     <span className="meta truncate">
-                        {hostOf(p.url) || "No application yet"}
+                        {kind === "triage" ? "Bug Triage" : hostOf(p.url) || "No application yet"}
                         <span className="dot-sep" />
                         {relativeTime(p.created_at)}
                     </span>
@@ -364,7 +364,7 @@ function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; ag
                 <span className="pk-ribbon">{!pending && !cases && p.test_count > 0 && <Ribbon small ticks={projectTicks(p.validated_count, p.test_count)} label={`${p.validated_count} of ${p.test_count} tests passing`} />}</span>
                 <span className="tail">
                     {p.archived_at && <Badge>Archived</Badge>}
-                    {pending ? null : outcome ? (
+                    {pending || kind === "triage" ? null : outcome ? (
                         p.last_job_status ? (
                             <JobBadge job={caseJob(p, outcome)} />
                         ) : (

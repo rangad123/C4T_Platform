@@ -61,7 +61,7 @@ export function ProjectHub({ id, place, title, subtitle, sections, current, href
     return (
         <ProjectAccessProvider projectId={id} project={project.data}>
             <ProjectHead project={project.data} failed={project.error ? title : undefined} />
-            <ProjectTabs id={id} active={place} count={project.data?.test_count} caseCount={project.data?.case_count} modes={project.data ? projectShape(project.data).testingModes : undefined} />
+            <ProjectTabs id={id} active={place} count={project.data?.test_count} caseCount={project.data?.case_count} modes={project.data ? projectShape(project.data).testingModes : undefined} triage={project.data?.projectType === "triage"} />
             {project.data?.archived_at && <ArchivedNote id={id} />}
             <PlaceHead title={title} subtitle={subtitle} actions={actions} />
             <nav className="subtabs" aria-label={`${title} sections`} ref={nav}>
@@ -93,7 +93,7 @@ export function ProjectPlace({ id, place, title, subtitle, actions, children, pr
     return (
         <ProjectAccessProvider projectId={id} project={project.data}>
             <ProjectHead project={project.data} failed={project.error ? title : undefined} />
-            <ProjectTabs id={id} active={place} count={project.data?.test_count} caseCount={project.data?.case_count} modes={project.data ? projectShape(project.data).testingModes : undefined} />
+            <ProjectTabs id={id} active={place} count={project.data?.test_count} caseCount={project.data?.case_count} modes={project.data ? projectShape(project.data).testingModes : undefined} triage={project.data?.projectType === "triage"} />
             {project.data?.archived_at && <ArchivedNote id={id} />}
             <PlaceHead title={title} subtitle={subtitle} actions={actions} />
             <div className="stack">{children}</div>

@@ -1,0 +1,233 @@
+/**
+ * The AI triage run of one Bug Triage project: started on request (routes/triage-runs.ts) on the starting person's own key, it analyses
+ * the open bugs that are new or changed since their last analysis, oldest first, and stores what analyse.ts found. One run per project;
+ * a run with no progress for 10 minutes is taken over by the next. One bug failing is counted and the run goes on; the key being refused
+ * stops it.
+ */
+import { randomUUID } from "node:crypto";
+import { classifyLlmError } from "../../engine/llm/errors.js";
+import { JobMeter } from "../../engine/llm/metered.js";
+import type { LlmClient } from "../../engine/llm/provider.js";
+import type { UsageBilling } from "../../engine/llm/usage.js";
+import { keyFailureWords } from "../ai-config.js";
+import type { Row } from "../db.js";
+import { HttpError } from "../http-error.js";
+import type { Sql, SqlParam } from "../sql.js";
+import type { UsageStore } from "../usage-store.js";
+import { TriageAiAnswerError } from "./ai.js";
+import { analyseBug, type AnalyseResult, type TriageBugInput } from "./analyse.js";
+import { memberHistory, reopenCount } from "./history.js";
+import { notifyTriage, type TriageNotice } from "./notify.js";
+import { bugInputOf, OPEN_SQL, parseJson, TriageStore } from "./store.js";
+import { isCritical, type Person, type TriageSettings } from "./types.js";
+
+/** The most bugs one run analyses; the rest wait for the next. */
+export const RUN_CAP = 200;
+export const STALE_MS = 10 * 60_000;
+export const RUN_GOING = "A triage run is already going.";
+export const STALE_MESSAGE = "Stopped: no progress for 10 minutes.";
+export const LIMIT_MESSAGE = "Stopped: the AI token limit was reached. Raise the limit in Settings or wait until next month.";
+
+const nowIso = () => new Date().toISOString();
+const STRONG = ["exact", "likely"];
+/** The columns the run writes, the decisions by which a person set each, and the recommendation kind a person may accept for it. */
+const FIELDS = [
+    { col: "severity", key: "severity", set: "SET_SEVERITY", rec: "severity" },
+    { col: "priority", key: "priority", set: "SET_PRIORITY", rec: "priority" },
+    { col: "category", key: "category", set: "SET_CATEGORY", rec: "classification" },
+    { col: "root_cause", key: "rootCause", set: null, rec: "root_cause" },
+] as const;
+
+/**
+ * In one transaction: refuse while a run is going, mark a stale one failed, then insert this run: `blocked` with the reason when the
+ * person cannot use AI, else `running` over the open new-or-changed bugs (oldest first, at most RUN_CAP), or `done` when there are none.
+ */
+export async function claimRun(sql: Sql, projectId: string, startedBy: string | null, o: { model: string; blocked?: string }): Promise<{ runId: string; bugIds: string[] }> {
+    return sql.tx(async (t) => {
+        const now = nowIso();
+        for (const r of await t.all<{ id: string; heartbeat_at: string | null; created_at: string }>("SELECT id, heartbeat_at, created_at FROM triage_runs WHERE project_id = ? AND status = 'running'", projectId)) {
+            if (Date.now() - Date.parse(r.heartbeat_at ?? r.created_at) < STALE_MS) throw new HttpError(409, RUN_GOING);
+            await t.run("UPDATE triage_runs SET status = 'failed', message = ?, finished_at = ? WHERE id = ?", STALE_MESSAGE, now, r.id);
+        }
+        const runId = randomUUID();
+        const insert = (status: string, total: number, message: string | null, finishedAt: string | null) =>
+            t.run(
+                "INSERT INTO triage_runs (id, project_id, status, total, message, model, started_by, heartbeat_at, created_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                runId, projectId, status, total, message, o.model, startedBy, now, now, finishedAt,
+            );
+        if (o.blocked) {
+            await insert("blocked", 0, o.blocked, now);
+            return { runId, bugIds: [] };
+        }
+        const ids = (await t.all<{ id: string }>(`SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} AND (b.analysed_hash IS NULL OR b.analysed_hash <> b.content_hash) ORDER BY b.number`, projectId)).map((r) => r.id);
+        const bugIds = ids.slice(0, RUN_CAP);
+        if (!bugIds.length) await insert("done", 0, "No new or changed bugs to analyse.", now);
+        else await insert("running", bugIds.length, ids.length > RUN_CAP ? `Analysing the oldest ${RUN_CAP} of ${ids.length} new or changed bugs. Run again for the rest.` : null, null);
+        return { runId, bugIds };
+    });
+}
+
+export interface RunDeps {
+    sql: Sql;
+    usage: UsageStore;
+    llm: LlmClient;
+    billing: UsageBilling;
+    projectId: string;
+    runId: string;
+    startedBy: string | null;
+    bugIds: string[];
+    settings: TriageSettings;
+}
+
+/** What one stored analysis changed, for the notices sent at the end. */
+interface Stored {
+    becameCritical: boolean;
+    newDuplicates: boolean;
+    toAnalysed: boolean;
+}
+
+/** Runs in the background after the 202; never throws. */
+export async function runTriage(d: RunDeps): Promise<void> {
+    const { sql, projectId, runId } = d;
+    const meter = new JobMeter({ backend: d.usage, jobId: `triage-${runId}`, projectId, billing: d.billing });
+    const llm = meter.wrap(d.llm);
+    const notices: TriageNotice[] = [];
+    let anyAnalysed = false;
+    let done = 0;
+    let failed = 0;
+    let stop: string | null = null;
+    try {
+        const members = await new TriageStore(sql).assignees(projectId);
+        const history = await memberHistory(sql, projectId);
+        const others = new Map((await sql.all<Row>("SELECT * FROM triage_bugs WHERE project_id = ? AND status <> 'duplicate'", projectId)).map((r) => [r.id as string, bugInputOf(r)]));
+        for (const bugId of d.bugIds) {
+            // Taken over by a newer run (this one looked stale): stop without writing more.
+            if (!(await sql.get("SELECT 1 FROM triage_runs WHERE id = ? AND status = 'running'", runId))) return;
+            try {
+                const s = await analyseOne(d, llm, bugId, others, members, history);
+                if (s?.becameCritical) notices.push({ projectId, bugId, event: "critical", actorId: null });
+                if (s?.newDuplicates) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
+                anyAnalysed ||= Boolean(s?.toAnalysed);
+                done++;
+            } catch (e) {
+                if (meter.stop) stop = LIMIT_MESSAGE;
+                else if (!(e instanceof TriageAiAnswerError)) {
+                    const cls = classifyLlmError(e).cls;
+                    if (cls === "auth" || cls === "credit") stop = `Stopped: ${keyFailureWords(cls)}`;
+                    else console.warn("[triage] a bug could not be analysed:", cls);
+                }
+                if (stop) break;
+                failed++;
+            }
+            await sql.run("UPDATE triage_runs SET done = ?, failed = ?, heartbeat_at = ? WHERE id = ? AND status = 'running'", done, failed, nowIso(), runId);
+        }
+    } catch (e) {
+        console.warn("[triage] run failed:", e instanceof Error ? e.message : e);
+        stop = "Stopped: something went wrong. Try again.";
+    } finally {
+        meter.finish();
+    }
+    const finished = await sql
+        .run("UPDATE triage_runs SET status = ?, done = ?, failed = ?, message = COALESCE(?, message), finished_at = ?, heartbeat_at = ? WHERE id = ? AND status = 'running'", stop ? "failed" : "done", done, failed, stop, nowIso(), nowIso(), runId)
+        .catch(() => ({ changes: 0 }));
+    if (!finished.changes) return;
+    if (anyAnalysed) notices.push({ projectId, event: "awaiting_review", actorId: null });
+    notices.push({ projectId, runId, event: "run_finished", actorId: d.startedBy });
+    for (const n of notices) await notifyTriage(sql, n);
+}
+
+async function analyseOne(d: RunDeps, llm: LlmClient, bugId: string, others: Map<string, TriageBugInput>, members: Person[], history: Awaited<ReturnType<typeof memberHistory>>): Promise<Stored | null> {
+    const { sql, projectId, settings } = d;
+    const row = await new TriageStore(sql).bug(projectId, bugId);
+    if (!row) return null;
+    const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(row.profile_json, null)?.aiSet ?? {};
+    const decided = await sql.all<{ action: string; from_value: string | null }>(
+        "SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'ACCEPT_RECOMMENDATION')",
+        bugId,
+    );
+    // A value is a person's when the run did not write it (entered, imported) or a person set or accepted it.
+    const byPerson = (f: (typeof FIELDS)[number], value: unknown) =>
+        value != null && (aiSet[f.key] !== value || decided.some((x) => x.action === f.set || (x.action === "ACCEPT_RECOMMENDATION" && x.from_value === f.rec)));
+    const personSet = Object.fromEntries(FIELDS.map((f) => [f.key, byPerson(f, row[f.col])])) as Record<(typeof FIELDS)[number]["key"], boolean>;
+
+    const result = await analyseBug({
+        bug: bugInputOf(row),
+        others: [...others.values()].filter((o) => o.id !== bugId),
+        members,
+        history,
+        settings,
+        llm,
+        personSet,
+        recurrenceCount: await reopenCount(sql, bugId),
+    });
+
+    const stored = await sql.tx((t) => store(t, d, row, result, personSet, aiSet));
+    if (stored) others.set(bugId, bugInputOf(stored.row));
+    return stored?.s ?? null;
+}
+
+async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, personSet: Record<string, boolean>, aiSet: Record<string, unknown>): Promise<{ row: Row; s: Stored } | null> {
+    const bugId = analysed.id as string;
+    const { projectId, runId } = d;
+    const now = nowIso();
+    const current = await new TriageStore(t).bug(projectId, bugId);
+    if (!current) return null;
+
+    const kinds = [...new Set(result.recommendations.map((r) => r.kind))];
+    if (kinds.length) await t.run(`UPDATE triage_recommendations SET state = 'superseded' WHERE bug_id = ? AND state = 'proposed' AND kind IN (${kinds.map(() => "?").join(",")})`, bugId, ...kinds);
+    for (const r of result.recommendations) {
+        await t.run(
+            "INSERT INTO triage_recommendations (id, project_id, bug_id, run_id, kind, value_json, rationale, evidence_json, confidence, state, model, prompt_version, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?,?,?)",
+            randomUUID(), projectId, bugId, runId, r.kind, JSON.stringify(r.value), r.rationale, JSON.stringify(r.evidence), r.confidence, r.model, r.promptVersion, now,
+        );
+    }
+
+    let newDuplicates = false;
+    if (d.settings.options.duplicates) {
+        const kept: string[] = [];
+        for (const m of result.matches) {
+            const was = await t.get<{ id: string; state: string; kind: string }>(
+                "SELECT id, state, kind FROM triage_matches WHERE (bug_id = ? AND candidate_id = ?) OR (bug_id = ? AND candidate_id = ?)",
+                bugId, m.candidateId, m.candidateId, bugId,
+            );
+            const strong = STRONG.includes(m.kind);
+            if (was && (was.state === "accepted" || was.state === "rejected")) {
+                kept.push(was.id); // a person decided this pair
+                continue;
+            }
+            if (was) {
+                await t.run("UPDATE triage_matches SET kind = ?, method = ?, confidence = ?, signals_json = ?, explanation = ?, state = 'proposed' WHERE id = ?", m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, was.id);
+                kept.push(was.id);
+                if (strong && (was.state !== "proposed" || !STRONG.includes(was.kind))) newDuplicates = true;
+            } else {
+                const id = randomUUID();
+                await t.run(
+                    "INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, signals_json, explanation, state, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?)",
+                    id, projectId, bugId, m.candidateId, m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, now,
+                );
+                kept.push(id);
+                if (strong) newDuplicates = true;
+            }
+        }
+        // This bug's earlier proposals that the new analysis no longer makes.
+        await t.run(`UPDATE triage_matches SET state = 'superseded' WHERE bug_id = ? AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`, bugId, ...kept);
+    }
+
+    const set: Record<string, SqlParam> = { profile_json: "", analysed_hash: analysed.content_hash as string, updated_at: now };
+    const nextAiSet = { ...aiSet };
+    for (const f of FIELDS) {
+        const value = result[f.key];
+        // A person's value wins; so does one a person changed while the AI was working.
+        if (value == null || personSet[f.key] || current[f.col] !== analysed[f.col]) continue;
+        set[f.col] = value;
+        nextAiSet[f.key] = value;
+    }
+    set.profile_json = JSON.stringify({ ...result.profile, aiSet: nextAiSet });
+    if (result.aiConfidence != null) set.ai_confidence = result.aiConfidence;
+    const toAnalysed = current.status === "new";
+    if (toAnalysed) set.status = "ai_analysed";
+    const cols = Object.keys(set);
+    await t.run(`UPDATE triage_bugs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...cols.map((c) => set[c]!), bugId);
+    const row = { ...current, ...set };
+    return { row, s: { becameCritical: !isCritical(current) && isCritical(row), newDuplicates, toAnalysed } };
+}

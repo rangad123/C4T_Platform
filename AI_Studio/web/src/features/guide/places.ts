@@ -93,7 +93,10 @@ export type PlaceId =
     | "agent-runs"
     | "project-agent"
     | "settings-general"
-    | "settings-members";
+    | "settings-members"
+    // Bug Triage projects (features/triage).
+    | "triage"
+    | "triage-bug";
 
 const here = (place: WhereTo["place"], section?: string): Target => ({ where: section ? { place, section } : { place } });
 
@@ -832,6 +835,32 @@ export const PLACES: Record<PlaceId, PlaceHelp> = {
         next: [{ text: "Ask your Crowd4Test administrator for features you need.", button: "Read about people and access", to: { topic: "people-and-access" } }],
         topic: "people-and-access",
     },
+    triage: {
+        title: "Bug Triage",
+        what: "The bugs of a Bug Triage project: how many there are, how urgent, which may be duplicates and which wait for your approval. The AI suggests; people decide.",
+        canDo: [
+            { text: "Bring in bugs with Import bugs (CSV / XLSX), or type one in with Add bug.", button: "Open the project", to: here("overview"), ui: ["Import bugs (CSV / XLSX)", "Add bug"] },
+            { text: "Let the AI read the new and changed bugs: it suggests a category, severity, priority, duplicates, a root cause and who could fix each one.", button: "Read about AI keys", to: { topic: "ai-keys" } },
+            { text: "Open a bug to accept or change what the AI suggested, assign it and approve it.", button: "Open the project", to: here("overview") },
+            { text: "Pick which parts the AI does, and how bugs come in, in the project settings.", button: "Open settings", to: here("setup") },
+        ],
+        words: ["finding", "severity"],
+        next: [{ text: "Link a bug to Jira once your issue tracker is connected.", button: "Read about issue trackers", to: { topic: "issue-trackers" } }],
+        topic: "issue-trackers",
+    },
+    "triage-bug": {
+        title: "Bug",
+        what: "One bug: its text, what the AI suggested and why, possible duplicates, who works on it, and every decision made on it.",
+        canDo: [
+            { text: "Accept or reject each AI suggestion, or set the value yourself.", button: "Open the project", to: here("overview") },
+            { text: "Assign it, then use Approve triage when severity, priority and the person are right.", button: "Open the project", to: here("overview"), ui: ["Approve triage"] },
+            { text: "When it is fixed, use Send for retest and pick who checks it; they mark it passed or reopen it.", button: "Open the project", to: here("overview"), ui: ["Send for retest"] },
+            { text: "Create a Jira issue for it, or link one that exists.", button: "Read about issue trackers", to: { topic: "issue-trackers" } },
+        ],
+        words: ["finding", "severity"],
+        next: [{ text: "Go back to the dashboard for the next bug.", button: "Open the project", to: here("overview") }],
+        topic: "issue-trackers",
+    },
 };
 
 /** Every id of the table, so a test can walk it. */
@@ -904,6 +933,7 @@ export function placeOf(route: RouteLike): PlaceId {
         if (c === "write-code") return "write-code";
         if (c === "record") return "recorder";
         if (c === "security") return "security-project";
+        if (c === "triage") return d ? "triage-bug" : "triage";
         return "overview";
     }
     return "projects";

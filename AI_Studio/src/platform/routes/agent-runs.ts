@@ -12,7 +12,7 @@ import { HttpError } from "../http-error.js";
 import { refuseTestsInCaseAgentProject } from "../case-agent.js";
 import { assertAllowedTarget } from "../net-guard.js";
 import { environmentFor } from "../plain-run.js";
-import { projectSetupOf } from "../project-setup.js";
+import { assertTestingProject, projectSetupOf } from "../project-setup.js";
 import { DEFAULT_JOB_OPTIONS } from "../repo.js";
 import type { RouteCtx } from "./types.js";
 
@@ -71,6 +71,7 @@ export function registerAgentRunRoutes(ctx: RouteCtx): void {
     app.post("/api/projects/:id/agent-runs", async (req, reply) => {
         const { id } = req.params as { id: string };
         const project = ctx.project(id);
+        assertTestingProject(project);
         const body = StartBody.parse(req.body);
         if (!projectSetupOf(project).testingModes.includes("agent")) throw new HttpError(409, "Agent mode is off for this project. Turn it on in the project's settings to start agent runs.");
         await refuseTestsInCaseAgentProject(repo, id); // a Test Case Generation project runs no tests (case-agent.ts)

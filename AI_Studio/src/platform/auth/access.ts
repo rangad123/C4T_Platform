@@ -111,6 +111,12 @@ export function actorOf(req: FastifyRequest): Actor | undefined {
     return (req as unknown as Record<symbol, Actor | undefined>)[ACTOR];
 }
 
+/** The signed-in person's user id; null for the access key, a token without a person, and open access. */
+export function userIdOf(req: FastifyRequest): string | null {
+    const a = actorOf(req);
+    return a?.kind === "user" && a.id ? a.id : null;
+}
+
 const sameSecret = (got: string, expected: string) => {
     const a = Buffer.from(got);
     const b = Buffer.from(expected);

@@ -10,6 +10,7 @@ import { environmentFor } from "../plain-run.js";
 import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../repo.js";
 import { PLAIN_OFF_MESSAGE, refuseUnlessRunsStart } from "../suite-run.js";
 import type { RouteCtx } from "./types.js";
+import { assertTestingProject } from "../project-setup.js";
 
 /**
  * Plain-English test authoring routes (Builder T): describe a test in words, the platform builds it in a real browser (or from the
@@ -102,7 +103,7 @@ export function registerAuthoringRoutes(ctx: RouteCtx): void {
 
     app.post("/api/projects/:id/plain-tests", async (req, reply) => {
         const { id } = req.params as { id: string };
-        ctx.project(id);
+        assertTestingProject(ctx.project(id));
         const body = CreateBody.parse(req.body);
         const { job, kind } = await start(id, body);
         return reply.code(202).send({ jobId: job.id, status: job.status, kind });
