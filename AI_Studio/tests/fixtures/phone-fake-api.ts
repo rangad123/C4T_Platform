@@ -279,6 +279,10 @@ export class PhoneFake {
         if (method === "GET" && p === "/config") return { body: this.config };
         // The person's own runner (round 45): none unless a test sets one.
         if (method === "GET" && p === "/me/runner") return { body: { runner: this.me } };
+        // The bell in the top bar (Bug Triage notices): none here.
+        if (method === "GET" && p === "/notifications") return { body: { items: [], unread: 0 } };
+        // A phone project has no agent Workspace.
+        if (method === "GET" && /^\/projects\/[^/]+\/workspace$/.test(p)) return { body: { workspace: false, agents: [] } };
         // The person's AI (routes for AI keys): an open server, whose own key follows the server's word here.
         if (method === "GET" && p === "/me/ai") return { body: { chosen: null, problem: null, personal: [], organisational: [], canManageOrganisational: false, openServer: { configured: this.config.llm.configured, provider: this.config.llm.provider, model: this.config.llm.model } } };
         // The Security Assessment module (round 18): the shell asks whether it is on; these phone screens run with it off.

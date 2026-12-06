@@ -1,7 +1,7 @@
 /**
  * "Run AI triage (N new)" on a Bug Triage dashboard: a started run is followed every 2 s with a progress bar and the button off, the
- * dashboard reads its summary again when the run ends, and a run refused for want of an AI key says the server's sentence with a link
- * to Settings, AI keys. The triage API is stood in for with browser routes. Port 9731. Requires `web/dist` (vite build).
+ * dashboard reads its summary again when the run ends, Stop ends a going run and shows the server's sentence, and a run refused for
+ * want of an AI key says the server's sentence with a link to Settings, AI keys. The triage API is stood in for with browser routes. Port 9731. Requires `web/dist` (vite build).
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -36,7 +36,7 @@ const summary = (newOrChanged: number, latest: Run | null): TriageSummary => ({
 });
 
 /** Opens the dashboard; `handle` answers the run routes, the rest of the triage reads get empty answers. Counts summary reads. */
-async function open(first: TriageSummary, handle: (rest: string, method: string, route: Route) => Promise<void> | undefined): Promise<{ page: Page; summaries: () => number }> {
+async function open(first: TriageSummary, handle: (rest: string, method: string, route: Route) => Promise<void> | undefined, after = summary(0, null)): Promise<{ page: Page; summaries: () => number }> {
     const page = await (await browser.newContext()).newPage();
     let summaries = 0;
     let current = first;
@@ -46,8 +46,8 @@ async function open(first: TriageSummary, handle: (rest: string, method: string,
         if (rest === "summary") {
             summaries++;
             const s = current;
-            // After the first read the run has ended: the dashboard's reload sees nothing new.
-            current = summary(0, null);
+            // After the first read the run has ended: the dashboard's reload sees `after` (by default nothing new).
+            current = after;
             return route.fulfill({ json: s });
         }
         const handled = handle(rest, req.method(), route);
@@ -104,6 +104,33 @@ describe("Run AI triage", () => {
         await pwExpect.poll(summaries).toBeGreaterThan(before);
         // Followed until it ended: the third look found it done.
         expect(latestReads).toBe(3);
+        await page.context().close();
+    });
+
+    it("stops a going run with Stop next to the progress bar, and says how far it got", async () => {
+        const message = "Stopped by Olga. Analysed 1 of 3 bugs.";
+        const ended = run({ status: "stopped", done: 1, message, finishedAt: "2026-12-05T09:01:00.000Z" });
+        const stops: string[] = [];
+        const { page, summaries } = await open(
+            summary(2, run({ done: 1 })),
+            (rest, method, route) => {
+                if (rest === "runs/r1/stop" && method === "POST") {
+                    stops.push(rest);
+                    return route.fulfill({ json: { run: ended } });
+                }
+                if (rest === "runs/latest") return route.fulfill({ json: { run: stops.length ? ended : run({ done: 1 }) } });
+                return undefined;
+            },
+            summary(2, ended),
+        );
+        await pwExpect(page.getByRole("progressbar", { name: "AI triage progress" })).toBeVisible();
+        const before = summaries();
+        await page.getByTestId("triage-run").getByRole("button", { name: "Stop" }).click();
+        await pwExpect(page.getByRole("progressbar")).toHaveCount(0);
+        await pwExpect(page.getByTestId("triage-run").getByText(message)).toBeVisible();
+        await pwExpect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+        await pwExpect.poll(summaries).toBeGreaterThan(before);
+        expect(stops).toEqual(["runs/r1/stop"]);
         await page.context().close();
     });
 

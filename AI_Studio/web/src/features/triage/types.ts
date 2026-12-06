@@ -96,7 +96,7 @@ export const DECISION_ACTIONS = [
 ] as const;
 export type DecisionAction = (typeof DECISION_ACTIONS)[number];
 
-export const RUN_STATUSES = ["running", "done", "failed", "blocked"] as const;
+export const RUN_STATUSES = ["running", "done", "failed", "blocked", "stopped"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /** People-facing words for the unions above. */

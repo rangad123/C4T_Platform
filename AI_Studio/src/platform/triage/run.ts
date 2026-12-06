@@ -1,8 +1,8 @@
 /**
  * The AI triage run of one Bug Triage project: started on request (routes/triage-runs.ts) on the starting person's own key, it analyses
- * the open bugs that are new or changed since their last analysis, oldest first, and stores what analyse.ts found. One run per project;
- * a run with no progress for 10 minutes is taken over by the next. One bug failing is counted and the run goes on; the key being refused
- * stops it.
+ * the open bugs that are new or changed since their last analysis, oldest first, CONCURRENCY at a time, and stores what analyse.ts found.
+ * One run per project; a run with no progress for 10 minutes is taken over by the next, and a person may stop it (routes/triage-runs.ts):
+ * a bug whose analysis ends after that is not stored. One bug failing is counted and the run goes on; the key being refused stops it.
  */
 import { randomUUID } from "node:crypto";
 import { classifyLlmError } from "../../engine/llm/errors.js";
@@ -23,6 +23,8 @@ import { isCritical, type Person, type TriageSettings } from "./types.js";
 
 /** The most bugs one run analyses; the rest wait for the next. */
 export const RUN_CAP = 200;
+/** Bugs analysed at once: each takes two AI calls of a minute or more on a slow model, one after the other. */
+export const CONCURRENCY = 4;
 export const STALE_MS = 10 * 60_000;
 export const RUN_GOING = "A triage run is already going.";
 export const STALE_MESSAGE = "Stopped: no progress for 10 minutes.";
@@ -93,34 +95,34 @@ export async function runTriage(d: RunDeps): Promise<void> {
     const llm = meter.wrap(d.llm);
     const notices: TriageNotice[] = [];
     let anyAnalysed = false;
-    let done = 0;
-    let failed = 0;
     let stop: string | null = null;
     try {
         const members = await new TriageStore(sql).assignees(projectId);
         const history = await memberHistory(sql, projectId);
         const others = new Map((await sql.all<Row>("SELECT * FROM triage_bugs WHERE project_id = ? AND status <> 'duplicate'", projectId)).map((r) => [r.id as string, bugInputOf(r)]));
-        for (const bugId of d.bugIds) {
-            // Taken over by a newer run (this one looked stale): stop without writing more.
-            if (!(await sql.get("SELECT 1 FROM triage_runs WHERE id = ? AND status = 'running'", runId))) return;
-            try {
-                const s = await analyseOne(d, llm, bugId, others, members, history);
-                if (s?.becameCritical) notices.push({ projectId, bugId, event: "critical", actorId: null });
-                if (s?.newDuplicates) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
-                anyAnalysed ||= Boolean(s?.toAnalysed);
-                done++;
-            } catch (e) {
-                if (meter.stop) stop = LIMIT_MESSAGE;
-                else if (!(e instanceof TriageAiAnswerError)) {
-                    const cls = classifyLlmError(e).cls;
-                    if (cls === "auth" || cls === "credit") stop = `Stopped: ${keyFailureWords(cls)}`;
-                    else console.warn("[triage] a bug could not be analysed:", cls);
+        const queue = [...d.bugIds];
+        const worker = async () => {
+            // Ends when the bugs run out, the key is refused, or the run was stopped or taken over (it is no longer running).
+            for (let bugId = queue.shift(); bugId && !stop; bugId = queue.shift()) {
+                if (!(await sql.get("SELECT 1 FROM triage_runs WHERE id = ? AND status = 'running'", runId))) return;
+                try {
+                    const s = await analyseOne(d, llm, bugId, others, members, history);
+                    if (s?.becameCritical) notices.push({ projectId, bugId, event: "critical", actorId: null });
+                    if (s?.newDuplicates) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
+                    anyAnalysed ||= Boolean(s?.toAnalysed);
+                } catch (e) {
+                    if (meter.stop) stop = LIMIT_MESSAGE;
+                    else if (!(e instanceof TriageAiAnswerError)) {
+                        const cls = classifyLlmError(e).cls;
+                        if (cls === "auth" || cls === "credit") stop = `Stopped: ${keyFailureWords(cls)}`;
+                        else console.warn("[triage] a bug could not be analysed:", cls);
+                    }
+                    if (!stop) await sql.run("UPDATE triage_runs SET failed = failed + 1, heartbeat_at = ? WHERE id = ? AND status = 'running'", nowIso(), runId);
                 }
-                if (stop) break;
-                failed++;
             }
-            await sql.run("UPDATE triage_runs SET done = ?, failed = ?, heartbeat_at = ? WHERE id = ? AND status = 'running'", done, failed, nowIso(), runId);
-        }
+        };
+        // A worker that throws (the database) ends the run below; the others then find it no longer running.
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
     } catch (e) {
         console.warn("[triage] run failed:", e instanceof Error ? e.message : e);
         stop = "Stopped: something went wrong. Try again.";
@@ -128,9 +130,10 @@ export async function runTriage(d: RunDeps): Promise<void> {
         meter.finish();
     }
     const finished = await sql
-        .run("UPDATE triage_runs SET status = ?, done = ?, failed = ?, message = COALESCE(?, message), finished_at = ?, heartbeat_at = ? WHERE id = ? AND status = 'running'", stop ? "failed" : "done", done, failed, stop, nowIso(), nowIso(), runId)
+        .run("UPDATE triage_runs SET status = ?, message = COALESCE(?, message), finished_at = ?, heartbeat_at = ? WHERE id = ? AND status = 'running'", stop ? "failed" : "done", stop, nowIso(), nowIso(), runId)
         .catch(() => ({ changes: 0 }));
-    if (!finished.changes) return;
+    // A run a person stopped still tells what it found before that; one taken over tells nothing.
+    if (!finished.changes && (await sql.get<{ status: string }>("SELECT status FROM triage_runs WHERE id = ?", runId).catch(() => undefined))?.status !== "stopped") return;
     if (anyAnalysed) notices.push({ projectId, event: "awaiting_review", actorId: null });
     notices.push({ projectId, runId, event: "run_finished", actorId: d.startedBy });
     for (const n of notices) await notifyTriage(sql, n);
@@ -139,7 +142,10 @@ export async function runTriage(d: RunDeps): Promise<void> {
 async function analyseOne(d: RunDeps, llm: LlmClient, bugId: string, others: Map<string, TriageBugInput>, members: Person[], history: Awaited<ReturnType<typeof memberHistory>>): Promise<Stored | null> {
     const { sql, projectId, settings } = d;
     const row = await new TriageStore(sql).bug(projectId, bugId);
-    if (!row) return null;
+    if (!row) {
+        await sql.run("UPDATE triage_runs SET done = done + 1, heartbeat_at = ? WHERE id = ? AND status = 'running'", nowIso(), d.runId);
+        return null;
+    }
     const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(row.profile_json, null)?.aiSet ?? {};
     const decided = await sql.all<{ action: string; from_value: string | null }>(
         "SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'ACCEPT_RECOMMENDATION')",
@@ -170,6 +176,8 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
     const bugId = analysed.id as string;
     const { projectId, runId } = d;
     const now = nowIso();
+    // Counted and stored together, and only while the run goes: a run stopped meanwhile keeps the count it showed.
+    if (!(await t.run("UPDATE triage_runs SET done = done + 1, heartbeat_at = ? WHERE id = ? AND status = 'running'", now, runId)).changes) return null;
     const current = await new TriageStore(t).bug(projectId, bugId);
     if (!current) return null;
 

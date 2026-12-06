@@ -57,3 +57,5 @@
 .triage-run { display: grid; gap: var(--space-2); min-width: 0; }
 .triage-run .btn { width: 100%; }
 .triage-run p { margin: 0; }
+.triage-run .run-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.triage-run .run-line .btn { width: auto; }

@@ -23,6 +23,7 @@ export const triageApi = {
     importBugs: (pid: string, filename: string, contentBase64: string, mapping: Record<ImportField, number | null>) =>
         api<ImportResult>(`${triagePath(pid)}/import`, { method: "POST", body: { filename, contentBase64, mapping } }),
     startRun: (pid: string) => api<{ run: Run }>(`${triagePath(pid)}/runs`, { method: "POST" }),
+    stopRun: (pid: string, runId: string) => api<{ run: Run }>(`${triagePath(pid)}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" }),
     latestRun: (pid: string) => api<{ run: Run | null }>(`${triagePath(pid)}/runs/latest`),
     jiraCreate: (pid: string, bugId: string) => api<BugDetail>(`${bugPath(pid, bugId)}/jira`, { method: "POST", body: {} }),
     jiraLink: (pid: string, bugId: string, key: string) => api<BugDetail>(`${bugPath(pid, bugId)}/jira/link`, { method: "POST", body: { key } }),

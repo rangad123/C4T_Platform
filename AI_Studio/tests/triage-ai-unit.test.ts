@@ -125,4 +125,11 @@ describe("compareWithAi", () => {
         expect(out).toHaveLength(1);
         expect(out[0]).toMatchObject({ candidateBugId: "b2", kind: "likely" });
     });
+
+    it("asks once: an unusable comparison (often one cut off at the answer limit) is not asked again", async () => {
+        const candidate: AiInput = { reports: [{ ...input.reports[0]!, bugId: "b2", reference: "BUG-2" }] };
+        const { llm, prompts } = scripted(['{"verdicts": [{"candidateBugId": "b2", "kind": "LIKELY_DUP', JSON.stringify({ verdicts: [] })]);
+        await expect(compareWithAi(llm, input, [candidate])).rejects.toBeInstanceOf(TriageAiAnswerError);
+        expect(prompts).toHaveLength(1);
+    });
 });

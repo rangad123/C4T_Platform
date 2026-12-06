@@ -2,7 +2,8 @@
  * The AI triage run (routes/triage-runs.ts, triage/run.ts) against a real server and a local fake provider (port 9750; never a real
  * model), on the starting person's own key: only new or changed bugs are analysed, one run per project (a second start is refused, a
  * stale one is taken over), no key gives 422 and a blocked run, an option that is off stores nothing of its kind, a person's severity
- * stays, one failing bug is counted while the rest are done, and the starter is told when it finishes.
+ * stays, one failing bug is counted while the rest are done, the starter is told when it finishes, several bugs are analysed at once,
+ * and a person can stop a run (what it analysed stays, a bug still being analysed is not stored).
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +12,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { aiConfigStore } from "../src/platform/ai-config.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
-import { RUN_GOING, STALE_MESSAGE } from "../src/platform/triage/run.js";
+import { NOT_GOING } from "../src/platform/routes/triage-runs.js";
+import { CONCURRENCY, RUN_GOING, STALE_MESSAGE } from "../src/platform/triage/run.js";
 import { buildServer } from "../src/platform/server.js";
 import { startFakeProvider, type FakeProvider } from "./fixtures/fake-llm-provider.js";
 
@@ -220,11 +222,51 @@ describe("with the person's own key", () => {
         const pid = await newProject({ duplicates: false });
         const a = await newBug(pid, "Pay fails");
         const b = await newBug(pid, "Receipt missing");
-        // The first bug's answer is unusable twice; the second bug's is fine.
+        // Both bugs are asked at once: one gets two unusable answers, the other a usable one (which bug gets which is up to timing).
         fake.queue("triage-model", { text: "not json" }, { text: "still not json" }, { text: answer([a, b]) });
         await start(pid);
         expect(await finished(pid)).toMatchObject({ status: "done", total: 2, done: 1, failed: 1 });
-        expect(bug(a)).toMatchObject({ status: "new", analysed_hash: null });
-        expect(bug(b).status).toBe("ai_analysed");
+        const [failedBug, doneBug] = bug(a).status === "new" ? [a, b] : [b, a];
+        expect(bug(failedBug)).toMatchObject({ status: "new", analysed_hash: null });
+        expect(bug(doneBug).status).toBe("ai_analysed");
+    });
+
+    it("analyses several bugs at once and counts every one", async () => {
+        const pid = await newProject({ duplicates: false });
+        const ids: string[] = [];
+        for (let i = 0; i < CONCURRENCY + 1; i++) ids.push(await newBug(pid, `Pay fails ${i}`));
+        fake.queue("triage-model", ...ids.map(() => ({ text: answer(ids), delayMs: 1500 })));
+        await start(pid);
+        // One at a time, the second bug would be asked only after the first answer, 1.5 s later.
+        expect(CONCURRENCY).toBeGreaterThan(1);
+        await expect.poll(() => fake.seen.length, { timeout: 1200, interval: 20 }).toBe(CONCURRENCY);
+        expect(await finished(pid)).toMatchObject({ status: "done", total: CONCURRENCY + 1, done: CONCURRENCY + 1, failed: 0 });
+        for (const id of ids) expect(bug(id).status).toBe("ai_analysed");
+    });
+
+    it("stops when a person asks: what it analysed stays, a bug still being analysed is not stored, and a new run can start", async () => {
+        const pid = await newProject({ duplicates: false });
+        const ids: string[] = [];
+        for (let i = 0; i < 6; i++) ids.push(await newBug(pid, `Pay fails ${i}`));
+        // The first four answers come at once, the last two only after the stop.
+        fake.queue("triage-model", ...ids.map((_, i) => ({ text: answer(ids), delayMs: i < 4 ? 0 : 1500 })));
+        const runId = (await start(pid)).body.run.id as string;
+        await expect.poll(() => platform.db.get<{ done: number }>("SELECT done FROM triage_runs WHERE id = ?", runId)!.done, { timeout: 5000, interval: 20 }).toBe(4);
+        const stopped = await me.call("POST", `/api/projects/${pid}/triage/runs/${runId}/stop`, {});
+        expect(stopped.status, stopped.text).toBe(200);
+        expect(stopped.body.run).toMatchObject({ id: runId, status: "stopped", done: 4, total: 6, message: "Stopped by Olga. Analysed 4 of 6 bugs." });
+        expect((await me.call("POST", `/api/projects/${pid}/triage/runs/${runId}/stop`, {})).body.error).toBe(NOT_GOING);
+
+        // The two answers that come after the stop are not stored, nothing more is asked, and the starter is told.
+        const told = () => platform.db.all<{ title: string; body: string }>("SELECT title, body FROM notifications WHERE user_id = ? AND kind = 'run_finished' AND project_id = ?", meId, pid);
+        await expect.poll(told, { timeout: 5000, interval: 50 }).toHaveLength(1);
+        expect(told()[0]!.body).toBe("Stopped by Olga. Analysed 4 of 6 bugs.");
+        expect(fake.seen).toHaveLength(6);
+        expect(platform.db.get("SELECT status, done, failed FROM triage_runs WHERE id = ?", runId)).toEqual({ status: "stopped", done: 4, failed: 0 });
+        expect(ids.map((id) => bug(id).status)).toEqual(["ai_analysed", "ai_analysed", "ai_analysed", "ai_analysed", "new", "new"]);
+
+        queueAnswers(ids);
+        expect((await start(pid)).body.run).toMatchObject({ status: "running", total: 2 });
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 2 });
     });
 });

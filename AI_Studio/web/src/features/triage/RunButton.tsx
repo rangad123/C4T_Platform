@@ -1,5 +1,5 @@
 import "./bug-page.css";
-import { Play } from "lucide-react";
+import { Play, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import { Button } from "../../components/ui";
@@ -12,10 +12,11 @@ const POLL_MS = 2000;
 const NO_RUN_PERMISSION = "You may not run AI triage in this project.";
 const NOTHING_NEW = "No new or changed bugs to analyse.";
 
-/** "Run AI triage (N new)": starts a run on the person's own AI key, follows it every 2 s, and tells the dashboard when it ends. */
+/** "Run AI triage (N new)": starts a run on the person's own AI key, follows it every 2 s (with Stop), and tells the dashboard when it ends. */
 export function RunButton({ projectId, summary, onFinished }: { projectId: string; summary: TriageSummary; onFinished: () => void }) {
     const [run, setRun] = useState<Run | null>(summary.run);
     const [starting, setStarting] = useState(false);
+    const [stopping, setStopping] = useState(false);
     const [refusal, setRefusal] = useState<{ text: string; keys: boolean } | null>(null);
     const finished = useRef(onFinished);
     finished.current = onFinished;
@@ -58,6 +59,19 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
         }
     };
 
+    const stop = async (runId: string) => {
+        setStopping(true);
+        setRefusal(null);
+        try {
+            setRun((await triageApi.stopRun(projectId, runId)).run);
+            finished.current();
+        } catch (e) {
+            setRefusal({ text: (e as Error).message, keys: false });
+        } finally {
+            setStopping(false);
+        }
+    };
+
     const n = summary.newOrChanged;
     const why = !summary.can.run ? NO_RUN_PERMISSION : n === 0 && !going ? NOTHING_NEW : undefined;
     const blocked = refusal ?? (run?.status === "blocked" || run?.status === "failed" ? { text: run.message ?? "The last run stopped.", keys: run.status === "blocked" } : null);
@@ -72,10 +86,17 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
                     <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="AI triage progress">
                         <span style={{ width: `${pct}%` }} />
                     </div>
-                    <p className="t-meta" aria-live="polite">
-                        {`Analysed ${run.done} of ${plural(run.total, "bug")}`}
-                        {run.failed > 0 ? `, ${run.failed} failed` : ""}
-                    </p>
+                    <div className="run-line">
+                        <p className="t-meta" aria-live="polite">
+                            {`Analysed ${run.done} of ${plural(run.total, "bug")}`}
+                            {run.failed > 0 ? `, ${run.failed} failed` : ""}
+                        </p>
+                        {summary.can.run && (
+                            <Button size="sm" icon={Square} loading={stopping} tip="Ends the run. Bugs analysed so far keep their results." onClick={() => void stop(run.id)}>
+                                Stop
+                            </Button>
+                        )}
+                    </div>
                 </>
             )}
             {!going && run?.status === "done" && (
@@ -84,6 +105,7 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
                     {run.failed > 0 ? `, ${run.failed} failed` : ""}
                 </p>
             )}
+            {!going && run?.status === "stopped" && <p className="t-meta">{run.message}</p>}
             {blocked && (
                 <p className="error-text" role="alert">
                     {blocked.text} {blocked.keys && <a href={routes.aiKeys}>Open Settings, AI keys</a>}

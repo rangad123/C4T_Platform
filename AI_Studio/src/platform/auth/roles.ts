@@ -730,6 +730,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/triage/report.xlsx": "ai_studio.reports.export",
     // Bug Triage: the AI run (routes/triage-runs.ts).
     "POST /api/projects/:id/triage/runs": "ai_studio.tests.generate",
+    "POST /api/projects/:id/triage/runs/:runId/stop": "ai_studio.tests.generate",
     "GET /api/projects/:id/triage/runs/latest": "read",
     // ── reusable libraries of an organisation (routes/libraries.ts, round 37) ──
     // Reading is narrowed by the handler to the organisations the person works in. Changing a library also needs a place in the whole

@@ -1,6 +1,6 @@
 /**
  * The AI half of Bug Triage (port of Crowd4Test's triage ai/client.ts parsing), in process on the person's own LlmClient. The bugs go
- * in as fenced data; the answer is read as the first JSON object, asked for once more when its shape is wrong, and every item keeps
+ * in as fenced data; the answer is read as the first JSON object (an analysis is asked for once more when its shape is wrong), and every item keeps
  * only the evidence that really is in the data. Nothing of the bugs or the answer is logged here.
  */
 import { z } from "zod";
@@ -129,8 +129,8 @@ const compareAnswer = z.object({
 });
 export type AiVerdict = z.infer<typeof compareAnswer>["verdicts"][number];
 
-async function ask<T>(llm: LlmClient, system: string, prompt: string, schema: z.ZodType<T>): Promise<T> {
-    for (let attempt = 0; attempt < 2; attempt++) {
+async function ask<T>(llm: LlmClient, system: string, prompt: string, schema: z.ZodType<T>, attempts = 2): Promise<T> {
+    for (let attempt = 0; attempt < attempts; attempt++) {
         const text = await llm.text({ system, prompt, maxOutputTokens: 4000, purpose: "analysis" });
         const parsed = schema.safeParse(jsonOf(text));
         // A model sometimes answers in the wrong form; once more usually gets the right one.
@@ -157,10 +157,13 @@ export async function analyseWithAi(llm: LlmClient, input: AiInput, kinds: AiKin
     return { model: llm.modelName, promptVersion, items };
 }
 
-/** The model's verdicts about the candidates that were sent, citing rows that were sent; feed them to mergeAiVerdicts. */
+/**
+ * The model's verdicts about the candidates that were sent, citing rows that were sent; feed them to mergeAiVerdicts. Asked once: the
+ * comparison is optional (the system matches stand without it), and a long comparison cut off at the answer limit is cut off again.
+ */
 export async function compareWithAi(llm: LlmClient, bug: AiInput, candidates: AiInput[]): Promise<AiVerdict[]> {
     const prompt = `${fenced(JSON.stringify({ report: bug, candidates }))}\nAnswer with the JSON object now.`;
-    const answer = await ask(llm, TRIAGE_PROMPTS.compare[PROMPT_VERSIONS.compare]!, prompt, compareAnswer);
+    const answer = await ask(llm, TRIAGE_PROMPTS.compare[PROMPT_VERSIONS.compare]!, prompt, compareAnswer, 1);
     const ids = new Set(candidates.flatMap((c) => c.reports.map((r) => r.bugId)));
     const rows = rowsOf(bug, ...candidates);
     return answer.verdicts
