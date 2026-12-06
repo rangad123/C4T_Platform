@@ -10,7 +10,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type Config } from "../src/config.js";
 import { jobOwnerId, makerIdOfActor, OPEN_OWNER_ID } from "../src/platform/agent-store.js";
 import { accessControlOf } from "../src/platform/auth/access.js";
@@ -37,6 +37,7 @@ const SERVER_KEY = "SERVER-managed-key-0000";
 const CORA_KEY = "CORA-own-key-sentinel-1234";
 const ORG_KEY = "ORG-shared-key-sentinel-5678";
 const BAD = "BAD-own-key-sentinel-9999";
+const POOR = "POOR-own-key-sentinel-4321";
 const PAGE = { "x-requested-with": "ai-studio" };
 
 const me = (id: string, role: string, permissions: readonly string[], organisationId: string | null = null) => ({
@@ -103,6 +104,11 @@ beforeAll(async () => {
                 res.statusCode = 401;
                 // A provider that repeats the key it refused: nothing of it may reach an answer.
                 return res.end(JSON.stringify({ error: { message: `Invalid API key ${key}`, type: "invalid_request_error", code: "invalid_api_key" } }));
+            }
+            if (key.startsWith("POOR")) {
+                // OpenRouter's answer when the balance (or the key's own credit limit) cannot cover the request.
+                res.statusCode = 402;
+                return res.end(JSON.stringify({ error: { message: "This request requires more credits, or fewer max_tokens. You requested up to 16 tokens, but can only afford 3.", code: 402 } }));
             }
             res.end(JSON.stringify({ id: "x", object: "chat.completion", created: 1, model: "stand-in", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "OK" } }], usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 } }));
         });
@@ -394,6 +400,25 @@ describe("Test this key, and usage", () => {
         expect(me).toMatchObject({ chosen: { id: k.id, status: "failed" }, problem: null });
         expect((await as("t-cora", "GET", "/api/config")).body.llm).toMatchObject({ configured: true });
         expect(await aiGate({ ...deps(), llm: platform.llm }, ids["t-cora"]!)).toEqual({ ok: true });
+    });
+
+    it("tells a key the provider refused from one with too little credit", async () => {
+        const bad = await personalKey("t-cora", "Bad", BAD);
+        const refused = await as("t-cora", "POST", `/api/me/ai/keys/${bad.id}/test`, {});
+        expect(refused.body.message).toMatch(/^It did not work\. Key refused\./);
+        expect(refused.body.message).not.toMatch(/credit/i);
+        const poor = await personalKey("t-cora", "Poor", POOR);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const t = await as("t-cora", "POST", `/api/me/ai/keys/${poor.id}/test`, {});
+        // The provider's own words reach the server log (so a failure can be explained later), never the key.
+        const logged = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+        warn.mockRestore();
+        expect(logged).toContain("credit 402 This request requires more credits");
+        expect(logged).not.toContain(POOR);
+        expect(t.body.ok).toBe(false);
+        expect(t.body.message).toMatch(/^It did not work\. Not enough credit\./);
+        expect(t.body.message).not.toMatch(/refused/i);
+        expect(t.body.key.statusNote).toMatch(/^Not enough credit\. .*credit limit/);
     });
 
     it("work on a personal key is not held to the platform's monthly cap, which counts only what Crowd4Test pays for", async () => {

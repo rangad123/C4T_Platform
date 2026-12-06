@@ -260,16 +260,19 @@ export async function personAiView(d: AiDeps, ownerId: string | null, serverMode
  * The only things "Test this key" and a configuration's note say about a failure: its class, in words of our own. Nothing of the answer
  * (a custom endpoint's text could be anything, from anywhere) is ever shown.
  */
-export type KeyFailure = "Key refused" | "Address not reachable" | "Provider busy" | "Unexpected answer";
+export type KeyFailure = "Key refused" | "Not enough credit" | "Address not reachable" | "Provider busy" | "Unexpected answer";
 export const ADDRESS_NOT_REACHABLE = "Address not reachable. Check the address, and that it is reachable from the internet.";
 export function keyFailureOf(cls: LlmErrorClass): KeyFailure {
-    if (cls === "auth" || cls === "credit") return "Key refused";
+    if (cls === "auth") return "Key refused";
+    if (cls === "credit") return "Not enough credit";
     if (cls === "network" || cls === "timeout") return "Address not reachable";
     if (cls === "rate_limited" || cls === "overloaded" || cls === "server" || cls === "paused") return "Provider busy";
     return "Unexpected answer";
 }
 const KEY_FAILURE_HINT: Record<KeyFailure, string> = {
-    "Key refused": "The provider refused this key, or says it is out of credit. Check it and enter it again.",
+    "Key refused": "The provider refused this key. Check it and enter it again.",
+    // OpenRouter refuses a request whose longest possible answer the balance, or the key's own credit limit, cannot cover (402).
+    "Not enough credit": "The provider says there is not enough credit for this request. Add credit, or raise this key's own credit limit, with the provider.",
     "Address not reachable": "Check the address, and that it is reachable from the internet.",
     "Provider busy": "Try again in a few minutes.",
     "Unexpected answer": "Check the provider, the model name and the address.",
@@ -414,6 +417,8 @@ export async function testConfiguration(d: AiDeps, c: AiConfiguration, o: { now?
         const err = isLlmCallError(e) ? e : toLlmCallError(e, { modelName: client.modelName });
         // Only the class of failure: the answer's own text could be anything a custom address sends back.
         const problem = keyFailureWords(err.cls);
+        // The provider's own words go to the server log only (never to the page): without them a failed test cannot be explained later.
+        console.warn(`[ai-keys] key ${c.id.slice(0, 8)} (${c.provider}, ${c.model}) failed its test: ${err.cls} ${err.info.status ?? ""} ${hide(err.info.detail ?? "", key)}`);
         return { ok: false, message: `It did not work. ${problem}`, model: client.modelName, latencyMs: now() - t0, problem, inputTokens: client.usage.inputTokens, outputTokens: client.usage.outputTokens };
     }
 }
