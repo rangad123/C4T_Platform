@@ -1,6 +1,6 @@
 # The downloadable Android emulator setup
 
-Mobile tests run on an Android emulator on the computer that runs the platform. **Settings → Mobile testing** shows whether one is set up
+Mobile tests run on an Android emulator on the computer that runs the platform. **Settings → Platform → Mobile tooling on this computer** shows whether one is set up
 (`Ready`) and, when it is not, offers a one-step setup download. This is the admin-facing detail behind that; what a tester sees is covered
 by the user guide's phone sections and the Settings page itself.
 
@@ -22,7 +22,7 @@ and served from `GET /api/mobile/emulator-setup?os=windows|unix` (role: viewer; 
 2. Runs `npx --yes @taqwright/taqwright install --with-avd`, which vendors the JDK, the Android SDK, Appium and an emulator system image
    into Taqwright's own directory and creates an AVD (see `src/engine/mobile/toolchain.ts`). Run inside the platform's own folder, npx uses
    the installed `@taqwright/taqwright`; run anywhere else, npx fetches it.
-3. On success, tells the person to reload **Settings → Mobile testing**, which then reads `Ready`.
+3. On success, tells the person to reload **Settings → Platform → Mobile tooling on this computer**, which then reads `Ready`.
 4. On failure, prints the usual needs in plain words: about 15 GB of free disk, 3 GB of free memory, and hardware virtualization turned on
    (Windows Hypervisor Platform / Hyper-V on Windows; KVM / `/dev/kvm` on Linux; built in on a Mac), and that running it again continues
    where a cut-off download stopped (taqwright skips what is already installed).

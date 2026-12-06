@@ -209,10 +209,9 @@ export class CapabilityProbe {
         };
         if (this.opts.browserSetup) applyBrowserReport(caps, this.opts.browserSetup.report());
 
-        // Android: adb from the managed toolchain or ANDROID_HOME, else whatever is on the PATH.
+        // Android: adb from the managed toolchain or ANDROID_HOME, the only one sessions and runs use (never one on the PATH: toolchain.ts adbPath).
         const avds = listAvds(env);
-        const managedAdb = adbPath(env);
-        const adb = managedAdb ?? ((await exec("adb", ["version"], 5000)) !== undefined ? "adb" : undefined);
+        const adb = adbPath(env);
         if (adb || avds.length > 0) {
             const call = adb ? commandFor(adb, ["devices", "-l"]) : undefined;
             const text = call ? await exec(call.file, call.args, 8000, env) : undefined;
@@ -264,6 +263,8 @@ export class CapabilityProbe {
         Object.assign(caps, machineIdentity(platform));
         // This agent applies the platform's switches for it (code scripts, private addresses; hello `runner` and heartbeats).
         caps.runnerSwitches = true;
+        // And keeps a plugged-in phone out of test runs and an exploration's check run when "Use my connected phone" is off (WireMobile.realPhone).
+        caps.realPhoneRuns = true;
         // Round 51: this agent runs an exploration task (the engine in a child process, the AI on the platform: explore-child.ts).
         caps.explore = true;
         // Round 52: and a test described in words, and an AI agent run, as the same kind of task (explore-child.ts runs the matching engine entry).

@@ -12,14 +12,14 @@ import { activitiesFromPackageDump } from "../src/engine/mobile/device/session.j
 import { fingerprintOf, parseHierarchy, structureTokens, textFingerprintOf } from "../src/engine/mobile/device/uiautomator.js";
 import { buildCandidates } from "../src/engine/mobile/explore/candidates.js";
 import { explore, ModelBudget } from "../src/engine/mobile/explore/explorer.js";
-import { depths, displayLabel, elementKeys, findByKey, landmarksOf, listDetails, mainTabs, pathFromStart, ScreenGraph, screenLabel, shortestPath } from "../src/engine/mobile/explore/graph.js";
+import { depths, displayLabel, elementKeys, findByKey, findRowByKey, landmarksOf, listDetails, mainTabs, pathFromStart, ScreenGraph, screenLabel, shortestPath } from "../src/engine/mobile/explore/graph.js";
 import { distinctTitles, FIELDS_SYSTEM, NAME_SYSTEM, RISK_SYSTEM } from "../src/engine/mobile/explore/map-explorer.js";
 import { coverageSentence } from "../src/engine/mobile/explore/pipeline.js";
 import { EXPLORE_SYSTEM } from "../src/engine/mobile/explore/prompts.js";
 import { judgeAction } from "../src/engine/mobile/explore/safety.js";
 import { depthLimits, PASSWORD_PLACEHOLDER, type Edge, type ExploreLimits, type MobileAppModel, type MobileScreen } from "../src/engine/mobile/explore/types.js";
 import { DEPTHS } from "../src/engine/mobile/phone-settings.js";
-import { MemoryDevice, shopApp, SHOP, type AppDef, type El } from "./fixtures/memory-device.js";
+import { MemoryDevice, shopApp, SHOP, type AppDef, type El, type Screen } from "./fixtures/memory-device.js";
 import { COMPOSE_APP, COMPOSE_JOB, COMPOSE_JOBS, FEED, FEED_REFRESHED, FEED_SCROLLED_ONCE, FEED_SCROLLED_TWICE, LINKEDIN, POST_SHEET, PROFILE, SEARCH_EMPTY, SEARCH_RESULTS, SETTINGS } from "./fixtures/phone-hierarchies.js";
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -125,6 +125,22 @@ describe("screen identity (structural fingerprint)", () => {
         expect(tokens).toContain("B:BottomNavigationItemView|nav_home:home:selected");
         expect(tokens).toContain("notifications, # new notifications");
     });
+    it("Android's own Settings: each page is its own screen, though the whole page and its heading scroll (real emulator, Android 34)", () => {
+        // As uiautomator dumps com.android.settings SubSettings: one ScrollView holds everything, the heading is the collapsing toolbar's
+        // description, and the rows' texts carry the id "title" (so a row title must never count as the screen's heading).
+        const page = (heading: string, rows: string[]) => {
+            const row = (t: string, i: number) =>
+                `<node index="${i}" text="" resource-id="" class="android.widget.LinearLayout" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,${606 + i * 206}][1080,${812 + i * 206}]"><node index="0" text="${t}" resource-id="android:id/title" class="android.widget.TextView" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[189,${648 + i * 206}][700,${719 + i * 206}]" /></node>`;
+            return `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]"><node index="0" text="" resource-id="com.android.settings:id/content_parent" class="android.widget.ScrollView" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="true" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2337]"><node index="0" text="" resource-id="com.android.settings:id/collapsing_toolbar" class="android.widget.FrameLayout" package="com.android.settings" content-desc="${heading}" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,606]"><node index="0" text="" resource-id="" class="android.widget.ImageButton" package="com.android.settings" content-desc="Navigate up" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,136][147,283]" /></node><node index="1" text="" resource-id="com.android.settings:id/recycler_view" class="androidx.recyclerview.widget.RecyclerView" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="true" long-clickable="false" password="false" selected="false" bounds="[0,606][1080,2337]">${rows.map(row).join("")}</node></node></node></hierarchy>`;
+        };
+        const at = (xml: string) => read(xml, "com.android.settings", "com.android.settings.SubSettings");
+        const network = at(page("Network &amp; internet", ["Internet", "Calls &amp; SMS", "SIMs"]));
+        const apps = at(page("Apps", ["Recently opened apps", "Default apps", "Screen time"]));
+        expect(network.fingerprint).not.toBe(apps.fingerprint);
+        expect(landmarksOf(network).toolbarTitle).toBe("Network & internet");
+        // The same page with other rows (another SIM, another app) is still the same screen.
+        expect(at(page("Apps", ["Maps", "Clock", "Camera", "Chrome"])).fingerprint).toBe(apps.fingerprint);
+    });
     it("works the same on a flat list without the hierarchy (a runner's snapshot): containment comes from the bounds", () => {
         const s = read(FEED);
         const flat = s.elements.map(({ inScroll: _i, scopes: _s, ...e }: any) => e);
@@ -148,14 +164,20 @@ describe("landmarks and element keys", () => {
         expect(displayLabel("Notifications, 3 new notifications")).toBe("Notifications");
         expect(displayLabel("Inbox (12)")).toBe("Inbox");
     });
-    it("names the rows of a list as one template, and finds them again after scrolling", () => {
+    it("names each row of a list by its words, and finds it again after scrolling", () => {
         const a = read(FEED);
         const keys = elementKeys(a);
         const card = keys.filter((k) => k.startsWith("item:"));
-        expect(new Set(card)).toEqual(new Set(["item:LinearLayout|feed_item_update_card", "item:TextView|feed_item_commentary", "item:Button|feed_item_like", "item:Button|feed_item_comment", "item:Button|feed_item_reshare", "item:Button|feed_item_send"]));
-        // After a scroll the same key finds the first visible row of the template.
+        // One key per row (its own words, or the first plain text inside it); the same button in every row is one key.
+        const rows = card.filter((k) => k.startsWith("item:LinearLayout|feed_item_update_card|"));
+        expect(rows.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(rows).size).toBe(rows.length);
+        expect(card.filter((k) => k.startsWith("item:Button|feed_item_like")).every((k) => k === "item:Button|feed_item_like|like")).toBe(true);
+        // After a scroll the rows are other posts: the row itself is gone, a recorded way through it takes the list's first row.
         const b = read(FEED_SCROLLED_ONCE);
-        expect(findByKey(b, "item:LinearLayout|feed_item_update_card")?.id).toBe("feed_item_update_card");
+        expect(findByKey(b, rows[0]!)).toBeUndefined();
+        expect(findRowByKey(b, rows[0]!)?.id).toBe("feed_item_update_card");
+        expect(findRowByKey(b, "item:LinearLayout|no_such_list|alice smith")).toBeUndefined();
         // Chrome keys carry the static label, and are the same on every visit.
         expect(keys).toContain("el:ImageButton|home_messaging|messaging, # new");
         expect(elementKeys(read(FEED_REFRESHED))).toContain("el:ImageButton|home_messaging|messaging, # new");
@@ -267,7 +289,7 @@ describe("the map explorer on an in-memory phone", () => {
         expect(why).toMatch(/“Buy premium” because it looks like a payment/);
         expect(why).toMatch(/“Send” because it looks like sending/);
         // A feed is opened through one of its rows, not row by row.
-        expect(device.tapped.filter((t) => t.startsWith("Story by")).length).toBeLessThanOrEqual(depthLimits("standard").maxListItems);
+        expect(device.tapped.filter((t) => t.startsWith("Story by")).length).toBeLessThanOrEqual(2);
         // The graph: main tabs, depth, names; the live counts were reported.
         expect(mainTabs(model).map((t) => t.label)).toEqual(expect.arrayContaining(["Search", "Library", "Inbox", "Profile"]));
         const d = depths(model);
@@ -452,8 +474,129 @@ describe("the map explorer on an in-memory phone", () => {
         expect(model.screens.map((s) => s.title).sort()).toEqual(["Feed", "Post details"]);
         expect(device.tapped.filter((t) => /posted/.test(t)).length).toBeGreaterThanOrEqual(1);
         expect(device.tapped.filter((t) => /posted/.test(t)).length).toBeLessThanOrEqual(3);
-        expect(listDetails(model).map((x) => [x.list.title, x.detail.title])).toEqual([["Feed", "Post details"]]);
+        expect([...new Set(listDetails(model).map((x) => `${x.list.title} > ${x.detail.title}`))]).toEqual(["Feed > Post details"]);
         expect(model.screens.find((s) => s.title === "Feed")!.textFingerprints!.length).toBeGreaterThan(1);
+    });
+    it("two pages of one shape with none of the same words are two screens, so a test taps a row on the page that has it (real emulator: Settings, Do Not Disturb)", async () => {
+        // As Android's own Settings: every page is a heading bar over a list inside one ScrollView, so a page's shape is its heading only. Do Not
+        // Disturb and the page that opens on an app picked in it ("Android System") share the heading "Do Not Disturb".
+        const page = (heading: string, rows: Array<[string, string?]>): Screen => ({
+            activity: "SubSettings",
+            els: () => [
+                { cls: "ScrollView", id: "content_parent", scrollable: true, bounds: [0, 0, 360, 640] },
+                { cls: "FrameLayout", id: "collapsing_toolbar", desc: heading, bounds: [0, 0, 360, 100] },
+                ...rows.map(([text, to], k): El => ({ cls: to ? "LinearLayout" : "TextView", text, ...(to ? { tap: to } : {}), bounds: [0, 110 + k * 60, 360, 160 + k * 60] })),
+            ],
+        });
+        const app: AppDef = {
+            pkg: "com.example.settings",
+            start: "home",
+            screens: {
+                home: { ...page("Settings", [["Sound", "sound"], ["Display"], ["Battery"]]), activity: "Settings" },
+                sound: page("Sound", [["Do Not Disturb", "dnd"], ["Media volume"], ["Ring volume"]]),
+                dnd: page("Do Not Disturb", [["People"], ["Schedules"], ["Apps", "apps"]]),
+                apps: page("Apps", [["Android System", "system"], ["Clock"], ["Contacts"]]),
+                system: page("Do Not Disturb", [["Background Activity", "channel"], ["Magnification"], ["Alerts"]]),
+                channel: page("Background Activity", [["Show notifications"], ["Minimize"], ["Silent"]]),
+            },
+        };
+        const { model } = await mapExplore(app);
+        const dnd = model.screens.filter((s) => s.toolbarTitle === "Do Not Disturb");
+        expect(dnd).toHaveLength(2);
+        const has = (id: string, text: string) => model.screens.find((s) => s.id === id)!.elements.some((e) => e.text === text);
+        const tapOf = (text: string) => model.edges.find((e) => e.action.kind === "tap" && JSON.stringify(e.action.loc ?? e.action.label).includes(text))!;
+        // Each tap starts from the page that shows the row, and "Android System" opens the second page, not Do Not Disturb.
+        for (const text of ["Background Activity", "Apps", "Android System"]) expect(has(tapOf(text).from, text)).toBe(true);
+        expect(has(tapOf("Android System").to, "Background Activity")).toBe(true);
+        // Each edge keeps the edge the explorer arrived by on its screen (a test goes that way: candidates.ts recordedWay).
+        expect(tapOf("Background Activity").after).toBe(tapOf("Android System").id);
+        // Going back from "Background Activity" is known to land on the page that opened it (told from Do Not Disturb by its words).
+        const channel = tapOf("Background Activity");
+        const back = model.edges.filter((e) => e.from === channel.to && e.action.kind === "back");
+        expect(back.length).toBeGreaterThan(0);
+        for (const e of back) expect(e.to).toBe(channel.from);
+        for (const e of model.edges) if (e.action.kind === "tap" && e.action.loc?.by === "text") expect(has(e.from, e.action.loc.value!)).toBe(true);
+        expect(model.screens.map((s) => s.toolbarTitle).filter(Boolean).sort()).toEqual(["Apps", "Background Activity", "Do Not Disturb", "Do Not Disturb", "Settings", "Sound"]);
+    });
+    it("a row that shows only after a tap on the same screen (\"Add apps\") is reached through that tap; a switch's tap is never replayed (real emulator: Settings)", async () => {
+        const row = (text: string, k: number, more: Partial<El> = {}): El => ({ cls: "LinearLayout", text, bounds: [0, 110 + k * 60, 360, 160 + k * 60], ...more });
+        const app: AppDef = {
+            pkg: "com.example.dnd",
+            start: "apps",
+            screens: {
+                apps: {
+                    activity: "SubSettings",
+                    els: (d) => [
+                        { cls: "ScrollView", id: "content_parent", scrollable: true, bounds: [0, 0, 360, 640] },
+                        { cls: "FrameLayout", id: "collapsing_toolbar", desc: "Apps", bounds: [0, 0, 360, 100] },
+                        row("Apps that can interrupt", 0, { cls: "TextView" }),
+                        row("Clock", 1, { tap: "clock" }),
+                        // Expands the list in place, as Settings' "Add apps" does.
+                        row("Add apps", 2, { tap: (x) => (x.state.expanded = true) }),
+                        row("Priority only", 3, { cls: "Switch", checkable: true, checked: d.state.on === true, tap: (x) => (x.state.on = !x.state.on) }),
+                        ...(d.state.on ? [row("Until you turn off", 4, { tap: "until" })] : []),
+                        ...(d.state.expanded ? [row("Select more apps", 5, { cls: "TextView" }), row("Android System", 6, { tap: "system" }), row("Contacts", 7, { cls: "TextView" })] : []),
+                    ],
+                },
+                clock: { activity: "SubSettings", els: () => [{ cls: "FrameLayout", id: "collapsing_toolbar", desc: "Clock", bounds: [0, 0, 360, 100] }, row("Alarms", 0), row("Timers", 1), row("Stopwatch", 2)] },
+                system: { activity: "SubSettings", els: () => [{ cls: "FrameLayout", id: "collapsing_toolbar", desc: "Do Not Disturb", bounds: [0, 0, 360, 100] }, row("Background Activity", 0), row("Magnification", 1), row("Alerts", 2)] },
+                until: { activity: "SubSettings", els: () => [{ cls: "FrameLayout", id: "collapsing_toolbar", desc: "Duration", bounds: [0, 0, 360, 100] }, row("One hour", 0), row("Two hours", 1), row("Always", 2)] },
+            },
+        };
+        const { model } = await mapExplore(app, { allowData: true });
+        const edgeTo = (text: string) => model.edges.find((e) => e.action.kind === "tap" && e.action.loc?.value === text)!;
+        const words = (e: Edge) => e.prelude.map((p) => (p.kind === "tap" ? p.loc?.value : p.kind));
+        expect(words(edgeTo("Android System"))).toEqual(["Add apps"]);
+        // A row that was there all along needs nothing first.
+        expect(words(edgeTo("Clock"))).toEqual([]);
+        // The switch showed a row too, but a switch's tap changes a state: it is never replayed.
+        expect(edgeTo("Until you turn off")).toBeDefined();
+        expect(words(edgeTo("Until you turn off"))).not.toContain("Priority only");
+    });
+    it("opens every row of a menu list (rows labelled by the text inside them), but a feed through two rows only", async () => {
+        const PAGES = ["Network", "Bluetooth", "Apps", "Battery", "Display", "Sound", "Storage", "Privacy"];
+        const box = (k: number, top: number): [number, number, number, number] => [0, top + k * 60, 360, top + 56 + k * 60];
+        const app: AppDef = {
+            pkg: "com.example.settings",
+            start: "settings",
+            screens: {
+                settings: {
+                    activity: "SettingsActivity",
+                    els: () => [
+                        title("Settings"),
+                        { cls: "RecyclerView", id: "recycler_view", scrollable: true, bounds: [0, 60, 360, 560] },
+                        // A settings row: a clickable layout with no words of its own, its title a plain text inside it.
+                        ...PAGES.flatMap((p, k): El[] => [
+                            { cls: "LinearLayout", id: "", tap: p.toLowerCase(), bounds: box(k, 70) },
+                            { cls: "TextView", id: "title", text: p, bounds: [60, 74 + k * 60, 300, 100 + k * 60] },
+                        ]),
+                    ],
+                },
+                ...Object.fromEntries(PAGES.map((p) => [p.toLowerCase(), { activity: "SubSettings", els: () => [title(p), { text: `${p} options`, id: "body" }] }])),
+            },
+        };
+        const { model, device } = await mapExplore(app, { depth: "quick" });
+        expect(model.screens.map((s) => s.title).sort()).toEqual(["Settings", ...PAGES].sort());
+        expect(model.stats.stop).toBe("explored");
+        // A feed on its own screen: six posts, each opening the same details screen.
+        const feed: AppDef = {
+            pkg: "com.example.feed",
+            start: "feed",
+            screens: {
+                feed: {
+                    activity: "MainActivity",
+                    els: () => [
+                        title("Feed"),
+                        { cls: "RecyclerView", id: "feed_list", scrollable: true, bounds: [0, 60, 360, 600] },
+                        ...["Ann", "Ben", "Cid", "Dee", "Eve", "Fay"].map((n, k): El => ({ cls: "LinearLayout", id: "feed_card", text: `${n} wrote about cats`, tap: "detail", bounds: box(k, 70) })),
+                    ],
+                },
+                detail: { activity: "DetailActivity", els: () => [title("Post details")] },
+            },
+        };
+        const f = await mapExplore(feed, { depth: "quick" });
+        expect(f.model.screens.map((s) => s.title).sort()).toEqual(["Feed", "Post details"]);
+        expect(f.device.tapped.filter((t) => /wrote about cats/.test(t))).toHaveLength(2);
     });
     it("answers dialogs as a watchdog: a permission question, an app that is not responding, another app in front", async () => {
         const app = shopApp();
@@ -554,7 +697,8 @@ describe("the map explorer on an in-memory phone", () => {
         Object.defineProperty(device, "actionLimit", { value: 40 });
         const { model } = await mapExplore(app, { device });
         expect(model.stats.actions).toBeLessThanOrEqual(40);
-        expect(model.stats.stoppedBecause).toMatch(/^Reached the limit of 30 actions/);
+        // A more thorough setting would not lift the session's own cap: it is not offered as the way to go further.
+        expect(model.stats.stoppedBecause).toBe("Reached the limit of 30 actions one phone session allows");
         expect(model.stats.stop).toBe("actions");
     });
     it("the planner's candidates and tests come out of a map exploration as before", async () => {
@@ -577,7 +721,7 @@ describe("the screen graph", () => {
     const edge = (id: string, from: string, to: string, extra: Partial<Edge> = {}): Edge => ({ id, from, to, prelude: [], action: tap(`${from}->${to}`), ...extra });
 
     it("finds the nearest screen with something left, through edges that replay", () => {
-        const g = new ScreenGraph({ maxEdges: 50, maxListItems: 2 });
+        const g = new ScreenGraph({ maxEdges: 50 });
         for (const id of ["S1", "S2", "S3", "S4"]) g.add(screen(id), `p${id}`);
         g.addEdge({ from: "S1", to: "S2", prelude: [], action: tap("a") }, [{ kind: "tap", key: "el:Button|a|a" }]);
         g.addEdge({ from: "S2", to: "S3", prelude: [], action: tap("b") }, [{ kind: "tap", key: "el:Button|b|b" }]);
@@ -599,16 +743,26 @@ describe("the screen graph", () => {
         expect(g.abandon("S3")).toBe(1);
         expect(g.frontierScreens()).toEqual([]);
     });
-    it("list rows stop at the per-screen cap; aliases name the same screen", () => {
-        const g = new ScreenGraph({ maxEdges: 50, maxListItems: 1 });
+    it("a list stops once two of its rows open the same screen (a feed), a menu's rows go on; aliases name the same screen", () => {
+        const g = new ScreenGraph({ maxEdges: 50 });
         const s = screen("S1");
         g.add(s, "one");
         g.alias("two", s);
         expect(g.byFingerprint("two")).toBe(s);
-        g.offer("S1", [{ key: "item:a", kind: "tap", label: "a", via: "list-item", priority: 5 }, { key: "item:b", kind: "tap", label: "b", via: "list-item", priority: 5 }]);
-        g.tried("S1", "item:a");
-        expect(g.next("S1")).toBeUndefined();
-        expect(g.left("S1")).toBe(0);
+        const row = (list: string, label: string) => ({ key: `item:LinearLayout|${list}|${label}`, kind: "tap" as const, label, via: "list-item" as const, priority: 5 });
+        g.offer("S1", [row("feed", "story a"), row("feed", "story b"), row("feed", "story c"), row("menu", "network"), row("menu", "sound"), row("menu", "display")]);
+        for (const [label, to] of [["story a", "S2"], ["story b", "S2"]] as const) {
+            g.tried("S1", `item:LinearLayout|feed|${label}`);
+            g.listOpened("S1", `item:LinearLayout|feed|${label}`, to);
+        }
+        // The feed's third row is not offered; every row of the menu is.
+        expect(g.left("S1")).toBe(3);
+        for (const [label, to] of [["network", "S3"], ["sound", "S4"]] as const) {
+            expect(g.next("S1")?.key).toBe(`item:LinearLayout|menu|${label}`);
+            g.tried("S1", `item:LinearLayout|menu|${label}`);
+            g.listOpened("S1", `item:LinearLayout|menu|${label}`, to);
+        }
+        expect(g.next("S1")?.key).toBe("item:LinearLayout|menu|display");
     });
     it("paths for tests skip back edges, incomplete and unreliable ones", () => {
         const model = { start: "S1", edges: [edge("T1", "S1", "S2"), edge("T2", "S2", "S1", { via: "back", action: { kind: "back" } }), edge("T3", "S2", "S3", { incomplete: true }), edge("T4", "S1", "S3", { unreliable: true }), edge("T5", "S2", "S3")] };

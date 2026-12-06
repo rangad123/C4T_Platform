@@ -9,7 +9,7 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../src/config.js";
-import { chooseDevice, exploredOnFromName, ranOnSentence, CHOICE_WORDS, type DeviceFacts } from "../src/engine/mobile/device/choose.js";
+import { chooseDevice, exploredOnFromName, ranOnSentence, CHOICE_WORDS, NO_REAL_PHONE, type DeviceFacts } from "../src/engine/mobile/device/choose.js";
 import { componentFromDumpsys, componentFromResolve, parseLaunchableActivityNames, resolveLauncher, RESOLVER_ACTIVITY, type LauncherCall } from "../src/engine/mobile/device/launcher.js";
 import { preflight, PREFLIGHT_WORDS } from "../src/engine/mobile/device/preflight.js";
 import { asInfrastructure, infraKind, isPhoneInfrastructure, PHONE_INFRA_PREFIX } from "../src/engine/mobile/device/infra.js";
@@ -43,6 +43,11 @@ describe("which device a phone run uses", () => {
         ["no AVD here, an emulator already running", { devices: [emu()], avd: "" }, { kind: "emulator", serial: "emulator-5554" }],
         ["a runner that may not start emulators uses a running one", { devices: [emu()], avd: "Pixel_Test", canStartEmulator: false }, { kind: "emulator", serial: "emulator-5554" }],
         ["nothing at all", { devices: [], avd: "" }, { kind: "none" }],
+        // "Use my connected phone" off on a person's runner: their own phone is never chosen, whatever the project says.
+        ["switch off: a ready phone that has the app is not used, the emulator is", { devices: [phone("R58N20ABCDE", { hasApp: true })], avd: "Pixel_Test", noRealPhone: true }, { kind: "emulator", avd: "Pixel_Test" }],
+        ["switch off: not the phone the AI explored on either", { exploredOn: explored, runsOn: { kind: "explored" }, devices: [phone("R58N20ABCDE"), emu()], avd: "", noRealPhone: true }, { kind: "emulator", serial: "emulator-5554" }],
+        ["switch off: not a named phone", { runsOn: { kind: "phone", serial: "R58M12ABCDE" }, devices: [phone("R58M12ABCDE")], avd: "Pixel_Test", noRealPhone: true }, { kind: "emulator", avd: "Pixel_Test" }],
+        ["switch off and no emulator: none", { devices: [phone("R58N20ABCDE", { hasApp: true })], avd: "", noRealPhone: true }, { kind: "none" }],
     ];
     for (const [name, input, want] of table) {
         it(name, () => {
@@ -61,6 +66,11 @@ describe("which device a phone run uses", () => {
         expect(gone.kind === "emulator" && gone.why).toBe("The phone chosen for this project, CPH2467 (R58N20ABCDE), is not connected to this computer, so phone tests run on the emulator Pixel_Test.");
         const none = chooseDevice({ devices: [], avd: "" });
         expect(none.kind === "none" && none.problem).toBe(CHOICE_WORDS.noDevice);
+        // The switch is off and only the person's phone is there: the plain refusal a phone session gives, not "no phone is connected".
+        const off = chooseDevice({ devices: [phone("R58N20ABCDE", { hasApp: true })], avd: "", noRealPhone: true });
+        expect(off.kind === "none" && off.problem).toBe(NO_REAL_PHONE);
+        const named = chooseDevice({ runsOn: { kind: "phone", serial: "R58N20ABCDE", model: "CPH2467" }, devices: [phone("R58N20ABCDE")], avd: "Pixel_Test", noRealPhone: true });
+        expect(named.kind === "emulator" && named.why).toBe("The phone chosen for this project, CPH2467 (R58N20ABCDE), may not be used (“Use my connected phone” is off), so phone tests run on the emulator Pixel_Test.");
         expect(ranOnSentence({ kind: "emulator", serial: "emulator-5554", avd: "Pixel_Test", why: "" }, "the runner's computer", true)).toBe("Ran on the emulator emulator-5554 (Pixel_Test) on the runner's computer, started for this run.");
     });
 

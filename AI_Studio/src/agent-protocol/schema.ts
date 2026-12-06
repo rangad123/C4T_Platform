@@ -210,6 +210,11 @@ export const Capabilities = z.object({
      * `runner` and in heartbeats. The platform turns a switch into offers only for a runner reporting this; an older runner keeps today's rules.
      */
     runnerSwitches: z.boolean().optional(),
+    /**
+     * The runner keeps a plugged-in phone out of test runs (WireMobile.realPhone) and out of an exploration's check run when its owner did
+     * not turn on "Use my connected phone" (additive). A runner without it is given no such work while a phone is attached and the switch is off.
+     */
+    realPhoneRuns: z.boolean().optional(),
 });
 export type Capabilities = z.infer<typeof Capabilities>;
 
@@ -434,6 +439,8 @@ export const WireMobile = z.object({
      */
     runsOn: z.object({ kind: z.enum(["auto", "explored", "phone", "emulator", "farm"]), serial: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/).optional(), model: z.string().max(60).optional() }).optional(),
     exploredOn: z.object({ serial: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/), model: z.string().max(60).optional(), emulator: z.boolean() }).optional(),
+    /** As DeviceTask.realPhone: false when the runner's owner did not turn on "Use my connected phone" (only emulators are used). */
+    realPhone: z.boolean().optional(),
 });
 
 /** iOS tests (adapter `taqwright-ios`; additive and optional): the app already installed on the simulator and which simulator to use. */

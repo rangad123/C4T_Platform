@@ -15,8 +15,8 @@ before.
   to the project's package with `pm grant` before each test, after the clear. At most 30.
 - With either option on, **each test runs on its own** (one Taqwright run per test, the phone prepared in front of each), so a run takes longer.
 - A test the phone could not be prepared for (a permission the app does not ask for, a phone that stopped answering) **does not run**. It gets an
-  error with the reason, for example "The phone could not be prepared for this test, so it did not run: the permission Camera
-  (android.permission.CAMERA) could not be granted; check that the app asks for it."
+  error with the reason, labelled as the phone's problem (never sent to a repair), for example "The phone could not run the test: The phone could
+  not be prepared for this test, so it did not run: the permission Camera (android.permission.CAMERA) could not be granted; check that the app asks for it."
 - The options are said in plain words where they matter: in the **plan** of a phone exploration (`phone.startState`) and once in the **events of every
   run** of phone tests (`phone_start_state`): "Each phone test starts from a fresh copy of the app's data (the app's data is cleared before each test)."
 - The options need the app's package name. Without one, saving them is refused with that reason.

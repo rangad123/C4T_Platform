@@ -224,7 +224,14 @@ describe("Settings, Mobile app: is this phone ready, and the phone test settings
             await pwExpect(box.getByRole("radio", { name: /^Choose for me/ })).toBeVisible();
             await pwExpect(box).toContainText("On your runner: a connected phone that has the app when Use my connected phone is on, else an emulator.");
             await pwExpect(box.getByRole("radio", { name: /^CPH2467 \(R58N20ABCDE\)/ })).toHaveCount(0);
+            // The platform's computer has no emulator (it never runs phone tests here): the app panel does not tell the person to install one there.
+            fake.config.mobile = { available: false, avds: [], toolchain: "none", reason: "No Android toolchain" };
+            await visit(`#/projects/${p.id}/settings?section=mobile`);
+            await page.getByRole("button", { name: "Change mobile app", exact: true }).click();
+            await pwExpect(page.getByRole("region", { name: "Mobile app" }).getByLabel("App package")).toBeVisible();
+            await pwExpect(page.getByText("This computer can’t run mobile tests yet")).toHaveCount(0);
         } finally {
+            fake.config.mobile = { available: true, avds: ["Pixel_6"], toolchain: "system" };
             delete fake.config.executionMode;
             fake.me = null;
         }

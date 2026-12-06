@@ -3,7 +3,7 @@
  *
  * It builds the screen graph (graph.ts): every screen is a STRUCTURAL screen (a scrolled or refreshed feed is the same screen), every screen
  * keeps the actions on it that were not tried yet, and the explorer always does the most useful untried thing: main navigation first, then the
- * toolbar, buttons, forms, one scroll of a list, one or two items of each list; when a screen is used up it walks the shortest known way to
+ * toolbar, buttons, forms, one scroll of a list, each row of a menu list and a feed's rows until two of them open the same screen; when a screen is used up it walks the shortest known way to
  * the nearest screen that still has something untried (relaunching the app and replaying the path when going back does not get there), and
  * checks it arrived by the fingerprint. It stops when nothing is left to try, when no new screen or activity appeared for a number of actions
  * (a plateau: "the app looks fully explored"), or at the limits of the project's "How thorough" setting, and says which in plain words.
@@ -26,12 +26,12 @@ import type { Shot } from "../../frames/shoot.js";
 import { snapshotSavingsEvent, type SnapshotTotals } from "../../snapshots/compact.js";
 import { compactSnapshotsOn } from "../../snapshots/setting.js";
 import type { DeviceAction, ScreenElement, ScreenSnapshot } from "../device/types.js";
-import { fingerprintOf, scrollContent, textFingerprintOf } from "../device/uiautomator.js";
+import { fingerprintOf, scrollContent, staticLabel, textFingerprintOf } from "../device/uiautomator.js";
 import { permissionAnswerOf, rememberAnswer, type PermissionAnswer } from "../state/permission-step.js";
 import { describeScreen, type DescribeInput } from "./describe.js";
 import { askTurn, describeDone, prepareAction, recordOf, type ExploreOptions, type ModelBudget } from "./explorer.js";
 import { FAKE_VALUES, fakeValueFor, fieldKindOf, type FieldKind } from "./fake-data.js";
-import { elementKeys, findByKey, isTappable, landmarksOf, ScreenGraph, type ActionSlot, type ReplayStep } from "./graph.js";
+import { elementKeys, findByKey, findRowByKey, isTappable, landmarksOf, ScreenGraph, type ActionSlot, type ReplayStep } from "./graph.js";
 import { changesData, dialogButtons, elementWords, judgeAction, labelOf, signsOut } from "./safety.js";
 import { nameScreens, newScreen, storeElements } from "./screens.js";
 import { readAuthScreen, signInOnPhone, type PersonGate } from "./signin.js";
@@ -113,6 +113,9 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     const base = depthLimits(depth);
     const L: ExploreLimits & typeof base = { ...base, ...o.limits } as ExploreLimits & typeof base;
     // The session's own caps (a runner's session has at most 500 actions): the exploration ends before them, with what it has.
+    // A cap that comes from the session is said as such: a more thorough setting would not lift it.
+    const sessionActions = Boolean(session.actionLimit && session.actionLimit - 10 < L.maxActions);
+    const sessionTime = Boolean(session.minuteLimit && (session.minuteLimit - 1) * 60_000 < L.maxMs);
     if (session.actionLimit) L.maxActions = Math.max(1, Math.min(L.maxActions, session.actionLimit - 10));
     if (session.minuteLimit) L.maxMs = Math.max(60_000, Math.min(L.maxMs, (session.minuteLimit - 1) * 60_000));
     const now = o.now ?? Date.now;
@@ -123,7 +126,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     const further = depth === "thorough" ? "" : ` (choose a more thorough exploration under How thorough in Settings, Mobile app, to go further)`;
     const emit = (kind: string, message: string, level: "info" | "warn" = "info", data?: Record<string, unknown>) => ctx.emit({ stage: "discovery", kind, level, message, ...(data ? { data } : {}) });
 
-    const graph = new ScreenGraph({ maxEdges: L.maxEdges, maxListItems: L.maxListItems });
+    const graph = new ScreenGraph({ maxEdges: L.maxEdges });
     const submits: Submit[] = [];
     const skipped: SkipNote[] = [];
     const skippedKeys = new Set<string>();
@@ -185,6 +188,35 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     const textPrintOf = (s: ScreenSnapshot) => s.textFingerprint ?? textFingerprintOf(s.package, s.activity, s.elements);
     const shortActivity = (a?: string) => (a ? (a.split(".").pop() ?? a).slice(0, 80) : "");
 
+    /**
+     * Two pages of one shape (Android's own Settings: every page is a heading bar over a list) are told apart by their words: each screen keeps
+     * the words it showed, and a page that a tap opened with none of them is another screen of the same shape (a "variant" of the fingerprint).
+     */
+    const wordsOf = (s: ScreenSnapshot) => new Set(s.elements.flatMap((e) => (e.editable || e.password ? [] : [staticLabel(e.text)])).filter(Boolean));
+    const seenWords = new Map<string, Set<string>>();
+    const variants = new Map<string, MobileScreen[]>();
+    const shared = (words: Set<string>, screen: MobileScreen) => [...words].filter((w) => seenWords.get(screen.id)?.has(w)).length;
+    /** The known screen a snapshot is: of the screens of its shape, the one whose words it shares most. */
+    const resolve = (s: ScreenSnapshot): MobileScreen | undefined => {
+        const print = printOf(s);
+        const base = graph.byFingerprint(print);
+        const more = variants.get(print);
+        if (!base || !more) return base;
+        const words = wordsOf(s);
+        return [base, ...more].reduce((best, x) => (shared(words, x) > shared(words, best) ? x : best));
+    };
+    // shortcut: a page with fewer than 3 words (still loading, mostly pictures) is never split off; a page that shares one static word with
+    // another of its shape stays merged with it. Upgrade to row-level evidence if real apps need it.
+    const stranger = (s: ScreenSnapshot, known: MobileScreen) => {
+        const words = wordsOf(s);
+        return words.size >= 3 && (seenWords.get(known.id)?.size ?? 0) >= 3 && shared(words, known) === 0;
+    };
+    const remember = (screen: MobileScreen, s: ScreenSnapshot) => {
+        const words = seenWords.get(screen.id) ?? new Set<string>();
+        for (const w of wordsOf(s)) if (words.size < 400) words.add(w);
+        seenWords.set(screen.id, words);
+    };
+
     /** Offers what can be done on a screen (judged by safety.ts first: a refused element is noted once and never offered). */
     const offer = (screen: MobileScreen, snap: ScreenSnapshot) => {
         const keys = elementKeys(snap);
@@ -218,11 +250,13 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         graph.offer(screen.id, slots);
     };
 
-    const register = (snap: ScreenSnapshot): { screen: MobileScreen; isNew: boolean } | undefined => {
+    /** `split`: a tap opened a page of a known shape with none of its words: another screen (see resolve). */
+    const register = (snap: ScreenSnapshot, split = false): { screen: MobileScreen; isNew: boolean } | undefined => {
         const print = printOf(snap);
-        const known = graph.byFingerprint(print);
+        const known = split ? undefined : resolve(snap);
         if (known) {
             known.visits++;
+            remember(known, snap);
             const tp = textPrintOf(snap);
             if (tp && known.textFingerprints && known.textFingerprints.length < 5 && !known.textFingerprints.includes(tp)) known.textFingerprints.push(tp);
             offer(known, snap);
@@ -236,7 +270,11 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         if (marks.toolbarTitle) screen.toolbarTitle = cleanAppText(marks.toolbarTitle, 40);
         if (marks.selectedTab) screen.selectedTab = cleanAppText(marks.selectedTab, 30);
         if (marks.tabs.length) screen.tabs = marks.tabs.map((t) => cleanAppText(t, 30));
-        graph.add(screen, print);
+        if (graph.byFingerprint(print)) {
+            variants.set(print, [...(variants.get(print) ?? []), screen]);
+            graph.add(screen, `${print}#${variants.get(print)!.length}`);
+        } else graph.add(screen, print);
+        remember(screen, snap);
         // Named now, so the live view and the events already use the names the plan will (they may still improve at the end).
         distinctTitles(graph.screens, graph.edges);
         lastNewAt = actions;
@@ -322,6 +360,14 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     let pending: RecordedAction[] = [];
     let pendingSteps: ReplayStep[] = [];
     let preludeLost = false;
+    /**
+     * Per screen, the taps that stayed on it and made words appear ("Add apps" expanding a list in place): one is replayed only in front of a
+     * tap on a word it showed (the app may keep the list open, so a later visit shows it at once). Never a switch, a checkbox or a choice:
+     * their tap changes a state, not the page.
+     */
+    const revealers = new Map<string, Array<{ rec: RecordedAction; step: ReplayStep; words: Set<string> }>>();
+    /** The edge the explorer arrived by on the current screen (none after a start, a restart or a jump it could not record). */
+    let arrivedBy: string | undefined;
     let outsideTries = 0;
     /** The action whose result was a system dialog: its screen is known when the dialog has been dealt with. */
     let inFlight: { rec: RecordedAction; step: ReplayStep; from: Pos; via: EdgeVia } | undefined;
@@ -342,8 +388,12 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         let target: MobileScreen | undefined;
         if (effect.length) target = from.screen;
         else {
-            const known = graph.byFingerprint(printOf(after));
-            if (known) {
+            const known = resolve(after);
+            if (known && rec?.kind === "tap" && known.id !== from.screen.id && stranger(after, known)) {
+                const reg = register(after, true);
+                if (!reg) return undefined;
+                target = reg.screen;
+            } else if (known) {
                 target = register(after)!.screen;
             } else if (rec && (rec.kind === "scroll" || rec.kind === "wait" || rec.kind === "hideKeyboard") && after.package === from.snap.package && (after.activity ?? "") === (from.snap.activity ?? "")) {
                 // A scroll shows another part of the same screen: its shape may differ (a list that ends, a footer), the screen does not.
@@ -366,14 +416,25 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
                 if (pending.length >= L.maxPrelude) preludeLost = true;
                 pending = [...pending, rec].slice(-L.maxPrelude);
                 if (step) pendingSteps = [...pendingSteps, step].slice(-L.maxPrelude);
+            } else if (rec?.kind === "tap" && step?.kind === "tap" && !findByKey(from.snap, step.key)?.checkable) {
+                const before = wordsOf(from.snap);
+                const words = new Set([...wordsOf(after)].filter((w) => !before.has(w)));
+                const list = revealers.get(from.screen.id) ?? [];
+                if (words.size && list.length < 5) revealers.set(from.screen.id, [...list, { rec, step, words }]);
             }
             return { snap: after, screen: target };
         }
         if (rec && step) {
-            const edge = graph.addEdge({ from: from.screen.id, to: target.id, prelude: pending, action: rec, ...(preludeLost ? { incomplete: true as const } : {}), via: rec.kind === "back" ? "back" : via }, [...pendingSteps, step]);
+            // A row that was not on the screen until a tap there showed it: that tap comes first.
+            const word = rec.kind === "tap" ? staticLabel(rec.loc?.by === "text" ? (rec.loc.value ?? "") : rec.label) : "";
+            const r = word ? revealers.get(from.screen.id)?.find((x) => x.words.has(word)) : undefined;
+            const prelude = r ? [r.rec, ...pending] : pending;
+            const steps = r ? [r.step, ...pendingSteps] : pendingSteps;
+            const edge = graph.addEdge({ from: from.screen.id, to: target.id, prelude, action: rec, ...(preludeLost ? { incomplete: true as const } : {}), via: rec.kind === "back" ? "back" : via, ...(arrivedBy ? { after: arrivedBy } : {}) }, [...steps, step]);
+            arrivedBy = edge?.id;
             const d = depthOfScreen(from.screen.id);
             if (edge && rec.kind !== "back" && d !== undefined && (target.depth === undefined || target.depth > d + 1)) target.depth = d + 1;
-        }
+        } else arrivedBy = undefined;
         pending = [];
         pendingSteps = [];
         preludeLost = false;
@@ -391,6 +452,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             pending = [];
             pendingSteps = [];
             preludeLost = false;
+            arrivedBy = undefined;
         }
         cur = { snap: after, screen: reg.screen };
         return true;
@@ -454,6 +516,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             path.push("Restarted the app after it crashed");
             pending = [];
             pendingSteps = [];
+            arrivedBy = undefined;
             inFlight = undefined;
             const s = await look(again.snapshot);
             if (!settleOn(s)) return "full";
@@ -517,7 +580,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
                 let a: DeviceAction;
                 let el: ScreenElement | undefined;
                 if (step.kind === "tap" || step.kind === "type") {
-                    el = findByKey(snap, step.key);
+                    el = step.kind === "tap" ? findRowByKey(snap, step.key) : findByKey(snap, step.key);
                     if (!el) {
                         ok = false;
                         break;
@@ -542,7 +605,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
                 }
             }
             sawActivity(snap);
-            const arrived = ok && !snap.outsideApp && graph.byFingerprint(printOf(snap))?.id === edge.to;
+            const arrived = ok && !snap.outsideApp && resolve(snap)?.id === edge.to;
             graph.replayed(edge, arrived);
             if (!arrived) {
                 if (!snap.outsideApp && snap.package === o.appPackage) settleOn(snap);
@@ -552,6 +615,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             target.visits++;
             offer(target, snap);
             cur = { snap, screen: target };
+            arrivedBy = edge.id;
             pending = [];
             pendingSteps = [];
             preludeLost = false;
@@ -765,7 +829,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             roots.add(cur.screen.id);
             // The session is kept for the rest of the exploration: what is left on the signed-out screen it started from, and on the sign-in
             // screens, could only be reached by signing out again.
-            const signInScreens = new Set([from.screen.id, ...outcome.steps.map((st) => graph.byFingerprint(printOf(st.on))?.id).filter((x): x is string => Boolean(x))]);
+            const signInScreens = new Set([from.screen.id, ...outcome.steps.map((st) => resolve(st.on)?.id).filter((x): x is string => Boolean(x))]);
             const before = graph.edges.filter((e) => signInScreens.has(e.to) && !signInScreens.has(e.from)).map((e) => e.from);
             for (const id of new Set([...signInScreens, ...before])) if (id !== cur.screen.id) graph.abandon(id);
         }
@@ -780,8 +844,8 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     while (!stop) {
         throwIfAborted(ctx.signal);
         if (budgetStop) finish("ai-limit", budgetStop);
-        else if (actions >= L.maxActions) finish("actions", `Reached the limit of ${L.maxActions} actions of a ${depthWord} exploration${further}`);
-        else if (now() - started >= L.maxMs) finish("time", `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes of a ${depthWord} exploration${further}`);
+        else if (actions >= L.maxActions) finish("actions", sessionActions ? `Reached the limit of ${L.maxActions} actions one phone session allows` : `Reached the limit of ${L.maxActions} actions of a ${depthWord} exploration${further}`);
+        else if (now() - started >= L.maxMs) finish("time", sessionTime ? `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes one phone session allows` : `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes of a ${depthWord} exploration${further}`);
         else if (graph.screens.length >= L.maxScreens) finish("screens", `Reached the limit of ${L.maxScreens} screens of a ${depthWord} exploration${further}`);
         else if (actions - lastNewAt >= L.plateauActions) finish("plateau", `No new screens after ${actions - lastNewAt} actions: the app looks fully explored`);
         if (stop) break;
@@ -823,7 +887,9 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
                 note({ why: v.why, message: v.message }, `${cur.screen.id}|${slot.key}`);
                 continue;
             }
+            const fromId = cur.screen.id;
             await perform({ kind: "tap", index: el.index }, el, slot.via);
+            if (slot.via === "list-item" && cur.screen.id !== fromId) graph.listOpened(fromId, slot.key, cur.screen.id);
             continue;
         }
 

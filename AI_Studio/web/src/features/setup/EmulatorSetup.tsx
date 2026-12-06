@@ -9,7 +9,7 @@ function guessOs(): "windows" | "unix" {
 }
 
 /**
- * Settings → Mobile testing, when no emulator is set up: download a small setup script for the computer that runs the platform, and the
+ * Settings → Platform, Mobile tooling on this computer, when no emulator is set up: download a small setup script for the computer that runs the platform, and the
  * steps to run it. The script downloads the Android tools and creates an emulator (platform/emulator-setup.ts).
  */
 export function EmulatorSetup() {
@@ -46,7 +46,7 @@ export function EmulatorSetup() {
                 <li>Download the file for this computer and open it (on Mac or Linux, run <code>sh setup-emulator.sh</code> in a terminal).</li>
                 <li>It needs <strong>Node.js 24 or newer</strong>; it downloads the Android tools and a system image (about 2–3&nbsp;GB, usually 15–30 minutes) and creates an emulator. If a download is cut off, run it again: it continues where it stopped.</li>
                 <li>Give it about <strong>15&nbsp;GB</strong> of free disk and <strong>3&nbsp;GB</strong> of free memory; the emulator needs hardware virtualization turned on.</li>
-                <li>When it finishes, reload this page — Mobile testing should say <strong>Ready</strong>.</li>
+                <li>When it finishes, reload this page — Mobile tooling on this computer should say <strong>Ready</strong>.</li>
             </ol>
             <p className="t-meta">
                 Prefer the command line? Run <code>npx @taqwright/taqwright install --with-avd</code> on this computer instead.

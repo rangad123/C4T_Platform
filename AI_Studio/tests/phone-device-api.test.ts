@@ -64,7 +64,7 @@ afterAll(async () => {
     fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-const call = async (method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => {
+const call = async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: unknown) => {
     const res = await server.inject({ method, url, payload: payload as never });
     return { status: res.statusCode, body: res.body.startsWith("{") || res.body.startsWith("[") ? JSON.parse(res.body) : res.body };
 };
@@ -148,6 +148,43 @@ describe("the phone settings API", () => {
         expect(ROUTE_ROLES["POST /api/projects/:id/phones/:serial/stay-awake"]).toBe("editor");
         expect(ROUTE_ROLES["GET /api/projects/:id/jobs/:jobId/phone-sign-in"]).toBe("viewer");
         expect(ROUTE_ROLES["POST /api/projects/:id/jobs/:jobId/phone-sign-in"]).toBe("editor");
+    });
+});
+
+describe("a phone project without its app, and its backup", () => {
+    const phoneSpec = (extra: Record<string, unknown> = {}) => ({ title: "Network settings are listed", kind: "mobile", category: "Mobile", steps: [{ action: "assert", check: "visible", locator: { by: "text", value: "Network" } }], ...extra });
+
+    it("Run names the phone tests that cannot run without the app, as a test's own Run does, instead of starting a run that only reports a missing device", async () => {
+        // A restored backup leaves the app out (it is entered again): the address is the app's, the Mobile app setting is empty.
+        const id = await newProject("Phone tests, no app");
+        expect((await call("POST", `/api/projects/${id}/specs`, { baseUrl: "android-app://com.example.shop", validate: false, specs: [phoneSpec(), phoneSpec({ title: "iPhone settings", platform: "ios" })] })).status).toBe(202);
+        expect((await call("GET", `/api/projects/${id}`)).body.mobile).toBeNull();
+        const run = await call("POST", `/api/projects/${id}/runs`, {});
+        expect(run.status, JSON.stringify(run.body)).toBe(422);
+        expect(run.body.error).toMatch(/^None of these tests can run here\. MOB-\d+ cannot run: this project has no (mobile|iOS) app set up\./);
+        expect(run.body.details.skipped.map((x: { reason: string }) => x.reason.replace(/^MOB-\d+ /, "")).sort()).toEqual([
+            "cannot run: this project has no iOS app set up. Add the app's bundle id under Settings, Mobile app.",
+            "cannot run: this project has no mobile app set up. Add an app package or an APK under Settings, Mobile app.",
+        ]);
+        // With the Android app set, the Android test runs and the iPhone one is still named.
+        expect((await call("PUT", `/api/projects/${id}/mobile-app`, { appPackage: PKG })).status).toBe(200);
+        const again = await call("POST", `/api/projects/${id}/runs`, {});
+        expect(again.status, JSON.stringify(again.body)).toBe(202);
+        expect(again.body).toMatchObject({ testCount: 1, tests: [{ testId: expect.any(String) }], skipped: [{ reason: expect.stringMatching(/no iOS app set up/) }] });
+        expect((await call("DELETE", `/api/test-generation/${again.body.jobId}`)).status).toBe(202);
+    });
+
+    it("an iPhone project's backup restores (its address is ios-app://), and the restore asks for the app again", async () => {
+        const id = await newProject("iPhone backup", { iosBundleId: "com.example.App" });
+        expect((await call("POST", `/api/projects/${id}/specs`, { validate: false, specs: [phoneSpec({ platform: "ios" })] })).status).toBe(202);
+        const backup = await server.inject({ method: "GET", url: `/api/projects/${id}/backup` });
+        expect(backup.statusCode).toBe(200);
+        const restored = await server.inject({ method: "POST", url: "/api/projects/restore?name=iPhone%20restored", payload: backup.rawPayload, headers: { "content-type": "application/zip" } });
+        expect(restored.statusCode, restored.body).toBe(201);
+        const body = JSON.parse(restored.body);
+        expect(body.restored.tests).toBe(1);
+        expect(body.needsSecrets).toContainEqual({ kind: "address", label: "The mobile app", detail: "Add the app again under Settings, Mobile app (an uploaded .apk is not in the backup)." });
+        expect((await call("GET", `/api/projects/${body.project.id}`)).body.application.url).toBe("ios-app://com.example.App");
     });
 });
 

@@ -1,6 +1,6 @@
 /**
  * Round 37, project basics: a typed name (never made from the address), one platform and one testing mode per project (older
- * projects keep the several they have), the app by platform (web address, .apk or Google Play link, .ipa or App Store link), and
+ * projects keep the several they have), the app by platform (web address, .apk or Google Play link, iPhone bundle id), and
  * the project list in pages with search and folder filter. No AI and no outside calls.
  */
 import { zipSync } from "fflate";
@@ -12,7 +12,7 @@ import { loadConfig } from "../src/config.js";
 import { permissionRuleFor } from "../src/platform/auth/roles.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { Db } from "../src/platform/db.js";
-import { APP_STORE_LINK_PROBLEM, appStoreLink, ipaKey, NOT_AN_IPA, PLAY_LINK_PROBLEM, playStoreLink } from "../src/platform/project-app.js";
+import { PLAY_LINK_PROBLEM, playStoreLink } from "../src/platform/project-app.js";
 import { ONE_PLATFORM, ONE_TESTING_MODE } from "../src/platform/project-setup.js";
 import { buildServer } from "../src/platform/server.js";
 
@@ -99,22 +99,16 @@ describe("the app by platform", () => {
         expect(await call("POST", "/api/projects", { name: "Bad address", webUrl: "https://user:pw@shop.example.com" })).toMatchObject({ status: 400 });
         expect((await call("GET", "/api/projects")).body.length).toBe(before);
         const id = await make({ name: "Web shop", webUrl: "https://web.example.com/start" });
-        expect((await call("GET", `/api/projects/${id}/app-details`)).body).toMatchObject({ webUrl: "https://web.example.com/start", android: { apk: null, playStoreUrl: null }, ios: { ipa: null, appStoreUrl: null } });
+        expect((await call("GET", `/api/projects/${id}/app-details`)).body).toMatchObject({ webUrl: "https://web.example.com/start", android: { apk: null, playStoreUrl: null }, ios: { bundleId: null } });
         expect((await call("GET", `/api/projects/${id}`)).body.application.url).toBe("https://web.example.com/start");
         // Changed in Settings: a new address; the earlier one is replaced.
         expect((await call("PUT", `/api/projects/${id}/app-details`, { webUrl: "https://staging.example.com/" })).body.webUrl).toBe("https://staging.example.com/");
     });
 
-    it("checks store links strictly and keeps them in one form", () => {
+    it("checks the Google Play link strictly and keeps it in one form", () => {
         expect(playStoreLink("https://play.google.com/store/apps/details?id=com.example.shop&hl=en")).toEqual({ url: "https://play.google.com/store/apps/details?id=com.example.shop", appPackage: "com.example.shop" });
         for (const bad of ["http://play.google.com/store/apps/details?id=com.example.shop", "https://play.google.com.evil.example/store/apps/details?id=com.a.b", "https://evil.example/store/apps/details?id=com.a.b", "https://play.google.com/store/apps/details?id=nodots", "https://play.google.com/store/apps/details", "javascript:alert(1)", "https://u:p@play.google.com/store/apps/details?id=com.a.b", "https://play.google.com:444/store/apps/details?id=com.a.b"])
             expect(playStoreLink(bad)).toEqual({ error: PLAY_LINK_PROBLEM });
-        expect(appStoreLink("https://apps.apple.com/GB/app/gift-shop/id123456789?mt=8")).toEqual({ url: "https://apps.apple.com/gb/app/id123456789", appStoreId: "123456789" });
-        // The name part is never kept, so nothing typed there is stored.
-        expect(appStoreLink("https://apps.apple.com/app/%3Cscript%3E/id123456789")).toEqual({ url: "https://apps.apple.com/app/id123456789", appStoreId: "123456789" });
-        expect(appStoreLink("https://apps.apple.com/app/id987654321")).toEqual({ url: "https://apps.apple.com/app/id987654321", appStoreId: "987654321" });
-        for (const bad of ["https://itunes.apple.com/app/id123456789", "https://apps.apple.com/app/gift-shop", "http://apps.apple.com/app/id123456789", "https://apps.apple.com.evil.example/app/id123456789", "https://apps.apple.com/app/a/b/id123456789", "https://apps.apple.com/app/id12"])
-            expect(appStoreLink(bad)).toEqual({ error: APP_STORE_LINK_PROBLEM });
     });
 
     it("saves a Google Play link (and its package) or refuses it in plain words", async () => {
@@ -128,6 +122,16 @@ describe("the app by platform", () => {
         expect(await call("PUT", `/api/projects/${id}/app-details`, { nonsense: true })).toMatchObject({ status: 400 });
     });
 
+    it("saves an iPhone app's bundle id on create and in Settings, where runs read it; a bad one is refused before anything is created", async () => {
+        const before = (await call("GET", "/api/projects")).body.length;
+        expect(await call("POST", "/api/projects", { name: "Bad bundle", platforms: ["ios"], iosBundleId: "not a bundle id" })).toMatchObject({ status: 400, body: { error: "A bundle id looks like com.example.App: words of letters, digits and hyphens joined by dots." } });
+        expect((await call("GET", "/api/projects")).body.length).toBe(before);
+        const id = await make({ name: "iPhone gifts", platforms: ["ios"], testingModes: ["code"], iosBundleId: " com.example.Gifts " });
+        expect((await call("GET", `/api/projects/${id}/app-details`)).body.ios).toMatchObject({ bundleId: "com.example.Gifts" });
+        expect((await call("GET", `/api/projects/${id}`)).body.mobile).toMatchObject({ iosBundleId: "com.example.Gifts" });
+        expect((await call("PUT", `/api/projects/${id}/app-details`, { iosBundleId: "com.example.Shop" })).body.ios.bundleId).toBe("com.example.Shop");
+    });
+
     it("stores an .apk through the Mobile app upload", async () => {
         const id = await make({ name: "Apk shop", platforms: ["android"] });
         const fakeApk = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(40), Buffer.from("AndroidManifest.xml"), Buffer.alloc(60)]);
@@ -135,32 +139,20 @@ describe("the app by platform", () => {
         expect((await call("GET", `/api/projects/${id}/app-details`)).body.android.apk).toBe("app.apk");
     });
 
-    it("stores an .ipa only when it is one, never showing where", async () => {
-        const id = await make({ name: "iPhone shop", platforms: ["ios"], testingModes: ["code"], appStoreUrl: "https://apps.apple.com/us/app/gift-shop/id123456789" });
-        expect((await call("GET", `/api/projects/${id}/app-details`)).body.ios).toMatchObject({ appStoreUrl: "https://apps.apple.com/us/app/id123456789", ipa: null });
-        expect(await upload(`/api/projects/${id}/app-details/ipa?filename=shop.ipa`, Buffer.from("just text, not an app at all, really not one".repeat(4)))).toMatchObject({ status: 400, body: { error: NOT_AN_IPA } });
-        expect(await upload(`/api/projects/${id}/app-details/ipa?filename=shop.ipa`, ipa({ "readme.txt": "a zip, but not an app".repeat(10) }))).toMatchObject({ status: 400, body: { error: NOT_AN_IPA } });
-        const good = ipa({ "Payload/Gift Shop.app/Info.plist": "<plist></plist>".repeat(10), "Payload/Gift Shop.app/GiftShop": "binary".repeat(20) });
-        expect((await upload(`/api/projects/${id}/app-details/ipa?filename=shop.zip`, good)).status).toBe(400);
-        const up = await upload(`/api/projects/${id}/app-details/ipa?filename=${encodeURIComponent("C:\\builds\\Gift Shop.ipa")}`, good);
-        expect(up.status).toBe(200);
-        expect(up.body.ios.ipa).toMatchObject({ name: "Gift Shop.ipa", bytes: good.length });
-        expect(JSON.stringify(up.body)).not.toContain(dir.replaceAll("\\", "\\\\"));
-        expect(await platform.store.exists(ipaKey(id))).toBe(true);
-        expect((await call("PUT", `/api/projects/${id}/app-details`, { clearIpa: true })).body.ios.ipa).toBeNull();
-        expect(await platform.store.exists(ipaKey(id))).toBe(false);
+    it("takes no iPhone app file or App Store link: the app is the one on the simulator, found by its bundle id", async () => {
+        const id = await make({ name: "iPhone shop", platforms: ["ios"], testingModes: ["code"] });
+        expect(await call("PUT", `/api/projects/${id}/app-details`, { appStoreUrl: "https://apps.apple.com/app/id123456789" })).toMatchObject({ status: 400 });
+        expect((await upload(`/api/projects/${id}/app-details/ipa?filename=shop.ipa`, ipa({ "Payload/A.app/Info.plist": "x".repeat(200) }))).status).toBe(404);
     });
 
     it("answers 404 for a project that is not there", async () => {
         expect((await call("GET", "/api/projects/nope/app-details")).status).toBe(404);
-        expect((await call("PUT", "/api/projects/nope/app-details", { appStoreUrl: null })).status).toBe(404);
-        expect((await upload("/api/projects/nope/app-details/ipa?filename=a.ipa", ipa({ "Payload/A.app/Info.plist": "x".repeat(200) }))).status).toBe(404);
+        expect((await call("PUT", "/api/projects/nope/app-details", { playStoreUrl: null })).status).toBe(404);
     });
 
     it("classifies the new routes", () => {
         expect(permissionRuleFor("GET", "/api/projects/:id/app-details")).toBe("read");
         expect(permissionRuleFor("PUT", "/api/projects/:id/app-details")).toBe("ai_studio.project.settings");
-        expect(permissionRuleFor("POST", "/api/projects/:id/app-details/ipa")).toBe("ai_studio.project.settings");
     });
 });
 

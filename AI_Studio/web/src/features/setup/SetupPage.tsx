@@ -63,8 +63,10 @@ function MobileSetting({ id }: { id: string }) {
     return (
         <>
             <CollapsedSetting title="Mobile app" summary={summary} testId="setting-mobile" tour="mobile-app" extra={project.loading || !explores ? undefined : <ExploreWithAi projectId={id} auto={auto} />}>
-                <MobileAppPanel projectId={id} current={m ?? null} mobile={config?.mobile} onSaved={() => void project.reload()} />
-                <DeviceFarmPanel projectId={id} />
+                {/* Runners mode: phone tests never run on the platform's computer, so its missing emulator is not the person's problem (Phones on your runner says theirs). */}
+                <MobileAppPanel projectId={id} current={m ?? null} mobile={config?.executionMode === "runners" ? undefined : config?.mobile} onSaved={() => void project.reload()} />
+                {/* Device farms run Android phones only. */}
+                {project.data && !projectShape(project.data).platforms.every((p) => p === "ios") && <DeviceFarmPanel projectId={id} />}
             </CollapsedSetting>
             {/* Round 24: is the phone ready, where phone tests run, how thorough, already signed in (features/phonedevice). Android apps only. */}
             {hasAndroidApp(m) && <PhoneDeviceSection projectId={id} cleanStart={m?.cleanStart === true} />}

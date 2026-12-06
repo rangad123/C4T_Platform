@@ -56,6 +56,7 @@ async function runTask(m: ChildRun): Promise<void> {
                   ...(m.mobile.cliPath ? { cliPath: m.mobile.cliPath } : {}),
                   ...(m.mobile.keepEmulator !== undefined ? { keepEmulator: m.mobile.keepEmulator } : {}),
                   ...(m.mobile.where ? { where: m.mobile.where } : {}),
+                  ...(m.mobile.noRealPhone ? { noRealPhone: true } : {}),
                   // Emulator start-up messages travel to the platform with the next heartbeat.
                   log: (line) => void send({ type: "log", line: String(line).slice(0, 300) }),
               }

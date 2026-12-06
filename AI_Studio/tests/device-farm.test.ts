@@ -17,7 +17,8 @@ import type { FarmConnection, FarmRunPlan } from "../src/engine/mobile/cloud/typ
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
 import { Worker } from "../src/platform/worker.js";
-import { farmTestHooks } from "../src/platform/device-farm-run.js";
+import { applyDeviceFarm, farmStoreFor, farmTestHooks } from "../src/platform/device-farm-run.js";
+import type { EngineContext } from "../src/engine/context.js";
 import { startFakeFarm, type FakeFarm } from "./fixtures/fake-appium.js";
 
 const PORT = 6771;
@@ -115,6 +116,16 @@ describe("running phone tests on a farm", () => {
         expect(mixed[0]!.status).toBe("error");
         expect(mixed[0]!.error).toMatch(/^On Busy Phone: Not run on Busy Phone \(BrowserStack App Automate\): The device farm could not start a phone session: No device free/);
         expect(mixed[0]!.error).toMatch(/All phones: Google Pixel 8: passed; Busy Phone: could not run\./);
+    }, 60_000);
+
+    it("a stopped run starts no more phone sessions for the tests still waiting", async () => {
+        const before = farm.log.filter((r) => r.method === "POST" && r.path.endsWith("/hub/session")).length;
+        const stop = new AbortController();
+        const runs = await runFarmScripts(path.join(tmp, "scratch"), [script(products), script(products), script(products)], env({ connection: conn(), parallel: 1 }, { log: (m) => void (m.includes("phone session started") && stop.abort()) }), { signal: stop.signal });
+        expect(runs.map((r) => r.status)).toEqual(["error", "error", "error"]);
+        expect(runs.map((r) => r.error)).toEqual(["The run was stopped.", "The run was stopped.", "The run was stopped."]);
+        expect(farm.log.filter((r) => r.method === "POST" && r.path.endsWith("/hub/session")).length - before).toBe(1);
+        expect([...farm.sessions.values()].every((s) => s.deleted)).toBe(true);
     }, 60_000);
 
     it("never reports a pass when the farm cannot run the test", async () => {
@@ -300,4 +311,17 @@ describe("platform", () => {
         expect((await call("DELETE", `/api/projects/${project}/device-farms/${made.body.id}`)).status).toBe(204);
         expect((await call("GET", `/api/projects/${project}/device-farms`)).body.choice.runOn).toBe("device");
     }, 120_000);
+
+    it("farms run Android only: an iOS-only project's job does not go to its farm, and nothing says it does", () => {
+        const id = platform.repo.createProject({ name: "iPhone app", platforms: ["ios"] }).id as string;
+        const farms = farmStoreFor(platform.repo, platform.config);
+        const f = farms.create(id, { provider: "browserstack", label: "Team BS", devices: [{ name: "Google Pixel 8", osVersion: "14" }], username: USER, accessKey: KEY });
+        farms.setChoice(id, { runOn: "farm", farmId: f.id, parallel: 2, matrix: false });
+        const events: unknown[] = [];
+        const ctx = { emit: (e: unknown) => void events.push(e) } as unknown as EngineContext;
+        applyDeviceFarm(ctx, platform.repo, platform.config, { id: "job-ios-1", projectId: id });
+        expect(events).toEqual([]);
+        expect(ctx.executor).toBeUndefined();
+        expect(ctx.deviceFarm).toBeUndefined();
+    });
 });

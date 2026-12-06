@@ -166,7 +166,8 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
 
     // ── write the tests ─────────────────────────────────────────────────────
     await sink.phase("GENERATING", "generation", "running");
-    const left = new Set(req.excludeIdeas ?? []);
+    // Continuing a stopped creation (req.carry): the ideas and checks it already made a test of are never made again.
+    const left = new Set([...(req.excludeIdeas ?? []), ...(req.carry ?? []).map((c) => c.spec.source?.scenarioId ?? "")]);
     const renderCtx = { baseUrl: appUri, apiBaseUrl: appUri };
     const pending: TestUnderValidation[] = [];
     const handles = new Map<string, TestHandle>();
@@ -197,7 +198,7 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
         }
     }
     // Phone quality findings (crashes, slow start, accessibility when switched on): kept as tests that need a look (mobile/quality/create.ts).
-    await createQualityTests(ctx, sink, phone.quality, { appPackage, accessibility: req.accessibility === true, summary });
+    await createQualityTests(ctx, sink, phone.quality, { appPackage, accessibility: req.accessibility === true, summary, made: left });
     await sink.phase("GENERATING", "generation", summary.testsGenerated > 0 ? "done" : "failed");
     throwIfAborted(ctx.signal);
 

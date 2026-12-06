@@ -18,6 +18,7 @@ import path from "node:path";
 import { Unzip, UnzipInflate, strFromU8, strToU8, zipSync, type Zippable } from "fflate";
 import { z } from "zod";
 import { ENV_NAME, MAX_ENVIRONMENTS } from "../engine/environments/env.js";
+import { isAppUri } from "../engine/desktop/target.js";
 import { projectSetupOf } from "./project-setup.js";
 import { BACKUP_FORMAT, BACKUP_KIND, BACKUP_LIMITS, badEntryName, checkEntryList, isKnownEntry, looksSensitive, scrubUrl, AlertChannelEntrySchema, DataSetEntrySchema, EnvironmentEntrySchema, FilesIndexSchema, ManifestSchema, ManualCaseEntrySchema, ProjectDocSchema, ReleaseEntrySchema, RunbookEntrySchema, ScheduleEntrySchema, SecretNeededSchema, TestEntrySchema, HelperEntrySchema, type FilesIndex, type Manifest, type SecretNeeded } from "../engine/retention/backup-model.js";
 import { RetentionPolicySchema } from "../engine/retention/policy.js";
@@ -133,7 +134,7 @@ export async function buildBackup(p: Platform, projectId: string, opts: BackupOp
         application = { url: u.url, config: c.config };
         if (u.changed) need("address", "The application address", "A user name, password or token was removed from the address.");
         for (const k of new Set(c.removed)) need("address", `Application setting “${k || "address"}”`, "A secret-looking value was removed.");
-        if ((app.config as Record<string, unknown>)?.mobile) need("address", "The mobile app", "Upload the Android app (APK) again.");
+        if ((app.config as Record<string, unknown>)?.mobile) need("address", "The mobile app", "Add the app again under Settings, Mobile app (an uploaded .apk is not in the backup).");
         if (app.hasCredentials) need("application-sign-in", "Sign-in details for the application", "User name, password, API token, authenticator secret or OAuth client secret.");
     }
 
@@ -554,7 +555,8 @@ export async function restoreBackup(p: Platform, data: Uint8Array, opts: { name?
     if (url) {
         try {
             const u = new URL(url);
-            if (!/^https?:$/.test(u.protocol) && u.protocol !== "android-app:" && u.protocol !== "windows-app:") throw new Error("scheme");
+            // A phone or desktop project's address is its app's pseudo address (android-app://, ios-app://, windows-app://).
+            if (!/^https?:$/.test(u.protocol) && !isAppUri(u.href)) throw new Error("scheme");
         } catch {
             throw new HttpError(400, "The backup is damaged: the application address is not valid.");
         }

@@ -24,6 +24,8 @@ export interface MobileDescriptor {
     keepEmulator?: boolean;
     /** Where the run happens, for the sentence naming the device ("a phone on the runner's computer"). */
     where?: string;
+    /** The owner did not turn on "Use my connected phone": only emulators. */
+    noRealPhone?: boolean;
 }
 
 /** What to run on an iOS simulator (the part of IosRunEnv that can be sent as data; `log` is wired up inside the child). */

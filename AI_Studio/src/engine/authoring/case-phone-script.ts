@@ -89,7 +89,7 @@ export function phoneScriptSystemPrompt(): string {
         `{"action":"wait","ms":2000}    (only when the case says to wait; at most ${MAX_PHONE_WAIT_MS})`,
         '{"action":"assert","check":"visible","locator":{"by":"text","value":"Welcome"}}    ("hidden", "enabled" and "disabled" work the same way)',
         '{"action":"assert","check":"text","locator":{"by":"label","value":"Total"},"expected":"$10.00"}    (the element contains that text; "value" checks a field\'s value)',
-        'A locator may add "exact": true (the whole text, not part of it) and "nth": 1 (the second of several matches, counting from 0).',
+        'A "text" or "placeholder" locator matches the whole text; add "exact": false to match part of it (a "label" always matches the whole label). A locator may add "nth": 1 (the second of several matches, counting from 0).',
     ].join("\n");
 }
 

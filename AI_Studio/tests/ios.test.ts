@@ -304,6 +304,45 @@ describe("iOS tests on a runner agent that is a Mac (fake toolchain)", () => {
         expect(xcrunCalls()).toEqual([]);
     }, 120_000);
 
+    it("a default simulator this Mac does not have is a problem with the Mac too, never a failed test", async () => {
+        resetSimulators();
+        const before = (await admin("GET", `/api/tests/${ids.general}/executions`)).body.length;
+        expect((await admin("PUT", `/api/projects/${projectId}/framework-settings`, { settings: { ios: { defaultSimulator: "iPhone 99" } } })).status).toBe(200);
+        try {
+            const started = await admin("POST", `/api/tests/${ids.general}/validate`);
+            expect(started.status).toBe(202);
+            await jobDone(started.body.jobId);
+            const events = JSON.stringify((await admin("GET", `/api/test-generation/${started.body.jobId}/events`)).body);
+            expect(events).toContain("does not exist on this Mac");
+            expect(events).toContain("runner_failed_tests_restored");
+            expect((await admin("GET", `/api/tests/${ids.general}/executions`)).body.length).toBe(before);
+            expect(xcrunCalls()).toEqual([]);
+        } finally {
+            await admin("PUT", `/api/projects/${projectId}/framework-settings`, { settings: { ios: { defaultSimulator: "" } } });
+        }
+    }, 120_000);
+
+    it("a cancelled iOS run still shuts down the simulator it booted (killing the run's processes does not stop a simulator)", async () => {
+        resetSimulators();
+        const imp = await admin("POST", `/api/projects/${projectId}/specs`, { validate: false, specs: [iosSpec("A run that hangs", "Wait [hang]")] });
+        expect(imp.status, imp.text).toBe(202);
+        const hangId = ((await admin("GET", `/api/projects/${projectId}/tests`)).body as Array<{ id: string; title: string }>).find((t) => t.title === "A run that hangs")!.id;
+        const started = await admin("POST", `/api/tests/${hangId}/validate`);
+        expect(started.status, started.text).toBe(202);
+        const until = async (ok: () => boolean) => {
+            for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
+            return ok();
+        };
+        // booted and waited for; the stand-in Taqwright now hangs until it is killed
+        expect(await until(() => xcrunCalls().includes(`bootstatus ${U_NEW}`))).toBe(true);
+        await new Promise((r) => setTimeout(r, 500));
+        expect((await admin("DELETE", `/api/test-generation/${started.body.jobId}`)).status).toBe(202);
+        expect(await until(() => xcrunCalls().includes(`shutdown ${U_NEW}`))).toBe(true);
+        expect(xcrunCalls()).toEqual([`boot ${U_NEW}`, `bootstatus ${U_NEW}`, `shutdown ${U_NEW}`]);
+        await jobDone(started.body.jobId);
+        await admin("DELETE", `/api/tests/${hangId}`);
+    }, 120_000);
+
     it("Android tests are unaffected by the iOS agent: a Mac with no Android tools is refused for them as before", async () => {
         resetSimulators();
         const r = await admin("POST", `/api/tests/${ids.android}/validate`);

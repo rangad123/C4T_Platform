@@ -1,12 +1,12 @@
 import { Globe } from "lucide-react";
-import { ApiError, api, uploadApk, uploadIpa, type AppDetails, type Platform } from "../../api";
+import { ApiError, api, uploadApk, type AppDetails, type Platform } from "../../api";
 import { FilePicker } from "../../components/ui";
-import { formatBytes } from "../../lib/format";
 
 /**
  * The app a project tests, by its platform (round 37): the address of a web application, an Android app as an .apk or its Google
- * Play link, an iPhone app as an .ipa or its App Store link. Used by Create a project and by Settings → General. The server checks
- * everything again (routes/project-app.ts): links must be the real store's https address, uploads must be real app archives.
+ * Play link, an iPhone app by its bundle id (iOS tests run the app already installed on the simulator: no file or store link is used).
+ * Used by Create a project and by Settings → General. The server checks everything again (routes/project-app.ts): links must be the
+ * real store's https address, uploads must be real app archives, a bundle id must look like one.
  */
 export type AppHow = "upload" | "link" | "later";
 
@@ -15,15 +15,12 @@ export interface AppDraft {
     androidHow: AppHow;
     apk: File | null;
     playStoreUrl: string;
-    iosHow: AppHow;
-    ipa: File | null;
-    appStoreUrl: string;
+    iosBundleId: string;
 }
 
-export const EMPTY_APP_DRAFT: AppDraft = { webUrl: "", androidHow: "upload", apk: null, playStoreUrl: "", iosHow: "upload", ipa: null, appStoreUrl: "" };
+export const EMPTY_APP_DRAFT: AppDraft = { webUrl: "", androidHow: "upload", apk: null, playStoreUrl: "", iosBundleId: "" };
 
 const PLAY_HINT = "For example https://play.google.com/store/apps/details?id=com.example.shop";
-const APP_STORE_HINT = "For example https://apps.apple.com/app/id123456789";
 
 /** What is missing or wrong before sending, in plain words; null when the draft can be sent. `required` (Create) asks for an app, or for "Add it later". */
 export function appDraftProblem(platform: Platform | null, d: AppDraft, opts: { required: boolean }): string | null {
@@ -34,29 +31,24 @@ export function appDraftProblem(platform: Platform | null, d: AppDraft, opts: { 
     }
     if (platform === "android") {
         if (d.androidHow === "upload" && !d.apk && opts.required) return "Choose the app’s .apk file, give its Google Play link, or choose Add it later.";
-        if (d.androidHow === "upload" && d.apk && !/\.apk$/i.test(d.apk.name)) return "An Android app file ends in .apk.";
+        // An .aab app bundle is accepted too: the server turns it into an APK when it has Java and bundletool, and says so plainly when it does not.
+        if (d.androidHow === "upload" && d.apk && !/\.(apk|aab)$/i.test(d.apk.name)) return "An Android app file ends in .apk or .aab.";
         if (d.androidHow === "link" && !/^https:\/\/play\.google\.com\//i.test(d.playStoreUrl.trim())) return `Give the app’s Google Play link. ${PLAY_HINT}.`;
-    }
-    if (platform === "ios") {
-        if (d.iosHow === "upload" && !d.ipa && opts.required) return "Choose the app’s .ipa file, give its App Store link, or choose Add it later.";
-        if (d.iosHow === "upload" && d.ipa && !/\.ipa$/i.test(d.ipa.name)) return "An iPhone app file ends in .ipa.";
-        if (d.iosHow === "link" && !/^https:\/\/apps\.apple\.com\//i.test(d.appStoreUrl.trim())) return `Give the app’s App Store link. ${APP_STORE_HINT}.`;
     }
     return null;
 }
 
 /** The part of the draft sent as JSON (create body or PUT /app-details). Uploads are sent after, by `uploadAppFiles`. */
-export function appDraftBody(platform: Platform | null, d: AppDraft): { webUrl?: string; playStoreUrl?: string; appStoreUrl?: string } {
+export function appDraftBody(platform: Platform | null, d: AppDraft): { webUrl?: string; playStoreUrl?: string; iosBundleId?: string } {
     if (platform === "web" && d.webUrl.trim()) return { webUrl: d.webUrl.trim() };
     if (platform === "android" && d.androidHow === "link" && d.playStoreUrl.trim()) return { playStoreUrl: d.playStoreUrl.trim() };
-    if (platform === "ios" && d.iosHow === "link" && d.appStoreUrl.trim()) return { appStoreUrl: d.appStoreUrl.trim() };
+    if (platform === "ios" && d.iosBundleId.trim()) return { iosBundleId: d.iosBundleId.trim() };
     return {};
 }
 
 /** Sends the chosen app file, if any. Throws an ApiError with the server's reason when it is refused. */
 export async function uploadAppFiles(projectId: string, platform: Platform | null, d: AppDraft): Promise<void> {
     if (platform === "android" && d.androidHow === "upload" && d.apk) await uploadApk(projectId, d.apk);
-    if (platform === "ios" && d.iosHow === "upload" && d.ipa) await uploadIpa(projectId, d.ipa);
 }
 
 /** Saves the draft on an existing project (Settings → General). */
@@ -121,7 +113,7 @@ export function AppDetailsFields({ platform, draft, onChange, current, disabled,
                 <HowChoice name="Android app" value={draft.androidHow} disabled={disabled} onChange={(v) => set({ androidHow: v })} kinds={{ upload: "Upload an .apk", link: "Google Play link", later: offerLater ? "Add it later" : undefined }} />
                 {draft.androidHow === "upload" && (
                     <div className="field">
-                        <FilePicker id="app-apk" accept=".apk,application/vnd.android.package-archive" file={draft.apk} onChange={(f) => set({ apk: f })} label="Choose .apk" />
+                        <FilePicker id="app-apk" accept=".apk,.aab,application/vnd.android.package-archive" file={draft.apk} onChange={(f) => set({ apk: f })} label="Choose .apk" />
                         <p className="t-meta">At most 512 MB. It is stored for the phones and runners that test it, and never opened on the server.</p>
                     </div>
                 )}
@@ -141,23 +133,16 @@ export function AppDetailsFields({ platform, draft, onChange, current, disabled,
             <legend className="t-card">iPhone app</legend>
             {i && (
                 <p className="t-meta">
-                    {i.ipa || i.appStoreUrl || i.bundleId ? ["Now:", i.ipa && `the uploaded ${i.ipa.name} (${formatBytes(i.ipa.bytes)})`, i.appStoreUrl && `App Store ${i.appStoreUrl}`, i.bundleId && `bundle id ${i.bundleId}`].filter(Boolean).join(" ") : "No app is saved yet."}
+                    {i.bundleId ? `Now: bundle id ${i.bundleId}` : "No app is saved yet."}
                 </p>
             )}
-            <HowChoice name="iPhone app" value={draft.iosHow} disabled={disabled} onChange={(v) => set({ iosHow: v })} kinds={{ upload: "Upload an .ipa", link: "App Store link", later: offerLater ? "Add it later" : undefined }} />
-            {draft.iosHow === "upload" && (
-                <div className="field">
-                    <FilePicker id="app-ipa" accept=".ipa" file={draft.ipa} onChange={(f) => set({ ipa: f })} label="Choose .ipa" />
-                    <p className="t-meta">At most 512 MB. It is stored for the Mac runners that test it, and never opened on the server.</p>
-                </div>
-            )}
-            {draft.iosHow === "link" && (
-                <div className="field">
-                    <label htmlFor="app-store-url">Link to the app on the App Store</label>
-                    <input id="app-store-url" className="input" type="text" inputMode="url" autoComplete="off" placeholder="https://apps.apple.com/app/id…" disabled={disabled} value={draft.appStoreUrl} onChange={(e) => set({ appStoreUrl: e.target.value })} />
-                    <p className="t-meta">{APP_STORE_HINT}.</p>
-                </div>
-            )}
+            <div className="field">
+                <label htmlFor="app-ios-bundle">Bundle id{offerLater && " (optional)"}</label>
+                <input id="app-ios-bundle" className="input mono" type="text" autoComplete="off" spellCheck={false} placeholder={i?.bundleId ?? "com.example.App"} disabled={disabled} value={draft.iosBundleId} onChange={(e) => set({ iosBundleId: e.target.value })} aria-describedby="app-ios-bundle-hint" />
+                <p className="t-meta" id="app-ios-bundle-hint">
+                    The app’s bundle id, such as com.example.App. iOS tests run the app already installed on the simulator, found by this id.{offerLater && " Leave it empty to add it later in Settings, Mobile app."}
+                </p>
+            </div>
         </fieldset>
     );
 }

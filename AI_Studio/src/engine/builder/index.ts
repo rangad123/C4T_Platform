@@ -322,14 +322,14 @@ function stepProblems(step: Step, kind: EditableKind): string[] {
 }
 
 /**
- * Validates what the editor sends. The ids that the person does not own (test id, kind, category, origin) always come from the stored
+ * Validates what the editor sends. The ids that the person does not own (test id, kind, category, origin, platform) always come from the stored
  * test, never from the request. Returns the spec only when there is no error.
  */
 export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestSpec; diagnostics: BuilderDiagnostic[] } {
     const diagnostics: BuilderDiagnostic[] = [];
     if (!input || typeof input !== "object" || Array.isArray(input)) return { diagnostics: [{ severity: "error", message: "The test is missing." }] };
     const raw = input as Record<string, unknown>;
-    const parsed = TestSpecSchema.safeParse({ ...raw, testId: ctx.testId, kind: ctx.kind, category: ctx.category, source: ctx.source, desktop: undefined });
+    const parsed = TestSpecSchema.safeParse({ ...raw, testId: ctx.testId, kind: ctx.kind, category: ctx.category, source: ctx.source, platform: ctx.current?.platform, desktop: undefined });
     if (!parsed.success) {
         const seen = new Set<string>();
         for (const issue of parsed.error.issues) {

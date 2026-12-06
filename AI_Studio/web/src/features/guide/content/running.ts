@@ -211,7 +211,7 @@ export const running: Topic[] = [
         what: "Test an Android app on an emulator, or on a real phone through a runner.",
         why: "You check a phone app, not only a website.",
         steps: [
-            step("Ask your admin to set up the Android tools once. Settings, then Mobile testing, shows Ready.", "Mobile testing"),
+            step("Your admin sets up the Android tools once: Mobile tooling on this computer shows Ready.", "Mobile tooling on this computer"),
             step("Open Settings, then Mobile app, and choose Change.", "Settings", "Mobile app", "Change"),
             step("Enter the app's package name (its unique name on Android), or upload an .apk file."),
             step("Choose Explore with AI, or import phone tests with Import on Test scripts.", "Explore with AI", "Import", "Test scripts"),

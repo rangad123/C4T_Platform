@@ -145,15 +145,15 @@ export function ProjectGeneral({ id }: { id: string }) {
 }
 
 /**
- * The app the project tests (round 37): the address for web, the .apk or Google Play link for Android, the .ipa or App Store link
- * for iOS. An older project with several platforms shows each of them.
+ * The app the project tests (round 37): the address for web, the .apk or Google Play link for Android, the bundle id for iOS. An older
+ * project with several platforms shows each of them.
  */
 function AppSection({ id, platforms, canEdit }: { id: string; platforms: Platform[]; canEdit: boolean }) {
     const details = useFetch<AppDetails>(`/projects/${id}/app-details`);
     const [draft, setDraft] = useState<AppDraft>(EMPTY_APP_DRAFT);
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
-    const dirty = JSON.stringify(draft) !== JSON.stringify(EMPTY_APP_DRAFT) && (Boolean(draft.webUrl.trim()) || Boolean(draft.apk) || Boolean(draft.ipa) || (draft.androidHow === "link" && Boolean(draft.playStoreUrl.trim())) || (draft.iosHow === "link" && Boolean(draft.appStoreUrl.trim())));
+    const dirty = JSON.stringify(draft) !== JSON.stringify(EMPTY_APP_DRAFT) && (Boolean(draft.webUrl.trim()) || Boolean(draft.apk) || Boolean(draft.iosBundleId.trim()) || (draft.androidHow === "link" && Boolean(draft.playStoreUrl.trim())));
     const save = async () => {
         for (const pl of platforms) {
             const problem = appDraftProblem(pl, draft, { required: false });

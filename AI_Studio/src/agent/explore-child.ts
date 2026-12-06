@@ -223,6 +223,8 @@ export async function runExplore(m: ChildExplore, io: { send(m: FromChild): Prom
             // The phone attached to this computer (adb, or an emulator it starts). A plugged-in phone only when the runner's owner allowed it.
             const realPhone = (m.explore.request as { runnerPhone?: { realPhone?: boolean } }).runnerPhone?.realPhone === true;
             ctx.openDevice = (opts) => openLocalDeviceSession({ ...opts, ...(realPhone ? {} : { noRealPhone: true }), env: io.env ?? process.env });
+            // The tests it made are checked by running them here too: on the same terms.
+            if (!realPhone) ctx.executor = { ...executor, execute: (a, b, e, o) => executor.execute(a, b, e.mobile ? { ...e, mobile: { ...e.mobile, noRealPhone: true } } : e, o) };
         }
         if (mode === "agent") {
             await runAgentObjective(ctx, m.explore.request as unknown as AgentOnRunnerRequest, { post: io.post, signal: io.signal });

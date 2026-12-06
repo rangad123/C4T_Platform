@@ -19,8 +19,9 @@ import { ResultRequest, type AgentPhase, type HelloResponse, type RejectRequest,
 import { enginesOf, type BrowserInUse, type BrowserLaunch, type BrowserSetup } from "./browser-setup.js";
 import { withDeviceLock } from "../engine/mobile/emulator.js";
 import { iosCapabilityProblem } from "../engine/mobile/ios-capability.js";
-import { withSimulatorLock } from "../engine/mobile/ios-runner.js";
+import { defaultXcrun, shutdownLeftSimulator, withSimulatorLock } from "../engine/mobile/ios-runner.js";
 import { MobileTargetSchema, SIMULATOR_NAME } from "../engine/mobile/target.js";
+import { NO_REAL_PHONE } from "../engine/mobile/device/choose.js";
 import { scriptRefusal } from "../engine/desktop/policy.js";
 import { desktopUnavailableReason } from "../engine/desktop/probe.js";
 import type { LiveRunEvent, ScriptInput, ScriptRun } from "../engine/validation/runner.js";
@@ -61,7 +62,7 @@ const RESULT_ATTEMPTS = 6;
 
 /** Errors that mean the machine, not the test, is the problem. */
 const NO_BROWSER = BROWSER_NOT_INSTALLED; // one classification with the browser preflight
-const NO_REPORT = /produced no report|could not be started|No Android device is set up|No iOS simulator|iOS simulator tool|simulator tool|did not finish starting|iOS tests can only run|iOS session could not be started/i;
+const NO_REPORT = /produced no report|could not be started|No Android device is set up|No iOS simulator|iOS simulator tool|simulator tool|did not finish starting|iOS tests can only run|iOS session could not be started|does not exist on this Mac/i;
 
 export interface TaskRunnerDeps {
     client: PlatformClient;
@@ -641,6 +642,8 @@ export class TaskRunner {
             clearTimeout(timer);
             stopWatch();
             if (outcome.kind !== "result") proc.kill(); // sweep whatever the runner left behind
+            // A simulator is not in the killed process tree: the one this run booted is shut down here (the run wrote down its udid).
+            if (runtime === "ios" && outcome.kind !== "result") await shutdownLeftSimulator(dir, defaultXcrun(this.deps.env));
             return { outcome, watchdogFired, overLimit, output: proc.output };
             } finally {
                 await guard?.close().catch(() => undefined);
@@ -854,8 +857,12 @@ export class TaskRunner {
         let avd: string;
         let cliPath = seam;
         let manageEmulator = !seam;
+        // "Use my connected phone" off: the owner's phones are not this run's devices at all (the run itself never picks one either).
+        const noRealPhone = m.realPhone === false;
+        const devices = (android?.devices ?? []).filter((d) => !noRealPhone || d.emulator);
         if (m.deviceSerial) {
             const device = android?.devices.find((d) => d.serial === m.deviceSerial);
+            if (noRealPhone && device && !device.emulator) return { error: NO_REAL_PHONE };
             if (!device || device.state !== "device") return { error: `The Android device ${m.deviceSerial} is not connected to this agent or is not ready (state: ${device?.state ?? "not found"}).` };
             if (!/^[A-Za-z0-9._:-]{1,80}$/.test(m.deviceSerial)) return { error: "The device serial has characters the agent does not accept." };
             avd = m.avd ?? device.model ?? "device";
@@ -865,15 +872,16 @@ export class TaskRunner {
             const avds = android?.avds ?? [];
             avd = m.avd ?? avds[0] ?? "";
             // A ready phone is enough without any emulator: the run chooses the device and says which one it used (mobile/device/choose.ts).
-            const phoneReady = (android?.devices ?? []).some((d) => d.state === "device" && !d.emulator);
+            const phoneReady = devices.some((d) => d.state === "device" && !d.emulator);
             const named = m.runsOn?.kind === "phone" || m.runsOn?.kind === "explored" || (m.exploredOn !== undefined && !m.exploredOn.emulator && (m.runsOn === undefined || m.runsOn.kind === "auto"));
-            if (!avd && !phoneReady) return { error: "No Android emulator or device is set up on this agent." };
+            // An emulator that is already running is a device too (the run uses it as it is), as the platform counts it when it sends the task.
+            if (!avd && !devices.some((d) => d.state === "device")) return { error: noRealPhone && android?.devices.some((d) => !d.emulator) ? NO_REAL_PHONE : "No Android emulator or device is set up on this agent." };
             if (avd && !avds.includes(avd)) {
                 if (!(named || (phoneReady && !m.avd))) return { error: `The emulator "${avd}" does not exist on this agent (available: ${avds.join(", ") || "none"}).` };
                 avd = "";
             }
         }
-        return { descriptor: { target: target.data, avd, manageEmulator, where: "the runner's computer", ...(cliPath ? { cliPath } : {}), ...(m.keepEmulator !== undefined ? { keepEmulator: m.keepEmulator } : {}) } };
+        return { descriptor: { target: target.data, avd, manageEmulator, where: "the runner's computer", ...(cliPath ? { cliPath } : {}), ...(m.keepEmulator !== undefined ? { keepEmulator: m.keepEmulator } : {}), ...(noRealPhone ? { noRealPhone } : {}) } };
     }
 
     /**

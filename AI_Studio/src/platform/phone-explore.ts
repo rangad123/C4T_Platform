@@ -6,6 +6,7 @@ import type { MobileTarget } from "../engine/mobile/target.js";
 import { NO_PACKAGE } from "../engine/mobile/explore/pipeline.js";
 import { agentServiceOf } from "./agent-services.js";
 import { chooseDeviceHost, hostDeviceProblem, localDeviceProblem } from "./agent-device.js";
+import { oldRunnerPhoneProblem } from "./agent-routing.js";
 import { callerIdOf, sessionHosts } from "./agent-record.js";
 import { currentActor } from "./auth/actor.js";
 import { HttpError } from "./http-error.js";
@@ -24,7 +25,7 @@ export function assertPhoneExploration(projectId: string, mobile: MobileTarget |
         const caller = callerIdOf(currentActor());
         const own = caller ? svc.ownRunner(caller, projectId) : undefined;
         if (!own?.online || !own.agent) return;
-        const why = exploreProblem(own.agent, "mobile") ?? hostDeviceProblem({ ...own.agent, personal: true, allowRealPhone: own.token.allowRealPhone });
+        const why = exploreProblem(own.agent, "mobile") ?? hostDeviceProblem({ ...own.agent, personal: true, allowRealPhone: own.token.allowRealPhone }) ?? oldRunnerPhoneProblem(own.agent.capabilities, own.token.allowRealPhone);
         if (why) throw runnerRefusal("RUNNER_CANNOT_RUN", why);
         return;
     }

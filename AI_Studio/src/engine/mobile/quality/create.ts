@@ -27,11 +27,11 @@ export async function createQualityTests(
     ctx: EngineContext,
     sink: GenerationSink,
     q: PhoneQualityPlan | undefined,
-    o: { appPackage: string; accessibility: boolean; summary: GenerationSummary },
+    o: { appPackage: string; accessibility: boolean; summary: GenerationSummary; /** Check ids (Q-01...) a stopped creation of the same plan already made. */ made?: ReadonlySet<string> },
 ): Promise<number> {
     let made = 0;
     for (const t of q?.tests ?? []) {
-        if (t.kind === "accessibility" && !o.accessibility) continue;
+        if ((t.kind === "accessibility" && !o.accessibility) || o.made?.has(t.id)) continue;
         try {
             const key = await sink.nextTestKey("MOB");
             const spec = TestSpecSchema.parse({ ...t.draft, testId: key });

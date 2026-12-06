@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../src/config.js";
 import { runMobileScripts, type MobileRunEnv, type UsedDevice } from "../src/engine/validation/mobile-runner.js";
 import { PHONE_INFRA_PREFIX } from "../src/engine/mobile/device/infra.js";
+import { NO_REAL_PHONE } from "../src/engine/mobile/device/choose.js";
 import type { ScriptInput } from "../src/engine/validation/runner.js";
 
 const FAKE_ADB = path.join(REPO_ROOT, "tests/fixtures/fake-adb.mjs");
@@ -59,6 +60,7 @@ interface Case {
     target?: Partial<MobileRunEnv["target"]>;
     avd?: string;
     manageEmulator?: boolean;
+    noRealPhone?: boolean;
     scripts?: ScriptInput[];
     behaviour?: Record<string, { times: number; error: string }>;
 }
@@ -96,6 +98,7 @@ async function run(c: Case) {
         sourceEnv,
         cliPath: stub,
         manageEmulator: c.manageEmulator ?? true,
+        ...(c.noRealPhone ? { noRealPhone: true } : {}),
         keepEmulator: true,
         log: (m) => log.push(m),
         onDevice: (d) => void used.push(d),
@@ -163,6 +166,34 @@ describe("the device a phone run uses", () => {
         expect(r.runs[0]!.error).toBe(`${PHONE_INFRA_PREFIX}No phone with the app is connected and no emulator is set up on this computer. Plug in a phone with USB debugging on and the app installed, or create an emulator.`);
         expect(r.observed).toEqual([]);
         expect(r.emulatorStarted).toBe(false);
+    }, 60_000);
+
+    it("an emulator that does not start is the phone's problem, never a failing test (no repair is tried)", async () => {
+        // The "emulator program" here exits at once, as an emulator with a missing system image does.
+        const r = await run({ devices: "none" });
+        expect(r.emulatorStarted).toBe(true);
+        expect(r.runs[0]!.status).toBe("error");
+        expect(r.runs[0]!.error).toMatch(new RegExp(`^${PHONE_INFRA_PREFIX}The Android emulator could not be started: The emulator exited while starting`));
+        expect(r.observed).toEqual([]);
+    }, 60_000);
+
+    it("“Use my connected phone” off (a person's runner): their phone is neither used nor asked anything; the emulator is", async () => {
+        const r = await run({ devices: "both", noRealPhone: true });
+        expect(r.runs.map((x) => x.status)).toEqual(["passed"]);
+        expect(r.observed[0]!.env.MOBILE_UDID).toBe("emulator-5554");
+        expect(r.observed[0]!.env.MOBILE_DEVICE_KIND).toBeUndefined();
+        expect(r.adb.some((c) => c.startsWith("R58M12ABCDE:"))).toBe(false);
+        // A stand-in runner (no emulator managed here) is held to it too.
+        const stand = await run({ devices: "both", manageEmulator: false, noRealPhone: true, target: { runsOn: { kind: "phone", serial: "R58M12ABCDE" } } });
+        expect(stand.observed[0]!.env.MOBILE_UDID).toBe("emulator-5554");
+        expect(stand.adb.some((c) => c.startsWith("R58M12ABCDE:"))).toBe(false);
+    }, 60_000);
+
+    it("“Use my connected phone” off and no emulator: the plain refusal, and nothing ran", async () => {
+        const r = await run({ devices: "phone", avd: "", noRealPhone: true });
+        expect(r.runs[0]!.error).toBe(`${PHONE_INFRA_PREFIX}${NO_REAL_PHONE}`);
+        expect(r.observed).toEqual([]);
+        expect(r.adb.some((c) => c.startsWith("R58M12ABCDE:"))).toBe(false);
     }, 60_000);
 
     it("a stand-in runner with no choice made keeps the device it was given (the platform's own tests, as before)", async () => {

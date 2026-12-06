@@ -18,7 +18,7 @@ import path from "node:path";
 import { CHILD_ENV_ALLOW, type ScriptInput, type ScriptRun } from "../validation/runner.js";
 import { failAll, freePort, MOBILE_ENV_ALLOW, runTaqwrightCli } from "../validation/mobile-runner.js";
 import { IOS_CONFIG, IOS_ENV_ALLOW, iosChildEnv } from "./ios-config.js";
-import { chooseSimulator, parseSimctlDevices, type Simulator } from "./ios-simulators.js";
+import { chooseSimulator, parseSimctlDevices, UDID, type Simulator } from "./ios-simulators.js";
 import type { MobileTarget } from "./target.js";
 
 export const DEFAULT_IOS_TEST_TIMEOUT_MS = 180_000;
@@ -106,7 +106,7 @@ const why = (r: { stderr: string; stdout: string }): string => (r.stderr || r.st
  * Find the simulator to use and make sure it is running. Throws an Error with a plain sentence when that is not possible.
  * Boots only a simulator that is shut down; shuts down (in `stop`) only one it booted, by the udid it recorded.
  */
-export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, opts: { signal?: AbortSignal; bootTimeoutMs?: number; log?: (m: string) => void } = {}): Promise<SimulatorHandle> {
+export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, opts: { signal?: AbortSignal; bootTimeoutMs?: number; log?: (m: string) => void; onBoot?: (udid: string) => Promise<void> } = {}): Promise<SimulatorHandle> {
     const log = opts.log ?? (() => undefined);
     const listed = await xcrun(["simctl", "list", "devices", "-j"], 30_000);
     if (!listed.ok) throw new Error(`Xcode's simulator tool did not answer (${why(listed) || "xcrun simctl failed"}). Check that Xcode is installed and its license accepted.`);
@@ -133,6 +133,7 @@ export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, 
         const b = await xcrun(["simctl", "boot", sim.udid], 60_000);
         if (!b.ok) throw new Error(`The simulator ${sim.name} could not be started (${why(b) || "simctl boot failed"}).`);
         booted = true;
+        await opts.onBoot?.(sim.udid).catch(() => undefined); // only a note for clean-up after a kill: never a reason to fail
     }
     const shutdown = async () => void (await xcrun(["simctl", "shutdown", sim.udid], 60_000));
     try {
@@ -147,6 +148,22 @@ export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, 
         if (booted) await shutdown();
         throw e;
     }
+}
+
+/** Where a run writes the udid of a simulator it booted (in its scratch folder). Left there after the run's own shutdown: shutting a simulator down twice is harmless. */
+export const BOOTED_SIMULATOR_FILE = "booted-simulator.txt";
+
+/**
+ * After a run that was killed before it could clean up (cancelled, over its time limit, crashed): shut down the simulator it booted. Killing the
+ * run's processes does not stop a simulator (it runs under the Mac's simulator service), so without this it would stay running. Only the udid the
+ * run wrote down at boot is shut down; nothing when the run booted none or kept it (keepSimulator).
+ */
+export async function shutdownLeftSimulator(scratchDir: string, xcrun: Xcrun): Promise<void> {
+    const file = path.join(scratchDir, BOOTED_SIMULATOR_FILE);
+    const udid = (await fs.readFile(file, "utf8").catch(() => "")).trim();
+    if (!UDID.test(udid)) return;
+    await xcrun(["simctl", "shutdown", udid], 60_000);
+    await fs.rm(file, { force: true });
 }
 
 /** Taqwright/Appium errors that mean the iOS session never started (driver missing, WebDriverAgent could not be built, no such device). */
@@ -177,7 +194,9 @@ export async function runIosScripts(scratchDir: string, scripts: ScriptInput[], 
         let handle: SimulatorHandle | undefined;
         if (managed) {
             try {
-                handle = await ensureSimulator(wanted, env.xcrun ?? defaultXcrun(source), { signal: opts.signal, ...(opts.bootTimeoutMs !== undefined ? { bootTimeoutMs: opts.bootTimeoutMs } : {}), log: env.log });
+                // A simulator this run boots is written down at once: if the run is killed (cancel, time limit), the agent shuts it down (shutdownLeftSimulator).
+                const onBoot = env.keepSimulator ? undefined : (udid: string) => fs.writeFile(path.join(scratchDir, BOOTED_SIMULATOR_FILE), udid);
+                handle = await ensureSimulator(wanted, env.xcrun ?? defaultXcrun(source), { signal: opts.signal, ...(opts.bootTimeoutMs !== undefined ? { bootTimeoutMs: opts.bootTimeoutMs } : {}), log: env.log, ...(onBoot ? { onBoot } : {}) });
             } catch (e) {
                 if (opts.signal?.aborted) throw e;
                 return failAll(scripts, e instanceof Error ? e.message : String(e));

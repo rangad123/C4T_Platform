@@ -117,8 +117,15 @@ export function androidSummary(a: Capabilities["android"]): { state: "no-tools" 
 /**
  * Why this machine cannot run an adapter's scripts, in plain words, or undefined when it can. Web and API scripts both run in
  * Playwright, so both need an installed browser (the protocol says an empty list means web and API tests cannot run).
+ * `realPhone`: its owner turned on "Use my connected phone"; otherwise only its emulators count for phone tests (and the run is told so).
  */
-export function capabilityProblem(adapter: { id: string; label?: string; runtime: string; needs: RunnerNeeds }, caps: Capabilities): string | undefined {
+/** A runner program from before phone runs carried the switch would use the plugged-in phone in a run or an exploration's check run. */
+export function oldRunnerPhoneProblem(caps: Pick<Capabilities, "android" | "realPhoneRuns">, realPhone: boolean | undefined): string | undefined {
+    const phone = caps.android?.devices.some((d) => d.state === "device" && !d.emulator) === true;
+    return phone && realPhone !== true && caps.realPhoneRuns !== true ? "its runner program is too old to keep your own phone out of the run (update the runner)" : undefined;
+}
+
+export function capabilityProblem(adapter: { id: string; label?: string; runtime: string; needs: RunnerNeeds }, caps: Capabilities, o: { realPhone?: boolean } = {}): string | undefined {
     const needs = adapter.needs;
     if (adapter.runtime === "playwright" || needs.browsers?.length) {
         if (caps.browsers.length === 0) return caps.browserNote ? `it has no browser ready (${caps.browserNote.replace(/\.$/, "")})` : "it has no browsers installed (run `npx playwright install` on that machine)";
@@ -126,9 +133,12 @@ export function capabilityProblem(adapter: { id: string; label?: string; runtime
         if (missing.length) return missing.includes("chromium") && caps.browserNote ? `it has no browser ready (${caps.browserNote.replace(/\.$/, "")})` : `it has no ${missing.join(" or ")} browser installed`;
     }
     if (needs.android) {
-        const android = androidSummary(caps.android);
+        const phone = caps.android?.devices.some((d) => d.state === "device" && !d.emulator) === true;
+        const android = androidSummary(o.realPhone === true || !caps.android ? caps.android : { ...caps.android, devices: caps.android.devices.filter((d) => d.emulator) });
         if (android.state === "no-tools") return "it has no Android tools (adb) installed";
-        if (!android.canRun) return "it has no Android phone connected and no emulator set up";
+        if (!android.canRun) return phone && o.realPhone !== true ? "it has no emulator set up, and “Use my connected phone” is off for it" : "it has no Android phone connected and no emulator set up";
+        const old = oldRunnerPhoneProblem(caps, o.realPhone);
+        if (old) return old;
     }
     // A Mac with Xcode, an iOS simulator and the Appium XCUITest driver (one rule, shared with the agent itself).
     if (needs.ios) {

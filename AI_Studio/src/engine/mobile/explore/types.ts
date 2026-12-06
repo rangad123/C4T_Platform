@@ -40,8 +40,6 @@ export interface ExploreLimits {
     plateauActions?: number;
     /** This many actions in a row without a new screen make the explorer ask the AI once which untried action is most promising. */
     aiStallActions?: number;
-    /** Most items of one list opened per screen (a feed is never opened item by item). */
-    maxListItems?: number;
     /** Model calls kept for planning the test ideas after the exploration. */
     reserveModelCalls?: number;
 }
@@ -53,7 +51,7 @@ export type ExploreDepth = PhoneDepth;
  * The limits of the map explorer for each depth. Screens, actions, minutes, ideas and AI calls are the numbers the person is told
  * (phone-settings.ts DEPTHS); the rest are how the explorer gets there. The exploration usually ends earlier, on a plateau.
  */
-export function depthLimits(depth: ExploreDepth): ExploreLimits & Required<Pick<ExploreLimits, "plateauActions" | "aiStallActions" | "maxListItems" | "reserveModelCalls">> {
+export function depthLimits(depth: ExploreDepth): ExploreLimits & Required<Pick<ExploreLimits, "plateauActions" | "aiStallActions" | "reserveModelCalls">> {
     const d = DEPTHS[depth];
     const by = <T>(quick: T, standard: T, thorough: T): T => (depth === "quick" ? quick : depth === "standard" ? standard : thorough);
     return {
@@ -69,7 +67,6 @@ export function depthLimits(depth: ExploreDepth): ExploreLimits & Required<Pick<
         maxIdeas: d.ideas,
         plateauActions: by(50, 80, 150),
         aiStallActions: by(25, 40, 60),
-        maxListItems: by(2, 3, 4),
         reserveModelCalls: by(6, 10, 15),
     };
 }
@@ -140,7 +137,7 @@ export interface MobileScreen {
 
 /** One thing the AI did that a written test can repeat. The element is described by how a test finds it, never by position. */
 export type RecordedAction =
-    | { kind: "tap"; screen: string; label: string; loc?: Locator }
+    | { kind: "tap"; screen: string; label: string; loc?: Locator; /** The element was inside a view that scrolls: a test scrolls until it shows. */ inList?: true }
     | { kind: "type"; screen: string; label: string; loc?: Locator; /** Harmless test data or a {{credentials.*}} placeholder; never a real secret. */ text: string }
     | { kind: "scroll"; direction: "up" | "down" | "left" | "right" }
     | { kind: "back" }
@@ -163,6 +160,11 @@ export interface Edge {
     unreliable?: true;
     /** How often the explorer replayed the edge to reach a screen, and how often that failed. */
     replays?: { ok: number; failed: number };
+    /**
+     * The edge the explorer had arrived by on `from` when it took this one. Screens of one shape can be several pages (the App info of two apps):
+     * a test reaches `from` the way the explorer did (candidates.ts recordedWay). Graphs from before it have none: the shortest way is used.
+     */
+    after?: string;
 }
 
 /** What kind of control an edge's action used (map explorer). */

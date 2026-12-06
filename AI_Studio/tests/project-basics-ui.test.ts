@@ -125,7 +125,7 @@ describe("Create a project", () => {
         expect((await api("GET", `/api/projects/${id}/testing-agents`)).body.agents.sort()).toEqual(["accessibility", "test-generation"]);
     });
 
-    it("asks for the phone app by platform: a file, a store link, or later; a bad link is refused", async () => {
+    it("asks for the phone app by platform: an Android file, a store link, or later, an iPhone app's bundle id; a bad one is refused", async () => {
         await visit("#/create");
         await page.getByLabel("Project name").fill("Gift app");
         await page.getByRole("radio", { name: /^Android/ }).check();
@@ -146,15 +146,37 @@ describe("Create a project", () => {
         await page.waitForURL((u) => /^#\/projects\/[^/]+$/.test(u.hash));
         const id = byName("Gift app")!.id as string;
         expect((await api("GET", `/api/projects/${id}/app-details`)).body.android).toMatchObject({ appPackage: "com.example.gifts", playStoreUrl: "https://play.google.com/store/apps/details?id=com.example.gifts" });
-        // iOS: the same three ways, with an App Store link.
+        // iOS: the bundle id the runs need (no app file and no store link: iOS tests run the app already on the simulator). A bad one is
+        // refused before anything is created; a good one is the project's Mobile app setting.
         await visit("#/create");
+        await page.getByLabel("Project name").fill("Gift iPhone app");
         await page.getByRole("radio", { name: /^iOS/ }).check();
+        await page.getByRole("radio", { name: /^Code/ }).check();
         const ios = page.getByTestId("app-ios");
-        await pwExpect(ios.getByRole("radio", { name: "Upload an .ipa" })).toBeChecked();
-        await ios.getByRole("radio", { name: "App Store link" }).check();
-        await pwExpect(page.getByLabel("Link to the app on the App Store")).toBeVisible();
-        await ios.getByRole("radio", { name: "Add it later" }).check();
-        await pwExpect(page.getByLabel("Link to the app on the App Store")).toHaveCount(0);
+        await pwExpect(ios.getByRole("radio")).toHaveCount(0);
+        await pwExpect(ios.locator("input[type=file]")).toHaveCount(0);
+        await ios.getByLabel("Bundle id (optional)").fill("not a bundle id");
+        await page.getByRole("button", { name: "Create project" }).click();
+        await pwExpect(page.getByText(/A bundle id looks like com\.example\.App/)).toBeVisible();
+        expect(byName("Gift iPhone app")).toBeUndefined();
+        await ios.getByLabel("Bundle id (optional)").fill("com.example.Gifts");
+        await page.getByRole("button", { name: "Create project" }).click();
+        await page.waitForURL((u) => /^#\/projects\/[^/]+$/.test(u.hash));
+        const iosId = byName("Gift iPhone app")!.id as string;
+        expect((await api("GET", `/api/projects/${iosId}/app-details`)).body.ios.bundleId).toBe("com.example.Gifts");
+    });
+
+    it("takes an .aab where an .apk goes: the server converts it, or says in words why it cannot", async () => {
+        await visit("#/create");
+        await page.getByLabel("Project name").fill("Bundle app");
+        await page.getByRole("radio", { name: /^Android/ }).check();
+        await page.getByRole("radio", { name: /^Code/ }).check();
+        const bundle = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(40), Buffer.from("base/manifest/AndroidManifest.xml BundleConfig.pb"), Buffer.alloc(60)]);
+        await page.getByTestId("app-android").locator("#app-apk").setInputFiles({ name: "gifts.aab", mimeType: "application/octet-stream", buffer: bundle });
+        await page.getByRole("button", { name: "Create project" }).click();
+        // This computer has no bundletool (TAQWRIGHT_HOME points nowhere): the project is made and the server's own refusal is shown.
+        await pwExpect(page.getByText(/The project was created, but the app file was not saved: This is an Android App Bundle \(\.aab\)/)).toBeVisible();
+        expect(byName("Bundle app")).toBeDefined();
     });
 });
 

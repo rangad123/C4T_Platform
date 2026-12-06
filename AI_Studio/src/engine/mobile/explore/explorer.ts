@@ -12,6 +12,7 @@ import { escalateRoute, noteRouteActions, withRoute } from "../../llm/routing.js
 import { LlmNotConfiguredError } from "../../llm/provider.js";
 import type { Shot } from "../../frames/shoot.js";
 import type { DeviceAction, DeviceSession, ScreenElement, ScreenSnapshot } from "../device/types.js";
+import { scrollContent } from "../device/uiautomator.js";
 import { changedSince, describeScreen, type DescribeInput } from "./describe.js";
 import { snapshotSavingsEvent, type SnapshotTotals } from "../../snapshots/compact.js";
 import { compactSnapshotsOn } from "../../snapshots/setting.js";
@@ -557,7 +558,7 @@ export function recordOf(action: DeviceAction, el: ScreenElement | undefined, sc
             if (!el) return undefined;
             const stored = storeElements(snap, secrets)[snap.elements.indexOf(el)];
             const base = { screen: screenId, label: labelOf(el), ...(stored?.loc ? { loc: stored.loc } : {}) };
-            return action.kind === "tap" ? { kind: "tap", ...base } : { kind: "type", ...base, text: action.text };
+            return action.kind === "tap" ? { kind: "tap", ...base, ...(scrollContent(snap.elements)[snap.elements.indexOf(el)] ? { inList: true as const } : {}) } : { kind: "type", ...base, text: action.text };
         }
         case "scroll":
             return { kind: "scroll", direction: action.direction };

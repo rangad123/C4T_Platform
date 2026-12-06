@@ -106,12 +106,15 @@ describe("start-up time", () => {
             ["shell", "date", "+%s"],
             ["shell", "getprop", "ro.sf.lcd_density"],
             ["shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", "com.example.shop"],
-            ["shell", "am", "start", "-S", "-W", "-n", "com.example.shop/.MainActivity"],
+            // Quoted for the phone's shell, which would expand an inner class's `$` (`.Main$Settings`).
+            ["shell", "am", "start", "-S", "-W", "-n", "'com.example.shop/.MainActivity'"],
+            ["shell", "am", "start", "-S", "-W", "-n", "'com.example.shop/.Main$Settings'"],
         ];
         const bad = [
             ["logcat"], ["logcat", "-c"], ["logcat", "-d", "-b", "all", "-b", "system", "-v", "epoch", "-t", "1"], ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1;reboot"],
             ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1", "-f", "/sdcard/x"], ["shell", "date", "-s", "2020"], ["shell", "cmd", "package", "uninstall", "com.x.y"],
             ["shell", "am", "start", "-n", "com.x/.Y"], ["shell", "am", "start", "-S", "-W", "-n", "com.x/.Y;reboot"], ["shell", "am", "start", "-S", "-W", "-a", "android.intent.action.VIEW"],
+            ["shell", "am", "start", "-S", "-W", "-n", "com.example.shop/.Main$Settings"], ["shell", "am", "start", "-S", "-W", "-n", "'com.x/.Y'$(id)''"], ["shell", "am", "start", "-S", "-W", "-n", "'com.x/.Y"],
             ["shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", "bad pkg"],
         ];
         for (const a of ok) expect(allowedCommand(a), a.join(" ")).toBe(true);
@@ -339,6 +342,21 @@ describe("check tests and plan families", () => {
         expect(tests.map((t) => [t.id, t.kind, t.title])).toEqual([["Q-01", "accessibility", "Accessibility of “Shop”"]]);
         expect(couldNotWrite.map((c) => c.title)).toEqual(["The app does not stop responding on “Hidden”", "Accessibility of “Hidden”"]);
         expect(couldNotWrite[0]!.reason).toMatch(/could not be reached again/);
+    });
+
+    it("a Standard exploration's finding six screens deep is written, and every screen it found is checked", () => {
+        const screens = Array.from({ length: 7 }, (_, i) => ({ id: `S${i + 1}`, title: `Screen ${i + 1}`, package: PKG, kind: "other" as const, elements: [], visits: 1, hasForm: false, scrollable: false }));
+        const edges = screens.slice(1).map((s, i) => ({ id: `T${i + 1}`, from: `S${i + 1}`, to: s.id, prelude: [], action: { kind: "tap" as const, screen: `S${i + 1}`, label: `Next ${i + 1}`, loc: { by: "text" as const, value: `Next ${i + 1}` } } }));
+        const deep: MobileAppModel = { ...model, screens, edges, coverage: { depth: "standard", screens: 7, activitiesSeen: [], actions: 6, aiCalls: 0, actionsTried: 6, actionsLeft: 0, stop: "explored", stoppedBecause: "done", unreliableEdges: 0 } };
+        const found: PhoneQualityPlan = { crashes: [], accessibility: [{ screen: "S7", title: "Screen 7", checked: 3, issues: [issue] }], notes: [] };
+        const { tests, couldNotWrite } = qualityTests(deep, found, { appPackage: PKG });
+        expect(couldNotWrite).toEqual([]);
+        expect((tests[0]!.draft as { steps: Array<{ action: string }> }).steps.filter((x) => x.action === "click")).toHaveLength(6);
+        // Accessibility is checked on every new screen of a 150-screen exploration, not only the first 30.
+        const c = new QualityCollector({ ctx: { config: {} as never, llm: scriptedPhoneModel([]), emit: () => undefined }, session: {} as DeviceSession });
+        const hooks = c.hooks();
+        for (let i = 0; i < 150; i++) hooks.onNewScreen!({ package: PKG, width: 360, height: 640, elements: [], fingerprint: "f", keyboard: false, outsideApp: false }, { id: `S${i + 1}`, title: `Screen ${i + 1}` });
+        expect(c.accessibility).toHaveLength(150);
     });
 
     it("families have exact counts; phone accessibility is listed only when Accessibility is switched on", () => {

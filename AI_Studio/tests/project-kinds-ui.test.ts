@@ -313,6 +313,17 @@ describe("the tabs follow the project's kind", () => {
         // An agent project with its agents chosen has no Runs place (W3 review M4); one with no choice saved keeps it.
         await pwExpect.poll(() => runsHint(legacy)).toBe("Every exploration and every run of tests");
     });
+
+    it("device farms run Android only: an iOS project's Mobile app has no Device farm part, an Android project's has", async () => {
+        for (const [id, farm] of [[code, 1], [mixed, 0]] as const) {
+            await visit(routes.projectSettings(id, "mobile"));
+            const row = page.getByTestId("setting-mobile");
+            await row.getByRole("button", { name: "Change mobile app", exact: true }).click();
+            await pwExpect(row.locator(".setting-body")).toBeVisible();
+            await page.waitForLoadState("networkidle");
+            await pwExpect(row.getByTestId("device-farm")).toHaveCount(farm);
+        }
+    });
 });
 
 describe("the project header sits above the tabs on every place", () => {

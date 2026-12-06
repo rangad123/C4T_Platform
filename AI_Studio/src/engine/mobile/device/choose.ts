@@ -37,7 +37,11 @@ export interface ChoiceInput {
     canStartEmulator?: boolean | undefined;
     /** Where the run happens, for the sentence: "this computer" (default) or the runner's name. */
     where?: string | undefined;
+    /** A person's runner whose owner did not turn on "Use my connected phone": only emulators, never a real phone. */
+    noRealPhone?: boolean | undefined;
 }
+
+export const NO_REAL_PHONE = "This computer's owner has not allowed their connected phone to be used. Set up an emulator on it, or its owner can turn on “Use my connected phone” for their runner in Settings.";
 
 export const CHOICE_WORDS = {
     noDevice: "No phone with the app is connected and no emulator is set up on this computer. Plug in a phone with USB debugging on and the app installed, or create an emulator.",
@@ -56,20 +60,21 @@ export function ranOnSentence(d: Extract<RunDevice, { kind: "phone" | "emulator"
 /** The pure rule. */
 export function chooseDevice(i: ChoiceInput): RunDevice {
     const where = i.where ?? "this computer";
-    const ready = i.devices.filter((d) => d.state === "device");
+    const devices = i.noRealPhone ? i.devices.filter((d) => d.emulator) : i.devices;
+    const ready = devices.filter((d) => d.state === "device");
     const runsOn = effectiveRunsOn({ runsOn: i.runsOn, exploredOn: i.exploredOn });
     let lead = "";
 
     // 1. what the project chose
     const named = runsOn.kind === "phone" ? { serial: runsOn.serial, model: runsOn.model } : runsOn.kind === "explored" && i.exploredOn ? { serial: i.exploredOn.serial, model: i.exploredOn.model } : undefined;
     if (named) {
-        const d = i.devices.find((x) => x.serial === named.serial);
+        const d = devices.find((x) => x.serial === named.serial);
         if (d && d.state === "device") {
             const how = runsOn.kind === "explored" ? "the phone the AI explored on" : "the phone chosen for this project";
             if (d.emulator) return { kind: "emulator", serial: d.serial, why: `Phone tests run on the emulator ${d.serial}, ${runsOn.kind === "explored" ? "the one the AI explored on" : "the device chosen for this project"}.` };
             return { kind: "phone", serial: d.serial, model: d.model ?? named.model, why: `Phone tests run on ${words({ serial: d.serial, model: d.model ?? named.model })}, ${how}, on ${where}.` };
         }
-        const reason = !d ? `is not connected to ${where}` : d.state === "unauthorized" ? "has not allowed USB debugging from this computer" : `is ${d.state === "offline" ? "offline" : `not ready (${d.state})`}`;
+        const reason = !d ? (i.devices.some((x) => x.serial === named.serial) ? "may not be used (“Use my connected phone” is off)" : `is not connected to ${where}`) : d.state === "unauthorized" ? "has not allowed USB debugging from this computer" : `is ${d.state === "offline" ? "offline" : `not ready (${d.state})`}`;
         lead = `${CHOICE_WORDS.notConnected({ serial: named.serial, model: d?.model ?? named.model }, reason)} `;
     }
 
@@ -80,7 +85,7 @@ export function chooseDevice(i: ChoiceInput): RunDevice {
         if (i.avd && i.canStartEmulator !== false) return { kind: "emulator", avd: i.avd, why: say(`Phone tests run on the emulator ${i.avd}.`) };
         if (running) return { kind: "emulator", serial: running.serial, why: say(`Phone tests run on the emulator ${running.serial} that is already running.`) };
         if (i.avd) return { kind: "emulator", avd: i.avd, why: say(`Phone tests run on the emulator ${i.avd}.`) };
-        return { kind: "none", problem: say(CHOICE_WORDS.noDevice) };
+        return { kind: "none", problem: say(i.noRealPhone && i.devices.some((d) => !d.emulator) ? NO_REAL_PHONE : CHOICE_WORDS.noDevice) };
     };
 
     if (runsOn.kind === "emulator") return emulatorChoice();
@@ -115,7 +120,8 @@ export async function pickRunDevice(i: PickInput): Promise<{ device: RunDevice; 
     }
     const runsOn = effectiveRunsOn({ runsOn: i.runsOn, exploredOn: i.exploredOn });
     const namedReady = (runsOn.kind === "phone" || runsOn.kind === "explored") && devices.some((d) => d.state === "device" && d.serial === (runsOn.kind === "phone" ? runsOn.serial : i.exploredOn?.serial));
-    if (i.appPackage && runsOn.kind !== "emulator" && !namedReady) {
+    // Without "Use my connected phone" the person's phones are not even asked (chooseDevice never picks them).
+    if (i.appPackage && runsOn.kind !== "emulator" && !namedReady && !i.noRealPhone) {
         for (const d of devices) {
             if (d.state !== "device" || d.emulator) continue;
             const a = i.adb.forSerial(d.serial).forReadiness();

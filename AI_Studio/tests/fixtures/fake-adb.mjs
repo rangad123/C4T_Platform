@@ -831,7 +831,7 @@ function shell(args) {
         case "am": {
             if (rest[0] === "start") {
                 // am start -S -W -n PKG/.Activity: a cold start, timed
-                const comp = rest[rest.length - 1];
+                const comp = rest[rest.length - 1].replace(/^'(.*)'$/, "$1"); // the phone's shell takes the quotes off
                 const pkg = comp.split("/")[0];
                 if (pkg !== app.pkg) {
                     out("Error: Activity not started, unable to resolve Intent\n");

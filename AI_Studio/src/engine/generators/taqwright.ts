@@ -25,8 +25,10 @@ import { PHONE_START_IMPORT, phoneStartHooks } from "../mobile/device/start-scri
 type StepLocator = NonNullable<Extract<Step, { action: "click" }>["locator"]>;
 
 /** The `getBy*` call of a locator's own strategy (no number, no fallbacks). */
-function baseLocator(l: Pick<StepLocator, "by" | "value" | "role">, value: (v: string) => string = expr): string {
+function baseLocator(l: Pick<StepLocator, "by" | "value" | "role" | "exact">, value: (v: string) => string = expr): string {
     const v = value(l.value ?? "");
+    // Taqwright matches the whole text by default; `exact: false` (a script written from a test case) matches part of it.
+    const part = l.exact === false ? ", { exact: false }" : "";
     switch (l.by) {
         case "role":
             return l.value
@@ -35,9 +37,9 @@ function baseLocator(l: Pick<StepLocator, "by" | "value" | "role">, value: (v: s
         case "label":
             return `mobile.getByLabel(${v})`;
         case "text":
-            return `mobile.getByText(${v})`;
+            return `mobile.getByText(${v}${part})`;
         case "placeholder":
-            return `mobile.getByPlaceholder(${v})`;
+            return `mobile.getByPlaceholder(${v}${part})`;
         case "testId":
             return `mobile.getByTestId(${value(l.value ?? "")})`;
         case "css":

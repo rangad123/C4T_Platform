@@ -16,10 +16,12 @@ import { buildPlan, chooseIdeas, ideaScenarios, MIN_IDEAS } from "../src/engine/
 import { EXPLORE_SYSTEM, PLAN_SYSTEM, SCREEN_CLOSE, SCREEN_OPEN } from "../src/engine/mobile/explore/prompts.js";
 import { DATA_CHANGING_WORDS, dialogButtons, FORBIDDEN_WORDS, judgeAction, LoopGuard, StallGuard } from "../src/engine/mobile/explore/safety.js";
 import { screenKeyOf } from "../src/engine/mobile/explore/screens.js";
+import { readAuthScreen } from "../src/engine/mobile/explore/signin.js";
 import { buildSpec } from "../src/engine/mobile/explore/spec-builder.js";
 import { cleanAppText, looksLikeOrders } from "../src/engine/mobile/explore/text.js";
 import { DEFAULT_LIMITS, PASSWORD_PLACEHOLDER, USERNAME_PLACEHOLDER, type MobileAppModel } from "../src/engine/mobile/explore/types.js";
 import { planFamilies, planFound, planTotal } from "../src/engine/planning/preview.js";
+import { runMobileGeneration } from "../src/engine/mobile/explore/pipeline.js";
 import { MemoryDevice, shopApp, SHOP, type AppDef } from "./fixtures/memory-device.js";
 import { parseScreen, scriptedPhoneModel, type Intent } from "./fixtures/phone-model.js";
 
@@ -207,6 +209,31 @@ describe("the safety filter", () => {
         expect(judge("Sign up", { screen: [pw] }).ok).toBe(false);
         expect(judge("Search", { id: "search_submit" }).ok).toBe(true);
     });
+    it("judges a row without a label of its own by the plain texts inside it (a settings row)", () => {
+        const row = (index: number, top: number, title: string, summary = "") => [
+            el(index, { cls: "LinearLayout", bounds: [0, top, 360, top + 60] }),
+            el(index + 1, { cls: "TextView", id: "title", text: title, clickable: false, bounds: [16, top + 8, 300, top + 30] }),
+            ...(summary ? [el(index + 2, { cls: "TextView", id: "summary", text: summary, clickable: false, bounds: [16, top + 32, 300, top + 52] })] : []),
+        ];
+        const settings = snap([...row(0, 100, "Notifications", "Sounds and badges"), ...row(3, 160, "Sign out"), ...row(5, 220, "Delete my data"), ...row(7, 280, "Upgrade to Pro")]);
+        const tap = (i: number) => judgeAction({ kind: "tap", index: i }, settings, { allowDataChanges: true });
+        expect(tap(0).ok).toBe(true);
+        expect(tap(3)).toMatchObject({ ok: false, why: "sign-in", message: "Skipped “Sign out” because signing out would end the session the exploration uses" });
+        expect(tap(5)).toMatchObject({ ok: false, why: "destructive" });
+        expect(tap(7)).toMatchObject({ ok: false, why: "payment" });
+        // With data changes off, such a row is judged by its texts too: "Save changes" is a data change, "Notifications" is not.
+        const form = snap([...row(0, 100, "Notifications"), ...row(2, 160, "Save changes")]);
+        expect(judgeAction({ kind: "tap", index: 0 }, form, { allowDataChanges: false }).ok).toBe(true);
+        expect(judgeAction({ kind: "tap", index: 2 }, form, { allowDataChanges: false })).toMatchObject({ ok: false, why: "data-change" });
+    });
+    it("an address or promo code field is part of a form, not a one-time sign-in code to ask a person for", () => {
+        const field = (index: number, text: string, id = "") => el(index, { cls: "EditText", editable: true, text, id, bounds: [0, index * 60, 360, index * 60 + 50] });
+        const address = snap([field(0, "Street", "street"), field(1, "City", "city"), field(2, "ZIP code", "zip_code"), el(3, { text: "Next", bounds: [0, 200, 360, 250] })]);
+        expect(readAuthScreen(address).kind).toBe("none");
+        expect(readAuthScreen(snap([field(0, "Promo code"), el(1, { text: "Apply", bounds: [0, 60, 360, 110] })])).kind).toBe("none");
+        expect(readAuthScreen(snap([field(0, "", "postal_code")])).kind).toBe("none");
+        expect(readAuthScreen(snap([field(0, "Verification code"), el(1, { text: "Verify", bounds: [0, 60, 360, 110] })])).kind).toBe("code");
+    });
     it("lets the AI only leave a payment or deletion screen, never go on", () => {
         const payment = [el(1, { text: "Payment", clickable: false }), el(2, { text: "Continue", id: "next" }), el(3, { text: "Cancel", id: "cancel" })];
         const take = (i: number) => judgeAction({ kind: "tap", index: i }, snap(payment, { activity: "PaymentActivity" }), { allowDataChanges: true });
@@ -362,6 +389,12 @@ describe("how a test finds an element", () => {
         expect(chooseLocator(bare, [bare]).note).toMatch(/no name/);
         const clock = n({ text: "12:30" });
         expect(chooseLocator(clock, [clock]).loc).toBeUndefined();
+    });
+    it("never finds an element by app text that reads like a {{placeholder}} (the test would look for other words)", () => {
+        const greeting = n({ cls: "TextView", text: "Hello {{name}}" });
+        expect(chooseLocator(greeting, [greeting]).loc).toBeUndefined();
+        const tagged = n({ cls: "TextView", text: "Hello {{name}}", id: "greeting" });
+        expect(chooseLocator(tagged, [tagged]).loc).toEqual({ by: "testId", value: "greeting" });
     });
     it("judges ids and text", () => {
         expect(isStableId("login_button")).toBe(true);
@@ -734,6 +767,31 @@ describe("counting the plan", () => {
         expect(both.find((f) => f.id === "journeys")?.count).toBe(0);
         expect(both.some((f) => f.needs === "mobile")).toBe(true);
         expect(planFound(stub).screens).toBe(model.screens.length);
+    });
+    it("continuing a stopped creation never makes a phone test or check a second time", async () => {
+        const { model } = await exploreShop([{ tap: "Products" }, { tap: "Product 1" }, { back: true }, { back: true }, { tap: "Cart" }, { finish: true }]);
+        const { candidates, dropped } = buildCandidates(model);
+        const { chosen } = await chooseIdeas(context(scriptedPhoneModel([])).ctx, model, candidates, new ModelBudget(10), 25);
+        const phone = buildPlan(model, chosen, dropped);
+        expect(phone.ideas.length).toBeGreaterThan(1);
+        const check = (id: string) => ({ id, kind: "startup" as const, title: `Check ${id}`, reason: "Seen while exploring", draft: { ...phone.ideas[0]!.draft, title: `Check ${id}`, source: { scenarioId: id, origin: "exploration" } } });
+        phone.quality = { crashes: [], accessibility: [], notes: [], tests: [check("Q-01"), check("Q-02")] };
+        const stub = { url: "android-app://x", origin: "android-app://x", siteType: "android app", purpose: "", features: [], pages: [], navigation: [], apis: [], authentication: { required: false, mechanisms: [], loggedIn: false }, journeys: [], externalDependencies: [], documentedTestCases: [], stats: { pagesVisited: 0, pagesSkipped: 0, apisFound: 0, durationMs: 0 }, mobile: model };
+        const plan = { version: 1 as const, createdAt: "now", model: stub, scenarios: ideaScenarios(phone), analysed: true, specBaseTrusted: false, accessReach: [], apiAccess: [], warnings: [], mobile: phone };
+        // The stopped creation made the first idea's test and the first check.
+        const carried = [phone.ideas[0]!.draft, phone.quality.tests![0]!.draft].map((d, i) => ({ handle: { id: `t${i}`, testId: `MOB-00${i}` }, spec: { ...d, testId: `MOB-00${i}` }, framework: "taqwright", hasResult: false }));
+        const made: string[] = [];
+        let n = 10;
+        const sink = {
+            phase: async () => undefined,
+            counters: async () => undefined,
+            saveModel: async () => undefined,
+            nextTestKey: async () => `MOB-0${++n}`,
+            createTest: async (a: { spec: { testId: string; source?: { scenarioId?: string } } }) => (made.push(a.spec.source?.scenarioId ?? ""), { id: a.spec.testId, testId: a.spec.testId }),
+            saveScript: async () => "script",
+        };
+        await runMobileGeneration(context(scriptedPhoneModel([])).ctx, { targets: ["mobile"], plan, carry: carried } as never, sink as never);
+        expect(made).toEqual([...phone.ideas.slice(1).map((i) => i.id), "Q-02"]);
     });
 });
 

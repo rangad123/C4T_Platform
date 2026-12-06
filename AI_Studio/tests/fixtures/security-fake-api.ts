@@ -304,7 +304,7 @@ export class SecurityFake {
             // saved, as routes/agent-inputs.ts answers it.
             if (method === "GET" && rest === "agent-inputs")
                 return { body: { applies: false, application: null, signIn: { username: null, hasPassword: false, hasTotpSecret: false }, apiAccess: { hasToken: false, oauth2: null }, openApiUrl: null, allowMutatingApiTests: false, keepThumbnails: true, cleanupAfter: true, requirements: { active: 0 }, agents: null, missing: [] } };
-            if (method === "GET" && rest === "app-details") return { body: { webUrl: null, android: { apk: null, appPackage: null, playStoreUrl: null }, ios: { ipa: null, bundleId: null, appStoreUrl: null } } };
+            if (method === "GET" && rest === "app-details") return { body: { webUrl: null, android: { apk: null, appPackage: null, playStoreUrl: null }, ios: { bundleId: null } } };
             if (method === "GET" && rest === "schedules") return { body: { serverTime: new Date().toISOString(), timezone: { name: "UTC", utcOffsetMinutes: 0 }, schedulerEnabled: false, schedules: [] } };
             // Frameworks is a part of Settings > General (shown as its summary row): the platform's standard settings.
             if (method === "GET" && rest === "framework-settings") {

@@ -20,6 +20,7 @@ import type { AgentConfig } from "../src/agent/config.js";
 import { memoryLogger } from "../src/agent/log.js";
 import { REPO_ROOT } from "../src/config.js";
 import { renderScript } from "../src/engine/generators/index.js";
+import { NO_REAL_PHONE } from "../src/engine/mobile/device/choose.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
 import type { FileRef, TaskOffer, WireRun } from "../src/agent-protocol/schema.js";
 import { startCleanupApp, type CleanupApp } from "./fixtures/cleanup-app.js";
@@ -149,6 +150,13 @@ function startAgent(fake: FakePlatform, over: Partial<AgentConfig> = {}, extra: 
     };
 }
 
+/** An empty file where the probe looks for adb (AITP_ADB_PATH); the probe's `exec` answers for it. */
+const pretendAdb = () => {
+    const f = path.join(tmp, "pretend-adb");
+    fs.writeFileSync(f, "");
+    return f;
+};
+
 const waitFor = async (what: string, cond: () => boolean, ms = 30_000) => {
     const end = Date.now() + ms;
     while (!cond()) {
@@ -221,13 +229,15 @@ describe("an agent running real tests for a fake platform", () => {
         expect(r.runs.map((x) => [x.testId, x.status])).toEqual([["WEB-001", "passed"], ["WEB-002", "failed"], ["API-001", "passed"]]);
 
         // a passing web script leaves its proof (a screenshot and the recording) and its compact passing-run record, no trace; an API script nothing
-        expect(runOf(r, "WEB-001").artifacts.map((a) => a.kind).sort()).toEqual(["evidence", "screenshot", "video"]);
+        // No video since V9 (runner.ts Playwright config): a recording shows every value on screen and cannot be masked.
+        expect(runOf(r, "WEB-001").artifacts.map((a) => a.kind).sort()).toEqual(["evidence", "screenshot"]);
         expect(runOf(r, "API-001").artifacts).toEqual([]);
 
-        // the failing one has its screenshot, trace and video (and evidence) as uploaded files
+        // the failing one has its screenshot and trace (and evidence) as uploaded files; no video since V9 (see above)
         const failed = runOf(r, "WEB-002");
         const kinds = failed.artifacts.map((x) => x.kind);
-        expect(kinds).toEqual(expect.arrayContaining(["screenshot", "trace", "video"]));
+        expect(kinds).toEqual(expect.arrayContaining(["screenshot", "trace"]));
+        expect(kinds).not.toContain("video");
         expect(failed.error).toMatch(/Nothing like this|toBeVisible/);
         expect(failed.failedStepIndex).toBeGreaterThanOrEqual(0);
         expect(failed.steps.length).toBeGreaterThan(0);
@@ -241,7 +251,6 @@ describe("an agent running real tests for a fake platform", () => {
         expect(bytesOf(fake, t.taskId, failed.artifacts.find((x) => x.kind === "screenshot")!.ref).subarray(0, 4).equals(PNG)).toBe(true);
         const trace = bytesOf(fake, t.taskId, failed.artifacts.find((x) => x.kind === "trace")!.ref);
         expect(Object.keys(unzipSync(new Uint8Array(trace))).length).toBeGreaterThan(0); // a real, readable zip
-        expect(bytesOf(fake, t.taskId, failed.artifacts.find((x) => x.kind === "video")!.ref).subarray(0, 4).toString("hex")).toBe("1a45dfa3"); // WebM
         const evidence = failed.artifacts.find((x) => x.kind === "evidence");
         if (evidence) expect(JSON.parse(bytesOf(fake, t.taskId, evidence.ref).toString("utf8"))).toBeTruthy();
 
@@ -656,11 +665,11 @@ describe("mobile tasks (stand-in CLI, no emulator)", () => {
     beforeAll(async () => {
         fake = new FakePlatform(5883, { token: TOKEN });
         await fake.start();
-        // A pretend adb that lists one phone, so the agent has a device to select.
+        // A pretend adb that lists one phone, so the agent has a device to select (found where the phone tools are looked for: toolchain.ts adbPath).
         const probe = new CapabilityProbe({
-            env: { ANDROID_AVD_HOME: avdHome(), TAQWRIGHT_HOME: path.join(tmp, "no-taqwright") },
+            env: { ANDROID_AVD_HOME: avdHome(), TAQWRIGHT_HOME: path.join(tmp, "no-taqwright"), AITP_ADB_PATH: pretendAdb() },
             browsers: () => [],
-            exec: async (_file, args) => (args[0] === "version" ? "Android Debug Bridge" : args[0] === "devices" ? "List of devices attached\nR58M12ABCDE\tdevice usb:1-1 model:Pixel_7 transport_id:2\n" : undefined),
+            exec: async (_file, args) => (args[0] === "devices" ? "List of devices attached\nR58M12ABCDE\tdevice usb:1-1 model:Pixel_7 transport_id:2\n" : undefined),
         });
         a = startAgent(fake, { concurrency: 2 }, { env: { MOBILE_RUNNER_CLI: FAKE_CLI, ANDROID_AVD_HOME: avdHome(), AITP_AGENT_TOKEN: TOKEN }, probe });
         await waitFor("hello", () => fake.hellos.length > 0);
@@ -686,7 +695,8 @@ describe("mobile tasks (stand-in CLI, no emulator)", () => {
         const bad = runOf(r, "MOB-002");
         expect(bad.status).toBe("failed");
         expect(bad.steps[0]!.error).toMatch(/toBeVisible/);
-        expect(bad.artifacts.map((x) => x.kind).sort()).toEqual(["screenshot", "trace", "video"]);
+        // No video since V9 (mobile-runner.ts CONFIG video: "off"): a recording shows every value on screen and cannot be masked.
+        expect(bad.artifacts.map((x) => x.kind).sort()).toEqual(["screenshot", "trace"]);
         expect(bytesOf(fake, task.taskId, bad.artifacts.find((x) => x.kind === "screenshot")!.ref).subarray(1, 4).toString()).toBe("PNG");
 
         // the runner saw the cached APK, the emulator name and nothing of the agent's own settings
@@ -718,6 +728,14 @@ describe("mobile tasks (stand-in CLI, no emulator)", () => {
         expect(observed().env.MOBILE_UDID).toBe("R58M12ABCDE");
     }, 90_000);
 
+    it("keeps the person's own phone out when “Use my connected phone” is off", async () => {
+        const task = offer("taqwright", mobileScripts().slice(0, 1), { baseUrl: "android-app://com.android.settings" }, { mobile: { appPackage: "com.android.settings", deviceSerial: "R58M12ABCDE", realPhone: false }, workers: 1, timeoutMs: 60_000 });
+        fake.enqueue({ offer: task });
+        const r = await fake.result(task.taskId, 60_000);
+        expect(r).toMatchObject({ ok: false, runs: [] });
+        expect(r.error).toBe(NO_REAL_PHONE);
+    }, 60_000);
+
     it("says plainly when the phone or the emulator is not there", async () => {
         const phone = offer("taqwright", mobileScripts().slice(0, 1), {}, { mobile: { appPackage: "com.android.settings", deviceSerial: "NOT-HERE" } });
         const avd = offer("taqwright", mobileScripts().slice(0, 1), {}, { mobile: { appPackage: "com.android.settings", avd: "Missing_AVD" } });
@@ -729,4 +747,71 @@ describe("mobile tasks (stand-in CLI, no emulator)", () => {
         expect(ra!.error).toMatch(/The emulator "Missing_AVD" does not exist on this agent \(available: Pixel_Test\)/);
         expect(rn!.error).toMatch(/no mobile app settings/);
     }, 60_000);
+});
+
+describe.skipIf(process.platform === "win32")("a mobile task on a runner with the person's phone and an emulator, “Use my connected phone” off (fake adb)", () => {
+    let fake: FakePlatform;
+    let a: Running;
+    beforeAll(async () => {
+        // Port 9902: lane F of the mobile bug hunt (2026-12-06).
+        fake = new FakePlatform(9902, { token: TOKEN });
+        await fake.start();
+        const avds = path.join(tmp, "switch-avd");
+        fs.mkdirSync(avds, { recursive: true });
+        fs.writeFileSync(path.join(avds, "Pixel_Test.ini"), "target=android-34\n");
+        // The fake adb lists a real phone (R58M12ABCDE, with the app) and a running emulator. It sits where the Android SDK's adb is, as a
+        // wrapper with its settings inside: the run's own process gets only the Android variables, so it finds it there too.
+        const sdk = path.join(tmp, "switch-sdk");
+        fs.mkdirSync(path.join(sdk, "platform-tools"), { recursive: true });
+        const fakeEnv = { AITP_FAKE_DEVICES: "both", AITP_FAKE_APP: "shop", AITP_FAKE_STATE: path.join(tmp, "switch-adb.json") };
+        const q = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+        fs.writeFileSync(path.join(sdk, "platform-tools", "adb"), `#!/bin/sh\n${Object.entries(fakeEnv).map(([k, v]) => `export ${k}=${q(v)}`).join("\n")}\nexec ${q(process.execPath)} ${q(path.join(REPO_ROOT, "tests/fixtures/fake-adb.mjs"))} "$@"\n`, { mode: 0o755 });
+        const env = { MOBILE_RUNNER_CLI: FAKE_CLI, ANDROID_AVD_HOME: avds, AITP_AGENT_TOKEN: TOKEN, ANDROID_HOME: sdk, AITP_ADB_PATH: "", TAQWRIGHT_HOME: path.join(tmp, "no-taqwright") };
+        a = startAgent(fake, { concurrency: 1 }, { env, probe: new CapabilityProbe({ env, browsers: () => [] }) });
+        await waitFor("hello", () => fake.hellos.length > 0);
+    }, 60_000);
+    afterAll(async () => {
+        await a?.stop();
+        await fake?.stop();
+    });
+
+    it("runs on the emulator even though the project named the phone", async () => {
+        const task = offer("taqwright", [script(spec("MOB-001", "Network settings are listed", "mobile", [{ action: "assert", check: "visible", locator: { by: "text", value: "Network & internet" } }]), "taqwright")], { baseUrl: "android-app://com.example.shop" }, { mobile: { appPackage: "com.example.shop", avd: "Pixel_Test", runsOn: { kind: "phone", serial: "R58M12ABCDE" }, realPhone: false }, workers: 1, timeoutMs: 60_000 });
+        fake.enqueue({ offer: task });
+        const r = await fake.result(task.taskId, 60_000);
+        expect(r.error).toBeUndefined();
+        expect(JSON.parse(fs.readFileSync(OBSERVED, "utf8")).env.MOBILE_UDID).toBe("emulator-5554");
+    }, 90_000);
+});
+
+describe("a mobile task on a runner whose only device is a running emulator (no emulator files listed)", () => {
+    let fake: FakePlatform;
+    let a: Running;
+    beforeAll(async () => {
+        // Port 9801: outside the ranges above (lane A of the mobile bug hunt, 2026-12-06).
+        fake = new FakePlatform(9801, { token: TOKEN });
+        await fake.start();
+        const noAvds = path.join(tmp, "no-avds");
+        fs.mkdirSync(noAvds, { recursive: true });
+        // The emulator runs (started by Android Studio under another AVD folder, or in a container), so adb lists it ready; no AVD file is here.
+        const probe = new CapabilityProbe({
+            env: { ANDROID_AVD_HOME: noAvds, TAQWRIGHT_HOME: path.join(tmp, "no-taqwright"), AITP_ADB_PATH: pretendAdb() },
+            browsers: () => [],
+            exec: async (_file, args) => (args[0] === "devices" ? "List of devices attached\nemulator-5554\tdevice product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 transport_id:1\n" : undefined),
+        });
+        a = startAgent(fake, { concurrency: 1 }, { env: { MOBILE_RUNNER_CLI: FAKE_CLI, ANDROID_AVD_HOME: noAvds, AITP_AGENT_TOKEN: TOKEN }, probe });
+        await waitFor("hello", () => fake.hellos.length > 0);
+    }, 60_000);
+    afterAll(async () => {
+        await a?.stop();
+        await fake?.stop();
+    });
+
+    it("runs the tests (the platform counts a ready emulator as a device, and so does the runner)", async () => {
+        const task = offer("taqwright", [script(spec("MOB-001", "Network settings are listed", "mobile", [{ action: "assert", check: "visible", locator: { by: "text", value: "Network & internet" } }]), "taqwright")], { baseUrl: "android-app://com.android.settings" }, { mobile: { appPackage: "com.android.settings" }, workers: 1, timeoutMs: 60_000 });
+        fake.enqueue({ offer: task });
+        const r = await fake.result(task.taskId, 60_000);
+        expect(r.error).toBeUndefined();
+        expect(r.ok).toBe(true);
+    }, 90_000);
 });

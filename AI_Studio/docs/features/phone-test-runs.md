@@ -49,7 +49,8 @@ copies run by the platform. The resolved screen is kept with the project's app (
 Before a run on a known device: online and authorized, the screen on (woken once if off) and not locked, the app installed for the current user, its
 launcher resolvable, the test helper (UiAutomator2) present (a note when not yet installed, with the Xiaomi switch), and the battery (stop below 10%
 without a charger, a note below 20%). A failed pre-flight stops the run before any test starts; every test gets "The phone could not run the test:
-<reason>". Read-only except waking the screen.
+<reason>". Read-only except waking the screen. An emulator the run had to start and that did not start is said the same way ("The phone could not
+run the test: The Android emulator could not be started: ..."), never as a failing test.
 
 ## Problems of the phone during a run
 

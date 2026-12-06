@@ -152,6 +152,10 @@ describe("what an edited test may contain", () => {
         expect(r.spec!.testId).toBe("WEB-001");
         expect(r.spec!.kind).toBe("web");
         expect(r.spec!.source.origin).toBe("manual");
+        // The platform (which device family runs it) is the stored test's too: a request cannot send it to an iOS simulator.
+        expect(r.spec!.platform).toBeUndefined();
+        const kept = checkSpecInput(web([nav], { platform: "ios" }), ctx({ current: { ...r.spec!, platform: "android" } }));
+        expect(kept.spec!.platform).toBe("android");
     });
 
     it("names the step and says what is missing, in plain words", () => {

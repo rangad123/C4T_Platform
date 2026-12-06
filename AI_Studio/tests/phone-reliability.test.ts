@@ -18,6 +18,7 @@ import { loadConfig, REPO_ROOT } from "../src/config.js";
 import type { LlmClient } from "../src/engine/llm/provider.js";
 import { renderWithAdapter } from "../src/engine/frameworks/index.js";
 import { openLocalDeviceSession } from "../src/engine/mobile/device/session.js";
+import { PHONE_INFRA_PREFIX } from "../src/engine/mobile/device/infra.js";
 import { explore, ModelBudget } from "../src/engine/mobile/explore/explorer.js";
 import { buildCandidates } from "../src/engine/mobile/explore/candidates.js";
 import { buildPlan, chooseIdeas } from "../src/engine/mobile/explore/planner.js";
@@ -148,7 +149,8 @@ describe("a clean start before each phone test", () => {
         tq({ log: p.log, observed: p.observed });
         const runs = await runMobileScripts(path.join(tmp, "scratch-b"), tests, { target: { appPackage: PKG, grantPermissions: ["android.permission.CAMERA"] }, avd: "Pixel_Test", cliPath: FAKE_TQ, manageEmulator: false });
         expect(runs.map((r) => r.status)).toEqual(["error", "error"]);
-        expect(runs[0]!.error).toBe("The phone could not be prepared for this test, so it did not run: the permission Camera (android.permission.CAMERA) could not be granted; check that the app asks for it.");
+        // Labelled as the phone's problem, so the validator reports it as it is and never sends it to a repair (validator.ts classifyFailedRun).
+        expect(runs[0]!.error).toBe(`${PHONE_INFRA_PREFIX}The phone could not be prepared for this test, so it did not run: the permission Camera (android.permission.CAMERA) could not be granted; check that the app asks for it.`);
         expect(calls(p.log).some((c) => c.startsWith("taqwright"))).toBe(false);
     });
 

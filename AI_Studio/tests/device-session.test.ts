@@ -482,6 +482,21 @@ describe("faults of the phone are plain words, and are never a verdict", { timeo
         await expect(start({ signal: done.signal })).rejects.toThrow(/stopped/);
     });
 
+    it("the app a session installed on a person's own phone is removed when the session is stopped, not only when it is closed", async () => {
+        fake({ devices: "phone" });
+        // The phone does not have the app yet: the session installs it from the app file.
+        fs.writeFileSync(stateFile, JSON.stringify({ devices: [{ serial: "R58M12ABCDE", state: "device", emulator: false, model: "Pixel_7" }], installed: [NOTES], fg: null, app: null, dumps: 0, injected: [], typed: [], taps: [], killed: false, log: [] }));
+        const apk = path.join(dir, `shop-${n}.apk`);
+        fs.writeFileSync(apk, "not a real app file");
+        const ac = new AbortController();
+        const s = await start({ apkPath: apk, removeInstalledApp: true, signal: ac.signal });
+        expect((state() as { installed?: string[] }).installed).toContain(SHOP);
+        // How a runner ends a session: the stop signal first, then close (agent/device-task.ts). Close waits for the clean-up.
+        ac.abort();
+        await s.close();
+        expect((state() as { uninstalled?: string[] }).uninstalled).toEqual([SHOP]);
+    });
+
     it("one session at a time uses the device: a second waits until the first is closed", async () => {
         fake();
         const first = await start();

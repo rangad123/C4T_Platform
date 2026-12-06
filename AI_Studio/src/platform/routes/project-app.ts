@@ -1,21 +1,21 @@
 /**
  * The app a project tests (round 37; project-app.ts):
  *
- *   GET  /api/projects/:id/app-details            → { webUrl, android: { apk, appPackage, playStoreUrl }, ios: { ipa, bundleId, appStoreUrl } }
- *   PUT  /api/projects/:id/app-details            { webUrl?, playStoreUrl?, appStoreUrl?, clearIpa? } → the same answer
- *   POST /api/projects/:id/app-details/ipa?filename=   the .ipa as the raw body → the same answer
+ *   GET  /api/projects/:id/app-details            → { webUrl, android: { apk, appPackage, playStoreUrl }, ios: { bundleId } }
+ *   PUT  /api/projects/:id/app-details            { webUrl?, playStoreUrl?, iosBundleId? } → the same answer
  *
  * The .apk keeps its own upload (POST /api/projects/:id/mobile-app/apk). A Google Play link also sets the Android package when none
- * is set yet, since the link names it. Uploaded apps are stored and never opened or run on the server.
+ * is set yet, since the link names it. The iOS bundle id is saved in the Mobile app setting, where iOS runs read it (an iPhone app is the one
+ * already installed on the simulator: no app file or store link is taken).
  */
 import { z } from "zod";
 import { isAppUri } from "../../engine/desktop/target.js";
-import type { MobileTarget } from "../../engine/mobile/target.js";
+import { IOS_BUNDLE_ID, type MobileTarget } from "../../engine/mobile/target.js";
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db.js";
 import { HttpError } from "../http-error.js";
 import { assertAllowedTarget } from "../net-guard.js";
-import { appStoreLink, ipaKey, looksLikeIpa, MAX_IPA_BYTES, NOT_AN_IPA, playStoreLink, ProjectAppStore, shownFileName } from "../project-app.js";
+import { playStoreLink, ProjectAppStore } from "../project-app.js";
 import type { Repo } from "../repo.js";
 import type { FastifyInstance } from "fastify";
 import { parsePlain } from "./project-settings.js";
@@ -53,12 +53,12 @@ export async function checkedWebUrl(raw: string): Promise<string> {
 export const AppDetailsBody = z.object({
     webUrl: z.string().max(2000).optional(),
     playStoreUrl: z.string().max(500).nullable().optional(),
-    appStoreUrl: z.string().max(500).nullable().optional(),
+    iosBundleId: z.string().max(200).optional(),
 });
 export type AppDetailsInput = z.infer<typeof AppDetailsBody>;
 
-export async function checkedAppDetails(body: AppDetailsInput): Promise<{ webUrl?: string; play?: { url: string; appPackage: string } | null; appStore?: string | null }> {
-    const out: { webUrl?: string; play?: { url: string; appPackage: string } | null; appStore?: string | null } = {};
+export async function checkedAppDetails(body: AppDetailsInput): Promise<{ webUrl?: string; play?: { url: string; appPackage: string } | null; iosBundleId?: string }> {
+    const out: { webUrl?: string; play?: { url: string; appPackage: string } | null; iosBundleId?: string } = {};
     if (body.webUrl !== undefined && body.webUrl.trim()) out.webUrl = await checkedWebUrl(body.webUrl);
     if (body.playStoreUrl !== undefined) {
         if (body.playStoreUrl === null || !body.playStoreUrl.trim()) out.play = null;
@@ -68,13 +68,10 @@ export async function checkedAppDetails(body: AppDetailsInput): Promise<{ webUrl
             out.play = r;
         }
     }
-    if (body.appStoreUrl !== undefined) {
-        if (body.appStoreUrl === null || !body.appStoreUrl.trim()) out.appStore = null;
-        else {
-            const r = appStoreLink(body.appStoreUrl);
-            if ("error" in r) throw new HttpError(400, r.error);
-            out.appStore = r.url;
-        }
+    const bundle = body.iosBundleId?.trim();
+    if (bundle) {
+        if (!IOS_BUNDLE_ID.test(bundle)) throw new HttpError(400, "A bundle id looks like com.example.App: words of letters, digits and hyphens joined by dots.");
+        out.iosBundleId = bundle;
     }
     return out;
 }
@@ -90,19 +87,20 @@ export function registerProjectAppRoutes(d: ProjectAppDeps) {
         return {
             webUrl: url && !isAppUri(url) && /^https?:/i.test(url) ? url : null,
             android: { apk: m?.apkPath ? (m.apkPath.split(/[\\/]/).pop() ?? "app.apk") : null, appPackage: m?.appPackage ?? null, playStoreUrl: row.playStoreUrl },
-            ios: { ipa: row.iosApp, bundleId: m?.iosBundleId ?? null, appStoreUrl: row.appStoreUrl },
+            ios: { bundleId: m?.iosBundleId ?? null },
         };
     };
 
     /** Saves checked details (create and update share this). */
     const apply = async (projectId: string, c: Awaited<ReturnType<typeof checkedAppDetails>>) => {
         if (c.webUrl) await d.setWebAddress(projectId, c.webUrl);
-        if (c.play !== undefined || c.appStore !== undefined) store.set(projectId, { ...(c.play !== undefined ? { playStoreUrl: c.play?.url ?? null } : {}), ...(c.appStore !== undefined ? { appStoreUrl: c.appStore } : {}) });
+        if (c.play !== undefined) store.set(projectId, { playStoreUrl: c.play?.url ?? null });
         // The link names the Android package: use it when the project has none yet (a package already set is never replaced).
         if (c.play) {
             const m = d.latestMobile(projectId);
             if (!m?.appPackage) await d.saveMobile(projectId, { ...(m ?? {}), appPackage: c.play.appPackage });
         }
+        if (c.iosBundleId) await d.saveMobile(projectId, { ...(d.latestMobile(projectId) ?? {}), iosBundleId: c.iosBundleId });
     };
 
     app.get("/api/projects/:id/app-details", async (req) => {
@@ -114,26 +112,7 @@ export function registerProjectAppRoutes(d: ProjectAppDeps) {
     app.put("/api/projects/:id/app-details", async (req) => {
         const { id } = req.params as { id: string };
         project(id);
-        const body = parsePlain(AppDetailsBody.extend({ clearIpa: z.boolean().optional() }).strict(), req.body);
-        const checked = await checkedAppDetails(body);
-        await apply(id, checked);
-        if (body.clearIpa) {
-            await p.store.delete(ipaKey(id)).catch(() => false);
-            store.set(id, { iosApp: null });
-        }
-        return answer(id);
-    });
-
-    app.post("/api/projects/:id/app-details/ipa", { bodyLimit: MAX_IPA_BYTES }, async (req) => {
-        const { id } = req.params as { id: string };
-        project(id);
-        await d.assertNoActiveJob(id);
-        const { filename } = z.object({ filename: z.string().max(200).default("app.ipa") }).parse(req.query);
-        if (!/\.ipa$/i.test(filename)) throw new HttpError(400, "The file name must end in .ipa");
-        const data = req.body as Buffer;
-        if (!Buffer.isBuffer(data) || !looksLikeIpa(data)) throw new HttpError(400, NOT_AN_IPA);
-        await p.store.put(ipaKey(id), data, { contentType: "application/octet-stream" });
-        store.set(id, { iosApp: { name: shownFileName(filename, "app.ipa"), bytes: data.length } });
+        await apply(id, await checkedAppDetails(parsePlain(AppDetailsBody.strict(), req.body)));
         return answer(id);
     });
 

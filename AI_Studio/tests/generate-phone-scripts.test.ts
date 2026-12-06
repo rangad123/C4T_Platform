@@ -91,6 +91,16 @@ describe("the model's phone script", () => {
         expect(bare.ok && bare.spec.source).toEqual({ origin: "manual", scenarioId: "TC-004" });
     });
 
+    it("a locator that matches part of the text says so in the script (Taqwright matches the whole text unless told)", () => {
+        expect(phoneScriptSystemPrompt()).toContain('add "exact": false to match part of it');
+        const r = phoneSpecFrom(steps({ action: "assert", check: "visible", locator: { by: "text", value: "Welcome", exact: false } }, { action: "fill", locator: { by: "placeholder", value: "Search", exact: false }, value: "shoes" }, GOOD.steps[2]), CASE, APP);
+        if (!r.ok) throw new Error(r.problems.join("; "));
+        const code = renderWithAdapter(r.spec, "taqwright", { baseUrl: "android-app://com.example.shop" }).content;
+        expect(code).toContain('mobile.getByText("Welcome", { exact: false })');
+        expect(code).toContain('mobile.getByPlaceholder("Search", { exact: false })');
+        expect(code).toContain('mobile.getByText("Sign in")');
+    });
+
     it("refuses what a phone test from a written case cannot be, in plain words", () => {
         const problem = (raw: string) => {
             const r = phoneSpecFrom(raw, CASE, APP);

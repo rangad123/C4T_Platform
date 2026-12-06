@@ -99,13 +99,16 @@ describe("a phone is held by one task at a time, across projects", () => {
     let a = "";
     let b = "";
     let agent: FakeAgent;
+    let rigToken = "";
 
     beforeAll(async () => {
         a = await newProject("t-cora", "Phones A");
         b = await newProject("t-cora", "Phones B");
         // Cora's own computer with two phones (round 45: a person's runner, used for their runs in every project).
         ownerId = await personOf("t-cora");
-        agent = await connect(personalRunner(platform, { ownerId, label: "Phone rig", realPhone: true }).secret, "phone-rig", defaultCaps({ ...android("ph1", "ph2") }), 4);
+        const rig = personalRunner(platform, { ownerId, label: "Phone rig", realPhone: true });
+        rigToken = rig.id;
+        agent = await connect(rig.secret, "phone-rig", defaultCaps({ ...android("ph1", "ph2") }), 4);
     });
 
     it("keeps a second task waiting for the same phone, lets other work past it, and releases it when the task ends", async () => {
@@ -161,6 +164,22 @@ describe("a phone is held by one task at a time, across projects", () => {
         expect(svc().store.reservations()).toEqual([]);
         expect(await pollOnce(agent, 4)).toBe(back);
         await finish(agent, back);
+    }, 20_000);
+
+    it("a phone test run counts the person's own phones only while “Use my connected phone” is on", async () => {
+        svc().store.setTokenSwitches(rigToken, { allowRealPhone: false });
+        try {
+            // Its only devices are the person's phones: no run is offered to it, and Settings says why.
+            const t = queue(a, "taqwright");
+            expect((await agent.poll(4)).status).toBe(204);
+            expect((await as("t-cora", "GET", "/api/me/runner")).body.runner.can.phone).toEqual({ ok: false, why: expect.stringMatching(/no emulator set up, and “Use my connected phone” is off/) });
+            svc().store.setTokenSwitches(rigToken, { allowRealPhone: true });
+            expect((await as("t-cora", "GET", "/api/me/runner")).body.runner.can.phone).toEqual({ ok: true });
+            expect(await pollOnce(agent, 4)).toBe(t);
+            await finish(agent, t);
+        } finally {
+            svc().store.setTokenSwitches(rigToken, { allowRealPhone: true });
+        }
     }, 20_000);
 
     it("reads the device from the offer: a named phone, an emulator, a simulator, or whichever the runner picks", () => {

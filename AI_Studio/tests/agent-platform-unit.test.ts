@@ -346,8 +346,16 @@ describe("what an agent needs to run an adapter", () => {
         expect(capabilityProblem(t, caps({ android: { adb: false, devices: [], avds: [] } }))).toMatch(/Android tools/);
         expect(capabilityProblem(t, caps({ android: { adb: true, devices: [], avds: [] } }))).toMatch(/no Android phone connected/);
         expect(capabilityProblem(t, caps({ android: { adb: true, devices: [{ serial: "R58", state: "unauthorized", emulator: false }], avds: [] } }))).toMatch(/no Android phone connected/);
-        expect(capabilityProblem(t, caps({ android: { adb: true, devices: [{ serial: "R58", state: "device", emulator: false }], avds: [] } }))).toBeUndefined();
+        const phoneOnly = caps({ android: { adb: true, devices: [{ serial: "R58", state: "device", emulator: false }], avds: [] }, realPhoneRuns: true });
+        expect(capabilityProblem(t, phoneOnly, { realPhone: true })).toBeUndefined();
+        // "Use my connected phone" off: the plugged-in phone does not count.
+        expect(capabilityProblem(t, phoneOnly)).toBe("it has no emulator set up, and “Use my connected phone” is off for it");
         expect(capabilityProblem(t, caps({ android: { adb: true, devices: [], avds: ["Pixel_7"] } }))).toBeUndefined();
+        // A runner that would drop the run's realPhone (runnerSwitches alone) gets no phone run while a phone is plugged in and the switch is off.
+        const old = caps({ android: { adb: true, devices: [{ serial: "R58", state: "device", emulator: false }], avds: ["Pixel_7"] }, runnerSwitches: true });
+        expect(capabilityProblem(t, old)).toBe("its runner program is too old to keep your own phone out of the run (update the runner)");
+        expect(capabilityProblem(t, old, { realPhone: true })).toBeUndefined();
+        expect(capabilityProblem(t, { ...old, realPhoneRuns: true })).toBeUndefined();
     });
     it("iOS needs a Mac with Xcode, an iOS simulator and the XCUITest driver, and Windows needs are refused plainly elsewhere", () => {
         const fake = { id: "x", runtime: "x", needs: { node: true, ios: true } };

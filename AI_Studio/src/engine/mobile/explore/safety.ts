@@ -175,8 +175,12 @@ export function judgeAction(action: DeviceAction, snap: ScreenSnapshot, ctx: Saf
     }
     const el = snap.elements.find((e) => e.index === action.index);
     if (!el) return refuse("invalid", "That element is not on the screen any more");
-    const label = labelOf(el);
+    // A tappable row or card without a label of its own is labelled by plain texts inside it (a settings row "Sign out"). Tapping it does
+    // what they say, so their short texts count for the forbidden words and signing out (longer text is content).
+    const inside = action.kind === "tap" && !el.text && !el.desc ? snap.elements.filter((x) => x !== el && !x.clickable && !x.editable && (x.text || x.desc).length <= 40 && x.bounds[0] >= el.bounds[0] && x.bounds[1] >= el.bounds[1] && x.bounds[2] <= el.bounds[2] && x.bounds[3] <= el.bounds[3]) : [];
+    const label = labelOf(inside.find((x) => x.text || x.desc) ?? el);
     const words = elementWords(el);
+    const shown = [el, ...inside].map(elementWords).join(" \n ");
 
     if (snap.outsideApp) {
         if (action.kind === "tap" && isDialogButton(el)) return { ok: true };
@@ -193,14 +197,15 @@ export function judgeAction(action: DeviceAction, snap: ScreenSnapshot, ctx: Saf
     if (action.kind === "longPress") return refuse("invalid", `Skipped pressing and holding “${label}” because tests cannot repeat it`);
 
     // A tap.
-    const group = forbiddenGroup(words);
+    const group = forbiddenGroup(shown);
     if (group) return refuse(WHY[group], `Skipped “${label}” because ${MESSAGE[group]}`);
     // Signing out ends the signed-in session the exploration and its tests use (R24): never tapped, whoever chose it.
-    if (matcher(SIGN_OUT_WORDS).test(words)) return refuse("sign-in", `Skipped “${label}” because signing out would end the session the exploration uses`);
-    if (!ctx.allowDataChanges && changesData(words)) {
+    if (matcher(SIGN_OUT_WORDS).test(shown)) return refuse("sign-in", `Skipped “${label}” because signing out would end the session the exploration uses`);
+    // Judged by what the row shows too: a row with no label of its own holds its words ("Save") in the texts inside it.
+    if (!ctx.allowDataChanges && changesData(shown)) {
         // The button of a sign-in screen is often called "submit" in the app's code; signing in is not creating anything, but signing up is.
-        const signIn = snap.elements.some((e) => e.password) && !/(sign.?up|signup|regist|creat|inscri|anmeld)/.test(words);
-        if (!signIn && !/(search|find|suche|buscar|chercher)/.test(words)) return refuse("data-change", `Skipped “${label}” because it would change data, and tests that change data are switched off`);
+        const signIn = snap.elements.some((e) => e.password) && !/(sign.?up|signup|regist|creat|inscri|anmeld)/.test(shown);
+        if (!signIn && !/(search|find|suche|buscar|chercher)/.test(shown)) return refuse("data-change", `Skipped “${label}” because it would change data, and tests that change data are switched off`);
     }
     const danger = screenDanger(snap);
     if (danger && !WAY_OUT.test(plain(`${el.text || el.desc} ${wordify(el.id)}`).trim())) {

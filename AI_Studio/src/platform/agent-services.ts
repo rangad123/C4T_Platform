@@ -362,7 +362,7 @@ export class AgentService {
                 continue;
             }
             const adapter = this.adapterOrUndefined(t.adapterId);
-            if (!adapter || capabilityProblem(adapter, agent.capabilities)) continue;
+            if (!adapter || capabilityProblem(adapter, agent.capabilities, { realPhone: token.allowRealPhone })) continue;
             // A task with hand-written scripts goes only where its owner agreed to run them (mayRunCodeScripts).
             if (this.hasCustomScripts(t) && !this.mayRunCodeScripts(agent, token)) continue;
             // Verification attempts only to a runner that runs them (H1; the executor told the run's starter already).
@@ -414,6 +414,13 @@ export class AgentService {
         const protocol = this.store.agentProtocol(agent.id);
         const attempt = this.store.beginAttempt(claimed.id, agent.id, { protocol, acceptMs: this.limits.acceptSeconds * 1000 }) ?? claimed;
         const offer = { ...this.secrets.decrypt<TaskOffer>(claimed.payloadEnc), leaseSeconds: this.limits.leaseSeconds };
+        // "Use my connected phone" as it is now: a task made while it was on, or given out again, is held to it once it is off.
+        if (this.store.getToken(agent.tokenId)?.allowRealPhone !== true) {
+            if (offer.mobile) offer.mobile = { ...offer.mobile, realPhone: false };
+            if (offer.device) offer.device = { ...offer.device, realPhone: false };
+            const request = offer.explore?.request as { runnerPhone?: { realPhone?: boolean } } | undefined;
+            if (request?.runnerPhone) request.runnerPhone = { realPhone: false };
+        }
         this.noteRanOn(attempt, agent);
         if (attempt !== claimed && attempt.attempt > 1) this.emitTask(attempt, "runner_attempt", "info", `Offered to the runner “${agent.name}” (attempt ${attempt.attempt}).`, { attempt: attempt.attempt, agentId: agent.id });
         if (protocol < 2 || !attempt.attemptId) return offer;
@@ -1078,6 +1085,11 @@ export class AgentService {
         }
         const own = this.ownRunner(ownerId, projectId);
         if (!own) throw runnerRefusal("RUNNER_NOT_SET_UP", automated ? `${this.ownerName(ownerId)} has no runner set up for this project's tests. Set up the runner in Settings.` : RUNNER_NOT_SET_UP);
+        // Android tests of a project that uses a device farm are driven on the farm (device-farm-run.ts), not by the runner: a job of only those
+        // needs no adb on it, and need not wait for it to be online (an exploration in runners mode still runs on the runner).
+        const mode = options.mode ?? "generate";
+        const farm = farmChosen(this.p.db, projectId);
+        if (farm && desktop.length === 0 && this.adaptersFor(options).every((id) => id === "taqwright") && !(runnersOnly(this.p.config) && isExploreMode(mode))) return;
         // Automated runs wait for the owner's computer; a person is told now. What it can run is read from what it last reported.
         if (!own.online && !automated) throw runnerRefusal("RUNNER_OFFLINE", RUNNER_OFFLINE);
         const agent = own.agent;
@@ -1093,17 +1105,14 @@ export class AgentService {
         }
         // Round 51: in runners mode an exploration runs on this runner as a whole, so it must be one that can explore. Round 52: a described test
         // and an agent run likewise, each on a runner that knows that mode.
-        const mode = options.mode ?? "generate";
         if (runnersOnly(this.p.config) && isExploreMode(mode)) {
             const why = exploreProblem(agent, mode) ?? (continuesStopped(options) ? continueProblem(agent) : undefined);
             if (why) throw runnerRefusal("RUNNER_CANNOT_RUN", why);
         }
-        const farm = farmChosen(this.p.db, projectId);
         for (const id of this.adaptersFor(options)) {
-            // Android tests of a project that uses a device farm are driven on the farm (device-farm-run.ts), not by the runner: no adb needed.
             if (id === "taqwright" && farm) continue;
             const adapter = this.adapterOrUndefined(id)!;
-            const why = capabilityProblem(adapter, agent.capabilities);
+            const why = capabilityProblem(adapter, agent.capabilities, { realPhone: own.token.allowRealPhone });
             if (!why) continue;
             throw runnerRefusal("RUNNER_CANNOT_RUN", cannotRunSentence(adapter, agent.name, why));
         }
@@ -1197,7 +1206,8 @@ export class AgentService {
         const a = own?.agent;
         // Android tests on a device farm do not need the runner's phone tools (assertJobAllowed skips them too).
         const farm = farmChosen(this.p.db, projectId);
-        const can = (id: string) => (id === "taqwright" && farm) || (Boolean(a) && !capabilityProblem(getAdapter(id), a!.capabilities));
+        const realPhone = { realPhone: own?.token.allowRealPhone };
+        const can = (id: string) => (id === "taqwright" && farm) || (Boolean(a) && !capabilityProblem(getAdapter(id), a!.capabilities, realPhone));
         const status = !own ? RUNNER_NOT_SET_UP : !a ? "Your runner has not connected yet." : `Runs on your runner “${a.name}” (${own.online ? "online" : "offline"}).`;
         let reason: string | null = null;
         if (!own) reason = RUNNER_NOT_SET_UP;
@@ -1205,10 +1215,10 @@ export class AgentService {
         else {
             const parts: string[] = [];
             if (!can("playwright")) parts.push(`Web and API tests can't run: ${capabilityProblem(getAdapter("playwright"), a.capabilities)}.`);
-            if (!can("taqwright")) parts.push(`Mobile tests can't run: ${capabilityProblem(getAdapter("taqwright"), a.capabilities)}.`);
+            if (!can("taqwright")) parts.push(`Mobile tests can't run: ${capabilityProblem(getAdapter("taqwright"), a.capabilities, realPhone)}.`);
             reason = parts.length ? parts.join(" ") : null;
         }
-        const phonesText = farm ? "Phone tests run on the project's device farm." : a && can("taqwright") ? `Phone tests can run on ${a.name}. ${androidSummary(a.capabilities.android).summary}.` : `Phone tests can't run: ${!own ? "your runner is not set up" : !a ? "your runner has not connected yet" : capabilityProblem(getAdapter("taqwright"), a.capabilities)}.`;
+        const phonesText = farm ? "Phone tests run on the project's device farm." : a && can("taqwright") ? `Phone tests can run on ${a.name}. ${androidSummary(a.capabilities.android).summary}.` : `Phone tests can't run: ${!own ? "your runner is not set up" : !a ? "your runner has not connected yet" : capabilityProblem(getAdapter("taqwright"), a.capabilities, realPhone)}.`;
         return { runOn: "agent" as const, agentId: a?.id ?? null, status, canRunWeb: can("playwright"), canRunMobile: can("taqwright"), canRunWindows: can("windows-uia"), canRunIos: can(IOS_ADAPTER_ID), phones: { canRun: can("taqwright"), text: phonesText }, unavailableReason: reason };
     }
 
@@ -1449,7 +1459,9 @@ class RemoteExecutor implements ScriptExecutor {
                 mobile = { ...(t.appPackage ? { appPackage: t.appPackage } : {}), ...((env.mobile.avd || t.avd) ? { avd: env.mobile.avd || t.avd } : {}), ...(apk ? { apk } : {}), ...(env.mobile.keepEmulator ? { keepEmulator: true } : {}),
                     // Round 24: the runner applies the project's device choice itself (the phone the AI explored on, a named phone, an emulator).
                     ...(t.runsOn && t.runsOn.kind !== "auto" && t.runsOn.kind !== "farm" ? { runsOn: t.runsOn } : {}),
-                    ...(t.exploredOn ? { exploredOn: { serial: t.exploredOn.serial, ...(t.exploredOn.model ? { model: t.exploredOn.model } : {}), emulator: t.exploredOn.emulator } } : {}) };
+                    ...(t.exploredOn ? { exploredOn: { serial: t.exploredOn.serial, ...(t.exploredOn.model ? { model: t.exploredOn.model } : {}), emulator: t.exploredOn.emulator } } : {}),
+                    // The run goes to its starter's own runner: their phone only when they turned on "Use my connected phone" (as a phone session).
+                    ...(svc.ownRunner(svc.jobStarter(jobId).ownerId, projectId)?.token.allowRealPhone !== true ? { realPhone: false } : {}) };
             }
             // iOS: the app (already installed on the simulator) and which simulator; no file travels.
             let ios: TaskOffer["ios"];
@@ -1616,7 +1628,7 @@ class RemoteExecutor implements ScriptExecutor {
                 // The same rules as offering (migration 51): the job's owner's own runner, online, and code scripts only where they may run.
                 const own = svc.ownRunner(starter.ownerId, projectId);
                 const a = own?.online ? own.agent : undefined;
-                const capable = Boolean(a) && !refused.has(a!.id) && !capabilityProblem(adapter, a!.capabilities) && (!needsCustom || svc.mayRunCodeScripts(a!));
+                const capable = Boolean(a) && !refused.has(a!.id) && !capabilityProblem(adapter, a!.capabilities, { realPhone: own?.token.allowRealPhone }) && (!needsCustom || svc.mayRunCodeScripts(a!));
                 if (capable) noAgentSince = undefined;
                 else if (refusalsOf(t).length > 0) {
                     // Every runner that could take it said no: the run fails now, with their reasons (each is also in the run's events).

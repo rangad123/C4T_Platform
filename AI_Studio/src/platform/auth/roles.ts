@@ -202,10 +202,9 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/db-probe": "read",
     "PUT /api/projects/:id/db-probe": "ai_studio.ai_keys.manage",
     "POST /api/projects/:id/mobile-app/apk": "ai_studio.project.settings",
-    // The app by platform (round 37, routes/project-app.ts): store links and an uploaded iPhone app.
+    // The app by platform (round 37, routes/project-app.ts): the web address, the Google Play link and the iOS bundle id.
     "GET /api/projects/:id/app-details": "read",
     "PUT /api/projects/:id/app-details": "ai_studio.project.settings",
-    "POST /api/projects/:id/app-details/ipa": "ai_studio.project.settings",
     "GET /api/projects/:id/memory": "read",
     "GET /api/projects/:id/outcome": "read",
     "GET /api/projects/:id/outcome/workbook": "ai_studio.reports.export",

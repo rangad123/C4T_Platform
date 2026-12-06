@@ -13,7 +13,7 @@
  * that hit a problem of the phone itself (the UiAutomator2 helper crashed, the connection dropped) runs once more and, if it happens again, is reported
  * as "the phone could not run the test" (device/infra.ts), never as a failing test of the app.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -57,6 +57,8 @@ export interface MobileRunEnv {
     parallel?: number;
     /** Where the run happens, for the sentence that names the device ("a phone on this computer"). Runners say whose computer. */
     where?: string;
+    /** A person's runner without "Use my connected phone": only emulators are used (mobile/device/choose.ts). */
+    noRealPhone?: boolean;
     /** Told the device a run used and the screen that opens the app there (the platform keeps the launcher activity with the project's app). */
     onDevice?: (d: UsedDevice) => void | Promise<void>;
 }
@@ -148,12 +150,27 @@ export function freePort(): Promise<number> {
     });
 }
 
+/**
+ * Taqwright and everything it started (Appium, its drivers). Not by process group: Taqwright stays in ours, so a runner that kills its task's
+ * whole group on cancel (agent/task-process.ts) still reaches it. Its children are found by parent id (`ps`, Linux and macOS) and killed with it.
+ */
 function killTree(pid: number | undefined) {
     if (!pid) return;
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    else {
+    if (process.platform === "win32") {
+        spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        return;
+    }
+    const tree = [pid];
+    try {
+        const children = new Map<number, number[]>();
+        for (const m of execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 5_000, maxBuffer: 8 * 1024 * 1024 }).matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)) children.set(Number(m[2]), [...(children.get(Number(m[2])) ?? []), Number(m[1])]);
+        for (let i = 0; i < tree.length; i++) tree.push(...(children.get(tree[i]!) ?? []).filter((c) => !tree.includes(c)));
+    } catch {
+        /* no ps: Taqwright alone, as before */
+    }
+    for (const p of tree) {
         try {
-            process.kill(pid, "SIGKILL");
+            process.kill(p, "SIGKILL");
         } catch {
             /* already gone */
         }
@@ -188,8 +205,8 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
         const where = env.where ?? "this computer";
         let device: RunDevice | undefined;
         let listed: AdbDevice[] = [];
-        if (adb && (env.manageEmulator !== false || effectiveRunsOn(env.target).kind !== "auto")) {
-            const picked = await pickRunDevice({ adb, appPackage: env.target.appPackage, runsOn: env.target.runsOn, exploredOn: env.target.exploredOn, avd: env.avd, canStartEmulator: env.manageEmulator !== false, where });
+        if (adb && (env.manageEmulator !== false || env.noRealPhone || effectiveRunsOn(env.target).kind !== "auto")) {
+            const picked = await pickRunDevice({ adb, appPackage: env.target.appPackage, runsOn: env.target.runsOn, exploredOn: env.target.exploredOn, avd: env.avd, canStartEmulator: env.manageEmulator !== false, where, noRealPhone: env.noRealPhone });
             device = picked.device;
             listed = picked.devices;
             if (device.kind === "none") return failAll(scripts, `${PHONE_INFRA_PREFIX}${device.problem}`);
@@ -204,7 +221,7 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
                 serial = handle.serial;
             } catch (e) {
                 if (opts.signal?.aborted) throw e;
-                return failAll(scripts, `The Android emulator could not be started: ${e instanceof Error ? e.message : String(e)}`);
+                return failAll(scripts, `${PHONE_INFRA_PREFIX}The Android emulator could not be started: ${e instanceof Error ? e.message : String(e)}`);
             }
         }
         try {
@@ -301,7 +318,8 @@ async function execute(scratchDir: string, scripts: ScriptInput[], env: MobileRu
             adb: adb && serial ? adb.forSerial(serial) : adb,
             signal: opts.signal,
             log: env.log,
-            notPrepared: (s, reason) => failAll([s], reason)[0]!,
+            // The phone's problem, not the app's: reported as it is, never sent to a repair (device/infra.ts).
+            notPrepared: (s, reason) => failAll([s], `${PHONE_INFRA_PREFIX}${reason}`)[0]!,
             runOne: async (s, i) => {
                 const dir = path.join(runDir, `test-${i + 1}`);
                 await fs.mkdir(dir, { recursive: true });
@@ -351,11 +369,16 @@ export async function runTaqwrightCli(o: TaqwrightCliRun): Promise<ScriptRun[]> 
         // First emulator boot + session creation can take several minutes on a modest machine.
         const limit = o.timeoutMs ?? Math.max(10 * 60_000, o.scripts.length * (o.testTimeoutMs !== undefined ? Math.max(4 * 60_000, o.testTimeoutMs + 60_000) : 4 * 60_000));
         let killed = false;
+        // Once Taqwright has exited its pid may belong to another program: the tree is walked from it only while it is ours.
+        let exited = false;
+        child.on("exit", () => (exited = true));
         const timer = setTimeout(() => {
             killed = true;
-            killTree(child.pid);
+            if (!exited) killTree(child.pid);
         }, limit);
-        const onAbort = () => killTree(child.pid);
+        const onAbort = () => {
+            if (!exited) killTree(child.pid);
+        };
         o.signal?.addEventListener("abort", onAbort, { once: true });
         child.on("close", () => {
             clearTimeout(timer);

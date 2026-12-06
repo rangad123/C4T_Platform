@@ -67,6 +67,8 @@ export type AuthScreen =
 
 const CAPTCHA = /(captcha|recaptcha|i'?m not a robot|not a robot|verify (that )?you('| a)re (a )?human|are you a robot|security puzzle|solve (the|this) puzzle)/i;
 const CODE_FIELD = /(\bcode\b|\botp\b|one.?time|verification|verify|passcode|\bpin\b|2fa|two.?factor|2.?step|security code|sms)/i;
+/** Codes that are not a one-time sign-in code: an address, a shop's or an invitation's (a ZIP code field is part of a form, not a sign-in). */
+const OTHER_CODE = /\b(zip|postal|post|postcode|promo|promotion(al)?|coupon|discount|referral|voucher|gift ?card|gift|country|area|dial(l?ing)?|invite|invitation|offer|redeem|tracking|product|bar|qr)[\s_-]*code\b/i;
 const CODE_SCREEN = /(enter (the|your)? ?(\d+.?digit )?code|we (sent|texted|emailed) (you )?(a|the)? ?code|verification code|one.?time (pass)?code|two.?step|2.?step verification|two.?factor|check your (phone|email|messages) for (a|the) code)/i;
 const SIGN_IN_WORDS = /(sign ?in|log ?in|welcome back|anmelden|connexion|se connecter|iniciar sesi[oó]n|entrar|accedi)/i;
 const IDENTIFIER_FIELD = /(e-?mail|phone|mobile|user ?name|user|login|account|benutzer|correo|t[eé]l[eé]phone)/i;
@@ -96,7 +98,7 @@ export function readAuthScreen(snap: ScreenSnapshot): AuthScreen {
     const editable = all.filter((e) => e.editable && e.enabled);
     const password = editable.find((e) => e.password);
     if (!password && editable.length) {
-        const fields = editable.filter((e) => CODE_FIELD.test(words(e)));
+        const fields = editable.filter((e) => CODE_FIELD.test(words(e)) && !OTHER_CODE.test(words(e)));
         const screenSays = all.some((e) => !e.editable && CODE_SCREEN.test(`${e.text} ${e.desc}`));
         // One box per digit: four to eight narrow fields side by side.
         const narrow = editable.filter((e) => e.bounds[2] - e.bounds[0] > 0 && e.bounds[2] - e.bounds[0] < snap.width * 0.16);

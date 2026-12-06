@@ -15,7 +15,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { hostDeviceProblem } from "../agent-device.js";
 import { recordProblem } from "../agent-record.js";
-import { capabilityProblem } from "../agent-routing.js";
+import { capabilityProblem, oldRunnerPhoneProblem } from "../agent-routing.js";
 import { cannotRunSentence, getAgentServices } from "../agent-services.js";
 import { getAdapter, IOS_ADAPTER_ID } from "../../engine/frameworks/index.js";
 import { RUNNER_OFFLINE } from "../runner-only.js";
@@ -62,7 +62,7 @@ export function registerRunnerRoutes(ctx: RouteCtx): void {
         if (!latest || !online) return Object.fromEntries(kinds.map((k) => [k, can(RUNNER_OFFLINE)])) as Record<(typeof kinds)[number], Can>;
         const tests = (id: string) => {
             const adapter = getAdapter(id);
-            const why = capabilityProblem(adapter, latest.capabilities);
+            const why = capabilityProblem(adapter, latest.capabilities, { realPhone: t.allowRealPhone });
             return can(why && cannotRunSentence(adapter, latest.name, why));
         };
         return {
@@ -80,7 +80,7 @@ export function registerRunnerRoutes(ctx: RouteCtx): void {
             agent: can(exploreProblem(latest, "agent")),
             // Round 52: exploring a phone app on the phone attached to this runner (a program that knows it, and a phone or an emulator), and a
             // security assessment run from this runner (a program that knows it, and a browser).
-            phoneExplore: can(exploreProblem(latest, "mobile") ?? hostDeviceProblem({ ...latest, personal: true, allowRealPhone: t.allowRealPhone })),
+            phoneExplore: can(exploreProblem(latest, "mobile") ?? hostDeviceProblem({ ...latest, personal: true, allowRealPhone: t.allowRealPhone }) ?? oldRunnerPhoneProblem(latest.capabilities, t.allowRealPhone)),
             assessment: can(exploreProblem(latest, "assessment") ?? tests("playwright").why),
         };
     };

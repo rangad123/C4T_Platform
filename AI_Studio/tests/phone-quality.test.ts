@@ -141,7 +141,7 @@ describe("phone test runs watch the app", { timeout: 120_000 }, () => {
         const slow = await run([startup], { faults: "slow-start" });
         expect(slow.runs[0]!.error).toMatch(/^Slow start-up: the app took 7\.4 s to show its first screen from a cold start; the budget is 5 s\./);
         expect(classifyFailedRun(startup, slow.runs[0]!)).toMatchObject({ status: "NEEDS_REVIEW" });
-        expect(slow.adbCalls.some((a) => a.join(" ").endsWith("am start -S -W -n com.example.crashy/.MainActivity"))).toBe(true);
+        expect(slow.adbCalls.some((a) => a.join(" ").endsWith("am start -S -W -n 'com.example.crashy/.MainActivity'"))).toBe(true);
         const fast = await run([startup]);
         expect(fast.runs[0]!.status).toBe("passed");
         expect(fast.runs[0]!.notes?.join(" ")).toContain("Start-up: 850 ms from a cold start (budget 5 s)");

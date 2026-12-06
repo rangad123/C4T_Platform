@@ -52,6 +52,8 @@ export function registerRunRoutes(ctx: RouteCtx): void {
         }
         // A test that is stored but cannot be executed by anything here is named, not silently left out (the job would only skip it too).
         const skipped: Array<{ id: string; testId: string; reason: string }> = [];
+        // Phone tests need the project's app (as a test's own Run says): without it the run would only report a missing device.
+        const mobile = repo.getLatestApplicationPublic(id)?.config?.mobile as { iosBundleId?: string } | undefined;
         const willRun = chosen.filter((t) => {
             if (t.unreadable) {
                 skipped.push({ id: t.id, testId: t.testKey, reason: unreadableTestSentence(t.testKey) });
@@ -59,6 +61,15 @@ export function registerRunRoutes(ctx: RouteCtx): void {
             }
             if (hasAdapter(t.framework) && !getAdapter(t.framework).executable) {
                 skipped.push({ id: t.id, testId: t.testKey, reason: `${t.testKey} is stored but this platform cannot execute it.` });
+                return false;
+            }
+            const needs: { android?: boolean; ios?: boolean } = hasAdapter(t.framework) ? getAdapter(t.framework).needs : {};
+            if (needs.ios && !mobile?.iosBundleId) {
+                skipped.push({ id: t.id, testId: t.testKey, reason: `${t.testKey} cannot run: this project has no iOS app set up. Add the app's bundle id under Settings, Mobile app.` });
+                return false;
+            }
+            if (needs.android && !mobile) {
+                skipped.push({ id: t.id, testId: t.testKey, reason: `${t.testKey} cannot run: this project has no mobile app set up. Add an app package or an APK under Settings, Mobile app.` });
                 return false;
             }
             return true;

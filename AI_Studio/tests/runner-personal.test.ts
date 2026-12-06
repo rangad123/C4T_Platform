@@ -260,6 +260,14 @@ describe("one runner per person", () => {
         try {
             expect(refusal(() => svc().assertJobAllowed(projectId, phone(ids["t-tess"]!))).message).toBe("");
             expect((await as("t-tess", "GET", `/api/projects/${projectId}/runner`)).body).toMatchObject({ canRunMobile: true, phones: { canRun: true, text: "Phone tests run on the project's device farm." } });
+            // The farm runs them, so the runner need not be online either.
+            const seen = platform.db.get<{ last_seen_ms: number }>("SELECT last_seen_ms FROM agents WHERE token_id = ?", tess.runnerId)!.last_seen_ms;
+            platform.db.run("UPDATE agents SET last_seen_ms = ? WHERE token_id = ?", Date.now() - 10 * 60_000, tess.runnerId);
+            try {
+                expect(refusal(() => svc().assertJobAllowed(projectId, phone(ids["t-tess"]!))).message).toBe("");
+            } finally {
+                platform.db.run("UPDATE agents SET last_seen_ms = ? WHERE token_id = ?", seen, tess.runnerId);
+            }
             // Still somebody's run, on a runner that is set up: the shared key's run and someone with no runner are refused as before.
             expect(runAs({ kind: "key", name: "Access key", role: "owner" }, () => refusal(() => svc().assertJobAllowed(projectId, phone(null))))).toMatchObject({ message: KEY_HAS_NO_RUNNER });
             expect(refusal(() => svc().assertJobAllowed(projectId, phone(ids["t-vic"]!)))).toMatchObject({ code: "RUNNER_NOT_SET_UP" });

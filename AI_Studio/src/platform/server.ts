@@ -359,7 +359,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         const triage = kind.projectType === "triage";
         if (triage) {
             const sent = req.body as Record<string, unknown>;
-            const extra = ["platforms", "testingModes", "webUrl", "playStoreUrl", "appStoreUrl", "agents"].find((k) => sent[k] !== undefined);
+            const extra = ["platforms", "testingModes", "webUrl", "playStoreUrl", "iosBundleId", "agents"].find((k) => sent[k] !== undefined);
             if (extra) throw new HttpError(400, `A Bug Triage project has no platforms, app or testing agents; leave out "${extra}".`);
         } else if (kind.triageSettings) throw new HttpError(400, "Triage settings belong to a Bug Triage project only.");
         // Platforms and testing modes (US-010): one of each (round 37). Left out, web and agent mode, so older clients (CLI, MCP) keep working.
@@ -877,7 +877,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         return saveMobile(id, { appPackage: cur?.appPackage, avd: cur?.avd, apkPath: full, iosBundleId: cur?.iosBundleId, simulator: cur?.simulator, ...keptStartState(cur, {}), ...(cur?.startupBudgetMs !== undefined ? { startupBudgetMs: cur.startupBudgetMs } : {}), ...keptPhoneSettings(cur), ...(cur?.appActivity ? { appActivity: cur.appActivity } : {}) });
     });
 
-    // The app by platform (round 37): store links and the iPhone app (routes/project-app.ts). Create project uses `apply` too.
+    // The app by platform (round 37): the web address, the Google Play link and the iOS bundle id (routes/project-app.ts). Create project uses `apply` too.
     const projectApp = registerProjectAppRoutes({
         app,
         p,

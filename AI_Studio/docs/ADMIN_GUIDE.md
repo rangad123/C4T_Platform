@@ -149,7 +149,7 @@ Android tests run on an emulator, against an app you choose. You write them (imp
    npx @taqwright/taqwright install --with-avd     # JDK, Android SDK, Appium and an emulator
    ```
 
-   **Settings → Mobile testing** shows *Ready* when it worked, or what is missing. The emulator needs roughly 2 to 3 GB of free memory. Close heavy programs first if the computer is tight on memory.
+   **Settings → Platform → Mobile tooling on this computer** shows *Ready* when it worked, or what is missing. The emulator needs roughly 2 to 3 GB of free memory. Close heavy programs first if the computer is tight on memory.
 
 2. **Choose the app.** In a project: **Setup → Mobile app → Change**. Enter the app's **package** (for an app already on the emulator, for example `com.android.settings`) and/or upload an **.apk** to install first. A project can be mobile-only, with no web address.
 
@@ -157,7 +157,7 @@ Android tests run on an emulator, against an app you choose. You write them (imp
 
 On Android, locators match like this: `text` is the visible text, `label` is the content description, `testId` is the resource id, `placeholder` is an input's hint, and `role` is the control type (button, textbox and so on). `navigate` opens a deep link.
 
-What to expect: when the app's package is set, each test starts from the app's first screen (the app is stopped and reopened). The platform starts the emulator for the run and shuts it down afterwards. The first start is a full boot (a few minutes). Later runs start from a saved snapshot (a minute or two per run). A failed test shows the failing step, a screenshot, a video and a trace. If you already have the emulator running, it is used and left running. Set `MOBILE_KEEP_EMULATOR=true` to leave it running after a job.
+What to expect: when the app's package is set, each test starts from the app's first screen (the app is stopped and reopened). The platform starts the emulator for the run and shuts it down afterwards. The first start is a full boot (a few minutes). Later runs start from a saved snapshot (a minute or two per run). A failed test shows the failing step, a screenshot and a trace. If you already have the emulator running, it is used and left running. Set `MOBILE_KEEP_EMULATOR=true` to leave it running after a job.
 
 ### Windows desktop apps
 

@@ -22,7 +22,7 @@
  * screen is found and every 25 actions, and ends with `mobile_exploration_done` whose data is the coverage.
  */
 import type { ScreenElement, ScreenSnapshot } from "../device/types.js";
-import { scrollContent, staticLabel } from "../device/uiautomator.js";
+import { isScrollingBar, scrollContent, staticLabel } from "../device/uiautomator.js";
 import { cleanAppText } from "./text.js";
 import type { Edge, EdgeVia, MobileAppModel, MobileScreen } from "./types.js";
 
@@ -121,7 +121,9 @@ export function screenLabel(s: Pick<MobileScreen, "title" | "aiName" | "toolbarT
 /**
  * A key per element that stays the same when the screen is seen again (the index does not: lists move, dialogs come and go). Outside lists:
  * class, resource id and static label, with a number when several share it. Inside a view that scrolls, the clickable rows that repeat (same
- * class and id) are ONE key, `item:…`: a list is opened through its first visible item, never item by item.
+ * class and id) are `item:<class>|<id>|<label>`, the label being the row's own words or the first plain text inside it: each row of a menu
+ * (Settings, an account page) is its own action. A feed is not opened row by row all the same: once two rows of a list open the same screen,
+ * the explorer offers no more rows of it (ScreenGraph.listOpened). A row without any words is `item:<class>|<id>`, one key for all of them.
  */
 export function elementKeys(snap: Pick<ScreenSnapshot, "elements">): string[] {
     const els = snap.elements;
@@ -131,9 +133,19 @@ export function elementKeys(snap: Pick<ScreenSnapshot, "elements">): string[] {
     els.forEach((e, i) => {
         if (inside[i] && isTappable(e)) repeats.set(shape(e), (repeats.get(shape(e)) ?? 0) + 1);
     });
+    const rowLabel = (e: ScreenElement) => {
+        const [l, t, r, b] = e.bounds;
+        const own = staticLabel(e.text || e.desc);
+        if (own) return own;
+        const text = els.find((x) => x !== e && !x.clickable && !x.editable && x.bounds[0] >= l && x.bounds[1] >= t && x.bounds[2] <= r && x.bounds[3] <= b && staticLabel(x.text || x.desc));
+        return text ? staticLabel(text.text || text.desc) : "";
+    };
     const used = new Map<string, number>();
     return els.map((e, i) => {
-        if (inside[i] && isTappable(e) && (repeats.get(shape(e)) ?? 0) >= 2) return `item:${shape(e)}`;
+        if (inside[i] && isTappable(e) && (repeats.get(shape(e)) ?? 0) >= 2) {
+            const label = rowLabel(e);
+            return label ? `item:${shape(e)}|${label}` : `item:${shape(e)}`;
+        }
         // A field's text is what was typed into it: a field is named by its id, or by its label when it has none.
         const base = e.editable || e.password ? `field:${shape(e)}|${e.id ? "" : staticLabel(e.desc)}` : `el:${shape(e)}|${staticLabel(e.text || e.desc)}`;
         const n = used.get(base) ?? 0;
@@ -146,6 +158,18 @@ export function elementKeys(snap: Pick<ScreenSnapshot, "elements">): string[] {
 export function findByKey(snap: Pick<ScreenSnapshot, "elements">, key: string): ScreenElement | undefined {
     const keys = elementKeys(snap);
     const i = keys.indexOf(key);
+    return i >= 0 ? snap.elements[i] : undefined;
+}
+
+/** The list a row key belongs to (`item:<class>|<id>`, without the row's label). */
+const listOf = (key: string) => key.split("|").slice(0, 2).join("|");
+
+/** For replaying a recorded way: the row of a list, or, when that row is gone (a feed shows other posts now), the list's first row. */
+export function findRowByKey(snap: Pick<ScreenSnapshot, "elements">, key: string): ScreenElement | undefined {
+    const el = findByKey(snap, key);
+    if (el || !key.startsWith("item:")) return el;
+    const list = listOf(key);
+    const i = elementKeys(snap).findIndex((k) => k === list || k.startsWith(`${list}|`));
     return i >= 0 ? snap.elements[i] : undefined;
 }
 
@@ -203,7 +227,8 @@ export function landmarksOf(snap: Pick<ScreenSnapshot, "elements" | "height">): 
     }
     const heading =
         chrome.find(({ e }) => !e.clickable && !e.editable && HEADING_ID.test(e.id) && displayLabel(e.text || e.desc)) ??
-        chrome.find(({ e }) => !e.clickable && !e.editable && e.bounds[3] <= h * 0.16 && e.text.trim().length >= 2 && e.text.trim().length <= 40 && displayLabel(e.text));
+        chrome.find(({ e }) => !e.clickable && !e.editable && e.bounds[3] <= h * 0.16 && e.text.trim().length >= 2 && e.text.trim().length <= 40 && displayLabel(e.text)) ??
+        els.map((e, i) => ({ e, i })).find(({ e, i }) => inside[i] && isScrollingBar(e) && displayLabel(e.text || e.desc));
     const toolbarTitle = heading ? displayLabel(heading.e.text || heading.e.desc) : undefined;
     return { tabIndexes, menuIndexes, tabs: tabs.slice(0, 8), ...(selectedTab ? { selectedTab } : {}), ...(toolbarTitle ? { toolbarTitle } : {}) };
 }
@@ -235,7 +260,6 @@ export type ReplayStep =
 
 export interface GraphLimits {
     maxEdges: number;
-    maxListItems: number;
 }
 
 /**
@@ -249,8 +273,9 @@ export class ScreenGraph {
     private readonly slots = new Map<string, Map<string, ActionSlot>>();
     private readonly replay = new Map<string, ReplayStep[]>();
     private readonly edgeSigs = new Map<string, Edge>();
-    /** List items opened per screen (a cap per screen, not per list). */
-    private readonly listTaps = new Map<string, number>();
+    /** The screens each list (screen|list) opened, and the lists two of whose rows opened the same screen (a feed). */
+    private readonly listTargets = new Map<string, Set<string>>();
+    private readonly feeds = new Set<string>();
 
     constructor(private readonly limits: GraphLimits) {}
 
@@ -287,17 +312,31 @@ export class ScreenGraph {
         if (!slot) return;
         slot.tries++;
         slot.done = true;
-        if (slot.kind === "tap" && slot.via === "list-item") this.listTaps.set(screenId, (this.listTaps.get(screenId) ?? 0) + 1);
     }
 
-    /** The next untried action of a screen, best first; list items stop after the per-screen cap. */
+    /**
+     * A row of a list on `screenId` opened `to`. When another row of the same list already opened that screen, the list is a feed (every
+     * row shows the same details screen): its other rows are not offered any more. A menu, whose rows open different screens, goes on.
+     */
+    listOpened(screenId: string, key: string, to: string): void {
+        const list = `${screenId}|${listOf(key)}`;
+        const seen = this.listTargets.get(list) ?? new Set<string>();
+        if (seen.has(to)) this.feeds.add(list);
+        seen.add(to);
+        this.listTargets.set(list, seen);
+    }
+
+    private isFeedRow(screenId: string, s: ActionSlot): boolean {
+        return s.via === "list-item" && this.feeds.has(`${screenId}|${listOf(s.key)}`);
+    }
+
+    /** The next untried action of a screen, best first; rows of a feed stop once two of them opened the same screen. */
     next(screenId: string): ActionSlot | undefined {
         const map = this.slots.get(screenId);
         if (!map) return undefined;
-        const listFull = (this.listTaps.get(screenId) ?? 0) >= this.limits.maxListItems;
         let best: ActionSlot | undefined;
         for (const s of map.values()) {
-            if (s.done || (listFull && s.via === "list-item")) continue;
+            if (s.done || this.isFeedRow(screenId, s)) continue;
             if (!best || s.priority < best.priority) best = s;
         }
         return best;
@@ -307,9 +346,8 @@ export class ScreenGraph {
     left(screenId: string): number {
         const map = this.slots.get(screenId);
         if (!map) return 0;
-        const listFull = (this.listTaps.get(screenId) ?? 0) >= this.limits.maxListItems;
         let n = 0;
-        for (const s of map.values()) if (!s.done && !(listFull && s.via === "list-item")) n++;
+        for (const s of map.values()) if (!s.done && !this.isFeedRow(screenId, s)) n++;
         return n;
     }
 

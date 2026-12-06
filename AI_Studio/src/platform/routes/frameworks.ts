@@ -64,7 +64,7 @@ export function registerFrameworkRoutes(ctx: RouteCtx): void {
         return FRAMEWORK_IDS.map((id) => {
             const a = getAdapter(id);
             const platformWhy = id === "taqwright" ? (mobile.available ? undefined : mobile.reason) : id === "windows-uia" ? windowsWhy : undefined;
-            const agentWhy = online ? capabilityProblem(a, online.capabilities) : undefined;
+            const agentWhy = online ? capabilityProblem(a, online.capabilities, { realPhone: own?.token.allowRealPhone }) : undefined;
             const agentOk: boolean | null = online ? !agentWhy : null;
             const reason = onAgent ? (agentWhy ? `Your runner can't run these tests: ${agentWhy}.` : !online ? "Your runner is not connected." : undefined) : platformWhy;
             return {

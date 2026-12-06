@@ -174,6 +174,8 @@ async function runOne(o: OneRun): Promise<DeviceRun> {
     const conn = o.env.plan.connection;
     const info = PROVIDERS[conn.provider];
     const device = deviceLabel(o.device);
+    // A test still waiting when the run was stopped gets no phone (the listener below never fires for a signal that is already aborted).
+    if (o.opts.signal?.aborted) return { ...errorRun(o.script.testId, "The run was stopped."), device };
     const started = Date.now();
     const limitMs = o.opts.testTimeoutMs ?? 180_000;
     const ctl = new AbortController();

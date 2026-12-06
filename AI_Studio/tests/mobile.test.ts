@@ -146,6 +146,33 @@ describe("mobile runner", () => {
         expect(run!.status).toBe("error");
         expect(run!.error).toMatch(/time limit/);
     });
+
+    it.skipIf(process.platform === "win32")("on a time-out, what the runner started (its Appium) is stopped with it", async () => {
+        // A stand-in Taqwright that starts a child of its own, as Taqwright starts Appium, writes down its pid and hangs.
+        const pidFile = path.join(tmp, "appium.pid");
+        const hang = path.join(tmp, "hang-with-child.mjs");
+        fs.writeFileSync(hang, `import { spawn } from "node:child_process";\nimport fs from "node:fs";\nconst c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });\nfs.writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));\nsetInterval(() => {}, 1000);\n`);
+        const alive = (pid: number) => {
+            try {
+                process.kill(pid, 0);
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        let child = 0;
+        try {
+            const [run] = await runMobileScripts(path.join(tmp, "scratch"), [{ testId: "MOB-011", filename: "MOB-011.mobile.spec.ts", content: "// x" }], { target: { appPackage: "com.android.settings" }, avd: "Pixel_Test", cliPath: hang, keepEmulator: true, manageEmulator: false }, { timeoutMs: 1500 });
+            expect(run!.error).toMatch(/time limit/);
+            child = Number(fs.readFileSync(pidFile, "utf8"));
+            const end = Date.now() + 5000;
+            while (alive(child) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+            expect(alive(child)).toBe(false);
+        } finally {
+            // Only the process this test started, by its pid.
+            if (child && alive(child)) process.kill(child, "SIGKILL");
+        }
+    }, 30_000);
 });
 
 describe("platform", () => {

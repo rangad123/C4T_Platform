@@ -14,7 +14,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { parseHierarchy } from "../src/engine/mobile/device/uiautomator.js";
 import type { ScreenSnapshot } from "../src/engine/mobile/device/types.js";
-import { buildCandidates, pickChecks, stepsOf } from "../src/engine/mobile/explore/candidates.js";
+import { buildCandidates, pickChecks, shortestPaths, stepsOf } from "../src/engine/mobile/explore/candidates.js";
 import { recordOf } from "../src/engine/mobile/explore/explorer.js";
 import { ModelBudget } from "../src/engine/mobile/explore/explorer.js";
 import { landmarksOf } from "../src/engine/mobile/explore/graph.js";
@@ -325,6 +325,13 @@ describe("test ideas from the graph", () => {
         expect(pickChecks(jobs, home)[0]!.text).toBe("Jobs");
         expect(pickChecks(home).every((e) => !e.inScroll || e.loc?.by === "testId")).toBe(true);
     });
+    it("checks a heading by the words the app shows, never by the cleaned words the AI reads", () => {
+        const el = (index: number, o: Partial<ScreenSnapshot["elements"][number]>) => ({ index, cls: "TextView", text: "", desc: "", id: "", clickable: false, longClickable: false, scrollable: false, editable: false, password: false, checkable: false, checked: false, enabled: true, focused: false, bounds: [0, index * 50, 360, index * 50 + 40] as [number, number, number, number], ...o });
+        const snap: ScreenSnapshot = { package: PKG, activity: `${PKG}.MenuActivity`, width: 360, height: 640, fingerprint: "f", keyboard: false, outsideApp: false, elements: [el(0, { id: "toolbar_title", text: 'Joe\'s "Pizza"' }), el(1, { cls: "Button", clickable: true, text: "Order history" })] };
+        const screen = newScreen("S2", snap, false, []);
+        const check = pickChecks(screen)[0]!;
+        expect(check.loc).toEqual({ by: "text", value: 'Joe\'s "Pizza"' });
+    });
     it("reaches a job far down the list by scrolling until it shows, not by blind swipes, and waits by checking, not by sleeping", () => {
         const far = candidates.find((c) => JSON.stringify(c.steps).includes("Product Designer"))!;
         expect(far).toBeTruthy();
@@ -333,6 +340,66 @@ describe("test ideas from the graph", () => {
         expect(candidates.every((c) => c.steps.every((s) => s.action !== "wait"))).toBe(true);
         // Without `journey` the actions are repeated one for one (the phone checks reproduce a crash exactly).
         expect(stepsOf([{ kind: "scroll", direction: "down" }, { kind: "wait", ms: 500 }]).steps.map((s) => s.action)).toEqual(["press", "wait"]);
+    });
+    it("a page that scrolls as a whole is checked by its heading and its list, never by a row's switch that may sit below (real emulator: Settings, Media)", () => {
+        const n = (a: string) => `checkable="false" checked="false" enabled="true" focusable="false" focused="false" long-clickable="false" password="false" selected="false" ${a}`;
+        const xmlOf = (heading: string) => `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" ${n('clickable="false" scrollable="false" bounds="[0,0][1080,2400]"')}><node index="0" text="" resource-id="com.android.settings:id/content_parent" class="android.widget.ScrollView" package="com.android.settings" content-desc="" ${n('clickable="false" scrollable="true" bounds="[0,0][1080,2337]"')}><node index="0" text="" resource-id="com.android.settings:id/collapsing_toolbar" class="android.widget.FrameLayout" package="com.android.settings" content-desc="${heading}" ${n('clickable="false" scrollable="false" bounds="[0,0][1080,606]"')} /><node index="1" text="" resource-id="com.android.settings:id/recycler_view" class="androidx.recyclerview.widget.RecyclerView" package="com.android.settings" content-desc="" ${n('clickable="false" scrollable="true" bounds="[0,606][1080,2337]"')}><node index="0" text="Pin media player" resource-id="android:id/title" class="android.widget.TextView" package="com.android.settings" content-desc="" ${n('clickable="false" scrollable="false" bounds="[189,648][800,719]"')} /><node index="2" text="Off" resource-id="android:id/summary" class="android.widget.TextView" package="com.android.settings" content-desc="" ${n('clickable="false" scrollable="false" bounds="[189,719][800,770]"')} /><node index="1" text="" resource-id="com.android.settings:id/switch_widget" class="android.widget.Switch" package="com.android.settings" content-desc="" ${n('clickable="true" scrollable="false" bounds="[900,648][1040,719]"')} /></node></node></node></hierarchy>`;
+        const page = (id: string, heading: string) => {
+            const r = parseHierarchy(xmlOf(heading), { appPackage: "com.android.settings", activity: "com.android.settings.SubSettings" });
+            if (!r.ok) throw new Error(r.error);
+            const snap = r.snapshot as ScreenSnapshot;
+            return { ...newScreen(id, snap, false, []), toolbarTitle: landmarksOf(snap).toolbarTitle };
+        };
+        // Reached from another Settings page: the same toolbar id, the same list ids; only the heading words tell them apart.
+        const checks = pickChecks(page("S3", "Media"), page("S2", "Sound &amp; vibration")).map((e) => e.loc);
+        expect(checks.some((l) => l?.value === "switch_widget" || l?.value === "summary")).toBe(false);
+        expect(checks[0]).toEqual({ by: "label", value: "Media" });
+        // A bar that shows its words as text (Settings' first screen: the search bar's "Search settings") is checked by that text.
+        const start = parseHierarchy(xmlOf("").replace('resource-id="com.android.settings:id/collapsing_toolbar" class="android.widget.FrameLayout"', 'resource-id="com.android.settings:id/search_action_bar_title" class="android.widget.TextView" text="Search settings"').replace(' text="" resource-id="com.android.settings:id/search_action_bar_title"', ' resource-id="com.android.settings:id/search_action_bar_title"'), { appPackage: "com.android.settings", activity: "com.android.settings.Settings" });
+        if (!start.ok) throw new Error(start.error);
+        expect(pickChecks(newScreen("S1", start.snapshot as ScreenSnapshot, true, []))[0]?.loc).toEqual({ by: "text", value: "Search settings" });
+    });
+    it("a screen of one shape that is two pages (App info of two apps) is reached the way the explorer went before it tapped there (real emulator: Settings)", () => {
+        // The explorer saw App info of "Android System" (through Car mode), opened Force stop and cancelled, opened Notifications; later it opened
+        // App info of "Android System Intelligence" from another list. Both are one screen (S9), but Force stop and Notifications were tapped on the first.
+        const tap = (id: string, from: string, to: string, text: string, after?: string): Edge => ({ id, from, to, prelude: [], action: { kind: "tap", screen: from, label: text, loc: { by: "text", value: text } }, via: "list-item", ...(after ? { after } : {}) });
+        const edges = [
+            tap("T1", "S1", "S7", "Do Not Disturb"),
+            tap("T2", "S7", "S8", "Car mode", "T1"),
+            tap("T3", "S8", "S9", "Car mode", "T2"),
+            tap("T4", "S9", "S10", "Force stop", "T3"),
+            tap("T5", "S10", "S9", "Cancel", "T4"),
+            tap("T6", "S9", "S11", "Notifications", "T5"),
+            tap("T7", "S1", "S18", "Notifications"),
+            tap("T8", "S18", "S9", "Android System Intelligence", "T7"),
+        ];
+        const ids = (m: Map<string, Edge[]>, s: string) => m.get(s)?.map((e) => e.id);
+        const paths = shortestPaths({ start: "S1", edges } as unknown as MobileAppModel, 8);
+        expect(ids(paths, "S9")).toEqual(["T7", "T8"]);
+        expect(ids(paths, "S10")).toEqual(["T1", "T2", "T3", "T4"]);
+        // The round trip into Force stop and back is not part of the way.
+        expect(ids(paths, "S11")).toEqual(["T1", "T2", "T3", "T6"]);
+        // A graph from before `after` keeps the shortest way.
+        const old = shortestPaths({ start: "S1", edges: edges.map(({ after: _a, ...e }) => e) } as unknown as MobileAppModel, 8);
+        expect(ids(old, "S10")).toEqual(["T7", "T8", "T4"]);
+        // Too long for the limit: the shortest way, as before.
+        expect(ids(shortestPaths({ start: "S1", edges } as unknown as MobileAppModel, 3), "S10")).toEqual(["T7", "T8", "T4"]);
+    });
+    it("a row tapped in a list scrolls until it shows, even when the explorer scrolled there earlier (real emulator: Settings, Display)", () => {
+        // The explorer scrolled the Settings list on its own (the same screen, so no edge), then tapped "Display" further down: the written
+        // test starts at the top of the list and must scroll to the row before tapping it.
+        const xml = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]"><node index="0" text="" resource-id="com.android.settings:id/recycler_view" class="androidx.recyclerview.widget.RecyclerView" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="true" long-clickable="false" password="false" selected="false" bounds="[0,300][1080,2337]"><node index="0" text="Display" resource-id="android:id/title" class="android.widget.TextView" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,300][1080,500]" /></node><node index="1" text="" resource-id="" class="android.widget.ImageButton" package="com.android.settings" content-desc="Search settings" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[900,100][1040,240]" /></node></hierarchy>`;
+        const r = parseHierarchy(xml, { appPackage: "com.android.settings", activity: "com.android.settings.Settings" });
+        if (!r.ok) throw new Error(r.error);
+        const snap = r.snapshot as ScreenSnapshot;
+        const at = (label: string) => snap.elements.find((e) => (e.text || e.desc) === label)!;
+        const row = recordOf({ kind: "tap", index: at("Display").index }, at("Display"), "S1", snap, [])!;
+        const search = recordOf({ kind: "tap", index: at("Search settings").index }, at("Search settings"), "S1", snap, [])!;
+        const keys = (a: RecordedAction[]) => stepsOf(a, { journey: true }).steps.map((s) => (s.action === "press" ? s.key : s.action));
+        expect(keys([row])).toEqual(["device:scroll-to", "click"]);
+        // Outside any list: tapped as it is. Scrolled to already: one scroll, not two.
+        expect(keys([search])).toEqual(["click"]);
+        expect(keys([{ kind: "scroll", direction: "down" }, row])).toEqual(["device:scroll-to", "click"]);
     });
     it("caps the plan by depth (Quick 15, Standard 40, Thorough 80), keeps the app start and the most important ideas", async () => {
         expect(phoneIdeaCap("quick")).toBe(15);

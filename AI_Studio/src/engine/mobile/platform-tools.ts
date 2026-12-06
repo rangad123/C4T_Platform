@@ -42,7 +42,7 @@ export function phoneToolsHost(platform: NodeJS.Platform = process.platform, arc
     if (platform === "darwin") return { ok: true, hostOs: "macosx" };
     if (platform === "linux") {
         if (arch === "x64") return { ok: true, hostOs: "linux" };
-        return { ok: false, reason: "Google publishes the phone tools for Linux only for Intel and AMD processors. Install adb from this computer's packages (for example `sudo apt install adb`) and start the runner again." };
+        return { ok: false, reason: "Google publishes no phone tools (adb) for Linux on ARM processors, so this computer can't run phone tests. Use a Windows or Mac computer, or Linux on an Intel or AMD processor, as the runner for phone tests." };
     }
     return { ok: false, reason: "Google publishes the phone tools only for Windows, macOS and Linux." };
 }

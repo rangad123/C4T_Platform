@@ -81,9 +81,12 @@ const TAQWRIGHT_ROLE_CLASS: Record<string, string> = { button: "Button", textbox
 
 const key = (v: string) => v.trim().toLowerCase();
 
-/** A name worth finding the element by: present, not changing by itself, not a long piece of list content. */
+/**
+ * A name worth finding the element by: present, not changing by itself, not a long piece of list content, and without "{{" (a written test
+ * reads that as one of its own {{placeholders}} and would look for other words).
+ */
 function usableName(t: string, e: Named): boolean {
-    return Boolean(t.trim()) && !isDynamicText(t) && !(e.inScroll && t.trim().length > MAX_LABEL_IN_LIST);
+    return Boolean(t.trim()) && !isDynamicText(t) && !(e.inScroll && t.trim().length > MAX_LABEL_IN_LIST) && !t.includes("{{");
 }
 
 /** The id an element is found by, or "" (unstable, or numbered like a list's rows). */

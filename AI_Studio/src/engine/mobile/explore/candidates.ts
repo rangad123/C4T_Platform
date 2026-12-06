@@ -9,7 +9,8 @@
  * come first. A path never uses an edge that did not replay, lost steps or went back. The checks show that each screen arrived (its heading, or
  * an element with a stable id), never feed content that changes by itself, and steps reach list items by scrolling until they show.
  */
-import type { Step } from "../../spec/schema.js";
+import type { Locator, Step } from "../../spec/schema.js";
+import { isScrollingBar } from "../device/uiautomator.js";
 import { listDetails, mainTabs } from "./graph.js";
 import { isDynamicText } from "./locators.js";
 import { nameScreens } from "./screens.js";
@@ -65,6 +66,9 @@ export function stepsOf(actions: readonly RecordedAction[], o: { journey?: boole
         switch (a.kind) {
             case "tap":
                 if (!a.loc) return { steps, problem: `“${a.label}” has no name a test can use to find it` };
+                // A row further down a list: the explorer may have scrolled there earlier (no edge), the test starts at the top.
+                const last = steps.at(-1);
+                if (o.journey && a.inList && !(last?.action === "press" && last.key === "device:scroll-to")) steps.push({ action: "press", key: "device:scroll-to", locator: a.loc, description: `Scroll until “${a.loc.value ?? a.label}” shows` });
                 steps.push({ action: "click", locator: a.loc, description: "" });
                 break;
             case "type":
@@ -78,7 +82,7 @@ export function stepsOf(actions: readonly RecordedAction[], o: { journey?: boole
                     while (actions[j]?.kind === "scroll") j++;
                     const next = actions[j];
                     if (next && (next.kind === "tap" || next.kind === "type") && next.loc) {
-                        steps.push({ action: "press", key: "device:scroll-to", locator: next.loc, description: `Scroll until “${next.label}” shows` });
+                        steps.push({ action: "press", key: "device:scroll-to", locator: next.loc, description: `Scroll until “${next.loc.value ?? next.label}” shows` });
                         i = j - 1;
                         break;
                     }
@@ -119,15 +123,17 @@ export function pickChecks(screen: MobileScreen, previous?: MobileScreen): Store
         if (!e.loc || e.password || e.editable) return undefined;
         const t = e.text || e.desc;
         const byId = e.loc.by === "testId";
-        // Text inside a list is content, unless the check finds the element by its id (then only "it is there" is checked).
-        if (e.inScroll && !byId) return undefined;
+        // Inside a view that scrolls only the page's heading bar and the list itself are sure to show on arrival: a row, its text or its switch
+        // may sit below the first screenful (real emulator: Settings pages, where the whole page scrolls).
+        const bar = e.inScroll && isScrollingBar(e);
+        if (e.inScroll && !bar && !(byId && e.scrollable)) return undefined;
         if (!byId && (t.length < 2 || t.length > 50 || isDynamicText(t) || /\(text removed\)|\(hidden\)/.test(t))) return undefined;
         let s = 0;
         if (t && (t.toLowerCase() === heading || (TITLE_ID.test(e.id) && !isDynamicText(t)))) s = 100;
         else if (byId && e.scrollable) s = 70;
         else if (byId) s = e.clickable ? 55 : 80;
         else s = e.clickable ? 40 : 50;
-        if (e.inScroll) s -= 30;
+        if (e.inScroll && !bar) s -= 30;
         // A tab label is on every screen of the app; the heading that reads the same is still this screen's own.
         if (s !== 100 && tabs.has(t.toLowerCase())) s -= 45;
         // The same element on the screen before (a toolbar button, a tab) says nothing; the same word as a heading still does.
@@ -137,9 +143,16 @@ export function pickChecks(screen: MobileScreen, previous?: MobileScreen): Store
     };
     // A heading found by its id (every screen's toolbar has the same id) is checked by its words: that is what tells this screen arrived.
     const asCheck = (e: StoredElement): StoredElement => {
+        // A heading bar inside the scrolling page (Android's own Settings): its words, as text when it shows them, else as its description.
+        const shown = e.loc?.fallbacks?.find((f) => f.by === "text")?.value ?? e.text.trim();
+        const barLoc: Locator | undefined = !(e.inScroll && isScrollingBar(e) && e.loc?.by === "testId") ? undefined : shown ? { by: "text", value: shown } : { by: "label", value: e.desc.trim() };
+        if (barLoc?.value && barLoc.value.length <= 40 && !isDynamicText(barLoc.value)) return { ...e, loc: barLoc };
         const t = e.text.trim();
         const isHeading = t && (t.toLowerCase() === heading || TITLE_ID.test(e.id));
-        return isHeading && e.loc?.by === "testId" && !e.inScroll && t.length <= 40 && !t.includes("…") && !isDynamicText(t) ? { ...e, loc: { by: "text", value: t } } : e;
+        // The words as the app shows them: the stored text is cleaned for the AI (quotes, brackets, braces replaced), so it is used only
+        // when cleaning could not have changed it.
+        const real = e.loc?.fallbacks?.find((f) => f.by === "text")?.value ?? (/['‹›(){}…]/.test(t) ? undefined : t);
+        return isHeading && real && e.loc?.by === "testId" && !e.inScroll && real.length <= 40 && !isDynamicText(real) ? { ...e, loc: { by: "text", value: real } } : e;
     };
     const ranked = screen.elements
         .map(asCheck)
@@ -165,8 +178,48 @@ const visible = (e: { loc?: StoredElement["loc"] }): Step => ({ action: "assert"
 /** An edge a written test can walk: it replayed, kept all its steps, and goes forward (a test starts the app fresh and never relies on going back). */
 const forward = (e: Edge) => !e.incomplete && !e.unreliable && e.via !== "back" && e.action.kind !== "back";
 
-/** Shortest recorded way from the first screen to each screen (at most `maxEdges` navigations, never through an edge that lost steps or did not replay). */
+/**
+ * The recorded way from the first screen to each screen (at most `maxEdges` navigations, never through an edge that lost steps or did not
+ * replay): the shortest, unless the explorer's own way to its last edge can be followed (recordedWay).
+ */
 export function shortestPaths(model: MobileAppModel, maxEdges: number, usable: (e: Edge) => boolean = (e) => !e.incomplete && !e.unreliable): Map<string, Edge[]> {
+    const shortest = shortestOnly(model, maxEdges, usable);
+    const out = new Map(shortest);
+    for (const [id, path] of shortest) {
+        const way = path.length ? recordedWay(model, path.at(-1)!, shortest, maxEdges, usable) : undefined;
+        if (way) out.set(id, way);
+    }
+    return out;
+}
+
+/**
+ * The way the explorer itself went to take `e`: each edge's `after` (the edge it had arrived by) back to where that runs out, the shortest way
+ * before that, and round trips cut out (into a dialog and back, a page and up again). Screens of one shape can be several pages (the App info
+ * of two apps), and `e` was recorded on the page this way leads to. Undefined when there is no `after` (older graphs), or the way is not
+ * usable or too long: then the shortest way is used.
+ */
+export function recordedWay(model: Pick<MobileAppModel, "edges" | "start">, e: Edge, shortest: ReadonlyMap<string, Edge[]>, maxEdges: number, usable: (e: Edge) => boolean): Edge[] | undefined {
+    if (!e.after) return undefined;
+    const byId = new Map(model.edges.map((x) => [x.id, x]));
+    const chain: Edge[] = [];
+    // An edge's `after` was recorded before it, so the chain ends; the cap only guards a hand-made graph.
+    for (let a = byId.get(e.after); a && chain.length < 500; a = a.after ? byId.get(a.after) : undefined) {
+        if (a.to !== (chain[0] ?? e).from) return undefined;
+        chain.unshift(a);
+    }
+    const before = shortest.get((chain[0] ?? e).from);
+    if (!before) return undefined;
+    const way: Edge[] = [];
+    for (const x of [...before, ...chain]) {
+        const seen = x.to === model.start ? 0 : way.findIndex((w) => w.to === x.to) + 1;
+        if (seen > 0 || x.to === model.start) way.length = seen;
+        else way.push(x);
+    }
+    way.push(e);
+    return way.length <= maxEdges && way.every(usable) ? way : undefined;
+}
+
+function shortestOnly(model: MobileAppModel, maxEdges: number, usable: (e: Edge) => boolean): Map<string, Edge[]> {
     const out = new Map<string, Edge[]>([[model.start, []]]);
     const queue = [model.start];
     while (queue.length) {
@@ -199,6 +252,8 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
     // A screen only reached by going back (rare) is still offered, through the recorded way that includes it.
     const anyPaths = shortestPaths(model, limits.maxPathEdges);
     const pathTo = (id: string) => paths.get(id) ?? anyPaths.get(id);
+    /** The way to take `e`: as the explorer took it when it can be followed, else the shortest way to its screen and `e`. */
+    const wayTo = (e: Edge, before: Edge[]) => recordedWay(model, e, paths, limits.maxPathEdges, forward) ?? [...before, e];
     const screenOf = (id: string) => model.screens.find((s) => s.id === id);
     const titleOf = (id: string) => screenOf(id)?.title ?? id;
     const seen = new Set<string>();
@@ -282,7 +337,7 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
         if (!to || to.kind === "signin" || targeted.has(to.id)) continue;
         const edges = paths.get(e.from);
         if (!edges) continue;
-        toScreen(to, "signIn", { title: "Sign in with the test account", goal: `Signing in with the project's test account leads to “${to.title}”.`, why: `Covers signing in with the test account and the screen that follows, “${to.title}”.` }, 950, { edges: [...edges, e] });
+        toScreen(to, "signIn", { title: "Sign in with the test account", goal: `Signing in with the project's test account leads to “${to.title}”.`, why: `Covers signing in with the test account and the screen that follows, “${to.title}”.` }, 950, { edges: wayTo(e, edges) });
     }
 
     // 3. Each main tab (map exploration: edges through the tab bar or bottom navigation).
@@ -290,7 +345,7 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
         const before = paths.get(edge.from);
         if (!before || !forward(edge)) return;
         const tab = label || screen.title;
-        toScreen(screen, "tabs", { title: `Open the “${tab}” tab`, goal: `The “${tab}” tab opens and shows “${screen.title}”.`, why: `Covers the main navigation: the “${tab}” tab.` }, 900 - i, { edges: [...before, edge] });
+        toScreen(screen, "tabs", { title: `Open the “${tab}” tab`, goal: `The “${tab}” tab opens and shows “${screen.title}”.`, why: `Covers the main navigation: the “${tab}” tab.` }, 900 - i, { edges: wayTo(edge, before) });
     });
 
     // 4. An item of a list opened, and closed again when going back was recorded.
@@ -317,9 +372,9 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
             // Open the item, see its details, go back and see the list again: one test.
             const back = stepsOf([backEdge.action], { journey: true });
             const endChecks = { checks: [...detailChecks.checks.slice(0, 1), ...back.steps, ...listChecks.checks.slice(0, 1)], shown: [...detailChecks.shown.slice(0, 1), ...listChecks.shown.slice(0, 1)] };
-            toScreen(detail, "lists", { title: `Open an item from “${list.title}” and go back`, goal: `Opening an item from “${list.title}” shows “${detail.title}”, and going back shows “${list.title}” again.`, why: `Covers “${list.title}”, an item's details (“${detail.title}”) and going back.` }, 760, { edges: [...before, edge], endChecks });
+            toScreen(detail, "lists", { title: `Open an item from “${list.title}” and go back`, goal: `Opening an item from “${list.title}” shows “${detail.title}”, and going back shows “${list.title}” again.`, why: `Covers “${list.title}”, an item's details (“${detail.title}”) and going back.` }, 760, { edges: wayTo(edge, before), endChecks });
         } else {
-            toScreen(detail, "lists", { title: `Open an item from “${list.title}”`, goal: `Opening an item from “${list.title}” shows “${detail.title}”.`, why: `Covers “${list.title}” and an item's details (“${detail.title}”).` }, 750, { edges: [...before, edge] });
+            toScreen(detail, "lists", { title: `Open an item from “${list.title}”`, goal: `Opening an item from “${list.title}” shows “${detail.title}”.`, why: `Covers “${list.title}” and an item's details (“${detail.title}”).` }, 750, { edges: wayTo(edge, before) });
         }
     }
 
@@ -332,15 +387,15 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
         if (!results || !from || !before) continue;
         if (e.action.kind === "tap" && e.prelude.some(searched)) {
             // Typed, then tapped a result that showed under the field: the edge itself opens the result.
-            toScreen(results, "search", { title: `Search from “${from.title}” and open a result`, goal: `Searching on “${from.title}” and opening a result shows “${results.title}”.`, why: `Covers searching on “${from.title}” and a result's details (“${results.title}”).` }, 800, { edges: [...before, e] });
+            toScreen(results, "search", { title: `Search from “${from.title}” and open a result`, goal: `Searching on “${from.title}” and opening a result shows “${results.title}”.`, why: `Covers searching on “${from.title}” and a result's details (“${results.title}”).` }, 800, { edges: wayTo(e, before) });
             break;
         }
         const open = model.edges.find((r) => r.from === results.id && forward(r) && r.action.kind === "tap" && r.to !== results.id && r.to !== from.id);
         const detail = open ? screenOf(open.to) : undefined;
         if (open && detail) {
-            toScreen(detail, "search", { title: `Search from “${from.title}” and open a result`, goal: `Searching from “${from.title}” shows “${results.title}”, and opening a result shows “${detail.title}”.`, why: `Covers searching (“${results.title}”) and a result's details (“${detail.title}”).` }, 800, { edges: [...before, e, open], checkEvery: true });
+            toScreen(detail, "search", { title: `Search from “${from.title}” and open a result`, goal: `Searching from “${from.title}” shows “${results.title}”, and opening a result shows “${detail.title}”.`, why: `Covers searching (“${results.title}”) and a result's details (“${detail.title}”).` }, 800, { edges: [...wayTo(e, before), open], checkEvery: true });
         } else {
-            toScreen(results, "search", { title: `Search from “${from.title}”`, goal: `Searching from “${from.title}” shows “${results.title}”.`, why: `Covers searching from “${from.title}” and its results.` }, 790, { edges: [...before, e] });
+            toScreen(results, "search", { title: `Search from “${from.title}”`, goal: `Searching from “${from.title}” shows “${results.title}”.`, why: `Covers searching from “${from.title}” and its results.` }, 790, { edges: wayTo(e, before) });
         }
         break;
     }

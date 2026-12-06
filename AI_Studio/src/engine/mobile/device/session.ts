@@ -14,6 +14,7 @@ import fs from "node:fs";
 import { ensureEmulator, withDeviceLock, type EmulatorHandle } from "../emulator.js";
 import { listAvds } from "../toolchain.js";
 import { Adb, AdbError, MESSAGES, type AdbDevice } from "./adb.js";
+import { NO_REAL_PHONE } from "./choose.js";
 import { REFUSALS, parseAction, planAction, sameElement, type Credentials, type Plan } from "./actions.js";
 import { DeviceSessionError } from "./errors.js";
 import { screenshotJpeg } from "./image.js";
@@ -25,7 +26,7 @@ import { AppMonitor } from "../quality/monitor.js";
 import type { AppHealth } from "./types.js";
 
 /** A person's own computer whose owner did not allow their connected phone (round 39): said instead of using it. */
-export const NO_REAL_PHONE = "This computer's owner has not allowed their connected phone to be used. Set up an emulator on it, or its owner can turn on “Use my connected phone” for their runner in Settings.";
+export { NO_REAL_PHONE };
 export const SESSION_DEFAULTS = { maxActions: 200, maxMinutes: 20 } as const;
 /** The most actions one session may be given (R24: a Thorough exploration, with room for going back and starting again). */
 export const MAX_SESSION_ACTIONS = 1500;
@@ -547,12 +548,16 @@ class LocalSession implements DeviceSession {
         }
     }
 
-    async close(): Promise<void> {
-        if (this.ended) return;
-        this.ended = true;
-        this.last = undefined;
-        // The UiAutomator2 server this session started is stopped, so a test run that follows starts its own.
-        await this.server?.close().catch(() => undefined);
-        await this.closeAll();
+    private closing: Promise<void> | undefined;
+    /** Every caller waits for the same clean-up (a stop signal starts it, and the runner's close right after must not return before it ends). */
+    close(): Promise<void> {
+        this.closing ??= (async () => {
+            this.ended = true;
+            this.last = undefined;
+            // The UiAutomator2 server this session started is stopped, so a test run that follows starts its own.
+            await this.server?.close().catch(() => undefined);
+            await this.closeAll();
+        })();
+        return this.closing;
     }
 }

@@ -31,7 +31,7 @@ What changed for the tester (MX-C). The owner asked: "AI phone tests should also
 
 ### After creation
 
-- "Creating your tests" with the live list of tests as they are made and run. Then the project's Overview and **Tests**: phone tests read **Phone** with the app's package, and a failing one shows the platform's reason and, on its page, the usual screenshot, video and steps.
+- "Creating your tests" with the live list of tests as they are made (they wait as Not run yet). Then the project's Overview and **Tests**: phone tests read **Phone** with the app's package, and a failing one shows the platform's reason and, on its page, the usual screenshot and steps.
 - A test's strip says where it came from: "Created by exploring the Android app, 14 Oct 2026, path: Home → Sign in → Home" (when the platform stored the path; nothing is said that was not stored).
 
 ## What the screens read (API)

@@ -69,9 +69,11 @@ export class Uia2Source {
         let exited = false;
         const cleanup = async () => {
             if (child && child.exitCode === null && !child.killed) child.kill();
-            await adb.forceStop(UIA2_SERVER_PACKAGE).catch(() => undefined);
-            await adb.forceStop(UIA2_TEST_PACKAGE).catch(() => undefined);
-            await adb.forwardServer(port, true).catch(() => undefined);
+            // Also after a stop: the clean-up adb is not tied to the stop signal (Adb.forCleanup).
+            const tidy = adb.forCleanup();
+            await tidy.forceStop(UIA2_SERVER_PACKAGE).catch(() => undefined);
+            await tidy.forceStop(UIA2_TEST_PACKAGE).catch(() => undefined);
+            await tidy.forwardServer(port, true).catch(() => undefined);
         };
         try {
             await adb.forwardServer(port);
@@ -122,9 +124,11 @@ export class Uia2Source {
         this.closed = true;
         await call(`http://127.0.0.1:${this.port}`, "DELETE", `/session/${this.session}`, undefined, 3000).catch(() => undefined);
         if (this.child.exitCode === null && !this.child.killed) this.child.kill();
-        await this.adb.forceStop(UIA2_SERVER_PACKAGE).catch(() => undefined);
-        await this.adb.forceStop(UIA2_TEST_PACKAGE).catch(() => undefined);
-        await this.adb.forwardServer(this.port, true).catch(() => undefined);
+        // The session is usually closed because it was stopped: the clean-up adb is not tied to the stop signal (Adb.forCleanup).
+        const tidy = this.adb.forCleanup();
+        await tidy.forceStop(UIA2_SERVER_PACKAGE).catch(() => undefined);
+        await tidy.forceStop(UIA2_TEST_PACKAGE).catch(() => undefined);
+        await tidy.forwardServer(this.port, true).catch(() => undefined);
     }
 }
 

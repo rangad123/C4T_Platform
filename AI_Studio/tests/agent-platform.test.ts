@@ -336,8 +336,12 @@ describe("routing a run and refusing it", () => {
         const m = await admin("POST", `/api/tests/${mob.body.tests[0].id}/validate`);
         expect(m.status).toBe(409);
         expect(m.body.error).toMatch(/cannot run phone tests: it has no Android tools/);
-        // with a phone attached to one of them it is accepted
+        // with a phone attached it is accepted once its owner allows that phone ("Use my connected phone"); until then it is refused in words
         const phone = await connect(projectId, "with-phone", defaultCaps({ android: { adb: true, devices: [{ serial: "R58M", state: "device", emulator: false }], avds: [] } }));
+        const off = await admin("POST", `/api/tests/${mob.body.tests[0].id}/validate`);
+        expect(off.status).toBe(409);
+        expect(off.body.error).toMatch(/cannot run phone tests: it has no emulator set up, and “Use my connected phone” is off for it/);
+        svc().store.setTokenSwitches(platform.db.get<{ token_id: string }>("SELECT token_id FROM agents WHERE id = ?", phone.agentId)!.token_id, { allowRealPhone: true });
         const ok = await admin("POST", `/api/tests/${mob.body.tests[0].id}/validate`);
         expect(ok.status).toBe(202);
         await platform.repo.requestCancel(ok.body.jobId);
@@ -430,14 +434,15 @@ describe("a task, from claim to result", () => {
         fs.mkdirSync(path.dirname(apkAbs), { recursive: true });
         const apk = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(5000, 7)]);
         fs.writeFileSync(apkAbs, apk);
-        const phone = await connect(projectId, "phone-host", defaultCaps({ android: { adb: true, devices: [{ serial: "R58M", state: "device", emulator: false }], avds: ["Pixel_7"] } }));
+        const phone = await connect(projectId, "phone-host", defaultCaps({ runnerSwitches: true, realPhoneRuns: true, android: { adb: true, devices: [{ serial: "R58M", state: "device", emulator: false }], avds: ["Pixel_7"] } } as never));
         svc().store.setRunner(projectId, { runOn: "agent" });
         const mobile = { target: { appPackage: "com.example.shop", apkPath: apkAbs }, avd: "Pixel_7", keepEmulator: true };
         const logged: string[] = [];
         const pending = settle(svc().executorFor({ projectId, jobId: job.id }).execute("taqwright", { scratchDir: batch().scratchDir, scripts: [script("MOB-001")] }, { ...runEnv(), mobile: { ...mobile, log: (m) => logged.push(m) } }, { workers: 1 }));
         const offer = (await phone.next())!;
         expect(offer.adapterId).toBe("taqwright");
-        expect(offer.mobile).toMatchObject({ appPackage: "com.example.shop", avd: "Pixel_7", keepEmulator: true, apk: { size: apk.length, sha256: sha256(apk) } });
+        // The runner's owner has not turned on "Use my connected phone": the runner is told to keep their phone out of the run.
+        expect(offer.mobile).toMatchObject({ appPackage: "com.example.shop", avd: "Pixel_7", keepEmulator: true, apk: { size: apk.length, sha256: sha256(apk) }, realPhone: false });
         // a device framework never gets the web credentials (as the local mobile runner never passes them)
         expect(offer.env).toEqual({ baseUrl: APP, headless: true });
         expect((await phone.download(offer.taskId, offer.mobile!.apk!.ref)).bytes.equals(apk)).toBe(true);
@@ -447,6 +452,16 @@ describe("a task, from claim to result", () => {
         const out = await pending;
         expect(out.ok).toBe(true);
         expect(logged).toContain("Emulator booting");
+        // "Use my connected phone" was on when the run was made and turned off before a runner took it: the switch as it is now holds.
+        const tokenId = platform.db.get<{ token_id: string }>("SELECT token_id FROM agents WHERE id = ?", phone.agentId)!.token_id;
+        svc().store.setTokenSwitches(tokenId, { allowRealPhone: true });
+        const later = settle(svc().executorFor({ projectId, jobId: job.id }).execute("taqwright", batch("MOB-004"), { ...runEnv(), mobile }, { workers: 1 }));
+        for (let i = 0; i < 100 && !svc().store.tasksOfJob(job.id).some((t) => t.status === "queued"); i++) await new Promise((r) => setTimeout(r, 20));
+        svc().store.setTokenSwitches(tokenId, { allowRealPhone: false });
+        const handed = (await phone.next())!;
+        expect(handed.mobile?.realPhone).toBe(false);
+        expect((await phone.answer(handed, { runs: [passedRun("MOB-004")] })).status).toBe(200);
+        expect((await later).ok).toBe(true);
         // the file must live in the platform's store
         const elsewhere = path.join(dataDir, "outside.apk");
         fs.writeFileSync(elsewhere, apk);

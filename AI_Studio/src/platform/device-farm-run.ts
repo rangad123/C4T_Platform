@@ -13,6 +13,7 @@ import { openFarmDeviceSession } from "../engine/mobile/cloud/farm-session.js";
 import { deviceLabel } from "../engine/mobile/cloud/farm-runner.js";
 import { connectionProblem, PROVIDERS } from "../engine/mobile/cloud/providers.js";
 import { DeviceFarmStore } from "./device-farm-store.js";
+import { projectSetupOf } from "./project-setup.js";
 import type { JobRow, Repo } from "./repo.js";
 import { SecretBox } from "./secrets.js";
 
@@ -24,6 +25,8 @@ export function farmStoreFor(repo: Repo, config: Pick<Config, "dataDir" | "SECRE
 }
 
 export function applyDeviceFarm(ctx: EngineContext, repo: Repo, config: Config, job: Pick<JobRow, "id" | "projectId">): void {
+    // Farms and several local phones are Android only: an iOS-only project's tests run as always, and no farm is announced for them.
+    if (projectSetupOf(repo.getProject(job.projectId) ?? {}).platforms.every((p) => p === "ios")) return;
     let store: DeviceFarmStore;
     let choice: ReturnType<DeviceFarmStore["choice"]>;
     let plan: ReturnType<DeviceFarmStore["plan"]>;

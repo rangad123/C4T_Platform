@@ -237,6 +237,14 @@ type StructuralElement = Pick<ScreenElement, "id" | "text" | "desc" | "cls" | "e
 const HEADING_ID = /(^|[_.\s-])(title|toolbar|header|heading|action_?bar|app_?bar|top_?bar)([_.\s-]|$)|^(title|toolbar|header|heading)/i;
 /** A heading without such an id: short text whose bottom edge is in the top part of the screen. */
 const TOP_BAND = 0.16;
+/**
+ * A bar that heads the page even when the page scrolls with it (Android's own Settings: a collapsing toolbar inside the page's ScrollView,
+ * its heading as the description). Narrower than HEADING_ID on purpose: list rows carry ids such as "title" and must stay content.
+ */
+const BAR_ID = /(^|[_.\s-])(toolbar|action_?bar|app_?bar|top_?bar)([_.\s-]|$)|^toolbar/i;
+/** The page's heading bar inside a view that scrolls (see BAR_ID): not tappable, and with a label. */
+export const isScrollingBar = (e: Pick<ScreenElement, "id" | "text" | "desc"> & Partial<Pick<ScreenElement, "clickable" | "editable">>): boolean =>
+    !e.clickable && !e.editable && BAR_ID.test(e.id) && (e.text || e.desc).trim().length > 0;
 
 /**
  * The label of an element as part of a screen's identity: lower case, numbers as #, cut; "" when it is mostly numbers (a count, a time, a price)
@@ -278,6 +286,7 @@ export function structureTokens(elements: ReadonlyArray<StructuralElement>, heig
         if (inside[i]) {
             // List content: only the fields of a form that scrolls. A carousel inside a feed is content too (it comes and goes with scrolling).
             if (e.editable || e.password) tokens.add(`F:${sig}`);
+            else if (isScrollingBar(e)) tokens.add(`T:${sig}:${staticLabel(e.text || e.desc)}`);
             return;
         }
         if (e.editable || e.password) return void tokens.add(`F:${sig}`);

@@ -19,7 +19,8 @@ import type { DeviceSession, ScreenSnapshot } from "../device/types.js";
 import { shortestPaths, stepsOf } from "../explore/candidates.js";
 import { cleanAppText } from "../explore/text.js";
 import { appNameOf, DRAFT_ID, MAX_TEST_STEPS } from "../explore/spec-builder.js";
-import { DEFAULT_LIMITS, type MobileAppModel, type RecordedAction } from "../explore/types.js";
+import { DEFAULT_LIMITS, depthLimits, type MobileAppModel, type RecordedAction } from "../explore/types.js";
+import { DEPTHS } from "../phone-settings.js";
 import { checkScreenA11y, NOT_CHECKED } from "./a11y.js";
 import { a11yReason, budgetTag, crashHeadline, exploreCrashReason, slowStartReason, TAG_A11Y, TAG_CRASH, TAG_STARTUP } from "./findings.js";
 import { clampBudget, formatMs } from "./startup.js";
@@ -95,7 +96,8 @@ export class QualityCollector {
                 if (health.unavailable) this.note(health.unavailable);
             },
             onNewScreen: (snap, screen) => {
-                if (this.accessibility.length >= DEFAULT_LIMITS.maxScreens + 5) return;
+                // Every screen an exploration can keep (Thorough's 300), not the AI-led loop's 25.
+                if (this.accessibility.length >= DEPTHS.thorough.screens) return;
                 this.accessibility.push(checkScreenA11y(snap, { screen: screen.id, title: screen.title, ...(this.density ? { densityDpi: this.density } : {}) }));
             },
             afterAction: async (info) => {
@@ -134,7 +136,8 @@ const WAIT_AFTER = 2000;
 export function qualityTests(found: MobileAppModel, q: PhoneQualityPlan, o: { appPackage: string }): { tests: QualityTest[]; couldNotWrite: Array<{ title: string; reason: string }> } {
     const tests: QualityTest[] = [];
     const couldNotWrite: Array<{ title: string; reason: string }> = [];
-    const paths = shortestPaths(found, DEFAULT_LIMITS.maxPathEdges);
+    // As far as the plan's own tests reach a screen (the depth's path length), so a finding there is written too.
+    const paths = shortestPaths(found, found.coverage ? depthLimits(found.coverage.depth).maxPathEdges : DEFAULT_LIMITS.maxPathEdges);
     const app = appNameOf(o.appPackage);
     const seenWhile = "Seen while the AI explored the app. Run this test to check it again on the phone.";
 

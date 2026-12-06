@@ -59,7 +59,7 @@ export interface AdbOptions {
     prepare?: boolean;
     /** Also allow the calls that start and stop the installed UiAutomator2 server to read the screen (allowedServerCommand). Set only by forServerSource(). */
     server?: boolean;
-    /** Also allow removing the app under test (allowedCleanupCommand). Set only by forCleanup(); the explorer's adb never has it. */
+    /** Also allow removing the app under test (allowedCleanupCommand). Set only by forCleanup() (a session closing, and the UiAutomator2 helper's clean-up); the explorer's adb never has it. */
     cleanup?: boolean;
     /** Also allow the read-only calls of "Is this phone ready?" (setup-commands.ts). Set only by forReadiness() / forPhoneSetup(). */
     ready?: boolean;
@@ -98,7 +98,7 @@ export function allowedCommand(a: readonly string[]): boolean {
     // Phone quality checks: the phone's clock, the app's launcher activity, and a measured cold start of THAT activity (see mobile/quality).
     if (s0 === "date") return rest.length === 2 && s1 === "+%s";
     if (s0 === "cmd") return rest.length === 7 && s1 === "package" && s2 === "resolve-activity" && rest[3] === "--brief" && rest[4] === "-c" && rest[5] === "android.intent.category.LAUNCHER" && SAFE_PACKAGE.test(rest[6] ?? "");
-    if (s0 === "am" && s1 === "start") return rest.length === 6 && rest[2] === "-S" && rest[3] === "-W" && rest[4] === "-n" && isComponent(rest[5] ?? "");
+    if (s0 === "am" && s1 === "start") return rest.length === 6 && rest[2] === "-S" && rest[3] === "-W" && rest[4] === "-n" && /^'[^']*'$/.test(rest[5] ?? "") && isComponent(rest[5]!.slice(1, -1));
     if (s0 === "pm") return rest.length === 3 && s1 === "list" && s2 === "packages"; // the list is filtered here, never by an argument
     if (s0 === "am" && s1 === "broadcast") return adbKeyboardOk(rest);
     if (s0 === "am") return rest.length === 3 && s1 === "force-stop" && SAFE_PACKAGE.test(s2 ?? "");
@@ -327,9 +327,10 @@ export class Adb {
         return this.text(["shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", pkg], { timeoutMs: 15_000 });
     }
 
-    /** `am start -S -W -n <component>`: stops the app, starts that activity and waits until it has drawn; the text has TotalTime. */
+    /** `am start -S -W -n '<component>'`: stops the app, starts that activity and waits until it has drawn; the text has TotalTime. */
     startAndWait(component: string): Promise<string> {
-        return this.text(["shell", "am", "start", "-S", "-W", "-n", component], { timeoutMs: 90_000 });
+        // adb hands the line to the phone's shell: quoted, so an inner class's `$` (`.Main$Settings`) is not expanded (a component has no quote).
+        return this.text(["shell", "am", "start", "-S", "-W", "-n", `'${component}'`], { timeoutMs: 90_000 });
     }
 
     // ── doing ────────────────────────────────────────────────────────────────
@@ -403,9 +404,13 @@ export class Adb {
         }
     }
 
-    /** The same adb, also allowed to remove the app under test (allowedCleanupCommand). Used only when a session closes. */
+    /**
+     * The same adb, also allowed to remove the app under test (allowedCleanupCommand). Used when a session closes and for the UiAutomator2 helper's clean-up (which uses it for the missing stop signal). Not tied to the session's
+     * stop signal: a session is usually closed BECAUSE it was stopped, and the clean-up must still reach the phone (each call keeps its time limit).
+     */
     forCleanup(): Adb {
-        return new Adb(this.file, { ...this.o, cleanup: true });
+        const { signal: _stopped, ...rest } = this.o;
+        return new Adb(this.file, { ...rest, cleanup: true });
     }
 
     /** Removes an app from the phone (only through forCleanup()). */

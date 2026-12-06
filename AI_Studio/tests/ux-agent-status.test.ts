@@ -39,10 +39,10 @@ type Android = NonNullable<ReturnType<typeof defaultCaps>["android"]>;
 const phone = (state: string, emulator = false) => ({ serial: `s-${Math.random().toString(36).slice(2, 7)}`, state, emulator });
 
 /** A project with one online agent that reports `android`, set to run there; returns the agents list and the runner status. */
-async function withAgent(name: string, android: Android | undefined) {
+async function withAgent(name: string, android: Android | undefined, more: { realPhoneRuns?: boolean } = { realPhoneRuns: true }) {
     const project = (await call("POST", "/api/projects", { name })).body.id as string;
     const token = personalRunner(platform, { label: name, replace: true }).secret;
-    const agent = new FakeAgent(viaInject(server), token, { name, capabilities: defaultCaps({ ...(android ? { android } : {}) }) });
+    const agent = new FakeAgent(viaInject(server), token, { name, capabilities: defaultCaps({ ...(android ? { android } : {}), ...more }) });
     expect((await agent.hello()).status).toBe(200);
     const set = await call("PUT", `/api/projects/${project}/runner`, { runOn: "agent", agentId: null });
     expect(set.status, JSON.stringify(set.body)).toBe(200);
@@ -81,6 +81,12 @@ describe("one decision, one set of words", () => {
         const { agent, runner } = await withAgent("Busy", { adb: true, devices: [phone("device"), phone("device", true)], avds: [] });
         expect(agent.capabilities.android).toMatchObject({ state: "phone", summary: "Android: 2 devices, 1 emulator" });
         expect(runner.phones).toEqual({ canRun: true, text: "Phone tests can run on Busy. Android: 2 devices, 1 emulator." });
+    });
+
+    it("a runner program that cannot keep a plugged-in phone out of a run gets no phone runs while “Use my connected phone” is off", async () => {
+        // Today's runners send runnerSwitches but drop the run's realPhone: only realPhoneRuns says the phone stays out.
+        const { runner } = await withAgent("Old", { adb: true, devices: [phone("device"), phone("device", true)], avds: [] }, {});
+        expect(runner.phones).toEqual({ canRun: false, text: "Phone tests can't run: its runner program is too old to keep your own phone out of the run (update the runner)." });
     });
 
     it("no Android tools at all", async () => {

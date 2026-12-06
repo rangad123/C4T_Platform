@@ -76,8 +76,8 @@ The result of each session is reported back to the provider (BrowserStack, Sauce
   Backspace, Escape, Space, arrows, Delete, Home, Back).
 - Farm runs have no Taqwright trace or video file of their own: the video is on the provider's session page.
 - iOS on a farm is not built (Android only).
-- A project whose tests run on a runner: phone tests still go from the platform to the farm, but a job made only of phone tests can be refused by
-  the runner check if the chosen runner has no Android tools.
+- A project whose tests run on a runner: phone tests go from the platform to the farm, so a job made only of Android tests needs neither Android
+  tools on the runner nor the runner online (its starter still needs a runner set up). In runners mode an AI exploration still runs on the runner.
 - Several local phones: Taqwright is started with the emulator device provider pinned to each serial; it has only been exercised with the
   Taqwright stand-in, never with real phones.
 

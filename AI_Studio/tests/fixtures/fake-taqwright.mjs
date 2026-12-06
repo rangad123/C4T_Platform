@@ -1,6 +1,6 @@
 // Stand-in for the Taqwright CLI, used only by tests/mobile.test.ts so the platform's mobile plumbing
 // (config, environment, report parsing, persistence) can be tested without an emulator.
-// It "runs" each *.spec.ts in the working directory: steps whose title contains "[fail]" fail.
+// It "runs" each *.spec.ts in the working directory: steps whose title contains "[fail]" fail; a script with "[hang]" never finishes.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +10,8 @@ fs.writeFileSync(
     path.join(os.tmpdir(), "aitp-fake-taqwright-observed.json"),
     JSON.stringify({ args: process.argv.slice(2), env: process.env, config: fs.readFileSync(path.join(cwd, "taqwright.config.ts"), "utf8") }),
 );
+// A run that hangs until it is killed (cancel and time-limit tests).
+if (fs.readdirSync(cwd).some((f) => f.endsWith(".spec.ts") && fs.readFileSync(path.join(cwd, f), "utf8").includes("[hang]"))) await new Promise(() => setInterval(() => undefined, 1000));
 
 // Like Taqwright, no recording is attached when the config turns video off.
 const filmed = !/video: "off"/.test(fs.readFileSync(path.join(cwd, "taqwright.config.ts"), "utf8"));

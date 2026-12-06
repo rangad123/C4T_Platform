@@ -211,15 +211,17 @@ describe("capabilities", () => {
         let adbOutput = "List of devices attached\n";
         let calls = 0;
         let clock = 1_000_000;
+        // adb where the phone tools are looked for (the stand-in seam; Android SDK or the runner's own tools in real life).
+        const adb = path.join(tmp, "adb");
+        fs.writeFileSync(adb, "");
         const probe = new CapabilityProbe({
-            env: { ANDROID_AVD_HOME: path.join(tmp, "avd-none"), TAQWRIGHT_HOME: path.join(tmp, "no-taqwright") },
+            env: { ANDROID_AVD_HOME: path.join(tmp, "avd-none"), TAQWRIGHT_HOME: path.join(tmp, "no-taqwright"), AITP_ADB_PATH: adb },
             platform: "linux",
             now: () => clock,
             browsers: () => ["chromium"],
             exec: async (file, args) => {
                 calls++;
-                if (file === "adb" && args[0] === "version") return "Android Debug Bridge";
-                if (args[0] === "devices") return adbOutput;
+                if (file === adb && args[0] === "devices") return adbOutput;
                 return undefined;
             },
         });
@@ -233,6 +235,18 @@ describe("capabilities", () => {
         clock += 25_000; // 35 s since the first look
         expect((await probe.get()).android?.devices).toEqual([{ serial: "R58M12ABCDE", model: "Pixel 7", state: "device", emulator: false }]);
         expect(describeCapabilities(await probe.get())).toMatch(/1 device ready/);
+    });
+
+    it("an adb found only on the PATH is not reported: phone sessions and runs never use it (toolchain.ts adbPath)", async () => {
+        const probe = new CapabilityProbe({
+            env: { ANDROID_AVD_HOME: path.join(tmp, "avd-none"), TAQWRIGHT_HOME: path.join(tmp, "no-taqwright"), ANDROID_HOME: "", ANDROID_SDK_ROOT: "" },
+            platform: "linux",
+            browsers: () => [],
+            exec: async (file, args) => (file === "adb" && args[0] === "version" ? "Android Debug Bridge" : args[0] === "devices" ? "List of devices attached\nR58M12ABCDE device model:Pixel_7\n" : undefined),
+        });
+        const c = await probe.get();
+        expect(c.android).toBeUndefined();
+        expect(c.deviceSession).toBeUndefined();
     });
 
     it("reports a machine without Android or browsers plainly", async () => {

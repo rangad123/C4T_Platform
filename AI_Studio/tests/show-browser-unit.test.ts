@@ -10,7 +10,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-const seen = vi.hoisted(() => ({ exploring: [] as boolean[], runs: [] as boolean[], launchedInEngine: false }));
+const seen = vi.hoisted(() => ({ exploring: [] as boolean[], runs: [] as boolean[], noRealPhone: [] as Array<boolean | undefined>, launchedInEngine: false }));
 const engine = async (ctx: { config: { HEADLESS: boolean }; executor: { execute(a: string, b: unknown, e: unknown, o: unknown): Promise<unknown> } }) => {
     seen.exploring.push(ctx.config.HEADLESS);
     if (seen.launchedInEngine) {
@@ -18,7 +18,7 @@ const engine = async (ctx: { config: { HEADLESS: boolean }; executor: { execute(
         await launchChromium(ctx.config.HEADLESS);
     }
     // The engine hands its test runs the same HEADLESS it explores with (orchestrator.ts, validate-only.ts).
-    await ctx.executor.execute("playwright", { scripts: [{ testId: "t1", filename: "t1.spec.ts", content: "//" }] }, { run: { baseUrl: "https://shop.example/", headless: ctx.config.HEADLESS } }, { workers: 1 });
+    await ctx.executor.execute("playwright", { scripts: [{ testId: "t1", filename: "t1.spec.ts", content: "//" }] }, { run: { baseUrl: "https://shop.example/", headless: ctx.config.HEADLESS }, mobile: { target: { appPackage: "com.example.shop" } } }, { workers: 1 });
     return { model: null, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
 };
 vi.mock("../src/engine/orchestrator.js", async (orig) => ({ ...(await orig<object>()), runGeneration: engine }));
@@ -33,8 +33,9 @@ vi.mock("../src/engine/frameworks/index.js", async (orig) => ({
     ...(await orig<object>()),
     localExecutor: {
         name: "local",
-        execute: async (_a: string, _b: unknown, e: { run: { headless: boolean } }) => {
+        execute: async (_a: string, _b: unknown, e: { run: { headless: boolean }; mobile?: { noRealPhone?: boolean } }) => {
             seen.runs.push(e.run.headless);
+            seen.noRealPhone.push(e.mobile?.noRealPhone);
             return [];
         },
     },
@@ -155,6 +156,12 @@ describe("explore-child: one window, the exploring browser's; its test runs stay
         expect(await go({ showBrowser: true })).toEqual({ exploring: [false], runs: [true], hiddenNotes: 0 });
         expect(await go({ showBrowser: true, mode: "plain", request: { url: "https://shop.example/", kind: "web" } })).toEqual({ exploring: [false], runs: [true], hiddenNotes: 0 });
         expect(await go({ showBrowser: true, frameworkSettings: { web: { headless: false } } })).toEqual({ exploring: [false], runs: [true], hiddenNotes: 0 });
+    });
+    it("a phone exploration whose runner's owner did not turn on “Use my connected phone”: the tests it made are checked on the emulator too", async () => {
+        seen.noRealPhone.length = 0;
+        await go({ mode: "mobile", request: { url: "android-app://com.example.shop", runnerPhone: { realPhone: false } } });
+        await go({ mode: "mobile", request: { url: "android-app://com.example.shop", runnerPhone: { realPhone: true } } });
+        expect(seen.noRealPhone).toEqual([true, undefined]);
     });
     it("Linux without a screen: hidden at once, said once", async () => {
         if (process.platform !== "linux") return;

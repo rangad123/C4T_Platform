@@ -82,9 +82,12 @@ describe("the real agent program applies what the task carries", () => {
         const avdHome = path.join(tmp, "avd");
         fs.mkdirSync(avdHome, { recursive: true });
         fs.writeFileSync(path.join(avdHome, "Pixel_Test.ini"), "target=android-34\n");
+        // adb where the phone tools are looked for (toolchain.ts adbPath): an empty file, the probe's `exec` answers for it.
+        const adb = path.join(tmp, "pretend-adb");
+        fs.writeFileSync(adb, "");
         const probe = new CapabilityProbe({
-            env: { ANDROID_AVD_HOME: avdHome, TAQWRIGHT_HOME: path.join(tmp, "no-taqwright") },
-            exec: async (_file, args) => (args[0] === "version" ? "Android Debug Bridge" : args[0] === "devices" ? "List of devices attached\n" : undefined),
+            env: { ANDROID_AVD_HOME: avdHome, TAQWRIGHT_HOME: path.join(tmp, "no-taqwright"), AITP_ADB_PATH: adb },
+            exec: async (_file, args) => (args[0] === "devices" ? "List of devices attached\n" : undefined),
         });
         const { log } = memoryLogger();
         const config: AgentConfig = { baseUrl: fake.url, token: TOKEN, name: "Settings agent", concurrency: 1, workDir, allowInsecure: false, cacheBytes: 64 * 1024 * 1024, tokenSource: "env" };

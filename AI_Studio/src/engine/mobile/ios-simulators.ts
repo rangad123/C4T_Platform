@@ -15,7 +15,7 @@ export interface Simulator {
     version: string;
 }
 
-const UDID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+export const UDID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 
 /** "com.apple.CoreSimulator.SimRuntime.iOS-17-5" -> "17.5"; other platforms (tvOS, watchOS, visionOS) -> undefined. */
 export function iosVersionOfRuntime(runtimeKey: string): string | undefined {

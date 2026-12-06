@@ -21,6 +21,9 @@ import { deviceSessionProblem } from "../src/engine/mobile/device/capability.js"
 import { chooseArchive, fetchPlatformTools, GOOGLE_REPOSITORY, installedPhoneTools, parseRepositoryManifest, PHONE_TOOLS_MARKER, phoneToolsHost, PhoneToolsError, repositoryBase, REPOSITORY_MANIFEST, USB_DEBUGGING_STEPS } from "../src/engine/mobile/platform-tools.js";
 import { adbPath } from "../src/engine/mobile/toolchain.js";
 
+/** adb from the computer's packages is never used (toolchain.ts adbPath), so it is not suggested. */
+const LINUX_ARM_WORDS = "Google publishes no phone tools (adb) for Linux on ARM processors, so this computer can't run phone tests. Use a Windows or Mac computer, or Linux on an Intel or AMD processor, as the runner for phone tests.";
+
 const PORT = 6990; // not 6910: runner-complete-kit-unit uses that one, and the fast tier runs both at once
 const REPO = `http://127.0.0.1:${PORT}/android/repository/`;
 /** The runner setting tests fetch for this computer itself: adbPath looks for adb.exe only on Windows, so a pretend "win32" fetch elsewhere
@@ -171,7 +174,7 @@ describe("Google's list", () => {
         expect(phoneToolsHost("win32", "arm64")).toMatchObject({ ok: true, hostOs: "windows", note: expect.stringContaining("emulation") });
         expect(phoneToolsHost("darwin", "arm64")).toEqual({ ok: true, hostOs: "macosx" });
         expect(phoneToolsHost("linux", "x64")).toEqual({ ok: true, hostOs: "linux" });
-        expect(phoneToolsHost("linux", "arm64")).toMatchObject({ ok: false, reason: expect.stringContaining("sudo apt install adb") });
+        expect(phoneToolsHost("linux", "arm64")).toEqual({ ok: false, reason: LINUX_ARM_WORDS });
     });
 
     it("reads from Google over https unless told otherwise; plain http only on this computer, never with a password", () => {
@@ -363,10 +366,10 @@ describe("the runner's setting, report and retries", { timeout: 60_000 }, () => 
         expect(await s.ensure(() => undefined)).toEqual({ ok: true });
     });
 
-    it("Linux on ARM is told plainly what to install instead", () => {
+    it("Linux on ARM is told plainly that Google publishes no phone tools for it", () => {
         const { log } = memoryLogger();
         const s = new PhoneToolsSetup({ policy: "auto", env: env(), log, workDir: fresh(), platform: "linux", arch: "arm64" });
-        expect(s.report()).toMatchObject({ state: "unsupported", note: expect.stringContaining("sudo apt install adb") });
+        expect(s.report()).toMatchObject({ state: "unsupported", note: LINUX_ARM_WORDS });
     });
 });
 
