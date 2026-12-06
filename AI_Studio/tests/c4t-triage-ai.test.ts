@@ -153,8 +153,8 @@ describe("the person's own key", () => {
 describe("only the triage prompts", () => {
     it("refuses an unknown prompt version and an unknown task, and takes no prompt text from the caller", async () => {
         expect((await post(body({ promptVersion: "triage-analyse/0" }))).status).toBe(409);
-        expect((await post(body({ promptVersion: "triage-analyse/3" }))).status).toBe(409);
-        expect((await post(body({ promptVersion: "triage-compare/2", task: "compare" }))).status).toBe(409);
+        expect((await post(body({ promptVersion: "triage-analyse/9" }))).status).toBe(409);
+        expect((await post(body({ promptVersion: "triage-compare/9", task: "compare" }))).status).toBe(409);
         expect((await post(body({ promptVersion: "toString" }))).status).toBe(409);
         expect(fake.seen).toHaveLength(0);
         expect((await post(body({ task: "chat" }))).status).toBe(400);
@@ -212,6 +212,21 @@ describe("choosing the key for Triage all", () => {
         expect((await post(body())).body).toMatchObject({ ok: true, model: "openai-compatible/second-model" });
         await store.setChosen(pmId, first.id);
         await store.remove(second.id);
+    });
+
+    it("asks the model to think little (engine/llm/effort.ts)", async () => {
+        const store = aiConfigStore(platform);
+        const first = (await store.personalOf(pmId))[0]!;
+        const mm = await store.create({ kind: "personal", ownerPersonId: pmId, label: "MiniMax", provider: "anthropic", model: "MiniMax-M3", baseUrl: `${fake.url}/anthropic/v1`, apiKey: "minimax-key-sentinel-42dd" });
+        await store.setChosen(pmId, mm.id);
+        try {
+            fake.queue("MiniMax-M3", { text: "{}" });
+            expect((await post(body())).body).toMatchObject({ ok: true, model: "anthropic/MiniMax-M3" });
+            expect(fake.seen.at(-1)!.body.output_config).toEqual({ effort: "low" });
+        } finally {
+            await store.setChosen(pmId, first.id);
+            await store.remove(mm.id);
+        }
     });
 
     it("refuses a key that is not theirs, and leaves their choice alone; an unknown person has no keys", async () => {

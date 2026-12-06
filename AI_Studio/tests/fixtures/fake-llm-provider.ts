@@ -18,6 +18,8 @@ export interface Scripted {
     /** OpenAI finish_reason / Anthropic stop_reason / Google finishReason for a normal reply. */
     finish?: string;
     delayMs?: number;
+    /** Answer only once this settles (a test holds a call open, then lets it go). */
+    waitFor?: Promise<unknown>;
     /** Never answer (the client's time limit must end the request). */
     hang?: boolean;
 }
@@ -87,7 +89,8 @@ export async function startFakeProvider(port: number): Promise<FakeProvider> {
                 res.writeHead(status, { "content-type": "application/json", ...step.headers });
                 res.end(typeof payload === "string" ? payload : JSON.stringify(payload));
             };
-            if (step.delayMs) setTimeout(send, step.delayMs);
+            if (step.waitFor) void step.waitFor.then(send);
+            else if (step.delayMs) setTimeout(send, step.delayMs);
             else send();
         });
     });

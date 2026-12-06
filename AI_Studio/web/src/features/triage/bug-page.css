@@ -59,3 +59,6 @@
 .triage-run p { margin: 0; }
 .triage-run .run-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .triage-run .run-line .btn { width: auto; }
+.triage-run .run-now { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.triage-run .run-now li { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.triage-run .run-problem { color: var(--status-warning-fg); overflow-wrap: anywhere; }

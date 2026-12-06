@@ -22,6 +22,7 @@ import { isResilientModel, ResilientModel, type ChainEntry, type ModelV3, type O
 import type { LlmPurpose } from "./usage.js";
 import type { ResponseCacheCall } from "./response-cache-calls.js";
 import { addUsage, cacheKeyTag, cachePlan, promptCacheSetting, SHARED_PREFIX_TAG } from "./prompt-cache.js";
+import { LOW_EFFORT_TAG, openRouterReasoningFetch, withLowEffort } from "./effort.js";
 
 export type LlmProviderId = Config["LLM_PROVIDER"];
 export const LLM_PROVIDERS: readonly LlmProviderId[] = ["anthropic", "openai", "google", "openai-compatible"];
@@ -129,7 +130,16 @@ export interface LlmClient {
          */
         cacheKeyHint?: string;
     }): Promise<z.infer<T>>;
-    text(args: { system: string; prompt: string; maxOutputTokens?: number; purpose?: LlmPurpose }): Promise<string>;
+    text(args: {
+        system: string;
+        prompt: string;
+        maxOutputTokens?: number;
+        purpose?: LlmPurpose;
+        /** "low": a short answer that needs little thinking; thinking models are asked to think little where the provider allows (effort.ts). */
+        effort?: "low";
+        /** An answer cut off at `maxOutputTokens` throws a bad_output LlmCallError (CUT_OFF_DETAIL, the text so far as `partial`) instead of returning it. */
+        cutOffFails?: boolean;
+    }): Promise<string>;
     /**
      * Structured generation about one or more images (vision judgement). Optional so that a client without it counts as
      * "cannot look at images": callers must treat a missing method as unavailable, never as a pass.
@@ -230,9 +240,9 @@ export function createLlmClientOrUnavailable(cfg: Config): LlmClient {
  * `promptCache` (the switch, read at every call) adds the prompt-caching markers where the provider needs them (prompt-cache.ts).
  */
 export function buildProviderModel(provider: LlmProviderId, modelName: string, o: { apiKey?: string; baseURL?: string; promptCache?: () => boolean; fetch?: typeof fetch }): LanguageModel {
-    if (!o.promptCache) return sdkModel(provider, modelName, o);
+    if (!o.promptCache) return withLowEffort(sdkModel(provider, modelName, o), provider, modelName, o.baseURL);
     const plan = cachePlan(provider, modelName, o.promptCache, o.fetch);
-    return plan.wrap(sdkModel(provider, modelName, { ...o, fetch: plan.fetch ?? o.fetch }));
+    return plan.wrap(withLowEffort(sdkModel(provider, modelName, { ...o, fetch: plan.fetch ?? o.fetch }), provider, modelName, o.baseURL));
 }
 
 function sdkModel(provider: LlmProviderId, modelName: string, o: { apiKey?: string; baseURL?: string; fetch?: typeof fetch }): LanguageModel {
@@ -247,7 +257,7 @@ function sdkModel(provider: LlmProviderId, modelName: string, o: { apiKey?: stri
         case "openai-compatible":
             // Chat Completions, not the Responses API the default factory uses: third-party
             // OpenAI-compatible gateways (OpenRouter, vLLM, Ollama, LM Studio) implement /chat/completions.
-            return createOpenAI({ apiKey: o.apiKey, baseURL: o.baseURL, ...(o.fetch ? { fetch: o.fetch } : {}) }).chat(modelName);
+            return createOpenAI({ apiKey: o.apiKey, baseURL: o.baseURL, fetch: openRouterReasoningFetch(o.baseURL, o.fetch) }).chat(modelName);
     }
 }
 
@@ -385,6 +395,9 @@ export function createLlmClient(cfg: Config, opts: CreateClientOptions = {}): Ll
     const model = new ResilientModel(chain, { ...opts.resilience, ownKey: opts.ownKey, policy: { ...policyFromConfig(cfg), ...opts.resilience?.policy } });
     return llmClientFromModel(model, modelName);
 }
+
+/** Why `text({ cutOffFails })` failed: the answer, its thinking included, reached `maxOutputTokens`. */
+export const CUT_OFF_DETAIL = "the answer was cut off at its length limit";
 
 /** The note added to a prompt when an answer did not match the requested format: the one repair re-ask (a cut-off answer is asked to be shorter). */
 export function repairNote(problem: string, cutOff = false): string {
@@ -557,11 +570,13 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
             );
             return output as z.infer<typeof schema>;
         },
-        async text({ system, prompt, maxOutputTokens }) {
-            const res = await retry(() => generateText({ model, system, prompt, maxOutputTokens, providerOptions: PROVIDER_OPTIONS, maxRetries }));
+        async text({ system, prompt, maxOutputTokens, effort, cutOffFails }) {
+            const providerOptions = effort ? { ...PROVIDER_OPTIONS, ...LOW_EFFORT_TAG } : PROVIDER_OPTIONS;
+            const res = await retry(() => generateText({ model, system, prompt, maxOutputTokens, providerOptions, maxRetries }));
             track(res.usage);
             // A filtered answer is not an empty answer: say so instead of handing on "".
             if (res.finishReason === "content-filter" && !res.text) throw new LlmCallError({ cls: "refused" }, { modelName });
+            if (cutOffFails && res.finishReason === "length") throw new LlmCallError({ cls: "bad_output", detail: CUT_OFF_DETAIL }, { modelName, partial: res.text });
             return res.text;
         },
         async imageObject({ system, prompt, images, schema, temperature, maxOutputTokens, purpose }) {

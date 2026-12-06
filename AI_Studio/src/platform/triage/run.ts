@@ -5,7 +5,7 @@
  * a bug whose analysis ends after that is not stored. One bug failing is counted and the run goes on; the key being refused stops it.
  */
 import { randomUUID } from "node:crypto";
-import { classifyLlmError } from "../../engine/llm/errors.js";
+import { classifyLlmError, CLASS_RULES, type LlmErrorClass } from "../../engine/llm/errors.js";
 import { JobMeter } from "../../engine/llm/metered.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import type { UsageBilling } from "../../engine/llm/usage.js";
@@ -17,9 +17,10 @@ import type { UsageStore } from "../usage-store.js";
 import { TriageAiAnswerError } from "./ai.js";
 import { analyseBug, type AnalyseResult, type TriageBugInput } from "./analyse.js";
 import { memberHistory, reopenCount } from "./history.js";
+import { liveEnd, liveStart, liveWorking, type LiveRun } from "./live.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
-import { bugInputOf, OPEN_SQL, parseJson, TriageStore } from "./store.js";
-import { isCritical, type Person, type TriageSettings } from "./types.js";
+import { bugInputOf, OPEN_SQL, parseJson, runJobId, TriageStore } from "./store.js";
+import { bugRef, isCritical, type Person, type TriageSettings } from "./types.js";
 
 /** The most bugs one run analyses; the rest wait for the next. */
 export const RUN_CAP = 200;
@@ -88,11 +89,22 @@ interface Stored {
     toAnalysed: boolean;
 }
 
+/** What went wrong with one bug, in plain words for the run's card: never the provider's own text. */
+function problemOf(e: unknown): string {
+    if (e instanceof TriageAiAnswerError) return e.cutOff ? "the answer was cut off at the length limit" : "the AI's answer was not in the expected form";
+    return CLASS_RULES[classifyLlmError(e).cls].sentence;
+}
+
 /** Runs in the background after the 202; never throws. */
 export async function runTriage(d: RunDeps): Promise<void> {
     const { sql, projectId, runId } = d;
-    const meter = new JobMeter({ backend: d.usage, jobId: `triage-${runId}`, projectId, billing: d.billing });
+    const meter = new JobMeter({ backend: d.usage, jobId: runJobId(runId), projectId, billing: d.billing });
     const llm = meter.wrap(d.llm);
+    const live = liveStart(runId);
+    // The provider asked to slow down or failed for a moment: the client waits and asks again on its own.
+    llm.setEventSink?.((e) => {
+        if (e.kind === "ai_model_retry") live.problem = `${CLASS_RULES[(e.data?.cls as LlmErrorClass) ?? "unknown"]?.sentence ?? CLASS_RULES.unknown.sentence} Trying again.`;
+    });
     const notices: TriageNotice[] = [];
     let anyAnalysed = false;
     let stop: string | null = null;
@@ -106,7 +118,7 @@ export async function runTriage(d: RunDeps): Promise<void> {
             for (let bugId = queue.shift(); bugId && !stop; bugId = queue.shift()) {
                 if (!(await sql.get("SELECT 1 FROM triage_runs WHERE id = ? AND status = 'running'", runId))) return;
                 try {
-                    const s = await analyseOne(d, llm, bugId, others, members, history);
+                    const s = await analyseOne(d, llm, live, bugId, others, members, history);
                     if (s?.becameCritical) notices.push({ projectId, bugId, event: "critical", actorId: null });
                     if (s?.newDuplicates) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
                     anyAnalysed ||= Boolean(s?.toAnalysed);
@@ -128,6 +140,8 @@ export async function runTriage(d: RunDeps): Promise<void> {
         stop = "Stopped: something went wrong. Try again.";
     } finally {
         meter.finish();
+        llm.setEventSink?.(undefined);
+        liveEnd(runId);
     }
     const finished = await sql
         .run("UPDATE triage_runs SET status = ?, message = COALESCE(?, message), finished_at = ?, heartbeat_at = ? WHERE id = ? AND status = 'running'", stop ? "failed" : "done", stop, nowIso(), nowIso(), runId)
@@ -139,7 +153,7 @@ export async function runTriage(d: RunDeps): Promise<void> {
     for (const n of notices) await notifyTriage(sql, n);
 }
 
-async function analyseOne(d: RunDeps, llm: LlmClient, bugId: string, others: Map<string, TriageBugInput>, members: Person[], history: Awaited<ReturnType<typeof memberHistory>>): Promise<Stored | null> {
+async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: string, others: Map<string, TriageBugInput>, members: Person[], history: Awaited<ReturnType<typeof memberHistory>>): Promise<Stored | null> {
     const { sql, projectId, settings } = d;
     const row = await new TriageStore(sql).bug(projectId, bugId);
     if (!row) {
@@ -156,20 +170,31 @@ async function analyseOne(d: RunDeps, llm: LlmClient, bugId: string, others: Map
         value != null && (aiSet[f.key] !== value || decided.some((x) => x.action === f.set || (x.action === "ACCEPT_RECOMMENDATION" && x.from_value === f.rec)));
     const personSet = Object.fromEntries(FIELDS.map((f) => [f.key, byPerson(f, row[f.col])])) as Record<(typeof FIELDS)[number]["key"], boolean>;
 
-    const result = await analyseBug({
-        bug: bugInputOf(row),
-        others: [...others.values()].filter((o) => o.id !== bugId),
-        members,
-        history,
-        settings,
-        llm,
-        personSet,
-        recurrenceCount: await reopenCount(sql, bugId),
-    });
+    const shown = { bugId, ref: bugRef(Number(row.number)), title: String(row.title ?? "") };
+    liveWorking(live, shown, "analysing");
+    try {
+        const result = await analyseBug({
+            bug: bugInputOf(row),
+            others: [...others.values()].filter((o) => o.id !== bugId),
+            members,
+            history,
+            settings,
+            llm,
+            personSet,
+            recurrenceCount: await reopenCount(sql, bugId),
+            onStep: (step) => liveWorking(live, shown, step),
+            onCompareFailed: (e) => (live.problem = `${shown.ref}, duplicate check: ${problemOf(e)}; the system's matches stand.`),
+        });
 
-    const stored = await sql.tx((t) => store(t, d, row, result, personSet, aiSet));
-    if (stored) others.set(bugId, bugInputOf(stored.row));
-    return stored?.s ?? null;
+        const stored = await sql.tx((t) => store(t, d, row, result, personSet, aiSet));
+        if (stored) others.set(bugId, bugInputOf(stored.row));
+        return stored?.s ?? null;
+    } catch (e) {
+        live.problem = `${shown.ref}: ${problemOf(e)}`;
+        throw e;
+    } finally {
+        liveWorking(live, shown, null);
+    }
 }
 
 async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, personSet: Record<string, boolean>, aiSet: Record<string, unknown>): Promise<{ row: Row; s: Stored } | null> {

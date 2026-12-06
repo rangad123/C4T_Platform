@@ -392,6 +392,7 @@ export default defineConfig({
             "tests/json-tolerance-unit.test.ts",
             "tests/llm-structured-repair.test.ts",
             "tests/llm-request-schema-unit.test.ts",
+            "tests/llm-effort-unit.test.ts",
             "tests/planner-salvage-unit.test.ts",
             "tests/analyzer-split.test.ts",
             "tests/usage-latency-unit.test.ts",

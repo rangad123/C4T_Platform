@@ -115,7 +115,8 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
             data = data.replace(/<\s*\/?\s*reports\s*>/gi, "");
         }
         try {
-            const text = await llm.text({ system, prompt: `<reports>\n${data}\n</reports>\nAnswer with the JSON object now.`, maxOutputTokens: 4_000, purpose: "analysis" });
+            // Little thinking, as AI Studio's own triage asks (engine/llm/effort.ts); the limit stays, as Crowd4Test's prompt versions may be longer.
+            const text = await llm.text({ system, prompt: `<reports>\n${data}\n</reports>\nAnswer with the JSON object now.`, maxOutputTokens: 4_000, purpose: "analysis", effort: "low" });
             return { ok: true, model: `${ai.configuration!.provider}/${llm.modelName}`, promptVersion: body.promptVersion, text };
         } catch (e) {
             // Only the class of failure: the provider's own text could carry anything.

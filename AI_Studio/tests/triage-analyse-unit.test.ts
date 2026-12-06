@@ -64,8 +64,10 @@ function input(over: Partial<AnalyseInput> = {}): AnalyseInput {
 
 describe("analyseBug", () => {
     it("with every option on, returns the AI's kinds and the model's severity and priority", async () => {
-        const { llm } = scripted();
+        const { llm, calls } = scripted();
         const r = await analyseBug(input({ llm }));
+        // A project with no other bug has nothing to compare: only the analysis is asked.
+        expect(calls).toHaveLength(1);
         expect(r.recommendations.map((x) => x.kind).sort()).toEqual(
             ["classification", "impact", "investigation", "missing_info", "priority", "root_cause", "severity", "summary"].sort(),
         );

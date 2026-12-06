@@ -23,7 +23,7 @@ let server: Awaited<ReturnType<typeof buildServer>>;
 let dataDir = "";
 let projectId = "";
 
-const run = (over: Partial<Run>): Run => ({ id: "r1", status: "running", total: 3, done: 0, failed: 0, message: null, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: null, startedBy: null, ...over });
+const run = (over: Partial<Run>): Run => ({ id: "r1", status: "running", total: 3, done: 0, failed: 0, message: null, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: null, startedBy: null, model: "triage-model", tokens: { input: 0, output: 0 }, live: null, ...over });
 const summary = (newOrChanged: number, latest: Run | null): TriageSummary => ({
     tiles: { total: 3, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0 },
     insights: { fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 },
@@ -104,6 +104,39 @@ describe("Run AI triage", () => {
         await pwExpect.poll(summaries).toBeGreaterThan(before);
         // Followed until it ended: the third look found it done.
         expect(latestReads).toBe(3);
+        await page.context().close();
+    });
+
+    it("shows the model, the time, each bug being worked on with its step and the last problem; afterwards the model, time and tokens", async () => {
+        const live: Run["live"] = {
+            working: [
+                { ref: "BUG-3", title: "Pay button does nothing", step: "comparing" },
+                { ref: "BUG-4", title: "Receipt email missing", step: "analysing" },
+            ],
+            problem: "BUG-1: the answer was cut off at the length limit",
+        };
+        const going = run({ done: 1, failed: 1, startedAt: new Date(Date.now() - 65_000).toISOString(), live });
+        const ended = run({ status: "done", done: 2, failed: 1, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: "2026-12-05T09:02:05.000Z", tokens: { input: 9000, output: 3345 } });
+        let reads = 0;
+        const { page } = await open(
+            summary(3, going),
+            (rest, _method, route) => (rest === "runs/latest" ? route.fulfill({ json: { run: reads++ < 1 ? going : ended } }) : undefined),
+            summary(0, ended),
+        );
+        const card = page.getByTestId("triage-run");
+        await pwExpect(card.getByText("Analysed 1 of 3 bugs, 1 failed")).toBeVisible();
+        await pwExpect(card.getByTestId("run-facts")).toHaveText(/^Model triage-model, 1 min \d+ s so far$/);
+        const now = card.getByRole("list", { name: "Working on now" }).getByRole("listitem");
+        await pwExpect(now).toHaveCount(2);
+        await pwExpect(now.nth(0)).toContainText("BUG-3 Pay button does nothing");
+        await pwExpect(now.nth(0)).toContainText("Comparing with possible duplicates");
+        await pwExpect(now.nth(1)).toContainText("BUG-4 Receipt email missing");
+        await pwExpect(now.nth(1)).toContainText("Analysing");
+        await pwExpect(card.getByText("Last problem: BUG-1: the answer was cut off at the length limit")).toBeVisible();
+        // The run ends: the card keeps the model, how long it took and the tokens.
+        await pwExpect(card.getByText("Last run analysed 2 of 3 bugs, 1 failed")).toBeVisible({ timeout: 5000 });
+        await pwExpect(card.getByTestId("run-facts")).toHaveText(`Model triage-model, took 2 min 5 s, ${(12345).toLocaleString()} tokens`);
+        await pwExpect(card.getByRole("list", { name: "Working on now" })).toHaveCount(0);
         await page.context().close();
     });
 

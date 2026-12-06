@@ -15,6 +15,7 @@ import { analyseWithAi, compareWithAi, TriageAiAnswerError, type AiAnalysis, typ
 import type { AiInput, AiReport, EvidenceRef } from "./evidence.js";
 import { extractFacts, type ReportFacts, type TriageBugText } from "./extract.js";
 import { CONTEXT_MAX, CONTEXT_TEXT_MAX } from "./history-constants.js";
+import type { LiveStep } from "./live.js";
 import { assessPriority } from "./priority.js";
 import { compareVerdicts, scoreDeterministic, stepsFingerprint, type MatchFacts, type MatchSignalName, type Verdict } from "./score.js";
 import { bugRef, type BugStatus, type Category, type MatchKind, type Person, type Priority, type RecommendationKind, type Severity, type TriageOption, type TriageSettings } from "./types.js";
@@ -51,6 +52,9 @@ export interface AnalyseInput {
     personSet?: { category?: boolean; severity?: boolean; priority?: boolean };
     /** Times this bug came back (reopened or returned after a fix). */
     recurrenceCount?: number;
+    /** Told as the AI comparison and the AI analysis start, and when the comparison's answer could not be used (the run shows them). */
+    onStep?: (step: LiveStep) => void;
+    onCompareFailed?: (e: TriageAiAnswerError) => void;
 }
 
 export interface AnalysedMatch {
@@ -218,11 +222,13 @@ async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Ver
     }
     const shown = offered.slice(0, candidates.length);
     let raised: Verdict[] = [];
+    input.onStep?.("comparing");
     try {
         raised = mergeAiVerdicts(shown, await compareWithAi(llm, report, candidates));
     } catch (e) {
         if (!(e instanceof TriageAiAnswerError)) throw e;
         // An unusable comparison leaves the system matches standing.
+        input.onCompareFailed?.(e);
     }
     const merged = new Map(scored.map((v) => [v.candidateBugId, v]));
     for (const v of raised) merged.set(v.candidateBugId, v);
@@ -257,6 +263,7 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
     let ai: { model: string; promptVersion: string; items: AiAnalysis } | null = null;
     if (llm && kinds.length) {
         const history = historyOf(bug, others);
+        input.onStep?.("analysing");
         ai = await analyseWithAi(llm, { reports: [aiReport(bug, profile)], ...(history && { history }) }, kinds);
     }
     const items = ai?.items ?? {};

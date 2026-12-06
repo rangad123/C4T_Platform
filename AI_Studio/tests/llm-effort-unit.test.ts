@@ -1,0 +1,198 @@
+/**
+ * Little thinking for short answers (src/engine/llm/effort.ts), over the real SDKs and a local fake provider (no real AI): a text call
+ * with `effort: "low"` asks each provider in the form it accepts and sends nothing where that is unknown; a call without it is sent as
+ * before. `cutOffFails` turns an answer cut off at its limit into a plain failure.
+ */
+import os from "node:os";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { isLlmCallError } from "../src/engine/llm/errors.js";
+import { createLlmClient, CUT_OFF_DETAIL, type LlmProviderId } from "../src/engine/llm/provider.js";
+import { resetBreakers } from "../src/engine/llm/resilience.js";
+import { startFakeProvider, type FakeProvider } from "./fixtures/fake-llm-provider.js";
+
+const fast = { baseDelayMs: 5, maxDelayMs: 20, attemptTimeoutMs: 5000, deadlineMs: 20_000 };
+const OPENROUTER = "https://openrouter.ai/api/v1";
+/** An OpenRouter address whose public model list cannot be read. */
+const OPENROUTER_NO_LIST = "https://eu.openrouter.ai/api/v1";
+/** OpenRouter's public model list, in its own shape (as read on 2026-12-07). */
+const MODEL_LIST = {
+    data: [
+        { id: "nvidia/nemotron-3-ultra-550b-a55b:free", reasoning: { mandatory: false, default_enabled: true, supported_efforts: ["high", "medium", "none"] } },
+        { id: "openai/gpt-5.4-mini", reasoning: { mandatory: false, default_enabled: false, supported_efforts: ["xhigh", "high", "medium", "low", "none"] } },
+        { id: "recursive/flint-v1.1:free", reasoning: { mandatory: true } },
+        { id: "example/must-think", reasoning: { mandatory: true, supported_efforts: ["high", "medium", "low"] } },
+        { id: "example/never-thinks" },
+    ],
+};
+let fake: FakeProvider;
+let listReads = 0;
+
+/**
+ * A client of one model at `baseURL`; OpenRouter's addresses (any *.openrouter.ai) are served by the fake provider, and the model list
+ * from MODEL_LIST: at eu. it fails, at stall*. it never answers (until its signal ends it).
+ */
+function client(provider: LlmProviderId, model: string, baseURL: string, policy: Partial<typeof fast> = {}) {
+    const cfg = loadConfig({ DATA_DIR: os.tmpdir(), LLM_API_KEY: "fake-key", LLM_PROVIDER: provider, LLM_MODEL: model, LLM_BASE_URL: baseURL });
+    const toFake: typeof fetch = async (input, init) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const host = new URL(url).hostname;
+        if (url.endsWith("/models")) {
+            listReads++;
+            if (host.startsWith("stall")) return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+            return host === "eu.openrouter.ai" ? new Response("busy", { status: 503 }) : Response.json(MODEL_LIST);
+        }
+        return fetch(url.replace(/^https:\/\/[^/]*openrouter\.ai\/api\/v1/, `${fake.url}/openai/v1`), init);
+    };
+    return createLlmClient(cfg, { fallbacks: [], baseURLFor: () => baseURL, fetch: toFake, resilience: { policy: { ...fast, ...policy } } });
+}
+
+const responsesAnswer = { body: { id: "r1", object: "response", created_at: 1, model: "gpt-5.4", output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "{}", annotations: [] }] }], usage: { input_tokens: 5, output_tokens: 2 } } };
+
+beforeAll(async () => {
+    fake = await startFakeProvider(0);
+});
+afterAll(async () => {
+    await fake?.close();
+});
+afterEach(() => {
+    fake.reset();
+    resetBreakers();
+});
+
+describe("text({ effort: 'low' })", () => {
+    const cases: Array<{ name: string; provider: LlmProviderId; model: string; base: () => string; low: (body: any) => void }> = [
+        ...(
+            [
+                ["a model that may think or not (on by default): thinking off", "nvidia/nemotron-3-ultra-550b-a55b:free", OPENROUTER, { enabled: false }],
+                ["a model that may think or not (off by default): thinking stays off", "openai/gpt-5.4-mini", OPENROUTER, { enabled: false }],
+                ["a model that must think, no levels listed: the lowest effort", "recursive/flint-v1.1:free", OPENROUTER, { effort: "minimal" }],
+                ["a model that must think: its lowest listed effort", "example/must-think", OPENROUTER, { effort: "low" }],
+                ["a model that does not think: nothing", "example/never-thinks", OPENROUTER, undefined],
+                ["a model the list does not know: nothing", "example/unknown", OPENROUTER, undefined],
+                ["the model list cannot be read: nothing", "recursive/flint-v1.1:free", OPENROUTER_NO_LIST, undefined],
+            ] as const
+        ).map(([what, model, base, reasoning]) => ({
+            name: `OpenRouter, ${what}`,
+            provider: "openai-compatible" as const,
+            model,
+            base: () => base,
+            low: (b: any) => {
+                expect(b.reasoning).toEqual(reasoning);
+                expect(b.reasoning_effort).toBeUndefined();
+            },
+        })),
+        {
+            name: "another OpenAI-compatible address: nothing (an unknown field could be refused)",
+            provider: "openai-compatible",
+            model: "local-model",
+            base: () => `${fake.url}/openai/v1`,
+            low: (b) => {
+                expect(b.reasoning).toBeUndefined();
+                expect(b.reasoning_effort).toBeUndefined();
+            },
+        },
+        {
+            name: "Anthropic's API (a MiniMax gateway model): output_config.effort low, never thinking disabled",
+            provider: "anthropic",
+            model: "MiniMax-M3.1-Flash",
+            base: () => `${fake.url}/anthropic/v1`,
+            low: (b) => {
+                expect(b.output_config).toEqual({ effort: "low" });
+                expect(b.thinking).toBeUndefined();
+            },
+        },
+        {
+            name: "another gateway speaking Anthropic's API (Kimi): nothing, it may refuse the field",
+            provider: "anthropic",
+            model: "kimi-k2-thinking",
+            base: () => `${fake.url}/anthropic/v1`,
+            low: (b) => {
+                expect(b.output_config).toBeUndefined();
+                expect(b.thinking).toBeUndefined();
+            },
+        },
+        {
+            name: "a Claude 5 model: output_config.effort low",
+            provider: "anthropic",
+            model: "claude-opus-5-5",
+            base: () => `${fake.url}/anthropic/v1`,
+            low: (b) => expect(b.output_config).toEqual({ effort: "low" }),
+        },
+        {
+            name: "a Claude 4 model, which thinks only when asked: nothing",
+            provider: "anthropic",
+            model: "claude-haiku-4-5",
+            base: () => `${fake.url}/anthropic/v1`,
+            low: (b) => {
+                expect(b.output_config).toBeUndefined();
+                expect(b.thinking).toBeUndefined();
+            },
+        },
+        {
+            name: "OpenAI direct, a reasoning model: reasoning effort low",
+            provider: "openai",
+            model: "gpt-5.4",
+            base: () => `${fake.url}/openai/v1`,
+            low: (b) => expect(b.reasoning).toEqual({ effort: "low" }),
+        },
+    ];
+
+    for (const c of cases) {
+        it(c.name, async () => {
+            if (c.provider === "openai") fake.queue(c.model, responsesAnswer, responsesAnswer);
+            const llm = client(c.provider, c.model, c.base());
+            await llm.text({ system: "s", prompt: "p", maxOutputTokens: 100, effort: "low" });
+            await llm.text({ system: "s", prompt: "p", maxOutputTokens: 100 });
+            expect(fake.seen).toHaveLength(2);
+            c.low(fake.seen[0]!.body);
+            // Without the hint the request is as it always was.
+            const plain = fake.seen[1]!.body;
+            for (const k of ["reasoning", "reasoning_effort", "output_config", "thinking"]) expect(plain[k]).toBeUndefined();
+            expect(JSON.stringify(fake.seen[0]!.body)).not.toContain("aitp");
+        });
+    }
+});
+
+describe("OpenRouter's model list", () => {
+    it("is read once for many calls; a failed read is tried again", async () => {
+        const before = listReads;
+        const llm = client("openai-compatible", "recursive/flint-v1.1:free", OPENROUTER);
+        for (let i = 0; i < 3; i++) await llm.text({ system: "s", prompt: "p", effort: "low" });
+        expect(listReads - before).toBeLessThanOrEqual(1);
+        const failing = client("openai-compatible", "recursive/flint-v1.1:free", OPENROUTER_NO_LIST);
+        const mid = listReads;
+        await failing.text({ system: "s", prompt: "p", effort: "low" });
+        await failing.text({ system: "s", prompt: "p", effort: "low" });
+        expect(listReads - mid).toBe(2);
+    });
+});
+
+describe("OpenRouter's model list not answering", () => {
+    it("the call goes out within a few seconds, without a reasoning setting", async () => {
+        const t = Date.now();
+        await client("openai-compatible", "recursive/flint-v1.1:free", "https://stall1.openrouter.ai/api/v1", { attemptTimeoutMs: 30_000, deadlineMs: 60_000 }).text({ system: "s", prompt: "p", effort: "low" });
+        expect(Date.now() - t).toBeLessThan(8_000);
+        expect(fake.seen).toHaveLength(1);
+        expect(fake.seen[0]!.body.reasoning).toBeUndefined();
+    }, 15_000);
+
+    it("the call's own time limit still ends the wait", async () => {
+        const t = Date.now();
+        const err = await client("openai-compatible", "recursive/flint-v1.1:free", "https://stall2.openrouter.ai/api/v1", { attemptTimeoutMs: 300, deadlineMs: 1_000 })
+            .text({ system: "s", prompt: "p", effort: "low" })
+            .catch((e: unknown) => e);
+        expect(isLlmCallError(err)).toBe(true);
+        expect(Date.now() - t).toBeLessThan(3_000);
+    }, 15_000);
+});
+
+describe("text({ cutOffFails })", () => {
+    it("an answer cut off at its limit fails plainly; without the option the part is returned", async () => {
+        fake.queue("m", { text: '{"verdicts": [', finish: "length" }, { text: '{"verdicts": [', finish: "length" });
+        const llm = client("openai-compatible", "m", `${fake.url}/openai/v1`);
+        const err = await llm.text({ system: "s", prompt: "p", cutOffFails: true }).catch((e: unknown) => e);
+        expect(isLlmCallError(err) && err.cls === "bad_output" && err.info.detail === CUT_OFF_DETAIL && err.partial === '{"verdicts": [').toBe(true);
+        expect(await llm.text({ system: "s", prompt: "p" })).toBe('{"verdicts": [');
+    });
+});

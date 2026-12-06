@@ -4,16 +4,22 @@
  * only the evidence that really is in the data. Nothing of the bugs or the answer is logged here.
  */
 import { z } from "zod";
+import { isLlmCallError } from "../../engine/llm/errors.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import { checkedImpact, evidenceRefSchema, rowsOf, verifiedEvidence, type AiInput, type EvidenceRef } from "./evidence.js";
 import { PROMPT_VERSIONS, TRIAGE_PROMPTS } from "./prompts.js";
 import type { Category, MatchKind, Severity } from "./types.js";
 
 export const INVALID_MESSAGE = "The AI answered in a form that could not be used, so nothing was saved. Try again.";
+/**
+ * The longest answer of one triage call, thinking included. A full analysis measured about 1,000 tokens of compact JSON (MiniMax, 2026-12-06),
+ * a comparison less; the rest is room for a model that must think a little.
+ */
+export const ANSWER_TOKENS = 2500;
 
-/** The AI answered twice in a form that could not be used. Transport and key errors are thrown as the LlmClient threw them. */
+/** The AI's last answer could not be used: in a wrong form, or (`cutOff`) cut off at ANSWER_TOKENS. Transport and key errors are thrown as the LlmClient threw them. */
 export class TriageAiAnswerError extends Error {
-    constructor() {
+    constructor(readonly cutOff = false) {
         super(INVALID_MESSAGE);
     }
 }
@@ -81,7 +87,7 @@ const values = {
             .optional(),
     }),
     severity: z.object({ severity: SEVERITY }),
-    priority: z.object({ priority: word(["P0", "P1", "P2", "P3"]), factors: z.array(z.string().max(300)) }),
+    priority: z.object({ priority: word(["P0", "P1", "P2", "P3"]) }),
     missing_info: z.object({ items: z.array(z.string().max(300)) }),
     investigation: z.object({ steps: z.array(z.string().max(500)) }),
 };
@@ -130,13 +136,26 @@ const compareAnswer = z.object({
 export type AiVerdict = z.infer<typeof compareAnswer>["verdicts"][number];
 
 async function ask<T>(llm: LlmClient, system: string, prompt: string, schema: z.ZodType<T>, attempts = 2): Promise<T> {
+    let cutOff = false;
     for (let attempt = 0; attempt < attempts; attempt++) {
-        const text = await llm.text({ system, prompt, maxOutputTokens: 4000, purpose: "analysis" });
+        let text: string;
+        try {
+            // Short JSON extraction: thinking models are asked to think little (engine/llm/effort.ts).
+            text = await llm.text({ system, prompt, maxOutputTokens: ANSWER_TOKENS, purpose: "analysis", effort: "low", cutOffFails: true });
+        } catch (e) {
+            if (!(isLlmCallError(e) && e.cls === "bad_output")) throw e;
+            // A model may write the whole answer, then start it again until the limit: the first object is complete.
+            const whole = schema.safeParse(jsonOf(e.partial ?? ""));
+            if (whole.success) return whole.data;
+            cutOff = true;
+            continue;
+        }
+        cutOff = false;
         const parsed = schema.safeParse(jsonOf(text));
-        // A model sometimes answers in the wrong form; once more usually gets the right one.
+        // A model sometimes answers in the wrong form, or thinks past the limit; once more usually gets a usable answer.
         if (parsed.success) return parsed.data;
     }
-    throw new TriageAiAnswerError();
+    throw new TriageAiAnswerError(cutOff);
 }
 
 /** AI recommendations of the asked kinds, each with only the evidence that is in `input`; an item left without any is dropped. */

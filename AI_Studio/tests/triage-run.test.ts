@@ -231,6 +231,56 @@ describe("with the person's own key", () => {
         expect(bug(doneBug).status).toBe("ai_analysed");
     });
 
+    it("shows what a going run is doing: the model, each bug being worked on and its step, and the last problem; afterwards the tokens", async () => {
+        const pid = await newProject();
+        const a = await newBug(pid, "Pay fails");
+        const b = await newBug(pid, "Receipt missing");
+        // The first comparison is cut off at its limit; each of the 3 later calls is held open until the test lets it go.
+        const release: (() => void)[] = [];
+        const held = Array.from({ length: 3 }, () => ({ text: answer([a, b]), waitFor: new Promise<void>((r) => release.push(r)) }));
+        fake.queue("triage-model", { text: '{"verdicts":[', finish: "length" }, ...held);
+        await start(pid);
+        try {
+            const latest = async () => (await me.call("GET", `/api/projects/${pid}/triage/runs/latest`)).body.run;
+            // Settled once both held calls are open: one bug waits on its comparison, the other (whose comparison was cut off) on its analysis.
+            const steps = (r: { live?: { working: { step: string }[] } | null }) => (r.live?.working ?? []).map((w) => w.step).sort().join(",");
+            await expect.poll(async () => steps(await latest()), { timeout: 5000, interval: 25 }).toBe("analysing,comparing");
+            const going = await latest();
+            expect(going).toMatchObject({ status: "running", model: "triage-model" });
+            expect(going.live.working.map((w: { ref: string }) => w.ref).sort()).toEqual(["BUG-1", "BUG-2"]);
+            expect(going.live.working.map((w: { title: string }) => w.title).sort()).toEqual(["Pay fails", "Receipt missing"]);
+            expect(going.live.problem).toBe(`${going.live.working.find((w: { step: string }) => w.step === "analysing").ref}, duplicate check: the answer was cut off at the length limit; the system's matches stand.`);
+            expect(JSON.stringify(going)).not.toContain("when paying by card");
+            // Two of the held calls answered: one bug is done and leaves the list, the other waits on its analysis (the last held call).
+            release[0]!();
+            release[1]!();
+            await expect.poll(async () => steps(await latest()), { timeout: 5000, interval: 25 }).toBe("analysing");
+        } finally {
+            for (const r of release) r();
+        }
+        const done = await finished(pid);
+        expect(done).toMatchObject({ status: "done", done: 2, failed: 0, model: "triage-model", live: null });
+        expect(done.tokens.input).toBeGreaterThan(0);
+        expect(done.tokens.output).toBeGreaterThan(0);
+    });
+
+    it("says so while the provider is busy and the call is asked again, in plain words", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        let release = () => {};
+        const held = { text: answer([a]), waitFor: new Promise<void>((r) => (release = r)) };
+        fake.queue("triage-model", { status: 429, headers: { "retry-after": "0" }, body: { error: { message: "provider-private-detail" } } }, held);
+        await start(pid);
+        try {
+            const latest = async () => (await me.call("GET", `/api/projects/${pid}/triage/runs/latest`)).body.run;
+            await expect.poll(async () => (await latest()).live?.problem ?? "", { timeout: 10_000, interval: 25 }).toMatch(/ Trying again\.$/);
+            expect(JSON.stringify(await latest())).not.toContain("provider-private-detail");
+        } finally {
+            release();
+        }
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 1, failed: 0 });
+    });
+
     it("analyses several bugs at once and counts every one", async () => {
         const pid = await newProject({ duplicates: false });
         const ids: string[] = [];

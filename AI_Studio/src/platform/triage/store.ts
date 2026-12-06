@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { redactText } from "../../shared/redact-text.js";
 import type { Row } from "../db.js";
 import type { TriageBugInput } from "./analyse.js";
+import { liveRun, type LiveStep } from "./live.js";
 import { HttpError } from "../http-error.js";
 import type { Sql, SqlParam } from "../sql.js";
 import {
@@ -70,6 +71,9 @@ export type TextField = (typeof TEXT_FIELDS)[number];
 export type BugText = { title: string } & Partial<Record<Exclude<TextField, "title">, string | null>>;
 export const MAX_TITLE = 300;
 
+/** The usage rows of a run's AI calls are kept under this job id (ai_usage). */
+export const runJobId = (runId: string) => `triage-${runId}`;
+
 export interface Run {
     id: string;
     status: RunStatus;
@@ -80,6 +84,12 @@ export interface Run {
     startedAt: string;
     finishedAt: string | null;
     startedBy: Person | null;
+    /** The model the run asked for. */
+    model: string | null;
+    /** Tokens its AI calls used so far, complete once the run ends (ai_usage under runJobId). */
+    tokens: { input: number; output: number };
+    /** While it is going: the bugs being worked on and the last problem (live.ts); null otherwise, or after a restart. */
+    live: { working: { ref: string; title: string; step: LiveStep }[]; problem: string | null } | null;
 }
 export interface BugRow {
     id: string;
@@ -408,6 +418,8 @@ export class TriageStore {
         const r = await this.sql.get<Row>(`SELECT * FROM triage_runs WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, projectId);
         if (!r) return null;
         const by = r.started_by ? (await this.people([r.started_by as string])).get(r.started_by as string) : undefined;
+        const used = await this.sql.get<{ i: number | null; o: number | null }>("SELECT SUM(input_tokens) AS i, SUM(output_tokens) AS o FROM ai_usage WHERE job_id = ?", runJobId(r.id as string));
+        const live = liveRun(r.id as string);
         return {
             id: r.id as string,
             status: r.status as RunStatus,
@@ -418,6 +430,9 @@ export class TriageStore {
             startedAt: r.created_at as string,
             finishedAt: (r.finished_at as string | null) ?? null,
             startedBy: by ?? null,
+            model: (r.model as string | null) ?? null,
+            tokens: { input: Number(used?.i ?? 0), output: Number(used?.o ?? 0) },
+            live: live ? { working: live.working.map(({ ref, title, step }) => ({ ref, title, step })), problem: live.problem } : null,
         };
     }
 

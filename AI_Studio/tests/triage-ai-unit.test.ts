@@ -4,18 +4,22 @@
  * quote that is not in the data is dropped, and the data cannot close its own fence.
  */
 import { describe, expect, it } from "vitest";
-import type { LlmClient } from "../src/engine/llm/provider.js";
+import { LlmCallError } from "../src/engine/llm/errors.js";
+import { CUT_OFF_DETAIL, type LlmClient } from "../src/engine/llm/provider.js";
 import { analyseWithAi, compareWithAi, fenced, jsonOf, TriageAiAnswerError } from "../src/platform/triage/ai.js";
 import type { AiInput } from "../src/platform/triage/evidence.js";
 import { PROMPT_VERSIONS } from "../src/platform/triage/prompts.js";
 
+/** Answers in turn (the last one again); an answer "CUT" or "CUT:<text so far>" is an answer cut off at its limit, as LlmClient.text reports it. */
 function scripted(answers: string[]) {
-    const prompts: { system: string; prompt: string }[] = [];
+    const prompts: Parameters<LlmClient["text"]>[0][] = [];
     const llm = {
         modelName: "scripted",
-        async text(args: { system: string; prompt: string }) {
+        async text(args: Parameters<LlmClient["text"]>[0]) {
             prompts.push(args);
-            return answers.length > 1 ? answers.shift()! : answers[0]!;
+            const a = answers.length > 1 ? answers.shift()! : answers[0]!;
+            if (a.startsWith("CUT")) throw new LlmCallError({ cls: "bad_output", detail: CUT_OFF_DETAIL }, { partial: a.slice(4) });
+            return a;
         },
     } as unknown as LlmClient;
     return { llm, prompts };
@@ -77,6 +81,44 @@ describe("analyseWithAi", () => {
         const never = scripted(["Still no JSON.", JSON.stringify({ SEVERITY: item({ severity: "APOCALYPTIC" }) })]);
         await expect(analyseWithAi(never.llm, input, ["severity"])).rejects.toBeInstanceOf(TriageAiAnswerError);
         expect(never.prompts).toHaveLength(2);
+    });
+
+    it("asks for little thinking within the answer limit, with cut-off answers reported, for the analysis and the comparison", async () => {
+        const { llm, prompts } = scripted([JSON.stringify({ ...good, verdicts: [] })]);
+        await analyseWithAi(llm, input, ["severity"]);
+        await compareWithAi(llm, input, [{ reports: [{ ...input.reports[0]!, bugId: "b2" }] }]);
+        expect(prompts).toHaveLength(2);
+        for (const p of prompts) expect(p).toMatchObject({ effort: "low", cutOffFails: true, maxOutputTokens: 2500 });
+    });
+
+    it("an answer cut off at its limit is asked once more, and fails saying it was cut off", async () => {
+        const once = scripted(["CUT", JSON.stringify(good)]);
+        expect((await analyseWithAi(once.llm, input, ["severity"])).items.severity).toBeDefined();
+        expect(once.prompts).toHaveLength(2);
+
+        const twice = scripted(["CUT"]);
+        const err = await analyseWithAi(twice.llm, input, ["severity"]).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(TriageAiAnswerError);
+        expect(err).toMatchObject({ cutOff: true });
+        // A wrong form after a cut-off is the plain failure.
+        const mixed = await analyseWithAi(scripted(["CUT", "No JSON."]).llm, input, ["severity"]).catch((e: unknown) => e);
+        expect(mixed).toMatchObject({ cutOff: false });
+    });
+
+    it("keeps a whole answer the model went on to repeat until the limit, for the analysis and the comparison", async () => {
+        const a = JSON.stringify(good);
+        const analysed = scripted([`CUT:${a}\n${a.slice(0, 40)}`]);
+        expect((await analyseWithAi(analysed.llm, input, ["severity"])).items.severity).toBeDefined();
+        expect(analysed.prompts).toHaveLength(1);
+        const v = JSON.stringify({ verdicts: [] });
+        const compared = scripted([`CUT:${v} ${v.slice(0, 5)}`]);
+        await expect(compareWithAi(compared.llm, input, [{ reports: [{ ...input.reports[0]!, bugId: "b2" }] }])).resolves.toBeDefined();
+        expect(compared.prompts).toHaveLength(1);
+    });
+
+    it("takes a priority without factors: they are not asked for, the priority model writes its own", async () => {
+        const r = await analyseWithAi(scripted([JSON.stringify({ PRIORITY: item({ priority: "P1" }) })]).llm, input, ["priority"]);
+        expect(r.items.priority!.value.priority).toBe("P1");
     });
 
     it("drops an item whose only quote is not in the data, and an impact flag with a made-up quote", async () => {

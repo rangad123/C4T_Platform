@@ -3,7 +3,7 @@ import { Play, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import { Button } from "../../components/ui";
-import { plural } from "../../lib/format";
+import { duration, plural } from "../../lib/format";
 import { routes } from "../../lib/router";
 import { triageApi } from "./api";
 import type { Run, TriageSummary } from "./types";
@@ -11,6 +11,20 @@ import type { Run, TriageSummary } from "./types";
 const POLL_MS = 2000;
 const NO_RUN_PERMISSION = "You may not run AI triage in this project.";
 const NOTHING_NEW = "No new or changed bugs to analyse.";
+const STEP_WORDS = { comparing: "Comparing with possible duplicates", analysing: "Analysing" } as const;
+
+/** "Model x, 1 min 5 s" while going; "Model x, took 2 min 0 s, 12,345 tokens" afterwards. */
+function runFacts(run: Run): string {
+    const ms = (run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt);
+    const tokens = run.tokens.input + run.tokens.output;
+    return [
+        run.model && `Model ${run.model}`,
+        Number.isFinite(ms) && (run.finishedAt ? `took ${duration(Math.max(0, ms))}` : `${duration(Math.max(0, ms))} so far`),
+        run.finishedAt && tokens > 0 && `${tokens.toLocaleString()} tokens`,
+    ]
+        .filter(Boolean)
+        .join(", ");
+}
 
 /** "Run AI triage (N new)": starts a run on the person's own AI key, follows it every 2 s (with Stop), and tells the dashboard when it ends. */
 export function RunButton({ projectId, summary, onFinished }: { projectId: string; summary: TriageSummary; onFinished: () => void }) {
@@ -97,6 +111,20 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
                             </Button>
                         )}
                     </div>
+                    <p className="t-meta" data-testid="run-facts">{runFacts(run)}</p>
+                    {run.live && run.live.working.length > 0 && (
+                        <ul className="run-now" aria-label="Working on now">
+                            {run.live.working.map((w) => (
+                                <li key={w.ref}>
+                                    <span>
+                                        <span className="mono">{w.ref}</span> {w.title}
+                                    </span>
+                                    <span className="t-meta">{STEP_WORDS[w.step]}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {run.live?.problem && <p className="t-meta run-problem">{`Last problem: ${run.live.problem}`}</p>}
                 </>
             )}
             {!going && run?.status === "done" && (
@@ -106,6 +134,11 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
                 </p>
             )}
             {!going && run?.status === "stopped" && <p className="t-meta">{run.message}</p>}
+            {!going && run && run.status !== "blocked" && run.finishedAt && (
+                <p className="t-meta" data-testid="run-facts">
+                    {runFacts(run)}
+                </p>
+            )}
             {blocked && (
                 <p className="error-text" role="alert">
                     {blocked.text} {blocked.keys && <a href={routes.aiKeys}>Open Settings, AI keys</a>}

@@ -1,6 +1,4 @@
 import {
-    ArrowRight,
-    Brain,
     Bug,
     ChevronLeft,
     ChevronRight,
@@ -13,14 +11,11 @@ import {
     PencilLine,
     RefreshCw,
     Search,
-    ShieldCheck,
     Sparkles,
-    Tags,
     TriangleAlert,
     Upload,
     UserCheck,
     Users,
-    Wrench,
     XCircle,
     Clock,
     type LucideIcon,
@@ -53,14 +48,6 @@ const TABS: Array<{ key: TriageTab; label: string }> = [
     { key: "duplicates", label: "Duplicates" },
     { key: "critical", label: "Critical" },
     { key: "defer", label: "Defer (next release)" },
-];
-const STEPS: Array<{ icon: LucideIcon; word: string; help: string }> = [
-    { icon: Brain, word: "Analyse", help: "AI reads and understands each bug" },
-    { icon: Tags, word: "Classify", help: "Category and area for each bug" },
-    { icon: Copy, word: "Detect", help: "Finds duplicates by similarity" },
-    { icon: Sparkles, word: "Recommend", help: "Severity, priority and developer" },
-    { icon: ShieldCheck, word: "Approve", help: "People review and decide" },
-    { icon: Wrench, word: "Track", help: "Fix, retest and close" },
 ];
 
 const initials = (name: string) =>
@@ -145,7 +132,6 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
             ) : (
                 <>
                     <Tiles s={s} />
-                    <Workflow />
                     <div className="tri-layout">
                         {/* The summary and actions come before the list. */}
                         <aside className="tri-side stack" aria-label="Insights and actions">
@@ -267,28 +253,6 @@ function Tiles({ s }: { s: TriageSummary }) {
                 </div>
             ))}
         </div>
-    );
-}
-
-function Workflow() {
-    return (
-        <section className="card card-pad tri-flow" aria-labelledby="tri-flow-title">
-            <h2 className="t-card" id="tri-flow-title">
-                AI bug triage workflow
-            </h2>
-            <ol>
-                {STEPS.map((st, i) => (
-                    <li key={st.word}>
-                        <span className="tri-flow-icon">
-                            <st.icon size={18} aria-hidden />
-                        </span>
-                        <span className="title">{st.word}</span>
-                        <span className="t-meta">{st.help}</span>
-                        {i < STEPS.length - 1 && <ArrowRight size={16} aria-hidden className="tri-flow-arrow" />}
-                    </li>
-                ))}
-            </ol>
-        </section>
     );
 }
 

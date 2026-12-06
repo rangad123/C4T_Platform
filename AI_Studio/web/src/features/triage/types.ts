@@ -189,6 +189,10 @@ export interface Run {
     startedAt: string;
     finishedAt: string | null;
     startedBy: Person | null;
+    model: string | null;
+    tokens: { input: number; output: number };
+    /** While the run is going: the bugs being worked on, each with its step, and the last problem. Null otherwise. */
+    live: { working: { ref: string; title: string; step: "comparing" | "analysing" }[]; problem: string | null } | null;
 }
 export interface TriageSummary {
     tiles: { total: number; critical: number; high: number; medium: number; low: number; duplicates: number; awaitingApproval: number };

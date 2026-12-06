@@ -75,12 +75,15 @@ export class LlmCallError extends Error {
     readonly info: LlmErrorInfo;
     /** The model this failure is about (the last one tried). */
     readonly modelName?: string;
-    constructor(info: LlmErrorInfo, opts: { modelName?: string; cause?: unknown; sentence?: string } = {}) {
+    /** `text({ cutOffFails })`: the answer as far as it got, which may already hold a whole answer the model went on to repeat. */
+    readonly partial?: string;
+    constructor(info: LlmErrorInfo, opts: { modelName?: string; cause?: unknown; sentence?: string; partial?: string } = {}) {
         super(describeLlmError(info, opts.sentence ?? (info.cls === "credit" && LOW_CREDIT.test(info.detail ?? "") ? LOW_CREDIT_SENTENCE : undefined)), opts.cause === undefined ? undefined : { cause: opts.cause });
         this.name = "LlmCallError";
         this.cls = info.cls;
         this.info = info;
         this.modelName = opts.modelName;
+        this.partial = opts.partial;
     }
 }
 
