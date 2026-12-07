@@ -110,6 +110,51 @@ export function mergeEvents(...lists: Array<EventRow[] | undefined>): EventRow[]
     return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
+/** The page size of the platform's event list: a shorter page is the last one. */
+const EVENTS_PAGE = 500;
+
+/** A job's events after the event id `after`, all of them: the list answers 500 at a time, so pages are read until a short one. */
+export async function readEventsAfter(jobId: string, after = 0, maxPages = 200): Promise<EventRow[]> {
+    const all: EventRow[] = [];
+    for (let i = 0; i < maxPages; i++) {
+        const page = await api<EventRow[]>(`/test-generation/${jobId}/events?after=${after}`);
+        for (const e of page) after = Math.max(after, e.id);
+        all.push(...page);
+        if (page.length < EVENTS_PAGE) break;
+    }
+    return all;
+}
+
+/** Every event of a job (readEventsAfter), read again from the last one seen every `everyMs` while it is set and the tab is in view. */
+export function useJobEvents(jobId: string | null, everyMs: number | null): { data: EventRow[]; loading: boolean; reload: () => Promise<void> } {
+    const [seen, setSeen] = useState<{ jobId: string | null; rows: EventRow[]; loaded: boolean }>({ jobId, rows: [], loaded: false });
+    const cursor = useRef({ id: 0, busy: false });
+    const reload = useCallback(async () => {
+        const c = cursor.current;
+        if (!jobId || c.busy) return;
+        c.busy = true;
+        // A failed read keeps what the list has; the next one tries again.
+        const got = await readEventsAfter(jobId, c.id).catch(() => [] as EventRow[]);
+        c.busy = false;
+        if (c !== cursor.current) return; // another job by now
+        for (const e of got) c.id = Math.max(c.id, e.id);
+        setSeen((s) => (s.jobId === jobId && s.loaded && !got.length ? s : { jobId, rows: mergeEvents(s.jobId === jobId ? s.rows : [], got), loaded: true }));
+    }, [jobId]);
+    useEffect(() => {
+        cursor.current = { id: 0, busy: false };
+        void reload();
+    }, [reload]);
+    useEffect(() => {
+        if (everyMs === null) return;
+        const t = window.setInterval(() => {
+            if (!document.hidden) void reload();
+        }, everyMs);
+        return () => clearInterval(t);
+    }, [everyMs, reload]);
+    const mine = seen.jobId === jobId;
+    return { data: mine ? seen.rows : [], loading: !mine || !seen.loaded, reload };
+}
+
 export interface JobStream {
     state: LiveState;
     /** True while events are arriving by stream (pages then skip their polling). */

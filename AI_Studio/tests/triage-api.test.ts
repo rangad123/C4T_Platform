@@ -167,14 +167,15 @@ describe("decisions", () => {
 
         expect((await decide("t-wren", { action: "APPROVE" })).status).toBe(403);
         expect(await decide("t-rita", { action: "APPROVE" })).toMatchObject({ status: 403, body: { error: "Only a Project Admin with the approve permission can make this decision." } });
+        expect((await as("t-abe", "GET", `${T(pid)}/bugs/${id}`)).body.approveMissing).toEqual(["severity", "priority", "assignee"]);
         expect(await decide("t-abe", { action: "APPROVE" })).toMatchObject({ status: 400, body: { error: "Set the severity first." } });
-        expect((await decide("t-wren", { action: "SET_SEVERITY", value: "high" })).body).toMatchObject({ status: "in_review", severity: "high" });
+        expect((await decide("t-wren", { action: "SET_SEVERITY", value: "high" })).body).toMatchObject({ status: "in_review", severity: "high", approveMissing: ["priority", "assignee"] });
         expect(await decide("t-abe", { action: "APPROVE" })).toMatchObject({ status: 400, body: { error: "Set the priority first." } });
         await decide("t-wren", { action: "SET_PRIORITY", value: "P1" });
         expect(await decide("t-abe", { action: "APPROVE" })).toMatchObject({ status: 400, body: { error: "Choose who will fix it first." } });
         expect((await decide("t-wren", { action: "ASSIGN", assigneeId: "not-a-member" })).status).toBe(400);
         const assigned = await decide("t-wren", { action: "ASSIGN", assigneeId: ids.wren });
-        expect(assigned.body).toMatchObject({ status: "in_review", assignee: { id: ids.wren } });
+        expect(assigned.body).toMatchObject({ status: "in_review", assignee: { id: ids.wren }, approveMissing: [] });
         expect(assigned.body.allowedActions).not.toContain("APPROVE"); // wren cannot approve
         const approved = await decide("t-abe", { action: "APPROVE" });
         expect(approved.body).toMatchObject({ status: "assigned" });

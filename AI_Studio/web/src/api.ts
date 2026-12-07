@@ -450,6 +450,8 @@ export async function uploadApk(projectId: string, file: File): Promise<void> {
     } catch {
         throw new ApiError(0, "Could not reach the platform server");
     }
+    // Too big for this server's own limit, or for the web server in front of it (which answers with a page, not a reason).
+    if (res.status === 413) throw new ApiError(413, "This app file is too big for this server to accept.");
     if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new ApiError(res.status, (data as { error?: string }).error || res.statusText);

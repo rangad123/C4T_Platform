@@ -171,6 +171,8 @@ export interface BugDetail extends BugRow {
     plan: { missingInfo: string[]; nextSteps: string[] };
     suggestedAssignee: (Person & { reason: string }) | null;
     allowedActions: DecisionAction[];
+    /** The fields Approve still needs (machine.ts approveMissing); the web shows them and never works them out. */
+    approveMissing: Array<"severity" | "priority" | "assignee">;
     settings: TriageSettings;
 }
 

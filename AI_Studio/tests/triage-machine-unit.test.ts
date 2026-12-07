@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../src/platform/http-error.js";
-import { allowedActions, nextStatus, type MachineBug } from "../src/platform/triage/machine.js";
+import { allowedActions, approveMissing, nextStatus, type MachineBug } from "../src/platform/triage/machine.js";
 import { DEFAULT_TRIAGE_SETTINGS, type BugStatus, type DecisionAction, type TriageSettings } from "../src/platform/triage/types.js";
 
 const ON = DEFAULT_TRIAGE_SETTINGS;
@@ -44,6 +44,9 @@ describe("triage machine: the table", () => {
         const noFields: TriageSettings = { ...ON, options: { ...ON.options, severity: false, priority: false, assignment: false } };
         expect(move("APPROVE", "in_review", noFields, { severity: null, priority: null, assignee_id: null })).toBe("assigned");
         refused(() => move("APPROVE", "in_review", { ...ON, options: { ...ON.options, severity: false } }, { severity: null, priority: null }), 400, /^Set the priority first\.$/);
+        // What the bug page is sent as still missing follows the same options.
+        expect(approveMissing(bug("in_review", { severity: null, priority: null, assignee_id: null }), ON)).toEqual(["severity", "priority", "assignee"]);
+        expect(approveMissing(bug("in_review", { severity: null, priority: null, assignee_id: null }), noFields)).toEqual([]);
     });
 
     it("ASSIGN before triage: In review while approval is on, Assigned when it is off; a reassignment keeps the status", () => {

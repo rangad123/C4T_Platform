@@ -168,15 +168,15 @@ async function inputLimits(page, forms) {
     return out;
 }
 
-/** The first link or source on the page that names the uploaded file (absolute), or "". */
-async function uploadLink(page) {
-    return page.evaluate((name) => {
+/** The first link or source on the site's own origin that names the uploaded file (absolute), or "": a mailto: link echoing the probe's e-mail is not it. */
+async function uploadLink(page, origin) {
+    return page.evaluate((a) => {
         for (const el of document.querySelectorAll("a[href],[src]")) {
             const v = el.href || el.src;
-            if (typeof v === "string" && v.indexOf(name) >= 0) return v;
+            if (typeof v === "string" && v.indexOf(a.origin + "/") === 0 && v.indexOf(a.name) >= 0) return v;
         }
         return "";
-    }, UPLOAD_NAME.replace(/\.html$/, ""));
+    }, { name: UPLOAD_NAME.replace(/\.html$/, ""), origin: origin });
 }
 
 /** Upload the probe file through the form (rule 4 of the module comment); returns [{ kind, severity, text }]. */
@@ -217,12 +217,12 @@ async function inputUpload(page, url, form) {
     }
     if (!sent || refused) return out;
     // The page the form led to, else the form's page again (a list of uploads).
-    let href = await uploadLink(page);
+    let href = await uploadLink(page, origin);
     if (!href) {
         await page.goto(url, { waitUntil: "load", timeout: 30000 });
-        href = await uploadLink(page);
+        href = await uploadLink(page, origin);
     }
-    if (!href || new URL(href).origin !== origin) return out;
+    if (!href) return out;
     // Only a file the site links back was taken: many apps answer a refused upload with 200 and an error on the form's page.
     const takesHtml = !accept || accept.split(",").some((t) => /^(\.html?|text\/html|text\/\*|\*\/\*)$/i.test(t.trim()));
     if (!takesHtml) out.push({ kind: "accept", severity: "low", text: "it accepted a file type the field says it does not take (an .html file; the field says “" + accept + "”)" });

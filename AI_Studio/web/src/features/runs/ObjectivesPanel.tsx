@@ -1,11 +1,11 @@
 import { ChevronRight } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type EventRow, type Job } from "../../api";
+import type { EventRow, Job } from "../../api";
 import { Badge, Callout } from "../../components/ui";
 import { useCan } from "../auth/permissions";
 import { describeApiError } from "../../lib/labels";
 import { plural } from "../../lib/format";
-import { mergeEvents } from "../../lib/stream";
+import { mergeEvents, readEventsAfter } from "../../lib/stream";
 import type { Fetched } from "../../lib/hooks";
 import { useFetch } from "../../lib/hooks";
 import { StopRun } from "./StopDialog";
@@ -13,8 +13,6 @@ import { announceRunsChanged } from "./runs";
 import { layersLine, type LayerReport } from "./layers";
 import { explorationNote, kindWord, OBJECTIVE_EVENT_KINDS, objectiveRows, operatorWord, pursuitOf, STATE_WORD, stopWord, tallyText, type CoverageAnswer, type ObjectiveRow, type ObjectivesAnswer, type ObjectiveState } from "./objectives";
 import "./objectives.css";
-
-const PAGE = 500;
 
 /** The run's events about its objectives: read once from the platform, then what is new every few seconds while the run goes. */
 function useObjectiveEvents(jobId: string, active: boolean): EventRow[] {
@@ -25,14 +23,10 @@ function useObjectiveEvents(jobId: string, active: boolean): EventRow[] {
         if (busy.current) return;
         busy.current = true;
         try {
-            const got: EventRow[] = [];
-            for (let i = 0; i < 200; i++) {
-                const page = await api<EventRow[]>(`/test-generation/${jobId}/events?after=${last.current}`);
-                for (const e of page) last.current = Math.max(last.current, e.id);
-                // Facts are kept only for a pursuit's start and end, and only its ids and operator (pursuitOf).
-                got.push(...page.filter((e) => OBJECTIVE_EVENT_KINDS.has(e.kind)).map((e) => ({ ...e, data: pursuitOf(e) ?? undefined })));
-                if (page.length < PAGE) break;
-            }
+            const all = await readEventsAfter(jobId, last.current);
+            for (const e of all) last.current = Math.max(last.current, e.id);
+            // Facts are kept only for a pursuit's start and end, and only its ids and operator (pursuitOf).
+            const got = all.filter((e) => OBJECTIVE_EVENT_KINDS.has(e.kind)).map((e) => ({ ...e, data: pursuitOf(e) ?? undefined }));
             if (got.length) setRows((prev) => mergeEvents(prev, got));
         } catch {
             // The next look tries again; the list keeps what it had.

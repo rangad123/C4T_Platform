@@ -15,7 +15,7 @@ import { HardSignInService, type HardSignInOptions } from "../hard-signin-servic
 import { HttpError } from "../http-error.js";
 import { IdentityStore } from "../identity-store.js";
 import { plainImapProblem, testImap, type ImapOptions } from "../mailbox/imap.js";
-import { assertAllowedTarget } from "../net-guard.js";
+import { assertAllowedTarget, webAddress } from "../net-guard.js";
 import { SecretBox } from "../secrets.js";
 import { ACCOUNT_NAME, MAIN_ACCOUNT, type ImapConfig } from "../session-store.js";
 import { NEW_PASSWORD_NEEDED } from "./shared-integrations.js";
@@ -63,15 +63,6 @@ const InboundRaw = z.object({ raw: z.string().min(1).max(MAX_MAIL_BYTES) });
 
 /** At most this many forwarded messages per token per minute (a forwarding loop must not fill the database). */
 const INBOUND_PER_MINUTE = 60;
-
-/** An address the caller typed, read against the application's address; a malformed one is a 400, not a server error. */
-const addressOn = (raw: string, appUrl: string): string => {
-    try {
-        return new URL(raw, appUrl).toString();
-    } catch {
-        throw new HttpError(400, "That is not a valid address.");
-    }
-};
 
 const accountParam = (raw: string): string => {
     if (!ACCOUNT_NAME.test(raw)) throw new HttpError(400, "Use “main” or the name of a test account.");
@@ -135,9 +126,7 @@ export function registerHardSignInRoutes(ctx: RouteCtx): void {
         knownAccount(id, account);
         const body = StartBody.parse(req.body ?? {});
         const appUrl = appUrlOf(id);
-        const startUrl = body.url ? addressOn(body.url, appUrl) : appUrl;
-        if (!/^https?:$/.test(new URL(startUrl).protocol)) throw new HttpError(400, "Only http(s) addresses can be opened.");
-        if (new URL(startUrl).username || new URL(startUrl).password) throw new HttpError(400, "Leave the user name and password out of the address.");
+        const startUrl = webAddress(body.url || appUrl, appUrl).toString();
         await guard(startUrl);
         const headed = body.headed ?? true;
         if (headed && !hasDisplay()) throw new HttpError(422, "This computer has no screen for the sign-in window. Upload a saved sign-in file instead, or run the platform on a machine with a screen.");
@@ -181,7 +170,7 @@ export function registerHardSignInRoutes(ctx: RouteCtx): void {
             throw new HttpError(400, e instanceof StorageStateError ? e.message : "The saved sign-in could not be read.");
         }
         const appUrl = appUrlOf(id);
-        const checkUrl = body.checkUrl ? addressOn(body.checkUrl, appUrl) : appUrl;
+        const checkUrl = body.checkUrl ? webAddress(body.checkUrl, appUrl).toString() : appUrl;
         if (new URL(checkUrl).origin !== new URL(appUrl).origin) throw new HttpError(400, "The page to check must be on the application's own site.");
         return { session: store.saveSession(id, account, { state, appUrl, checkUrl, how: "file" }) };
     });

@@ -457,7 +457,8 @@ export async function runGeneration(ctx: EngineContext, req: GenerationRequest, 
     const first = await runWebAndApiGeneration(ctx, { ...req, targets: webAndApi }, sink);
     const phone = await runMobileGeneration(ctx, req, sink);
     const merged: GenerationSummary = {
-        model: first.model ?? phone.model,
+        // The phone's map rides along, as in the plan: the platform's app file check reads it (job-runner.ts).
+        model: first.model && phone.model?.mobile ? { ...first.model, mobile: phone.model.mobile } : (first.model ?? phone.model),
         testsGenerated: first.testsGenerated + phone.testsGenerated,
         testsValidated: first.testsValidated + phone.testsValidated,
         testsFailedValidation: first.testsFailedValidation + phone.testsFailedValidation,
@@ -1622,7 +1623,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
 
             // 4c2. C11 sign-in limit (T25): once a run, only from a stated limit, behind the same gate as the concurrency checks, and only in a run that owns the API tests.
             // Not in a check agent's run (Security, Performance): it sends a burst of failed sign-ins, which the Security agent's "never attacks, floods" promise rules out.
-            const limit = rateLimitSpec({ apis: ownApiTests ? apis : [], requirements: requirementList, gate: concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl) }).allowed });
+            // Not asked at all there, so no reason for a check that was never on offer lands in the run's log either.
+            const limit: ReturnType<typeof rateLimitSpec> = ownApiTests ? rateLimitSpec({ apis, requirements: requirementList, gate: concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl) }).allowed }) : {};
             if (limit.spec && !(await carried(limit.spec))) {
                 const spec = TestSpecSchema.parse({ ...limit.spec, testId: await sink.nextTestKey("API") });
                 await persistNew(spec, "playwright-api", "PENDING", undefined, { security: "functional" });

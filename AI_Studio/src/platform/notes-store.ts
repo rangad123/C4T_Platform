@@ -48,7 +48,7 @@ export class NotesStore {
     constructor(private readonly sql: Sql) {}
 
     async list(projectId: string): Promise<NoteRecord[]> {
-        return (await this.sql.all<Row>("SELECT id, path, text, created_at, updated_at FROM project_notes WHERE project_id = ? ORDER BY created_at, id", projectId)).map(toRecord);
+        return (await this.sql.all<Row>(`SELECT id, path, text, created_at, updated_at FROM project_notes WHERE project_id = ? ORDER BY created_at, ${this.sql.dialect.insertionOrder()}`, projectId)).map(toRecord);
     }
 
     async get(projectId: string, id: string): Promise<NoteRecord | undefined> {

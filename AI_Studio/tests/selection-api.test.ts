@@ -358,7 +358,7 @@ describe("selection preview: freshness and deploy trigger parity", () => {
         for (const hint of ["IE-g", "a_-Q", "0000"]) expect(triggerName("CI", hint)).toMatch(ciTrigger);
         expect(same.triggers).toEqual([{ trigger: expect.stringMatching(ciTrigger), parity: "same" }]);
         expect(same.fullRunReasons.join(" ")).not.toMatch(/deploy trigger/);
-        // An older token without a maker, a token whose maker has no active account, and a revoked one (ignored). Same time: by id.
+        // An older token without a maker, a token whose maker has no active account, and a revoked one (ignored). Same time: in the order they were made.
         const now = new Date().toISOString();
         const add = (id: string, label: string | null, createdBy: string | null, revoked: string | null = null) =>
             platform.db.run("INSERT INTO trigger_tokens (id, project_id, label, token_hash, hint, allow_url, created_at, created_by, revoked_at) VALUES (?,?,?,?,?,?,?,?,?)", id, projectA, label, `hash-${id}`, id.slice(-4), 0, now, createdBy, revoked);
@@ -368,8 +368,8 @@ describe("selection preview: freshness and deploy trigger parity", () => {
         const p = (await send("POST", `/api/projects/${projectA}/selection-preview`, { endpoints: ["GET /health"] })).body;
         expect(p.triggers.map((t: any) => [t.trigger, t.parity])).toEqual([
             [expect.stringMatching(/^“CI”/), "same"],
-            ["…gone", "unresolved"],
             ["“Legacy” (…old1)", "unresolved"],
+            ["…gone", "unresolved"],
         ]);
         expect(p.fullRunRequired).toBe(true);
         expect(p.fullRunReasons).toContain("The deploy trigger “Legacy” (…old1) cannot be compared with your runner: it was made before deploy triggers recorded who made them, so whose runner it uses is not known.");

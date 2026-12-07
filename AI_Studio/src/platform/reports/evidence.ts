@@ -85,7 +85,7 @@ const toArtifact = (r: Row): ArtifactOfRun => ({
 /** Unpruned artifacts rows of one test in one run, in the test's own project (`kinds`: artifacts.kind), oldest first. */
 export async function artifactsOfRun(p: Pick<Platform, "sql">, testId: string, jobId: string, kinds?: readonly string[]): Promise<ArtifactOfRun[]> {
     const rows = await p.sql.all<Row>(
-        `SELECT id, kind, job_id, test_case_id, execution_id, path, created_at FROM artifacts WHERE test_case_id = ? AND job_id = ? AND project_id = (SELECT project_id FROM test_cases WHERE id = ?) AND pruned_at IS NULL${kinds?.length ? ` AND kind IN (${kinds.map(() => "?").join(",")})` : ""} ORDER BY created_at, id`,
+        `SELECT id, kind, job_id, test_case_id, execution_id, path, created_at FROM artifacts WHERE test_case_id = ? AND job_id = ? AND project_id = (SELECT project_id FROM test_cases WHERE id = ?) AND pruned_at IS NULL${kinds?.length ? ` AND kind IN (${kinds.map(() => "?").join(",")})` : ""} ORDER BY created_at, ${p.sql.dialect.insertionOrder()}`,
         testId,
         jobId,
         testId,
@@ -107,7 +107,7 @@ export async function evidenceIndex(p: Pick<Platform, "sql">, projectId: string,
     // A test belongs to a run when the run made it or ran it.
     const ranIn = new Set<string>();
     if (runIds.length) {
-        for (const r of await p.sql.all<Row>(`SELECT id, kind, job_id, test_case_id, execution_id, path, created_at FROM artifacts WHERE project_id = ? AND job_id IN (${marks}) AND pruned_at IS NULL ORDER BY created_at, id`, projectId, ...runIds)) {
+        for (const r of await p.sql.all<Row>(`SELECT id, kind, job_id, test_case_id, execution_id, path, created_at FROM artifacts WHERE project_id = ? AND job_id IN (${marks}) AND pruned_at IS NULL ORDER BY created_at, ${p.sql.dialect.insertionOrder()}`, projectId, ...runIds)) {
             if (CITABLE.has(String(r.kind))) arts.set(String(r.id), toArtifact(r));
         }
         for (const r of await p.sql.all<Row>(`SELECT DISTINCT e.job_id, e.test_case_id FROM test_executions e JOIN test_cases t ON t.id = e.test_case_id WHERE t.project_id = ? AND e.job_id IN (${marks})`, projectId, ...runIds)) ranIn.add(`${r.job_id} ${r.test_case_id}`);

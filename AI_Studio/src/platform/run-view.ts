@@ -258,7 +258,7 @@ function changesSince(db: Db, job: JobRow, tests: TestRow[], now: Map<string, Ve
 /** The screenshots and recording of the execution a test's result comes from, in the order they were stored. */
 function proofOf(db: Db, v: Verdict): RunProof[] {
     if (!v.executionId) return [];
-    const rows = db.all<Row>("SELECT id, kind, pruned_at, pruned_reason FROM artifacts WHERE execution_id = ? AND kind IN ('screenshot', 'video') ORDER BY created_at, id LIMIT 12", v.executionId);
+    const rows = db.all<Row>(`SELECT id, kind, pruned_at, pruned_reason FROM artifacts WHERE execution_id = ? AND kind IN ('screenshot', 'video') ORDER BY created_at, ${db.dialect.insertionOrder()} LIMIT 12`, v.executionId);
     return rows.map((r) => ({
         id: String(r.id),
         kind: r.kind === "video" ? "video" : "screenshot",

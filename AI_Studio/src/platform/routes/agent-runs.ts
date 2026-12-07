@@ -10,7 +10,7 @@ import { hidesCost } from "../auth/cost-hiding.js";
 import { findEnvironment } from "../environments-store.js";
 import { HttpError } from "../http-error.js";
 import { refuseTestsInCaseAgentProject } from "../case-agent.js";
-import { assertAllowedTarget } from "../net-guard.js";
+import { assertAllowedTarget, webAddress } from "../net-guard.js";
 import { environmentFor } from "../plain-run.js";
 import { assertTestingProject, projectSetupOf } from "../project-setup.js";
 import { DEFAULT_JOB_OPTIONS } from "../repo.js";
@@ -88,13 +88,7 @@ export function registerAgentRunRoutes(ctx: RouteCtx): void {
         const application = await ctx.applicationFor(id, latest ? undefined : (base ?? absolute));
         if (application.url.startsWith("android-app://") || application.url.startsWith("ios-app://")) throw new HttpError(422, "Agent runs work in a browser, so they need a web application.");
         const site = base ?? application.url;
-        let start: URL;
-        try {
-            start = new URL(body.startAddress || "/", site);
-        } catch {
-            throw new HttpError(400, "That start address is not a valid address.");
-        }
-        if (start.username || start.password) throw new HttpError(400, "A start address cannot carry a sign-in.");
+        const start = webAddress(body.startAddress || "/", site);
         if (start.origin !== new URL(site).origin) throw new HttpError(400, `The start address must be on the site under test (${new URL(site).origin}).`);
         await assertAllowedTarget(start.toString());
         if (body.environment && !findEnvironment(repo.db, id, body.environment)) throw new HttpError(404, `This project has no environment called “${body.environment}”.`);

@@ -71,6 +71,7 @@ function bug(over: Partial<BugDetail> = {}, options: Partial<Record<TriageOption
         plan: { missingInfo: [], nextSteps: ["Check the console for errors."] },
         suggestedAssignee: { ...DEV, reason: "Fixed 4 functional bugs." },
         allowedActions: ["EDIT", "SET_CATEGORY", "SET_SEVERITY", "SET_PRIORITY", "ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "ACCEPT_MATCH", "REJECT_MATCH", "APPROVE", "ASSIGN", "REQUEST_INFO", "NOT_A_BUG", "EXTERNAL_ISSUE"],
+        approveMissing: [],
         settings: { sources: [...DEFAULT_TRIAGE_SETTINGS.sources], options: { ...DEFAULT_TRIAGE_SETTINGS.options, ...options } },
         ...over,
     };
@@ -158,8 +159,8 @@ describe("Bug page", () => {
         await page.context().close();
     });
 
-    it("keeps Approve switched off with the reason while priority and assignee are missing, and sends nothing", async () => {
-        const { page, decisions } = await open(bug());
+    it("keeps Approve switched off with the server's reason while priority and assignee are missing, and sends nothing", async () => {
+        const { page, decisions } = await open(bug({ approveMissing: ["priority", "assignee"] }));
         const approve = bar(page).getByRole("button", { name: "Approve triage" });
         await pwExpect(approve).toHaveAttribute("aria-disabled", "true");
         await approve.focus();
@@ -168,8 +169,8 @@ describe("Bug page", () => {
         expect(decisions).toEqual([]);
         await page.context().close();
 
-        // With Developer assignment off there is no assignee control, so Approve does not wait for one.
-        const noAssign = await open(bug({ priority: "P1" }, { assignment: false }));
+        // Nothing missing by the server's word (Developer assignment off: no assignee control), so Approve does not wait for one.
+        const noAssign = await open(bug({ priority: "P1", approveMissing: [] }, { assignment: false }));
         const approveNow = bar(noAssign.page).getByRole("button", { name: "Approve triage" });
         await pwExpect(approveNow).toBeVisible();
         await pwExpect(approveNow).not.toHaveAttribute("aria-disabled", "true");

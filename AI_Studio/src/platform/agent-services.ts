@@ -44,7 +44,7 @@ import { continueProblem, continuesStopped, exploreProblem, isExploreAdapter, is
 import { CleanupStore } from "./cleanup-store.js";
 import { HttpError } from "./http-error.js";
 import { hashObject, keyOfStoredFile, localCopyIn, validKey } from "./object-store.js";
-import { assertAllowedTarget } from "./net-guard.js";
+import { assertAllowedTarget, webAddress } from "./net-guard.js";
 import type { JobOptions, JobRow } from "./repo.js";
 import { SecretBox } from "./secrets.js";
 import { VALIDATION_STEPS_VERSION } from "../engine/validation/layers.js";
@@ -1961,12 +1961,5 @@ export function agentCanRunMobile(projectId: string, ownerId?: string | null): b
  */
 export async function assertRunTarget(projectId: string, raw: string): Promise<void> {
     if (!projectRunsOnAgent(projectId)) return assertAllowedTarget(raw);
-    let u: URL;
-    try {
-        u = new URL(raw);
-    } catch {
-        throw new HttpError(400, "That is not a valid address.");
-    }
-    if (!/^https?:$/.test(u.protocol)) throw new HttpError(400, "Only http(s) URLs can be tested");
-    if (u.username || u.password) throw new HttpError(400, "The address must not contain a user name or password. Put credentials in the project's settings instead.");
+    webAddress(raw);
 }

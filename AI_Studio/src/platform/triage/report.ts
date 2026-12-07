@@ -49,7 +49,7 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
     const to = now.toISOString();
     const at = (iso: string) => iso >= from && iso <= to;
     const bugs = await sql.all<Bug>("SELECT id, status, severity, priority, area, source, jira_key, jira_status, jira_error, created_at FROM triage_bugs WHERE project_id = ?", projectId);
-    const decisions = await sql.all<Decision>("SELECT bug_id, action, created_at FROM triage_decisions WHERE project_id = ? ORDER BY created_at, id", projectId);
+    const decisions = await sql.all<Decision>(`SELECT bug_id, action, created_at FROM triage_decisions WHERE project_id = ? ORDER BY created_at, ${sql.dialect.insertionOrder()}`, projectId);
     const recs = await sql.all<{ kind: string; state: string; n: number }>(
         "SELECT kind, state, COUNT(*) AS n FROM triage_recommendations WHERE project_id = ? AND created_at >= ? AND created_at <= ? GROUP BY kind, state",
         projectId,

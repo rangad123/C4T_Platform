@@ -125,7 +125,7 @@ export class DeviceFarmStore {
     }
 
     list(projectId: string): PublicFarm[] {
-        return this.db.all<Row>("SELECT * FROM device_farms WHERE project_id = ? ORDER BY created_at, id", projectId).map((r) => this.toPublic(r));
+        return this.db.all<Row>(`SELECT * FROM device_farms WHERE project_id = ? ORDER BY created_at, ${this.db.dialect.insertionOrder()}`, projectId).map((r) => this.toPublic(r));
     }
 
     get(projectId: string, id: string): PublicFarm | undefined {

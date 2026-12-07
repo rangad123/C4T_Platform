@@ -31,6 +31,7 @@ const PAGES: Record<string, string> = {
     "/accept": uploadForm("/upload-attach", "", "image/*"),
     "/refuse": uploadForm("/upload-refuse", "", ".png"),
     "/refuse-200": uploadForm("/upload-refuse-200", "", "image/*"),
+    "/echo": uploadForm("/upload-echo", '<input type="email" name="email" required>'),
 };
 
 const app = http.createServer((req, res) => {
@@ -47,8 +48,10 @@ const app = http.createServer((req, res) => {
             if (p === "/upload-refuse") return send(415, shell("<p>Only PNG images.</p>"));
             // Refused the way many server-rendered forms do it: 200, the form again with an error.
             if (p === "/upload-refuse-200") return send(200, shell(`<p>Only images.</p>${PAGES["/refuse-200"]}`));
-            const link = p === "/upload-html" ? "/files/c4t-probe.html" : "/download/c4t-probe.html";
-            send(200, shell(`<p>Uploaded <a href="${link}">c4t-probe.html</a></p>`));
+            const link = p === "/upload-html" || p === "/upload-echo" ? "/files/c4t-probe.html" : "/download/c4t-probe.html";
+            // The e-mail the probe typed, echoed as a link before the uploaded file's.
+            const echo = p === "/upload-echo" ? '<p>From <a href="mailto:c4t-probe@example.test">c4t-probe@example.test</a></p>' : "";
+            send(200, shell(`${echo}<p>Uploaded <a href="${link}">c4t-probe.html</a></p>`));
         });
         return;
     }
@@ -109,6 +112,12 @@ describe("file upload probe", () => {
         expect(posts["/upload-html"]![0]).toContain('filename="c4t-probe.html"');
         expect(posts["/upload-html"]![0]).toContain("<p data-c4t-upload-probe>c4t upload probe</p>");
         expect(posts["/upload-html"]![0]).not.toContain("<script");
+    }, 120_000);
+
+    it("finds the uploaded file's link also after a mailto: link with the probe's e-mail", async () => {
+        const msg = await check("/echo", "all");
+        expect(msg).toContain("an uploaded .html file is served back as a web page from your site (/files/c4t-probe.html)");
+        expect(posts["/upload-echo"]).toHaveLength(1);
     }, 120_000);
 
     it("passes when the upload is served as a download", async () => {

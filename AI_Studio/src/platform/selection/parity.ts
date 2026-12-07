@@ -52,7 +52,7 @@ export async function triggerParity(
     ownerCheck?: (createdBy: string) => Promise<void>,
 ): Promise<TriggerParity[]> {
     const tokens = repo.db.all<{ label: string | null; hint: string; created_by: string | null }>(
-        "SELECT label, hint, created_by FROM trigger_tokens WHERE project_id = ? AND revoked_at IS NULL ORDER BY created_at, id",
+        `SELECT label, hint, created_by FROM trigger_tokens WHERE project_id = ? AND revoked_at IS NULL ORDER BY created_at, ${repo.db.dialect.insertionOrder()}`,
         projectId,
     );
     const out: TriggerParity[] = [];

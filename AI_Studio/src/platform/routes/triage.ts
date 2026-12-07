@@ -22,7 +22,7 @@ import { projectSetupOf, projectTypeOf } from "../project-setup.js";
 import type { Sql, SqlParam } from "../sql.js";
 import { detailExtras } from "../triage/detail.js";
 import { commitImport, IMPORT_FIELDS, IMPORT_MAX_BYTES, previewImport, type Mapping } from "../triage/import.js";
-import { allowedActions, needsApprove, nextStatus, type Can, type MachineBug } from "../triage/machine.js";
+import { allowedActions, approveMissing, needsApprove, nextStatus, type Can, type MachineBug } from "../triage/machine.js";
 import { notifyTriage, type TriageNotice } from "../triage/notify.js";
 import { MAX_TITLE, parseJson, SORTS, TABS, TriageStore, type BugDetail } from "../triage/store.js";
 import { BUG_STATUSES, bugRef, CATEGORIES, DECISION_ACTIONS, PRIORITIES, SEVERITIES, type TriageSettings } from "../triage/types.js";
@@ -62,6 +62,7 @@ export async function bugDetailFor(ctx: RouteCtx, req: FastifyRequest, projectId
         ...parts.base,
         ...(await detailExtras(ctx.repo.db.sql, req, projectId, settings, parts.row, parts.base)),
         allowedActions: allowedActions(parts.row as unknown as MachineBug, settings, canIn(ctx.app, req, projectId)),
+        approveMissing: approveMissing(parts.row as unknown as MachineBug, settings),
         settings,
     };
 }

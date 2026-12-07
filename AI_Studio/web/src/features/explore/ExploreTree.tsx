@@ -1,13 +1,12 @@
 import { Check, ChevronRight, Circle, History, LoaderCircle, Minus, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { api, type EventRow, type Job, type PhaseKey, type PhaseState } from "../../api";
-import { mergeEvents, type JobStream } from "../../lib/stream";
+import type { EventRow, Job, PhaseKey, PhaseState } from "../../api";
+import { mergeEvents, readEventsAfter, type JobStream } from "../../lib/stream";
 import type { RunTest } from "../runs/run-text";
 import { useRunAnswer } from "../runs/runs";
 import { foldExploreTree, STATE_LABEL, tally, treePhases, type NodeState, type TreeNode } from "./explore-tree";
 import "./explore-tree.css";
 
-const PAGE = 500;
 /** Children shown before "Show all": a long crawl stays readable. */
 const SHOWN = 40;
 /** Narrow screens start with every branch folded. */
@@ -28,13 +27,10 @@ export function useTreeEvents(jobId: string, active: boolean, stream: Pick<JobSt
         if (flying.current) return;
         flying.current = true;
         try {
-            for (let i = 0; i < 200; i++) {
-                const page = await api<EventRow[]>(`/test-generation/${jobId}/events?after=${last.current}`);
-                for (const e of page) last.current = Math.max(last.current, e.id);
-                const kept = page.filter((e) => TREE_KINDS.has(e.kind));
-                if (kept.length) setRows((prev) => mergeEvents(prev, kept));
-                if (page.length < PAGE) break;
-            }
+            const got = await readEventsAfter(jobId, last.current);
+            for (const e of got) last.current = Math.max(last.current, e.id);
+            const kept = got.filter((e) => TREE_KINDS.has(e.kind));
+            if (kept.length) setRows((prev) => mergeEvents(prev, kept));
         } catch {
             // The next pull tries again; the tree keeps what it has.
         } finally {

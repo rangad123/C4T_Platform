@@ -1,11 +1,10 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { EventRow, Job } from "../api";
+import type { Job } from "../api";
 import { JobUsageRows, useJobUsage } from "../features/usage/JobUsage";
-import { useFetch } from "../lib/hooks";
 import { Button, Skeleton } from "./ui";
 import { LiveLine } from "../features/live/LiveStatus";
-import { mergeEvents, useJobStream } from "../lib/stream";
+import { mergeEvents, useJobEvents, useJobStream } from "../lib/stream";
 import { PHASE_STEP_WORD, taskPhaseOf } from "../features/runs/live-run";
 
 /** Counters, activity log and ids for one analysis. Loaded only when opened. */
@@ -26,9 +25,7 @@ function Body({ job }: { job: Job }) {
     const active = !["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(job.status);
     // Events arrive by stream while it is connected; the old 3 s polling runs only while it is not (and once at the start, for the backlog).
     const stream = useJobStream(job.jobId, active);
-    const streamLive = useRef(false);
-    streamLive.current = stream.live;
-    const events = useFetch<EventRow[]>(`/test-generation/${job.jobId}/events`, () => (active && !streamLive.current ? 3000 : null));
+    const events = useJobEvents(job.jobId, active && !stream.live ? 3000 : null);
     const wasLive = useRef(false);
     useEffect(() => {
         // The stream just dropped: look once now and let the polling carry on from there.

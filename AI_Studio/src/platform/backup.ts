@@ -246,7 +246,7 @@ export async function buildBackup(p: Platform, projectId: string, opts: BackupOp
     });
 
     // ── things that hold secrets: named, never copied ──
-    const channels = db.all<Row>("SELECT name, kind FROM alert_channels WHERE project_id = ? ORDER BY created_at", projectId).map((r) => ({ name: r.name as string, kind: r.kind as string }));
+    const channels = db.all<Row>(`SELECT name, kind FROM alert_channels WHERE project_id = ? ORDER BY created_at, ${db.dialect.insertionOrder()}`, projectId).map((r) => ({ name: r.name as string, kind: r.kind as string }));
     for (const c of channels) need("alert-channel", `Alert channel “${c.name}” (${c.kind})`, "Its address and sign-in are not in the backup. Add the channel again.");
     for (const r of db.all<Row>("SELECT name, kind FROM integrations WHERE project_id = ? ORDER BY created_at", projectId)) need("issue-tracker", `Connection “${r.name}” (${r.kind})`, "Its access token is not in the backup. Connect it again.");
     const tokens = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM trigger_tokens WHERE project_id = ? AND revoked_at IS NULL", projectId)?.n ?? 0;

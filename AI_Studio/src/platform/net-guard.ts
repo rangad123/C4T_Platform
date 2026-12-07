@@ -35,6 +35,19 @@ export function isPrivateHost(raw: string): boolean {
     return false;
 }
 
+/** An address someone typed (read against `base` when given, for a path): http(s) only and no user name or password in it, else a 400 in plain words. */
+export function webAddress(raw: string, base?: string): URL {
+    let u: URL;
+    try {
+        u = new URL(raw, base);
+    } catch {
+        throw new HttpError(400, "That is not a valid address.");
+    }
+    if (!/^https?:$/.test(u.protocol)) throw new HttpError(400, "Enter a full address starting with http:// or https://");
+    if (u.username || u.password) throw new HttpError(400, "The address must not contain a user name or password. Put credentials in the project's settings instead.");
+    return u;
+}
+
 /** SSRF guard: only http(s); optionally refuse loopback/private targets (BLOCK_PRIVATE_TARGETS=true). */
 export async function assertAllowedTarget(raw: string): Promise<void> {
     const u = new URL(raw);

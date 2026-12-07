@@ -204,4 +204,15 @@ describe("live updates in the browser", () => {
         await sleep(300);
         expect(getStreamHub(platform)!.stats().open).toBe(0);
     });
+
+    it("a finished run's activity log shows every event, past the list's 500 a page", async () => {
+        for (let i = 0; i < 1100; i++) ev(`late line ${i}`);
+        const stored = platform.repo.listEvents(jobId, 0, 10_000).length;
+        expect(stored).toBeGreaterThan(1000);
+        await page.goto(`${BASE}/#/projects/${projectId}/runs`);
+        await page.reload();
+        await page.getByText("View technical details").first().click();
+        await pwExpect(logLines().filter({ hasText: "late line 1099" })).toHaveCount(1, { timeout: 10_000 });
+        await pwExpect(logLines()).toHaveCount(stored);
+    });
 });

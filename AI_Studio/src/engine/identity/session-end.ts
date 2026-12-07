@@ -83,7 +83,7 @@ async function accessSessionEndAssert(page, base, cfg) {
             if (fixation) throw unjudged("");
             return;
         }
-        throw new Error(ACCESS_PREFIX + (fixation ? " 2 session problems" : " 1 session may still work after signing out") + "\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (fixation ? "\n" + fixation : "") + (after.status ? accessSent("GET", target.pathname, after.status) : ""));
+        throw new Error(ACCESS_PREFIX + (fixation ? " 2 session problems" : " 1 session may still work after signing out") + "\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (after.status ? accessSent("GET", target.pathname, after.status) : "") + (fixation ? "\n" + fixation : ""));
     } finally {
         await ctx.close().catch(() => undefined);
         if (later) await later.close().catch(() => undefined);

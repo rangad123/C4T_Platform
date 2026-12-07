@@ -189,6 +189,27 @@ describe("PostgreSQL baseline", () => {
         expect(renderBaseline(withoutColumn)).toBe(file);
     });
 
+    it("gives seq to every table a query orders by insertion (db.dialect.insertionOrder)", () => {
+        const ordered = new Set<string>();
+        const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith(".ts") ? [path.join(dir, e.name)] : []));
+        for (const file of walk(path.resolve(__dirname, "../src"))) {
+            const text = fs.readFileSync(file, "utf8");
+            for (const m of text.matchAll(/insertionOrder\((?:"(\w+)")?\)/g)) {
+                const before = text.slice(0, m.index);
+                // The query's own table. With an alias (`insertionOrder("e")`): the table it names, perhaps lines or a constant earlier. In a
+                // window (`OVER (... ORDER BY`): the next one named. Else the first one named on its line, or the nearest one above.
+                const line = before.slice(before.lastIndexOf("\n") + 1);
+                const named = /\b(?:FROM|UPDATE)\s+(\w+)/i;
+                const table = m[1]
+                    ? ([...before.matchAll(new RegExp(String.raw`\b(?:FROM|JOIN|UPDATE)\s+(\w+)\s+(?:AS\s+)?${m[1]}\b`, "gi"))].at(-1)?.[1] ?? m[1])
+                    : ((/OVER \([^)]*$/.test(line) ? named.exec(text.slice(m.index)) : named.exec(line)) ?? [...before.matchAll(new RegExp(named, "gi"))].at(-1))?.[1];
+                ordered.add(table ?? file);
+            }
+        }
+        expect(ordered.size).toBeGreaterThan(10);
+        expect([...ordered].filter((t) => !SEQ_TABLES.includes(t)).sort()).toEqual([]);
+    });
+
     it("creates each referenced table before the tables that reference it", () => {
         const text = fs.readFileSync(BASELINE, "utf8");
         const pos = new Map([...text.matchAll(/CREATE TABLE (\w+)/g)].map((m) => [m[1]!, m.index!]));

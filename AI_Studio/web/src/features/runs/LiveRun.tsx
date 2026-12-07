@@ -1,16 +1,14 @@
 import { Camera, Check, ChevronRight, Circle, CircleX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, getKey, type EventRow, type Job } from "../../api";
+import { getKey, type EventRow, type Job } from "../../api";
 import { Button } from "../../components/ui";
-import { mergeEvents, type JobStream } from "../../lib/stream";
+import { mergeEvents, readEventsAfter, type JobStream } from "../../lib/stream";
 import { RelTime } from "./RunTime";
 import { useMyRunner } from "../runners/my-runner";
 import { currentLine, foldLiveRun, isRunnerEvent, liveShotUrl, LIVE_STEPS, PHASE_STEP_WORD, phaseEnded, phaseSentence, runnerIdOf, stepOf, runPhase, shotCaption, type LiveRun, type TaskPhase } from "./live-run";
 import { LiveObjectives } from "./ObjectivesPanel";
 import type { CoverageAnswer } from "./objectives";
 import "./runs.css";
-
-const PAGE = 500;
 
 /**
  * A run's runner events, with their facts, kept fresh: all of them read once from the platform, then the new ones as the live stream
@@ -34,15 +32,10 @@ export function useLiveRun(jobId: string | null, enabled: boolean, active: boole
         }
         const mine = generation.current;
         const read = async () => {
-            const got: EventRow[] = [];
-            // Pages of 500 until a short one; a run with a very long log is read in a few pages, never all at once.
-            for (let i = 0; i < 200; i++) {
-                const page = await api<EventRow[]>(`/test-generation/${jobId}/events?after=${last.current}`);
-                if (mine !== generation.current) return;
-                for (const e of page) last.current = Math.max(last.current, e.id);
-                got.push(...page.filter(isRunnerEvent));
-                if (page.length < PAGE) break;
-            }
+            const all = await readEventsAfter(jobId, last.current);
+            if (mine !== generation.current) return;
+            for (const e of all) last.current = Math.max(last.current, e.id);
+            const got = all.filter(isRunnerEvent);
             if (got.length) setRows((prev) => mergeEvents(prev, got));
             setLoaded(true);
         };

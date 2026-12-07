@@ -262,7 +262,7 @@ export class ReviewStore {
         return Number(this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM test_version_comments WHERE version_id = ?", versionId)?.n ?? 0);
     }
     comments(versionId: string): VersionComment[] {
-        return this.db.all("SELECT * FROM test_version_comments WHERE version_id = ? ORDER BY created_at, id", versionId).map((r) => ({ id: r.id, kind: r.kind, body: r.body ?? null, authorId: r.author_id ?? null, authorName: r.author_name, createdAt: r.created_at }));
+        return this.db.all(`SELECT * FROM test_version_comments WHERE version_id = ? ORDER BY created_at, ${this.db.dialect.insertionOrder()}`, versionId).map((r) => ({ id: r.id, kind: r.kind, body: r.body ?? null, authorId: r.author_id ?? null, authorName: r.author_name, createdAt: r.created_at }));
     }
 
     /** What the test runs right now as text: its steps and, for a code test, its stored script. */

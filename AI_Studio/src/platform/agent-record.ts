@@ -18,6 +18,7 @@ import { checkPatch, describeStep, type ActOutcome, type StepPatch } from "../en
 import { ownerIdOfActor, type AgentRecord, type AgentTokenRecord, type RunnerSetting } from "./agent-store.js";
 import { RateLimiter, scrubSecrets } from "./agent-routing.js";
 import { HttpError } from "./http-error.js";
+import { webAddress } from "./net-guard.js";
 import type { Recording, RecorderDriver } from "./recorder-service.js";
 
 // ── the task ────────────────────────────────────────────────────────────────
@@ -131,14 +132,7 @@ export function chooseRecorder(input: { on?: "platform" | "agent"; agentId?: str
  * as agent runs); only http(s) and no credentials in the address are checked here, and the platform fetches nothing for it.
  */
 export function assertAgentTarget(raw: string): void {
-    let u: URL;
-    try {
-        u = new URL(raw);
-    } catch {
-        throw new HttpError(400, "That is not a valid address.");
-    }
-    if (!/^https?:$/.test(u.protocol)) throw new HttpError(400, "Enter a full address starting with http:// or https://");
-    if (u.username || u.password) throw new HttpError(400, "The address must not contain a user name or password. Put credentials in the project's settings instead.");
+    webAddress(raw);
 }
 
 // ── what the agent pushes ───────────────────────────────────────────────────

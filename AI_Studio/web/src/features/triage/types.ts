@@ -284,6 +284,8 @@ export interface BugDetail extends BugRow {
     plan: { missingInfo: string[]; nextSteps: string[] };
     suggestedAssignee: (Person & { reason: string }) | null;
     allowedActions: DecisionAction[];
+    /** The fields Approve still needs, from the server. */
+    approveMissing: Array<"severity" | "priority" | "assignee">;
     settings: TriageSettings;
 }
 

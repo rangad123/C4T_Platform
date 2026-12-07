@@ -20,7 +20,7 @@ export function registerSecurityNotificationRoutes(ctx: SecurityRouteCtx): void 
     const params = (req: { params: unknown }) => req.params as Record<string, string>;
 
     const channelsOf = (projectId: string) =>
-        p.db.all<{ id: string; name: string; kind: string; enabled: number }>("SELECT id, name, kind, enabled FROM alert_channels WHERE project_id = ? ORDER BY created_at, id", projectId);
+        p.db.all<{ id: string; name: string; kind: string; enabled: number }>(`SELECT id, name, kind, enabled FROM alert_channels WHERE project_id = ? ORDER BY created_at, ${p.db.dialect.insertionOrder()}`, projectId);
 
     const answer = (projectId: string) => {
         const { saved, ...settings } = notificationSettings(p.db, projectId);

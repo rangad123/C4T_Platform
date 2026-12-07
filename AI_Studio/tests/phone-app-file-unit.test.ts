@@ -5,9 +5,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { checkAppFile, readAxml } from "../src/engine/mobile/quality/app-file.js";
+import { appFileChecks, checkAppFile, readAxml } from "../src/engine/mobile/quality/app-file.js";
 import { addAppFileChecks } from "../src/engine/mobile/quality/explore.js";
 import { appFileReason, phoneCheckMarker, phoneChecksOf, phoneQualityFinding, phoneQualitySeverity, TAG_APP_FILE } from "../src/engine/mobile/quality/findings.js";
 import { withPhoneChecks } from "../src/engine/mobile/quality/run-checks.js";
@@ -21,7 +22,7 @@ import { assessSeverity } from "../src/engine/validation/severity.js";
 const manifest = (app: Array<[string, Value, number?]>, components: El[] = []): El => ({ name: "manifest", attrs: [["package", "com.example.shop"]], children: [{ name: "application", attrs: app, children: components }] });
 const SAFE_APP: Array<[string, Value, number?]> = [android("allowBackup", false)];
 const apk = (m: El, more: Record<string, Uint8Array> = {}) => zipSync({ "AndroidManifest.xml": axml(m), ...more });
-const messages = (bytes: Uint8Array) => checkAppFile(bytes).map((i) => `[${i.severity}] ${i.message}`);
+const messages = async (bytes: Uint8Array) => (await checkAppFile(bytes)).map((i) => `[${i.severity}] ${i.message}`);
 const launcher: El = { name: "intent-filter", children: [{ name: "action", attrs: [android("name", "android.intent.action.MAIN")] }] };
 const viewFilter: El = { name: "intent-filter", children: [{ name: "action", attrs: [android("name", "android.intent.action.VIEW")] }] };
 
@@ -48,28 +49,28 @@ describe("the binary manifest reader", () => {
 });
 
 describe("app file checks", () => {
-    it("a safe app file has no problems", () => {
-        expect(checkAppFile(apk(manifest(SAFE_APP, [{ name: "activity", attrs: [android("name", ".Main"), android("exported", true)], children: [launcher] }])))).toEqual([]);
+    it("a safe app file has no problems", async () => {
+        expect(await checkAppFile(apk(manifest(SAFE_APP, [{ name: "activity", attrs: [android("name", ".Main"), android("exported", true)], children: [launcher] }])))).toEqual([]);
     });
 
-    it("debugging on is high", () => {
-        expect(messages(apk(manifest([...SAFE_APP, android("debuggable", true)])))).toEqual(["[high] The app file allows debugging (android:debuggable). Release builds should turn this off."]);
-        expect(checkAppFile(apk(manifest([...SAFE_APP, android("debuggable", false)])))).toEqual([]);
+    it("debugging on is high", async () => {
+        expect(await messages(apk(manifest([...SAFE_APP, android("debuggable", true)])))).toEqual(["[high] The app file allows debugging (android:debuggable). Release builds should turn this off."]);
+        expect(await checkAppFile(apk(manifest([...SAFE_APP, android("debuggable", false)])))).toEqual([]);
     });
 
-    it("backups not turned off is low, also when allowBackup is left out", () => {
-        for (const app of [[], [android("allowBackup", true)]]) expect(messages(apk(manifest(app)))).toEqual([expect.stringMatching(/^\[low\] The app file does not turn off backups/)]);
+    it("backups not turned off is low, also when allowBackup is left out", async () => {
+        for (const app of [[], [android("allowBackup", true)]]) expect(await messages(apk(manifest(app)))).toEqual([expect.stringMatching(/^\[low\] The app file does not turn off backups/)]);
     });
 
-    it("unencrypted http is medium: usesCleartextTraffic, or a network security config's base-config", () => {
-        expect(messages(apk(manifest([...SAFE_APP, android("usesCleartextTraffic", true)])))).toEqual([expect.stringMatching(/^\[medium\] .*android:usesCleartextTraffic/)]);
+    it("unencrypted http is medium: usesCleartextTraffic, or a network security config's base-config", async () => {
+        expect(await messages(apk(manifest([...SAFE_APP, android("usesCleartextTraffic", true)])))).toEqual([expect.stringMatching(/^\[medium\] .*android:usesCleartextTraffic/)]);
         const config = (inner: string) => axml({ name: "network-security-config", children: [{ name: inner, attrs: [["cleartextTrafficPermitted", true]] }] });
-        expect(messages(apk(manifest(SAFE_APP), { "res/xml/a1.xml": config("base-config") }))).toEqual([expect.stringMatching(/^\[medium\] .*base-config cleartextTrafficPermitted/)]);
+        expect(await messages(apk(manifest(SAFE_APP), { "res/xml/a1.xml": config("base-config") }))).toEqual([expect.stringMatching(/^\[medium\] .*base-config cleartextTrafficPermitted/)]);
         // Cleartext for named addresses only (domain-config) is a choice, not flagged.
-        expect(checkAppFile(apk(manifest(SAFE_APP), { "res/xml/a1.xml": config("domain-config") }))).toEqual([]);
+        expect(await checkAppFile(apk(manifest(SAFE_APP), { "res/xml/a1.xml": config("domain-config") }))).toEqual([]);
     });
 
-    it("parts open to other apps with no permission are low and named; guarded ones, the launcher and unexported ones are not", () => {
+    it("parts open to other apps with no permission are low and named; guarded ones, the launcher and unexported ones are not", async () => {
         const comps: El[] = [
             { name: "activity", attrs: [android("name", ".Main")], children: [launcher] },
             { name: "activity", attrs: [android("name", ".Deep")], children: [viewFilter] },
@@ -78,18 +79,18 @@ describe("app file checks", () => {
             { name: "provider", attrs: [android("name", ".Files"), android("exported", false)], children: [viewFilter] },
             { name: "provider", attrs: [android("name", ".Data")] },
         ];
-        expect(messages(apk(manifest(SAFE_APP, comps)))).toEqual(["[low] 2 parts of the app can be opened by other apps with no permission (exported, no android:permission): .Deep, .Sync. Check that each is meant to be open to other apps."]);
+        expect(await messages(apk(manifest(SAFE_APP, comps)))).toEqual(["[low] 2 parts of the app can be opened by other apps with no permission (exported, no android:permission): .Deep, .Sync. Check that each is meant to be open to other apps."]);
         // A permission on the application covers its parts.
-        expect(checkAppFile(apk(manifest([...SAFE_APP, android("permission", "com.example.PERM")], comps)))).toEqual([]);
+        expect(await checkAppFile(apk(manifest([...SAFE_APP, android("permission", "com.example.PERM")], comps)))).toEqual([]);
         const many = Array.from({ length: 12 }, (_, i): El => ({ name: "service", attrs: [android("name", `.S${i}`), android("exported", true)] }));
-        expect(messages(apk(manifest(SAFE_APP, many)))[0]).toMatch(/^\[low\] 12 parts .*\.S9 and 2 more\./);
+        expect((await messages(apk(manifest(SAFE_APP, many))))[0]).toMatch(/^\[low\] 12 parts .*\.S9 and 2 more\./);
     });
 
-    it("a secret key in the code or resources is high and shown masked; keys meant to ship in apps and a bare key header are not", () => {
+    it("a secret key in the code or resources is high and shown masked; keys meant to ship in apps and a bare key header are not", async () => {
         const key = "AKIA" + "Q3EXAMPLE7KEY12A";
         const pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "M".repeat(64);
         const dex = new TextEncoder().encode(`dex\n035\0 const ${key} AIza${"x".repeat(35)} pk_live_abcdefghijkl -----BEGIN PRIVATE KEY----- `);
-        const found = checkAppFile(apk(manifest(SAFE_APP), { "classes.dex": dex, "resources.arsc": new TextEncoder().encode(`\0${pem}\0`) }));
+        const found = await checkAppFile(apk(manifest(SAFE_APP), { "classes.dex": dex, "resources.arsc": new TextEncoder().encode(`\0${pem}\0`) }));
         expect(found.map((i) => i.severity)).toEqual(["high", "high"]);
         expect(found[0]!.message).toBe("The app file holds what looks like a secret key (AKIA… (20 characters)) in classes.dex. Anyone can read it out of the app: check it, revoke it if it is real, and keep it on a server instead.");
         expect(found[1]!.message).toContain("(a private key) in resources.arsc");
@@ -97,8 +98,50 @@ describe("app file checks", () => {
         expect(JSON.stringify(found)).not.toContain("M".repeat(40));
     });
 
-    it("an app file with no manifest is refused in plain words", () => {
-        expect(() => checkAppFile(zipSync({ "classes.dex": new Uint8Array(4) }))).toThrow(/no AndroidManifest\.xml/);
+    it("an app file with no manifest is refused in plain words", async () => {
+        await expect(checkAppFile(zipSync({ "classes.dex": new Uint8Array(4) }))).rejects.toThrow(/no AndroidManifest\.xml/);
+    });
+
+    it("the server keeps answering while a large app file is checked, and holds at most one more copy of the app file", async () => {
+        // Bytes that compress about as well as app code, in files large enough to be unzipped off the main thread.
+        let x = 1;
+        const rnd = () => ((x ^= x << 13), (x ^= x >>> 17), (x ^= x << 5), x >>> 0);
+        const code = (n: number) => {
+            const b = new Uint8Array(n);
+            for (let i = 0; i < n; i++) b[i] = i >= 8 && rnd() % 10 < 6 ? b[i - 8]! : rnd() & 255;
+            return b;
+        };
+        const big = apk(manifest(SAFE_APP), Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`classes${i ? i + 1 : ""}.dex`, code(4_000_000)])));
+        let last = performance.now();
+        let longest = 0;
+        let done = false;
+        const tick = () => {
+            longest = Math.max(longest, performance.now() - last);
+            last = performance.now();
+            if (!done) setImmediate(tick);
+        };
+        // fflate gives each worker a copy of the whole app file: an app of 80 MB with 8 code files grew the server by 750 MB at once.
+        const live = new Set<Worker>();
+        let most = 0;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (this: Worker, ...a: Parameters<Worker["postMessage"]>) {
+            // Its answer is the last thing a worker sends; fflate then stops it.
+            if (!live.has(this)) this.once("message", () => live.delete(this));
+            most = Math.max(most, live.add(this).size);
+            return post.apply(this, a);
+        };
+        setImmediate(tick);
+        const started = performance.now();
+        try {
+            expect(await appFileChecks(() => big)).toEqual({ issues: [] });
+        } finally {
+            Worker.prototype.postMessage = post;
+        }
+        done = true;
+        tick();
+        // Blocked, the longest wait is the whole check; unblocked, other work runs throughout.
+        expect(longest).toBeLessThan((performance.now() - started) / 2);
+        expect(most).toBe(1);
     });
 });
 

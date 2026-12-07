@@ -9,7 +9,7 @@
  * The platform runs them on the stored .apk when a phone exploration's plan comes back (job-runner.ts), and again whenever the check test runs
  * (run-checks.ts).
  */
-import { unzipSync } from "fflate";
+import { unzip, type UnzipFileFilter, type Unzipped } from "fflate";
 import { KEY_FORMAT } from "../../../shared/redact-text.js";
 import type { AppFileIssue } from "./types.js";
 
@@ -105,9 +105,22 @@ const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\s|\\n)*[A-Za-z0-9+/]{
 
 const mask = (s: string) => (s.startsWith("-----") ? "a private key" : `${s.slice(0, 4)}… (${s.length} characters)`);
 
+/** fflate unzips large entries on worker threads: the server's event loop stays free while an app of hundreds of megabytes is read. */
+const unzipped = (apk: Uint8Array, filter: UnzipFileFilter) => new Promise<Unzipped>((ok, fail) => unzip(apk, { filter }, (e, f) => (e ? fail(e) : ok(f))));
+
 /** The problems an app file has, from its manifest, its network security config and the strings in its resources and code. */
-export function checkAppFile(apk: Uint8Array): AppFileIssue[] {
-    const files = unzipSync(apk, { filter: (f) => f.originalSize <= (f.name.startsWith("res/") ? MAX_RES_XML : MAX_ENTRY) && (f.name === "AndroidManifest.xml" || f.name === "resources.arsc" || /^classes\d*\.dex$/.test(f.name) || /^res\/.+\.xml$/.test(f.name)) });
+export async function checkAppFile(apk: Uint8Array): Promise<AppFileIssue[]> {
+    const fits: UnzipFileFilter = (f) => f.originalSize <= (f.name.startsWith("res/") ? MAX_RES_XML : MAX_ENTRY);
+    // fflate starts a worker for every large entry at once and copies the whole app file into each (an 80 MB app with 8 code files grew
+    // the server by 750 MB), so the code and resources.arsc are read one at a time below; the manifest and resource XML here.
+    const code = new Set<string>();
+    const files = await unzipped(apk, (f) => {
+        if (f.name === "resources.arsc" || /^classes\d*\.dex$/.test(f.name)) {
+            code.add(f.name);
+            return false;
+        }
+        return fits(f) && (f.name === "AndroidManifest.xml" || /^res\/.+\.xml$/.test(f.name));
+    });
     const manifest = files["AndroidManifest.xml"];
     if (!manifest) throw new Error("it has no AndroidManifest.xml");
     const els = readAxml(manifest);
@@ -144,8 +157,11 @@ export function checkAppFile(apk: Uint8Array): AppFileIssue[] {
     }
 
     const seen = new Set<string>();
-    for (const [name, bytes] of Object.entries(files)) {
-        if (name !== "resources.arsc" && !name.endsWith(".dex")) continue;
+    for (const name of code) {
+        const bytes = (await unzipped(apk, (f) => f.name === name && fits(f)))[name];
+        if (!bytes) continue;
+        // One file per turn of the event loop, so other requests are answered between them.
+        await new Promise((r) => setImmediate(r));
         // shortcut: strings are read as single bytes, so a key held in a UTF-16 string pool is missed; read those pools if one is reported.
         const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
         for (const m of [...text.matchAll(KEY_FORMAT), ...text.matchAll(PRIVATE_KEY)]) {
@@ -160,10 +176,9 @@ export function checkAppFile(apk: Uint8Array): AppFileIssue[] {
 export type AppFileResult = { issues: AppFileIssue[] } | { problem: string };
 
 /** The checks of a stored app file, or the plain reason it could not be read or checked. */
-// shortcut: the file is unzipped and scanned on the server's main thread (about 1 s for a 38 MB app, once per phone exploration); move it to a worker if apps grow or explorations run often.
 export async function appFileChecks(read: () => Uint8Array | Promise<Uint8Array>): Promise<AppFileResult> {
     try {
-        return { issues: checkAppFile(await read()) };
+        return { issues: await checkAppFile(await read()) };
     } catch (e) {
         return { problem: `The app file could not be checked: ${e instanceof Error ? e.message : String(e)}` };
     }

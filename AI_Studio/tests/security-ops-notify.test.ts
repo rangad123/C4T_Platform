@@ -128,6 +128,8 @@ describe("messages when a security assessment ends", () => {
         expect(mail.status).toBe(201);
         ch.mail = mail.body.id;
         ch.otherProject = (await key("POST", `/api/projects/${otherPid}/alert-channels`, { kind: "webhook", name: "b", url: hookUrl("b") })).body.id;
+        // Channels made in the same millisecond still list in the order they were made (the order flickered when the clock did not tick).
+        platform.db.run("UPDATE alert_channels SET created_at = ? WHERE project_id = ?", new Date().toISOString(), pid);
 
         store = securityStoreFor(platform.db);
         shop = store.createApplication(pid, { name: "Shop", targetUrl: `https://${TARGET_HOST}/`, environment: "staging" });

@@ -309,6 +309,22 @@ describe("the AI explores a crashing app through the platform", { timeout: 300_0
         expect(detail.severity?.severity ?? detail.severity).toBe("high");
     });
 
+    it("an uploaded app file is checked also when the tests are created straight away, with no plan", async () => {
+        const project = await newProject("App file, no plan", { appPackage: "com.example.inaccessible" });
+        const apk = zipSync({ "AndroidManifest.xml": axml({ name: "manifest", children: [{ name: "application", attrs: [android("debuggable", true), android("allowBackup", false)] }] }) });
+        const up = await server.inject({ method: "POST", url: `/api/projects/${project}/mobile-app/apk?filename=app.apk`, headers: { "content-type": "application/vnd.android.package-archive" }, payload: Buffer.from(apk) });
+        expect(up.statusCode, up.body).toBe(200);
+        setEnv({ AITP_FAKE_STATE: path.join(tmp, `platform-${++stateCount}.json`), AITP_FAKE_APP: "inaccessible", AITP_FAKE_FAULTS: undefined });
+        model = scriptedPhoneModel([{ tap: "About" }, { finish: true }]);
+        const started = await call("POST", `/api/projects/${project}/test-generation`, { targets: ["mobile"] });
+        expect(started.status, JSON.stringify(started.body)).toBe(202);
+        // A test that needs a look leaves the run partly completed.
+        expect((await finished(started.body.jobId)).status).toBe("PARTIALLY_COMPLETED");
+        const t = (await testsOf(project)).find((x) => x.title === "The app file has safe release settings");
+        expect(t?.validationStatus).toBe("NEEDS_REVIEW");
+        expect(t!.validationReason).toMatch(/^Phone app file: 1 problem in the app file \(\.apk\)\.\n.*\n- \[high\] The app file allows debugging/);
+    });
+
     it("phone accessibility is opt-in: listed and created only when Accessibility is switched on", async () => {
         const project = await newProject("Inaccessible app", { appPackage: "com.example.inaccessible" });
         const intents: Intent[] = [{ tap: "About" }, { finish: true }];

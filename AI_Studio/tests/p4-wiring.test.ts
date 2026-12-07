@@ -29,6 +29,7 @@ async function generate(port: number, defects: string, o: { gate: boolean; acces
     const app = await startBenchApp("bench-rbac", port, defects);
     const tests: Saved[] = [];
     const handedOver: HandOver[] = [];
+    const said: string[] = [];
     let n = 0;
     const sink: GenerationSink = {
         phase: async () => undefined,
@@ -59,7 +60,7 @@ async function generate(port: number, defects: string, o: { gate: boolean; acces
             {
                 config: loadConfig({ CONCURRENCY: "1", MAX_REPAIR_ATTEMPTS: "0" } as never),
                 llm: layersOnlyLlm() as LlmClient,
-                emit: () => undefined,
+                emit: (e) => void said.push(e.kind),
                 handOverCrossAccount: (i) => (handedOver.push({ ...i, findings: [...i.findings] }), { applicationName: "Notes" }),
             },
             {
@@ -73,7 +74,7 @@ async function generate(port: number, defects: string, o: { gate: boolean; acces
             } as never,
             sink,
         );
-        return { tests, handedOver };
+        return { tests, handedOver, said };
     } finally {
         await app.stop();
     }
@@ -113,8 +114,10 @@ describe("C11 wiring through the engine on bench-rbac", () => {
     }, 1_500_000);
 
     it("a check agent's run (the API tests off) makes no sign-in limit check even with the gate open", async () => {
-        const { tests } = await generate(9624, "BR-09", { gate: true, access: true, apiTests: false });
+        const { tests, said } = await generate(9624, "BR-09", { gate: true, access: true, apiTests: false });
         expect(tests.length).toBeGreaterThan(0); // the access checks still run, so an empty answer is not an empty run
         expect(limited(tests)).toEqual([]);
+        // Nor a reason it was not made: one would blame the app ("no documented sign-in endpoint").
+        expect(said.filter((k) => k.startsWith("rate_limit_test"))).toEqual([]);
     }, 1_500_000);
 });

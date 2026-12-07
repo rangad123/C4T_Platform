@@ -14,8 +14,9 @@ import { ensureSecurityTables } from "../src/security/store.js";
 
 /** Tables ordered with `db.dialect.insertionOrder()`: on PostgreSQL they carry `seq`, which SQLite has as its rowid. */
 export const SEQ_TABLES: readonly string[] = [
-    "agent_tasks", "agent_tokens", "alert_channels", "applications", "artifacts", "generation_jobs", "healing_proposals", "manual_cases", "quarantine_entries",
-    "releases", "run_summaries", "runbook_runs", "runbooks", "security_assessments", "security_authorizations", "security_profile_approvals", "test_executions", "trigger_tokens",
+    "agent_tasks", "agent_tokens", "alert_channels", "applications", "artifacts", "device_farms", "generation_jobs", "healing_proposals", "manual_cases", "pr_selections",
+    "project_notes", "quarantine_entries", "releases", "run_summaries", "runbook_runs", "runbooks", "security_applications", "security_assessments", "security_authorizations",
+    "security_profile_approvals", "test_executions", "test_version_comments", "triage_decisions", "trigger_tokens",
 ];
 
 /** Items whose key `prev` lists keep that order; a new item follows the item before it in `items`. */

@@ -27,6 +27,12 @@ const isOpen = (s: BugStatus) => !DONE_STATUSES.includes(s);
 const APPROVER_ACTIONS: readonly DecisionAction[] = ["APPROVE", "CLOSE", "NOT_A_BUG", "ACCEPT_MATCH", "UNDO"];
 export const needsApprove = (a: DecisionAction): boolean => APPROVER_ACTIONS.includes(a);
 
+/** The fields Approve needs that the bug still lacks; a field whose option is off has no control on the bug page, so it is not required. */
+export function approveMissing(bug: MachineBug, settings: TriageSettings): Array<"severity" | "priority" | "assignee"> {
+    const o = settings.options;
+    return [o.severity && !bug.severity && ("severity" as const), o.priority && !bug.priority && ("priority" as const), o.assignment && !bug.assignee_id && ("assignee" as const)].filter((x) => x !== false);
+}
+
 /** Whether the bug's status lets the action happen at all, whoever asks. */
 export function permitted(action: DecisionAction, bug: MachineBug, settings: TriageSettings): boolean {
     const s = bug.status;
@@ -94,12 +100,11 @@ export function nextStatus(action: DecisionAction, bug: MachineBug, settings: Tr
         case "ACCEPT_RECOMMENDATION":
         case "REJECT_RECOMMENDATION":
             return "in_review";
-        case "APPROVE":
-            // A field whose option is off has no control on the bug page, so it is not required.
-            if (settings.options.severity && !bug.severity) throw new HttpError(400, "Set the severity first.");
-            if (settings.options.priority && !bug.priority) throw new HttpError(400, "Set the priority first.");
-            if (settings.options.assignment && !bug.assignee_id) throw new HttpError(400, "Choose who will fix it first.");
+        case "APPROVE": {
+            const missing = approveMissing(bug, settings)[0];
+            if (missing) throw new HttpError(400, missing === "assignee" ? "Choose who will fix it first." : `Set the ${missing} first.`);
             return "assigned";
+        }
         case "ASSIGN":
             return WORKING.includes(s) ? s : settings.options.approval ? "in_review" : "assigned";
         case "START":

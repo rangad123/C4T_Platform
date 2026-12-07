@@ -48,4 +48,13 @@ describe("notes in rendered scripts", () => {
         const spec = TestSpecSchema.parse({ testId: "WEB-002", title: "Home", kind: "web", steps: [{ action: "navigate", url: "/" }, { action: "assert", check: "title", expected: "Shop" }] });
         expect(playwrightGenerator.render(spec, ctx).content).toContain('[{"phrase":"chat","button":"Not now"}]');
     });
+
+    it("notes made in the same millisecond list in the order they were made", async () => {
+        const db = new Db(":memory:");
+        const projectId = String(new Repo(db, new SecretBox("", "a-test-secret-key-of-enough-length")).createProject({ name: "P" }).id);
+        const notes = new NotesStore(db.sql);
+        for (const text of ["one", "two", "three", "four", "five"]) await notes.add(projectId, { path: "", text });
+        db.run("UPDATE project_notes SET created_at = ?", "2026-01-01T00:00:00.000Z");
+        expect((await notes.list(projectId)).map((n) => n.text)).toEqual(["one", "two", "three", "four", "five"]);
+    });
 });

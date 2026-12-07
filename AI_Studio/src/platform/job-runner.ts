@@ -54,6 +54,7 @@ import { MobileTargetSchema } from "../engine/mobile/target.js";
 import type { DeviceOpener } from "../engine/mobile/explore/types.js";
 import { appFileChecks } from "../engine/mobile/quality/app-file.js";
 import { addAppFileChecks } from "../engine/mobile/quality/explore.js";
+import { createQualityTests } from "../engine/mobile/quality/create.js";
 import { keyOfStoredFile } from "./object-store.js";
 import { DbProbeStore } from "./db-probe-store.js";
 import { SecretBox } from "./secrets.js";
@@ -756,9 +757,19 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             summary = onRunner
                 ? await exploreOnRunner(onRunner, { deps, job, request, modelName: llm.modelName, frameworkSettings: frameworkSettingsOf(repo, job.projectId), signal: abort.signal, emit })
                 : await runGeneration(ctx, request, engineSink);
-            // Phone app file checks read the .apk stored here, also when a runner explored (it has only the installed app).
+            // Phone app file checks read the .apk stored here, also when a runner explored (it has only the installed app): into the plan of a
+            // plan-only run, or as a test that needs a look when the run created its tests straight away (one from a plan has it from the plan).
             const apkKey = request.mobile?.apkPath ? keyOfStoredFile(store, request.mobile.apkPath, job.projectId) : undefined;
-            if (summary.plan?.mobile && summary.plan.model.mobile && apkKey) addAppFileChecks(summary.plan.mobile, summary.plan.model.mobile, await appFileChecks(() => store.getBytes(apkKey)));
+            const explored = summary.plan?.model.mobile ?? summary.model?.mobile;
+            if (explored && apkKey && !fromPlan) {
+                const found = await appFileChecks(() => store.getBytes(apkKey));
+                const phone = summary.plan?.mobile ?? { appPackage: explored.appPackage, appName: explored.appPackage, ideas: [], dropped: [] };
+                addAppFileChecks(phone, explored, found);
+                if (!summary.plan) {
+                    await createQualityTests(ctx, engineSink, phone.quality, { appPackage: explored.appPackage, accessibility: false, summary });
+                    if ("problem" in found) emit({ stage: "generation", kind: "app_file_not_checked", level: "warn", message: found.problem });
+                }
+            }
         }
 
         // A run that stops at the abort may simply end: a job past its limit is still a failed one, whatever it got done.

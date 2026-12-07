@@ -145,7 +145,8 @@ describe("cross-browser check in the UI", () => {
         await pwExpect(row("Firefox")).toContainText("Fails here");
         await pwExpect(row("Firefox")).toContainText("Fails at step 2: Click");
         await pwExpect(row("Firefox").getByRole("img", { name: /Screenshot on Firefox/ })).toBeVisible();
-        await pwExpect(row("Firefox").getByRole("link", { name: "Recording" })).toBeVisible();
+        // No video is recorded (owner 2026-11-24, V9: it cannot be masked), so there is no Recording link.
+        await pwExpect(row("Firefox").getByRole("link", { name: "Recording" })).toHaveCount(0);
         await pwExpect(row("Phone")).toContainText("Passed");
         await pwExpect(row("Safari (WebKit)")).toContainText("Not checked");
         await pwExpect(row("Tablet")).toContainText("Not checked");

@@ -479,7 +479,8 @@ CREATE TABLE project_notes (
     path TEXT NOT NULL DEFAULT '',
     text TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX idx_project_notes_project ON project_notes (project_id, created_at);
 
@@ -1072,7 +1073,8 @@ CREATE TABLE device_farms (
     settings_json TEXT NOT NULL,
     secrets_enc TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX idx_device_farms_project ON device_farms (project_id);
 
@@ -1184,7 +1186,8 @@ CREATE TABLE security_applications (
     api_spec_url TEXT,
     notes TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX idx_sec_apps_project ON security_applications (project_id, created_at);
 
@@ -1470,7 +1473,8 @@ CREATE TABLE test_version_comments (
     body TEXT,
     author_id TEXT,
     author_name TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX idx_test_version_comments ON test_version_comments (version_id, created_at);
 
@@ -2011,7 +2015,8 @@ CREATE TABLE pr_selections (
     mode TEXT NOT NULL,
     selected_json TEXT NOT NULL,
     reasons_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE UNIQUE INDEX idx_pr_selections_pr ON pr_selections (project_id, pr, head_sha);
 
@@ -2147,7 +2152,8 @@ CREATE TABLE triage_decisions (
     to_value TEXT,
     note TEXT,
     actor_id TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX idx_triage_decisions_bug ON triage_decisions (bug_id, created_at);
 

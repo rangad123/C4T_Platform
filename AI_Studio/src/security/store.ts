@@ -578,7 +578,7 @@ export class SecurityStore {
     }
 
     listApplications(projectId: string): SecurityApplication[] {
-        return this.db.all("SELECT * FROM security_applications WHERE project_id = ? ORDER BY created_at, id", projectId).map((r) => this.withExtras(appOf(r)));
+        return this.db.all(`SELECT * FROM security_applications WHERE project_id = ? ORDER BY created_at, ${this.db.dialect.insertionOrder()}`, projectId).map((r) => this.withExtras(appOf(r)));
     }
 
     countApplications(projectId: string): number {

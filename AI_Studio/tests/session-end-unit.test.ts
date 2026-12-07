@@ -63,9 +63,9 @@ describe("session end on sign-out", () => {
         const kept = await run(() => [sid("planted-123"), theme]);
         expect(kept).toBe("Access control check failed: 1 session id is kept at sign-in\n- [medium] Signing in as “ana” kept the session cookie “sid” the browser had before signing in, so someone who plants a session id in a visitor's browser may use that session once the visitor signs in (session fixation): check that signing in issues a new session id");
         expect(kept).not.toContain("planted-123");
-        // with the old session still working after sign-out too, both are reported, worst first
+        // with the old session still working after sign-out too, both are reported, worst first, the request under the problem it proves
         const both = await accessHelper.accessAssert(fakeBrowser({ answer: () => ({ status: 200, body: "{}" }), cookies: () => [sid("planted-123")] }).page, "http://app.test", spec).then(() => "", (e: Error) => e.message);
-        expect(both).toMatch(/^Access control check failed: 2 session problems\n- \[high\] After the “ana” account signed out[^\n]*\n- \[medium\] Signing in as “ana” kept the session cookie “sid”[^\n]*\nRequest: GET \/api\/me -> HTTP 200$/);
+        expect(both).toMatch(/^Access control check failed: 2 session problems\n- \[high\] After the “ana” account signed out[^\n]*\nRequest: GET \/api\/me -> HTTP 200\n- \[medium\] Signing in as “ana” kept the session cookie “sid”[^\n]*$/);
         // a new id at sign-in, a separate signed-in cookie next to an old one, or no session cookie at all: nothing to report
         expect(await run((who) => [sid(who === "anonymous" ? "a-1" : "b-2"), theme])).toBeUndefined();
         expect(await run((who) => [sid("a-1"), ...(who === "anonymous" ? [] : [{ name: "auth_token", value: "t", domain: "app.test", path: "/" }])])).toBeUndefined();

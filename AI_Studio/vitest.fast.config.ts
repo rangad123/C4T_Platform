@@ -9,6 +9,7 @@ export default defineConfig({
     test: {
         include: [
             "tests/levels-unit.test.ts",
+            "tests/apk-upload-too-big-unit.test.ts",
             "tests/checkpoint-cap-unit.test.ts",
             "tests/report-analysis-unit.test.ts",
             "tests/unique-parallel-unit.test.ts",

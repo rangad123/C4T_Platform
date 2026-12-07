@@ -15,7 +15,7 @@ let stopBeat: (() => void) | undefined;
 import { loadConfig } from "../src/config.js";
 import { TestSpecSchema, type TestSpec } from "../src/engine/spec/schema.js";
 import { accessControlOf } from "../src/platform/auth/access.js";
-import { runAs, type Actor } from "../src/platform/auth/actor.js";
+import { runAs, SYSTEM_ACTOR, type Actor } from "../src/platform/auth/actor.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { customRunInputs } from "../src/platform/custom-run.js";
@@ -124,6 +124,11 @@ describe("the upgrade", () => {
         expect(store.sync(store.approved("t1")!)).toBe("in_sync");
         // Unchanged content is not a new version.
         expect(store.track("t1")?.version).toBe(1);
+        // Comments written in the same millisecond read in the order they were written.
+        const v1 = store.approved("t1")!;
+        for (const body of ["one", "two", "three", "four", "five"]) store.addComment(v1.id, "comment", body, SYSTEM_ACTOR);
+        db.run("UPDATE test_version_comments SET created_at = ?", t);
+        expect(store.comments(v1.id).map((c) => c.body)).toEqual(["one", "two", "three", "four", "five"]);
         db.close();
     });
 });

@@ -19,6 +19,8 @@ let platform: Platform;
 let server: Awaited<ReturnType<typeof buildServer>>;
 let projectId: string;
 let testId: string;
+/** When the run below started; the expected date is read from it, not from the clock again (the two straddled midnight UTC once). */
+let ranAt: string;
 
 const send = async (method: "GET" | "POST", url: string, payload?: unknown) => {
     const res = await server.inject({ method, url, payload: payload as never, headers: { "x-api-key": API_KEY } });
@@ -47,7 +49,8 @@ beforeAll(async () => {
     testId = platform.repo.listTests(projectId).find((t) => t.title === title)!.id;
     // A passing run of the current script with a complete footprint, yesterday.
     const scriptId = (platform.repo.getCurrentScript(testId) as { id: string }).id;
-    const execId = platform.repo.addExecution({ testId, scriptId, jobId: null, attempt: 1, status: "passed", durationMs: 500, startedAt: ago(1), steps: [] });
+    ranAt = ago(1);
+    const execId = platform.repo.addExecution({ testId, scriptId, jobId: null, attempt: 1, status: "passed", durationMs: 500, startedAt: ranAt, steps: [] });
     platform.db.run("UPDATE test_executions SET test_version_id = (SELECT id FROM test_versions WHERE test_case_id = ? AND state = 'approved' ORDER BY version DESC LIMIT 1) WHERE id = ?", testId, execId);
     const evidence = { v: 1, durationMs: 500, counts: { requests: 1, requestsKept: 0, console: 0, consoleKept: 0 }, steps: [], requests: [], console: [], footprint: { pages: [{ path: "/checkout", step: 1 }], endpoints: [{ method: "POST", path: "/pay", step: 1, n: 1, statuses: [200] }] } };
     const key = `${projectId}/_artifacts/sel/${execId}/evidence.json`;
@@ -77,7 +80,7 @@ describe("a changed application address makes coverage out of date", () => {
         p = await preview(change);
         expect(p.notMatched).toHaveLength(0);
         expect(p.unknown.find((t: { title: string }) => t.title === "Checkout")?.why).toBe(
-            `Proposed because its recorded coverage is out of date: the application's address changed after its latest run (${ago(1).slice(0, 10)}), so what it touched was on the old address.`,
+            `Proposed because its recorded coverage is out of date: the application's address changed after its latest run (${ranAt.slice(0, 10)}), so what it touched was on the old address.`,
         );
         expect(p.fullRunRequired).toBe(true);
     });

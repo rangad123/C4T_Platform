@@ -1,13 +1,13 @@
 import { ArrowLeft, Check, LoaderCircle, Minus, Network, OctagonPause, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, downloadFrom, type EventRow, type Job, type ProjectDetail } from "../../api";
+import { downloadFrom, type EventRow, type Job, type ProjectDetail } from "../../api";
 import { usePage } from "../../components/Shell";
 import { Callout, EmptyState, ErrorState, JobBadge, ListSkeleton, PageHeader } from "../../components/ui";
 import { relativeTime } from "../../lib/format";
 import { friendlyError, friendlyJobErrors, isActive } from "../../lib/labels";
 import { useDocumentTitle, useFetch } from "../../lib/hooks";
 import { routes } from "../../lib/router";
-import type { JobStream } from "../../lib/stream";
+import { readEventsAfter, type JobStream } from "../../lib/stream";
 import { ProjectTabs } from "../../pages/ProjectOverview";
 import { LiveLine } from "../live/LiveStatus";
 import { CaseOutcome } from "../outcome/CaseOutcome";
@@ -206,13 +206,10 @@ function useFinalWord(jobId: string, active: boolean | undefined, stream: JobStr
         let after = lastEvent?.id ?? 0;
         const look = async () => {
             try {
-                for (let page = 0; page < 40; page++) {
-                    const rows = await api<EventRow[]>(`/test-generation/${jobId}/events?after=${after}`);
-                    if (rows.length) {
-                        lastEvent = rows[rows.length - 1];
-                        after = lastEvent.id;
-                    }
-                    if (rows.length < 500) break;
+                const rows = await readEventsAfter(jobId, after, 40);
+                if (rows.length) {
+                    lastEvent = rows[rows.length - 1];
+                    after = lastEvent.id;
                 }
             } catch {
                 /* the line is left out; the page has everything else */
