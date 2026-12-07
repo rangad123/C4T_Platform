@@ -69,7 +69,7 @@ const OFF: MemorySession = {
     changes: null,
 };
 
-export async function openMemory(ctx: EngineContext, storage: MemoryStorage, opts: { origin: string; enabled: boolean; secrets: string[]; modelName?: string }): Promise<MemorySession> {
+export async function openMemory(ctx: EngineContext, storage: MemoryStorage, opts: { origin: string; enabled: boolean; secrets: string[] }): Promise<MemorySession> {
     if (!opts.enabled || !storage.loadMemory) return OFF;
 
     let previous: SiteKnowledge | null = null;
@@ -109,7 +109,7 @@ export async function openMemory(ctx: EngineContext, storage: MemoryStorage, opt
         reusable(m) {
             if (!previous) return undefined;
             try {
-                return planReuse(previous, m, opts.secrets, opts.modelName);
+                return planReuse(previous, m, opts.secrets);
             } catch {
                 return undefined;
             }
@@ -120,7 +120,7 @@ export async function openMemory(ctx: EngineContext, storage: MemoryStorage, opt
         async remember(scenarios) {
             if (!model) return;
             try {
-                const knowledge = distillKnowledge(model, { secrets: opts.secrets, scenarios, previous, ...(opts.modelName ? { modelName: opts.modelName } : {}) });
+                const knowledge = distillKnowledge(model, { secrets: opts.secrets, scenarios, previous });
                 const changes = previous ? diffKnowledge(previous, knowledge) : null;
                 await storage.saveMemory?.(knowledge, changes);
                 session.changes = changes;

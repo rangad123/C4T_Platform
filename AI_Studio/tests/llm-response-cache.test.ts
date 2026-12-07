@@ -107,7 +107,7 @@ describe("a job's model client", () => {
         expect(usageStoreFor(platform.db, platform.config).jobTokens(second.id)).toBe(0);
     });
 
-    it("misses for another prompt, system text, schema or model, and for another version of the call", async () => {
+    it("misses for another prompt, system text, schema or version of the call", async () => {
         const job = await jobOn(platform);
         const llm = await clientFor(platform, job);
         providerCalls = 0;
@@ -118,19 +118,17 @@ describe("a job's model client", () => {
         await llm.object(ask({ system: "You read pages carefully." }));
         await llm.object(ask({ schema: Answer.extend({ note: z.string().optional() }) }));
         expect(providerCalls).toBe(4);
-        await (await clientFor(platform, await jobOn(platform, {}, job.projectId), "other-model")).object(ask());
-        expect(providerCalls).toBe(5);
         const call = RESPONSE_CACHE_CALLS.understanding as { version: number };
         const was = call.version;
         call.version = was + 1;
         try {
             await llm.object(ask());
-            expect(providerCalls).toBe(6);
+            expect(providerCalls).toBe(5);
         } finally {
             call.version = was;
         }
         await llm.object(ask());
-        expect(providerCalls).toBe(6);
+        expect(providerCalls).toBe(5);
     });
 
     it("never gives one project's answer to another, even for the same bytes", async () => {
@@ -252,9 +250,9 @@ describe("the store", () => {
         const store = new ResponseCacheStore(platform.db.sql);
         const a = pid();
         const b = pid();
-        const cache = new JobResponseCache({ store, projectId: a, jobId: "j", ai: { model: "m" }, secrets: [], modelName: "m" });
+        const cache = new JobResponseCache({ store, projectId: a, jobId: "j", secrets: [], modelName: "m" });
         const key = cache.key("understanding", "client", { prompt: "p" });
-        expect(new JobResponseCache({ store, projectId: b, jobId: "j", ai: { model: "m" }, secrets: [], modelName: "m" }).key("understanding", "client", { prompt: "p" })).not.toBe(key);
+        expect(new JobResponseCache({ store, projectId: b, jobId: "j", secrets: [], modelName: "m" }).key("understanding", "client", { prompt: "p" })).not.toBe(key);
         await store.put(a, key, "understanding", ANSWER, { input: 0, output: 0 });
         expect(await store.get(b, key)).toBeUndefined();
         expect((await store.get(a, key))?.answer).toEqual(ANSWER);

@@ -88,13 +88,13 @@ other id):
 to the live browser), vision, review and oracle verdicts, repairs, and anything that judges a result. A verdict is never served from the
 cache. On a runner only a structured call without tools and without images can be answered from it.
 
-**The key** is a sha256 over the project, the AI in use (provider, endpoint, model, fast model, and for a key its id and when it last
-changed), the call and its version, the system text, the prompt, the answer's schema and the answer size. Any byte different, or another
-model or key, misses by construction. Rows are read and written by project id: one project never reads another's answer, even for the
-same bytes.
+**The key** is a sha256 over the project, the call and its version, the system text, the prompt, the answer's schema and the answer
+size. Any byte different misses by construction. Which AI asks is not in the key: every AI key and model of a project shares its stored
+answers, whoever runs it, on any provider, endpoint or gateway (owner decision 2026-12-07). Rows are read and written by project id: one
+project never reads another's answer, even for the same bytes.
 
-**What is kept**: only a whole answer that passed its schema, never a failed, refused, cut or empty one, and only when the run's secrets and
-the shared redaction patterns find nothing in it. An answer that would need masking is not kept at all, so a stored answer is always
+**What is kept**: only a whole answer that passed its schema, never a failed, refused, cut or empty one, never one a fallback model gave,
+and only when the run's secrets and the shared redaction patterns find nothing in it. An answer that would need masking is not kept at all, so a stored answer is always
 exactly what the model said. Each answer is kept for **14 days** from when it was made; each project keeps at most **1,000 answers or
 20 MB** (least recently used go first, one answer over 512 KB is not kept). Table `llm_response_cache`, migration 68.
 
@@ -118,6 +118,7 @@ run's **What the explorer knows** view shows "AI calls saved" and "Tokens saved"
 | deleting the project | removes them |
 
 Code: `src/platform/llm-response-cache.ts` (store, key, limits, the job wrapper), `src/platform/llm-response-cache-runner.ts` (a runner's
-calls). Tests: `tests/llm-response-cache.test.ts` (a hit with zero provider calls and a meter row; misses for any input, model, version or
-project difference; calls off the allow-list never kept; failed, cut, schema-breaking and secret-holding answers never kept; the off
-switches; Forget; the 14 days; the LRU limits; the runner path) and `tests/llm-response-cache-migration-68.test.ts`.
+calls). Tests: `tests/llm-response-cache.test.ts` (a hit with zero provider calls and a meter row; misses for any input, version or project
+difference; calls off the allow-list never kept; failed, cut, schema-breaking and secret-holding answers never kept; the off
+switches; Forget; the 14 days; the LRU limits; the runner path), `tests/response-cache-identity-unit.test.ts` (another
+person's key and model in the same project gets the answer) and `tests/llm-response-cache-migration-68.test.ts`.

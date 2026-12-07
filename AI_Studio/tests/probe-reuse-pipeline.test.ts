@@ -4,7 +4,7 @@
  *   - a plan-only exploration saves site memory and dates its probe results;
  *   - the next exploration starts from the project's known pages and takes the probe results of unchanged pages (one event says so);
  *     the page changed between the runs is read again, and the change is reported;
- *   - another AI model reads every page again; "explore everything again" reuses nothing;
+ *   - another AI model reuses the understanding of unchanged pages (one memory per project); "explore everything again" reuses nothing;
  *   - another project exploring the same site gets nothing of this project's;
  *   - a person's Run of a journey test updates the site memory.
  * Fixture site: port 7471, change proxy 7472 (tests/fixtures/reuse-site.ts). Run under the browser lock:
@@ -159,7 +159,6 @@ describe("reuse earlier runs across real explorations", () => {
         const mem = loadMemory(platform.db, projectId, URL).knowledge;
         expect(mem, "plan-only memory").not.toBeNull();
         expect(mem!.pages.map((p) => p.path).sort()).toEqual(["/", "/a", "/b", "/c", "/d", "/e"]);
-        expect(mem!.pages.every((p) => p.model === "scripted-one")).toBe(true);
         expect(platform.repo.getLatestAppModel(projectId)!.pages.every((p) => p.probedAt)).toBe(true);
     }, 300_000);
 
@@ -189,20 +188,19 @@ describe("reuse earlier runs across real explorations", () => {
         expect(ev(second, "memory_changes")!.message).toMatch(/1 page changed/);
         const changes = JSON.parse(platform.db.get<{ c: string }>("SELECT changes_json AS c FROM site_memory WHERE project_id = ?", projectId)!.c);
         expect(changes.pagesChanged).toEqual(["/c"]);
-        // The understanding of unchanged pages was reused by the same model; the AI still read the changed one.
+        // The understanding of unchanged pages was reused; the AI still read the changed one.
         expect(ev(second, "understanding_reused")).toBeTruthy();
         // The saved test of the journey still ran: reuse never skips a check.
         const ran = platform.db.get<{ v: string }>("SELECT validation_status AS v FROM test_cases WHERE project_id = ? AND title = ? AND job_id = ?", projectId, SCENARIO, second.jobId);
         expect(ran?.v).toBe("VALIDATED");
     }, 300_000);
 
-    it("another AI model reads every page again (its understanding is not reused)", async () => {
+    it("another AI model reuses the understanding of unchanged pages (one memory per project, owner decision 2026-12-07)", async () => {
         modelName = "scripted-two";
         try {
             const third = await explore(projectId, { plan: true });
             expect(third.status).not.toBe("FAILED");
-            expect(ev(third, "understanding_reused")).toBeUndefined();
-            expect(loadMemory(platform.db, projectId, URL).knowledge!.pages.every((p) => p.model === "scripted-two")).toBe(true);
+            expect(ev(third, "understanding_reused")).toBeTruthy();
         } finally {
             modelName = "scripted-one";
         }

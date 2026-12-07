@@ -1,7 +1,7 @@
 /**
- * Phase 2 (P2-1) of the AI response cache (platform/llm-response-cache.ts): what the key's AI identity holds, and what is not kept.
- *  - the server key's planning model and fallback chain are part of the identity (G1): changing either misses;
- *  - a key configuration's identity is its provider, endpoint and models, not which key it is (owner decision Q1);
+ * Phase 2 (P2-1) of the AI response cache (platform/llm-response-cache.ts): what the key holds, and what is not kept.
+ *  - the AI is not in the key (owner decision 2026-12-07): the server's own key shares answers with the project's key configurations,
+ *    whatever its planning model or fallback chain (response-cache-leak-unit.test.ts has people, keys and projects); another answer size misses;
  *  - an answer a fallback model gave, or one json-tolerance salvaged or cut to a part, is not kept (G1, G2); a merely unwrapped one is;
  *  - the split understanding calls are cached (G3); the requirements reading through a person's route is cached (G4);
  *  - the job's summary counts lookups, hits, misses and the reasons answers were not kept.
@@ -18,7 +18,7 @@ import { answeredSlot, ResilientModel, type ModelV3 } from "../src/engine/llm/re
 import { setPlanningModelSource } from "../src/engine/llm/routing.js";
 import { analyzeApplication } from "../src/engine/understanding/analyzer.js";
 import type { AppModel, PageModel } from "../src/engine/understanding/app-model.js";
-import { aiIdentityOf, JobResponseCache, RESPONSE_CACHE_SUMMARY, type ResponseCacheStore } from "../src/platform/llm-response-cache.js";
+import { answerersOf, JobResponseCache, RESPONSE_CACHE_SUMMARY, type ResponseCacheStore } from "../src/platform/llm-response-cache.js";
 
 const Answer = z.object({ pages: z.array(z.object({ path: z.string(), purpose: z.string() })) });
 const ANSWER = { pages: [{ path: "/cart", purpose: "Shows the basket" }] };
@@ -59,9 +59,9 @@ const cfg = (extra: Record<string, string> = {}): Config => loadConfig({ LLM_PRO
 const server = { source: "server" as const };
 const conf = (o: Record<string, unknown> = {}) => ({ source: "configuration" as const, configuration: { id: "k1", provider: "anthropic", model: "main-model", fastModel: null, baseUrl: null, updatedAt: "2026-11-01T00:00:00Z", ...o } as never });
 
-function cacheWith(store: ResponseCacheStore, config: Config, ai: Parameters<typeof aiIdentityOf>[1], events: EngineEvent[] = [], modelName = "main-model") {
-    const { identity, answerers } = aiIdentityOf(config, ai, modelName, true);
-    return new JobResponseCache({ store, projectId: "p1", jobId: "j1", ai: identity, answerers, secrets: [], modelName, emit: (e) => void events.push(e) });
+function cacheWith(store: ResponseCacheStore, config: Config, ai: Parameters<typeof answerersOf>[1], events: EngineEvent[] = [], modelName = "main-model") {
+    const answerers = answerersOf(config, ai, modelName, true);
+    return new JobResponseCache({ store, projectId: "p1", jobId: "j1", answerers, secrets: [], modelName, emit: (e) => void events.push(e) });
 }
 
 afterEach(() => {
@@ -69,48 +69,26 @@ afterEach(() => {
     setFallbackModelSource(undefined);
 });
 
-describe("the AI's identity in the key", () => {
-    it("the server key's planning model and fallback chain are part of it: a change of either misses", async () => {
+describe("the key holds the project and the question, not the AI", () => {
+    it("the server's key, whatever its planning model or fallback chain, shares with the project's key configurations", async () => {
         const { store } = memStore();
         const { client, state } = scripted();
-        const config = cfg();
-        await cacheWith(store, config, server).wrap(client).object(ask());
-        await cacheWith(store, config, server).wrap(client).object(ask());
-        expect(state.calls).toBe(1);
+        await cacheWith(store, cfg(), server).wrap(client).object(ask());
         setPlanningModelSource(() => "anthropic:strong-model");
-        await cacheWith(store, config, server).wrap(client).object(ask());
-        expect(state.calls).toBe(2);
+        await cacheWith(store, cfg(), server).wrap(client).object(ask());
         setPlanningModelSource(undefined);
-        await cacheWith(store, cfg({ LLM_FALLBACK_MODELS: "openai:gpt-backup" }), server).wrap(client).object(ask());
-        expect(state.calls).toBe(3);
         setFallbackModelSource(() => ["openai:gpt-other"]);
-        await cacheWith(store, config, server).wrap(client).object(ask());
-        expect(state.calls).toBe(4);
-        // Back to the first settings: the first answer again.
-        setFallbackModelSource(undefined);
-        await cacheWith(store, config, server).wrap(client).object(ask());
-        expect(state.calls).toBe(4);
+        await cacheWith(store, cfg({ LLM_FALLBACK_MODELS: "openai:gpt-backup" }), server).wrap(client).object(ask());
+        await cacheWith(store, cfg(), conf({ model: "other-model", baseUrl: "https://gateway.example/v1" })).wrap(client).object(ask());
+        expect(state.calls).toBe(1);
     });
 
-    it("misses for a different answer size, and for the same call asked by a key configuration on the same model as the server", async () => {
+    it("misses for a different answer size", async () => {
         const { store } = memStore();
         const { client, state } = scripted();
         await cacheWith(store, cfg(), server).wrap(client).object(ask());
         await cacheWith(store, cfg(), server).wrap(client).object(ask({ maxOutputTokens: 900 }));
-        await cacheWith(store, cfg(), conf()).wrap(client).object(ask());
-        expect(state.calls).toBe(3);
-    });
-
-    it("a key configuration: another key on the same provider, endpoint and models hits; another model, fast model or endpoint misses", async () => {
-        const { store } = memStore();
-        const { client, state } = scripted();
-        await cacheWith(store, cfg(), conf({ id: "k1" })).wrap(client).object(ask());
-        await cacheWith(store, cfg(), conf({ id: "k2", updatedAt: "2026-11-20T00:00:00Z" })).wrap(client).object(ask());
-        expect(state.calls).toBe(1);
-        await cacheWith(store, cfg(), conf({ model: "other-model" })).wrap(client).object(ask());
-        await cacheWith(store, cfg(), conf({ fastModel: "small-model" })).wrap(client).object(ask());
-        await cacheWith(store, cfg(), conf({ baseUrl: "https://gateway.example/v1" })).wrap(client).object(ask());
-        expect(state.calls).toBe(4);
+        expect(state.calls).toBe(2);
     });
 });
 

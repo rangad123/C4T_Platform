@@ -14,7 +14,7 @@ import type { EngineEvent } from "../engine/context.js";
 import type { LlmClient } from "../engine/llm/provider.js";
 import { batchesOf, CASE_GENERATOR_VERSION, generateCasesForBatch, SYSTEM, type RequirementForCases } from "../engine/manual/generate.js";
 import { FORGOTTEN_KEY } from "./case-outcome.js";
-import { canonicalJson, type AiIdentity } from "./llm-response-cache.js";
+import { canonicalJson } from "./llm-response-cache.js";
 import type { ObjectStore } from "./object-store.js";
 import { HttpError } from "./http-error.js";
 import { projectSetupOf } from "./project-setup.js";
@@ -63,19 +63,20 @@ export async function requirementsOnlyRun(repo: Repo, projectId: string): Promis
     return true;
 }
 
-/** What lets a run reuse the cases of unchanged requirements: the object store ("Forget what we learned") and the AI that writes the cases. */
+/**
+ * What lets a run reuse the cases of unchanged requirements: the object store ("Forget what we learned"). Not the AI: cases are shared
+ * across every key and model of the project, as the response cache's answers are (owner decision 2026-12-07).
+ */
 export interface CaseReuse {
     store: ObjectStore;
-    /** The AI as the response cache names it (aiIdentityOf), without the key: cases are shared within the project (owner decision Q1). */
-    ai: AiIdentity;
 }
 
 /**
  * A requirement's fingerprint for its cases: everything that goes into writing them (design §5). Equal fingerprints, equal question.
  * 128 bits of sha256 written like a UUID: events are masked when stored (repo.ts addEvent), and a long hex string reads as a token there.
  */
-export function requirementFp(r: Omit<RequirementForCases, "id">, platform: string, ai: CaseReuse["ai"]): string {
-    const input = { ref: r.ref, title: r.title, description: r.description, acceptanceCriteria: r.acceptanceCriteria, platform, generator: CASE_GENERATOR_VERSION, system: SYSTEM, ai };
+export function requirementFp(r: Omit<RequirementForCases, "id">, platform: string): string {
+    const input = { ref: r.ref, title: r.title, description: r.description, acceptanceCriteria: r.acceptanceCriteria, platform, generator: CASE_GENERATOR_VERSION, system: SYSTEM };
     return createHash("sha256").update(canonicalJson(input)).digest("hex").slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
@@ -118,7 +119,7 @@ export async function writeCasesFromRequirements(repo: Repo, projectId: string, 
     const active = (await new RequirementStore(repo.db.sql).list(projectId)).filter((r) => r.status === "active");
     const platform = projectSetupOf(repo.getProject(projectId) ?? {}).platforms[0] ?? "web";
     emit({ stage: "planning", kind: "requirements_read", message: `Writing test cases from ${active.length === 1 ? "1 requirement" : `${active.length} requirements`}` });
-    const fpOf = new Map(reuse ? active.map((r) => [r.id, requirementFp(r, platform, reuse.ai)]) : []);
+    const fpOf = new Map(reuse ? active.map((r) => [r.id, requirementFp(r, platform)]) : []);
     const last = reuse ? await lastCases(repo, reuse.store, projectId) : undefined;
     let n = 0;
     const announce = (data: Record<string, unknown>, priority: string, title: string) => {

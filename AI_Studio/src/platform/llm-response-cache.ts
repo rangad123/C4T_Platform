@@ -9,9 +9,9 @@
  *
  * The rules:
  *  - only the allowed calls (response-cache-calls.ts), and on a runner only a structured call without tools and without images;
- *  - the key is a sha256 over the project, the AI in use (provider, endpoint, model, fast model; for the server's key also its planning
- *    model and fallback chain; not which key: keys of one project on the same AI share answers, owner decision Q1), the call and its version, the system text, the prompt, the answer's
- *    schema and the answer size; any byte different misses;
+ *  - the key is a sha256 over the project, the call and its version, the system text, the prompt, the answer's schema and the answer
+ *    size; any byte different misses. Not the AI: every key and model of a project shares its answers, whoever runs it (owner decision
+ *    2026-12-07, replacing the 2026-11-28 rule that split them by provider, endpoint, model and, off a provider's own endpoint, key);
  *  - rows are read and written by project id: one project never reads another's, even for the same bytes;
  *  - only an answer that passed its schema is kept, never a failed, refused, cut or empty one; and only when the run's secrets and the
  *    shared redaction patterns (redact-text.ts) find nothing in it: an answer that would need masking is not kept at all, so a stored
@@ -29,7 +29,7 @@ import { wrapLanguageModel, type LanguageModel } from "ai";
 import { z } from "zod";
 import type { Config } from "../config.js";
 import type { EngineEvent } from "../engine/context.js";
-import { configuredFallbacks, type LlmClient } from "../engine/llm/provider.js";
+import type { LlmClient } from "../engine/llm/provider.js";
 import { answeredSlot } from "../engine/llm/resilience.js";
 import { configuredFastModel, configuredPlanningModel } from "../engine/llm/routing.js";
 import { isResponseCacheCall, RESPONSE_CACHE_CALLS, type ResponseCacheCall } from "../engine/llm/response-cache-calls.js";
@@ -37,7 +37,6 @@ import { envSwitch } from "../engine/llm/without-ai.js";
 import type { UsageBilling } from "../engine/llm/usage.js";
 import type { WorkAi } from "./ai-config.js";
 import type { Db } from "./db.js";
-import { fastModelAnswer } from "./llm-routing.js";
 import { maskValue } from "./redact-text.js";
 import type { Sql } from "./sql.js";
 import { usageStoreFor } from "./usage-store.js";
@@ -46,7 +45,7 @@ import { usageStoreFor } from "./usage-store.js";
 export const RESPONSE_CACHE_MIGRATION = `
 CREATE TABLE llm_response_cache (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    cache_key TEXT NOT NULL,              -- sha256 (hex) of the project, the AI in use and the whole question: never the question itself
+    cache_key TEXT NOT NULL,              -- sha256 (hex) of the project and the whole question: never the question itself
     call_id TEXT NOT NULL,                -- which allowed call (response-cache-calls.ts)
     answer_json TEXT NOT NULL,            -- the answer as the schema read it, after the redaction check
     bytes INTEGER NOT NULL,
@@ -73,8 +72,8 @@ export const RESPONSE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
  */
 export const RESPONSE_CACHE_LIMITS = { entries: 1000, bytes: 20 * 1024 * 1024, entryBytes: 512 * 1024 } as const;
 
-/** Bumped when the key's make-up changes, so keys of the old make-up are never matched. */
-const KEY_FORMAT = 2;
+/** Bumped when the key's make-up changes, so keys of the old make-up are never matched (3: the AI left the key, 2026-12-07). */
+const KEY_FORMAT = 3;
 
 /** The server's switch: on unless LLM_RESPONSE_CACHE says off. */
 export const responseCacheOn = (cfg: Partial<Pick<Config, "LLM_RESPONSE_CACHE">> | undefined): boolean => envSwitch(cfg?.LLM_RESPONSE_CACHE);
@@ -179,59 +178,15 @@ export class ResponseCacheStore {
     }
 }
 
-/** What identifies the AI a job uses, for the key: a different provider, endpoint, model or key configuration never shares an answer. */
-export type AiIdentity = Record<string, string | readonly string[] | null | undefined>;
-
 /**
- * The AI's identity for the key, and the models whose answers may be kept under it. A key configuration: its provider, endpoint and models
- * (it has no planning model and no fallbacks), not which key it is when that endpoint is the provider's own: two keys of one project on the
- * same first-party provider, endpoint and models share answers (owner decisions Q1 and item 7, 2026-11-28; a custom base URL keeps its key; the cached calls only describe the project's own pages, documents and requirements, and rows never
- * leave their project). The server's own key: its provider, endpoint and
- * main model, and for a job (`routed`, llm-routing.ts) its fast and planning models, and the fallback chain in force. An answer that came
- * from any other model (a fallback answered) is not kept.
+ * The models whose answers may be kept: a key configuration's model and fast model; the server's key its main model and, for a job
+ * (`routed`, llm-routing.ts), its fast and planning models. An answer that came from any other model (a fallback answered) is not kept.
+ * Which AI asked is not in the key (every key and model of the project shares answers); this only keeps a fallback's answer out.
  */
-/** The providers' own endpoints (no trailing slash). Any other base URL is a custom endpoint or gateway. */
-const FIRST_PARTY: Record<string, readonly string[]> = {
-    anthropic: ["https://api.anthropic.com", "https://api.anthropic.com/v1"],
-    openai: ["https://api.openai.com", "https://api.openai.com/v1"],
-    google: ["https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/v1beta"],
-};
-
-/** A key configuration on its provider's own endpoint (no base URL, or the official one); openai-compatible never is. */
-export function firstPartyEndpoint(provider: string, baseUrl: string | null | undefined): boolean {
-    const known = FIRST_PARTY[provider];
-    if (!known) return false;
-    const base = (baseUrl ?? "").trim().replace(/\/+$/, "").toLowerCase();
-    return base === "" || known.includes(base);
-}
-
-export function aiIdentityOf(config: Config, ai: Pick<WorkAi, "source" | "configuration">, modelName: string, routed: boolean): { identity: AiIdentity; answerers: string[] } {
+export function answerersOf(config: Config, ai: Pick<WorkAi, "source" | "configuration">, modelName: string, routed: boolean): string[] {
     const c = ai.configuration;
-    if (ai.source === "configuration" && c) {
-        // Owner decision 2026-11-28 (item 7): keys share answers only on a provider's own endpoint. A custom base URL or gateway may serve
-        // another model under the same name, so its key reuses only its own answers (its id and last change are in the identity).
-        const firstParty = firstPartyEndpoint(c.provider, c.baseUrl);
-        const own = firstParty ? {} : { key: c.id, changed: c.updatedAt };
-        return {
-            identity: { source: "configuration", provider: c.provider, model: c.model, fast: c.fastModel || null, base: firstParty ? null : c.baseUrl, ...own },
-            answerers: [c.model, c.fastModel].filter((m): m is string => typeof m === "string" && m.length > 0),
-        };
-    }
-    const routing = routed ? fastModelAnswer(config, modelName) : undefined;
-    const fast = routed ? configuredFastModel(config).model : null;
-    const strong = routed ? configuredPlanningModel(config).model : null;
-    return {
-        identity: {
-            source: "server",
-            provider: config.LLM_PROVIDER,
-            model: modelName,
-            fast: routing?.entry || null,
-            strong: routing?.planning.entry || null,
-            fallbacks: configuredFallbacks(config).entries.map((f) => `${f.provider}:${f.model}`),
-            base: config.LLM_BASE_URL ?? null,
-        },
-        answerers: [modelName, fast, strong].filter((m): m is string => typeof m === "string" && m.length > 0),
-    };
+    const models = ai.source === "configuration" && c ? [c.model, c.fastModel] : [modelName, routed ? configuredFastModel(config).model : null, routed ? configuredPlanningModel(config).model : null];
+    return models.filter((m): m is string => typeof m === "string" && m.length > 0);
 }
 
 /** Why an answer was not kept (counted in the job's summary). */
@@ -244,8 +199,7 @@ export interface JobResponseCacheOptions {
     store: ResponseCacheStore;
     projectId: string;
     jobId: string;
-    ai: AiIdentity;
-    /** The models whose answers may be kept (aiIdentityOf); an answer from another one (a fallback) is not kept. Missing = any. */
+    /** The models whose answers may be kept (answerersOf); an answer from another one (a fallback) is not kept. Missing = any. */
     answerers?: readonly string[];
     /** The run's own secrets (sign-in passwords, tokens): an answer that holds one is not kept. */
     secrets: readonly string[];
@@ -311,14 +265,14 @@ const structuredLosses = (u: LlmClient["usage"]) => {
     return (s?.salvaged ?? 0) + (s?.partial ?? 0) + (s?.itemsDropped ?? 0);
 };
 
-/** One job's view of the cache: its project, its AI, its secrets. */
+/** One job's view of the cache: its project, its AI's own models, its secrets. */
 export class JobResponseCache {
     readonly counts = { lookups: 0, hits: 0, kept: 0, notKept: { masking: 0, salvaged: 0, fallback: 0, tooBig: 0, unreadable: 0 } as Record<NotKept, number> };
 
     constructor(private readonly o: JobResponseCacheOptions) {}
 
     key(call: ResponseCacheCall, kind: "client" | "runner", question: unknown): string {
-        return sha256(canonicalJson({ format: KEY_FORMAT, project: this.o.projectId, ai: this.o.ai, call, version: RESPONSE_CACHE_CALLS[call].version, kind, question }));
+        return sha256(canonicalJson({ format: KEY_FORMAT, project: this.o.projectId, call, version: RESPONSE_CACHE_CALLS[call].version, kind, question }));
     }
 
     /** Kept only when nothing in it needs masking: a stored answer is always exactly what the model said. */
@@ -353,7 +307,7 @@ export class JobResponseCache {
         this.counts.notKept[why]++;
     }
 
-    /** The model that answered may have its answer kept under this identity (not a fallback). */
+    /** The model that answered is one of the AI's own models (answerersOf), not a fallback: its answer may be kept. */
     answeredByOwnModel(model: string | undefined): boolean {
         return !model || !this.o.answerers || this.o.answerers.includes(model);
     }
@@ -485,7 +439,7 @@ export class JobResponseCache {
 
 /**
  * The cache for AI work a person starts outside a job (a route: reading requirements with AI, a manual analysis), on that person's AI
- * (ai-config.ts personLlm's `ai`): the same identity, project scope and rules as a job's. `purposeId` is the id the work's usage rows
+ * (ai-config.ts personLlm's `ai`): the same project scope and rules as a job's. `purposeId` is the id the work's usage rows
  * carry (`requirements-<uuid>`, `analysis-<uuid>`). Null when the cache is off or there is no AI. Use: `cache.wrap(llm, (c) => meter.wrap(c))`.
  */
 export function personResponseCache(
@@ -494,13 +448,12 @@ export function personResponseCache(
 ): JobResponseCache | null {
     if (!responseCacheOn(deps.config) || o.ai.blocked || o.ai.source === "blocked" || o.llm.modelName === "unavailable") return null;
     try {
-        const { identity, answerers } = aiIdentityOf(deps.config, o.ai, o.llm.modelName, false);
+        const answerers = answerersOf(deps.config, o.ai, o.llm.modelName, false);
         const usage = usageStoreFor(deps.db, deps.config);
         return new JobResponseCache({
             store: new ResponseCacheStore(deps.db.sql),
             projectId: o.projectId,
             jobId: o.purposeId,
-            ai: identity,
             answerers,
             secrets: o.secrets ?? [],
             addUsage: (d) => usage.addUsage(d),

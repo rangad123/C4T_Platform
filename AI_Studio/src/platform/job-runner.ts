@@ -62,7 +62,7 @@ import { envSecrets } from "./agent-routing.js";
 import { prepareJobSignIn, type JobSignIn } from "./hard-signin-service.js";
 import { meterFor, PERSONAL_KEY_MODEL, usageStoreFor } from "./usage-store.js";
 import { routedLlmForJob } from "./llm-routing.js";
-import { aiIdentityOf, JobResponseCache, ResponseCacheStore, responseCacheOn } from "./llm-response-cache.js";
+import { answerersOf, JobResponseCache, ResponseCacheStore, responseCacheOn } from "./llm-response-cache.js";
 import { NotesStore } from "./notes-store.js";
 import type { SiteNote } from "../engine/memory/notes.js";
 import { aiOwnerOfJob, configuredLlmForJob, jobSentenceOf, resolveAiFor, type WorkAi } from "./ai-config.js";
@@ -303,21 +303,20 @@ function jobSecretsOf(repo: Repo, job: JobRow): string[] {
 
 /**
  * The job's view of the AI response cache, or null when it is off: for the server (LLM_RESPONSE_CACHE), for this run (`responseCache: false`,
- * or "Explore everything again"), or when there is no AI to answer. The AI's identity in the key names the provider, the endpoint and the
- * models (aiIdentityOf), so another AI never gets this one's answers; keys of the project on the same AI share them (owner decision Q1).
+ * or "Explore everything again"), or when there is no AI to answer. Every key and model of the project shares its answers, whoever runs
+ * it (owner decision 2026-12-07); only a fallback model's answer is not kept (answerersOf).
  */
 function responseCacheFor(deps: JobLlmDeps, job: JobRow, ai: WorkAi, rawLlm: LlmClient, emit: (e: EngineEvent) => void): JobResponseCache | null {
     const { repo, config } = deps;
     if (!responseCacheOn(config) || job.options.responseCache === false || job.options.fullExploration || ai.blocked || rawLlm.modelName === "unavailable") return null;
     try {
-        // The server's key is routed for a job (fast and planning models, llm-routing.ts): they are in its identity, with the fallbacks.
-        const { identity, answerers } = aiIdentityOf(config, ai, rawLlm.modelName, true);
+        // The server's key is routed for a job (fast and planning models, llm-routing.ts): their answers are kept too.
+        const answerers = answerersOf(config, ai, rawLlm.modelName, true);
         const usage = usageStoreFor(repo.db, config);
         return new JobResponseCache({
             store: new ResponseCacheStore(repo.db.sql),
             projectId: job.projectId,
             jobId: job.id,
-            ai: identity,
             answerers,
             secrets: jobSecretsOf(repo, job),
             addUsage: (d) => usage.addUsage(d),
@@ -463,7 +462,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         // A Test Case Generation run from the requirements alone (SPEC R16): no address, no browser; the requirements generator writes the cases.
         if (o.requirementsOnly) {
             // Cases of unchanged requirements come from the last such run (case-agent.ts, knowledge-cache P2-3); "Explore everything again" writes all.
-            const reuse = o.fullExploration ? undefined : { store, ai: aiIdentityOf(config, ai, rawLlm.modelName, true).identity };
+            const reuse = o.fullExploration ? undefined : { store };
             const written = await writeCasesFromRequirements(repo, job.projectId, llm, emit, abort.signal, reuse);
             await finish(written ? "COMPLETED" : "FAILED", written ? undefined : "The AI wrote no test cases from the requirements.");
             return;

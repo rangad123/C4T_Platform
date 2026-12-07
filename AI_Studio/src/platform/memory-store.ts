@@ -71,8 +71,7 @@ export function saveMemory(db: Db, args: { projectId: string; jobId?: string; kn
 type Parsed = { ok: true; value: StoredMemory } | { ok: false; reason: "version" | "corrupt" };
 
 function parse(row: Row): Parsed {
-    // Check the version before the shape: a newer release may have changed the shape. Version 1 differs only by naming no AI model per
-    // page, so it is read as version 2 whose pages name none (their understanding is not reused; reuse.ts).
+    // Check the version before the shape: a newer release may have changed the shape. A version 1 record has version 2's shape.
     if (row.version !== MEMORY_VERSION && row.version !== 1) return { ok: false, reason: "version" };
     if (row.size_bytes > MAX_MEMORY_BYTES || Buffer.byteLength(row.knowledge_json, "utf8") > MAX_MEMORY_BYTES) return { ok: false, reason: "corrupt" };
     try {

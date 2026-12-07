@@ -104,8 +104,6 @@ export interface DistillOptions {
     /** Memory from the previous analysis: carries journey validation forward when this run measured none. */
     previous?: SiteKnowledge | null;
     now?: Date;
-    /** The AI model that understood the pages (kept per page, so another model reads them again; see reuse.ts). */
-    modelName?: string;
 }
 
 const MAX_PAGES = 300;
@@ -124,7 +122,7 @@ export function distillKnowledge(model: AppModel, opts: DistillOptions = {}): Si
         if (seen.has(path)) continue;
         seen.add(path);
         const purpose = p.purpose ? scrubText(p.purpose, secrets, 200) : "";
-        pages.push({ path, type: p.type, title: scrubText(p.title, secrets, 80), fp: pageFingerprint(p), ufp: understandingFingerprint(p), ...(purpose ? { purpose } : {}), ...(opts.modelName ? { model: opts.modelName.slice(0, 100) } : {}) });
+        pages.push({ path, type: p.type, title: scrubText(p.title, secrets, 80), fp: pageFingerprint(p), ufp: understandingFingerprint(p), ...(purpose ? { purpose } : {}) });
     }
     pages.sort((a, b) => a.path.localeCompare(b.path));
 

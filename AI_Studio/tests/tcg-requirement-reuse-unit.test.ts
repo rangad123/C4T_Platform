@@ -1,8 +1,8 @@
 /**
  * Test Case Generation reuses the cases of unchanged requirements (knowledge-cache Phase 2, design §5): a requirements-only run, then one
  * requirement edited, then a run: the scripted model sees only that requirement; the others' cases come back from the earlier run's own
- * events with `reusedFrom`. A changed AI, "Explore everything again" (no reuse), "Forget what we learned" and another agent's run all
- * mean no reuse. Scripted model, a fresh platform on a temporary folder, no browser.
+ * events with `reusedFrom`, whichever key or model writes them (owner decision 2026-12-07). "Explore everything again" (no reuse),
+ * "Forget what we learned" and another agent's run all mean no reuse. Scripted model, a fresh platform on a temporary folder, no browser.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +20,6 @@ let p: Platform;
 let dir = "";
 let appId = "";
 const at = "2026-11-28T09:00:00.000Z";
-const AI = { source: "configuration", provider: "anthropic", model: "claude-x", fast: null, base: null };
 
 beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-tcg-reuse-"));
@@ -69,7 +68,7 @@ async function run(pid: string, llm: LlmClient, reuse: CaseReuse | undefined, op
 describe("TCG reuse of cases for unchanged requirements", () => {
     it("run, edit one of seven, run: only the edited one is sent to the model; the rest come back from the earlier run", async () => {
         const { pid, reqs } = await newProject(1);
-        const reuse = { store: p.store, ai: AI };
+        const reuse = { store: p.store };
         const first = scripted();
         const a = await run(pid, first, reuse);
         expect(first.asked).toEqual([["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"], ["REQ-6", "REQ-7"]]);
@@ -105,7 +104,7 @@ describe("TCG reuse of cases for unchanged requirements", () => {
 
     it("a requirement made inactive is not written again, and a new one is generated alone", async () => {
         const { pid, reqs } = await newProject(2);
-        const reuse = { store: p.store, ai: AI };
+        const reuse = { store: p.store };
         await run(pid, scripted(), reuse);
         const r3 = (await reqs.list(pid)).find((r) => r.ref === "REQ-3")!;
         await reqs.update(pid, r3.id, { status: "retired" });
@@ -116,13 +115,9 @@ describe("TCG reuse of cases for unchanged requirements", () => {
         expect(b.planned.map((d) => d.requirement)).not.toContain("REQ-3");
     });
 
-    it("another AI, no reuse (Explore everything again), Forget what we learned, or only another agent's run: everything is written", async () => {
+    it("no reuse (Explore everything again), Forget what we learned, or only another agent's run: everything is written", async () => {
         const { pid } = await newProject(3);
-        await run(pid, scripted(), { store: p.store, ai: AI });
-
-        const otherModel = scripted();
-        await run(pid, otherModel, { store: p.store, ai: { ...AI, model: "claude-y" } });
-        expect(otherModel.asked.flat()).toHaveLength(7);
+        await run(pid, scripted(), { store: p.store });
 
         const full = scripted();
         const f = await run(pid, full, undefined);
@@ -131,18 +126,18 @@ describe("TCG reuse of cases for unchanged requirements", () => {
 
         // The run with no reuse is now the latest such run, and its events carry no fingerprint: nothing to reuse from it.
         const after = scripted();
-        await run(pid, after, { store: p.store, ai: AI });
+        await run(pid, after, { store: p.store });
         expect(after.asked.flat()).toHaveLength(7);
 
         await forgetCaseOutcome(p, pid, new Date(Date.now() + 1000).toISOString());
         const forgotten = scripted();
-        await run(pid, forgotten, { store: p.store, ai: AI });
+        await run(pid, forgotten, { store: p.store });
         expect(forgotten.asked.flat()).toHaveLength(7);
     });
 
     it("never reads another agent's run, even one with matching events", async () => {
         const { pid } = await newProject(4);
-        const reuse = { store: p.store, ai: AI };
+        const reuse = { store: p.store };
         // An exploration (not requirements-only) that carried the same events: not this agent's kind of run, so never a source.
         await run(pid, scripted(), reuse, { planOnly: true, agentId: "accessibility" });
         const llm = scripted();

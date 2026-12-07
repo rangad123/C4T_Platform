@@ -22,7 +22,7 @@ let dir: string;
 let platform: Platform;
 let n = 0;
 const project = () => (platform.repo.createProject({ name: `sf${++n}` }) as { id: string }).id;
-const cacheOf = (projectId: string) => new JobResponseCache({ store: new ResponseCacheStore(platform.db.sql), projectId, jobId: `j${++n}`, ai: { model: "m" }, secrets: [], modelName: "m" });
+const cacheOf = (projectId: string) => new JobResponseCache({ store: new ResponseCacheStore(platform.db.sql), projectId, jobId: `j${++n}`, secrets: [], modelName: "m" });
 const rows = (projectId: string) => platform.db.all("SELECT cache_key FROM llm_response_cache WHERE project_id = ?", projectId);
 
 /** A model call that waits until `release` is called; `fail` makes the next waiting call throw. */

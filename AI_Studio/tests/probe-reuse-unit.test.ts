@@ -1,6 +1,6 @@
 /**
  * Reuse earlier runs (sheet #8 (a)) without a browser: which known page's probes are skipped, the spot checks, the "more than half
- * changed" rule, expiry after 30 days or 5 reuses, the AI model kept in site memory, journeys whose tests were written and not run, a
+ * changed" rule, expiry after 30 days or 5 reuses, journeys whose tests were written and not run, a
  * person's Run updating the memory, version 1 records, and project isolation. The browser crawl is in probe-reuse-crawl.test.ts and the
  * real jobs in probe-reuse-pipeline.test.ts.
  */
@@ -12,7 +12,6 @@ import { loadConfig } from "../src/config.js";
 import { distillKnowledge } from "../src/engine/memory/distill.js";
 import { knownPagesOf, MAX_REUSES, PROBE_TTL_DAYS, ProbeReuse, sameProbes, probesOf, type KnownPages } from "../src/engine/memory/probe-reuse.js";
 import { planReuse } from "../src/engine/memory/reuse.js";
-import { MEMORY_VERSION } from "../src/engine/memory/types.js";
 import type { AppModel, PageModel } from "../src/engine/understanding/app-model.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { loadMemory, noteRunInMemory, saveMemory } from "../src/platform/memory-store.js";
@@ -208,22 +207,6 @@ describe("which known page's probes are skipped", () => {
     });
 });
 
-describe("the AI model in site memory", () => {
-    const seen = model([page("/", { purpose: "The front page" }), page("/a", { purpose: "Page a" })]);
-    it("memory names the model that understood each page (version 2)", () => {
-        const k = distillKnowledge(seen, { modelName: "model-one" });
-        expect(k.version).toBe(2);
-        expect(MEMORY_VERSION).toBe(2);
-        expect(k.pages.map((p) => p.model)).toEqual(["model-one", "model-one"]);
-    });
-    it("the same model reuses the understanding of unchanged pages; another model, or none recorded, reads them again", () => {
-        const k = distillKnowledge(seen, { modelName: "model-one" });
-        expect(planReuse(k, seen, [], "model-one").pages.size).toBe(2);
-        expect(planReuse(k, seen, [], "model-two").pages.size).toBe(0);
-        expect(planReuse(distillKnowledge(seen), seen, [], "model-one").pages.size).toBe(0);
-    });
-});
-
 describe("journeys and tests that were written, not run", () => {
     const m = model([page("/"), page("/a")], { journeys: [{ name: "Browse", description: "d", steps: ["s"], priority: "high", pages: ["/a"], requiresAuth: false }] });
     const previous = distillKnowledge(m, { scenarios: [{ title: "Browse page a", journey: "Browse", startPath: "/a", validated: true }] });
@@ -310,15 +293,15 @@ describe("site memory storage: a person's Run, version 1 records, projects", () 
         expect(JSON.stringify(loadMemory(platform.db, a, ORIGIN).knowledge)).not.toMatch(/pat@example|Hunter-22/);
     });
 
-    it("a version 1 record is read as version 2 whose pages name no model (so their understanding is read again)", () => {
+    it("a version 1 record is read as version 2, and its unchanged pages are reused", () => {
         const p = newProject("v1");
-        const k = distillKnowledge(m, { modelName: "model-one" });
+        const k = distillKnowledge(m);
         saveMemory(platform.db, { projectId: p, knowledge: k, changes: null });
-        const v1 = { ...k, version: 1, pages: k.pages.map(({ model: _m, ...rest }) => rest) };
+        const v1 = { ...k, version: 1 };
         platform.db.run("UPDATE site_memory SET version = 1, knowledge_json = ? WHERE project_id = ?", JSON.stringify(v1), p);
         const loaded = loadMemory(platform.db, p, ORIGIN);
         expect(loaded.warning).toBeUndefined();
         expect(loaded.knowledge!.version).toBe(2);
-        expect(planReuse(loaded.knowledge!, m, [], "model-one").pages.size).toBe(0);
+        expect(planReuse(loaded.knowledge!, m).pages.size).toBe(m.pages.length);
     });
 });

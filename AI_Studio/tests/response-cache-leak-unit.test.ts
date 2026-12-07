@@ -1,9 +1,8 @@
 /**
- * No AI answer crosses projects, AIs or identities it must not (PHASE_2_DESIGN.md §2.3, with the owner's Q1 decision of 2026-11-28: keys of
- * one project on the same provider, model and endpoint share answers):
- *  - people A and B with their own keys K1 and K2 on the same provider, model and endpoint in project P: B gets A's answer;
- *  - a different endpoint, model or provider, or another project with the same key, misses;
- *  - a row made with the server's own key is never given to work on a key configuration, and the other way round;
+ * No AI answer crosses projects it must not (PHASE_2_DESIGN.md §2.3), and within a project every key and model shares answers, whoever
+ * runs it (owner decision 2026-12-07, replacing the 2026-11-28 split by provider, endpoint, model and key):
+ *  - person A's key (OpenAI-compatible on one endpoint, model M1) keeps an answer in project P; person B's key on another endpoint and
+ *    model M2, another provider, and the server's own key all get it with no model call; another project with the same key misses;
  *  - an answer holding A's run password or an e-mail address is not kept;
  *  - a runner question in project P2 cannot read P's row;
  *  - no column of any stored row holds a planted key, password or e-mail.
@@ -27,7 +26,7 @@ import { JobMeter } from "../src/engine/llm/metered.js";
 import type { WorkAi } from "../src/platform/ai-config.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { jobLlm } from "../src/platform/job-runner.js";
-import { aiIdentityOf, JobResponseCache, personResponseCache, ResponseCacheStore } from "../src/platform/llm-response-cache.js";
+import { answerersOf, JobResponseCache, personResponseCache, ResponseCacheStore } from "../src/platform/llm-response-cache.js";
 import { runnerCall } from "../src/platform/llm-response-cache-runner.js";
 import { candidatesWithAi } from "../src/platform/requirement-store.js";
 import { DEFAULT_JOB_OPTIONS, type JobRow } from "../src/platform/repo.js";
@@ -67,8 +66,8 @@ const key = (id: string, o: Record<string, unknown> = {}): WorkAi =>
 const serverAi = { source: "server" as const, billing: { owner: "crowd4test" } } as never as WorkAi;
 
 function cacheOf(projectId: string, ai: WorkAi, secrets: string[] = [], modelName = "claude-x") {
-    const { identity, answerers } = aiIdentityOf(platform.config, ai, modelName, true);
-    return new JobResponseCache({ store: new ResponseCacheStore(platform.db.sql), projectId, jobId: `j${++n}`, ai: identity, answerers, secrets, modelName });
+    const answerers = answerersOf(platform.config, ai, modelName, true);
+    return new JobResponseCache({ store: new ResponseCacheStore(platform.db.sql), projectId, jobId: `j${++n}`, answerers, secrets, modelName });
 }
 const ask1 = (projectId: string, ai: WorkAi, prompt?: string, secrets?: string[], modelName?: string) => cacheOf(projectId, ai, secrets, modelName).wrap(scripted(modelName)).object(ask(prompt));
 
@@ -83,48 +82,26 @@ afterAll(() => {
 });
 
 describe("across people, keys and projects", () => {
-    it("K1 and K2 on the same provider, model and endpoint in one project share; another endpoint, model, provider or project misses", async () => {
+    it("person B's key on another endpoint and model gets person A's answer in the same project, with no model call; another project misses", async () => {
         const p = project();
+        const personA = key("KA", { provider: "openai-compatible", baseUrl: "https://router.example/api/v1", model: "model-m1" });
+        const personB = key("KB", { provider: "openai-compatible", baseUrl: "https://gateway.example/v1", model: "model-m2", updatedAt: "2026-12-07T00:00:00Z" });
         calls = 0;
-        await ask1(p, key("K1"));
-        await ask1(p, key("K2", { updatedAt: "2026-11-27T00:00:00Z" }));
+        answeredBy = "model-m1";
+        await ask1(p, personA, undefined, [], "model-m1");
         expect(calls).toBe(1);
-        await ask1(p, key("K3", { baseUrl: "https://own-gateway.example/v1" }));
-        await ask1(p, key("K4", { model: "claude-y" }), undefined, [], "claude-y");
-        await ask1(p, key("K5", { provider: "openai" }));
-        expect(calls).toBe(4);
+        answeredBy = "model-m2";
+        const answer = await ask1(p, personB, undefined, [], "model-m2");
+        answeredBy = undefined;
+        expect(calls).toBe(1);
+        expect(answer).toEqual({ pages: [{ path: "/cart", purpose: "Shows the basket" }] });
+        // Another provider on its own endpoint, and the server's own key, get it too.
+        await ask1(p, key("KC", { provider: "openai" }));
+        await ask1(p, serverAi);
+        expect(calls).toBe(1);
         // Project P2 with the very same key misses.
-        await ask1(project(), key("K1"));
-        expect(calls).toBe(5);
-    });
-
-    it("keys share only on the provider's own endpoint: two keys on one custom base URL miss, the same key there hits (owner item 7)", async () => {
-        const p = project();
-        const gateway = { baseUrl: "https://own-gateway.example/v1" };
-        calls = 0;
-        await ask1(p, key("G1", gateway));
-        await ask1(p, key("G2", gateway));
+        await ask1(project(), personA, undefined, [], "model-m1");
         expect(calls).toBe(2);
-        await ask1(p, key("G1", gateway));
-        expect(calls).toBe(2);
-        // The same key changed (it may point at another model now) asks again.
-        await ask1(p, key("G1", { ...gateway, updatedAt: "2026-11-28T00:00:00Z" }));
-        expect(calls).toBe(3);
-        // First-party Anthropic, written out or left empty, is one endpoint: two keys share it.
-        await ask1(p, key("A1", { baseUrl: "https://api.anthropic.com/v1/" }));
-        await ask1(p, key("A2"));
-        expect(calls).toBe(4);
-    });
-
-    it("a server-key row is never given to work on a key configuration, nor the other way round", async () => {
-        const p = project();
-        calls = 0;
-        await ask1(p, serverAi, "server first");
-        await ask1(p, key("K1"), "server first");
-        expect(calls).toBe(2);
-        await ask1(p, key("K1"), "key first");
-        await ask1(p, serverAi, "key first");
-        expect(calls).toBe(4);
     });
 
     it("an answer holding the run's password or an e-mail address is not kept", async () => {
@@ -153,9 +130,9 @@ describe("across people, keys and projects", () => {
 
     it("no column of any stored row holds a planted key, password or e-mail address", async () => {
         const rows = platform.db.all<Record<string, unknown>>("SELECT * FROM llm_response_cache");
-        expect(rows.length).toBeGreaterThan(3);
+        expect(rows.length).toBeGreaterThanOrEqual(3);
         const all = JSON.stringify(rows);
-        for (const s of [PLANTED_KEY, PASSWORD, EMAIL, "K1", "K2"]) expect(all).not.toContain(s);
+        for (const s of [PLANTED_KEY, PASSWORD, EMAIL, "KA", "KB", "K1", "K2"]) expect(all).not.toContain(s);
     });
 });
 

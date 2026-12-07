@@ -517,7 +517,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         let apiLists: ApiListRow[] = [];
         const from = req.plan ?? req.resume;
         // Site memory informs the prompts below and the change summary, and (reuse on) where the sign-in page is.
-        const memory = await openMemory(ctx, sink, { origin, enabled: req.useMemory !== false, secrets: secretValues(req), modelName: ctx.llm.modelName });
+        const memory = await openMemory(ctx, sink, { origin, enabled: req.useMemory !== false, secrets: secretValues(req) });
         // Reuse earlier runs: switched off per run by "explore everything again", by memory off, or by the exploration reuse setting.
         const reuseOn = !from && wantWeb && req.useMemory !== false && !req.fullExploration && explorationReuseOn(ctx.config) && req.pageUnderstanding !== false;
         const known = reuseOn && req.knownPages?.origin === origin && req.knownPages.pages.length ? new ProbeReuse(req.knownPages, (u) => normalizeUrl(u, req.url)) : undefined;

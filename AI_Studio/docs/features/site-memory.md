@@ -78,7 +78,7 @@ run, as page text already is; the memory section tells the model the crawl is th
    it to keep names stable and focus on what is new; do not describe or plan anything the crawl data does not show; a page missing from
    the crawl is reported as missing.
 3. **Exploration reuse** (on by default, see [repair-and-reuse-without-ai.md](repair-and-reuse-without-ai.md) and the next section): a
-   crawled page whose two fingerprints match the notes, and whose purpose was written by the same AI model, is given to the understanding
+   crawled page whose two fingerprints match the notes, whichever AI model wrote its purpose, is given to the understanding
    step as one line with its remembered purpose instead of its snapshot.
 4. After validation the platform distils the new notes, compares them with the old and stores both (the notes and the change summary).
    Notes are only saved when the understanding step succeeded and the job ran to the end (a cancelled or crashed job leaves the old notes).
@@ -101,8 +101,8 @@ What is reused, from the project's own latest application model (same origin onl
 * **The sign-in page.** The exploration goes straight to the remembered sign-in path. The form is still filled and the result still
   checked. No form there falls back to the usual search; a failed sign-in there is tried again only on another page the search finds
   (`signin_reused`). Sessions and cookies are never stored here (only in the encrypted hard sign-in store).
-* **The AI's reading of unchanged pages** (the one-line form above). Site memory version 2 records which AI model understood each page:
-  another model reads the page again. Version 1 records are read as version 2 pages that name no model, so they are read again once.
+* **The AI's reading of unchanged pages** (the one-line form above), whichever AI model wrote it: the project shares one memory whoever
+  runs it, with whatever key or model.
 
 Its limits, because the fingerprints do not see behaviour (a changed validation message behind the same field):
 
