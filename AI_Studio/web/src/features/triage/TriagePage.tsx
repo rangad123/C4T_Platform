@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectDetail } from "../../api";
-import { ProjectPlace } from "../../components/ProjectHub";
+import { bringIntoView, ProjectPlace } from "../../components/ProjectHub";
 import { Badge, Button, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric, Skeleton } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { useFetch, type Fetched } from "../../lib/hooks";
@@ -102,6 +102,16 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
     const writeWhy = can && !can.write ? "You may not add bugs in this project." : undefined;
     const lastAnalysis = s?.lastAnalysisAt ? new Date(s.lastAnalysisAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
     const qs = query.toString();
+    const tabs = useRef<HTMLElement>(null);
+    useEffect(() => {
+        if (listWanted && list.data && summary.data) (listWanted = false), showList();
+    }, [list.data, summary.data]);
+    // On a narrow screen the tab row scrolls sideways: bring the open tab into view without moving the page.
+    useEffect(() => {
+        const nav = tabs.current;
+        const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+        if (nav && el) nav.scrollLeft = el.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2;
+    }, [tab, s?.tabs.all]);
 
     const importButton = sources.includes("import") && (
         <Button icon={Upload} disabled={!can?.write} tip={writeWhy} onClick={() => setDialog("import")}>
@@ -141,7 +151,8 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                     <Tiles s={s} />
                     <div className="tri-layout">
                         {/* The summary and actions come before the list. */}
-                        <aside className="tri-side stack" aria-label="Insights and actions">
+                        {/* Every link here opens a list, which is below: show it, even when the link is the one already open. */}
+                        <aside className="tri-side stack" aria-label="Insights and actions" onClick={(e) => showListAfter((e.target as Element).closest("a[href]"))}>
                             <Insights s={s} hrefWith={hrefWith} />
                             <section className="card card-pad stack-sm" aria-labelledby="tri-actions-title" data-testid="quick-actions">
                                 <h2 className="t-card" id="tri-actions-title">
@@ -191,8 +202,8 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                                     </EmptyState>
                                 </div>
                             ) : (
-                                <section className="card" aria-label="Bugs">
-                                    <nav className="tri-tabs" aria-label="Bug lists">
+                                <section className="card tri-list" id="tri-bugs" tabIndex={-1} aria-label="Bugs">
+                                    <nav className="tri-tabs" aria-label="Bug lists" ref={tabs}>
                                         {TABS.map((t) => (
                                             <a key={t.key} className="tab" href={hrefWith({ tab: t.key })} aria-current={tab === t.key ? "page" : undefined}>
                                                 {t.label}
@@ -239,6 +250,22 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
             )}
         </ProjectPlace>
     );
+}
+
+/**
+ * Set when a link to another list is followed: the list is shown once it has loaded. The project's front page and `…/triage` are different
+ * pages, so following a link from the front page draws the dashboard again, and a scroll made at the click would be lost.
+ */
+let listWanted = false;
+const showListAfter = (link: Element | null) => {
+    if (link?.getAttribute("href") === location.hash) showList();
+    else if (link) listWanted = true;
+};
+
+/** Scrolls the bug list to the top of the screen and moves focus to it, so a screen reader follows. */
+function showList() {
+    const el = document.getElementById("tri-bugs");
+    if (el) bringIntoView(el);
 }
 
 function Tiles({ s }: { s: TriageSummary }) {

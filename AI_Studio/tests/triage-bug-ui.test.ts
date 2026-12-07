@@ -295,6 +295,8 @@ describe("Bug page", () => {
             expect(Math.abs((await bottom("Create Jira issue")) - input)).toBeLessThanOrEqual(1);
             expect(Math.abs((await bottom("Link existing")) - input)).toBeLessThanOrEqual(1);
         };
+        // The heights change when the web font arrives; measure the page as people see it.
+        await page.evaluate(() => document.fonts.ready);
         await check();
         await page.getByLabel("Jira key").fill("checkout");
         await page.getByRole("button", { name: "Link existing" }).click();

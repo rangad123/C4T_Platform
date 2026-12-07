@@ -157,6 +157,44 @@ describe("Bug Triage dashboard", () => {
         await pwExpect(insights.getByRole("link", { name: /2 bugs not a bug/ })).toHaveAttribute("href", `#/projects/${pid}/triage?status=not_a_bug%2Cneeds_info`);
     });
 
+    it("an insight or quick action opens its list and scrolls to it, again when it is the list already open; on a phone the open tab is in view", async () => {
+        await visit(`#/projects/${pid}`);
+        await pwExpect(page.getByTestId("bug-table")).toBeVisible();
+        const listTop = () => page.evaluate(() => document.getElementById("tri-bugs")!.getBoundingClientRect().top);
+        const shown = async () => {
+            await pwExpect.poll(listTop).toBeLessThan(40);
+            expect(await listTop()).toBeGreaterThanOrEqual(0);
+            await pwExpect(page.locator("#tri-bugs")).toBeFocused();
+        };
+        const critical = page.getByTestId("triage-insights").getByRole("link", { name: /should be fixed immediately/ });
+        expect(await listTop()).toBeGreaterThan(40);
+        await critical.click();
+        await pwExpect(page.getByRole("navigation", { name: "Bug lists" }).getByRole("link", { name: /Critical/ })).toHaveAttribute("aria-current", "page");
+        await shown();
+        await page.evaluate(() => scrollTo(0, 0));
+        await pwExpect.poll(listTop).toBeGreaterThan(40);
+        await critical.click();
+        await shown();
+        await page.evaluate(() => scrollTo(0, 0));
+        await quick().getByRole("link", { name: /Triage approvals/ }).click();
+        expect(await hash()).toContain("tab=needsReview");
+        await shown();
+        await page.setViewportSize({ width: 390, height: 844 });
+        try {
+            await visit(`#/projects/${pid}/triage?tab=defer`);
+            const fits = () =>
+                page.evaluate(() => {
+                    const nav = document.querySelector<HTMLElement>(".tri-tabs")!;
+                    const t = nav.querySelector('[aria-current="page"]')!.getBoundingClientRect();
+                    const n = nav.getBoundingClientRect();
+                    return nav.scrollLeft > 0 && t.left >= n.left && t.right <= n.right;
+                });
+            await pwExpect.poll(fits).toBe(true);
+        } finally {
+            await page.setViewportSize({ width: 1280, height: 900 });
+        }
+    });
+
     it("keeps the tab, filters, search and page in the address and sends them with the list request; rows link with that query", async () => {
         await visit(`#/projects/${pid}`);
         await pwExpect(page.getByTestId("bug-table").locator("tbody tr")).toHaveCount(25);

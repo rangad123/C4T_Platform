@@ -78,3 +78,4 @@
     .tri-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tri-filters .input { flex: 1 1 140px; }
 }
+.tri-list { scroll-margin-top: var(--space-4); }

@@ -41,22 +41,7 @@ export function ProjectHub({ id, place, title, subtitle, sections, current, href
     const part = location.hash.split("#")[2];
     useEffect(() => {
         const el = part ? document.getElementById(part) : null;
-        if (!el) return;
-        el.focus({ preventScroll: true });
-        // The cards above it load after this and push it down: keep it in view until the person scrolls, or for 3 s.
-        const keep = () => el.scrollIntoView?.({ block: "start" });
-        keep();
-        const watch = new ResizeObserver(keep);
-        watch.observe(document.body);
-        const stop = () => watch.disconnect();
-        const timer = setTimeout(stop, 3000);
-        const events = ["wheel", "touchmove", "keydown", "mousedown"] as const;
-        for (const e of events) addEventListener(e, stop, { once: true });
-        return () => {
-            stop();
-            clearTimeout(timer);
-            for (const e of events) removeEventListener(e, stop);
-        };
+        return el ? bringIntoView(el) : undefined;
     }, [active.key, part]);
     return (
         <ProjectAccessProvider projectId={id} project={project.data}>
@@ -83,6 +68,25 @@ export function ProjectHub({ id, place, title, subtitle, sections, current, href
 }
 
 /** A project place that is one page, not a hub of sections (Requirements, Test suites, Agent runs): the project's header, the tab bar, the place's title, the page. */
+/** Moves focus to `el` and scrolls it to the top; returns the stop. */
+export function bringIntoView(el: HTMLElement): () => void {
+    el.focus({ preventScroll: true });
+    // The cards above it load after this and push it down: keep it in view until the person scrolls, or for 3 s.
+    const keep = () => el.scrollIntoView?.({ block: "start" });
+    keep();
+    const watch = new ResizeObserver(keep);
+    watch.observe(document.body);
+    const stop = () => watch.disconnect();
+    const timer = setTimeout(stop, 3000);
+    const events = ["wheel", "touchmove", "keydown", "mousedown"] as const;
+    for (const e of events) addEventListener(e, stop, { once: true });
+    return () => {
+        stop();
+        clearTimeout(timer);
+        for (const e of events) removeEventListener(e, stop);
+    };
+}
+
 export function ProjectPlace({ id, place, title, subtitle, actions, children, project: given }: { id: string; place: PlaceKey; title: string; subtitle: ReactNode; actions?: ReactNode; children: ReactNode; /** The page's own read of the project, when it has one (then it is not read twice). */ project?: Fetched<ProjectDetail> }) {
     const own = useFetch<ProjectDetail>(given ? null : `/projects/${id}`);
     const project = given ?? own;
