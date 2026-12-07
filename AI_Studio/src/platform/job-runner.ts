@@ -52,6 +52,9 @@ import { nothingRanMessage, pinRunVersions, ReviewStore, withJobStarter } from "
 import { deviceOpenerFor } from "./phone-device.js";
 import { MobileTargetSchema } from "../engine/mobile/target.js";
 import type { DeviceOpener } from "../engine/mobile/explore/types.js";
+import { appFileChecks } from "../engine/mobile/quality/app-file.js";
+import { addAppFileChecks } from "../engine/mobile/quality/explore.js";
+import { keyOfStoredFile } from "./object-store.js";
 import { DbProbeStore } from "./db-probe-store.js";
 import { SecretBox } from "./secrets.js";
 import { AgentInputsStore } from "./agent-inputs-store.js";
@@ -754,6 +757,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             summary = onRunner
                 ? await exploreOnRunner(onRunner, { deps, job, request, modelName: llm.modelName, frameworkSettings: frameworkSettingsOf(repo, job.projectId), signal: abort.signal, emit })
                 : await runGeneration(ctx, request, engineSink);
+            // Phone app file checks read the .apk stored here, also when a runner explored (it has only the installed app).
+            const apkKey = request.mobile?.apkPath ? keyOfStoredFile(store, request.mobile.apkPath, job.projectId) : undefined;
+            if (summary.plan?.mobile && summary.plan.model.mobile && apkKey) addAppFileChecks(summary.plan.mobile, summary.plan.model.mobile, await appFileChecks(() => store.getBytes(apkKey)));
         }
 
         // A run that stops at the abort may simply end: a job past its limit is still a failed one, whatever it got done.

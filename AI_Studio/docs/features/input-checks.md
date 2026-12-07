@@ -17,6 +17,8 @@ emoji and right-to-left text, quotes and a backslash, and a null character. Afte
 
 Each finding says which form and which input triggered it, and how to fix it.
 
+**File upload** (only with **Include API tests that change data**): a form with a file field gets one upload of `c4t-probe.html` (a harmless `<p data-c4t-upload-probe>` marker, no script). High when the site then links that file from its own address, answers it as `text/html` without `Content-Disposition: attachment`, and the marker renders when opened (an upload could run in visitors' browsers); low when the field's `accept` list excludes .html and the upload is taken (no error answer, and the site links the file back). Refused, renamed, downloaded, plain-text or other-domain uploads pass.
+
 ## Client-side limits (no submission)
 Before the probes, on the same eligible forms (same rules as below, so never login, sign-up, checkout or payment forms, never
 password / card / code fields, GET forms unless data-changing tests are on), the check reads what the form promises in the live page:

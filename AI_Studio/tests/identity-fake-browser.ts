@@ -30,6 +30,8 @@ export function fakeBrowser(opts: {
     answer: (call: FakeCall) => FakeAnswer;
     ownCall?: (who: string) => { url: string; headers?: Record<string, string> } | undefined;
     noBrowser?: boolean;
+    /** The context's cookies for who is signed in in it. */
+    cookies?: (who: string) => Array<{ name: string; value: string; domain: string; path: string }>;
 }) {
     const calls: FakeCall[] = [];
     let contexts = 0;
@@ -74,7 +76,7 @@ export function fakeBrowser(opts: {
         return {
             newPage: async () => page,
             close: async () => undefined,
-            cookies: async () => [],
+            cookies: async () => opts.cookies?.(state.who) ?? [],
             addCookies: async () => undefined,
             request: {
                 post: async () => ({ status: () => 200 }),

@@ -60,8 +60,8 @@ function accessEnv(role) {
     return { username: process.env[k + "_USERNAME"] || "", password: process.env[k + "_PASSWORD"] || "", totp: process.env[k + "_TOTP_SECRET"] || "" };
 }
 
-/** Sign in as a named test account in a fresh page. Throws a plain explanation when that is not possible. */
-async function accessSignIn(p, base, role) {
+/** Sign in as a named test account in a fresh page. Throws a plain explanation when that is not possible. beforeSubmit runs right before the form is sent. */
+async function accessSignIn(p, base, role, beforeSubmit) {
     const c = accessEnv(role);
     if (!c.username || !c.password) throw new Error("No sign-in details are set for the test account “" + role + "”.");
     const hasPw = async () => (await p.locator("input[type=password]:visible").count()) > 0;
@@ -88,6 +88,7 @@ async function accessSignIn(p, base, role) {
     await pw.fill(c.password);
     const submit = root.locator("button[type=submit]:visible, input[type=submit]:visible").or(root.getByRole("button", { name: /log\s?in|sign\s?in|submit|continue/i })).first();
     const before = p.url();
+    if (beforeSubmit) await beforeSubmit();
     if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => undefined);
     else await pw.press("Enter");
     await p.waitForLoadState("load").catch(() => undefined);

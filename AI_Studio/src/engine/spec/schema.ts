@@ -249,6 +249,8 @@ export const RESPONSE_CHECKS = [
     "noInfoDisclosure",
     /** https only: certificate trusted, matching the host, not expired, not expiring within `expected` days (default 14). */
     "tlsCertificate",
+    /** No request of the test answered with a redirect (3xx) to the made-up outside address it carried in a parameter. */
+    "openRedirect",
     /**
      * The response body matches the documented JSON schema carried in the step's `schema` (see ../contracts/check.ts).
      * A missing required field or a wrong type is a finding: clients written from the documentation would break.
@@ -709,6 +711,7 @@ const SECURITY_STEP_WORDING: Partial<Record<(typeof RESPONSE_CHECKS)[number], st
     noExposedFiles: "None of these sensitive files can be read",
     noInfoDisclosure: "The server does not reveal software versions or list folders",
     tlsCertificate: "The HTTPS certificate is valid, matches the site and is not about to expire",
+    openRedirect: "No link sends visitors to an outside address it was given",
 };
 
 /** Human-readable one-line summary of a step (used in UI and Playwright step titles). */

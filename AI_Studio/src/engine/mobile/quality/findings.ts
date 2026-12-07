@@ -9,22 +9,25 @@
 import type { TestSpec } from "../../spec/schema.js";
 import type { ScriptRun } from "../../validation/runner.js";
 import { formatMs } from "./startup.js";
-import type { AppCrash, ExploreCrash, PhoneQualityPlan, QualityTestKind, ScreenA11y, StartupMeasure } from "./types.js";
+import type { AppCrash, AppFileIssue, ExploreCrash, PhoneQualityPlan, QualityTestKind, ScreenA11y, StartupMeasure } from "./types.js";
 
 export const PHONE_CRASH_PREFIX = "The app crashed: ";
 export const PHONE_ANR_PREFIX = "The app stopped responding: ";
 export const PHONE_SLOW_START_PREFIX = "Slow start-up: ";
 export const PHONE_A11Y_PREFIX = "Phone accessibility: ";
-export const PHONE_QUALITY_PREFIXES = [PHONE_CRASH_PREFIX, PHONE_ANR_PREFIX, PHONE_SLOW_START_PREFIX, PHONE_A11Y_PREFIX] as const;
+export const PHONE_APP_FILE_PREFIX = "Phone app file: ";
+export const PHONE_QUALITY_PREFIXES = [PHONE_CRASH_PREFIX, PHONE_ANR_PREFIX, PHONE_SLOW_START_PREFIX, PHONE_A11Y_PREFIX, PHONE_APP_FILE_PREFIX] as const;
 
 export const PHONE_CRASH_BASIS = "the app crashed or stopped responding on the phone";
 export const PHONE_START_BASIS = "the app starts slower than the project's budget";
 export const PHONE_A11Y_BASIS = "phone screen accessibility";
+export const PHONE_APP_FILE_BASIS = "settings and contents of the app file (.apk)";
 
 /** Tags of the check tests the plan creates. */
 export const TAG_CRASH = "phone-crash";
 export const TAG_STARTUP = "phone-check-startup";
 export const TAG_A11Y = "phone-check-a11y";
+export const TAG_APP_FILE = "phone-check-app-file";
 const BUDGET_TAG = /^startup-budget:(\d{3,5})$/;
 export const budgetTag = (ms: number): string => `startup-budget:${Math.round(ms)}`;
 
@@ -72,6 +75,14 @@ export function a11yReason(r: ScreenA11y, seenWhile?: string): string {
     return cap(lines.join("\n"));
 }
 
+export function appFileReason(issues: readonly AppFileIssue[], seenWhile?: string): string {
+    const n = issues.length;
+    const lines = [`${PHONE_APP_FILE_PREFIX}${n} problem${n === 1 ? "" : "s"} in the app file (.apk).`];
+    if (seenWhile) lines.push(seenWhile);
+    for (const i of issues) lines.push(`- [${i.severity}] ${i.message}`);
+    return cap(lines.join("\n"));
+}
+
 const cap = (s: string) => (s.length > MAX_REASON ? `${s.slice(0, MAX_REASON - 1)}…` : s);
 
 /** The finding a failed phone run proves by itself (a crash, a freeze, a slow start, accessibility problems), or undefined. */
@@ -85,19 +96,22 @@ export function phoneQualitySeverity(reason: string): { severity: "high" | "medi
     if (reason.startsWith(PHONE_CRASH_PREFIX) || reason.startsWith(PHONE_ANR_PREFIX)) return { severity: "high", basis: PHONE_CRASH_BASIS };
     if (reason.startsWith(PHONE_SLOW_START_PREFIX)) return { severity: "medium", basis: PHONE_START_BASIS };
     if (reason.startsWith(PHONE_A11Y_PREFIX)) return { severity: /^- \[medium\]/m.test(reason) ? "medium" : "low", basis: PHONE_A11Y_BASIS };
+    if (reason.startsWith(PHONE_APP_FILE_PREFIX)) return { severity: /^- \[high\]/m.test(reason) ? "high" : /^- \[medium\]/m.test(reason) ? "medium" : "low", basis: PHONE_APP_FILE_BASIS };
     return undefined;
 }
 
 /** How many check tests of each kind creating the plan makes (accessibility only when it is switched on). */
 export function qualityCounts(q: PhoneQualityPlan | undefined, o: { accessibility: boolean }): Record<QualityTestKind, number> {
     const t = q?.tests ?? [];
-    return { crash: t.filter((x) => x.kind === "crash").length, startup: t.filter((x) => x.kind === "startup").length, accessibility: o.accessibility ? t.filter((x) => x.kind === "accessibility").length : 0 };
+    return { crash: t.filter((x) => x.kind === "crash").length, startup: t.filter((x) => x.kind === "startup").length, accessibility: o.accessibility ? t.filter((x) => x.kind === "accessibility").length : 0, appFile: t.filter((x) => x.kind === "appFile").length };
 }
 
 // ── markers in rendered scripts ─────────────────────────────────────────────
 
 export interface PhoneChecks {
     accessibility: boolean;
+    /** An app file check: the run's .apk is checked again. */
+    appFile?: true;
     /** A start-up check, with the budget written into the test when it was created (absent: the project's or the default budget). */
     startup?: { budgetMs?: number };
 }
@@ -111,6 +125,7 @@ export function phoneCheckMarker(spec: Pick<TestSpec, "kind" | "tags">): string 
         lines.push(`// phone-check: start-up${budget ? ` budget=${budget}` : ""}`);
     }
     if (spec.tags.includes(TAG_A11Y)) lines.push("// phone-check: accessibility");
+    if (spec.tags.includes(TAG_APP_FILE)) lines.push("// phone-check: app-file");
     return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
@@ -118,5 +133,5 @@ export function phoneCheckMarker(spec: Pick<TestSpec, "kind" | "tags">): string 
 export function phoneChecksOf(content: string): PhoneChecks {
     const head = content.slice(0, 2000);
     const start = /^\/\/ phone-check: start-up(?: budget=(\d{3,5}))?\s*$/m.exec(head);
-    return { accessibility: /^\/\/ phone-check: accessibility\s*$/m.test(head), ...(start ? { startup: start[1] ? { budgetMs: Number(start[1]) } : {} } : {}) };
+    return { accessibility: /^\/\/ phone-check: accessibility\s*$/m.test(head), ...(/^\/\/ phone-check: app-file\s*$/m.test(head) ? { appFile: true as const } : {}), ...(start ? { startup: start[1] ? { budgetMs: Number(start[1]) } : {} } : {}) };
 }

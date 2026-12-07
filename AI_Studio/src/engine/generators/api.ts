@@ -309,6 +309,7 @@ function renderStep(step: Step, declared: Set<string>, prev?: Extract<Step, { ac
                 case "noExposedFiles":
                 case "noInfoDisclosure":
                 case "tlsCertificate":
+                case "openRedirect":
                     // Judged over every response of the test (`calls`), see ../security/checks.ts.
                     return `await secAssert(calls, ${lit(step.check)}, ${exp === undefined ? "undefined" : lit(String(exp))});`;
             }

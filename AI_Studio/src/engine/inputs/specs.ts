@@ -22,7 +22,8 @@ const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "textarea",
 export function formIsProbeable(f: FormModel, allowMutating: boolean): boolean {
     if (SENSITIVE_PURPOSE.has(f.purpose)) return false;
     if (f.fields.some((x) => x.type === "password" || SENSITIVE_FIELD.test(`${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`))) return false;
-    if (!f.fields.some((x) => TEXT_TYPES.has(x.type))) return false;
+    // A file field is probed (one harmless upload) only when data changes are allowed.
+    if (!f.fields.some((x) => TEXT_TYPES.has(x.type) || (allowMutating && x.type === "file"))) return false;
     const method = (f.method ?? "get").toLowerCase();
     return method === "get" || allowMutating;
 }
@@ -50,7 +51,7 @@ export function generateInputSpecs(model: AppModel, opts: InputGenOptions): Draf
         ];
         out.push({
             title: `Forms handle unusual input safely (${path})`,
-            description: `Tries harmless unusual input in the forms on "${name}" (HTML-like text, nothing, spaces, very long text, emoji, quotes) and checks the page escapes it, the server does not fail and the page does not break. ${opts.allowMutating ? "Forms that send data are included because tests that change data are enabled; login, sign-up and payment forms never are." : "Only search-type forms (GET) are submitted; forms that send data are never touched."}`,
+            description: `Tries harmless unusual input in the forms on "${name}" (HTML-like text, nothing, spaces, very long text, emoji, quotes) and checks the page escapes it, the server does not fail and the page does not break. ${opts.allowMutating ? "Forms that send data are included because tests that change data are enabled (a file field gets one small harmless .html file, to see whether the site serves uploads back as web pages); login, sign-up and payment forms never are." : "Only search-type forms (GET) are submitted; forms that send data are never touched."}`,
             kind: "web",
             category: "Input handling",
             type: "input",

@@ -52,6 +52,26 @@ describe("session end on sign-out", () => {
         expect(() => new Function(ACCESS_HELPER_SOURCE)).not.toThrow();
     });
 
+    it("reports a session cookie kept through sign-in (session fixation, medium), never its value, and not when sign-in replaced it", async () => {
+        setAccounts(["ana"]);
+        const spec = JSON.stringify({ sessionEnd: true, as: "ana", signOut: { api: "/api/logout" }, api: true, path: "/api/me", sev: "high" });
+        const answer = (c: { who: string }) => (c.who === "anonymous" ? { status: 401, body: "{}" } : { status: 200, body: "{}" });
+        const sid = (value: string) => ({ name: "sid", value, domain: "app.test", path: "/" });
+        const theme = { name: "theme", value: "dark", domain: "app.test", path: "/" };
+        const run = (cookies: (who: string) => Array<ReturnType<typeof sid>>) => accessHelper.accessAssert(fakeBrowser({ answer, cookies }).page, "http://app.test", spec).then(() => undefined, (e: Error) => e.message);
+
+        const kept = await run(() => [sid("planted-123"), theme]);
+        expect(kept).toBe("Access control check failed: 1 session id is kept at sign-in\n- [medium] Signing in as “ana” kept the session cookie “sid” the browser had before signing in, so someone who plants a session id in a visitor's browser may use that session once the visitor signs in (session fixation): check that signing in issues a new session id");
+        expect(kept).not.toContain("planted-123");
+        // with the old session still working after sign-out too, both are reported, worst first
+        const both = await accessHelper.accessAssert(fakeBrowser({ answer: () => ({ status: 200, body: "{}" }), cookies: () => [sid("planted-123")] }).page, "http://app.test", spec).then(() => "", (e: Error) => e.message);
+        expect(both).toMatch(/^Access control check failed: 2 session problems\n- \[high\] After the “ana” account signed out[^\n]*\n- \[medium\] Signing in as “ana” kept the session cookie “sid”[^\n]*\nRequest: GET \/api\/me -> HTTP 200$/);
+        // a new id at sign-in, a separate signed-in cookie next to an old one, or no session cookie at all: nothing to report
+        expect(await run((who) => [sid(who === "anonymous" ? "a-1" : "b-2"), theme])).toBeUndefined();
+        expect(await run((who) => [sid("a-1"), ...(who === "anonymous" ? [] : [{ name: "auth_token", value: "t", domain: "app.test", path: "/" }])])).toBeUndefined();
+        expect(await run(() => [theme])).toBeUndefined();
+    });
+
     it("signs in only where HTTPS errors are not ignored on a normal project (T4's rule), and the web script declares that rule", async () => {
         setAccounts(["ana", "bob"]);
         const [spec] = generateSessionEndSpecs({ apis: RBAC, reach: [anon, ana] });

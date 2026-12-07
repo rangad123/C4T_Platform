@@ -61,8 +61,8 @@ export function redactEvidence(e: Evidence): Evidence {
     if (e.kind === "cookie") value = redactCookie(e.value);
     else if (e.kind === "response-header") {
         const colon = e.value.indexOf(":");
-        // "Name: value" keeps the name; a bare value is judged by the label (the header name).
-        value = colon > 0 && /^[A-Za-z0-9-]+$/.test(e.value.slice(0, colon)) ? `${e.value.slice(0, colon)}: ${redactHeader(e.value.slice(0, colon), e.value.slice(colon + 1).trim())}` : redactHeader(label, e.value);
+        // "Name: value" keeps the name; a bare value is judged by the label (the header name). An address ("https://…") is a bare value.
+        value = colon > 0 && /^[A-Za-z0-9-]+$/.test(e.value.slice(0, colon)) && !e.value.startsWith("//", colon + 1) ? `${e.value.slice(0, colon)}: ${redactHeader(e.value.slice(0, colon), e.value.slice(colon + 1).trim())}` : redactHeader(label, e.value);
     } else if (e.kind === "body-excerpt") value = redactExcerpt(e.value);
     else value = redactText(e.value, MAX_EVIDENCE_VALUE);
     return { kind: e.kind, label, value: clip(value, MAX_EVIDENCE_VALUE), observedAt: String(e.observedAt).slice(0, 40) };

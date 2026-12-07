@@ -75,7 +75,7 @@ export interface PlanOptions {
     level?: ExploreLevel;
 }
 
-export type FamilyId = "phoneStart" | "phoneSignIn" | "phoneNavigation" | "phoneForms" | "phoneLists" | "phoneBack" | "phoneTabs" | "phoneSearch" | "phoneSettings" | "phoneJourneys" | "phoneCrashes" | "phoneStartup" | "phoneAccessibility" | "journeys" | "api" | "contract" | "accessibility" | "health" | "input" | "security" | "performance" | "load" | "visual" | "vision" | "access";
+export type FamilyId = "phoneStart" | "phoneSignIn" | "phoneNavigation" | "phoneForms" | "phoneLists" | "phoneBack" | "phoneTabs" | "phoneSearch" | "phoneSettings" | "phoneJourneys" | "phoneCrashes" | "phoneStartup" | "phoneAccessibility" | "phoneAppFile" | "journeys" | "api" | "contract" | "accessibility" | "health" | "input" | "security" | "performance" | "load" | "visual" | "vision" | "access";
 
 export interface PlanFamily {
     id: FamilyId;
@@ -157,6 +157,7 @@ function phoneQualityFamilies(phone: PhonePlan, o: PlanOptions): PlanFamily[] {
     const out: PlanFamily[] = [];
     if (n.crash) out.push({ id: "phoneCrashes", label: "App crashes", about: "Repeats what the AI did before the app crashed or stopped responding. Kept as needing a look, with the stack trace.", count: n.crash, on, option: "mobile", needs: "mobile" });
     if (n.startup) out.push({ id: "phoneStartup", label: "Start-up time", about: "Starts the app from cold and checks that its first screen shows within the project's budget.", count: n.startup, on, option: "mobile", needs: "mobile" });
+    if (n.appFile) out.push({ id: "phoneAppFile", label: "App file checks", about: "Reads the uploaded app file (.apk) for debugging and backups left on, unencrypted http, parts open to other apps and secret keys. Kept as needing a look.", count: n.appFile, on, option: "mobile", needs: "mobile" });
     if (n.accessibility) out.push({ id: "phoneAccessibility", label: "Phone accessibility", about: "Opens each screen that had problems and checks labels for screen readers, touch target sizes and duplicate labels.", count: n.accessibility, on: on && o.accessibility === true, option: "accessibility", needs: "mobile" });
     return out;
 }

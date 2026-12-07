@@ -428,6 +428,23 @@ describe("against a hardened application", () => {
     }, 120_000);
 });
 
+describe("open redirect against real servers", () => {
+    const redirectSpec = (base: string) => {
+        const d = generateSecuritySpecs(modelFor(base, [{ path: "/", type: "home", links: [{ text: "Sign in", href: "/login?next=/account" }] }])).find((x) => x.title.includes("open redirect"))!;
+        return TestSpecSchema.parse({ ...d, testId: "API-060" });
+    };
+
+    it("finds the weak app's /login?next= redirect (medium) and passes the hardened one, following no redirect", async () => {
+        const weak = redirectSpec(url(PORTS.weak));
+        const reason = securityFinding(weak, (await run([weak], url(PORTS.weak))).get(weak.testId)!);
+        expect(reason).toContain('- [medium] /login sends visitors to any outside address given in its "next" parameter');
+        expect(assessSeverity(weak, "NEEDS_REVIEW", reason)).toEqual({ severity: "medium", basis: "open redirect to an outside site" });
+        const hardened = redirectSpec(url(PORTS.hardened));
+        const r = (await run([hardened], url(PORTS.hardened))).get(hardened.testId)!;
+        expect(r.status, r.error).toBe("passed");
+    }, 120_000);
+});
+
 describe("against a single-page app that answers 200 + HTML for every path", () => {
     it("produces no exposed-file or directory-listing false positives", async () => {
         const specs = suiteFor(url(PORTS.spa)).filter((s) => /cannot be downloaded|does not reveal/.test(s.title));

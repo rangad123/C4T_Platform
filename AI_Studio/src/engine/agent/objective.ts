@@ -168,6 +168,7 @@ How to work:
 - Use {{unique}} inside values that must be unique. Example.com addresses only; never invent real people's data.
 - Use the assert tool to check what the objective expects, on what the user would see. A result needs a check behind it: "passed" needs a check that passed, "failed" a check that failed.
 - Finish with one call to finish: "passed" when the objective was reached and checked; "failed" when the application really behaves differently from the objective; "blocked" when you cannot get further (say why, and category application, environment or agent); "inconclusive" when you cannot tell.
+- When the objective is to check that the application refuses misuse, ways to try, where your tools allow: change a hidden or read-only value (price, quantity, role, owner id) before submitting; open a later step's address directly, skipping the ones before; enter a negative or very large quantity; do the same one-time action twice (a coupon, an invite, a vote). They follow the same rules: submitting real forms still waits for a person's approval.
 - Do not repeat failed actions unchanged. Be efficient.`;
 
 const target = LocatorSchema.describe("How to find the element");

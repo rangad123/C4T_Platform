@@ -18,6 +18,7 @@ Android only.
 - **In every phone test run** (this computer or a runner): a crash or freeze of the app during the test fails it with
   "The app crashed: <exception>" or "The app stopped responding: <reason>", with the stack trace, as a finding (Needs a look, high severity). It is
   never a silent pass.
+- **App file checks** (`quality/app-file.ts`, static, from the uploaded `.apk` only): debugging on (high), backups not turned off (low), unencrypted http allowed by `usesCleartextTraffic` or a network security config's `base-config` (medium), parts open to other apps with no permission, the launcher screen aside (low), and secret keys in a format that names itself in `resources.arsc` or the code, shown masked (high). Read on the platform when a phone plan comes back (family **App file checks**, one test that needs a look) and again whenever that test runs.
 
 Severity: crash and freeze **high**, slow start **medium**, phone accessibility **medium** when something has no label, else **low**.
 The `ai-test` CLI files crashes as `app-crash` (SARIF rule `AppCrash`), a slow start as `performance`, phone accessibility as `accessibility`.

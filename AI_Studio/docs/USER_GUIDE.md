@@ -566,7 +566,7 @@ On a first exploration most of these checks are on by default. Each finding says
 *A read-only look at your site from the outside.*
 
 - **Why you'd use it:** You catch common hygiene problems quickly.
-- **How:** On by default, with the **Security** testing agent. It reads your site and checks the security settings your server sends, cookies, files that should never be public (such as backups and configuration files), version banners, directory listings and the HTTPS certificate.
+- **How:** On by default, with the **Security** testing agent. It reads your site and checks the security settings your server sends, cookies, files that should never be public (such as backups and configuration files), version banners, directory listings and the HTTPS certificate. Where the crawl found a link with a "where to go next" parameter (such as `?next=`), it sets that parameter to an outside address that does not exist and reports a medium finding when the site redirects there (open redirect); the redirect is never followed.
 - **Good to know:** It changes nothing, signs in nowhere and sends no attack text. Exposed secrets are rated critical, permissive sharing with credentials high, a missing content policy or insecure session cookie medium, the rest low. A file is reported only when its real contents are confirmed, so sites that answer "found" for every address do not cause false alarms. This is a hygiene check, not a penetration test (a hired attack on your site).
 
 #### API tests

@@ -363,6 +363,10 @@ Rules:
 - The mix must also include content checks (wrong or placeholder text such as "lorem ipsum" or "undefined", broken images, wrong
   totals or counts) and constraint checks (the app's business rules: dates in order, limits and quantities, a total equal to the sum
   of its lines). These are the checks most often missed.
+- Where the app has them, add a few misuse cases, each expecting the app to refuse or correct it: a hidden or read-only value (price,
+  quantity, role, owner id) changed before submitting; a later step opened directly by its address, skipping the ones before; a
+  negative or very large quantity; the same one-time action done twice (a coupon, an invite, a vote). Plan the ones that change data
+  only as far as the rule on irreversible actions below allows.
 - When the app shows time (a session timeout, an expiry, a countdown, "x minutes ago"), plan time scenarios: the test takes over the
   clock and moves it ahead, then checks what the page shows. When it has forms, location or notifications, plan conditions too: going
   offline in the middle of a form (the app's offline message, nothing lost), and location or another permission refused.

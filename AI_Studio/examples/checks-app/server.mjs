@@ -4,8 +4,9 @@
 //
 //   weak      deliberately flawed: JavaScript errors, failing requests, broken links, no security headers,
 //             an unprotected session cookie, CORS that echoes any Origin (with credentials), a readable
-//             /.env and /.git/HEAD, a directory listing, version banners
-//   hardened  clean page, all security headers, a protected session cookie, 404 for everything else
+//             /.env and /.git/HEAD, a directory listing, version banners, /login?next= redirecting anywhere
+//   hardened  clean page, all security headers, a protected session cookie, /login?next= redirecting only to its
+//             own paths, 404 for everything else
 //   spa       a single-page-app catch-all: HTTP 200 + the same HTML shell for EVERY path (this is what makes
 //             "200 means exposed" a false-positive factory)
 //
@@ -83,6 +84,8 @@ fetch("/api/missing").catch(() => {});
             return send(200, "text/plain", "ref: refs/heads/main\n");
         case "/uploads/":
             return send(200, "text/html", "<html><head><title>Index of /uploads/</title></head><body><h1>Index of /uploads/</h1><a href=\"a.txt\">a.txt</a></body></html>");
+        case "/login":
+            return send(302, "text/plain", "", { location: url.searchParams.get("next") || "/" });
         case "/__auth":
             return send(200, "application/json", String(credentialed));
         case "/__log":
@@ -101,6 +104,10 @@ function hardened(req, res, url) {
     switch (url.pathname) {
         case "/":
             return send(200, "text/html; charset=utf-8", page("Hardened shop", `<h1>Hardened shop</h1><a href="/about">About</a> <a href="/contact">Contact</a><a href="https://elsewhere.invalid/">Elsewhere</a>`), { "set-cookie": cookie });
+        case "/login": {
+            const next = url.searchParams.get("next") || "/";
+            return send(302, "text/plain", "", { location: next.startsWith("/") && !next.startsWith("//") ? next : "/" });
+        }
         case "/about":
         case "/contact":
             return send(200, "text/html; charset=utf-8", page(url.pathname.slice(1), `<h1>${url.pathname.slice(1)}</h1><a href="/">Home</a>`));

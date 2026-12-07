@@ -17,6 +17,10 @@
  *      fields reject a wrong value (both low, advice). Switched off with "nolimits" in the step's expected text.
  *  3. after each submission checks: the HTML-like text did not become real page markup (possible cross-site
  *     scripting, high); no HTTP 5xx from the site (high); no uncaught script error (medium); the page did not go blank (high).
+ *  4. mode "all" only, forms with a file field: one upload of a small harmless c4t-probe.html (a marker element, no script). Fails
+ *     (high) when the site then links that file from its own origin, answers it as text/html without "attachment", and the marker
+ *     renders when it is opened: an upload could run in visitors' browsers. Notes (low) a field whose accept list excludes .html
+ *     taking it: no error answer, and the site links the file back.
  * Each form is reloaded fresh before every probe. Nothing else on the site is touched.
  */
 import type { Page } from "@playwright/test";
@@ -29,6 +33,8 @@ export const INPUT_MARKER = '<i data-aitp-probe="1">aitp</i>';
 export const INPUT_MAX_FORMS = 2;
 /** Largest declared maxlength the limit check will really type out (N+10 characters are typed). */
 export const INPUT_MAX_LENGTH = 500;
+/** The upload probe's marker attribute; an element with it on the served file's page means the upload rendered as a web page. */
+export const UPLOAD_MARKER = "data-c4t-upload-probe";
 
 export const INPUT_HELPER_SOURCE = String.raw`const INPUT_PREFIX = ${JSON.stringify(INPUT_FAILURE_PREFIX)};
 const INPUT_MAX_FORMS = ${INPUT_MAX_FORMS};
@@ -43,6 +49,8 @@ const INPUT_PROBES = [
     { id: "quote", value: "'\"\\", words: "quotes and a backslash are entered" },
     { id: "nul", value: "a\u0000b", words: "a null character is entered" },
 ];
+const UPLOAD_NAME = "c4t-probe.html";
+const UPLOAD_MARKER = ${JSON.stringify(UPLOAD_MARKER)};
 
 /** The forms on the page that are safe to probe (see the module comment for the rules). */
 async function inputForms(page, mode) {
@@ -55,10 +63,11 @@ async function inputForms(page, mode) {
             const fields = Array.from(form.elements).filter((el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement);
             const textual = fields.filter((el) => el instanceof HTMLTextAreaElement || ["text", "search", "email", "url", "tel"].indexOf(el.type || "text") >= 0);
             const sensitive = fields.some((el) => el.type === "password" || SENSITIVE.test([el.name, el.id, el.autocomplete, el.getAttribute("aria-label"), el.placeholder].join(" ")));
-            if (!textual.length || sensitive || RISKY.test((form.getAttribute("action") || "") + " " + (form.id || ""))) return;
+            const file = mode === "all" ? form.querySelector("input[type=file]") : null;
+            if ((!textual.length && !file) || sensitive || RISKY.test((form.getAttribute("action") || "") + " " + (form.id || ""))) return;
             if (mode !== "all" && method !== "get") return;
-            const first = textual[0];
-            out.push({ index: index, method: method, label: first.name || first.getAttribute("aria-label") || first.placeholder || "text" });
+            const first = textual[0] || file;
+            out.push({ index: index, method: method, label: first.name || first.getAttribute("aria-label") || first.placeholder || "text", text: textual.length > 0, upload: !!file });
         });
         return out;
     }, mode);
@@ -159,6 +168,73 @@ async function inputLimits(page, forms) {
     return out;
 }
 
+/** The first link or source on the page that names the uploaded file (absolute), or "". */
+async function uploadLink(page) {
+    return page.evaluate((name) => {
+        for (const el of document.querySelectorAll("a[href],[src]")) {
+            const v = el.href || el.src;
+            if (typeof v === "string" && v.indexOf(name) >= 0) return v;
+        }
+        return "";
+    }, UPLOAD_NAME.replace(/\.html$/, ""));
+}
+
+/** Upload the probe file through the form (rule 4 of the module comment); returns [{ kind, severity, text }]. */
+async function inputUpload(page, url, form) {
+    const origin = new URL(url).origin;
+    const out = [];
+    let sent = 0;
+    let refused = false;
+    const onResponse = (r) => {
+        try {
+            if (r.request().method() === "GET" || new URL(r.url()).origin !== origin) return;
+            sent++;
+            if (r.status() >= 400) refused = true;
+        } catch (e) { /* ignore */ }
+    };
+    await page.goto(url, { waitUntil: "load", timeout: 30000 });
+    const f = page.locator("form").nth(form.index);
+    const file = f.locator("input[type=file]").first();
+    const accept = ((await file.getAttribute("accept")) || "").trim();
+    // Other fields get a plain valid value, so a required one does not stop the upload.
+    const fields = f.locator(INPUT_TEXT_FIELDS);
+    const n = Math.min(await fields.count(), 6);
+    for (let i = 0; i < n; i++) {
+        const type = await fields.nth(i).getAttribute("type");
+        await fields.nth(i).fill(type === "email" ? "c4t-probe@example.test" : type === "url" ? "https://example.test/" : type === "tel" ? "5550100" : "C4T upload probe", { timeout: 5000 }).catch(() => undefined);
+    }
+    await file.setInputFiles({ name: UPLOAD_NAME, mimeType: "text/html", buffer: Buffer.from("<p " + UPLOAD_MARKER + ">c4t upload probe</p>") }, { timeout: 5000 });
+    page.on("response", onResponse);
+    try {
+        const btn = f.locator("button[type=submit],input[type=submit],button:not([type])").first();
+        if (await btn.count()) await btn.click({ timeout: 5000 });
+        else if (n) await fields.first().press("Enter", { timeout: 5000 });
+        else return out;
+        await page.waitForLoadState("load", { timeout: 10000 }).catch(() => undefined);
+        await page.waitForTimeout(400);
+    } finally {
+        page.off("response", onResponse);
+    }
+    if (!sent || refused) return out;
+    // The page the form led to, else the form's page again (a list of uploads).
+    let href = await uploadLink(page);
+    if (!href) {
+        await page.goto(url, { waitUntil: "load", timeout: 30000 });
+        href = await uploadLink(page);
+    }
+    if (!href || new URL(href).origin !== origin) return out;
+    // Only a file the site links back was taken: many apps answer a refused upload with 200 and an error on the form's page.
+    const takesHtml = !accept || accept.split(",").some((t) => /^(\.html?|text\/html|text\/\*|\*\/\*)$/i.test(t.trim()));
+    if (!takesHtml) out.push({ kind: "accept", severity: "low", text: "it accepted a file type the field says it does not take (an .html file; the field says “" + accept + "”)" });
+    const res = await page.request.get(href, { timeout: 15000 });
+    const type = (res.headers()["content-type"] || "").toLowerCase();
+    const disposition = (res.headers()["content-disposition"] || "").toLowerCase();
+    if (!res.ok() || new URL(res.url()).origin !== origin || type.indexOf("text/html") < 0 || disposition.indexOf("attachment") >= 0) return out;
+    await page.goto(href, { waitUntil: "load", timeout: 30000 });
+    if (await page.locator("[" + UPLOAD_MARKER + "]").count()) out.push({ kind: "upload", severity: "high", text: new URL(href).pathname });
+    return out;
+}
+
 /**
  * Probe the page's safe forms and fail with one line per problem.
  * mode: space-separated words. "safe" (default) or "all" picks the forms; "nolimits" switches the client-side limit checks
@@ -189,6 +265,7 @@ async function inputAssert(page, mode) {
     page.on("response", onResponse);
     try {
         for (const form of forms) {
+            if (!form.text) continue;
             for (const probe of INPUT_PROBES) {
                 current = { form: form, probe: probe };
                 try {
@@ -218,12 +295,21 @@ async function inputAssert(page, mode) {
         page.off("pageerror", onError);
         page.off("response", onResponse);
     }
+    for (const form of forms) {
+        if (!form.upload) continue;
+        try {
+            for (const u of await inputUpload(page, url, form)) note(u.kind, u.severity, form, { id: u.kind, words: "" }, u.text);
+        } catch (e) {
+            // An upload that could not be carried out (no submit, navigation timed out) says nothing about the app.
+        }
+    }
     if (found.length === 0) return;
     const rank = { high: 0, medium: 1, low: 2 };
     found.sort((a, b) => rank[a.severity] - rank[b.severity]);
     const where = (f) => "the form with the “" + f.form.label + "” field";
     const lines = found.slice(0, 6).map((f) => {
-        if (f.kind === "maxlength" || f.kind === "required" || f.kind === "type") return "- [" + f.severity + "] In " + where(f) + ", " + f.text;
+        if (f.kind === "maxlength" || f.kind === "required" || f.kind === "type" || f.kind === "accept") return "- [" + f.severity + "] In " + where(f) + ", " + f.text;
+        if (f.kind === "upload") return "- [high] In " + where(f) + ", an uploaded .html file is served back as a web page from your site (" + f.text + "), so an upload could run in visitors’ browsers. Serve uploads as downloads or from a separate domain.";
         if (f.kind === "markup") return "- [high] " + where(f) + " shows what you type as page markup instead of plain text (possible cross-site scripting)";
         if (f.kind === "server") return "- [high] " + where(f) + " makes the server fail (" + f.text + ") when " + f.probe.words;
         if (f.kind === "script") return "- [medium] " + where(f) + " triggers a script error when " + f.probe.words + ": " + f.text;
@@ -236,7 +322,7 @@ async function inputAssert(page, mode) {
 
 export interface InputRuntime {
     inputAssert(page: Page, mode?: string): Promise<void>;
-    inputForms(page: Page, mode: string): Promise<Array<{ index: number; method: string; label: string }>>;
+    inputForms(page: Page, mode: string): Promise<Array<{ index: number; method: string; label: string; text: boolean; upload: boolean }>>;
     /** Client-side limit checks only (nothing is submitted); used by tests to prove that. */
     inputLimits(page: Page, forms: Array<{ index: number; method: string; label: string }>): Promise<Array<{ kind: string; severity: string; id: string; text: string }>>;
 }
@@ -256,7 +342,7 @@ export async function runInputCheck(page: Page, mode: string | undefined): Promi
 
 /** How to fix, in plain words (appended to a finding's reason). */
 export const INPUT_ADVICE =
-    "Show what visitors type as text, never as HTML (escape it before putting it on the page). Validate and limit input on the server and handle empty, very long and unusual characters without crashing. Check the server log for the failing request. If a field has a size limit, enforce it on the server too and keep the page's maxlength correct; only mark a field required where the form really checks it (no novalidate).";
+    "Show what visitors type as text, never as HTML (escape it before putting it on the page). Validate and limit input on the server and handle empty, very long and unusual characters without crashing. Check the server log for the failing request. If a field has a size limit, enforce it on the server too and keep the page's maxlength correct; only mark a field required where the form really checks it (no novalidate). Serve uploaded files as downloads (Content-Disposition: attachment) or from a separate domain, and check their type on the server.";
 
 export const INPUT_BASIS = "form handles unusual input badly";
 

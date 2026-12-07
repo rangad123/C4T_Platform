@@ -380,6 +380,21 @@ const RULES: Record<SecurityCheck, Rule[]> = {
             repro: (url) => certRepro(url, "The browser says the certificate is not trusted (it may be self-signed or its chain may be incomplete)."),
         },
     ],
+    openRedirect: [
+        {
+            re: /^(\S+) sends visitors to any outside address given in its "(.+?)" parameter/i,
+            rule: (m) => `redirect:${m[2]}`,
+            title: (m) => `Open redirect through the "${m[2]}" parameter`,
+            category: "configuration",
+            scope: "path",
+            impact: "A link that starts with this site's address can send visitors to any other site, which makes fake sign-in pages and phishing links look trustworthy.",
+            evidence: (r, _m, at) => [
+                { kind: "status", label: "Status", value: String(r.status), observedAt: at },
+                { kind: "response-header", label: "Location", value: r.headers["location"] ?? "(not sent)", observedAt: at },
+            ],
+            repro: (url, m) => `1. Open ${url} in a browser (its "${m[2]}" parameter is set to an outside address).\n2. The browser is sent to that outside address (c4t-probe.invalid, which does not exist, so the browser shows an error page).`,
+        },
+    ],
 };
 
 function corsRepro(url: string, expect: string): string {
@@ -499,7 +514,7 @@ function corsEvidence(check: string, r: ObservedResponse | undefined, at: string
 }
 
 function fallbackCategory(check: SecurityCheck): FindingCategory {
-    return ({ securityHeaders: "headers", cookieFlags: "cookies", corsPolicy: "cors", noExposedFiles: "exposed-files", noInfoDisclosure: "information-disclosure", tlsCertificate: "tls" } as const)[check];
+    return ({ securityHeaders: "headers", cookieFlags: "cookies", corsPolicy: "cors", noExposedFiles: "exposed-files", noInfoDisclosure: "information-disclosure", tlsCertificate: "tls", openRedirect: "configuration" } as const)[check];
 }
 
 function clipTitle(problem: string): string {

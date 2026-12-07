@@ -367,6 +367,6 @@ describe("check tests and plan families", () => {
         const on = planFamilies(stored, { targets: ["mobile"], accessibility: true } as never);
         expect(on.map((f) => [f.id, f.count, f.on])).toEqual([["phoneAccessibility", 1, true]]);
         expect(planTotal(on, ["mobile"])).toBe(1);
-        expect(qualityCounts(plan, { accessibility: false })).toEqual({ crash: 0, startup: 0, accessibility: 0 });
+        expect(qualityCounts(plan, { accessibility: false })).toEqual({ crash: 0, startup: 0, accessibility: 0, appFile: 0 });
     });
 });

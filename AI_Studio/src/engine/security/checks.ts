@@ -20,6 +20,8 @@
  *                       single-page apps answer 200 + HTML to every path; that is never a hit.
  *  - noInfoDisclosure   Server / X-Powered-By style version banners and "Index of /" directory listings.
  *  - tlsCertificate     https only: trusted, matches the host, not expired, not expiring within N days.
+ *  - openRedirect       a crawled address with a "where to go next" parameter set to PROBE_REDIRECT must not answer
+ *                       with a redirect (3xx, not followed) to that outside host.
  * Failure messages: "<prefix> <headline>" then "- [severity] problem. How to fix." lines (max 5).
  */
 import * as tls from "node:tls";
@@ -27,7 +29,7 @@ import * as tls from "node:tls";
 /** First words of every security failure; securityFinding keys on it. */
 export const SECURITY_FAILURE_PREFIX = "Security check failed:";
 
-export const SECURITY_CHECKS = ["securityHeaders", "cookieFlags", "corsPolicy", "noExposedFiles", "noInfoDisclosure", "tlsCertificate"] as const;
+export const SECURITY_CHECKS = ["securityHeaders", "cookieFlags", "corsPolicy", "noExposedFiles", "noInfoDisclosure", "tlsCertificate", "openRedirect"] as const;
 export type SecurityCheck = (typeof SECURITY_CHECKS)[number];
 export const isSecurityCheck = (c: string): c is SecurityCheck => (SECURITY_CHECKS as readonly string[]).includes(c);
 
@@ -42,6 +44,15 @@ export const EXPOSED_FILE_GROUPS = {
     other: ["/backup.zip", "/.DS_Store", "/server-status", "/phpinfo.php"],
 } as const;
 
+/** Query parameters that usually say where to go next; the open-redirect check sets them to PROBE_REDIRECT. */
+export const REDIRECT_PARAMS = ["next", "url", "redirect", "redirect_uri", "return", "returnTo", "return_to", "continue", "dest", "destination", "goto"] as const;
+/** An outside address that cannot exist (.invalid is reserved). It is never contacted: redirects are not followed. */
+export const PROBE_REDIRECT = "https://c4t-probe.invalid/";
+export const MAX_REDIRECT_PROBES = 10;
+
+/** Cookie names that look like a session (CSRF cookies are exempted where it is used: scripts must read them). */
+export const SESSION_COOKIE = /sess|(?:^|[_.-])(?:sid|auth|token|jwt|login|sso)(?:$|[_.-])|connect\.sid/i;
+
 /** Folders probed for directory listings. */
 export const LISTING_PATHS = ["/uploads/", "/files/", "/backup/", "/images/", "/assets/"] as const;
 
@@ -52,6 +63,7 @@ export const LISTING_PATHS = ["/uploads/", "/files/", "/backup/", "/images/", "/
 export const SECURITY_HELPER_SOURCE = String.raw`const SEC_PREFIX = ${JSON.stringify(SECURITY_FAILURE_PREFIX)};
 const SEC_MAX_LINES = ${SECURITY_MAX_LINES};
 const SEC_PROBE_ORIGIN = ${JSON.stringify(PROBE_ORIGIN)};
+const SEC_PROBE_REDIRECT_HOST = ${JSON.stringify(new URL(PROBE_REDIRECT).hostname)};
 
 function secClip(s, n) {
     const t = String(s).replace(/\s+/g, " ").trim();
@@ -97,7 +109,7 @@ function secHeaders(calls, expected) {
     secFail(secPlural(lines.length, "browser security header") + " missing or weak", lines);
 }
 
-const SEC_SESSION_COOKIE = /sess|(?:^|[_.-])(?:sid|auth|token|jwt|login|sso)(?:$|[_.-])|connect\.sid/i;
+const SEC_SESSION_COOKIE = ${SESSION_COOKIE};
 function secCookies(calls, expected) {
     const want = new Set(String(expected || "httponly,secure,samesite").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
     const lines = [];
@@ -195,6 +207,22 @@ function secDisclosure(calls) {
     secFail(secPlural(lines.length, "detail") + " about the server " + (lines.length === 1 ? "is" : "are") + " exposed", lines);
 }
 
+function secRedirect(calls) {
+    const lines = [];
+    for (const c of calls) {
+        if (c.status < 300 || c.status >= 400) continue;
+        let to;
+        try { to = new URL(String(c.headers["location"] || ""), c.url); } catch (e) { continue; }
+        if (to.hostname !== SEC_PROBE_REDIRECT_HOST) continue;
+        const from = new URL(c.url);
+        let param = "";
+        for (const [k, v] of from.searchParams) if (!param && v.includes(SEC_PROBE_REDIRECT_HOST)) param = k;
+        lines.push("- [medium] " + secClip(from.pathname, 60) + ' sends visitors to any outside address given in its "' + secClip(param || "?", 30) + '" parameter (it redirected to ' + secClip(to.href, 80) + "), so a link that looks like this site can lead to a fake one. Only redirect to this site's own pages, or check the address against an allow-list.");
+    }
+    if (lines.length === 0) return;
+    secFail(secPlural(lines.length, "open redirect") + " to an outside site", lines);
+}
+
 /** Pure judgement of a certificate (what Node's TLS socket reported); testable without a network. */
 function secCertLines(info, host, now, warnDays) {
     const lines = [];
@@ -239,6 +267,7 @@ async function secAssert(calls, check, expected) {
     if (check === "noExposedFiles") return secExposed(calls);
     if (check === "noInfoDisclosure") return secDisclosure(calls);
     if (check === "tlsCertificate") return secTls(calls, expected);
+    if (check === "openRedirect") return secRedirect(calls);
     throw new Error("Unknown security check: " + check);
 }
 `;
@@ -288,6 +317,7 @@ export const SECURITY_BASIS: Record<SecurityCheck, string> = {
     noExposedFiles: "sensitive file readable by anyone",
     noInfoDisclosure: "server reveals technical details",
     tlsCertificate: "problem with the HTTPS certificate",
+    openRedirect: "open redirect to an outside site",
 };
 
 /** Which check a failure message came from, judged by its headline. */
@@ -298,5 +328,6 @@ export function securityCheckOf(message: string): SecurityCheck | undefined {
     if (/sensitive files? (?:is|are) publicly readable/.test(message)) return "noExposedFiles";
     if (/details? about the server (?:is|are) exposed/.test(message)) return "noInfoDisclosure";
     if (/problems? with the HTTPS certificate/.test(message)) return "tlsCertificate";
+    if (/open redirects? to an outside site/.test(message)) return "openRedirect";
     return undefined;
 }

@@ -63,7 +63,14 @@ export interface ExploreCrash {
     times?: number;
 }
 
-export type QualityTestKind = "crash" | "startup" | "accessibility";
+/** One problem of the uploaded app file (.apk), read statically (app-file.ts). */
+export interface AppFileIssue {
+    severity: "high" | "medium" | "low";
+    /** One plain sentence: what was found and what to check. A secret is shown masked. */
+    message: string;
+}
+
+export type QualityTestKind = "crash" | "startup" | "accessibility" | "appFile";
 
 /** A check test the plan creates from a finding: stored as Needs a look with the facts, checked again on the phone whenever it runs. */
 export interface QualityTest {
@@ -83,6 +90,8 @@ export interface PhoneQualityPlan {
     startup?: { measure?: StartupMeasure; budgetMs: number; overBudget: boolean; note?: string };
     /** Every distinct screen that was checked (also those without problems). */
     accessibility: ScreenA11y[];
+    /** Problems of the uploaded app file (absent: no app file was checked). */
+    appFile?: AppFileIssue[];
     /** Plain sentences: what could not be checked and why. */
     notes: string[];
     /** The check tests creating the plan makes (accessibility ones only when Accessibility is switched on). */

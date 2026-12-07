@@ -3,8 +3,10 @@
  * old cookies are tried again in a fresh browser context on a signed-in API endpoint (or page). Still signed in is a finding: signing out
  * only cleared the browser, not the session on the server. Made only when the app has a sign-out (a documented endpoint or a control the
  * survey saw). Cookie values are never written into a test, a result or a finding; the check holds only addresses and a control's name.
+ * The same sign-in also shows whether a session cookie the browser had before signing in kept its value (session fixation, medium).
  */
 import type { DraftSpec } from "../api/test-specs.js";
+import { SESSION_COOKIE } from "../security/checks.js";
 import type { Reach } from "./access.js";
 
 /**
@@ -49,28 +51,39 @@ async function accessSessionEndAssert(page, base, cfg) {
     let later;
     try {
         const p = await ctx.newPage();
-        await accessSignIn(p, base, cfg.as);
+        let pre = [];
+        await accessSignIn(p, base, cfg.as, async () => { pre = await ctx.cookies(); });
+        // Only when sign-in set or changed no other session cookie: then the kept one is what carries the signed-in session.
+        const post = await ctx.cookies();
+        const isSession = (c) => ${SESSION_COOKIE}.test(c.name) && !/csrf|xsrf/i.test(c.name);
+        const same = (a, b) => a.name === b.name && a.domain === b.domain && a.path === b.path && a.value === b.value;
+        const kept = post.some((c) => isSession(c) && !pre.some((b) => same(b, c))) ? [] : pre.filter((c) => isSession(c) && post.some((a) => same(a, c)));
+        const fixation = kept.length ? "- [medium] Signing in as “" + cfg.as + "” kept the session cookie " + kept.map((c) => "“" + c.name + "”").join(", ") + " the browser had before signing in, so someone who plants a session id in a visitor's browser may use that session once the visitor signs in (session fixation): check that signing in issues a new session id" : "";
+        const unjudged = (why) => new Error(fixation ? ACCESS_PREFIX + " 1 session id is kept at sign-in\n" + fixation : why);
         const before = await probe(ctx);
-        if (!before.on) throw new Error("Signed in as “" + cfg.as + "”, " + what + " did not answer as signed in (" + before.why + "), so it could not be judged whether the session ends on sign-out.");
+        if (!before.on) throw unjudged("Signed in as “" + cfg.as + "”, " + what + " did not answer as signed in (" + before.why + "), so it could not be judged whether the session ends on sign-out.");
         // The session's cookies, held only here in memory.
-        const kept = await ctx.cookies();
+        const session = await ctx.cookies();
         if (signOut) {
             const r = await ctx.request.post(signOut.toString(), { maxRedirects: 0, failOnStatusCode: false, timeout: 30000 }).catch(() => null);
-            if (!r || r.status() >= 400) throw new Error("Signing out (POST " + cfg.signOut.api + ") answered " + (r ? "HTTP " + r.status() : "nothing") + ", so it could not be judged whether the session ends on sign-out.");
+            if (!r || r.status() >= 400) throw unjudged("Signing out (POST " + cfg.signOut.api + ") answered " + (r ? "HTTP " + r.status() : "nothing") + ", so it could not be judged whether the session ends on sign-out.");
         } else {
             const name = String(cfg.signOut && cfg.signOut.control || "");
             const control = p.getByRole("button", { name, exact: true }).or(p.getByRole("link", { name, exact: true })).first();
             if (!name || !(await control.isVisible().catch(() => false))) await p.goto(base, { waitUntil: "load" }).catch(() => null);
-            if (!name || !(await control.isVisible().catch(() => false))) throw new Error("The “" + name + "” control was not found after signing in as “" + cfg.as + "”, so it could not be judged whether the session ends on sign-out.");
+            if (!name || !(await control.isVisible().catch(() => false))) throw unjudged("The “" + name + "” control was not found after signing in as “" + cfg.as + "”, so it could not be judged whether the session ends on sign-out.");
             await control.click({ timeout: 5000 });
             await p.waitForLoadState("load").catch(() => undefined);
             await p.waitForTimeout(500);
         }
         later = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
-        await later.addCookies(kept);
+        await later.addCookies(session);
         const after = await probe(later);
-        if (!after.on) return;
-        throw new Error(ACCESS_PREFIX + " 1 session may still work after signing out\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (after.status ? accessSent("GET", target.pathname, after.status) : ""));
+        if (!after.on) {
+            if (fixation) throw unjudged("");
+            return;
+        }
+        throw new Error(ACCESS_PREFIX + (fixation ? " 2 session problems" : " 1 session may still work after signing out") + "\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (fixation ? "\n" + fixation : "") + (after.status ? accessSent("GET", target.pathname, after.status) : ""));
     } finally {
         await ctx.close().catch(() => undefined);
         if (later) await later.close().catch(() => undefined);
@@ -106,7 +119,7 @@ export function generateSessionEndSpecs(input: { apis: Array<{ method: string; p
     return [
         {
             title: `“${account.who}” account: the session ends on sign-out`,
-            description: `The “${account.who}” account signs in, checks that ${what} answers as signed in, then ${how}. Its old session cookies, kept only in the script's memory, are tried again in a fresh browser: fails if ${what} still answers as signed in. The cookies are never stored.`,
+            description: `The “${account.who}” account signs in, checks that ${what} answers as signed in, then ${how}. Its old session cookies, kept only in the script's memory, are tried again in a fresh browser: fails if ${what} still answers as signed in. Also fails (medium) if a session cookie from before signing in kept its value (session fixation). The cookies are never stored.`,
             kind: "web",
             category: "Access control",
             type: "security",
@@ -116,7 +129,7 @@ export function generateSessionEndSpecs(input: { apis: Array<{ method: string; p
                 { action: "navigate", url: "/", description: "Start at the home page" },
                 { action: "assert", check: "accessDenied", expected: JSON.stringify(cfg), description: `After signing out, the “${account.who}” account's old session no longer opens ${what}` },
             ],
-            expectedResults: [`After signing out, ${what} is refused to the old session (HTTP 401 or 403, or the sign-in page)`],
+            expectedResults: [`After signing out, ${what} is refused to the old session (HTTP 401 or 403, or the sign-in page)`, "Signing in issues a new session id"],
             testData: {},
             tags: ["security", "access-control", "session"],
             source: { origin: "access-check" },

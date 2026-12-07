@@ -19,10 +19,11 @@ import type { DeviceSession, ScreenSnapshot } from "../device/types.js";
 import { shortestPaths, stepsOf } from "../explore/candidates.js";
 import { cleanAppText } from "../explore/text.js";
 import { appNameOf, DRAFT_ID, MAX_TEST_STEPS } from "../explore/spec-builder.js";
-import { DEFAULT_LIMITS, depthLimits, type MobileAppModel, type RecordedAction } from "../explore/types.js";
+import { DEFAULT_LIMITS, depthLimits, type MobileAppModel, type PhonePlan, type RecordedAction } from "../explore/types.js";
 import { DEPTHS } from "../phone-settings.js";
 import { checkScreenA11y, NOT_CHECKED } from "./a11y.js";
-import { a11yReason, budgetTag, crashHeadline, exploreCrashReason, slowStartReason, TAG_A11Y, TAG_CRASH, TAG_STARTUP } from "./findings.js";
+import type { AppFileResult } from "./app-file.js";
+import { a11yReason, appFileReason, budgetTag, crashHeadline, exploreCrashReason, slowStartReason, TAG_A11Y, TAG_APP_FILE, TAG_CRASH, TAG_STARTUP } from "./findings.js";
 import { clampBudget, formatMs } from "./startup.js";
 import type { ExploreCrash, PhoneQualityPlan, QualityTest, QualityTestKind, ScreenA11y } from "./types.js";
 
@@ -199,6 +200,10 @@ export function qualityTests(found: MobileAppModel, q: PhoneQualityPlan, o: { ap
         add("startup", `The app opens within ${formatMs(b)}`, slowStartReason(q.startup.measure, b, seenWhile), [], { type: "performance", priority: "medium", tags: [TAG_STARTUP, budgetTag(b)], goal: `A cold start of the app shows its first screen within ${formatMs(b)}.`, journey: "App start" });
     }
 
+    if (q.appFile?.length) {
+        add("appFile", "The app file has safe release settings", appFileReason(q.appFile, "Found in the uploaded app file (.apk). Run this test to check the app file again."), [], { type: "security", priority: "medium", tags: [TAG_APP_FILE], goal: "The app file turns off debugging and backups, allows no unencrypted http, opens no part of the app to other apps without a permission, and holds no secret keys.", journey: "App file" });
+    }
+
     for (const s of q.accessibility) {
         if (!s.issues.length) continue;
         const title = `Accessibility of “${s.title}”`;
@@ -210,6 +215,14 @@ export function qualityTests(found: MobileAppModel, q: PhoneQualityPlan, o: { ap
         add("accessibility", title, a11yReason(s, seenWhile), r.steps, { type: "accessibility", priority: "medium", tags: [TAG_A11Y], goal: `“${s.title}” has labels a screen reader can say and touch targets of at least 48 dp.`, journey: s.title });
     }
     return { tests, couldNotWrite };
+}
+
+/** Adds the app file checks to a phone plan and writes its check tests again. Done on the platform, which holds the .apk (a runner explores with the app already on its phone). */
+export function addAppFileChecks(phone: PhonePlan, found: MobileAppModel, r: AppFileResult): void {
+    const q = (phone.quality ??= { crashes: [], accessibility: [], notes: [] });
+    if ("problem" in r) q.notes.push(r.problem);
+    else q.appFile = r.issues;
+    Object.assign(q, qualityTests(found, q, { appPackage: phone.appPackage }));
 }
 
 export { qualityCounts } from "./findings.js";

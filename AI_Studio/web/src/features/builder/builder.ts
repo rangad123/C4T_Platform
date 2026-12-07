@@ -179,6 +179,7 @@ export const RESPONSE_INFO: Record<string, RespInfo> = {
     noExposedFiles: { label: "No sensitive file can be read", path: "none", expected: "none", more: true },
     noInfoDisclosure: { label: "The server does not reveal its software", path: "none", expected: "none", more: true },
     tlsCertificate: { label: "The HTTPS certificate is sound", path: "none", expected: "optional", expectedLabel: "Days before it must not expire", more: true },
+    openRedirect: { label: "No redirect to an outside site", path: "none", expected: "none", more: true },
     latency: { label: "The answer is fast enough", path: "none", expected: "optional", expectedLabel: "Your own limits (optional)", expectedHelp: "For example: p95:1000 p50:400", more: true },
     load: { label: "Stays fast with several users", path: "none", expected: "optional", expectedLabel: "Your own limits (optional)", expectedHelp: "For example: p95:1000 users:10 seconds:10", more: true },
 };

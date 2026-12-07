@@ -196,6 +196,7 @@ The list below is generated from the grammar table (`tests/dsl-unit.test.ts` fai
 - `Expect no sensitive files to be exposed`: No sensitive file can be read.
 - `Expect no software versions to be revealed`: The server does not reveal software versions or list folders.
 - `Expect the HTTPS certificate to be valid for at least 30 days`: The HTTPS certificate is valid and not about to expire (default 14 days).
+- `Expect no redirect to an outside site`: No request of the test is redirected to the outside address it carried in a parameter (open redirect).
 - `Expect the response time to stay within its budget of "p95:800"`: The request before this step answers fast enough, measured on repeated calls. Optional budgets look like p95:1000.
 - `Expect the endpoint to hold up under load within "users:5 seconds:5"`: The GET request before this step holds up with several users at once. Optional limits look like users:5.
 - `Expect the request to be refused`: The request is refused (401, 403, 404 or a redirect). The setting is the JSON the access check takes.

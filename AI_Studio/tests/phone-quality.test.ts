@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../src/config.js";
 import { createLlmClientOrUnavailable, type LlmClient } from "../src/engine/llm/provider.js";
@@ -26,6 +27,7 @@ import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
 import { Worker } from "../src/platform/worker.js";
 import { scriptedPhoneModel, type Intent } from "./fixtures/phone-model.js";
+import { android, axml } from "./fixtures/axml.js";
 
 const FAKE_ADB = path.join(REPO_ROOT, "tests/fixtures/fake-adb.mjs");
 const FAKE_CLI = path.join(REPO_ROOT, "tests/fixtures/fake-taqwright.mjs");
@@ -286,6 +288,25 @@ describe("the AI explores a crashing app through the platform", { timeout: 300_0
         await finished(quiet.body.jobId);
         t = (await testsOf(projectId)).find((x) => x.id === crash.id)!;
         expect(t.validationStatus).toBe("VALIDATED");
+    });
+
+    it("an uploaded app file is checked when the plan comes back: one test that needs a look, high for debugging on", async () => {
+        const project = await newProject("App file", { appPackage: "com.example.inaccessible" });
+        const apk = zipSync({ "AndroidManifest.xml": axml({ name: "manifest", children: [{ name: "application", attrs: [android("debuggable", true), android("allowBackup", false)] }] }) });
+        const up = await server.inject({ method: "POST", url: `/api/projects/${project}/mobile-app/apk?filename=app.apk`, headers: { "content-type": "application/vnd.android.package-archive" }, payload: Buffer.from(apk) });
+        expect(up.statusCode, up.body).toBe(200);
+        const job = await explore(project, "inaccessible", [{ tap: "About" }, { finish: true }]);
+        const plan = (await call("GET", `/api/projects/${project}/plans/${job}`)).body;
+        // The app's screen also has accessibility problems: that check test is in the plan too, its family off.
+        expect(plan.phone.quality.tests.filter((t: { kind: string }) => t.kind === "appFile")).toHaveLength(1);
+        expect(plan.families.find((f: { id: string }) => f.id === "phoneAppFile")).toMatchObject({ count: 1, label: "App file checks" });
+        const created = await call("POST", `/api/projects/${project}/plans/${job}/create`, {});
+        await finished(created.body.jobId);
+        const t = (await testsOf(project)).find((x) => x.title === "The app file has safe release settings")!;
+        expect(t.validationStatus).toBe("NEEDS_REVIEW");
+        expect(t.validationReason).toMatch(/^Phone app file: 1 problem in the app file \(\.apk\)\.\n.*\n- \[high\] The app file allows debugging/);
+        const detail = (await call("GET", `/api/tests/${t.id}`)).body;
+        expect(detail.severity?.severity ?? detail.severity).toBe("high");
     });
 
     it("phone accessibility is opt-in: listed and created only when Accessibility is switched on", async () => {

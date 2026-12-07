@@ -152,7 +152,7 @@ const isPhone = (m: string): boolean => !m.startsWith("+") || (m.replace(/\D/g, 
 const ADDRESS =
     /\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][a-z]+\s+){1,4}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Boulevard|Blvd|Drive|Dr|Court|Ct|Way|Place|Pl|Terrace|Close|Crescent|Parkway|Highway|Square|Row)\b\.?(?:,\s*[A-Z][a-z]+(?:\s[A-Z][a-z]+){0,2})?/g;
 /** API keys in formats that name themselves (Stripe, GitHub, Slack, AWS, Google), with or without a key word before them. */
-const KEY_FORMAT = /\b(?:(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g;
+export const KEY_FORMAT = /\b(?:(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g;
 /**
  * A secret-shaped word (owner 2026-11-24, V9): a password, token or session id written as plain page text, with no key word around it.
  * 8 to 64 characters with a digit, whose case goes from lower to upper at least three times, or twice with a symbol inside

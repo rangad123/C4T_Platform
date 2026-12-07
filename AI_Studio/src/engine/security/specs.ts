@@ -1,7 +1,7 @@
 /**
  * Deterministic passive-security specs (no LLM): a small group of GET-only API-style specs against the
- * application's own origin (headers, cookies, CORS, exposed files, information disclosure and, on https,
- * the TLS certificate). Also classifies a failed security run as an application finding.
+ * application's own origin (headers, cookies, CORS, exposed files, information disclosure, open redirects on crawled
+ * addresses and, on https, the TLS certificate). Also classifies a failed security run as an application finding.
  *
  * Read-only by construction: GET requests only, no credentials sent, no payloads, no state changes.
  * The one unusual request carries a made-up `Origin` header (CORS) and the file probes ask for just the
@@ -11,7 +11,7 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
-import { EXPOSED_FILE_GROUPS, LISTING_PATHS, PROBE_ORIGIN, SECURITY_FAILURE_PREFIX, TLS_WARN_DAYS, isSecurityCheck, securityCheckOf, type SecurityCheck } from "./checks.js";
+import { EXPOSED_FILE_GROUPS, LISTING_PATHS, MAX_REDIRECT_PROBES, PROBE_ORIGIN, PROBE_REDIRECT, REDIRECT_PARAMS, SECURITY_FAILURE_PREFIX, TLS_WARN_DAYS, isSecurityCheck, securityCheckOf, type SecurityCheck } from "./checks.js";
 import { worstTag } from "../health/checks.js";
 
 export interface SecurityGenOptions {
@@ -30,6 +30,34 @@ function homePath(model: AppModel): string {
     });
     const path = home?.path?.split("#")[0];
     return path && path.startsWith("/") ? path : "/";
+}
+
+/** Crawled addresses on the app's own origin with a redirect-like parameter, that parameter set to PROBE_REDIRECT: one per path and name. */
+export function redirectProbes(model: AppModel): string[] {
+    const names = new Set<string>(REDIRECT_PARAMS.map((p) => p.toLowerCase()));
+    const addresses = [
+        ...model.pages.flatMap((p) => [p.url, ...p.links.map((l) => l.href), ...(p.revealedLinks ?? []).map((l) => l.href)].map((a) => [a, model.origin] as const)),
+        ...model.apis.flatMap((a) => (a.examplePath ? [[a.examplePath, a.origin] as const] : [])),
+    ];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const [address, base] of addresses) {
+        let u: URL;
+        try {
+            u = new URL(address, base);
+        } catch {
+            continue;
+        }
+        if (u.origin !== model.origin) continue;
+        for (const name of new Set(u.searchParams.keys())) {
+            if (out.length >= MAX_REDIRECT_PROBES || !names.has(name.toLowerCase()) || seen.has(`${u.pathname}|${name}`)) continue;
+            seen.add(`${u.pathname}|${name}`);
+            const probe = new URL(u.pathname + u.search, model.origin);
+            probe.searchParams.set(name, PROBE_REDIRECT);
+            out.push(probe.pathname + probe.search);
+        }
+    }
+    return out;
 }
 
 const get = (path: string, description: string, headers?: Record<string, string>): Step => ({ action: "request", method: "GET", path, headers, auth: "none", description });
@@ -95,6 +123,16 @@ export function generateSecuritySpecs(model: AppModel, opts: SecurityGenOptions 
         steps: [get(home, `Request ${home} (read-only)`), ...LISTING_PATHS.map((p) => get(p, `Request ${p} (read-only)`)), check("noInfoDisclosure", "No version banners or directory listings")],
         expected: ["No software version in the Server / X-Powered-By headers", "No folder shows a file listing"],
     });
+    const redirects = redirectProbes(model);
+    if (redirects.length) {
+        drafts.push({
+            title: "Links cannot send visitors to an outside site (open redirect)",
+            description: `Sets the "where to go next" parameter of ${redirects.length === 1 ? "an address" : `${redirects.length} addresses`} the crawl found to ${PROBE_REDIRECT} (an address that cannot exist, never contacted) and checks the site does not redirect there. Read-only: ${redirects.length} GET request${redirects.length === 1 ? "" : "s"}, redirects not followed.`,
+            priority: "medium",
+            steps: [...redirects.map((p) => get(p, `Request ${p} (read-only)`)), check("openRedirect", "No redirect to the outside address")],
+            expected: ["The site does not redirect to an address given in the link"],
+        });
+    }
     if (https) {
         drafts.push({
             title: "The HTTPS certificate is valid and not about to expire",

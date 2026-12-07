@@ -7,6 +7,7 @@
  *    compared with the budget (the project's, else the one written into the test, else 5 s).
  *  - Accessibility: a phone accessibility check test (marker `// phone-check: accessibility`) runs on its own; then the screen it ended on is read
  *    and checked (labels, touch targets, duplicate labels).
+ *  - App file: for an app file check test (marker `// phone-check: app-file`), the run's .apk is checked again (app-file.ts).
  *
  * Which test a crash belongs to: the only test of its run when it ran alone (check tests always do); otherwise the tests of that run that did not
  * pass (a crash usually makes the running test fail); when all of them passed, the last one, saying that the test could not be told. A phone that
@@ -16,8 +17,10 @@ import { Adb } from "../device/adb.js";
 import { parseHierarchy } from "../device/uiautomator.js";
 import type { MobileTarget } from "../target.js";
 import type { ScriptInput, ScriptRun } from "../../validation/runner.js";
+import fs from "node:fs";
 import { checkScreenA11y } from "./a11y.js";
-import { a11yReason, crashReason, phoneChecksOf, slowStartReason } from "./findings.js";
+import { appFileChecks } from "./app-file.js";
+import { a11yReason, appFileReason, crashReason, phoneChecksOf, slowStartReason } from "./findings.js";
 import { AppMonitor, LOG_UNREADABLE } from "./monitor.js";
 import { clampBudget, formatMs } from "./startup.js";
 import type { AppCrash, StartupMeasure } from "./types.js";
@@ -129,6 +132,16 @@ export async function withPhoneChecks(o: PhoneRunChecks, runBatch: (scripts: Scr
         if (!startup?.measure) results.set(s.testId, failWith(r, startup?.problem ?? "The start-up time could not be measured."));
         else if (startup.measure.totalMs > budget) results.set(s.testId, failWith(r, slowStartReason(startup.measure, budget)));
         else results.set(s.testId, { ...r, notes: [...(r.notes ?? []), `Start-up: ${formatMs(startup.measure.totalMs)} from a cold start (budget ${formatMs(budget)}).`] });
+    }
+    // App file checks: the .apk decides, on a test that otherwise passed.
+    for (const s of o.scripts) {
+        const r = results.get(s.testId);
+        if (!checks.get(s.testId)!.appFile || !r || r.status !== "passed") continue;
+        const apk = o.target.apkPath;
+        const found = apk ? await appFileChecks(() => fs.readFileSync(apk)) : { problem: "The app file could not be checked: this run has no .apk (upload it under Settings, Mobile app)." };
+        if ("problem" in found) results.set(s.testId, failWith(r, found.problem));
+        else if (found.issues.length) results.set(s.testId, { ...failWith(r, appFileReason(found.issues)), failedStepIndex: -1 });
+        else results.set(s.testId, { ...r, notes: [...(r.notes ?? []), "App file: no problems found in the .apk."] });
     }
     return o.scripts.map((s) => results.get(s.testId) ?? { testId: s.testId, status: "error", durationMs: 0, error: "The run was stopped before this test ran.", failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
 }
