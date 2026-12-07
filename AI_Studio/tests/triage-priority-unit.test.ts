@@ -22,7 +22,7 @@ function facts(over: Partial<PriorityFacts> = {}): PriorityFacts {
         ...over,
     };
 }
-const flag = (f: "DATA_LOSS" | "SECURITY" | "BLOCKS_WORKFLOW" | "WORKAROUND") => ({
+const flag = (f: "DATA_LOSS" | "SECURITY" | "FINANCIAL_LOSS" | "BLOCKS_WORKFLOW" | "WORKAROUND") => ({
     flag: f,
     evidence: [{ type: "bug", id: "b1", field: "actualResult", quote: `quote for ${f}` }],
 });
@@ -85,6 +85,67 @@ describe("the AI view", () => {
         expect(assessPriority(facts({ aiPriority: { priority: "P1", confidence: 49 } })).recommended.priority).toBe("P3");
         expect(assessPriority(facts({ aiCategory: { category: "performance", confidence: 80 } })).category).toBe("performance");
         expect(assessPriority(facts({ aiCategory: { category: "other", confidence: 80 } })).category).toBe("functional");
+    });
+});
+
+describe("blocking or crashing never lowers a filed Critical", () => {
+    it("a blocking bug or a crash filed Critical stays Critical (60, +15 when it blocks)", () => {
+        expect(assessPriority(facts({ severity: "critical", aiFlags: [flag("BLOCKS_WORKFLOW")] })).recommended).toEqual({ severity: "critical", priority: "P0", score: 75 });
+        expect(assessPriority(facts({ severity: "critical", category: "app_freeze" })).recommended).toEqual({ severity: "critical", priority: "P1", score: 60 });
+        // Below High they still raise it to High.
+        expect(assessPriority(facts({ severity: "low", aiFlags: [flag("BLOCKS_WORKFLOW")] })).recommended.severity).toBe("high");
+    });
+});
+
+describe("financial loss", () => {
+    it("is Critical and at least P1 like data loss, and the AI cannot lower it", () => {
+        const a = assessPriority(
+            facts({ severity: "high", aiFlags: [flag("FINANCIAL_LOSS")], aiSeverity: { severity: "high", confidence: 90 }, aiPriority: { priority: "P3", confidence: 90 } }),
+        );
+        expect(a.recommended.severity).toBe("critical");
+        expect(a.recommended.priority).toBe("P1");
+        expect(a.severityReasons[0]).toBe("Critical: financial loss is quoted from the report.");
+        expect(a.factors[0]!.evidence).toEqual(flag("FINANCIAL_LOSS").evidence);
+    });
+});
+
+describe("the priority card's sentences", () => {
+    // Each factor that carries points names them, so the numbers a person reads add up to the score.
+    const named = (a: ReturnType<typeof assessPriority>) =>
+        a.factors.filter((x) => x.points !== 0).map((x) => Number(/(-?\d+) points?\.$/.exec(x.sentence)?.[1]));
+
+    it("every factor with points states them, and they add up to the score", () => {
+        const a = assessPriority(
+            facts({ severity: "high", recurrenceCount: 1, aiFlags: [flag("BLOCKS_WORKFLOW"), flag("WORKAROUND")], aiSeverity: { severity: "medium", confidence: 60 } }),
+        );
+        expect(a.factors.map((x) => x.points)).toEqual([40, -20, 15, 10, -10]);
+        expect(named(a)).toEqual([40, -20, 15, 10, -10]);
+        expect(a.recommended.score).toBe(35);
+        expect(a.priorityReasons).toEqual(["35 points give P2."]);
+    });
+
+    it("says what the points give and what moved the priority from there", () => {
+        const ai = assessPriority(facts({ severity: "high", aiFlags: [flag("WORKAROUND")], aiPriority: { priority: "P1", confidence: 70 } }));
+        expect(ai.recommended).toMatchObject({ score: 30, priority: "P1" });
+        expect(ai.priorityReasons).toEqual(["30 points give P2.", "The AI's view (70%) makes it P1."]);
+        // The card lists the factors, then the reasons: an override is said once, as a reason.
+        expect(ai.factors.map((x) => x.code)).toEqual(["SEVERITY_BASE", "WORKAROUND"]);
+        const floor = assessPriority(facts({ severity: "high", aiFlags: [flag("DATA_LOSS")], aiSeverity: { severity: "low", confidence: 90 } }));
+        expect(floor.recommended).toMatchObject({ severity: "critical", priority: "P1", score: 60 });
+        expect(floor.priorityReasons).toEqual(["60 points give P1."]);
+        const raised = assessPriority(facts({ severity: "low", aiFlags: [flag("SECURITY")], aiPriority: { priority: "P3", confidence: 90 } }));
+        expect(raised.priorityReasons).toEqual(["60 points give P1.", "The AI's view (90%) makes it P3.", "A security risk keeps it at P1 or above."]);
+        expect(raised.factors.filter((x) => raised.priorityReasons.includes(x.sentence))).toEqual([]);
+    });
+
+    it("the AI's severity view names the one case that applies", () => {
+        const view = (over: Partial<PriorityFacts>) => assessPriority(facts(over)).factors.find((x) => x.code === "AI_VIEW")!.sentence;
+        expect(view({ severity: "high", aiSeverity: { severity: "high", confidence: 80 } })).toBe("The AI's view: High, 80%; it agrees with the report: 0 points.");
+        expect(view({ aiFlags: [flag("DATA_LOSS")], aiSeverity: { severity: "low", confidence: 80 } })).toBe("The AI's view: Low, 80%; data loss keeps it Critical: 0 points.");
+        expect(view({ aiFlags: [flag("FINANCIAL_LOSS")], aiSeverity: { severity: "high", confidence: 80 } })).toBe("The AI's view: High, 80%; financial loss keeps it Critical: 0 points.");
+        expect(view({ category: "security", aiSeverity: { severity: "low", confidence: 80 } })).toBe("The AI's view: Low, 80%; the security risk keeps it Critical: 0 points.");
+        expect(view({ severity: "high", aiSeverity: { severity: "medium", confidence: 55 } })).toBe("The AI's view: Medium, 55%; severity becomes Medium: -20 points.");
+        expect(view({ aiSeverity: { severity: "critical", confidence: 40 } })).toBe("The AI's view: Critical, 40%; below 50% confidence, so it changes nothing: 0 points.");
     });
 });
 

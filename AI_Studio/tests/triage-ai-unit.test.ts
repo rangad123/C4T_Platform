@@ -140,6 +140,17 @@ describe("analyseWithAi", () => {
         expect(r.items.impact!.value.flags!.map((f) => f.flag)).toEqual(["DATA_LOSS"]);
     });
 
+    it("asks for and keeps a financial-loss flag (money, balances or paid quota wrong) quoted from the report", async () => {
+        const money: AiInput = { reports: [{ ...input.reports[0]!, actualResult: "The wallet balance is not reduced after the withdrawal." }] };
+        const answer = {
+            IMPACT: item({ text: "Users keep withdrawn money.", areas: ["wallet"], flags: [{ flag: "FINANCIAL_LOSS", evidence: { type: "bug", id: "b1", field: "actualResult", quote: "balance is not reduced" } }] }),
+        };
+        const { llm, prompts } = scripted([JSON.stringify(answer)]);
+        const r = await analyseWithAi(llm, money, ["impact"]);
+        expect(prompts[0]!.system).toContain('"FINANCIAL_LOSS"');
+        expect(r.items.impact!.value.flags!.map((f) => f.flag)).toEqual(["FINANCIAL_LOSS"]);
+    });
+
     it("fences the data so it cannot close or reopen the fence", async () => {
         const { llm, prompts } = scripted([JSON.stringify(good)]);
         const hostile: AiInput = {

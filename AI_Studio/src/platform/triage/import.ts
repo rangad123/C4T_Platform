@@ -183,7 +183,8 @@ export async function commitImport(sql: Sql, projectId: string, filename: string
         // The file's values replace the stored ones; a value the file leaves empty (or has no column for) keeps what the bug has.
         let changed = await store.updateText(projectId, id, Object.fromEntries(Object.entries(text).filter(([, v]) => v !== null)) as typeof text);
         for (const [col, v] of Object.entries({ severity, priority, category })) {
-            if (v && v !== existing[col]) changed = (await tx.run(`UPDATE triage_bugs SET ${col} = ?, updated_at = ? WHERE id = ?`, v, new Date().toISOString(), id), true);
+            // Only a value the sheet changed replaces the bug's: re-importing the same file keeps people's triage decisions.
+            if (v && v !== existing[`filed_${col}`]) changed = (await tx.run(`UPDATE triage_bugs SET ${col} = ?, filed_${col} = ?, updated_at = ? WHERE id = ?`, v, v, new Date().toISOString(), id), true);
         }
         if (changed) updated++;
         else skipped++;

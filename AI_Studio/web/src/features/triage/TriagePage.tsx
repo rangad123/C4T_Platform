@@ -42,8 +42,9 @@ const INVALID = "not_a_bug,needs_info";
 
 const PRIORITY_TONE: Record<Priority, Tone> = { P0: "danger", P1: "warning", P2: "info", P3: "neutral" };
 
-const TABS: Array<{ key: TriageTab; label: string }> = [
-    { key: "all", label: "All bugs" },
+const TABS: Array<{ key: TriageTab; label: string; note?: string }> = [
+    { key: "all", label: "Bugs", note: "Every bug, with its category, severity and priority as filed." },
+    { key: "triaged", label: "Triaged bugs", note: "The bugs the AI has analysed, with their current category, severity and priority." },
     { key: "needsReview", label: "Needs review" },
     { key: "duplicates", label: "Duplicates" },
     { key: "critical", label: "Critical" },
@@ -65,7 +66,10 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
     const page = Math.max(1, Number(query.get("page")) || 1);
     const filters = Object.fromEntries(FILTER_KEYS.map((k) => [k, query.get(k) ?? undefined]));
     const summary = useFetch<TriageSummary>(`${triagePath(id)}/summary`);
-    const list = useFetch<{ items: BugRow[]; total: number }>(`${triagePath(id)}/bugs${queryString({ ...filters, tab, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })}`);
+    // Bugs and Triaged bugs are the server's "all" tab in its filed or triaged view.
+    const view = tab === "all" ? "filed" : tab === "triaged" ? "triaged" : undefined;
+    const list = useFetch<{ items: BugRow[]; total: number }>(`${triagePath(id)}/bugs${queryString({ ...filters, tab: view ? "all" : tab, view, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })}`);
+    const note = TABS.find((t) => t.key === tab)?.note;
     const [dialog, setDialog] = useState<"import" | "add" | null>(null);
     const [reportError, setReportError] = useState<string | null>(null);
     const [search, setSearch] = useState(query.get("q") ?? "");
@@ -209,6 +213,7 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                                         <FilterSelect name="category" label="Category" value={query.get("category")} options={CATEGORIES.map((v) => [v, CATEGORY_WORDS[v]])} onPick={replace} />
                                         <FilterSelect name="status" label="Status" value={query.get("status")} options={[...BUG_STATUSES.map((v) => [v, STATUS_WORDS[v]] as [string, string]), [INVALID, "Not a bug or needs info"]]} onPick={replace} />
                                     </div>
+                                    {note && <p className="t-meta tri-note" data-testid="tab-note">{note}</p>}
                                     {query.get("assignee") === "none" && (
                                         <p className="t-meta tri-note">
                                             Showing bugs with nobody assigned. <a href={hrefWith({ assignee: null })}>Show everyone’s</a>
@@ -332,7 +337,7 @@ function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<
                             <th scope="col">Priority</th>
                             <th scope="col">Assigned to</th>
                             <th scope="col">Status</th>
-                            <th scope="col">AI confidence</th>
+                            <th scope="col">Confidence</th>
                         </tr>
                     </thead>
                     <tbody>

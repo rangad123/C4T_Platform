@@ -41,14 +41,14 @@ const ANALYSIS = {
     INVESTIGATION: item({ steps: ["Check the click handler."] }),
 };
 
-/** Answers the analyse prompt with ANALYSIS and the compare prompt with `verdicts`; records every prompt. */
-function scripted(verdicts: unknown[] = []) {
+/** Answers the analyse prompt with `analysis` and the compare prompt with `verdicts`; records every prompt. */
+function scripted(verdicts: unknown[] = [], analysis: unknown = ANALYSIS) {
     const calls: { system: string; prompt: string }[] = [];
     const llm = {
         modelName: "scripted",
         async text(args: { system: string; prompt: string }) {
             calls.push(args);
-            return JSON.stringify(args.system.includes('"verdicts"') ? { verdicts } : ANALYSIS);
+            return JSON.stringify(args.system.includes('"verdicts"') ? { verdicts } : analysis);
         },
     } as unknown as LlmClient;
     return { llm, calls };
@@ -77,6 +77,28 @@ describe("analyseBug", () => {
         expect(r.category).toBe("functional");
         expect(r.rootCause).toBe("The pay handler is not bound.");
         expect(r.recommendations.find((x) => x.kind === "impact")!.value).toMatchObject({ flags: ["data_loss"] });
+    });
+
+    it("a severity or priority the AI's view decided shows the AI's own confidence; one the rules decided shows the rules' confidence", async () => {
+        // No flags: the filed Medium is moved to High by the AI (80%), and 40 points give P2, which the AI (60%) agrees with.
+        const { IMPACT: _impact, ...noFlags } = ANALYSIS;
+        const agreed = await analyseBug(input({ llm: scripted([], { ...noFlags, SEVERITY: item({ severity: "HIGH" }, 80), PRIORITY: item({ priority: "P2" }, 60) }).llm, bug: bug({ id: "b1", number: 1, severity: "medium" }) }));
+        const rec = (r: typeof agreed, kind: string) => r.recommendations.find((x) => x.kind === kind)!;
+        expect([agreed.severity, agreed.priority]).toEqual(["high", "P2"]);
+        expect(rec(agreed, "severity").confidence).toBe(80);
+        expect(rec(agreed, "priority").confidence).toBe(60);
+        expect(rec(agreed, "priority").rationale).toBe("40 points give P2. The AI said: Because.");
+        // DATA_LOSS keeps it Critical against the AI's High: the rules decided, so the AI's 80% is not shown as the suggestion's.
+        const kept = await analyseBug(input({ llm: scripted().llm }));
+        expect(kept.severity).toBe("critical");
+        expect(rec(kept, "severity").confidence).toBe(kept.aiConfidence);
+        expect(rec(kept, "priority").confidence).toBe(kept.aiConfidence);
+        expect(kept.aiConfidence).not.toBe(80);
+        // The card names who decided: the AI where its view gave the value, the triage rules where they overruled it.
+        expect([rec(agreed, "severity").model, rec(agreed, "priority").model]).toEqual(["scripted", "scripted"]);
+        expect([rec(kept, "severity").model, rec(kept, "priority").model]).toEqual([null, null]);
+        // 60 points give P1; the AI's P2 (80%) moves it, then data loss keeps it at P1.
+        expect(rec(kept, "priority").rationale).toBe("60 points give P1. The AI's view (80%) makes it P2. Data loss keeps it at P1 or above. The AI said: Because.");
     });
 
     it("an option that is off is not asked of the AI and not returned", async () => {

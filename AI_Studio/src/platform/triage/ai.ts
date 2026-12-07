@@ -64,7 +64,7 @@ const word = <const T extends readonly [string, ...string[]]>(values: T) => z.pr
 const lower = <T extends string>(v: string) => v.toLowerCase() as T;
 const quotedRef = evidenceRefSchema.extend({ quote: z.string().min(1).max(300) });
 const SEVERITY = word(["CRITICAL", "HIGH", "MEDIUM", "LOW"]).transform((v) => lower<Severity>(v));
-const IMPACT_FLAGS = ["DATA_LOSS", "SECURITY", "BLOCKS_WORKFLOW", "WORKAROUND"] as const;
+const IMPACT_FLAGS = ["DATA_LOSS", "SECURITY", "FINANCIAL_LOSS", "BLOCKS_WORKFLOW", "WORKAROUND"] as const;
 export type ImpactFlag = (typeof IMPACT_FLAGS)[number];
 
 const values = {
@@ -83,7 +83,7 @@ const values = {
             .optional(),
         flags: z
             .array(z.object({ flag: word(IMPACT_FLAGS), evidence: quotedRef }))
-            .max(4)
+            .max(5)
             .optional(),
     }),
     severity: z.object({ severity: SEVERITY }),

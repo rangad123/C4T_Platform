@@ -85,6 +85,23 @@ describe("triage import: adding and updating", () => {
         db.close();
     });
 
+    it("keeps a person's triage decision when the same file is imported again, and takes a value the sheet changed", async () => {
+        const db = new Db(":memory:");
+        const t = new Date().toISOString();
+        db.run("INSERT INTO users (id, email, created_at) VALUES ('u', 'u@example.test', ?)", t);
+        db.run("INSERT INTO projects (id, owner_id, name, created_at, updated_at, project_type) VALUES ('p', 'u', 'P', ?, ?, 'triage')", t, t);
+        const map = (file: string) => previewImport("b.csv", csv(file)).mapping;
+        const file = "Key,Title,Severity,Priority\nSHOP-1,Cart empties,High,P2\n";
+        await commitImport(db.sql, "p", "b.csv", csv(file), map(file), null);
+        db.run("UPDATE triage_bugs SET severity = 'critical', priority = 'P0'"); // a person's decision
+        expect(await commitImport(db.sql, "p", "b.csv", csv(file), map(file), null)).toMatchObject({ updated: 0, skipped: 1 });
+        expect(db.get("SELECT severity, priority, filed_severity, filed_priority FROM triage_bugs")).toEqual({ severity: "critical", priority: "P0", filed_severity: "high", filed_priority: "P2" });
+        const changed = "Key,Title,Severity,Priority\nSHOP-1,Cart empties,Low,P2\n";
+        expect(await commitImport(db.sql, "p", "b.csv", csv(changed), map(changed), null)).toMatchObject({ updated: 1 });
+        expect(db.get("SELECT severity, priority, filed_severity, filed_priority FROM triage_bugs")).toEqual({ severity: "low", priority: "P0", filed_severity: "low", filed_priority: "P2" });
+        db.close();
+    });
+
     it("keeps a bug's text that a later file leaves out or leaves empty", async () => {
         const db = new Db(":memory:");
         const t = new Date().toISOString();

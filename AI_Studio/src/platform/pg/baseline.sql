@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-80 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 80;
+-- Equal to SQLite migration slots 1-81 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 81;
 -- later slots are written in the portable subset. tests/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -2103,6 +2103,9 @@ CREATE TABLE triage_bugs (
     created_by TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    filed_category TEXT,
+    filed_severity TEXT,
+    filed_priority TEXT,
     UNIQUE (project_id, number)
 );
 CREATE INDEX idx_triage_bugs_ref ON triage_bugs (project_id, external_ref);

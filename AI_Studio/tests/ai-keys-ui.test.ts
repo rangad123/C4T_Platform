@@ -202,11 +202,14 @@ describe("Settings, AI keys (stand-ins)", () => {
         const org = sec.locator('[data-testid="ai-key"][data-key="k-org"]');
         await pwExpect(org.getByText("Organisational", { exact: true })).toBeVisible();
         await pwExpect(org.getByRole("button", { name: /Change|Remove/ })).toHaveCount(0);
-        await org.getByRole("button", { name: "Use Crowd4Test main for my AI work" }).click();
+        await pwExpect(org.getByRole("button", { name: "Set Crowd4Test main as my default AI key" })).toHaveText("Set as default");
+        await org.getByRole("button", { name: "Set Crowd4Test main as my default AI key" }).click();
         await pwExpect(org).toHaveAttribute("data-chosen", "true");
+        await pwExpect(org.getByText("Default", { exact: true })).toBeVisible();
+        await pwExpect(org.getByRole("button", { name: /as my default AI key/ })).toHaveCount(0);
         await pwExpect(sec.getByTestId("ai-chosen")).toContainText("Crowd4Test main");
         // Back to their own key, then remove it: the page says the AI work stops.
-        await sec.getByRole("button", { name: "Use Mine for my AI work" }).click();
+        await sec.getByRole("button", { name: "Set Mine as my default AI key" }).click();
         const mine = sec.locator('[data-testid="ai-key"][data-key="k-mine"]');
         await mine.getByRole("button", { name: "Remove Mine…" }).click();
         await pwExpect(mine.getByText("Your AI work stops until you choose another key.")).toBeVisible();
@@ -367,7 +370,7 @@ describe("against the real routes", () => {
         await sam.goto(`${BASE}/#/settings?section=ai-keys`);
         const mine = sam.getByTestId("ai-keys").getByTestId("ai-key").filter({ hasText: "Crowd4Test main" });
         await pwExpect(mine).toHaveAttribute("data-kind", "organisational");
-        await mine.getByRole("button", { name: "Use Crowd4Test main for my AI work" }).click();
+        await mine.getByRole("button", { name: "Set Crowd4Test main as my default AI key" }).click();
         await pwExpect(mine).toHaveAttribute("data-chosen", "true");
         await pwExpect(sam.getByTestId("org-keys")).toHaveCount(0);
 

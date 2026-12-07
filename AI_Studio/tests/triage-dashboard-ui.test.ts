@@ -29,7 +29,7 @@ const ALL_ON = { description: true, category: true, duplicates: true, severity: 
 const baseSummary = () => ({
     tiles: { total: 30, critical: 4, high: 6, medium: 9, low: 5, duplicates: 3, awaitingApproval: 7 },
     insights: { fixNow: 4, duplicates: 3, invalid: 2, deferred: 5, awaiting: 7 },
-    tabs: { all: 30, needsReview: 7, duplicates: 3, critical: 4, defer: 5 },
+    tabs: { all: 30, triaged: 20, needsReview: 7, duplicates: 3, critical: 4, defer: 5 },
     newOrChanged: 12,
     lastAnalysisAt: null as string | null,
     run: null,
@@ -161,12 +161,14 @@ describe("Bug Triage dashboard", () => {
         await visit(`#/projects/${pid}`);
         await pwExpect(page.getByTestId("bug-table").locator("tbody tr")).toHaveCount(25);
         expect(lastBugs().get("tab")).toBe("all");
+        expect(lastBugs().get("view")).toBe("filed");
         expect(lastBugs().get("limit")).toBe("25");
         expect(lastBugs().get("offset")).toBe("0");
 
         await page.getByRole("navigation", { name: "Bug lists" }).getByRole("link", { name: /Needs review/ }).click();
         await pwExpect.poll(hash).toBe(`#/projects/${pid}/triage?tab=needsReview`);
         await pwExpect.poll(() => lastBugs().get("tab")).toBe("needsReview");
+        expect(lastBugs().get("view")).toBeNull();
 
         await page.getByLabel("Severity").selectOption("critical");
         await pwExpect.poll(hash).toContain("severity=critical");
@@ -191,6 +193,25 @@ describe("Bug Triage dashboard", () => {
         await pwExpect(page.getByLabel("Priority")).toHaveValue("P0");
         await pwExpect.poll(() => lastBugs().get("tab")).toBe("critical");
         expect(lastBugs().get("priority")).toBe("P0");
+    });
+
+    it("lists Bugs (as filed) and Triaged bugs (analysed, current values) first, each with its count and a line saying which values it shows", async () => {
+        await visit(`#/projects/${pid}`);
+        const lists = page.getByRole("navigation", { name: "Bug lists" }).getByRole("link");
+        await pwExpect(lists).toHaveText(["Bugs30", "Triaged bugs20", "Needs review7", "Duplicates3", "Critical4", "Defer (next release)5"]);
+        await pwExpect(lists.first()).toHaveAttribute("aria-current", "page");
+        await pwExpect(page.getByTestId("tab-note")).toHaveText("Every bug, with its category, severity and priority as filed.");
+        // The column shows the blended confidence of the rules and the AI, so it is not called the AI's.
+        await pwExpect(page.getByTestId("bug-table").locator("thead th").last()).toHaveText("Confidence");
+        await lists.nth(1).click();
+        await pwExpect.poll(hash).toBe(`#/projects/${pid}/triage?tab=triaged`);
+        await pwExpect.poll(() => lastBugs().get("view")).toBe("triaged");
+        expect(lastBugs().get("tab")).toBe("all");
+        await pwExpect(page.getByTestId("tab-note")).toHaveText("The bugs the AI has analysed, with their current category, severity and priority.");
+        // The filters go to the same view.
+        await page.getByLabel("Severity").selectOption("high");
+        await pwExpect.poll(() => lastBugs().get("severity")).toBe("high");
+        expect(lastBugs().get("view")).toBe("triaged");
     });
 
     it("pages by 25", async () => {
@@ -276,7 +297,7 @@ describe("Bug Triage dashboard", () => {
     });
 
     it("with no bugs, offers the two ways to bring them in", async () => {
-        summary.tabs = { all: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
+        summary.tabs = { all: 0, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
         await visit(`#/projects/${pid}`);
         const empty = page.locator(".empty", { hasText: "No bugs yet" });
         await pwExpect(empty.getByRole("button", { name: "Import bugs (CSV / XLSX)" })).toBeVisible();
@@ -344,6 +365,15 @@ describe("Bug Triage dashboard against the real triage routes", () => {
         await dialog.getByRole("button", { name: "Done" }).click();
         await pwExpect(page.getByTestId("bug-table").locator("tbody tr")).toHaveCount(3);
         await pwExpect(page.getByTestId("triage-tiles").locator(".tri-tile", { hasText: "Total bugs" }).locator(".num")).toHaveText("3");
+
+        // The AI analysed one bug and filled its empty severity: Bugs still shows it as filed, Triaged bugs shows only it, with the AI's value.
+        platform.db.run("UPDATE triage_bugs SET analysed_hash = content_hash, status = 'ai_analysed', severity = 'high' WHERE project_id = ? AND title = 'Search is slow'", id);
+        await visit(`#/projects/${id}`);
+        const slow = page.getByTestId("bug-table").locator("tbody tr", { hasText: "Search is slow" });
+        await pwExpect(slow.locator("td").nth(3)).toHaveText("—");
+        await page.getByRole("navigation", { name: "Bug lists" }).getByRole("link", { name: /Triaged bugs/ }).click();
+        await pwExpect(page.getByTestId("bug-table").locator("tbody tr")).toHaveCount(1);
+        await pwExpect(slow.locator("td").nth(3)).toHaveText("High");
         await pwExpect(page.getByRole("navigation", { name: "Project sections" }).getByRole("link")).toHaveText(["Bug Triage", "Settings"]);
     });
 });

@@ -16,7 +16,7 @@ import type { AiInput, AiReport, EvidenceRef } from "./evidence.js";
 import { extractFacts, type ReportFacts, type TriageBugText } from "./extract.js";
 import { CONTEXT_MAX, CONTEXT_TEXT_MAX } from "./history-constants.js";
 import type { LiveStep } from "./live.js";
-import { assessPriority } from "./priority.js";
+import { AI_MIN_CONFIDENCE, assessPriority } from "./priority.js";
 import { compareVerdicts, scoreDeterministic, stepsFingerprint, type MatchFacts, type MatchSignalName, type Verdict } from "./score.js";
 import { bugRef, type BugStatus, type Category, type MatchKind, type Person, type Priority, type RecommendationKind, type Severity, type TriageOption, type TriageSettings } from "./types.js";
 
@@ -305,24 +305,26 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
         recs.at(-1)!.evidence.push(...(roles ?? []).map((r) => r.evidence), ...(flags ?? []).map((f) => f.evidence));
     }
     fromAi("classification", items.classification?.value ?? {});
+    // The card shows one confidence: the AI's own when its view gave the value, else the model's (report completeness and the AI's mean).
+    const sure = (ai: { confidence: number } | undefined, same: boolean) => (ai && same && ai.confidence >= AI_MIN_CONFIDENCE ? ai.confidence : assessment.confidence.value);
     if (on.severity) {
         recs.push({
             kind: "severity",
             value: { severity: assessment.recommended.severity },
             rationale: assessment.severityReasons.join(" "),
             evidence: [...(assessment.factors[0]?.evidence ?? []), ...(items.severity?.evidence ?? [])],
-            confidence: assessment.confidence.value,
-            ...(items.severity ? aiTag : { model: null, promptVersion: null }),
+            confidence: sure(items.severity, items.severity?.value.severity === assessment.recommended.severity),
+            ...(items.severity?.value.severity === assessment.recommended.severity ? aiTag : { model: null, promptVersion: null }),
         });
     }
     if (on.priority) {
         recs.push({
             kind: "priority",
             value: { priority: assessment.recommended.priority, factors: assessment.factors.map((f) => f.sentence) },
-            rationale: `${assessment.recommended.score} points give ${assessment.recommended.priority}${items.priority ? `; the AI said: ${items.priority.rationale}` : "."}`,
+            rationale: [...assessment.priorityReasons, ...(items.priority ? [`The AI said: ${items.priority.rationale}`] : [])].join(" "),
             evidence: [...assessment.factors.flatMap((f) => f.evidence), ...(items.priority?.evidence ?? [])],
-            confidence: assessment.confidence.value,
-            ...(items.priority ? aiTag : { model: null, promptVersion: null }),
+            confidence: sure(items.priority, items.priority?.value.priority === assessment.recommended.priority),
+            ...(items.priority?.value.priority === assessment.recommended.priority ? aiTag : { model: null, promptVersion: null }),
         });
     }
     fromAi("root_cause", items.root_cause?.value ?? {});

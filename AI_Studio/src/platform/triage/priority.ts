@@ -4,7 +4,8 @@
  *
  * Crowd4Test weighs an issue of several reports with linked test executions; a Bug Triage bug is one report with no executions, no
  * attachments and no reproducibility field, so the reach, execution, evidence and reproducibility weights have nothing to read and
- * are left out. The rest is as Crowd4Test has it.
+ * are left out. Two changes from Crowd4Test: financial loss counts like data loss, and blocking or crashing raises the filed severity
+ * to High but never lowers a filed Critical.
  */
 import type { EvidenceRef } from "./evidence.js";
 import type { ImpactFlag } from "./ai.js";
@@ -63,9 +64,11 @@ export interface PriorityFactor {
 export interface PriorityAssessment {
     recommended: { severity: Severity; priority: Priority; score: number };
     confidence: { value: number; reasons: string[] };
-    /** Points add up exactly to recommended.score. */
+    /** Points add up exactly to recommended.score; every factor with points names them in its sentence. */
     factors: PriorityFactor[];
     severityReasons: string[];
+    /** What the points give, then what moved the priority from there. */
+    priorityReasons: string[];
     /** The AI's classification when confident, else the bug's own category; null when neither exists. */
     category: Category | null;
     effective: { severity: Severity; priority: Priority; category: Category | null; source: "human" | "engine" };
@@ -85,23 +88,32 @@ export function bandOf(score: number): Priority {
 const bugRef = (bugId: string, field: string): EvidenceRef => ({ type: "bug", id: bugId, field });
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const flagOf = (f: PriorityFacts, flag: ImpactFlag) => f.aiFlags.find((x) => x.flag === flag) ?? null;
+const pts = (n: number) => `${n} ${Math.abs(n) === 1 ? "point" : "points"}`;
 
 // ─── Severity ────────────────────────────────────────────────────────────────
+
+const LOCK_WORDS = {
+    security: { severity: "the security risk keeps it Critical", priority: "A security risk keeps it at P1 or above." },
+    dataLoss: { severity: "data loss keeps it Critical", priority: "Data loss keeps it at P1 or above." },
+    money: { severity: "financial loss keeps it Critical", priority: "Financial loss keeps it at P1 or above." },
+};
 
 function severityOf(f: PriorityFacts) {
     const reasons: string[] = [];
     const securityFlag = flagOf(f, "SECURITY");
     const dataLossFlag = flagOf(f, "DATA_LOSS");
+    const moneyFlag = flagOf(f, "FINANCIAL_LOSS");
     const blockFlag = flagOf(f, "BLOCKS_WORKFLOW");
     const filedSecurity = f.category === "security";
     const crash = f.category === "crash" || f.category === "app_freeze";
     const security = filedSecurity || securityFlag !== null;
-    const dataLoss = dataLossFlag !== null;
     const blocks = blockFlag !== null;
+    // What keeps this bug Critical and at least P1 whatever the AI says (the card's words for each); null when nothing does.
+    const lock = security ? LOCK_WORDS.security : dataLossFlag ? LOCK_WORDS.dataLoss : moneyFlag ? LOCK_WORDS.money : null;
 
     let rule: Severity;
     let ruleEvidence: EvidenceRef[] = [];
-    if (security || dataLoss || (crash && blocks)) {
+    if (lock || (crash && blocks)) {
         rule = "critical";
         if (filedSecurity) {
             reasons.push("Critical: filed as a security defect.");
@@ -112,11 +124,15 @@ function severityOf(f: PriorityFacts) {
         } else if (dataLossFlag) {
             reasons.push("Critical: data loss is quoted from the report.");
             ruleEvidence = dataLossFlag.evidence;
+        } else if (moneyFlag) {
+            reasons.push("Critical: financial loss is quoted from the report.");
+            ruleEvidence = moneyFlag.evidence;
         } else {
             reasons.push("Critical: the app crashes or freezes and this blocks the workflow.");
             ruleEvidence = [bugRef(f.bugId, "category")];
         }
-    } else if (blocks || crash) {
+    } else if ((blocks || crash) && f.severity !== "critical") {
+        // Raises to High; a bug filed Critical keeps the filed severity below.
         rule = "high";
         if (blockFlag) {
             reasons.push("High: the report says it blocks the workflow.");
@@ -142,12 +158,12 @@ function severityOf(f: PriorityFacts) {
     const ai = f.aiSeverity;
     if (ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.severity !== rule) {
         const lowers = SEVERITY_RANK[ai.severity] < SEVERITY_RANK[rule];
-        if (!(lowers && (security || dataLoss))) {
+        if (!(lowers && lock)) {
             severity = ai.severity;
             reasons.push(`${lowers ? "Lowered" : "Raised"} to ${SEVERITY_LABEL[severity]} by the AI (${ai.confidence}%).`);
         }
     }
-    return { rule, severity, reasons, ruleEvidence, blocks, security, dataLoss, filedSecurity };
+    return { rule, severity, reasons, ruleEvidence, blocks, lock };
 }
 
 // ─── Assessment ──────────────────────────────────────────────────────────────
@@ -160,7 +176,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
 
     add({
         code: "SEVERITY_BASE",
-        sentence: `Severity ${SEVERITY_LABEL[sev.rule]} from the report: ${SEVERITY_BASE[sev.rule]} points.`,
+        sentence: `Severity ${SEVERITY_LABEL[sev.rule]} from the report: ${pts(SEVERITY_BASE[sev.rule])}.`,
         points: SEVERITY_BASE[sev.rule],
         source: "report",
         evidence: sev.ruleEvidence,
@@ -174,10 +190,12 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
             ? `severity becomes ${SEVERITY_LABEL[sev.severity]}`
             : f.aiSeverity.confidence < AI_MIN_CONFIDENCE
               ? `below ${AI_MIN_CONFIDENCE}% confidence, so it changes nothing`
-              : "it agrees with the report, or security or data loss keeps it Critical";
+              : f.aiSeverity.severity === sev.rule
+                ? "it agrees with the report"
+                : sev.lock!.severity;
         add({
             code: "AI_VIEW",
-            sentence: `The AI's view: ${SEVERITY_LABEL[f.aiSeverity.severity]}, ${f.aiSeverity.confidence}%; ${effect}.`,
+            sentence: `The AI's view: ${SEVERITY_LABEL[f.aiSeverity.severity]}, ${f.aiSeverity.confidence}%; ${effect}: ${pts(points)}.`,
             points,
             source: "ai",
             evidence: [],
@@ -185,12 +203,12 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     }
 
     const blockFlag = flagOf(f, "BLOCKS_WORKFLOW");
-    if (blockFlag) add({ code: "WORKFLOW_BLOCKED", sentence: "Blocks the workflow.", points: BLOCKAGE_POINTS, source: "ai", evidence: blockFlag.evidence });
+    if (blockFlag) add({ code: "WORKFLOW_BLOCKED", sentence: `Blocks the workflow: ${pts(BLOCKAGE_POINTS)}.`, points: BLOCKAGE_POINTS, source: "ai", evidence: blockFlag.evidence });
 
     if (f.recurrenceCount > 0) {
         add({
             code: "HISTORY_RETURNED",
-            sentence: `History: came back (reopened or returned after a fix) ${plural(f.recurrenceCount, "time")}.`,
+            sentence: `Came back (reopened or returned after a fix) ${plural(f.recurrenceCount, "time")}: ${pts(HISTORY_RETURN_POINTS)}.`,
             points: HISTORY_RETURN_POINTS,
             source: "history",
             evidence: [],
@@ -201,7 +219,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     if (workaround && sev.severity !== "critical") {
         add({
             code: "WORKAROUND",
-            sentence: "A workaround is quoted from the report.",
+            sentence: `A workaround is quoted from the report: ${pts(WORKAROUND_POINTS)}.`,
             points: WORKAROUND_POINTS,
             source: "ai",
             evidence: workaround.evidence,
@@ -210,26 +228,16 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
 
     const score = factors.reduce((s, x) => s + x.points, 0);
     let priority = bandOf(score);
+    const priorityReasons = [`${pts(score)} give ${priority}.`];
+    // The two overrides below set the priority instead of adding points, so they are reasons, not factors (the card shows both lists).
     const aiP = f.aiPriority;
     if (aiP && aiP.confidence >= AI_MIN_CONFIDENCE && aiP.priority !== priority) {
-        add({
-            code: "AI_PRIORITY",
-            sentence: `The AI's view: ${aiP.priority}, ${aiP.confidence}%; priority becomes ${aiP.priority} (0 points).`,
-            points: 0,
-            source: "ai",
-            evidence: [],
-        });
         priority = aiP.priority;
+        priorityReasons.push(`The AI's view (${aiP.confidence}%) makes it ${priority}.`);
     }
-    if ((sev.security || sev.dataLoss) && PRIORITY_RANK[priority] > PRIORITY_RANK.P1) {
+    if (sev.lock && PRIORITY_RANK[priority] > PRIORITY_RANK.P1) {
         priority = "P1";
-        add({
-            code: "FLOOR_SECURITY_DATA_LOSS",
-            sentence: "Security or data loss: priority is at least P1 whatever the points (0 points).",
-            points: 0,
-            source: sev.filedSecurity ? "report" : "ai",
-            evidence: [],
-        });
+        priorityReasons.push(sev.lock.priority);
     }
 
     const category = categoryOf(f);
@@ -239,6 +247,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
         confidence: confidenceOf(f),
         factors,
         severityReasons: sev.reasons,
+        priorityReasons,
         category,
         effective: {
             severity: f.human.severity ?? sev.severity,

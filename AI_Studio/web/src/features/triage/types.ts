@@ -158,7 +158,8 @@ export const OPTION_WORDS: Record<TriageOption, string> = {
     closure: "Bug closure (human verification)",
 };
 
-export type TriageTab = "all" | "needsReview" | "duplicates" | "critical" | "defer";
+/** "all" is the Bugs list (values as filed), "triaged" the bugs the AI analysed (current values); the rest show current values. */
+export type TriageTab = "all" | "triaged" | "needsReview" | "duplicates" | "critical" | "defer";
 export const IMPORT_FIELDS = [
     "externalRef",
     "title",

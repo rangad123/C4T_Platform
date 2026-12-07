@@ -43,6 +43,13 @@ describe("extractFacts never invents", () => {
         expect(f.missingInfo).toEqual(expect.arrayContaining(["steps", "expected", "actual"]));
     });
 
+    it("treats a dash a spreadsheet export puts in an empty cell (hyphen, en or em dash) as not given", () => {
+        for (const dash of ["-", "–", "—", "——"]) {
+            expect(extractFacts(bug({ environment: dash, steps: dash })).missingInfo).toEqual(expect.arrayContaining(["environment", "steps"]));
+            expect(parseEnvironment(dash).text).toBeNull();
+        }
+    });
+
     it("does not change the bug", () => {
         const input = bug({ actual: "TypeError: x is not a function" });
         const copy = JSON.parse(JSON.stringify(input));

@@ -45,10 +45,11 @@
 .bug-log { display: grid; gap: var(--space-3); }
 .bug-log li { display: grid; gap: 2px; }
 
-.bug-jira-actions { align-items: flex-end; }
-.bug-jira-link { display: flex; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+/* Create, the key and Link sit on the input's bottom in one wrapping row (.row would centre them); the form adds no box of its own. */
+.row.bug-jira-actions { align-items: flex-end; }
+.bug-jira-link { display: contents; }
 .bug-jira-link .field { flex: 1 1 200px; }
-.bug-jira-link .btn { margin-top: 28px; }
+.bug-jira-error { flex-basis: 100%; }
 
 .bug-bar { position: sticky; bottom: 0; z-index: 2; display: grid; gap: var(--space-2); padding: var(--space-4); background: var(--surface-raised); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-md); }
 .bug-failure { margin: 0; }

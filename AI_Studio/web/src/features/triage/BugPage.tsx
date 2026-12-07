@@ -254,22 +254,22 @@ interface Part {
     decide: Decide;
 }
 
-/** An AI suggestion: what it says, why, how sure, the quotes behind it (collapsed), and Accept / Reject while it is open. */
-function AiNote({ rec, can, busy, decide, children }: { rec: Rec; children: ReactNode } & Omit<Part, "detail">) {
+/** An AI suggestion: what it says, why, how sure, the quotes behind it (collapsed), and Accept / Reject while it is open and would change something. */
+function AiNote({ rec, can, busy, decide, agrees = false, children }: { rec: Rec; agrees?: boolean; children: ReactNode } & Omit<Part, "detail">) {
     return (
         <div className="ai-note" data-rec={rec.kind}>
             {children}
             {rec.rationale && <p className="t-secondary">{rec.rationale}</p>}
             <div className="row">
-                <span className="t-meta">{["Suggested by AI", pct(rec.confidence)].filter(Boolean).join(", ")}</span>
+                <span className="t-meta">{[rec.model === null ? "Suggested by the triage rules" : "Suggested by AI", pct(rec.confidence)].filter(Boolean).join(", ")}</span>
                 {rec.state === "accepted" && <Badge tone="success">Accepted</Badge>}
                 {rec.state === "rejected" && <Badge>Rejected</Badge>}
-                {rec.state === "proposed" && can.has("ACCEPT_RECOMMENDATION") && (
+                {rec.state === "proposed" && !agrees && can.has("ACCEPT_RECOMMENDATION") && (
                     <Button size="sm" variant="primary" disabled={busy} onClick={() => void decide({ action: "ACCEPT_RECOMMENDATION", recommendationId: rec.id })}>
                         Accept
                     </Button>
                 )}
-                {rec.state === "proposed" && can.has("REJECT_RECOMMENDATION") && (
+                {rec.state === "proposed" && !agrees && can.has("REJECT_RECOMMENDATION") && (
                     <Button size="sm" disabled={busy} onClick={() => void decide({ action: "REJECT_RECOMMENDATION", recommendationId: rec.id })}>
                         Reject
                     </Button>
@@ -359,6 +359,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             value: detail.category,
             options: CATEGORIES.map((c) => [c, CATEGORY_WORDS[c]] as const),
             rec: cls,
+            recValue: cls?.value.category,
             recText: cls && str(cls.value.category) ? word(str(cls.value.category)) : null,
             extra: cls && str(cls.value.area) ? <p className="t-meta">Area: {str(cls.value.area)}</p> : null,
         },
@@ -368,6 +369,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             value: detail.severity,
             options: SEVERITIES.map((s) => [s, SEVERITY_WORDS[s]] as const),
             rec: sev,
+            recValue: sev?.value.severity,
             recText: sev ? word(str(sev.value.severity)) : null,
             extra: null,
         },
@@ -377,6 +379,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             value: detail.priority,
             options: PRIORITIES.map((p) => [p, p] as const),
             rec: pri,
+            recValue: pri?.value.priority,
             recText: pri ? str(pri.value.priority) : null,
             extra:
                 pri && list(pri.value.factors).length ? (
@@ -396,9 +399,11 @@ function ResultSection({ detail, can, busy, decide }: Part) {
                         <h3 className="bug-sub">{c.label}</h3>
                         <p className="bug-value">{word(c.value) ?? "Not set"}</p>
                         {c.rec && c.recText && (
-                            <AiNote rec={c.rec} can={can} busy={busy} decide={decide}>
+                            <AiNote rec={c.rec} can={can} busy={busy} decide={decide} agrees={c.recValue === c.value}>
                                 <p>
-                                    AI suggests <strong>{c.recText}</strong>
+                                    {/* A recommendation without a model was decided by the triage rules, not the AI. */}
+                                    {c.rec.model === null ? (c.recValue === c.value ? "The triage rules agree: " : "The triage rules suggest ") : c.recValue === c.value ? "AI agrees: " : "AI suggests "}
+                                    <strong>{c.recText}</strong>
                                 </p>
                                 {c.extra}
                             </AiNote>
@@ -711,15 +716,16 @@ function JiraSection({ detail, can, busy, act, projectId, bugId }: { detail: Bug
                                     <div className="field">
                                         <label htmlFor={id}>Jira key</label>
                                         <input id={id} className="input" value={key} placeholder="ABC-123" aria-invalid={bad || undefined} aria-describedby={bad ? `${id}-err` : undefined} onChange={(e) => setKey(e.target.value)} />
-                                        {bad && (
-                                            <span id={`${id}-err`} className="error-text" role="alert">
-                                                Enter a Jira key like ABC-123.
-                                            </span>
-                                        )}
                                     </div>
                                     <Button type="submit" disabled={busy}>
                                         Link existing
                                     </Button>
+                                    {/* After the button, so the message wraps below the row instead of moving the input. */}
+                                    {bad && (
+                                        <span id={`${id}-err`} className="error-text bug-jira-error" role="alert">
+                                            Enter a Jira key like ABC-123.
+                                        </span>
+                                    )}
                                 </form>
                             </>
                         )}

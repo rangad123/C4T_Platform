@@ -3,6 +3,7 @@
  * in-app notifications (migration slot 80). Portable SQL on the async `Sql` (POSTGRES_S3_MIGRATION.md §3.2).
  */
 import { createHash, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { redactText } from "../../shared/redact-text.js";
 import type { Row } from "../db.js";
 import type { TriageBugInput } from "./analyse.js";
@@ -65,6 +66,37 @@ CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_
     kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT, href TEXT, read_at TEXT, created_at TEXT NOT NULL);
 CREATE INDEX idx_notifications_user ON notifications(user_id, read_at, created_at);
 `;
+
+/** Slot 81: the category, severity and priority as filed (the import or the manual form), which triage never changes; then backfillFiledValues. */
+export const TRIAGE_FILED_MIGRATION = `ALTER TABLE triage_bugs ADD COLUMN filed_category TEXT;
+ALTER TABLE triage_bugs ADD COLUMN filed_severity TEXT;
+ALTER TABLE triage_bugs ADD COLUMN filed_priority TEXT;
+UPDATE triage_bugs SET filed_category = category, filed_severity = severity, filed_priority = priority;`;
+
+/**
+ * Slot 81's existing bugs, best effort: a field the AI filled (profile_json aiSet; the run fills only an empty one) was filed empty, unless an
+ * import changed it since; a field a person set (SET_*) was filed as that first decision's from_value. Runs inside slot 81's transaction.
+ */
+export function backfillFiledValues(raw: DatabaseSync): void {
+    const decided = raw.prepare("SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'ACCEPT_RECOMMENDATION') ORDER BY created_at, id");
+    const put = raw.prepare("UPDATE triage_bugs SET filed_category = ?, filed_severity = ?, filed_priority = ? WHERE id = ?");
+    const fields = [
+        { col: "category", set: "SET_CATEGORY", rec: "classification" },
+        { col: "severity", set: "SET_SEVERITY", rec: "severity" },
+        { col: "priority", set: "SET_PRIORITY", rec: "priority" },
+    ] as const;
+    for (const b of raw.prepare("SELECT id, category, severity, priority, profile_json FROM triage_bugs WHERE profile_json IS NOT NULL OR id IN (SELECT bug_id FROM triage_decisions)").all() as Row[]) {
+        const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(b.profile_json, null)?.aiSet ?? {};
+        const ds = decided.all(b.id as string) as Array<{ action: string; from_value: string | null }>;
+        const filed = fields.map(({ col, set, rec }) => {
+            const first = ds.find((d) => d.action === set || (d.action === "ACCEPT_RECOMMENDATION" && d.from_value === rec));
+            if (aiSet[col] != null) return first || aiSet[col] === b[col] ? null : (b[col] as string | null);
+            // shortcut: an accepted suggestion recorded no earlier value, so such a field keeps its current one; exact only for bugs filed after slot 81.
+            return first?.action === set ? first.from_value : (b[col] as string | null);
+        });
+        put.run(...filed, b.id as string);
+    }
+}
 
 export const TEXT_FIELDS = ["title", "description", "steps", "expected", "actual", "environment", "area", "reporter"] as const;
 export type TextField = (typeof TEXT_FIELDS)[number];
@@ -180,8 +212,12 @@ export const TABS = ["all", "needsReview", "duplicates", "critical", "defer"] as
 export type Tab = (typeof TABS)[number];
 export const SORTS = ["newest", "oldest", "updated", "priority", "severity"] as const;
 export type Sort = (typeof SORTS)[number];
+export const VIEWS = ["filed", "triaged"] as const;
+export type View = (typeof VIEWS)[number];
 export interface ListQuery {
     tab?: Tab;
+    /** filed: every bug with its category, severity and priority as filed; triaged: only bugs the AI analysed, with their current values. */
+    view?: View;
     q?: string;
     /** Any of these (one value or several). */
     severity?: Severity[];
@@ -225,13 +261,15 @@ const TAB_SQL: Record<Tab, string> = {
     defer: `(${OPEN_SQL} AND b.priority = 'P3')`,
 };
 const rank = (col: string, values: readonly string[]) => `CASE ${col} ${values.map((v, i) => `WHEN '${v}' THEN ${i}`).join(" ")} ELSE ${values.length} END`;
-const ORDER: Record<Sort, string> = {
-    newest: "b.number DESC",
-    oldest: "b.number ASC",
-    updated: "b.updated_at DESC, b.number DESC",
-    priority: `${rank("b.priority", PRIORITIES)}, b.number DESC`,
-    severity: `${rank("b.severity", SEVERITIES)}, b.number DESC`,
-};
+/** `col`: the column a value field reads in the view (filed_severity in the filed view). */
+const orderBy = (sort: Sort, col: (f: "severity" | "priority") => string): string =>
+    ({
+        newest: "b.number DESC",
+        oldest: "b.number ASC",
+        updated: "b.updated_at DESC, b.number DESC",
+        priority: `${rank(col("priority"), PRIORITIES)}, b.number DESC`,
+        severity: `${rank(col("severity"), SEVERITIES)}, b.number DESC`,
+    })[sort];
 /** A stored JSON column; unreadable or missing reads as `fallback`. */
 export const parseJson = <T>(raw: unknown, fallback: T): T => {
     try {
@@ -292,6 +330,7 @@ export class TriageStore {
     /** A new bug with the next number of its project (BUG-1, BUG-2...). Severity, priority and category given here are a person's. */
     async create(projectId: string, input: BugText & { externalRef?: string | null; severity?: Severity | null; priority?: Priority | null; category?: Category | null }, source: BugSource, actorId: string | null, inTx?: Sql): Promise<string> {
         const id = randomUUID();
+        const filed = [input.category ?? null, input.severity ?? null, input.priority ?? null];
         const text = this.cleanText(input);
         const title = text.title;
         if (!title) throw new HttpError(400, "A bug needs a title.");
@@ -301,9 +340,10 @@ export class TriageStore {
             const n = Number((await tx.get<{ n: number | null }>("SELECT MAX(number) AS n FROM triage_bugs WHERE project_id = ?", projectId))?.n ?? 0) + 1;
             await tx.run(
                 `INSERT INTO triage_bugs (id, project_id, number, external_ref, source, title, description, steps, expected, actual, environment, area, reporter,
-                    content_hash, category, severity, priority, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?)`,
+                    content_hash, category, severity, priority, filed_category, filed_severity, filed_priority, status, created_by, created_at, updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?)`,
                 id, projectId, n, refOf(input.externalRef), source, title, ...TEXT_FIELDS.slice(1).map((f) => text[f] ?? null),
-                contentHash(text), input.category ?? null, input.severity ?? null, input.priority ?? null, actorId, t, t,
+                contentHash(text), ...filed, ...filed, actorId, t, t,
             );
         };
         await (inTx ? write(inTx) : this.sql.tx(write));
@@ -334,7 +374,9 @@ export class TriageStore {
     }
 
     async list(projectId: string, q: ListQuery): Promise<{ items: BugRow[]; total: number }> {
+        const col = (f: "category" | "severity" | "priority") => (q.view === "filed" ? `b.filed_${f}` : `b.${f}`);
         const where: string[] = ["b.project_id = ?", TAB_SQL[q.tab ?? "all"]];
+        if (q.view === "triaged") where.push("b.analysed_hash IS NOT NULL");
         const params: SqlParam[] = [projectId];
         const needle = q.q?.trim().toLowerCase();
         if (needle) {
@@ -346,21 +388,22 @@ export class TriageStore {
         }
         for (const f of ["severity", "priority", "status"] as const) {
             const any = q[f];
-            if (any?.length) (where.push(`b.${f} IN (${any.map(() => "?").join(",")})`), params.push(...any));
+            if (any?.length) (where.push(`${f === "status" ? "b.status" : col(f)} IN (${any.map(() => "?").join(",")})`), params.push(...any));
         }
-        if (q.category) (where.push("b.category = ?"), params.push(q.category));
+        if (q.category) (where.push(`${col("category")} = ?`), params.push(q.category));
         if (q.assignee === "none") where.push("b.assignee_id IS NULL");
         else if (q.assignee) (where.push("b.assignee_id = ?"), params.push(q.assignee === "me" ? (q.me ?? "") : q.assignee));
         const sqlWhere = where.join(" AND ");
         const total = Number((await this.sql.get<{ n: number }>(`SELECT COUNT(*) AS n FROM triage_bugs b WHERE ${sqlWhere}`, ...params))?.n ?? 0);
         const rows = await this.sql.all<Row>(
-            `SELECT b.*, d.number AS dup_number FROM triage_bugs b LEFT JOIN triage_bugs d ON d.id = b.duplicate_of WHERE ${sqlWhere} ORDER BY ${ORDER[q.sort ?? "newest"]} LIMIT ? OFFSET ?`,
+            `SELECT b.*, d.number AS dup_number FROM triage_bugs b LEFT JOIN triage_bugs d ON d.id = b.duplicate_of WHERE ${sqlWhere} ORDER BY ${orderBy(q.sort ?? "newest", col)} LIMIT ? OFFSET ?`,
             ...params,
             q.limit ?? 25,
             q.offset ?? 0,
         );
         const people = await this.people(rows.map((r) => r.assignee_id as string | null));
-        return { items: rows.map((r) => this.rowOf(r, people)), total };
+        const shown = q.view === "filed" ? rows.map((r) => ({ ...r, category: r.filed_category, severity: r.filed_severity, priority: r.filed_priority })) : rows;
+        return { items: shown.map((r) => this.rowOf(r, people)), total };
     }
 
     rowOf(r: Row, people: Map<string, Person>): BugRow {
@@ -396,7 +439,7 @@ export class TriageStore {
             (await this.sql.all<{ bug_id: string; candidate_id: string }>(`SELECT bug_id, candidate_id FROM triage_matches WHERE project_id = ? AND ${WARNED_PAIR_SQL}`, projectId)).flatMap((m) => [m.bug_id, m.candidate_id]),
         );
         const tiles = { total: 0, critical: 0, high: 0, medium: 0, low: 0, duplicates: flagged.size, awaitingApproval: 0 };
-        const tabs = { all: bugs.length, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
+        const tabs = { all: bugs.length, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
         let invalid = 0;
         let newOrChanged = 0;
         for (const b of bugs) {
@@ -411,6 +454,7 @@ export class TriageStore {
             if (b.status === "not_a_bug" || b.status === "needs_info") invalid++;
             if (flagged.has(b.id) || b.status === "duplicate") tabs.duplicates++;
             if (open && b.priority === "P3") tabs.defer++;
+            if (b.analysed_hash != null) tabs.triaged++;
             if (open && (b.analysed_hash == null || b.analysed_hash !== b.content_hash)) newOrChanged++;
         }
         tabs.needsReview = tiles.awaitingApproval;

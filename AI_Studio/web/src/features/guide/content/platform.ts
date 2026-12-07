@@ -142,7 +142,7 @@ export const platform: Topic[] = [
         goodToKnow: [
             "When a limit is reached, the job stops cleanly, keeps the tests it made and still runs them.",
             "A scheduled exploration is skipped.",
-            "If your chosen AI key fails, your AI work stops. It never moves to another key.",
+            "If your default AI key fails, your AI work stops. It never moves to another key.",
         ],
         open: { label: "Open Settings", to: { place: "settings" } },
         words: ["exploration", "schedule"],
@@ -159,7 +159,7 @@ export const platform: Topic[] = [
         steps: [
             step("Open Settings, then AI keys.", "Settings", "AI keys"),
             step("Choose Add your own key, or use a key an admin assigned to you.", "Add your own key"),
-            step("Choose Use this key on the key your AI work should use.", "Use this key"),
+            step("Choose Set as default on the key your AI work should use.", "Set as default"),
             step("Choose Test this key to send one tiny request.", "Test this key"),
         ],
         goodToKnow: [

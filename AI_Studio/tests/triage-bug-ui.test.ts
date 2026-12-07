@@ -199,6 +199,34 @@ describe("Bug page", () => {
         await page.context().close();
     });
 
+    it("offers Accept and Reject only where the AI's value differs from the bug's; agreement is shown without buttons", async () => {
+        const base = bug();
+        const recs = [
+            ...base.recommendations.map((r) => (r.id === "rec-sev" ? { ...r, value: { severity: "high" }, evidence: [{ type: "bug", id: "bug-1", field: "actual", quote: "Nothing happens" }] } : r)),
+            { ...base.recommendations[1]!, id: "rec-cls", kind: "classification" as const, value: { category: "functional" }, rationale: "A broken control." },
+            // Decided by the triage rules (no model), not the AI.
+            { ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model: null, confidence: 70 },
+        ];
+        const { page } = await open(bug({ recommendations: recs }));
+        for (const [column, words] of [["Severity", "AI agrees: High"], ["Category", "AI agrees: Functional"]] as const) {
+            const col = page.locator(`[data-column=${column}]`);
+            await pwExpect(col.locator(".ai-note")).toContainText(words);
+            await pwExpect(col.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveCount(0);
+        }
+        const sev = page.locator("[data-column=Severity]");
+        await pwExpect(sev.getByText("Customers cannot pay.")).toBeVisible();
+        await pwExpect(sev.getByText("Evidence (1)")).toBeVisible();
+        // Priority is not set yet: the AI's P1 is a change, so it can be accepted or rejected.
+        const pri = page.locator("[data-column=Priority]");
+        await pwExpect(pri.locator(".ai-note")).toContainText("The triage rules suggest P1");
+        await pwExpect(pri.getByText("Suggested by the triage rules, 70% confident")).toBeVisible();
+        await pwExpect(sev.getByText("Suggested by AI, 90% confident")).toBeVisible();
+        await pwExpect(pri.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
+        // A text suggestion has nothing to agree with: it keeps its buttons.
+        await pwExpect(page.locator(".ai-note[data-rec=summary]").getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
+        await page.context().close();
+    });
+
     it("changing the priority and assigning the suggested person send SET_PRIORITY and ASSIGN", async () => {
         const { page, decisions } = await open(bug());
         await page.getByLabel("Change priority").selectOption("P1");
@@ -252,6 +280,26 @@ describe("Bug page", () => {
         await page.getByRole("button", { name: "Link existing" }).click();
         await pwExpect(page.getByText("ABC-12", { exact: true })).toBeVisible();
         expect(jiraLinks).toEqual([{ key: "ABC-12" }]);
+        await page.context().close();
+    });
+
+    it("lines up Create Jira issue, the key and Link existing on the input's bottom, also while the key's message shows", async () => {
+        const { page } = await open(bug());
+        const bottom = async (name: string) => {
+            const el = name === "input" ? page.getByLabel("Jira key") : page.getByRole("button", { name, exact: true });
+            const b = (await el.boundingBox())!;
+            return b.y + b.height;
+        };
+        const check = async () => {
+            const input = await bottom("input");
+            expect(Math.abs((await bottom("Create Jira issue")) - input)).toBeLessThanOrEqual(1);
+            expect(Math.abs((await bottom("Link existing")) - input)).toBeLessThanOrEqual(1);
+        };
+        await check();
+        await page.getByLabel("Jira key").fill("checkout");
+        await page.getByRole("button", { name: "Link existing" }).click();
+        await pwExpect(page.getByText("Enter a Jira key like ABC-123.")).toBeVisible();
+        await check();
         await page.context().close();
     });
 

@@ -9,7 +9,7 @@ import { KeyStatus } from "./KeyStatus";
 
 const fail = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
-/** One key in the person's list: its state, "Use this key", and for their own keys Change and Remove. */
+/** One key in the person's list: its state, "Set as default", and for their own keys Change and Remove. */
 function KeyRow({ k, providers }: { k: KeyView; providers: AiProviderChoice[] }) {
     const own = k.kind === "personal";
     const [editing, setEditing] = useState(false);
@@ -48,14 +48,14 @@ function KeyRow({ k, providers }: { k: KeyView; providers: AiProviderChoice[] })
                     {KIND_WORDS[k.kind].label}
                 </Badge>
                 {k.chosen && (
-                    <Badge tone="success" icon={CircleCheck} tip="All the AI work you start, in any project, uses this key.">
-                        In use
+                    <Badge tone="success" icon={CircleCheck} tip="All the AI work you start uses this key unless a project picks its own model.">
+                        Default
                     </Badge>
                 )}
                 <span className="spacer" />
                 {!k.chosen && (
-                    <Button size="sm" variant="secondary" loading={busy && !confirming} onClick={() => void choose()} aria-label={`Use ${k.label} for my AI work`}>
-                        Use this key
+                    <Button size="sm" variant="secondary" loading={busy && !confirming} onClick={() => void choose()} aria-label={`Set ${k.label} as my default AI key`}>
+                        Set as default
                     </Button>
                 )}
                 {own && (
@@ -142,7 +142,7 @@ export function AiKeysSection() {
                     </Badge>
                 )}
             </div>
-            <p className="t-secondary">All the AI work you start, in any project, uses the one key you choose here. Your own keys are only yours; organisational keys are assigned by an admin.</p>
+            <p className="t-secondary">All the AI work you start uses your default key, unless a project picks its own model. Your own keys are only yours; organisational keys are assigned by an admin.</p>
             {me.loading && !data ? (
                 <ListSkeleton rows={2} />
             ) : me.error && !data ? (

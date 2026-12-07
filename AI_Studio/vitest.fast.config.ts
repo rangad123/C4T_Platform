@@ -495,6 +495,7 @@ export default defineConfig({
             "tests/triage-analyse-unit.test.ts",
             // Bug Triage lane S1: schema, project type, workflow, import, the triage API.
             "tests/migration-80.test.ts",
+            "tests/migration-81.test.ts",
             "tests/triage-project-api.test.ts",
             "tests/triage-machine-unit.test.ts",
             "tests/triage-import-unit.test.ts",

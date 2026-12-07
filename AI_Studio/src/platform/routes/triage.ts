@@ -2,7 +2,7 @@
  * Bug Triage projects (project_type 'triage'), CONTRACT.md HTTP API, under /api/projects/:id/triage:
  *
  *   GET   /summary                    tiles, insights, tab counts, what the asker may do
- *   GET   /bugs                       the list: tab, search, filters, sort, paging
+ *   GET   /bugs                       the list: tab, view (filed or triaged values), search, filters, sort, paging
  *   GET   /bugs/:bugId                the bug page (BugDetail, with the decisions the asker may take now)
  *   POST  /bugs                       a bug entered by hand (when the manual source is on)
  *   PATCH /bugs/:bugId                its text changed (recorded as EDIT)
@@ -24,7 +24,7 @@ import { detailExtras } from "../triage/detail.js";
 import { commitImport, IMPORT_FIELDS, IMPORT_MAX_BYTES, previewImport, type Mapping } from "../triage/import.js";
 import { allowedActions, approveMissing, needsApprove, nextStatus, type Can, type MachineBug } from "../triage/machine.js";
 import { notifyTriage, type TriageNotice } from "../triage/notify.js";
-import { MAX_TITLE, parseJson, SORTS, TABS, TriageStore, type BugDetail } from "../triage/store.js";
+import { MAX_TITLE, parseJson, SORTS, TABS, TriageStore, VIEWS, type BugDetail } from "../triage/store.js";
 import { BUG_STATUSES, bugRef, CATEGORIES, DECISION_ACTIONS, PRIORITIES, SEVERITIES, type TriageSettings } from "../triage/types.js";
 import { parsePlain } from "./project-settings.js";
 import type { RouteCtx } from "./types.js";
@@ -99,6 +99,7 @@ const listOf = <T extends string>(all: readonly T[], what: string) =>
         });
 const ListQuery = z.object({
     tab: z.enum(TABS, { error: `A tab is ${TABS.join(", ")}.` }).optional(),
+    view: z.enum(VIEWS, { error: `A view is ${VIEWS.join(" or ")}.` }).optional(),
     q: z.string().max(200, "Search for at most 200 characters.").optional(),
     severity: listOf(SEVERITIES, "severity").optional(),
     priority: listOf(PRIORITIES, "priority").optional(),

@@ -46,7 +46,7 @@ export interface ReportFacts {
 // ─── text helpers ───────────────────────────────────────────────────────────
 
 /** Empty, or a placeholder a person types to get past a required field. */
-const PLACEHOLDER = /^(n\/?a|na|none|nil|null|-+|\.+|tbd|todo|same|same as above|see above|nothing|\?+)$/i;
+const PLACEHOLDER = /^(n\/?a|na|none|nil|null|[-–—]+|\.+|tbd|todo|same|same as above|see above|nothing|\?+)$/i;
 
 export function isBlank(value: string | null | undefined): boolean {
     if (value == null) return true;

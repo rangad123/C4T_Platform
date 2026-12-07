@@ -44,7 +44,7 @@ export function aiOwnerOfJob(options: { startedBy?: unknown }): string | null {
 /** The person acting has no usable key at all. */
 export const NO_AI_KEY = "You have no AI key. Add your own key in Settings, AI keys, or ask an admin to assign an organisational key.";
 /** Their chosen key was removed, or its assignment was taken away. */
-export const KEY_NOT_AVAILABLE = "Your chosen AI key is no longer available to you. Choose another one in Settings, AI keys, or ask an admin to assign an organisational key.";
+export const KEY_NOT_AVAILABLE = "Your default AI key is no longer available to you. Set another one as default in Settings, AI keys, or ask an admin to assign an organisational key.";
 /** The person behind the work is turned off here, or no longer here. */
 export const PERSON_INACTIVE = "AI is not available: the person whose AI key this work uses can no longer use AI Studio.";
 /** No person behind the work (the shared access key, the system). */
