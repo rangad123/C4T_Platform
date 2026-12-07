@@ -399,7 +399,7 @@ export class PhoneFake {
             const job = this.jobs.get(m[1]!);
             if (!job) return { status: 404, body: { error: "Job not found" } };
             if (method === "GET" && !m[2]) return { body: job };
-            if (method === "GET" && m[2] === "events") return { body: (this.events.get(job.jobId) ?? []).filter((e) => e.id > Number(url.searchParams.get("after") ?? 0)) };
+            if (method === "GET" && m[2] === "events") return { body: (this.events.get(job.jobId) ?? []).filter((e) => e.id > Number(url.searchParams.get("after") ?? 0)).slice(0, 500) }; // the platform answers 500 at a time
             if (method === "DELETE" && !m[2]) {
                 this.update(job.jobId, { status: "FAILED", error: "Cancelled", finishedAt: new Date().toISOString() });
                 return { status: 202, body: { cancelRequested: true } };

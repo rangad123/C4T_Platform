@@ -1,5 +1,5 @@
 import { Upload } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApiError } from "../../api";
 import { Modal } from "../../components/Modal";
 import { Button, Callout, FilePicker } from "../../components/ui";
@@ -33,24 +33,30 @@ export function ImportModal({ projectId, onClose, onImported }: { projectId: str
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const latest = useRef<File | null>(null);
+
     const pick = async (f: File | null) => {
+        latest.current = f;
         setFile(f);
         setPreview(null);
         setMapping(null);
         setResult(null);
         setError(null);
-        if (!f) return;
+        // A removed file's late answer is dropped below, so its "Reading the file…" ends here.
+        if (!f) return setBusy(false);
         setBusy(true);
         try {
             const b64 = await toBase64(f);
             const p = await triageApi.importPreview(projectId, f.name, b64);
+            // A file picked while this one was still being read wins; this late answer is dropped.
+            if (latest.current !== f) return;
             setContent(b64);
             setPreview(p);
             setMapping(p.mapping);
         } catch (e) {
-            setError(message(e, "The file could not be read. Try again."));
+            if (latest.current === f) setError(message(e, "The file could not be read. Try again."));
         } finally {
-            setBusy(false);
+            if (latest.current === f) setBusy(false);
         }
     };
 

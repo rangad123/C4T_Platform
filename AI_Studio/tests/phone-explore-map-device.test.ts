@@ -9,10 +9,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { REPO_ROOT } from "../src/config.js";
 import { allowedCommand, allowedServerCommand } from "../src/engine/mobile/device/adb.js";
 import { openLocalDeviceSession } from "../src/engine/mobile/device/session.js";
+import { Uia2Source } from "../src/engine/mobile/device/uia2-source.js";
 import type { LlmClient } from "../src/engine/llm/provider.js";
 import { explore, ModelBudget } from "../src/engine/mobile/explore/explorer.js";
 
@@ -100,6 +101,19 @@ describe("reading a screen that never settles", () => {
         const p = phone({ AITP_FAKE_FAULTS: "no-uidump" });
         await expect(openLocalDeviceSession({ appPackage: "com.example.shop", env: p.env })).rejects.toThrow(/could not|never settles|could not do that/i);
         expect(p.calls().some((c) => c.includes("am instrument"))).toBe(false);
+    }, 120_000);
+
+    it("a session that fails to start after it opened the UiAutomator2 server stops that server again", async () => {
+        const p = phone({ AITP_FAKE_FAULTS: "no-uidump" });
+        const server = { source: vi.fn(async () => Promise.reject(new Error("the server stopped answering"))), close: vi.fn(async () => undefined) };
+        const open = vi.spyOn(Uia2Source, "open").mockResolvedValue(server as unknown as Uia2Source);
+        try {
+            await expect(openLocalDeviceSession({ appPackage: "com.example.shop", env: p.env })).rejects.toThrow(/never settles|could not/i);
+        } finally {
+            open.mockRestore();
+        }
+        expect(server.source).toHaveBeenCalled();
+        expect(server.close).toHaveBeenCalledTimes(1);
     }, 120_000);
 });
 

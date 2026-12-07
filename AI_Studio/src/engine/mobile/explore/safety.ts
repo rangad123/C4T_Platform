@@ -67,6 +67,9 @@ const WAY_OUT = new RegExp(`^(${["cancel", "no", "not now", "no thanks", "back",
 const DENY_BUTTON = /(?<![\p{L}\p{N}])(don'?t allow|do not allow|deny|not now|no thanks|never|cancel|ask me later)(?![\p{L}\p{N}])/iu;
 const ALLOW_BUTTON = /(?<![\p{L}\p{N}])(allow|while using the app|only this time|ok|continue)(?![\p{L}\p{N}])/iu;
 
+/** What the button of a sign-in screen says (after plain()): only these are exempt from "data changes off" on a screen with a password field. */
+const SIGN_IN_BUTTON = /(?<![\p{L}\p{N}])(sign.?in|log.?in|log.?on|submit\p{L}*|continue|next|weiter|connexion|se connecter|continuer|suivant|iniciar sesion|entrar|continuar|siguiente|accedi|avanti)(?![\p{L}\p{N}])/u;
+
 /** Fields that must never be typed into by a tool, whatever is typed. */
 const NEVER_TYPE = /(card.?(number|no)|cvv|cvc|security code|iban|account number|routing|pin\b|ssn|social security|passport|otp|one.?time|verification code|sort code)/i;
 
@@ -154,7 +157,7 @@ export interface SafetyContext {
 
 /** A button of a permission dialog or other system dialog (not part of the app's own screen). */
 export function dialogButtons(snap: ScreenSnapshot): { deny?: ScreenElement; allow?: ScreenElement } {
-    const buttons = snap.elements.filter((e) => e.clickable && e.enabled);
+    const buttons = snap.elements.filter((e) => e.clickable && e.enabled && harmless(e));
     const deny = buttons.find((e) => DENY_BUTTON.test(`${e.text} ${e.desc}`));
     const allow = buttons.find((e) => !DENY_BUTTON.test(`${e.text} ${e.desc}`) && ALLOW_BUTTON.test(`${e.text} ${e.desc}`));
     return { ...(deny ? { deny } : {}), ...(allow ? { allow } : {}) };
@@ -163,7 +166,13 @@ export function dialogButtons(snap: ScreenSnapshot): { deny?: ScreenElement; all
 /** Is this element one of the buttons of a dialog on an outside-the-app screen? */
 function isDialogButton(e: ScreenElement): boolean {
     const t = `${e.text} ${e.desc}`;
-    return e.clickable && (DENY_BUTTON.test(t) || ALLOW_BUTTON.test(t));
+    return e.clickable && (DENY_BUTTON.test(t) || ALLOW_BUTTON.test(t)) && harmless(e);
+}
+
+/** No forbidden or signing-out word: "Continue to checkout" or "OK, delete" in another app is not a dialog's answer. */
+function harmless(e: ScreenElement): boolean {
+    const words = elementWords(e);
+    return !forbiddenGroup(words) && !signsOut(words);
 }
 
 export function judgeAction(action: DeviceAction, snap: ScreenSnapshot, ctx: SafetyContext): Verdict {
@@ -204,7 +213,7 @@ export function judgeAction(action: DeviceAction, snap: ScreenSnapshot, ctx: Saf
     // Judged by what the row shows too: a row with no label of its own holds its words ("Save") in the texts inside it.
     if (!ctx.allowDataChanges && changesData(shown)) {
         // The button of a sign-in screen is often called "submit" in the app's code; signing in is not creating anything, but signing up is.
-        const signIn = snap.elements.some((e) => e.password) && !/(sign.?up|signup|regist|creat|inscri|anmeld)/.test(shown);
+        const signIn = snap.elements.some((e) => e.password) && SIGN_IN_BUTTON.test(shown) && !/(sign.?up|signup|regist|creat|inscri|anmeld)/.test(shown);
         if (!signIn && !/(search|find|suche|buscar|chercher)/.test(shown)) return refuse("data-change", `Skipped “${label}” because it would change data, and tests that change data are switched off`);
     }
     const danger = screenDanger(snap);

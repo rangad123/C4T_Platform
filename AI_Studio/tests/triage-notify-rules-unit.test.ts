@@ -98,6 +98,15 @@ describe("notifyTriage", () => {
         expect(await store.unreadCount("admin")).toBe(0);
     });
 
+    it("tells Project Admins about duplicates where the bug is the candidate of the pair", async () => {
+        const { db, store } = setup();
+        const t = "2026-12-01T00:00:00.000Z";
+        db.run("INSERT INTO triage_bugs (id, project_id, number, source, title, content_hash, status, created_at, updated_at) VALUES ('b2', 'p1', 8, 'manual', 'Checkout broken', 'h2', 'new', ?, ?)", t, t);
+        db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('m1', 'p1', 'b2', 'b1', 'likely', 'system', 'proposed', ?)", t);
+        await notifyTriage(db.sql, { projectId: "p1", bugId: "b1", event: "duplicates", actorId: null });
+        expect(await store.unreadCount("admin")).toBe(1);
+    });
+
     it("tells the run's starter when the run finishes, even when named as the actor", async () => {
         const { db, store } = setup();
         db.run("INSERT INTO triage_runs (id, project_id, status, total, done, failed, started_by, created_at) VALUES ('r1', 'p1', 'done', 3, 3, 0, 'dev', ?)", "2026-12-01T00:00:00.000Z");

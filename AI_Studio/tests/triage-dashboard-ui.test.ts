@@ -205,6 +205,21 @@ describe("Bug Triage dashboard", () => {
         await page.getByLabel("Category").selectOption("ui");
         await pwExpect.poll(hash).toBe(`#/projects/${pid}/triage?category=ui`);
         await pwExpect.poll(() => lastBugs().get("offset")).toBe("0");
+
+        // A page past the end (its last bug just left the list, or an old link) points back to the last page.
+        await visit(`#/projects/${pid}/triage?page=3`);
+        await page.getByRole("link", { name: "Go to the last page" }).click();
+        await pwExpect.poll(hash).toBe(`#/projects/${pid}/triage?page=2`);
+        await pwExpect(page.getByTestId("bug-table").locator("tbody tr")).toHaveCount(5);
+    });
+
+    it("a filter picked while the search is still waiting is kept", async () => {
+        await visit(`#/projects/${pid}/triage`);
+        await pwExpect(page.getByTestId("bug-table").locator("tbody tr")).toHaveCount(25);
+        await page.getByLabel("Search bugs").fill("login");
+        await page.getByLabel("Severity").selectOption("critical");
+        await pwExpect.poll(hash).toContain("q=login");
+        expect(await hash()).toContain("severity=critical");
     });
 
     it("imports a file: preview, change a column, import, and the result line", async () => {

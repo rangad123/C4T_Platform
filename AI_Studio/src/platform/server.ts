@@ -838,7 +838,14 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
 
     // An APK is sent as the raw request body (it can be large); 512 MB is generous for any app.
     app.addContentTypeParser(["application/vnd.android.package-archive", "application/octet-stream"], { parseAs: "buffer" }, (_req, body, done) => done(null, body));
-    app.post("/api/projects/:id/mobile-app/apk", { bodyLimit: 512 * 1024 * 1024 }, async (req) => {
+    // Refused before the body (held whole in memory) is read; the handler checks again, as a run may start while it arrives.
+    // shortcut: not streamed to a file, since the checks below and looksLikeBundle read the whole Buffer.
+    const apkUploadMayStart = async (req: { params: unknown }) => {
+        const { id } = req.params as { id: string };
+        project(id);
+        await assertNoActiveJob(id);
+    };
+    app.post("/api/projects/:id/mobile-app/apk", { bodyLimit: 512 * 1024 * 1024, onRequest: apkUploadMayStart }, async (req) => {
         const { id } = req.params as { id: string };
         project(id);
         await assertNoActiveJob(id);

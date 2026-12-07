@@ -86,7 +86,7 @@ export class LiveEventSender {
                 const batch = this.queue.slice(0, this.o.maxBatch ?? 50);
                 try {
                     await this.o.send(batch);
-                    this.queue.splice(0, batch.length);
+                    this.dropSent(batch);
                     this.sent += batch.length;
                     failures = 0;
                 } catch (e) {
@@ -99,7 +99,7 @@ export class LiveEventSender {
                     }
                     if (err && err.kind === "rejected") {
                         // The platform refused this batch for good (its format): it is dropped, the next ones still go.
-                        this.queue.splice(0, batch.length);
+                        this.dropSent(batch);
                         continue;
                     }
                     if (this.closed && failures >= 2) break; // closing: a platform that is away does not hold the result back
@@ -113,6 +113,12 @@ export class LiveEventSender {
             if (this.queue.length > 0 && !this.gone && !this.closed) this.schedule(this.o.maxDelayMs ?? 1000);
         });
         return this.sending;
+    }
+
+    /** Remove exactly the batch's events: push() may have trimmed the front of the queue while the batch was on its way. */
+    private dropSent(batch: readonly LiveEvent[]): void {
+        const sent = new Set(batch);
+        this.queue = this.queue.filter((x) => !sent.has(x));
     }
 
     /** Send what is waiting now and wait for it, at most `timeoutMs`. */

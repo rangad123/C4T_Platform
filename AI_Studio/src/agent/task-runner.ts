@@ -415,15 +415,22 @@ export class TaskRunner {
         forgetSecrets();
     }
 
+    /** Protocol 2: a record or phone task's result carries its attempt, like a run's, so the platform refuses one from an earlier attempt. */
+    private attemptPoster(task: TaskOffer, short: string): (body: ResultRequest) => Promise<void> {
+        const attemptId = this.v2(task) ? task.attemptId : undefined;
+        return (body) => this.postResult(task.taskId, attemptId ? { ...body, attemptId } : body, short);
+    }
+
     /** A record task: the browser opens on this computer, the platform is kept up to date, and a normal result ends it. Never throws. */
     private async runRecord(task: TaskOffer): Promise<void> {
         const { client, log } = this.deps;
         const short = task.taskId.slice(0, 12);
+        const post = this.attemptPoster(task, short);
         // The recording opens in the browser this runner uses for web tests.
         let browser: BrowserLaunch | undefined;
         if (this.deps.browsers) {
             const w = await this.deps.browsers.forWeb();
-            if (!w.ok) return this.postResult(task.taskId, { ok: false, error: w.error.slice(0, 500), runs: [] }, short);
+            if (!w.ok) return post({ ok: false, error: w.error.slice(0, 500), runs: [] });
             browser = w.browser.launch;
         }
         const entry: ActiveTask = { taskId: task.taskId, adapterId: task.adapterId, cancel: (reason) => rec.cancel(reason) };
@@ -433,7 +440,7 @@ export class TaskRunner {
             env: this.deps.env,
             ...(browser ? { browser } : {}),
             ...(this.refusesPrivate() ? { refusePrivate: true } : {}),
-            postResult: (body) => this.postResult(task.taskId, body, short),
+            postResult: post,
             setPid: (pid) => void (entry.pid = pid),
             ...(this.deps.heartbeatMs ? { beatMs: this.deps.heartbeatMs } : {}),
         });
@@ -443,7 +450,7 @@ export class TaskRunner {
             await rec.run();
         } catch (e) {
             log.warn(`Recording ${short} failed unexpectedly: ${e instanceof Error ? e.message.split("\n")[0] : "unknown problem"}`);
-            await this.postResult(task.taskId, { ok: false, error: "The agent could not run this recording.", runs: [] }, short);
+            await post({ ok: false, error: "The agent could not run this recording.", runs: [] });
         } finally {
             this.active.delete(task.taskId);
         }
@@ -453,6 +460,7 @@ export class TaskRunner {
     private async runDevice(task: TaskOffer): Promise<void> {
         const { client, log } = this.deps;
         const short = task.taskId.slice(0, 12);
+        const post = this.attemptPoster(task, short);
         const entry: ActiveTask = { taskId: task.taskId, adapterId: task.adapterId, cancel: (reason) => dev.cancel(reason) };
         const dev = new DeviceTask(task, {
             client,
@@ -460,7 +468,7 @@ export class TaskRunner {
             env: this.deps.env,
             cache: this.deps.cache,
             ...(this.deps.phoneTools ? { phoneTools: this.deps.phoneTools } : {}),
-            postResult: (body) => this.postResult(task.taskId, body, short),
+            postResult: post,
             ...(this.deps.heartbeatMs ? { beatMs: this.deps.heartbeatMs } : {}),
         });
         this.active.set(task.taskId, entry);
@@ -469,7 +477,7 @@ export class TaskRunner {
             await dev.run();
         } catch (e) {
             log.warn(`Phone session ${short} failed unexpectedly: ${e instanceof Error ? e.message.split("\n")[0] : "unknown problem"}`);
-            await this.postResult(task.taskId, { ok: false, error: "The agent could not run this phone session.", runs: [] }, short);
+            await post({ ok: false, error: "The agent could not run this phone session.", runs: [] });
         } finally {
             this.active.delete(task.taskId);
         }

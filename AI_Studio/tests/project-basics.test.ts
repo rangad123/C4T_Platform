@@ -7,11 +7,13 @@ import { zipSync } from "fflate";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { permissionRuleFor } from "../src/platform/auth/roles.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { Db } from "../src/platform/db.js";
+import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { PLAY_LINK_PROBLEM, playStoreLink } from "../src/platform/project-app.js";
 import { ONE_PLATFORM, ONE_TESTING_MODE } from "../src/platform/project-setup.js";
 import { buildServer } from "../src/platform/server.js";
@@ -138,6 +140,14 @@ describe("the app by platform", () => {
         expect((await upload(`/api/projects/${id}/mobile-app/apk?filename=shop.apk`, fakeApk, "application/vnd.android.package-archive")).status).toBe(200);
         expect((await call("GET", `/api/projects/${id}/app-details`)).body.android.apk).toBe("app.apk");
     });
+
+    it("refuses an upload while a run is going before reading its body (up to 512 MB held in memory otherwise)", async () => {
+        const id = await make({ name: "Busy apk", platforms: ["android"] });
+        await platform.repo.createJob(id, platform.repo.createApplication(id, "https://busy.example.com", { ...DEFAULT_JOB_OPTIONS }), { ...DEFAULT_JOB_OPTIONS });
+        // A body that never ends: only a refusal made before the body is read can answer.
+        const res = await app.inject({ method: "POST", url: `/api/projects/${id}/mobile-app/apk?filename=shop.apk`, headers: { "x-api-key": KEY, "content-type": "application/vnd.android.package-archive", "content-length": "1000000" }, payload: new PassThrough() });
+        expect(res.statusCode).toBe(409);
+    }, 10_000);
 
     it("takes no iPhone app file or App Store link: the app is the one on the simulator, found by its bundle id", async () => {
         const id = await make({ name: "iPhone shop", platforms: ["ios"], testingModes: ["code"] });

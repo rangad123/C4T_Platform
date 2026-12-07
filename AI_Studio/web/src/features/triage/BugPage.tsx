@@ -733,7 +733,7 @@ function JiraSection({ detail, can, busy, act, projectId, bugId }: { detail: Bug
 /** The fields Approve needs that the bug still lacks, among the parts this project triages. */
 function approveMissing(detail: BugDetail): string[] {
     const o = detail.settings.options;
-    return [o.severity && !detail.severity && "severity", o.priority && !detail.priority && "priority", !detail.assignee && "assignee"].filter((x): x is string => !!x);
+    return [o.severity && !detail.severity && "severity", o.priority && !detail.priority && "priority", o.assignment && !detail.assignee && "assignee"].filter((x): x is string => !!x);
 }
 
 function DecisionBar({ detail, team, busy, failure, decide }: { detail: BugDetail; team: Person[]; busy: boolean; failure: string | null; decide: Decide }) {

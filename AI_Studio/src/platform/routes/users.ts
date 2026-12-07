@@ -127,6 +127,7 @@ export function registerUserRoutes(ctx: RouteCtx): void {
     app.get("/api/sso-settings", async (req) => ({ ...ssoView(), redirectUri: `${publicBase(req)}/api/auth/sso/callback` }));
 
     app.put("/api/sso-settings", async (req) => {
+        reachesEveryProject(req);
         const body = z
             .object({
                 issuer: z.string().trim().url().max(500),
@@ -151,7 +152,8 @@ export function registerUserRoutes(ctx: RouteCtx): void {
         return { ...ssoView(), redirectUri: `${publicBase(req)}/api/auth/sso/callback` };
     });
 
-    app.delete("/api/sso-settings", async () => {
+    app.delete("/api/sso-settings", async (req) => {
+        reachesEveryProject(req);
         users.removeSso();
         clearSsoCaches();
         return { removed: true };

@@ -347,6 +347,8 @@ export interface TaqwrightCliRun {
 
 /** Runs `taqwright test` in a prepared folder and parses its report. A run that produced no report is an error result, never a pass. */
 export async function runTaqwrightCli(o: TaqwrightCliRun): Promise<ScriptRun[]> {
+    // An abort that already happened never fires the listener below: the run would go on to its full time limit.
+    if (o.signal?.aborted) return failAll(o.scripts, "Job cancelled");
     const { stderr, timedOut } = await new Promise<{ stderr: string; timedOut: boolean }>((resolve) => {
         const child = spawn(process.execPath, [o.cliPath ?? taqwrightCli(), "test", "--config", "taqwright.config.ts", "--workers=1"], {
             cwd: o.runDir,

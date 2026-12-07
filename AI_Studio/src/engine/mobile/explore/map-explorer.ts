@@ -25,15 +25,15 @@ import { LlmNotConfiguredError } from "../../llm/provider.js";
 import type { Shot } from "../../frames/shoot.js";
 import { snapshotSavingsEvent, type SnapshotTotals } from "../../snapshots/compact.js";
 import { compactSnapshotsOn } from "../../snapshots/setting.js";
-import type { DeviceAction, ScreenElement, ScreenSnapshot } from "../device/types.js";
+import type { ActResult, DeviceAction, ScreenElement, ScreenSnapshot } from "../device/types.js";
 import { fingerprintOf, scrollContent, staticLabel, textFingerprintOf } from "../device/uiautomator.js";
 import { permissionAnswerOf, rememberAnswer, type PermissionAnswer } from "../state/permission-step.js";
 import { describeScreen, type DescribeInput } from "./describe.js";
-import { askTurn, describeDone, prepareAction, recordOf, type ExploreOptions, type ModelBudget } from "./explorer.js";
+import { askTurn, describeDone, prepareAction, recordOf, shownAfter, type ExploreOptions, type ModelBudget } from "./explorer.js";
 import { FAKE_VALUES, fakeValueFor, fieldKindOf, type FieldKind } from "./fake-data.js";
 import { elementKeys, findByKey, findRowByKey, isTappable, landmarksOf, ScreenGraph, type ActionSlot, type ReplayStep } from "./graph.js";
 import { changesData, dialogButtons, elementWords, judgeAction, labelOf, signsOut } from "./safety.js";
-import { nameScreens, newScreen, storeElements } from "./screens.js";
+import { nameScreens, newScreen } from "./screens.js";
 import { readAuthScreen, signInOnPhone, type PersonGate } from "./signin.js";
 import { cleanAppText, looksLikeOrders } from "./text.js";
 import { depthLimits, PASSWORD_PLACEHOLDER, type Edge, type EdgeVia, type ExploreCoverage, type ExploreDepth, type ExploreLimits, type MobileAppModel, type MobileScreen, type RecordedAction, type SkipNote, type StopKind, type Submit } from "./types.js";
@@ -176,7 +176,9 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     };
 
     /** One action on the phone; every one counts against the limit. */
-    const act = async (a: DeviceAction) => {
+    const act = async (a: DeviceAction): Promise<ActResult> => {
+        // A form or a walk does several actions between the loop's checks: the session itself would end with an error past its cap.
+        if (actions >= L.maxActions) return { ok: false, error: "The action limit of this exploration was reached" };
         actions++;
         const r = await session.act(a);
         if (actions % 25 === 0) progress();
@@ -302,7 +304,8 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     const answerDialog = (s: ScreenSnapshot): { el: ScreenElement; key: string } | undefined => {
         const dlg = dialogButtons(s);
         if (!dlg.deny && !dlg.allow) return undefined;
-        const key = printOf(s);
+        // With its words: every permission question has the same shape, and denying one is no answer to the next.
+        const key = textPrintOf(s);
         const insist = dlg.deny !== undefined && dlg.allow !== undefined && dialogsDenied.has(key);
         const el = dlg.deny && !insist ? dlg.deny : (dlg.allow ?? dlg.deny);
         return el ? { el, key } : undefined;
@@ -409,8 +412,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             const isSubmit = rec?.kind === "tap" && from.screen.hasForm && effect.length > 0;
             if (isSubmit) {
                 const typed = pending.some((p) => p.kind === "type");
-                const stored = storeElements(after, secrets);
-                const shown = effect.slice(0, 3).map((i) => ({ text: cleanAppText(after.elements[i]!.text || after.elements[i]!.desc, 60), ...(stored[i]?.loc ? { loc: stored[i]!.loc } : {}) }));
+                const shown = shownAfter(after, effect, secrets);
                 if (!submits.some((s) => s.screen === from.screen.id && s.filled === typed)) submits.push({ screen: from.screen.id, filled: typed, prelude: [...pending], tap: rec!, shown });
             } else if (rec && (rec.kind === "type" || (rec.kind === "hideKeyboard" && pending.length))) {
                 if (pending.length >= L.maxPrelude) preludeLost = true;

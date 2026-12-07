@@ -44,7 +44,8 @@ export function permitted(action: DecisionAction, bug: MachineBug, settings: Tri
         case "ASSIGN":
             return UNTRIAGED.includes(s) || WORKING.includes(s);
         case "START":
-            return s === "assigned" || s === "reopened";
+            // With approval and assignment both off the bug page has no control that moves a bug to Assigned, so work starts straight from review.
+            return s === "assigned" || s === "reopened" || (!settings.options.approval && !settings.options.assignment && UNTRIAGED.includes(s));
         case "MARK_FIXED":
             return WORKING.includes(s);
         case "SEND_RETEST":

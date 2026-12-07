@@ -202,13 +202,17 @@ const clean = (v: string | null | undefined, max?: number): string | null => {
     const t = v == null ? "" : redactText(v, max).trim();
     return t ? t : null;
 };
+/** An external reference as stored and looked up: an identifier, so control characters out and length bounded, but not redacted (a UUID would become "[hidden]"). */
+const refOf = (v: string | null | undefined): string | null => (v ?? "").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 120) || null;
 const nowIso = () => new Date().toISOString();
 type UserRow = { id: string; name: string | null; email: string };
 /** A person as the bug pages name them: users.name, else their email. */
 const personOf = (r: UserRow): Person => ({ id: r.id, name: r.name?.trim() || r.email });
 /** An open bug (not in DONE_STATUSES), for a query of triage_bugs aliased `b`. */
 export const OPEN_SQL = `b.status NOT IN (${DONE_STATUSES.map((s) => `'${s}'`).join(", ")})`;
-const DUP_MATCH = "EXISTS (SELECT 1 FROM triage_matches m WHERE m.state = 'proposed' AND m.kind IN ('exact', 'likely') AND (m.bug_id = b.id OR m.candidate_id = b.id))";
+/** A pair the bug pages warn about as a duplicate, for a query of triage_matches; either bug of the pair is warned about. */
+export const WARNED_PAIR_SQL = "state = 'proposed' AND kind IN ('exact', 'likely')";
+const DUP_MATCH = `EXISTS (SELECT 1 FROM triage_matches m WHERE ${WARNED_PAIR_SQL} AND (m.bug_id = b.id OR m.candidate_id = b.id))`;
 /** types.ts isCritical, in SQL. */
 const CRITICAL_SQL = `(${OPEN_SQL} AND (b.severity = 'critical' OR b.priority = 'P0'))`;
 const TAB_SQL: Record<Tab, string> = {
@@ -296,7 +300,7 @@ export class TriageStore {
             await tx.run(
                 `INSERT INTO triage_bugs (id, project_id, number, external_ref, source, title, description, steps, expected, actual, environment, area, reporter,
                     content_hash, category, severity, priority, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?)`,
-                id, projectId, n, clean(input.externalRef, 120), source, title, ...TEXT_FIELDS.slice(1).map((f) => text[f] ?? null),
+                id, projectId, n, refOf(input.externalRef), source, title, ...TEXT_FIELDS.slice(1).map((f) => text[f] ?? null),
                 contentHash(text), input.category ?? null, input.severity ?? null, input.priority ?? null, actorId, t, t,
             );
         };
@@ -324,7 +328,7 @@ export class TriageStore {
     }
 
     async byExternalRef(projectId: string, ref: string): Promise<Row | undefined> {
-        return this.sql.get("SELECT * FROM triage_bugs WHERE project_id = ? AND external_ref = ? ORDER BY number LIMIT 1", projectId, ref);
+        return this.sql.get("SELECT * FROM triage_bugs WHERE project_id = ? AND external_ref = ? ORDER BY number LIMIT 1", projectId, refOf(ref));
     }
 
     async list(projectId: string, q: ListQuery): Promise<{ items: BugRow[]; total: number }> {
@@ -387,7 +391,7 @@ export class TriageStore {
             projectId,
         );
         const flagged = new Set(
-            (await this.sql.all<{ bug_id: string; candidate_id: string }>("SELECT bug_id, candidate_id FROM triage_matches WHERE project_id = ? AND state = 'proposed' AND kind IN ('exact', 'likely')", projectId)).flatMap((m) => [m.bug_id, m.candidate_id]),
+            (await this.sql.all<{ bug_id: string; candidate_id: string }>(`SELECT bug_id, candidate_id FROM triage_matches WHERE project_id = ? AND ${WARNED_PAIR_SQL}`, projectId)).flatMap((m) => [m.bug_id, m.candidate_id]),
         );
         const tiles = { total: 0, critical: 0, high: 0, medium: 0, low: 0, duplicates: flagged.size, awaitingApproval: 0 };
         const tabs = { all: bugs.length, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };

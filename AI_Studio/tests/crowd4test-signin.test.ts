@@ -288,6 +288,15 @@ describe("people and access are handed out only by someone who reaches every pro
         expect((await as("t-boss", { method: "POST", url: "/api/users", headers: page, payload: { email: "new@people.example", role: "viewer" } })).statusCode).toBe(201);
         expect((await as("t-boss", { method: "POST", url: `/api/users/${local.id}/reset-link`, headers: page })).statusCode).toBe(200);
     });
+
+    it("refuses that sub-admin the single sign-on settings, which let anyone from their own issuer in", async () => {
+        accounts.set("t-sub", user("sam", "SUB_ADMIN", { permissions: ["ai_studio.access", "ai_studio.platform.settings"] }));
+        await as("t-sub", { url: "/api/auth/state" });
+        const put = await as("t-sub", { method: "PUT", url: "/api/sso-settings", headers: page, payload: { issuer: "https://idp.example.com", clientId: "c", allowedDomain: "corp.example" } });
+        expect(put.statusCode).toBe(403);
+        expect(put.json().error).toBe(EVERY_PROJECT_NEEDED);
+        expect((await as("t-sub", { method: "DELETE", url: "/api/sso-settings", headers: page })).statusCode).toBe(403);
+    });
 });
 
 describe("Crowd4Test settings", () => {

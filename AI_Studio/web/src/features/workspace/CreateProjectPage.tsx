@@ -19,7 +19,7 @@ type ProjectChoice = TestingMode | "triage";
 const TYPE_CARDS: Array<{ key: ProjectChoice; title: string; icon: LucideIcon; help: string }> = [
     { key: "agent", title: MODE_WORDS.agent, icon: Bot, help: "The AI explores the application and writes tests, and can test on its own towards an objective you give it." },
     { key: "code", title: MODE_WORDS.code, icon: Code2, help: "Test cases with plain-English steps and the code that runs them, written, recorded or generated, reviewed and approved." },
-    { key: "triage", title: "Bug Triage", icon: Bug, help: "Bring in existing bug data, then analyse it and manage the complete triage workflow." },
+    { key: "triage", title: "Bug Triage", icon: Bug, help: "Bring in existing bug data, let the AI sort it, and manage the complete triage workflow." },
 ];
 
 interface Organization {

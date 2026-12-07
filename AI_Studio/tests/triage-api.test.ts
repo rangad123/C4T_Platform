@@ -223,6 +223,18 @@ describe("decisions", () => {
         expect((await as("t-abe", "GET", `${T(pid)}/bugs/${c}`)).body).toMatchObject({ status: "new", duplicateOf: null });
     });
 
+    it("tells the person a decision assigns the bug to: Assign, or an accepted assignee recommendation", async () => {
+        const pid = await newTriage("Rec assignee");
+        const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Checkout fails" })).body.id as string;
+        platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES ('ra', ?, ?, 'assignee', ?, ?)", pid, id, JSON.stringify({ userId: ids.abe }), new Date().toISOString());
+        const accepted = await as("t-wren", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "ACCEPT_RECOMMENDATION", recommendationId: "ra" });
+        expect(accepted.body).toMatchObject({ assignee: { id: ids.abe } });
+        expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids.abe, pid)).toEqual([{ kind: "assigned" }]);
+        const other = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Search slow" })).body.id as string;
+        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${other}/decisions`, { action: "ASSIGN", assigneeId: ids.abe })).body).toMatchObject({ assignee: { id: ids.abe } });
+        expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids.abe, pid)).toEqual([{ kind: "assigned" }, { kind: "assigned" }]);
+    });
+
     it("searches for the typed text literally: % and _ are not wildcards", async () => {
         const pid = await newTriage("Search");
         await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Load takes 500 ms" });

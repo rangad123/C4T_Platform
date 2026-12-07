@@ -443,6 +443,14 @@ describe("watch the phone", () => {
         expect(fake.called("GET", /\/frame/)).toEqual([]);
     });
 
+    it("keeps reading past the platform's 500-event pages, so a long exploration's later skips still show", async () => {
+        const { p, j } = await exploring();
+        for (let i = 0; i < 600; i++) fake.log(j.jobId, `Found screen S${i + 10} “Page ${i}”`, "mobile_screen_found");
+        fake.log(j.jobId, "Skipped “Format phone” because it looks destructive", "mobile_action_skipped");
+        await visit(`#/projects/${p.id}`);
+        await pwExpect(page.getByTestId("phone-skipped")).toContainText("Skipped “Format phone” because it looks destructive", { timeout: 15_000 });
+    });
+
     it("Watch live shows a portrait phone picture with the app, the screen and what the AI just did, and follows the AI", async () => {
         const { p, j } = await exploring();
         await visit(`#/projects/${p.id}`);

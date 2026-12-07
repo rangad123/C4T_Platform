@@ -145,6 +145,7 @@ export async function openLocalDeviceSession(opts: OpenDeviceOptions): Promise<D
         }
     };
 
+    let session: LocalSession | undefined;
     try {
         // ── the device ──
         let devices: AdbDevice[];
@@ -208,7 +209,7 @@ export async function openLocalDeviceSession(opts: OpenDeviceOptions): Promise<D
         const deviceName = `${model.replace(/[^\x20-\x7e]/g, "").trim().slice(0, 40) || "Android device"} (${chosen.serial})`;
 
         const cleanModel = model.replace(/[^\x20-\x7e]/g, "").trim().slice(0, 60);
-        const session = new LocalSession(dev, deviceName, opts, secrets, closeAll, { serial: chosen.serial, emulator: chosen.emulator, ...(cleanModel ? { model: cleanModel } : {}) });
+        session = new LocalSession(dev, deviceName, opts, secrets, closeAll, { serial: chosen.serial, emulator: chosen.emulator, ...(cleanModel ? { model: cleanModel } : {}) });
         // Phone quality checks (mobile/quality): the crash log is marked before the app starts, so a crash on start is this session's.
         const monitor = new AppMonitor(dev, opts.appPackage, secrets);
         await monitor.start();
@@ -217,7 +218,8 @@ export async function openLocalDeviceSession(opts: OpenDeviceOptions): Promise<D
         log(`Opened ${opts.appPackage} on ${deviceName}`);
         return session;
     } catch (e) {
-        await closeAll();
+        // The session's close also stops the UiAutomator2 server its first screen read may have started.
+        await (session ? session.close() : closeAll());
         throw toSessionError(e);
     }
 }

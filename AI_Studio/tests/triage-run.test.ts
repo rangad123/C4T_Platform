@@ -218,6 +218,38 @@ describe("with the person's own key", () => {
         expect(bug(decided).severity).toBe("low");
     });
 
+    it("does not take a category the AI wrote last time as the one the bug was filed with", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        const item = (value: unknown) => ({ value, rationale: "The report says so.", evidence: [{ type: "bug", id: a }], confidence: 90 });
+        const text = JSON.stringify({ SEVERITY: item({ severity: "LOW" }), CLASSIFICATION: item({ category: "SECURITY" }) });
+        fake.queue("triage-model", { text }, { text });
+        await start(pid);
+        await finished(pid);
+        expect(bug(a)).toMatchObject({ category: "security", severity: "low" });
+        // Read back as "filed as a security defect", the second run would make it Critical.
+        expect((await me.call("PATCH", `/api/projects/${pid}/triage/bugs/${a}`, { actual: "Nothing happens." })).status).toBe(200);
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ done: 1 });
+        expect(bug(a).severity).toBe("low");
+    });
+
+    it("supersedes a proposed match where the re-analysed bug is the candidate, once that bug changed; keeps it on its first analysis", async () => {
+        for (const reanalysed of [true, false]) {
+            const pid = await newProject();
+            const a = await newBug(pid, "Pay fails");
+            // Analysed before with other text: the run picks it up as changed.
+            if (reanalysed) platform.db.run("UPDATE triage_bugs SET analysed_hash = 'older-text' WHERE id = ?", a);
+            const other = await newBug(pid, "Logo blurry", { description: "The logo on the About page is blurry.", steps: "Open About" });
+            platform.db.run("UPDATE triage_bugs SET analysed_hash = content_hash, status = 'ai_analysed' WHERE id = ?", other);
+            platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES (?, ?, ?, ?, 'likely', 'system', 'proposed', ?)", `m-cand-${reanalysed}`, pid, other, a, new Date().toISOString());
+            queueAnswers([a]);
+            expect((await start(pid)).body.run.total).toBe(1);
+            expect(await finished(pid)).toMatchObject({ done: 1 });
+            expect(platform.db.get("SELECT state FROM triage_matches WHERE id = ?", `m-cand-${reanalysed}`)).toEqual({ state: reanalysed ? "superseded" : "proposed" });
+        }
+    });
+
     it("counts one failing bug and finishes the rest", async () => {
         const pid = await newProject({ duplicates: false });
         const a = await newBug(pid, "Pay fails");

@@ -5,6 +5,7 @@
  * Never a real phone: every adb answer here is a recorded string.
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -19,7 +20,7 @@ import type { ScriptRun } from "../src/engine/validation/runner.js";
 import { renderWithAdapter } from "../src/engine/frameworks/index.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
 import { LAUNCH_APP_PATCH } from "../src/engine/mobile/device/start-script.js";
-import { MOBILE_RUN_CONFIG } from "../src/engine/validation/mobile-runner.js";
+import { MOBILE_RUN_CONFIG, runTaqwrightCli } from "../src/engine/validation/mobile-runner.js";
 
 const PKG = "com.linkedin.android";
 const phone = (serial: string, o: Partial<DeviceFacts> = {}): DeviceFacts => ({ serial, state: "device", emulator: false, model: "CPH2467", ...o });
@@ -311,4 +312,24 @@ describe("how a generated phone test starts", () => {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     }, 120_000);
+});
+
+describe("a cancelled phone run", () => {
+    it("a job cancelled before Taqwright starts never starts it, and ends at once", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-cancelled-run-"));
+        try {
+            // A stand-in Taqwright that leaves a mark and then runs on (a real one runs to its time limit).
+            const cli = path.join(dir, "taqwright-stand-in.mjs");
+            fs.writeFileSync(cli, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(path.join(dir, "started"))}, ""); setTimeout(() => {}, 5000);`);
+            const controller = new AbortController();
+            controller.abort();
+            const t0 = Date.now();
+            const runs = await runTaqwrightCli({ runDir: dir, childEnv: {}, cliPath: cli, scripts: [{ testId: "MOB-001", filename: "MOB-001.mobile.spec.ts", content: "" }], timeoutMs: 5000, signal: controller.signal });
+            expect(runs).toMatchObject([{ testId: "MOB-001", status: "error", error: "Job cancelled" }]);
+            expect(fs.existsSync(path.join(dir, "started"))).toBe(false);
+            expect(Date.now() - t0).toBeLessThan(3000);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });

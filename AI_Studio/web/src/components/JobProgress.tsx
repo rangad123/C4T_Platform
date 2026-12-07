@@ -103,7 +103,7 @@ export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: 
 
             <ExplorerWatch job={job} onPanel={setExplorerOpen} />
 
-            {phoneJob && <PhoneProgress job={job} />}
+            {phoneJob && <PhoneProgress key={job.jobId} job={job} />}
 
             {makesTests && <CreatedTests projectId={job.projectId} jobId={job.jobId} />}
 

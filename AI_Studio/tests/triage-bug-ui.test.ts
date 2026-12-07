@@ -167,6 +167,13 @@ describe("Bug page", () => {
         await approve.click({ force: true });
         expect(decisions).toEqual([]);
         await page.context().close();
+
+        // With Developer assignment off there is no assignee control, so Approve does not wait for one.
+        const noAssign = await open(bug({ priority: "P1" }, { assignment: false }));
+        const approveNow = bar(noAssign.page).getByRole("button", { name: "Approve triage" });
+        await pwExpect(approveNow).toBeVisible();
+        await pwExpect(approveNow).not.toHaveAttribute("aria-disabled", "true");
+        await noAssign.page.context().close();
     });
 
     it("shows the server's refusal as given", async () => {

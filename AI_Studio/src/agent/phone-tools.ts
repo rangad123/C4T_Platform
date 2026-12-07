@@ -123,7 +123,7 @@ export class PhoneToolsSetup {
             if (!this.mayTry()) return { ok: false, reason: `The Android phone tools could not be fetched a moment ago (${this.failure?.reason ?? "unknown problem"}). The runner tries again in a few minutes.` };
             this.attempts.push(this.now());
             note("This computer has no Android phone tools (adb). The runner gets them from Google (about 7 to 15 MB, into its own folder). By using them you accept Google's Android SDK license: https://developer.android.com/studio/terms");
-            this.pending = fetchPlatformTools({ dir: this.dir, platform: this.platform, ...(this.o.arch ? { arch: this.o.arch } : {}), env: this.o.env, ...(this.o.fetchImpl ? { fetchImpl: this.o.fetchImpl } : {}), ...(signal ? { signal } : {}), onLine: note })
+            this.pending = fetchPlatformTools({ dir: this.dir, platform: this.platform, ...(this.o.arch ? { arch: this.o.arch } : {}), env: this.o.env, ...(this.o.fetchImpl ? { fetchImpl: this.o.fetchImpl } : {}), onLine: note })
                 .then((t) => {
                     this.failure = undefined;
                     this.use(t);
@@ -142,7 +142,16 @@ export class PhoneToolsSetup {
                 });
             this.o.onChange?.();
         }
-        const got = await this.pending;
+        // The download is shared and has its own time limit, so a stopped caller stops only its own wait: the others still get the tools,
+        // and a cancelled session is not counted as a failed download.
+        const pending = this.pending;
+        const got = await new Promise<InstalledPhoneTools | undefined>((resolve) => {
+            const stop = (): void => resolve(undefined);
+            if (signal?.aborted) return stop();
+            signal?.addEventListener("abort", stop, { once: true });
+            void pending.then(resolve).finally(() => signal?.removeEventListener("abort", stop));
+        });
+        if (signal?.aborted) return { ok: false, reason: "The wait for the Android phone tools was stopped." };
         if (got && adbPath(this.o.env)) return { ok: true };
         return { ok: false, reason: `The Android phone tools could not be fetched: ${this.failure?.reason ?? "unknown problem"}` };
     }

@@ -343,6 +343,20 @@ describe("the runner's setting, report and retries", { timeout: 60_000 }, () => 
         expect(lines.join("\n")).toContain("Downloading the Android phone tools 35.0.2");
     });
 
+    it("a caller that is stopped stops only its own wait: the shared download goes on for the others and counts as no failure", async () => {
+        serveStandard();
+        const { log } = memoryLogger();
+        const e = env();
+        const s = new PhoneToolsSetup({ policy: "auto", env: e, log, workDir: fresh(), platform: HOST, arch: "x64" });
+        const stop = new AbortController();
+        const first = s.ensure(() => undefined, stop.signal);
+        const second = s.ensure(() => undefined);
+        stop.abort();
+        expect(await first).toMatchObject({ ok: false });
+        expect(await second).toEqual({ ok: true });
+        expect(s.report()).toEqual({ state: "ready", version: "35.0.2" });
+    });
+
     it("a failing download is tried again only after a pause and at most 3 times an hour, and the report says why", async () => {
         served = { list: "", files: new Map(), status: 500 };
         const { log } = memoryLogger();

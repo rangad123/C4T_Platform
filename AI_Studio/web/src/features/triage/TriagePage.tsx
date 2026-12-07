@@ -20,7 +20,7 @@ import {
     Clock,
     type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ProjectDetail } from "../../api";
 import { ProjectPlace } from "../../components/ProjectHub";
 import { Badge, Button, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric, Skeleton } from "../../components/ui";
@@ -80,10 +80,13 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
         return routes.triage(id, q.toString());
     };
     const replace = (changes: Record<string, string | null>) => location.replace(`${location.pathname}${location.search}${hrefWith(changes)}`);
+    // The timer below runs after later renders; it must use the address as it is then, or it undoes a filter picked meanwhile.
+    const latestReplace = useRef(replace);
+    latestReplace.current = replace;
     // Typing waits a moment before it filters, and replaces the address so Back does not step through each key.
     useEffect(() => {
         if (search === (query.get("q") ?? "")) return;
-        const t = setTimeout(() => replace({ q: search.trim() || null }), 300);
+        const t = setTimeout(() => latestReplace.current({ q: search.trim() || null }), 300);
         return () => clearTimeout(t);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [search]);
@@ -306,8 +309,15 @@ function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<
     if (list.error && !list.data) return <ErrorState error={friendlyError(list.error.message)} onRetry={list.reload} />;
     if (!list.data) return <ListSkeleton rows={5} />;
     const { items, total } = list.data;
-    if (items.length === 0) return <p className="t-meta tri-note">No bugs match these filters.</p>;
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    // A page past the end (a bug just left this list, or an old link) points back instead of claiming nothing matches.
+    if (items.length === 0 && total > 0)
+        return (
+            <p className="t-meta tri-note">
+                This page is empty. <a href={hrefWith({ page: String(pages) })}>Go to the last page</a>
+            </p>
+        );
+    if (items.length === 0) return <p className="t-meta tri-note">No bugs match these filters.</p>;
     const from = (page - 1) * PAGE_SIZE + 1;
     return (
         <>

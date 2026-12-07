@@ -24,10 +24,12 @@ export interface ProcessLimits {
 export type TaskOutcome = { kind: "result"; runs: ScriptRun[] } | { kind: "explored"; summary: GenerationSummary } | { kind: "error"; message: string } | { kind: "crashed"; detail: string };
 
 /** Kill a process and everything below it. */
-export function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
     const pid = child.pid;
     if (!pid) return;
-    if (process.platform === "win32") {
+    if (platform === "win32") {
+        // Windows reuses an exited process's pid at once, and taskkill /T /F would end whatever program has it now.
+        if (child.exitCode !== null || child.signalCode !== null) return;
         spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => child.kill("SIGKILL"));
         return;
     }

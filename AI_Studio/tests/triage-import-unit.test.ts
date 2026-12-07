@@ -107,6 +107,20 @@ describe("triage import: adding and updating", () => {
         db.close();
     });
 
+    it("updates instead of adding again when the reference is a UUID or longer than 120 characters", async () => {
+        const db = new Db(":memory:");
+        const t = new Date().toISOString();
+        db.run("INSERT INTO users (id, email, created_at) VALUES ('u', 'u@example.test', ?)", t);
+        db.run("INSERT INTO projects (id, owner_id, name, created_at, updated_at, project_type) VALUES ('p', 'u', 'P', ?, ?, 'triage')", t, t);
+        const uuid = "3f2b8c1e-9a4d-4e2f-8b1a-2c3d4e5f6a7b";
+        const file = `Key,Title\n${uuid},Cart empties\n${"R".repeat(130)},Search slow\n`;
+        const map = previewImport("b.csv", csv(file)).mapping;
+        await commitImport(db.sql, "p", "b.csv", csv(file), map, null);
+        expect(await commitImport(db.sql, "p", "b.csv", csv(file), map, null)).toMatchObject({ added: 0 });
+        expect(db.get("SELECT external_ref FROM triage_bugs WHERE number = 1")).toEqual({ external_ref: uuid });
+        db.close();
+    });
+
     it("adds nothing when a row fails part-way, so a retry cannot add the earlier rows twice", async () => {
         const db = new Db(":memory:");
         const t = new Date().toISOString();

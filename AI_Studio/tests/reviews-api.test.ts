@@ -25,6 +25,7 @@ import { runJob } from "../src/platform/job-runner.js";
 import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { RepoSink } from "../src/platform/repo-sink.js";
 import { triggeredEvents } from "../src/platform/alerts.js";
+import { PROJECT_ARCHIVED } from "../src/platform/project-folders.js";
 import { draftRunNote, isNothingRan, pinRunVersions, REVIEW_MIGRATION, ReviewStore } from "../src/platform/review-store.js";
 import { summarizeJob } from "../src/platform/trends.js";
 import { CHANGED_WHILE_READING, NOT_A_REVIEWER, OWN_CHANGE } from "../src/platform/routes/reviews.js";
@@ -465,5 +466,16 @@ describe("changes nobody else could review", () => {
         await addMember(projectId, "t-ben", true);
         await asKey("PUT", `/api/tests/${t}/spec`, { spec: spec("WEB-001", "Keyed", "/b"), run: false });
         expect((await asKey("GET", `/api/tests/${t}/review`)).body.versions[0]).toMatchObject({ version: 3, state: "draft" });
+    });
+});
+
+describe("an archived project", () => {
+    it("takes no comments on a test version: it is read-only", async () => {
+        const projectId = (await asKey("POST", "/api/projects", { name: "Archived shop" })).body.id;
+        platform.repo.createApplication(projectId, "http://127.0.0.1:9/", {});
+        const t = newTest(projectId, spec("WEB-001", "Shelved"));
+        expect((await asKey("POST", `/api/projects/${projectId}/archive`, {})).status).toBe(200);
+        expect(await asKey("POST", `/api/tests/${t}/review/1/comments`, { body: "Still here?" })).toMatchObject({ status: 409, body: { error: PROJECT_ARCHIVED } });
+        expect((await asKey("GET", `/api/tests/${t}/review/1`)).body.comments).toEqual([]);
     });
 });

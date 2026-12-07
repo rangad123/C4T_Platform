@@ -701,6 +701,40 @@ describe("the map explorer on an in-memory phone", () => {
         expect(model.stats.stoppedBecause).toBe("Reached the limit of 30 actions one phone session allows");
         expect(model.stats.stop).toBe("actions");
     });
+    it("never goes past the action limit while filling a form: the action that would is refused and the exploration stops on the limit", async () => {
+        const lines = ["a", "b", "c", "d", "e", "f"];
+        const app: AppDef = {
+            pkg: SHOP,
+            start: "form",
+            screens: {
+                form: { activity: "FormActivity", els: () => [title("Address"), ...lines.map((f) => ({ field: f, text: `Line ${f}`, id: `line_${f}` })), { text: "Next", id: "next_button", tap: "done" }] },
+                done: { activity: "DoneActivity", els: () => [title("Done")] },
+            },
+        };
+        const { model, device } = await mapExplore(app, { limits: { maxActions: 4 } });
+        expect(device.acts.length).toBeLessThanOrEqual(4);
+        expect(model.stats.stop).toBe("actions");
+    });
+    it("a different permission question after a denied one is denied too, not taken for the first one asked again", async () => {
+        const app = shopApp();
+        // Two questions of one shape, as on a real phone: the question sits mid-screen (no heading), so only its words tell them apart.
+        const ask = (question: string, answered: (d: MemoryDevice, a: string) => void): Screen => ({
+            pkg: "com.google.android.permissioncontroller",
+            activity: "GrantPermissionsActivity",
+            els: () => [
+                { text: question, id: "permission_message", bounds: [24, 280, 336, 320] },
+                { text: "Allow", id: "permission_allow_button", bounds: [24, 340, 336, 380], tap: (d) => answered(d, "allowed") },
+                { text: "Don't allow", id: "permission_deny_button", bounds: [24, 390, 336, 430], tap: (d) => answered(d, "denied") },
+            ],
+        });
+        app.screens.permission = ask("Allow Shop to send you notifications?", (d) => { d.state.permissionAnswered = true; d.goto("home", false); });
+        app.screens.contacts = ask("Allow Shop to access your contacts?", (d, a) => { d.state.contacts = a; d.goto("products", false); });
+        app.screens.products!.els = () => [title("Products"), { text: "Find friends", id: "friends_button", tap: (d) => d.goto("contacts", false) }];
+        const { device } = await mapExplore(app);
+        expect(device.tapped[0]).toBe("Don't allow");
+        expect(device.state.contacts).toBe("denied");
+        expect(device.tapped).not.toContain("Allow");
+    });
     it("the planner's candidates and tests come out of a map exploration as before", async () => {
         const { app } = bigApp();
         const { model } = await mapExplore(app);

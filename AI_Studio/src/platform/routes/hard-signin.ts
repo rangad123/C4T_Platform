@@ -64,6 +64,15 @@ const InboundRaw = z.object({ raw: z.string().min(1).max(MAX_MAIL_BYTES) });
 /** At most this many forwarded messages per token per minute (a forwarding loop must not fill the database). */
 const INBOUND_PER_MINUTE = 60;
 
+/** An address the caller typed, read against the application's address; a malformed one is a 400, not a server error. */
+const addressOn = (raw: string, appUrl: string): string => {
+    try {
+        return new URL(raw, appUrl).toString();
+    } catch {
+        throw new HttpError(400, "That is not a valid address.");
+    }
+};
+
 const accountParam = (raw: string): string => {
     if (!ACCOUNT_NAME.test(raw)) throw new HttpError(400, "Use “main” or the name of a test account.");
     return raw;
@@ -126,7 +135,7 @@ export function registerHardSignInRoutes(ctx: RouteCtx): void {
         knownAccount(id, account);
         const body = StartBody.parse(req.body ?? {});
         const appUrl = appUrlOf(id);
-        const startUrl = body.url ? new URL(body.url, appUrl).toString() : appUrl;
+        const startUrl = body.url ? addressOn(body.url, appUrl) : appUrl;
         if (!/^https?:$/.test(new URL(startUrl).protocol)) throw new HttpError(400, "Only http(s) addresses can be opened.");
         if (new URL(startUrl).username || new URL(startUrl).password) throw new HttpError(400, "Leave the user name and password out of the address.");
         await guard(startUrl);
@@ -172,7 +181,7 @@ export function registerHardSignInRoutes(ctx: RouteCtx): void {
             throw new HttpError(400, e instanceof StorageStateError ? e.message : "The saved sign-in could not be read.");
         }
         const appUrl = appUrlOf(id);
-        const checkUrl = body.checkUrl ? new URL(body.checkUrl, appUrl).toString() : appUrl;
+        const checkUrl = body.checkUrl ? addressOn(body.checkUrl, appUrl) : appUrl;
         if (new URL(checkUrl).origin !== new URL(appUrl).origin) throw new HttpError(400, "The page to check must be on the application's own site.");
         return { session: store.saveSession(id, account, { state, appUrl, checkUrl, how: "file" }) };
     });

@@ -296,8 +296,7 @@ async function exploreApp(o: ExploreOptions, budget: ModelBudget): Promise<Mobil
             const isSubmit = rec.kind === "tap" && from.screen.hasForm && effect.length > 0;
             if (isSubmit) {
                 const typed = prelude.some((p) => p.kind === "type");
-                const stored = storeElements(after, secrets);
-                const shown = effect.slice(0, 3).map((i) => ({ text: cleanAppText(after.elements[i]!.text || after.elements[i]!.desc, 60), ...(stored[i]?.loc ? { loc: stored[i]!.loc } : {}) }));
+                const shown = shownAfter(after, effect, secrets);
                 if (!submits.some((s) => s.screen === from.screen.id && s.filled === typed)) submits.push({ screen: from.screen.id, filled: typed, prelude: [...prelude], tap: rec, shown });
             }
             // Sending a form that only answered with a message changes nothing a later step depends on: it is a result of its own, not part of the way in.
@@ -550,13 +549,19 @@ export function shownBy(before: ScreenSnapshot, after: ScreenSnapshot): number[]
     return added.length >= 1 && added.length <= 3 ? added.map(({ i }) => i) : [];
 }
 
+/** What a sent form showed on its own screen, as its test checks it: the first three messages, each with how a test finds it. */
+export function shownAfter(after: ScreenSnapshot, effect: readonly number[], secrets: readonly string[]): Submit["shown"] {
+    const stored = storeElements(after, secrets, after.elements.length);
+    return effect.slice(0, 3).map((i) => ({ text: cleanAppText(after.elements[i]!.text || after.elements[i]!.desc, 60), ...(stored[i]?.loc ? { loc: stored[i]!.loc } : {}) }));
+}
+
 /** How a test repeats the action: by how the element is found, never by its place on the screen. Undefined: it cannot be repeated (an element with no name). */
 export function recordOf(action: DeviceAction, el: ScreenElement | undefined, screenId: string, snap: ScreenSnapshot, secrets: readonly string[]): RecordedAction | undefined {
     switch (action.kind) {
         case "tap":
         case "type": {
             if (!el) return undefined;
-            const stored = storeElements(snap, secrets)[snap.elements.indexOf(el)];
+            const stored = storeElements(snap, secrets, snap.elements.length)[snap.elements.indexOf(el)];
             const base = { screen: screenId, label: labelOf(el), ...(stored?.loc ? { loc: stored.loc } : {}) };
             return action.kind === "tap" ? { kind: "tap", ...base, ...(scrollContent(snap.elements)[snap.elements.indexOf(el)] ? { inList: true as const } : {}) } : { kind: "type", ...base, text: action.text };
         }

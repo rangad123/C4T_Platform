@@ -401,6 +401,13 @@ describe("test ideas from the graph", () => {
         expect(keys([search])).toEqual(["click"]);
         expect(keys([{ kind: "scroll", direction: "down" }, row])).toEqual(["device:scroll-to", "click"]);
     });
+    it("records a locator for an element past the 80th of a crowded screen (a bottom tab after a long page)", () => {
+        const at = (i: number, text: string) => ({ index: i, cls: "android.widget.TextView", text, desc: "", id: "", clickable: true, longClickable: false, scrollable: false, editable: false, password: false, checkable: false, checked: false, enabled: true, focused: false, bounds: [0, i * 10, 360, i * 10 + 9] as [number, number, number, number] });
+        const elements = [...Array.from({ length: 100 }, (_, i) => at(i, `Row ${i}`)), at(100, "Jobs")];
+        const snap: ScreenSnapshot = { package: "com.example", activity: "MainActivity", width: 360, height: 1200, elements, fingerprint: "f", keyboard: false, outsideApp: false };
+        const tab = recordOf({ kind: "tap", index: 100 }, elements[100]!, "S1", snap, [])!;
+        expect(tab).toMatchObject({ kind: "tap", loc: { by: "text", value: "Jobs" } });
+    });
     it("caps the plan by depth (Quick 15, Standard 40, Thorough 80), keeps the app start and the most important ideas", async () => {
         expect(phoneIdeaCap("quick")).toBe(15);
         expect(phoneIdeaCap(undefined)).toBe(40);

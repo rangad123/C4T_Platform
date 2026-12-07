@@ -2,15 +2,28 @@ import type { EventRow, Job } from "../../api";
 import { Disclosure } from "../../components/ui";
 import { isActive } from "../../lib/labels";
 import { usePolled } from "../../lib/hooks";
+import { mergeEvents } from "../../lib/stream";
+import { useEffect, useState } from "react";
 import { SKIP_CAP, countsLine, phoneCounts, skippedOf } from "./phone";
 import { coverageCounts, coverageOf } from "../phonedevice/phonedevice";
 import { SignInPause } from "../phonedevice/SignInPause";
 import "./phone.css";
 
-/** The job's events, read from the platform's list (the stream is the fast path elsewhere; this list is the record). Polled only while the job runs. */
+/**
+ * The job's events, read from the platform's list (the stream is the fast path elsewhere; this list is the record). Polled only while the job runs.
+ * The list answers 500 at a time, so each poll asks only for what came after the last one seen and keeps the rest.
+ */
 function useJobEvents(jobId: string | null, running: boolean) {
+    const [seen, setSeen] = useState<{ jobId: string | null; rows: EventRow[] }>({ jobId, rows: [] });
+    const rows = seen.jobId === jobId ? seen.rows : [];
+    const after = rows.length ? rows[rows.length - 1]!.id : 0;
     // usePolled already rests while the tab is in the background. A finished job is read once more per hour at most: effectively once.
-    return usePolled<EventRow[]>(jobId ? `/test-generation/${jobId}/events` : null, running ? 3000 : 3_600_000);
+    const page = usePolled<EventRow[]>(jobId ? `/test-generation/${jobId}/events?after=${after}` : null, running ? 3000 : 3_600_000);
+    useEffect(() => {
+        // New rows move `after`, which changes the address and reads on from there straight away (the next page of a long backlog).
+        if (page.data?.length) setSeen((s) => ({ jobId, rows: mergeEvents(s.jobId === jobId ? s.rows : [], page.data) }));
+    }, [page.data, jobId]);
+    return { data: rows, reload: page.reload };
 }
 
 /** The calm list of what the AI left alone and why, once each: "Skipped “Delete account” because it looks destructive". */

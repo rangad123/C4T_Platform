@@ -6,6 +6,7 @@
 import { NotificationStore } from "../notification-store.js";
 import type { Sql } from "../sql.js";
 import { applyRules, copyOf, recipientsOf, type TriageEvent } from "./notify-rules.js";
+import { WARNED_PAIR_SQL } from "./store.js";
 import { bugRef, isCritical } from "./types.js";
 
 export interface TriageNotice {
@@ -78,7 +79,7 @@ async function deliver(sql: Sql, n: TriageNotice): Promise<void> {
     if (n.event === "critical" && !(await criticalNow(sql, n.bugId!, bug!))) return;
     const duplicates =
         n.event === "duplicates"
-            ? Number((await sql.get<{ c: number }>("SELECT COUNT(*) AS c FROM triage_matches WHERE bug_id = ? AND state = 'proposed' AND kind IN ('exact', 'likely')", n.bugId!))?.c ?? 0)
+            ? Number((await sql.get<{ c: number }>(`SELECT COUNT(*) AS c FROM triage_matches WHERE (bug_id = ? OR candidate_id = ?) AND ${WARNED_PAIR_SQL}`, n.bugId!, n.bugId!))?.c ?? 0)
             : 0;
     if (n.event === "duplicates" && duplicates === 0) return;
 

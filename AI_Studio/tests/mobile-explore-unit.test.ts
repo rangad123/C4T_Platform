@@ -207,6 +207,13 @@ describe("the safety filter", () => {
         const pw = el(1, { cls: "EditText", editable: true, password: true });
         expect(judge("Log in", { id: "submit_button", screen: [pw] }).ok).toBe(true);
         expect(judge("Sign up", { screen: [pw] }).ok).toBe(false);
+        // A password field does not make every button signing in: "Save" on an Edit profile screen with "Current password" changes data.
+        expect(judge("Save", { screen: [pw] }).ok).toBe(false);
+        expect(judge("Update", { id: "update_profile", screen: [pw] }).ok).toBe(false);
+        expect(judge("Continue", { id: "submit", screen: [pw] }).ok).toBe(true);
+        // Real login buttons: a hyphenated label, "Log on", and an id glued into one word.
+        expect(judge("Sign-In", { id: "btn_confirm", screen: [pw] }).ok).toBe(true);
+        expect(judge("Log on", { id: "submitbutton", screen: [pw] }).ok).toBe(true);
         expect(judge("Search", { id: "search_submit" }).ok).toBe(true);
     });
     it("judges a row without a label of its own by the plain texts inside it (a settings row)", () => {
@@ -256,6 +263,10 @@ describe("the safety filter", () => {
         expect(judgeAction({ kind: "launch" }, outside, ctx).ok).toBe(true);
         expect(dialogButtons(outside).deny?.index).toBe(1);
         expect(dialogButtons(outside).allow?.index).toBe(0);
+        // Another app's buttons with a dialog word and a forbidden one (a browser's checkout, a confirm to delete) are no dialog answer.
+        const browser = snap([el(0, { text: "Continue to checkout" }), el(1, { text: "OK, delete" }), el(2, { text: "Cancel subscription" })], { outsideApp: true, package: "com.android.chrome" });
+        expect(dialogButtons(browser)).toEqual({});
+        for (const i of [0, 1, 2]) expect(judgeAction({ kind: "tap", index: i }, browser, ctx).ok, String(i)).toBe(false);
     });
     it("refuses a stale element, a long press, typing into a non-field and card details", () => {
         const s = snap([el(0, { text: "Sign in" }), el(1, { cls: "EditText", editable: true, text: "Card number", id: "card_number" }), el(2, { cls: "EditText", editable: true, text: "Note" })]);

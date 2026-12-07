@@ -174,7 +174,8 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
     liveWorking(live, shown, "analysing");
     try {
         const result = await analyseBug({
-            bug: bugInputOf(row),
+            // What the AI wrote last time is not what the bug was filed with.
+            bug: { ...bugInputOf(row), ...(!personSet.severity && { severity: null }), ...(!personSet.priority && { priority: null }), ...(!personSet.category && { category: null }) },
             others: [...others.values()].filter((o) => o.id !== bugId),
             members,
             history,
@@ -242,8 +243,13 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
                 if (strong) newDuplicates = true;
             }
         }
-        // This bug's earlier proposals that the new analysis no longer makes.
-        await t.run(`UPDATE triage_matches SET state = 'superseded' WHERE bug_id = ? AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`, bugId, ...kept);
+        // This bug's earlier proposals that the new analysis no longer makes. Pairs another bug proposed are dropped only when this bug changed
+        // since its last analysis: on a first analysis it may simply not have compared with that bug (pool and match limits).
+        const changed = analysed.analysed_hash != null;
+        await t.run(
+            `UPDATE triage_matches SET state = 'superseded' WHERE (bug_id = ?${changed ? " OR candidate_id = ?" : ""}) AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`,
+            ...(changed ? [bugId, bugId] : [bugId]), ...kept,
+        );
     }
 
     const set: Record<string, SqlParam> = { profile_json: "", analysed_hash: analysed.content_hash as string, updated_at: now };

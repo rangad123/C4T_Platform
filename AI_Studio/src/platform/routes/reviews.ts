@@ -31,6 +31,7 @@ import { accessControlOf, actorOf } from "../auth/access.js";
 import { currentActor, type Actor } from "../auth/actor.js";
 import { visibleProjectsOf } from "../auth/project-scope.js";
 import { HttpError } from "../http-error.js";
+import { isArchived, PROJECT_ARCHIVED } from "../project-folders.js";
 import { ReviewStore, starterKey, type ReviewPolicy, type TestVersion } from "../review-store.js";
 import { parsePlain } from "./project-settings.js";
 import type { RouteCtx } from "./types.js";
@@ -284,6 +285,8 @@ export function registerReviewRoutes(ctx: RouteCtx): void {
         const actor = who(req);
         const here = scope.permissionsIn(actor, t.projectId);
         if (!here?.has("ai_studio.tests.write") && !scope.canApprove(actor, t.projectId)) throw new HttpError(403, "Commenting needs permission to edit tests, or to approve them here.");
+        // Its rule is "read" (for approvers without tests.write), which the access hook's archived check skips.
+        if (isArchived(p.db, t.projectId)) throw new HttpError(409, PROJECT_ARCHIVED);
         const { body } = parsePlain(CommentBody, req.body);
         if (store.commentCount(v.id) >= MAX_COMMENTS_PER_VERSION) throw new HttpError(409, `A version can have at most ${MAX_COMMENTS_PER_VERSION} comments. Continue on a new version.`);
         store.addComment(v.id, "comment", body, actor);

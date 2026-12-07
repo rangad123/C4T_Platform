@@ -170,6 +170,9 @@ describe("hard sign-ins on a real app", () => {
         const imported = await call("POST", `/api/projects/${projectId}/specs`, { baseUrl: APP, validate: false, specs: [spec("Dashboard opens", [{ action: "navigate", url: "/dashboard" }, { action: "assert", check: "visible", expected: "Your dashboard" }])] });
         expect(imported.status).toBe(202);
         expect((await call("POST", `/api/projects/${projectId}/sessions/nobody/capture`, { headed: false })).status).toBe(404);
+        // A malformed address is the caller's mistake, not a server error.
+        expect(await call("POST", `/api/projects/${projectId}/sessions/main/capture`, { url: "http://[::1", headed: false })).toMatchObject({ status: 400, body: { error: "That is not a valid address." } });
+        expect(await call("PUT", `/api/projects/${projectId}/sessions/main`, { storageState: { cookies: [], origins: [] }, checkUrl: "http://[::1" })).toMatchObject({ status: 400, body: { error: "That is not a valid address." } });
 
         const started = await call("POST", `/api/projects/${projectId}/sessions/main/capture`, { url: "/login", headed: false });
         expect(started.status).toBe(201);

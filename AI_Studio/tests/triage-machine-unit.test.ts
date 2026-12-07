@@ -108,6 +108,10 @@ describe("triage machine: refusals and allowed actions", () => {
         expect(allowedActions(bug("verified"), off("closure"), everyone)).not.toContain("CLOSE");
         expect(allowedActions(bug("in_review"), off("approval"), everyone)).not.toContain("APPROVE");
         expect(allowedActions(bug("in_review"), ON, everyone)).toEqual(expect.arrayContaining(["APPROVE", "ASSIGN"]));
+        // Approval and assignment both off: nothing can reach Assigned, so Start work is offered from review.
+        const neither: TriageSettings = { ...ON, options: { ...ON.options, approval: false, assignment: false } };
+        expect(allowedActions(bug("in_review"), neither, everyone)).toContain("START");
+        expect(allowedActions(bug("in_review"), off("approval"), everyone)).not.toContain("START");
     });
 
     it("leaves approver steps out for a person who can only write, and everything out for a reader", () => {

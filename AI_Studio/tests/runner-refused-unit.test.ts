@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { Agent, EXIT } from "../src/agent/agent.js";
 import { CapabilityProbe } from "../src/agent/capabilities.js";
 import { ACCESS_REMOVED } from "../src/agent/client.js";
@@ -86,5 +86,41 @@ describe("a refused runner stops with the platform's sentence", () => {
         expect(r.out).toContain("Download the new runner in Settings, Your runner");
         expect(fake.asked.filter((a) => a.endsWith("/api/agent/hello")).length).toBe(1);
         expect(fake.asked.some((a) => a.endsWith("/api/agent/poll"))).toBe(false);
+    });
+});
+
+describe("a credential renewal that fails", () => {
+    it("is tried again within minutes, not a day later: the platform keeps the old credential only 24 hours after a rotation", async () => {
+        let rotations = 0;
+        let offset = 0;
+        let advancedAfter = 0;
+        const realNow = Date.now.bind(Date);
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+        const hello = { agentId: "agent-rotate-1", projectId: "p", protocol: 1, pollSeconds: 1, heartbeatSeconds: 1, maxFileBytes: 1000, serverTime: new Date().toISOString(), rotate: true };
+        const fetchImpl = (async (url: string | URL) => {
+            const route = new URL(String(url)).pathname;
+            const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+            if (route === "/api/agent/hello") return json(200, hello);
+            if (route === "/api/agent/rotate") return (rotations++, json(503, { error: "busy" }));
+            // A poll after each of the first two failed renewals: 20 minutes pass (the agent's loop does not yield while the clock jumps).
+            if (rotations > advancedAfter && rotations < 3) {
+                advancedAfter = rotations;
+                offset += 20 * 60_000;
+            }
+            return new Response(null, { status: 204 });
+        }) as typeof fetch;
+        const work = fs.mkdtempSync(path.join(root, "w-"));
+        const { log } = memoryLogger();
+        const probe = new CapabilityProbe({ platform: "linux", browsers: () => ["chromium"], exec: async () => undefined });
+        const agent = new Agent({ config: { baseUrl: "https://tests.example.com", token: `aitr_${"k".repeat(40)}`, name: "rotate-test", concurrency: 1, workDir: work, credentialDir: work, allowInsecure: false, cacheBytes: 1024 * 1024, tokenSource: "store" }, log, env: {}, probe, fetchImpl, backoff: { baseMs: 1, maxMs: 2 } });
+        try {
+            const done = agent.run();
+            for (let i = 0; i < 60 && rotations < 3; i++) await new Promise((r) => setTimeout(r, 50));
+            agent.stop();
+            await done;
+        } finally {
+            clock.mockRestore();
+        }
+        expect(rotations).toBe(3); // at connect, then from the poll loop's check, twice
     });
 });

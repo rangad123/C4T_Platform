@@ -26,6 +26,8 @@ import { machineIdFor, saveCredential, type StoreDeps } from "./credential-store
 
 /** A runner that stays connected says hello again this often, so a credential due for renewal is renewed (round 39). */
 const ROTATION_CHECK_MS = 24 * 60 * 60_000;
+/** After a renewal that failed, sooner: the platform keeps the old credential only 24 hours after a rotation whose answer may have been lost. */
+const ROTATION_RETRY_MS = 15 * 60_000;
 import type { Logger } from "./log.js";
 import { ResultOutbox } from "./outbox.js";
 import { clearStopRequest, watchStopFile } from "./stop-file.js";
@@ -372,11 +374,15 @@ export class Agent {
         }
         this.log.info(`${this.retries > 0 ? "Reconnected to the platform" : "Connected to the platform"} as "${this.cfg.name}" (agent ${hello.agentId.slice(0, 12)}, project ${hello.projectId.slice(0, 12)}, protocol ${hello.protocol}).`);
         this.opts.updater?.connected(hello.agentId, hello.update);
-        // Round 39: what this runner is and what its owner allows, and a new credential when the platform says it is due.
         this.lastRunnerSwitches = hello.runner;
+        await this.followHello(hello);
+    }
+
+    /** Round 39: what this runner is and what its owner allows, and a new credential when the platform says it is due; a failed renewal is asked again sooner. */
+    private async followHello(hello: Pick<HelloResponse, "runner" | "rotate">): Promise<void> {
         if (hello.runner) this.applyRunnerSwitches(hello.runner);
-        if (hello.rotate) await this.rotateCredential();
-        this.nextRotationCheck = Date.now() + ROTATION_CHECK_MS;
+        const renewed = hello.rotate ? await this.rotateCredential() : true;
+        this.nextRotationCheck = Date.now() + (renewed ? ROTATION_CHECK_MS : ROTATION_RETRY_MS);
     }
 
     /**
@@ -432,9 +438,9 @@ export class Agent {
         return EXIT.stopped;
     }
 
-    /** Ask for a new credential and keep it. On any trouble the current one keeps working (24 hours at least), and the next hello asks again. */
-    private async rotateCredential(): Promise<void> {
-        if (this.cfg.tokenSource !== "store") return; // a token from the command line, the environment or a file is the person's to change
+    /** Ask for a new credential and keep it. On any trouble the current one keeps working (24 hours at least), and a hello soon asks again. False: it failed. */
+    private async rotateCredential(): Promise<boolean> {
+        if (this.cfg.tokenSource !== "store") return true; // a token from the command line, the environment or a file is the person's to change
         try {
             const out = await this.client.rotate();
             this.log.addSecrets([out.token]);
@@ -442,8 +448,10 @@ export class Agent {
             this.client.setToken(out.token);
             this.cfg.token = out.token;
             this.log.info("The runner renewed its credential (they are renewed every 30 days).");
+            return true;
         } catch (e) {
-            this.log.warn(`The runner could not renew its credential (${e instanceof Error ? e.message : "unknown problem"}). It keeps the current one and tries again later.`);
+            this.log.warn(`The runner could not renew its credential (${e instanceof Error ? e.message : "unknown problem"}). It keeps the current one and tries again in ${ROTATION_RETRY_MS / 60_000} minutes.`);
+            return false;
         }
     }
 
@@ -454,8 +462,7 @@ export class Agent {
         const capabilities = await this.probeUnlessStopped();
         if (!capabilities) return;
         const hello = await this.sayHello({ name: this.cfg.name, version: AGENT_VERSION, capabilities, concurrency: this.cfg.concurrency, ...(this.machineId ? { machineId: this.machineId } : {}) }).catch(() => undefined);
-        if (hello?.runner) this.applyRunnerSwitches(hello.runner);
-        if (hello?.rotate) await this.rotateCredential();
+        if (hello) await this.followHello(hello);
     }
 
     /** While an update is prepared: a poll that cannot be given a task, so the runner stays online (runner-updates.md). */

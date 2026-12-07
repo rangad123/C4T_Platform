@@ -264,7 +264,6 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                 fromValue = (bug.assignee_id as string | null) ?? null;
                 toValue = person!;
                 set.assignee_id = person!;
-                if (person !== bug.assignee_id) notices.push({ projectId: pid, bugId, event: "assigned", actorId, targetUserId: person });
             } else if (action === "SEND_RETEST") {
                 fromValue = (bug.retester_id as string | null) ?? null;
                 toValue = person!;
@@ -276,6 +275,8 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                 set.duplicate_of = null;
             }
 
+            // Whoever a decision makes the assignee is told, whichever decision it was.
+            if (set.assignee_id !== undefined && set.assignee_id !== bug.assignee_id) notices.push({ projectId: pid, bugId, event: "assigned", actorId, targetUserId: set.assignee_id as string });
             set.status = to;
             set.updated_at = now;
             const cols = Object.keys(set);

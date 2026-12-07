@@ -229,6 +229,30 @@ describe("live events", () => {
         s2.push({ type: "phase", phase: "uploading" });
         await s2.close(100);
     });
+
+    it("a full queue trimmed while a batch is on its way loses no unsent event", async () => {
+        const seqs: number[] = [];
+        let release = (): void => undefined;
+        const held = new Promise<void>((r) => (release = r));
+        let calls = 0;
+        const s = new LiveEventSender({
+            send: async (events) => {
+                if (calls++ === 0) await held;
+                seqs.push(...events.map((e) => e.seq));
+            },
+            redact: (t) => t,
+            onGone: () => undefined,
+            maxBatch: 2,
+            maxQueue: 3,
+            maxDelayMs: 1,
+        });
+        for (let i = 0; i < 3; i++) s.push({ type: "phase", phase: "running" });
+        await new Promise((r) => setTimeout(r, 20)); // events 0 and 1 are on their way
+        s.push({ type: "phase", phase: "running" }); // over the limit: the oldest (0, already on its way) is dropped from the queue
+        release();
+        await s.flush(1000);
+        expect(seqs).toEqual([0, 1, 2, 3]);
+    });
 });
 
 describe("the result outbox", () => {
@@ -331,6 +355,21 @@ describe("a visible browser where there is no display (decision 8)", () => {
         const one = await runnerWith(1);
         await one.runner.run(offer());
         expect(one.calls).toEqual([{ kind: "result", body: expect.objectContaining({ ok: false, error: expect.stringMatching(/visible browser window/) }) }]);
+    });
+});
+
+describe("record and phone tasks on protocol 2", () => {
+    it("send their result with the attempt, so a result from an earlier attempt is not taken for this one", async () => {
+        const { TaskRunner } = await import("../src/agent/task-runner.js");
+        const results: any[] = [];
+        const client = { accept: async () => ({}), result: async (_id: string, body: unknown) => (results.push(body), { alreadyReceived: false }) } as unknown as PlatformClient;
+        const { log } = memoryLogger();
+        const runner = new TaskRunner({ client, cache: {} as never, log, workDir: os.tmpdir(), hello: { agentId: "a", projectId: "p", protocol: 2, pollSeconds: 1, heartbeatSeconds: 1, maxFileBytes: 1000, serverTime: "now" }, probe: { get: async () => caps() } as never, env: {} });
+        const base = { jobId: "job-1", leaseSeconds: 60, workers: 1, scripts: [], env: { baseUrl: "http://app", headless: true }, attempt: 2, acceptSeconds: 30 };
+        // Both end at once with a refusal (an address that cannot be recorded, a phone task without settings): the result path is what counts.
+        await runner.run(TaskOffer.parse({ ...base, taskId: "task-record-1234", adapterId: "record:a", kind: "record", attemptId: "attempt-rec-2", record: { recordingId: "r", startUrl: "ftp://app/", headed: false, idleMinutes: 5, totalMinutes: 5, maxSteps: 10 } }));
+        await runner.run({ ...base, taskId: "task-device-1234", adapterId: "device:a", kind: "device", attemptId: "attempt-dev-2", device: {} } as unknown as TaskOffer);
+        expect(results).toEqual([expect.objectContaining({ ok: false, attemptId: "attempt-rec-2" }), expect.objectContaining({ ok: false, attemptId: "attempt-dev-2" })]);
     });
 });
 

@@ -16,7 +16,7 @@ import type { PlatformClient } from "../src/agent/client.js";
 import { FileCache } from "../src/agent/file-cache.js";
 import { memoryLogger } from "../src/agent/log.js";
 import { DEFAULT_HEAP_MB, DEFAULT_MIN_FREE_MB, freeBytes, lowDiskRefusal, overMemory, resourceLimits, treeMemoryBytes, watchMemory } from "../src/agent/resources.js";
-import { TaskProcess } from "../src/agent/task-process.js";
+import { killTree, TaskProcess } from "../src/agent/task-process.js";
 import { TaskRunner } from "../src/agent/task-runner.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-runner-resources-"));
@@ -119,6 +119,23 @@ describe.skipIf(process.platform === "win32")("the memory of a run's process tre
         expect(quiet).toEqual([]);
         expect(await treeMemoryBytes(2 ** 22 + 12345)).toBeUndefined();
     }, 30_000);
+});
+
+// On Linux there is no taskkill, so the fallback child.kill shows whether a kill was tried; on a real Windows machine taskkill exists.
+describe.skipIf(process.platform === "win32")("killing a task's process tree on Windows", () => {
+    it("leaves an exited process alone: Windows hands its pid to another program, which taskkill /T /F would end", async () => {
+        const fake = (exitCode: number | null) => {
+            const kills: string[] = [];
+            return { kills, child: { pid: 2_000_000_000, exitCode, signalCode: null, kill: (sig: string) => void kills.push(sig) } as unknown as ChildProcess };
+        };
+        const running = fake(null);
+        const exited = fake(0);
+        killTree(running.child, "win32");
+        killTree(exited.child, "win32");
+        await new Promise((r) => setTimeout(r, 500));
+        expect(running.kills).toEqual(["SIGKILL"]);
+        expect(exited.kills).toEqual([]);
+    });
 });
 
 describe("free disk space", () => {
