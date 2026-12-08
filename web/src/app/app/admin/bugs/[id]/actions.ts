@@ -2,9 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { closeModal } from '@/lib/navigation/close-modal'
 import { actionFetch } from '@/lib/api/action-fetch'
 import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
+import { bugHref, listFrom } from '@/lib/admin/bug-back'
 import { formString, formTrimmed } from '@/lib/form-data'
 import { BUG_SEVERITIES } from '@/lib/domain/enums'
 
@@ -62,8 +64,9 @@ function detailPath(id: string): string {
   return `${LIST_PATH}/${id}`
 }
 
-function failurePath(id: string, panel: string, reason: string): string {
-  return `${detailPath(id)}?error=${panel}:${reason}`
+/** `from` is the list the bug page was opened from, kept so its breadcrumb still leads there. */
+function failurePath(id: string, from: string | undefined, panel: string, reason: string): string {
+  return bugHref(`${detailPath(id)}?error=${panel}:${reason}`, from)
 }
 
 /** Maps an API failure to one of the page's known reason codes. */
@@ -91,10 +94,11 @@ export async function triageBugSeverity(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'admin')
   if (!id) redirect(LIST_PATH)
 
   const severity = formTrimmed(formData, 'severity')
-  if (!SEVERITIES.includes(severity)) redirect(failurePath(id, 'triage', 'invalid'))
+  if (!SEVERITIES.includes(severity)) redirect(failurePath(id, from, 'triage', 'invalid'))
 
   /*
    * Skip a no-op. The service recomputes `resolvedAt` from the *resulting*
@@ -104,7 +108,7 @@ export async function triageBugSeverity(formData: FormData): Promise<void> {
    * tampering with it costs a redundant write, nothing more.
    */
   if (severity === formTrimmed(formData, 'currentSeverity')) {
-    redirect(failurePath(id, 'triage', 'no-change'))
+    redirect(failurePath(id, from, 'triage', 'no-change'))
   }
 
   let reason: string | null = null
@@ -113,10 +117,12 @@ export async function triageBugSeverity(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'triage', reason))
+  if (reason) redirect(failurePath(id, from, 'triage', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
+  // Drop `?edit=` so the dialog closes on the saved state, keeping the way back.
+  closeModal(bugHref(detailPath(id), from))
 }
 
 /**
@@ -129,6 +135,7 @@ export async function updateBugClassification(formData: FormData): Promise<void>
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'admin')
   if (!id) redirect(LIST_PATH)
 
   const type = formTrimmed(formData, 'type')
@@ -146,10 +153,12 @@ export async function updateBugClassification(formData: FormData): Promise<void>
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'triage', reason))
+  if (reason) redirect(failurePath(id, from, 'triage', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
+  // Drop `?edit=` so the dialog closes on the saved state, keeping the way back.
+  closeModal(bugHref(detailPath(id), from))
 }
 
 /**
@@ -161,6 +170,7 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'admin')
   if (!id) redirect(LIST_PATH)
 
   const status = formTrimmed(formData, 'status')
@@ -168,13 +178,13 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   const duplicateOfId = formTrimmed(formData, 'duplicateOfId')
   const clearDuplicate = formString(formData, 'clearDuplicate') === 'on'
 
-  if (!status) redirect(failurePath(id, 'status', 'no-change'))
-  if (!STATUSES.includes(status)) redirect(failurePath(id, 'status', 'invalid'))
+  if (!status) redirect(failurePath(id, from, 'status', 'no-change'))
+  if (!STATUSES.includes(status)) redirect(failurePath(id, from, 'status', 'invalid'))
   if (NOTE_REQUIRED_STATUSES.includes(status) && !note) {
-    redirect(failurePath(id, 'status', 'note-required'))
+    redirect(failurePath(id, from, 'status', 'note-required'))
   }
   if (status === 'DUPLICATE' && !duplicateOfId) {
-    redirect(failurePath(id, 'status', 'duplicate-required'))
+    redirect(failurePath(id, from, 'status', 'duplicate-required'))
   }
 
   const body: Record<string, unknown> = { status }
@@ -190,20 +200,23 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'status', reason))
+  if (reason) redirect(failurePath(id, from, 'status', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
+  // Drop `?edit=` so the dialog closes on the saved state, keeping the way back.
+  closeModal(bugHref(detailPath(id), from))
 }
 
 export async function addBugComment(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'admin')
   if (!id) redirect(LIST_PATH)
 
   const body = formTrimmed(formData, 'body')
-  if (!body) redirect(failurePath(id, 'comment', 'empty'))
+  if (!body) redirect(failurePath(id, from, 'comment', 'empty'))
 
   // An internal note is hidden from the customer and the reporter. The API
   // gates it on bug.comment_internal regardless of what is posted here.
@@ -215,7 +228,7 @@ export async function addBugComment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'comment', reason))
+  if (reason) redirect(failurePath(id, from, 'comment', reason))
 
   // The comment count is a column on the list, so both paths go stale.
   revalidatePath(LIST_PATH)
@@ -226,10 +239,11 @@ export async function removeBugAttachment(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'admin')
   if (!id) redirect(LIST_PATH)
 
   const attachmentId = formTrimmed(formData, 'attachmentId')
-  if (!attachmentId) redirect(failurePath(id, 'attachment', 'invalid'))
+  if (!attachmentId) redirect(failurePath(id, from, 'attachment', 'invalid'))
 
   let reason: string | null = null
   try {
@@ -237,7 +251,7 @@ export async function removeBugAttachment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'attachment', reason))
+  if (reason) redirect(failurePath(id, from, 'attachment', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
@@ -255,12 +269,13 @@ export async function deleteBug(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'admin')
   if (!id) redirect(LIST_PATH)
 
   const reference = formTrimmed(formData, 'reference')
   const confirmation = formTrimmed(formData, 'confirmation')
   if (!reference || confirmation.toUpperCase() !== reference?.toUpperCase()) {
-    redirect(failurePath(id, 'delete', 'mismatch'))
+    redirect(failurePath(id, from, 'delete', 'mismatch'))
   }
 
   let reason: string | null = null
@@ -269,10 +284,11 @@ export async function deleteBug(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'delete', reason))
+  if (reason) redirect(failurePath(id, from, 'delete', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
-  // The detail page is gone, so land on the list rather than a 404.
-  redirect(LIST_PATH)
+  // The detail page is gone, so land on the list it was opened from (or the
+  // all-bugs list) rather than a 404.
+  redirect(from ?? LIST_PATH)
 }

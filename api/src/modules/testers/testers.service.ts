@@ -359,9 +359,13 @@ function testerOrderBy(
   sort: string | undefined,
   order: 'asc' | 'desc',
   fallback: (typeof TESTER_SORT_FIELDS)[number],
-): Prisma.TesterProfileOrderByWithRelationInput {
+): Prisma.TesterProfileOrderByWithRelationInput[] {
   const orderBy = buildOrderBy(sort, order, TESTER_SORT_FIELDS, fallback)
-  return orderBy.ratingAverage ? { ratingAverage: { sort: order, nulls: 'last' } } : orderBy
+  // The id breaks ties (all the unrated testers), so paging never repeats or skips a tester.
+  return [
+    orderBy.ratingAverage ? { ratingAverage: { sort: order, nulls: 'last' } } : orderBy,
+    { id: 'asc' },
+  ]
 }
 
 export async function listTesters(query: ListTestersQuery) {
@@ -1133,7 +1137,11 @@ export async function discoverTesters(query: {
     prisma.testerProfile.findMany({
       where,
       select: DISCOVERABLE_TESTER_SELECT,
-      orderBy: [{ ratingAverage: { sort: 'desc', nulls: 'last' } }, { bugsAcceptedCount: 'desc' }],
+      orderBy: [
+        { ratingAverage: { sort: 'desc', nulls: 'last' } },
+        { bugsAcceptedCount: 'desc' },
+        { id: 'asc' },
+      ],
       ...toSkipTake(query),
     }),
     prisma.testerProfile.count({ where }),

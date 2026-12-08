@@ -2,9 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { closeModal } from '@/lib/navigation/close-modal'
 import { actionFetch } from '@/lib/api/action-fetch'
 import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
+import { bugHref, listFrom } from '@/lib/admin/bug-back'
 import { formString, formTrimmed } from '@/lib/form-data'
 
 /**
@@ -36,8 +38,9 @@ function detailPath(id: string): string {
   return `${LIST_PATH}/${id}`
 }
 
-function failurePath(id: string, panel: string, reason: string): string {
-  return `${detailPath(id)}?error=${panel}:${reason}`
+/** `from` is the list the bug page was opened from, kept so its breadcrumb still leads there. */
+function failurePath(id: string, from: string | undefined, panel: string, reason: string): string {
+  return bugHref(`${detailPath(id)}?error=${panel}:${reason}`, from)
 }
 
 function reasonFor(error: unknown): string {
@@ -54,6 +57,7 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   await requireRole(['CUSTOMER'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'customer')
   if (!id) redirect(LIST_PATH)
 
   const status = formTrimmed(formData, 'status')
@@ -61,13 +65,13 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   const duplicateOfId = formTrimmed(formData, 'duplicateOfId')
   const clearDuplicate = formString(formData, 'clearDuplicate') === 'on'
 
-  if (!status) redirect(failurePath(id, 'status', 'no-change'))
-  if (!STATUSES.includes(status)) redirect(failurePath(id, 'status', 'invalid'))
+  if (!status) redirect(failurePath(id, from, 'status', 'no-change'))
+  if (!STATUSES.includes(status)) redirect(failurePath(id, from, 'status', 'invalid'))
   if (NOTE_REQUIRED_STATUSES.includes(status) && !note) {
-    redirect(failurePath(id, 'status', 'note-required'))
+    redirect(failurePath(id, from, 'status', 'note-required'))
   }
   if (status === 'DUPLICATE' && !duplicateOfId) {
-    redirect(failurePath(id, 'status', 'duplicate-required'))
+    redirect(failurePath(id, from, 'status', 'duplicate-required'))
   }
 
   const body: Record<string, unknown> = { status }
@@ -81,20 +85,23 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'status', reason))
+  if (reason) redirect(failurePath(id, from, 'status', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
+  // Drop `?edit=` so the dialog closes on the saved state, keeping the way back.
+  closeModal(bugHref(detailPath(id), from))
 }
 
 export async function addBugComment(formData: FormData): Promise<void> {
   await requireRole(['CUSTOMER'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'customer')
   if (!id) redirect(LIST_PATH)
 
   const body = formTrimmed(formData, 'body')
-  if (!body) redirect(failurePath(id, 'comment', 'empty'))
+  if (!body) redirect(failurePath(id, from, 'comment', 'empty'))
 
   let reason: string | null = null
   try {
@@ -105,7 +112,7 @@ export async function addBugComment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'comment', reason))
+  if (reason) redirect(failurePath(id, from, 'comment', reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))

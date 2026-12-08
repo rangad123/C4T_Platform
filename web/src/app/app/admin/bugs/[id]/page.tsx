@@ -25,7 +25,7 @@ import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { JiraIssuePanel, type BugExport } from '@/components/bug-tracker/BugTracker'
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, personName } from '@/lib/admin/format'
-import { bugBack } from '@/lib/admin/bug-back'
+import { bugBack, bugHref } from '@/lib/admin/bug-back'
 import { RecordingLink } from '@/components/admin/RecordingLink'
 import {
   triageBugSeverity,
@@ -349,7 +349,12 @@ export default async function BugDetailPage({
   const detailPath = `${LIST_PATH}/${bug.id}`
   // Jira export: the link once exported, or the export button.
   const jira = await serverFetchOrNull<BugExport>(`bug-tracker/bugs/${bug.id}`)
-  const closedHref = section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`
+  const closedHref = bugHref(
+    section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`,
+    back.from,
+  )
+  // Every form posts the list this bug was opened from, so a save keeps the way back.
+  const fromField = back.from ? <input type="hidden" name="from" value={back.from} /> : null
   const triageModalOpen = edit === 'triage' || Boolean(error?.startsWith('triage:'))
   const classificationModalOpen = edit === 'classification' || Boolean(error?.startsWith('triage:'))
   const statusModalOpen = edit === 'status' || Boolean(error?.startsWith('status:'))
@@ -472,7 +477,7 @@ export default async function BugDetailPage({
             actions={
               capabilities.canChangeSeverity ? (
                 <Button
-                  href={`${detailPath}?section=${section}&edit=triage`}
+                  href={bugHref(`${detailPath}?section=${section}&edit=triage`, back.from)}
                   variant="primary"
                   size="sm"
                 >
@@ -495,6 +500,7 @@ export default async function BugDetailPage({
             <Modal open={triageModalOpen} closedHref={closedHref} title="Severity">
               <form action={triageBugSeverity} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <input type="hidden" name="currentSeverity" value={bug.severity} />
                 <FormError message={panelError(error, 'triage')} />
                 <Field
@@ -523,7 +529,7 @@ export default async function BugDetailPage({
             actions={
               capabilities.canChangeSeverity ? (
                 <Button
-                  href={`${detailPath}?section=${section}&edit=classification`}
+                  href={bugHref(`${detailPath}?section=${section}&edit=classification`, back.from)}
                   variant="primary"
                   size="sm"
                 >
@@ -556,6 +562,7 @@ export default async function BugDetailPage({
             <Modal open={classificationModalOpen} closedHref={closedHref} title="Classification">
               <TrackedForm action={updateBugClassification} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <FormError message={panelError(error, 'triage')} />
                 <Field label="Type" htmlFor="type" hint="Leave blank if it doesn't fit a category.">
                   <Select
@@ -596,7 +603,7 @@ export default async function BugDetailPage({
             actions={
               transitions.length > 0 ? (
                 <Button
-                  href={`${detailPath}?section=${section}&edit=status`}
+                  href={bugHref(`${detailPath}?section=${section}&edit=status`, back.from)}
                   variant="primary"
                   size="sm"
                 >
@@ -655,6 +662,7 @@ export default async function BugDetailPage({
             <Modal open={statusModalOpen} closedHref={closedHref} title="Move status">
               <TrackedForm action={moveBugStatus} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <FormError message={panelError(error, 'status')} />
 
                 <Field label="Move to" htmlFor="status" required>
@@ -728,6 +736,7 @@ export default async function BugDetailPage({
             >
               <form action={deleteBug} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <input type="hidden" name="reference" value={bug.reference} />
                 <FormError message={panelError(error, 'delete')} />
                 <Field
@@ -863,6 +872,7 @@ export default async function BugDetailPage({
                       {capabilities.canAttach ? (
                         <form action={removeBugAttachment}>
                           <input type="hidden" name="id" value={bug.id} />
+                          {fromField}
                           <input type="hidden" name="attachmentId" value={attachment.id} />
                           <ConfirmSubmit
                             iconLeft=""
@@ -956,6 +966,7 @@ export default async function BugDetailPage({
                 }}
               >
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <FormError message={panelError(error, 'comment')} />
                 <Field label="Add a comment" htmlFor="body" required>
                   <Textarea

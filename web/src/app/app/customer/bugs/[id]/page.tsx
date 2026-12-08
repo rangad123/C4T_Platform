@@ -23,7 +23,7 @@ import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { JiraIssuePanel, type BugExport } from '@/components/bug-tracker/BugTracker'
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, personName } from '@/lib/admin/format'
-import { bugBack } from '@/lib/admin/bug-back'
+import { bugBack, bugHref } from '@/lib/admin/bug-back'
 import { RecordingLink } from '@/components/admin/RecordingLink'
 import { addBugComment, moveBugStatus } from './actions'
 
@@ -279,7 +279,12 @@ export default async function CustomerBugDetailPage({
   const detailPath = `${LIST_PATH}/${bug.id}`
   // Jira export: the link once exported, or the export button.
   const jira = await serverFetchOrNull<BugExport>(`bug-tracker/bugs/${bug.id}`)
-  const closedHref = section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`
+  const closedHref = bugHref(
+    section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`,
+    back.from,
+  )
+  // Every form posts the list this bug was opened from, so a save keeps the way back.
+  const fromField = back.from ? <input type="hidden" name="from" value={back.from} /> : null
   const statusModalOpen = edit === 'status' || Boolean(error?.startsWith('status:'))
 
   const reportItems: DescriptionItem[] = [
@@ -392,7 +397,7 @@ export default async function CustomerBugDetailPage({
             actions={
               transitions.length > 0 ? (
                 <Button
-                  href={`${detailPath}?section=${section}&edit=status`}
+                  href={bugHref(`${detailPath}?section=${section}&edit=status`, back.from)}
                   variant="primary"
                   size="sm"
                 >
@@ -450,6 +455,7 @@ export default async function CustomerBugDetailPage({
             <Modal open={statusModalOpen} closedHref={closedHref} title="Move status">
               <TrackedForm action={moveBugStatus} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <FormError message={panelError(error, 'status')} />
                 <Field label="Move to" htmlFor="status" required>
                   <Select
@@ -698,6 +704,7 @@ export default async function CustomerBugDetailPage({
               }}
             >
               <input type="hidden" name="id" value={bug.id} />
+              {fromField}
               <FormError message={panelError(error, 'comment')} />
               <Field label="Add a comment" htmlFor="body" required>
                 <Textarea

@@ -6,6 +6,7 @@ import { actionFetch } from '@/lib/api/action-fetch'
 import { closeModal } from '@/lib/navigation/close-modal'
 import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
+import { bugHref, listFrom } from '@/lib/admin/bug-back'
 import { formTrimmed } from '@/lib/form-data'
 import { BUG_REPRODUCIBILITIES, BUG_SEVERITIES, BUG_TYPES, isOneOf } from '@/lib/domain/enums'
 
@@ -31,8 +32,9 @@ function detailPath(id: string): string {
   return `${DETAIL_BASE}/${id}`
 }
 
-function failurePath(id: string, panel: string, reason: string): string {
-  return `${detailPath(id)}?error=${panel}:${reason}`
+/** `from` is the list the bug page was opened from, kept so its breadcrumb still leads there. */
+function failurePath(id: string, from: string | undefined, panel: string, reason: string): string {
+  return bugHref(`${detailPath(id)}?error=${panel}:${reason}`, from)
 }
 
 /**
@@ -126,10 +128,11 @@ export async function addBugComment(formData: FormData): Promise<void> {
   await requireRole(['TESTER'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'tester')
   if (!id) redirect(PROJECTS_PATH)
 
   const body = formTrimmed(formData, 'body')
-  if (!body) redirect(failurePath(id, 'comment', 'empty'))
+  if (!body) redirect(failurePath(id, from, 'comment', 'empty'))
 
   let reason: string | null = null
   try {
@@ -137,11 +140,11 @@ export async function addBugComment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'comment', reason))
+  if (reason) redirect(failurePath(id, from, 'comment', reason))
 
   revalidatePath(`${DETAIL_BASE}/${id}`)
   revalidatePath(detailPath(id))
-  redirect(`${detailPath(id)}?section=comments`)
+  redirect(bugHref(`${detailPath(id)}?section=comments`, from))
 }
 
 /**
@@ -157,10 +160,11 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   await requireRole(['TESTER'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'tester')
   if (!id) redirect(PROJECTS_PATH)
 
   const status = formTrimmed(formData, 'status')
-  if (!status) redirect(failurePath(id, 'status', 'no-change'))
+  if (!status) redirect(failurePath(id, from, 'status', 'no-change'))
 
   const note = formTrimmed(formData, 'note')
 
@@ -173,11 +177,11 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, 'status', reason))
+  if (reason) redirect(failurePath(id, from, 'status', reason))
 
   revalidatePath(`${DETAIL_BASE}/${id}`)
   revalidatePath(detailPath(id))
-  redirect(detailPath(id))
+  redirect(bugHref(detailPath(id), from))
 }
 
 /**
@@ -198,6 +202,7 @@ export async function updateBugAction(formData: FormData): Promise<void> {
   await requireRole(['TESTER'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'tester')
   if (!id) redirect(PROJECTS_PATH)
 
   const title = formTrimmed(formData, 'title')
@@ -225,12 +230,12 @@ export async function updateBugAction(formData: FormData): Promise<void> {
   const occurrenceRaw = formTrimmed(formData, 'occurrence')
   const outOfRaw = formTrimmed(formData, 'outOf')
   if (Boolean(occurrenceRaw) !== Boolean(outOfRaw)) {
-    closeModal(failurePath(id, 'report', 'occurrence-pair'))
+    closeModal(failurePath(id, from, 'report', 'occurrence-pair'))
   }
   const occurrence = occurrenceRaw ? Number(occurrenceRaw) : undefined
   const outOf = outOfRaw ? Number(outOfRaw) : undefined
   if (occurrence !== undefined && outOf !== undefined && occurrence > outOf) {
-    closeModal(failurePath(id, 'report', 'occurrence-range'))
+    closeModal(failurePath(id, from, 'report', 'occurrence-range'))
   }
 
   let reason: string | null = null
@@ -267,8 +272,8 @@ export async function updateBugAction(formData: FormData): Promise<void> {
     const field = rejectedField(caught)
     closeModal(
       field
-        ? `${failurePath(id, 'report', reason)}&field=${field}`
-        : failurePath(id, 'report', reason),
+        ? `${failurePath(id, from, 'report', reason)}&field=${field}`
+        : failurePath(id, from, 'report', reason),
     )
   }
 
@@ -280,7 +285,7 @@ export async function updateBugAction(formData: FormData): Promise<void> {
   const unattached = await attachFiles(id, uploadedFileIds(formData))
   if (unattached > 0) {
     revalidatePath(detailPath(id))
-    closeModal(`${failurePath(id, 'evidence', 'attach')}&section=attachments`)
+    closeModal(`${failurePath(id, from, 'evidence', 'attach')}&section=attachments`)
   }
 
   revalidatePath(detailPath(id))
@@ -289,7 +294,7 @@ export async function updateBugAction(formData: FormData): Promise<void> {
     modal, whose open state IS the URL. A pushed redirect left that URL in
     history, so Back reopened the modal on changes already saved.
   */
-  closeModal(detailPath(id))
+  closeModal(bugHref(detailPath(id), from))
 }
 
 /**
@@ -305,6 +310,7 @@ export async function addBugEvidenceAction(formData: FormData): Promise<void> {
   await requireRole(['TESTER'])
 
   const id = formTrimmed(formData, 'id')
+  const from = listFrom(formTrimmed(formData, 'from'), 'tester')
   if (!id) redirect(PROJECTS_PATH)
 
   const fileIds = uploadedFileIds(formData)
@@ -313,7 +319,7 @@ export async function addBugEvidenceAction(formData: FormData): Promise<void> {
   const linkChanged = offeredLink && videoUrl !== formTrimmed(formData, 'currentVideoUrl')
 
   const back = (reason: string, extra = ''): string =>
-    `${failurePath(id, 'evidence', reason)}&section=attachments${extra}`
+    `${failurePath(id, from, 'evidence', reason)}&section=attachments${extra}`
 
   if (fileIds.length === 0 && !linkChanged) redirect(back('no-evidence'))
 
@@ -333,5 +339,5 @@ export async function addBugEvidenceAction(formData: FormData): Promise<void> {
   }
 
   revalidatePath(detailPath(id))
-  redirect(`${detailPath(id)}?section=attachments`)
+  redirect(bugHref(`${detailPath(id)}?section=attachments`, from))
 }

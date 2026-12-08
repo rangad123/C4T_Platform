@@ -21,7 +21,7 @@ import { requireRole } from '@/lib/auth/session'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, formatDateTime, personName } from '@/lib/admin/format'
-import { bugBack } from '@/lib/admin/bug-back'
+import { bugBack, bugHref } from '@/lib/admin/bug-back'
 import { addBugComment, addBugEvidenceAction, moveBugStatus, updateBugAction } from './actions'
 import { EvidenceFields } from '@/components/tester/EvidenceFields'
 import { linkHost, safeHttpUrl } from '@/lib/safe-url'
@@ -316,11 +316,16 @@ export default async function TesterBugDetailPage({
   const detailPath = `${DETAIL_BASE}/${bug.id}`
   /** The pasted recording link, only if it is a web address — see `safeHttpUrl`. */
   const recordingUrl = safeHttpUrl(bug.videoUrl)
-  const closedHref = section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`
-  const statusModalOpen = edit === 'status' || Boolean(error?.startsWith('status:'))
-  const reportModalOpen = edit === 'edit-report' || Boolean(error?.startsWith('report:'))
   const projectHref = `/app/tester/projects/${bug.project.id}`
   const back = bugBack(from, projectHref)
+  const closedHref = bugHref(
+    section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`,
+    back.from,
+  )
+  // Every form posts the list this bug was opened from, so a save keeps the way back.
+  const fromField = back.from ? <input type="hidden" name="from" value={back.from} /> : null
+  const statusModalOpen = edit === 'status' || Boolean(error?.startsWith('status:'))
+  const reportModalOpen = edit === 'edit-report' || Boolean(error?.startsWith('report:'))
 
   /**
    * Only fetched when the edit form can actually render — `capabilities`
@@ -434,7 +439,7 @@ export default async function TesterBugDetailPage({
             actions={
               transitions.length > 0 ? (
                 <Button
-                  href={`${detailPath}?section=${section}&edit=status`}
+                  href={bugHref(`${detailPath}?section=${section}&edit=status`, back.from)}
                   variant="primary"
                   size="sm"
                 >
@@ -486,6 +491,7 @@ export default async function TesterBugDetailPage({
             <Modal open={statusModalOpen} closedHref={closedHref} title="Change status">
               <TrackedForm action={moveBugStatus} style={FORM_STYLE}>
                 <input type="hidden" name="id" value={bug.id} />
+                {fromField}
                 <FormError message={panelError(error, 'status')} />
                 <Field
                   label="Move to"
@@ -550,7 +556,7 @@ export default async function TesterBugDetailPage({
           actions={
             capabilities.canEdit ? (
               <Button
-                href={`${detailPath}?section=${section}&edit=edit-report`}
+                href={bugHref(`${detailPath}?section=${section}&edit=edit-report`, back.from)}
                 variant="primary"
                 size="sm"
                 iconLeft="pencil"
@@ -613,6 +619,7 @@ export default async function TesterBugDetailPage({
         <Modal open={reportModalOpen} closedHref={closedHref} title="Edit report">
           <TrackedForm action={updateBugAction} style={FORM_STYLE}>
             <input type="hidden" name="id" value={bug.id} />
+            {fromField}
             {/*
               The report panel is the one with nineteen fields, so a bare
               "the API rejected that" left the reader hunting. When the API
@@ -981,6 +988,7 @@ export default async function TesterBugDetailPage({
               }}
             >
               <input type="hidden" name="id" value={bug.id} />
+              {fromField}
               <input type="hidden" name="currentVideoUrl" value={bug.videoUrl ?? ''} />
               <FormError message={panelError(error, 'evidence')} />
               <h3 className="c4t-heading-sm" style={{ margin: 0 }}>
@@ -1064,6 +1072,7 @@ export default async function TesterBugDetailPage({
               }}
             >
               <input type="hidden" name="id" value={bug.id} />
+              {fromField}
               <FormError message={panelError(error, 'comment')} />
               <Field label="Add a comment" htmlFor="body" required>
                 <Textarea
