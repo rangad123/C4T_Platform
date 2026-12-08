@@ -555,6 +555,8 @@ export async function getProject(
       canChangeStatus: can(user, 'project.change_status', relations),
       canAssignTesters: can(user, 'project.assign_testers', relations),
       canManageMaterials: can(user, 'project.manage_materials', relations),
+      // Inviting a teammate from the project page is an organisation invitation.
+      canInviteTeam: can(user, 'organisation.manage_members', relations),
       // Being active on SOME build grants the `bug.create` relation
       // project-wide (see `projectRelations`), but filing must still target
       // the build the tester is actually active on — the one selected here.

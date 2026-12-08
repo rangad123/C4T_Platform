@@ -61,6 +61,26 @@ export const registerSchema = z
     },
   )
 
+/** §42 — the token from a team invitation link. */
+export const invitationTokenSchema = z.object({
+  token: z.string().trim().min(10).max(500),
+})
+
+/**
+ * §42 — the "Set your password and details" step an invited person completes.
+ * No email and no role: the account was created on the invited address when
+ * the invitation was sent, as a customer of the inviting organisation.
+ */
+export const completeInvitationSchema = invitationTokenSchema.extend({
+  password,
+  firstName: z.string().trim().min(1).max(80),
+  lastName: z.string().trim().max(80).optional(),
+  phone: phoneField.optional(),
+  acceptedTerms: z.literal(true, {
+    errorMap: () => ({ message: 'You must accept the Terms of Use to continue' }),
+  }),
+})
+
 export const loginSchema = z.object({
   email,
   password: z.string().min(1, 'Password is required').max(200),
@@ -97,6 +117,7 @@ export const changePasswordSchema = z.object({
 })
 
 export type RegisterInput = z.infer<typeof registerSchema>
+export type CompleteInvitationInput = z.infer<typeof completeInvitationSchema>
 export type LoginInput = z.infer<typeof loginSchema>
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>

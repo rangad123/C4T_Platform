@@ -8,7 +8,11 @@ import {
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { verifyTesterOnEmailConfirmed } from '../testers/testers.service.js'
-import { verifyOrganisationOnEmailConfirmed } from '../organisations/organisations.service.js'
+import {
+  findInvitee,
+  invitationState,
+  verifyOrganisationOnEmailConfirmed,
+} from '../organisations/organisations.service.js'
 import { hashPassword, verifyPassword, needsRehash } from '../../lib/password.js'
 import { isLegacyAlgo, verifyLegacyPassword } from '../../lib/legacy-password.js'
 import type { GoogleIdentity } from '../../lib/oauth/google.js'
@@ -31,7 +35,7 @@ import {
 } from '../../lib/errors.js'
 import { sendMail, verificationEmail, passwordResetEmail } from '../../lib/mailer.js'
 import { logger } from '../../lib/logger.js'
-import type { RegisterInput, LoginInput } from './auth.schema.js'
+import type { RegisterInput, CompleteInvitationInput, LoginInput } from './auth.schema.js'
 
 const MAX_FAILED_LOGINS = 8
 const LOCKOUT_MS = 15 * 60 * 1000
@@ -248,6 +252,187 @@ export async function register(
   const user = await loadPublicUser(userId)
   const tokens = await openSession(user, context)
   return { user, tokens }
+}
+
+/**
+ * §42 — the open invitation behind a link, or a refusal saying why it is not
+ * usable. Looked up by token hash only.
+ */
+async function openInvitation(rawToken: string) {
+  const invitation = await prisma.organisationInvitation.findUnique({
+    where: { tokenHash: hashToken(rawToken) },
+    select: {
+      id: true,
+      email: true,
+      orgRole: true,
+      acceptedAt: true,
+      revokedAt: true,
+      expiresAt: true,
+      organisation: { select: { id: true, name: true, deletedAt: true } },
+    },
+  })
+  if (!invitation || invitation.organisation.deletedAt) throw new NotFoundError('Invitation')
+
+  const state = invitationState(invitation)
+  if (state === 'ACCEPTED') throw new ConflictError('That invitation has already been used')
+  if (state === 'REVOKED') throw new ConflictError('That invitation was withdrawn')
+  if (state === 'EXPIRED') throw new ConflictError('That invitation has expired')
+  return invitation
+}
+
+/**
+ * An invitation addressed to an account that may not be signed in through it:
+ * deleted, not a customer, or suspended / archived by the platform (migrated
+ * legacy accounts include password-less ARCHIVED rows). The link must never
+ * revive such an account.
+ */
+function assertInviteeMayJoin(invitee: Awaited<ReturnType<typeof findInvitee>>): void {
+  if (
+    invitee &&
+    (invitee.deletedAt ||
+      (invitee.role !== Role.CUSTOMER && invitee.role !== Role.USER) ||
+      invitee.status === UserStatus.SUSPENDED ||
+      invitee.status === UserStatus.ARCHIVED)
+  ) {
+    throw new ConflictError(
+      'This invitation cannot be used. Ask whoever invited you for a new one.',
+    )
+  }
+}
+
+/**
+ * §42 — what the invitation page shows before the person sets a password:
+ * the invited address, the name the inviter typed, and the team. Holding the
+ * link is what entitles the reader to this; it signs nobody in.
+ */
+export async function previewInvitation(rawToken: string) {
+  const invitation = await openInvitation(rawToken)
+  const [invitee, account] = await Promise.all([
+    findInvitee(invitation.email),
+    prisma.user.findUnique({
+      where: { email: invitation.email },
+      select: { firstName: true, lastName: true, phone: true },
+    }),
+  ])
+  assertInviteeMayJoin(invitee)
+  return {
+    email: invitation.email,
+    organisation: { name: invitation.organisation.name },
+    // An account that can sign in already accepts by signing in, never here.
+    hasAccount: invitee?.usable ?? false,
+    firstName: invitee?.usable ? null : (account?.firstName ?? null),
+    lastName: invitee?.usable ? null : (account?.lastName ?? null),
+    phone: invitee?.usable ? null : (account?.phone ?? null),
+  }
+}
+
+/**
+ * §42 — the invited person sets a password and their details, joins the
+ * inviting organisation and is signed in, in that order.
+ *
+ * No session exists before this succeeds, so nothing in the app is reachable
+ * until the password is set. An account that can already sign in is refused
+ * and sent to the normal sign-in: an invitation link never signs an existing
+ * account in or changes its password. The conditional updates make a second
+ * use of the link, or a race with "Forgot password", fail rather than
+ * overwrite.
+ */
+export async function completeInvitation(
+  input: CompleteInvitationInput,
+  context: { userAgent?: string; ipAddress?: string },
+): Promise<{
+  user: PublicUser
+  tokens: SessionTokens
+  organisation: { id: string; name: string }
+  orgRole: OrgMemberRole
+}> {
+  const invitation = await openInvitation(input.token)
+
+  const invitee = await findInvitee(invitation.email)
+  assertInviteeMayJoin(invitee)
+  if (invitee?.usable) {
+    throw new ConflictError(
+      'An account with this email already exists. Sign in to accept the invitation.',
+    )
+  }
+
+  const passwordHash = await hashPassword(input.password)
+  const now = new Date()
+  const details = {
+    passwordHash,
+    passwordAlgo: PasswordAlgo.ARGON2ID,
+    role: Role.CUSTOMER,
+    status: UserStatus.ACTIVE,
+    // Using the emailed link proves the mailbox.
+    emailVerifiedAt: now,
+    firstName: input.firstName,
+    lastName: input.lastName?.length ? input.lastName : null,
+    phone: input.phone?.length ? input.phone : null,
+  }
+
+  const userId = await prisma.$transaction(async (tx) => {
+    const used = await tx.organisationInvitation.updateMany({
+      // The same token, still open: a Resend or Withdraw that lands while this
+      // request is in flight wins.
+      where: {
+        id: invitation.id,
+        tokenHash: hashToken(input.token),
+        acceptedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { acceptedAt: now },
+    })
+    if (used.count === 0) throw new ConflictError('That invitation has already been used')
+
+    let id: string
+    if (invitee) {
+      const set = await tx.user.updateMany({
+        // Never revives a suspended or archived account.
+        where: {
+          id: invitee.id,
+          passwordHash: null,
+          status: { in: [UserStatus.PENDING, UserStatus.ACTIVE] },
+        },
+        data: details,
+      })
+      if (set.count === 0) {
+        throw new ConflictError(
+          'An account with this email already exists. Sign in to accept the invitation.',
+        )
+      }
+      id = invitee.id
+    } else {
+      // An invitation sent before accounts were created up front.
+      id = (
+        await tx.user.create({
+          data: { email: invitation.email, ...details },
+          select: { id: true },
+        })
+      ).id
+    }
+    await tx.organisationMember.upsert({
+      where: { organisationId_userId: { organisationId: invitation.organisation.id, userId: id } },
+      create: {
+        organisationId: invitation.organisation.id,
+        userId: id,
+        orgRole: invitation.orgRole,
+        invitedAt: now,
+        joinedAt: now,
+      },
+      update: { joinedAt: now },
+    })
+    return id
+  })
+
+  const user = await loadPublicUser(userId)
+  const tokens = await openSession(user, context)
+  return {
+    user,
+    tokens,
+    organisation: { id: invitation.organisation.id, name: invitation.organisation.name },
+    orgRole: invitation.orgRole,
+  }
 }
 
 // ─── Login ───────────────────────────────────────────────────────────────────

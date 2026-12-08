@@ -205,6 +205,8 @@ export interface ProjectDetail {
     canChangeStatus: boolean
     canAssignTesters: boolean
     canManageMaterials: boolean
+    /** Owner of the organisation: may invite a teammate from this page. */
+    canInviteTeam: boolean
     canReportBug: boolean
     myAssignmentStatus: string | null
   }

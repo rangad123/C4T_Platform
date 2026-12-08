@@ -3,6 +3,7 @@ import { Role } from '@prisma/client'
 import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission, requireRole } from '../../middleware/authorize.js'
 import { validate } from '../../middleware/validate.js'
+import { inviteLimiter } from '../../middleware/rateLimit.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import * as controller from './organisations.controller.js'
 import {
@@ -94,6 +95,7 @@ organisationsRouter.get(
 
 organisationsRouter.post(
   '/:id/invitations',
+  inviteLimiter,
   validate({ params: orgIdParam, body: inviteMemberSchema }),
   controller.inviteMember,
 )

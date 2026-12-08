@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express'
-import { sendMail, teamInvitationEmail } from '../../lib/mailer.js'
+import { sendMail, teamAddedEmail, teamInvitationEmail } from '../../lib/mailer.js'
 import { param } from '../../lib/http.js'
 import { recordAudit } from '../../lib/audit.js'
 import { validatedQuery } from '../../middleware/validate.js'
@@ -11,39 +11,59 @@ export async function listInvitations(req: Request, res: Response): Promise<void
 }
 
 export async function inviteMember(req: Request, res: Response): Promise<void> {
-  const { invitation, token, organisationName, invitedByName } = await service.inviteMember(
-    req.user!,
-    param(req, 'id'),
-    req.body,
-  )
+  const result = await service.inviteMember(req.user!, param(req, 'id'), req.body)
+  const { organisationName, invitedByName, project } = result
+  const message: string | undefined = req.body.message
 
   /**
    * The email is sent here rather than in the service so a mail failure never
    * rolls back the invitation — the row is the record, and the owner can
    * resend. The raw token exists only in this scope and in the message.
    */
-  await sendMail(
-    teamInvitationEmail(
-      invitation.email,
-      token,
-      organisationName,
-      invitedByName,
-      invitation.message,
-    ),
-  ).catch(() => {
+  const mail =
+    result.kind === 'invited'
+      ? teamInvitationEmail({
+          to: result.invitation.email,
+          token: result.token,
+          firstName: result.firstName,
+          organisationName,
+          invitedByName,
+          message,
+          project,
+        })
+      : teamAddedEmail({
+          to: result.member.user.email,
+          organisationName,
+          invitedByName,
+          message,
+          project,
+        })
+  await sendMail(mail).catch(() => {
     // Logged by the mailer. The invitation stands; the owner can resend it.
   })
 
   await recordAudit({
     req,
-    action: 'organisation.member_invited',
+    action: result.kind === 'invited' ? 'organisation.member_invited' : 'organisation.member_added',
     entityType: 'Organisation',
     entityId: param(req, 'id'),
     // Deliberately no token in the audit trail.
-    after: { email: invitation.email, orgRole: invitation.orgRole },
+    after:
+      result.kind === 'invited'
+        ? {
+            email: result.invitation.email,
+            orgRole: result.invitation.orgRole,
+            projectId: project?.id,
+          }
+        : { userId: result.member.user.id, orgRole: result.member.orgRole, projectId: project?.id },
   })
 
-  res.status(201).json({ data: invitation })
+  res.status(201).json({
+    data:
+      result.kind === 'invited'
+        ? { kind: result.kind, invitation: result.invitation }
+        : { kind: result.kind, member: result.member },
+  })
 }
 
 export async function revokeInvitation(req: Request, res: Response): Promise<void> {

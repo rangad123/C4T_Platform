@@ -93,6 +93,26 @@ export async function register(req: Request, res: Response): Promise<void> {
   res.status(201).json({ data: { user, accessToken: tokens.accessToken } })
 }
 
+export async function previewInvitation(req: Request, res: Response): Promise<void> {
+  res.json({ data: await authService.previewInvitation(req.body.token) })
+}
+
+export async function completeInvitation(req: Request, res: Response): Promise<void> {
+  const { user, tokens, organisation, orgRole } = await authService.completeInvitation(
+    req.body,
+    requestContext(req),
+  )
+  setAuthCookies(res, tokens)
+  await recordAudit({
+    req,
+    action: 'organisation.invitation_accepted',
+    entityType: 'Organisation',
+    entityId: organisation.id,
+    after: { userId: user.id, orgRole },
+  })
+  res.status(201).json({ data: { user, organisation, accessToken: tokens.accessToken } })
+}
+
 export async function login(req: Request, res: Response): Promise<void> {
   const { user, tokens } = await authService.login(req.body, requestContext(req))
   setAuthCookies(res, tokens)

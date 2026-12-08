@@ -88,34 +88,6 @@ export async function updateOrgProfileAction(formData: FormData): Promise<void> 
   redirect(`${DETAIL_PATH}?notice=${notice}`, 'replace')
 }
 
-/** POST organisations/:id/members. */
-export async function addOrgMemberAction(formData: FormData): Promise<void> {
-  const id = formTrimmed(formData, 'id')
-  if (!id) return
-
-  const userId = formTrimmed(formData, 'userId')
-  const orgRole = formTrimmed(formData, 'orgRole')
-  let notice = 'member-added'
-
-  if (!userId) {
-    notice = 'member-missing-account'
-  } else if (!isOneOf(ORG_MEMBER_ROLES, orgRole)) {
-    notice = 'invalid'
-  } else {
-    try {
-      await actionFetch<unknown>(`organisations/${id}/members`, {
-        method: 'POST',
-        body: { userId, orgRole },
-      })
-      revalidatePath(DETAIL_PATH)
-    } catch (error) {
-      notice = failureNotice(error, { 400: 'member-invalid', 409: 'member-exists' })
-    }
-  }
-
-  redirect(`${DETAIL_PATH}?section=members&notice=${notice}`, 'replace')
-}
-
 /** PATCH organisations/:id/members/:userId. */
 export async function updateOrgMemberAction(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
@@ -167,29 +139,42 @@ export async function removeOrgMemberAction(formData: FormData): Promise<void> {
 // ─── Team invitations (§42) ──────────────────────────────────────────────────
 
 /**
- * Invites someone to the team by email address.
+ * Invites someone to the team by email address, from Organisation → Members
+ * or from a project's page (`projectId`, `returnTo`). Also the "Resend"
+ * button, which re-posts the email and role of a pending invitation.
  *
- * The API owns every rule — owner-only, already-a-member, re-invite refreshes
- * rather than duplicates — so this maps its failures to codes the page turns
- * into sentences, and never forwards the API's own wording.
+ * The API owns every rule — owner-only, already-a-member, a first name for a
+ * new account, re-invite refreshes rather than duplicates — so this maps its
+ * failures to codes the page turns into sentences. `returnTo` only ever goes
+ * back to this page or to one of the customer's project pages.
  */
 export async function inviteTeamMemberAction(formData: FormData): Promise<void> {
   await requireRole(['CUSTOMER'])
 
   const id = formTrimmed(formData, 'id')
   const email = formTrimmed(formData, 'email')
+  const projectId = formTrimmed(formData, 'projectId')
+  const returnTo = formTrimmed(formData, 'returnTo')
+  const back = /^\/app\/customer\/projects\/[a-z0-9]+$/.test(returnTo)
+    ? `${returnTo}?`
+    : `${DETAIL_PATH}?section=members&`
   if (!id) return
-  if (!email) redirect(`${DETAIL_PATH}?section=members&notice=invite-email`)
+  if (!email) redirect(`${back}notice=invite-email`)
 
+  let kind = 'invited'
   try {
-    await actionFetch(`organisations/${id}/invitations`, {
+    const result = await actionFetch<{ kind: string }>(`organisations/${id}/invitations`, {
       method: 'POST',
       body: {
         email,
+        firstName: formTrimmed(formData, 'firstName') || undefined,
+        lastName: formTrimmed(formData, 'lastName') || undefined,
         orgRole: formTrimmed(formData, 'orgRole') || 'MEMBER',
         message: formTrimmed(formData, 'message') || undefined,
+        projectId: projectId || undefined,
       },
     })
+    kind = result.kind
   } catch (error) {
     const status = error instanceof ApiError ? error.status : 0
     const message = error instanceof ApiError ? error.message : ''
@@ -200,14 +185,18 @@ export async function inviteTeamMemberAction(formData: FormData): Promise<void> 
           ? 'email-not-verified'
           : status === 403
             ? 'invite-forbidden'
-            : status === 422
-              ? 'invite-email'
-              : 'invite-failed'
-    redirect(`${DETAIL_PATH}?section=members&notice=${code}`)
+            : status === 422 && message.includes('first name')
+              ? 'invite-name'
+              : status === 422
+                ? 'invite-email'
+                : status === 400
+                  ? 'invite-cannot'
+                  : 'invite-failed'
+    redirect(`${back}notice=${code}`)
   }
 
   revalidatePath(DETAIL_PATH)
-  redirect(`${DETAIL_PATH}?section=members&notice=invite-sent`)
+  redirect(`${back}notice=${kind === 'added' ? 'invite-added' : 'invite-sent'}`)
 }
 
 /** Withdraws an invitation that has not been accepted. */

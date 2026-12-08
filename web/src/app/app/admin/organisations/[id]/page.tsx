@@ -45,11 +45,10 @@ import { ORGANISATION_STATUSES, ORG_MEMBER_ROLES } from '@/lib/domain/enums'
  * costs the reader the fields in that one panel, and every submit maps to
  * exactly one API call.
  *
- * The API gates the profile, status and archive writes on `organisation.write`
- * and `organisation.delete`, while member changes are open to any admin-side
- * caller (the service short-circuits its membership check for them). This page
- * mirrors that split: without the grant it renders the same values read-only
- * instead of offering a control that would 403.
+ * The API gates the profile, status, member and archive writes on
+ * `organisation.write` and `organisation.delete`. This page mirrors that:
+ * without the grant it renders the same values read-only instead of offering
+ * a control that would 403.
  */
 
 const BASE = '/app/admin/organisations'
@@ -337,41 +336,44 @@ export default async function OrganisationDetailPage({
     {
       key: 'manage',
       header: 'Org role',
-      render: (member) => (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-          <form
-            action={saveMemberRole}
-            style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}
-          >
-            <input type="hidden" name="id" value={organisation.id} />
-            <input type="hidden" name="userId" value={member.user.id} />
-            <label className="c4t-visually-hidden" htmlFor={`role-${member.user.id}`}>
-              Organisation role for {personName(member.user)}
-            </label>
-            <Select
-              id={`role-${member.user.id}`}
-              name="orgRole"
-              defaultValue={member.orgRole}
-              options={MEMBER_ROLE_OPTIONS}
-              style={{ width: 150, minHeight: 44 }}
-            />
-            <SubmitButton variant="secondary" pendingLabel="Saving…">
-              Save role
-            </SubmitButton>
-          </form>
-          <form action={removeOrganisationMember}>
-            <input type="hidden" name="id" value={organisation.id} />
-            <input type="hidden" name="userId" value={member.user.id} />
-            <ConfirmSubmit
-              iconLeft=""
-              size="md"
-              question={`Remove ${personName(member.user)} from ${organisation.name}?`}
+      render: (member) =>
+        canWrite ? (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+            <form
+              action={saveMemberRole}
+              style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}
             >
-              Remove
-            </ConfirmSubmit>
-          </form>
-        </span>
-      ),
+              <input type="hidden" name="id" value={organisation.id} />
+              <input type="hidden" name="userId" value={member.user.id} />
+              <label className="c4t-visually-hidden" htmlFor={`role-${member.user.id}`}>
+                Organisation role for {personName(member.user)}
+              </label>
+              <Select
+                id={`role-${member.user.id}`}
+                name="orgRole"
+                defaultValue={member.orgRole}
+                options={MEMBER_ROLE_OPTIONS}
+                style={{ width: 150, minHeight: 44 }}
+              />
+              <SubmitButton variant="secondary" pendingLabel="Saving…">
+                Save role
+              </SubmitButton>
+            </form>
+            <form action={removeOrganisationMember}>
+              <input type="hidden" name="id" value={organisation.id} />
+              <input type="hidden" name="userId" value={member.user.id} />
+              <ConfirmSubmit
+                iconLeft=""
+                size="md"
+                question={`Remove ${personName(member.user)} from ${organisation.name}?`}
+              >
+                Remove
+              </ConfirmSubmit>
+            </form>
+          </span>
+        ) : (
+          titleCase(member.orgRole)
+        ),
     },
   ]
 
@@ -709,74 +711,103 @@ export default async function OrganisationDetailPage({
               </p>
             )}
 
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 'var(--space-5)',
-                padding: 'var(--space-6)',
-                borderTop: '1px solid var(--border-subtle)',
-                background: 'var(--surface-sunken)',
-              }}
-            >
-              <h3
+            {canWrite ? (
+              <div
                 style={{
-                  margin: 0,
-                  fontSize: 'var(--type-body-md-size)',
-                  fontWeight: 'var(--fw-semibold)',
-                  color: 'var(--text-primary)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 'var(--space-5)',
+                  padding: 'var(--space-6)',
+                  borderTop: '1px solid var(--border-subtle)',
+                  background: 'var(--surface-sunken)',
                 }}
               >
-                Add a member
-              </h3>
+                <h3
+                  style={{
+                    margin: 0,
+                    fontSize: 'var(--type-body-md-size)',
+                    fontWeight: 'var(--fw-semibold)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  Add a member
+                </h3>
 
-              {accountsAvailable ? (
-                <>
-                  <LiveGetForm
-                    action={detailHref}
-                    style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
-                  >
-                    <Field
-                      label="Find an account"
-                      htmlFor="q"
-                      hint="The picker holds the first 100 customer and unassigned accounts. Search to reach the rest."
-                      style={{ flex: 1 }}
+                {accountsAvailable ? (
+                  <>
+                    <LiveGetForm
+                      action={detailHref}
+                      style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
                     >
-                      <Input
-                        id="q"
-                        name="q"
-                        defaultValue={accountSearch ?? ''}
-                        placeholder="Name or email"
-                        iconLeft="search"
-                      />
-                    </Field>
-                    {/* The GET rebuilds the URL from this form's fields alone, so the
+                      <Field
+                        label="Find an account"
+                        htmlFor="q"
+                        hint="The picker holds the first 100 customer and unassigned accounts. Search to reach the rest."
+                        style={{ flex: 1 }}
+                      >
+                        <Input
+                          id="q"
+                          name="q"
+                          defaultValue={accountSearch ?? ''}
+                          placeholder="Name or email"
+                          iconLeft="search"
+                        />
+                      </Field>
+                      {/* The GET rebuilds the URL from this form's fields alone, so the
                         active section has to ride along or searching for an account
                         would bounce back to the profile tab. */}
-                    <input type="hidden" name="section" value="members" />
-                    <LiveFormStatus />
-                  </LiveGetForm>
+                      <input type="hidden" name="section" value="members" />
+                      <LiveFormStatus />
+                    </LiveGetForm>
 
+                    <form
+                      action={addOrganisationMember}
+                      style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
+                    >
+                      <input type="hidden" name="id" value={organisation.id} />
+                      <Field label="Account" htmlFor="userId" style={{ flex: 1 }}>
+                        <Select
+                          id="userId"
+                          name="userId"
+                          required
+                          placeholder={
+                            candidates.length > 0
+                              ? 'Choose an account'
+                              : 'No matching account is free to join'
+                          }
+                          options={candidates.map((account) => ({
+                            value: account.id,
+                            label: accountLabel(account),
+                          }))}
+                        />
+                      </Field>
+                      <Field label="Org role" htmlFor="orgRole">
+                        <Select
+                          id="orgRole"
+                          name="orgRole"
+                          defaultValue="MEMBER"
+                          options={MEMBER_ROLE_OPTIONS}
+                          style={{ width: 150 }}
+                        />
+                      </Field>
+                      <SubmitButton variant="primary" iconLeft="plus" pendingLabel="Adding…">
+                        Add member
+                      </SubmitButton>
+                    </form>
+                  </>
+                ) : (
                   <form
                     action={addOrganisationMember}
                     style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
                   >
                     <input type="hidden" name="id" value={organisation.id} />
-                    <Field label="Account" htmlFor="userId" style={{ flex: 1 }}>
-                      <Select
-                        id="userId"
-                        name="userId"
-                        required
-                        placeholder={
-                          candidates.length > 0
-                            ? 'Choose an account'
-                            : 'No matching account is free to join'
-                        }
-                        options={candidates.map((account) => ({
-                          value: account.id,
-                          label: accountLabel(account),
-                        }))}
-                      />
+                    <Field
+                      label="Account id"
+                      htmlFor="userId"
+                      hint="Browsing accounts needs the user.read permission. Paste the account id instead."
+                      style={{ flex: 1 }}
+                    >
+                      <Input id="userId" name="userId" required placeholder="Account id" />
                     </Field>
                     <Field label="Org role" htmlFor="orgRole">
                       <Select
@@ -791,36 +822,9 @@ export default async function OrganisationDetailPage({
                       Add member
                     </SubmitButton>
                   </form>
-                </>
-              ) : (
-                <form
-                  action={addOrganisationMember}
-                  style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
-                >
-                  <input type="hidden" name="id" value={organisation.id} />
-                  <Field
-                    label="Account id"
-                    htmlFor="userId"
-                    hint="Browsing accounts needs the user.read permission. Paste the account id instead."
-                    style={{ flex: 1 }}
-                  >
-                    <Input id="userId" name="userId" required placeholder="Account id" />
-                  </Field>
-                  <Field label="Org role" htmlFor="orgRole">
-                    <Select
-                      id="orgRole"
-                      name="orgRole"
-                      defaultValue="MEMBER"
-                      options={MEMBER_ROLE_OPTIONS}
-                      style={{ width: 150 }}
-                    />
-                  </Field>
-                  <SubmitButton variant="primary" iconLeft="plus" pendingLabel="Adding…">
-                    Add member
-                  </SubmitButton>
-                </form>
-              )}
-            </div>
+                )}
+              </div>
+            ) : null}
           </Panel>
         </>
       ) : null}

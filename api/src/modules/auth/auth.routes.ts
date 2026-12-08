@@ -6,6 +6,8 @@ import { authLimiter, authIpLimiter } from '../../middleware/rateLimit.js'
 import * as controller from './auth.controller.js'
 import {
   registerSchema,
+  invitationTokenSchema,
+  completeInvitationSchema,
   loginSchema,
   refreshSchema,
   googleExchangeSchema,
@@ -24,6 +26,24 @@ authRouter.post(
   authLimiter,
   validate({ body: registerSchema }),
   controller.register,
+)
+/**
+ * §42 — the invitation link: preview it, then set a password and details,
+ * which signs the person in. POST rather than GET so the token stays out of
+ * access logs. `authIpLimiter` alone: there is no email in the body to key
+ * `authLimiter` on, and the 256-bit token cannot be guessed.
+ */
+authRouter.post(
+  '/invitation/preview',
+  authIpLimiter,
+  validate({ body: invitationTokenSchema }),
+  controller.previewInvitation,
+)
+authRouter.post(
+  '/invitation/complete',
+  authIpLimiter,
+  validate({ body: completeInvitationSchema }),
+  controller.completeInvitation,
 )
 authRouter.post(
   '/login',

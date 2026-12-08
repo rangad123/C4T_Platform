@@ -17,19 +17,18 @@ import { serverFetchOrNull } from '@/lib/api/server'
 import { requireRole } from '@/lib/auth/session'
 import { CountryLabel } from '@/components/admin/CountryFlag'
 import { formatDate, personName, titleCase } from '@/lib/admin/format'
-import { Textarea } from '@/components/ds/forms/Textarea'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Badge } from '@/components/ds/core/Badge'
 import { LocationSelect } from '@/components/ds/forms/LocationSelect'
 import { countryOptions, stateCodeForName } from '@/lib/geo/source'
 import {
-  addOrgMemberAction,
   removeOrgMemberAction,
   updateOrgMemberAction,
   updateOrgProfileAction,
   inviteTeamMemberAction,
   revokeInvitationAction,
 } from './actions'
+import { INVITE_NOTICES, InviteTeamMemberForm } from './InviteTeamMemberForm'
 import { loadTermOptions, withStored } from '@/lib/catalog/target-options'
 import { ORG_MEMBER_ROLES } from '@/lib/domain/enums'
 
@@ -80,18 +79,8 @@ interface OrganisationDetail {
 
 const NOTICES: Record<string, NoticeCopy> = {
   'profile-saved': { tone: 'success', message: 'Profile saved.' },
-  'member-added': { tone: 'success', message: 'Member added.' },
   'member-role-saved': { tone: 'success', message: 'Member role updated.' },
   'member-removed': { tone: 'success', message: 'Member removed.' },
-  'member-missing-account': {
-    tone: 'warning',
-    message: 'Enter an account id before adding a member.',
-  },
-  'member-exists': { tone: 'warning', message: 'That account is already a member here.' },
-  'member-invalid': {
-    tone: 'error',
-    message: 'That account cannot join — check the id, or ask them to sign up first.',
-  },
   'last-owner': {
     tone: 'warning',
     message: 'Your organisation needs at least one owner. Promote another member first.',
@@ -107,18 +96,7 @@ const NOTICES: Record<string, NoticeCopy> = {
   },
   missing: { tone: 'error', message: 'That record is no longer there. Reload the page.' },
   failed: { tone: 'error', message: 'That did not save. Try again in a moment.' },
-  'invite-sent': {
-    tone: 'success',
-    message: 'The invitation is on its way. It expires in 14 days if it is not used.',
-  },
-  'invite-revoked': { tone: 'success', message: 'That invitation has been withdrawn.' },
-  'invite-email': { tone: 'warning', message: 'Enter a valid email address to invite someone.' },
-  'invite-exists': { tone: 'warning', message: 'That person is already on your team.' },
-  'invite-forbidden': { tone: 'error', message: 'Only an owner can invite people.' },
-  'invite-failed': {
-    tone: 'error',
-    message: 'That invitation could not be sent. Try again in a moment.',
-  },
+  ...INVITE_NOTICES,
 }
 
 /** A row of `GET /v1/organisations/:id/invitations`. */
@@ -147,16 +125,13 @@ const INVITATION_TONE: Record<InvitationRow['state'], 'success' | 'warning' | 'n
  * `GET /organisations/mine` returns each org the caller belongs to with
  * their own `orgRole` attached, so gating the edit forms on `orgRole ===
  * 'OWNER'` needs no second lookup. Seed data guarantees exactly one org for
- * the demo account; a real customer could in principle belong to more than
- * one, but nothing in this platform currently creates that — so the first
- * membership is treated as the org.
+ * the demo account. Inviting someone who already has an account adds them to
+ * a second organisation; the oldest membership (the API's order) is treated
+ * as the org here, and the projects list shows both organisations' projects.
  *
- * The "add a member" form always uses the plain account-id field, never a
- * searchable picker: `GET /users` (what admin's picker searches) is an
- * admin-permission-gated, platform-wide user directory, and would let one
- * customer search other users' names and emails. This mirrors the fallback
- * admin's own page already renders when that search is unavailable — no new
- * UI, just always taking that branch here.
+ * "Add member" invites by name and email (`InviteTeamMemberForm`); there is
+ * no user picker, because `GET /users` is an admin-only, platform-wide
+ * directory that would let one customer search other users' names and emails.
  */
 export default async function CustomerOrganisationPage({
   searchParams,
@@ -257,19 +232,39 @@ export default async function CustomerOrganisationPage({
       header: 'Action',
       align: 'right',
       render: (row) =>
-        isOwner && row.state === 'PENDING' ? (
-          <form action={revokeInvitationAction}>
-            <input type="hidden" name="id" value={organisation.id} />
-            <input type="hidden" name="invitationId" value={row.id} />
-            <ConfirmSubmit
-              iconLeft=""
-              question={`Withdraw the invitation to ${row.email}?`}
-              confirmLabel="Yes, withdraw"
-              pendingLabel="Withdrawing…"
-            >
-              Withdraw
-            </ConfirmSubmit>
-          </form>
+        isOwner && (row.state === 'PENDING' || row.state === 'EXPIRED') ? (
+          <div
+            style={{
+              display: 'flex',
+              gap: 'var(--space-3)',
+              justifyContent: 'flex-end',
+              flexWrap: 'wrap',
+            }}
+          >
+            {/* A new link, valid for another 14 days; the old one stops working. */}
+            <form action={inviteTeamMemberAction}>
+              <input type="hidden" name="id" value={organisation.id} />
+              <input type="hidden" name="email" value={row.email} />
+              <input type="hidden" name="orgRole" value={row.orgRole} />
+              <SubmitButton variant="secondary" size="sm" pendingLabel="Resending…">
+                Resend
+              </SubmitButton>
+            </form>
+            {row.state === 'PENDING' ? (
+              <form action={revokeInvitationAction}>
+                <input type="hidden" name="id" value={organisation.id} />
+                <input type="hidden" name="invitationId" value={row.id} />
+                <ConfirmSubmit
+                  iconLeft=""
+                  question={`Withdraw the invitation to ${row.email}?`}
+                  confirmLabel="Yes, withdraw"
+                  pendingLabel="Withdrawing…"
+                >
+                  Withdraw
+                </ConfirmSubmit>
+              </form>
+            ) : null}
+          </div>
         ) : (
           '—'
         ),
@@ -501,7 +496,7 @@ export default async function CustomerOrganisationPage({
                   href={`${DETAIL_PATH}?section=members&edit=add-member`}
                   variant="primary"
                   size="sm"
-                  iconLeft="user-plus"
+                  iconLeft="plus"
                 >
                   Add member
                 </Button>
@@ -536,127 +531,12 @@ export default async function CustomerOrganisationPage({
               closedHref={`${DETAIL_PATH}?section=members`}
               title="Add member"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-                {/*
-                §42 — invite by EMAIL, which is what the reference does and
-                what actually works for someone with no account yet. The
-                account-id form below it stays for adding a colleague who has
-                already signed up, where an email round trip is needless.
-              */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-                  <h3
-                    style={{
-                      margin: 0,
-                      fontSize: 'var(--type-body-md-size)',
-                      fontWeight: 'var(--fw-semibold)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    Invite a new team member
-                  </h3>
-                  <form
-                    action={inviteTeamMemberAction}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}
-                  >
-                    <input type="hidden" name="id" value={organisation.id} />
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-end',
-                        gap: 'var(--space-4)',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <Field
-                        label="Email address"
-                        htmlFor="inviteEmail"
-                        hint="They do not need an account yet — the invitation walks them through it."
-                        style={{ flex: '2 1 240px' }}
-                      >
-                        <Input
-                          id="inviteEmail"
-                          name="email"
-                          type="email"
-                          required
-                          placeholder="colleague@example.com"
-                        />
-                      </Field>
-                      <Field label="Org role" htmlFor="inviteRole">
-                        <Select
-                          id="inviteRole"
-                          name="orgRole"
-                          defaultValue="MEMBER"
-                          options={MEMBER_ROLE_OPTIONS}
-                          style={{ width: 150 }}
-                        />
-                      </Field>
-                    </div>
-                    <Field
-                      label="Invitation message"
-                      htmlFor="inviteMessage"
-                      hint="Optional. Included in the email so they know why they are being added."
-                    >
-                      <Textarea id="inviteMessage" name="message" rows={3} maxLength={1000} />
-                    </Field>
-                    <div style={{ display: 'flex', gap: 'var(--space-4)' }}>
-                      <SubmitButton
-                        variant="primary"
-                        iconLeft="plus"
-                        pendingLabel="Sending the invitation…"
-                      >
-                        Send invitation
-                      </SubmitButton>
-                      <Button href={`${DETAIL_PATH}?section=members`} variant="ghost">
-                        Cancel
-                      </Button>
-                    </div>
-                  </form>
-                </div>
-
-                <details>
-                  <summary
-                    style={{
-                      cursor: 'pointer',
-                      fontSize: 'var(--type-body-sm-size)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    Add someone who already has an account
-                  </summary>
-                  <form
-                    action={addOrgMemberAction}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-end',
-                      gap: 'var(--space-4)',
-                      marginTop: 'var(--space-4)',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <input type="hidden" name="id" value={organisation.id} />
-                    <Field
-                      label="Account id"
-                      htmlFor="userId"
-                      hint="Adds them straight away, with no email."
-                      style={{ flex: '1 1 240px' }}
-                    >
-                      <Input id="userId" name="userId" required placeholder="Account id" />
-                    </Field>
-                    <Field label="Org role" htmlFor="orgRole">
-                      <Select
-                        id="orgRole"
-                        name="orgRole"
-                        defaultValue="MEMBER"
-                        options={MEMBER_ROLE_OPTIONS}
-                        style={{ width: 150 }}
-                      />
-                    </Field>
-                    <SubmitButton variant="secondary" pendingLabel="Adding…">
-                      Add member
-                    </SubmitButton>
-                  </form>
-                </details>
-              </div>
+              {/* §42 — invite by name and email. An address that already has an
+                  account is added straight away; the old account-id form is gone. */}
+              <InviteTeamMemberForm
+                organisationId={organisation.id}
+                cancelHref={`${DETAIL_PATH}?section=members`}
+              />
             </Modal>
           ) : null}
 

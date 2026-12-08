@@ -87,6 +87,18 @@ export const authLimiter = rateLimit({
 })
 
 /**
+ * Team invitations send email and create accounts: 60 an hour per inviter,
+ * enough to bring a whole team on board, not enough to spray addresses.
+ * Keyed on the signed-in user, like `uploadLimiter` below.
+ */
+export const inviteLimiter = rateLimit({
+  windowMs: 60 * 60_000,
+  max: 60,
+  keyGenerator: (req) => (req.user ? `user:${req.user.id}` : clientAddress(req)),
+  ...shared,
+})
+
+/**
  * Uploads are expensive; presign requests get their own budget.
  *
  * Keyed on the signed-in user (the route runs `authenticate` first), not the

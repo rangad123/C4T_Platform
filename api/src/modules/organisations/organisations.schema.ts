@@ -68,9 +68,14 @@ export const orgIdParam = z.object({ id: z.string().cuid() })
 /** §42 — the Invite New Team Member modal. */
 export const inviteMemberSchema = z.object({
   email: z.string().trim().email().max(255),
+  /** Required by the service only when the invite creates the account. */
+  firstName: z.string().trim().min(1).max(80).optional(),
+  lastName: z.string().trim().max(80).optional(),
   orgRole: z.nativeEnum(OrgMemberRole).optional(),
   /** The inviter's personal note, shown in the email. */
   message: z.string().trim().max(1000).optional(),
+  /** Invited from this project's page: named in the email and where the link lands. */
+  projectId: z.string().cuid().optional(),
 })
 
 export const orgInvitationParam = z.object({

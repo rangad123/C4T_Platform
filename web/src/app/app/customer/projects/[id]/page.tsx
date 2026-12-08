@@ -93,6 +93,7 @@ import {
  * endpoint and cannot drift apart.
  */
 import { rateTesterAction, awardBadgeAction } from '../../crowdtesters/[id]/actions'
+import { INVITE_NOTICES, InviteTeamMemberForm } from '../../organisation/InviteTeamMemberForm'
 import { MultiSelect } from '@/components/admin/MultiSelect'
 import { TEST_TYPE_OPTIONS } from '@/lib/testing/test-types'
 import { loadTargetOptions, catalogHint } from '@/lib/catalog/target-options'
@@ -126,6 +127,7 @@ function dropZeros(counts: Record<string, number>): Record<string, number> {
 }
 
 const NOTICES: Record<string, NoticeCopy> = {
+  ...INVITE_NOTICES,
   created: {
     tone: 'success',
     message: 'Your project is set up. Testing can begin once it is approved.',
@@ -1178,6 +1180,33 @@ export default async function CustomerProjectDetailPage({
               />
             </Panel>
 
+            {/* Customer access is per organisation, so this project's team is
+                everyone in it. Owners invite from here; the list and pending
+                invitations live on Organisation → Members. */}
+            <Panel
+              title="Team"
+              description={`Everyone at ${project.organisation.name} can see this project.`}
+              actions={
+                capabilities.canInviteTeam ? (
+                  <Button
+                    href={`${detailPath}?section=${section}&buildId=${activeBuildId}&edit=invite`}
+                    variant="primary"
+                    size="sm"
+                    iconLeft="plus"
+                  >
+                    Invite
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Link
+                href="/app/customer/organisation?section=members"
+                style={{ color: 'var(--text-brand)' }}
+              >
+                Members and pending invitations
+              </Link>
+            </Panel>
+
             {/* ── Project brief ───────────────────────────────
                 In the aside rather than under the charts. Once the fields
                 Build details already carried came out, what is left is nine
@@ -1387,6 +1416,21 @@ export default async function CustomerProjectDetailPage({
               </div>
             )}
           </Panel>
+
+          {capabilities.canInviteTeam ? (
+            <Modal
+              open={edit === 'invite'}
+              closedHref={closedHref}
+              title={`Invite a teammate to ${project.title}`}
+            >
+              <InviteTeamMemberForm
+                organisationId={project.organisation.id}
+                projectId={project.id}
+                returnTo={detailPath}
+                cancelHref={closedHref}
+              />
+            </Modal>
+          ) : null}
 
           {capabilities.canUpdate ? (
             <Modal open={briefModalOpen} closedHref={closedHref} title="Edit the brief">

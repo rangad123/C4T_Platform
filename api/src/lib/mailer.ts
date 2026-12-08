@@ -235,34 +235,79 @@ export function hrInvitationEmail(to: string, token: string, invitedByName: stri
  * The inviter's own note is passed through as a quote. `renderEmail` escapes
  * it, so markup in a note is shown rather than rendered.
  */
-export function teamInvitationEmail(
-  to: string,
-  token: string,
-  organisationName: string,
-  invitedByName: string,
-  message?: string | null,
-): MailMessage {
-  const url = `${env.WEB_PUBLIC_URL}/invitations/${encodeURIComponent(token)}`
+export function teamInvitationEmail(input: {
+  to: string
+  token: string
+  firstName: string | null
+  organisationName: string
+  invitedByName: string
+  message?: string | null
+  /** Invited from a project's page: named here, and where the link lands. */
+  project?: { id: string; title: string } | null
+}): MailMessage {
+  const { to, token, organisationName, invitedByName, project } = input
+  const landing = project ? `?project=${encodeURIComponent(project.id)}` : ''
+  const url = `${env.WEB_PUBLIC_URL}/invitations/${encodeURIComponent(token)}${landing}`
   /* Length-tested rather than `??`: a note of "   " trims to "", which is not
      nullish and would otherwise render an empty quote block. */
-  const trimmed = message?.trim()
+  const trimmed = input.message?.trim()
   const note = trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined
+  const what = project ? `the ${project.title} project at ${organisationName}` : organisationName
   const { html, text } = renderEmail(
     {
       heading: `Join ${organisationName} on Crowd4Test`,
       paragraphs: [
-        `${invitedByName} invited you to join ${organisationName} on Crowd4Test.`,
+        `${input.firstName ? `Hi ${input.firstName}, ` : ''}${invitedByName} added you to ${what} on Crowd4Test.`,
+        'Your account is ready: open the link, choose a password and check your details. There is no sign-up form.',
         ...(note ? [`${invitedByName} wrote:`] : []),
       ],
       quote: note,
-      action: { label: 'Accept the invitation', url },
-      note: 'The link expires in 14 days. If you were not expecting this, you can ignore it.',
+      action: { label: 'Set my password', url },
+      note: 'The link works once and expires in 14 days. If you were not expecting this, you can ignore it.',
     },
     {},
   )
   return {
     to,
     subject: `${invitedByName} invited you to join ${organisationName} on Crowd4Test`,
+    text,
+    html,
+  }
+}
+
+/**
+ * §42 — someone who already has an account was added to a team. No link that
+ * signs them in: they use their own password, as always.
+ */
+export function teamAddedEmail(input: {
+  to: string
+  organisationName: string
+  invitedByName: string
+  message?: string | null
+  project?: { id: string; title: string } | null
+}): MailMessage {
+  const { to, organisationName, invitedByName, project } = input
+  const next = project ? `/app/customer/projects/${project.id}` : '/app/customer'
+  const url = `${env.WEB_PUBLIC_URL}/login?next=${encodeURIComponent(next)}`
+  const trimmed = input.message?.trim()
+  const note = trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined
+  const what = project ? `the ${project.title} project at ${organisationName}` : organisationName
+  const { html, text } = renderEmail(
+    {
+      heading: `You were added to ${organisationName}`,
+      paragraphs: [
+        `${invitedByName} added you to ${what} on Crowd4Test. Sign in with your usual account to see it.`,
+        ...(note ? [`${invitedByName} wrote:`] : []),
+      ],
+      quote: note,
+      action: { label: 'Sign in', url },
+      note: 'If you were not expecting this, contact Crowd4Test support.',
+    },
+    {},
+  )
+  return {
+    to,
+    subject: `${invitedByName} added you to ${organisationName} on Crowd4Test`,
     text,
     html,
   }

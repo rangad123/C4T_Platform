@@ -1,9 +1,16 @@
-import { type Prisma, OrganisationStatus, OrgMemberRole, Role } from '@prisma/client'
+import { Prisma, OrganisationStatus, OrgMemberRole, Role, UserStatus } from '@prisma/client'
 import { generateOpaqueToken, hashToken } from '../../lib/tokens.js'
 import { prisma } from '../../lib/prisma.js'
-import { NotFoundError, ForbiddenError, ConflictError, BadRequestError } from '../../lib/errors.js'
+import {
+  NotFoundError,
+  ForbiddenError,
+  ConflictError,
+  BadRequestError,
+  ValidationError,
+} from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
-import { isAdminSide } from '../../middleware/authorize.js'
+import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
+import { PERMISSIONS } from '../../config/permissions.js'
 import { organisationScope } from '../../lib/access/scopes.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
 import { ORG_SORT_FIELDS, type ListOrganisationsQuery } from './organisations.schema.js'
@@ -50,13 +57,22 @@ const orgSelect = {
  * Resolves whether a caller may touch an organisation.
  * Admin-side roles see everything; a Customer sees only organisations they
  * belong to. Returns the caller's org role when they are a member.
+ *
+ * `manage` is a change to the organisation or its members: a customer must be
+ * an OWNER, and a Sub-Admin must hold `organisation.write`, the same rule as
+ * `organisation.manage_members` in lib/access/policy.ts.
  */
 export async function assertOrgAccess(
   user: Express.AuthenticatedUser,
   organisationId: string,
-  options: { requireOwner?: boolean } = {},
+  options: { manage?: boolean } = {},
 ): Promise<{ orgRole: OrgMemberRole | null }> {
-  if (isAdminSide(user)) return { orgRole: null }
+  if (isAdminSide(user)) {
+    if (options.manage && !hasPermission(user, PERMISSIONS.ORGANISATION_WRITE)) {
+      throw new ForbiddenError('Missing required permission: organisation.write')
+    }
+    return { orgRole: null }
+  }
 
   const membership = await prisma.organisationMember.findUnique({
     where: { organisationId_userId: { organisationId, userId: user.id } },
@@ -64,7 +80,7 @@ export async function assertOrgAccess(
   })
 
   if (!membership) throw new NotFoundError('Organisation')
-  if (options.requireOwner && membership.orgRole !== OrgMemberRole.OWNER) {
+  if (options.manage && membership.orgRole !== OrgMemberRole.OWNER) {
     throw new ForbiddenError('Only an organisation owner can make this change')
   }
   return { orgRole: membership.orgRole }
@@ -219,7 +235,7 @@ export async function updateOrganisation(
   input: Record<string, unknown>,
 ) {
   // A Customer may edit only their own organisation, and only as OWNER.
-  await assertOrgAccess(user, id, { requireOwner: !isAdminSide(user) })
+  await assertOrgAccess(user, id, { manage: true })
   // These are the org's billing-relevant fields (contactEmail, taxId,
   // address, etc.) — admins editing on a customer's behalf are unaffected.
   if (!isAdminSide(user)) await assertEmailVerified(user.id)
@@ -312,7 +328,7 @@ export async function addMember(
   organisationId: string,
   input: { userId: string; orgRole: OrgMemberRole },
 ) {
-  await assertOrgAccess(user, organisationId, { requireOwner: !isAdminSide(user) })
+  await assertOrgAccess(user, organisationId, { manage: true })
 
   const target = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -350,7 +366,7 @@ export async function updateMember(
   userId: string,
   orgRole: OrgMemberRole,
 ) {
-  await assertOrgAccess(user, organisationId, { requireOwner: !isAdminSide(user) })
+  await assertOrgAccess(user, organisationId, { manage: true })
   await assertNotLastOwner(organisationId, userId, orgRole)
 
   return prisma.organisationMember.update({
@@ -365,7 +381,7 @@ export async function removeMember(
   organisationId: string,
   userId: string,
 ) {
-  await assertOrgAccess(user, organisationId, { requireOwner: !isAdminSide(user) })
+  await assertOrgAccess(user, organisationId, { manage: true })
   await assertNotLastOwner(organisationId, userId, OrgMemberRole.MEMBER)
 
   await prisma.organisationMember.delete({
@@ -427,7 +443,7 @@ const invitationSelect = {
 } satisfies Prisma.OrganisationInvitationSelect
 
 /** Open = not accepted, not revoked, not expired. */
-function invitationState(row: {
+export function invitationState(row: {
   acceptedAt: Date | null
   revokedAt: Date | null
   expiresAt: Date
@@ -449,96 +465,211 @@ export async function listInvitations(user: Express.AuthenticatedUser, organisat
 }
 
 /**
- * §42 — invite someone to the team by email address.
- *
- * Owner-only, like every other membership change here. Re-inviting an address
- * that already has an open invitation refreshes it (new token, new expiry,
- * new note) rather than stacking duplicates — which is also why the unique
- * constraint is on `[organisationId, email]`.
- *
- * The raw token is returned to the CALLER, never stored: only its hash goes to
- * the database, exactly as password-reset tokens work. The caller's only use
- * for it is putting it in the email.
+ * The account an invitation is addressed to, if there is one. `usable` means
+ * the person can already sign in (a password or a Google link); an account
+ * without either was pre-created by an invitation and is still waiting for
+ * its owner to set a password from the emailed link.
  */
-export async function inviteMember(
+export async function findInvitee(email: string) {
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: {
+      id: true,
+      role: true,
+      deletedAt: true,
+      status: true,
+      firstName: true,
+      passwordHash: true,
+      oauthAccounts: { select: { id: true }, take: 1 },
+    },
+  })
+  if (!user) return null
+  return {
+    id: user.id,
+    role: user.role,
+    deletedAt: user.deletedAt,
+    status: user.status,
+    firstName: user.firstName,
+    usable: user.passwordHash !== null || user.oauthAccounts.length > 0,
+  }
+}
+
+/** Testers and platform staff stay out of customer teams, as `addMember` rules. */
+const CUSTOMER_SIDE_ROLES: readonly Role[] = [Role.CUSTOMER, Role.USER]
+
+/**
+ * §42 — invite someone to the team by email address, from Organisation →
+ * Members or from a project's page (`projectId`). Owner-only, like every other
+ * membership change here. A customer's access to a project comes from
+ * membership of its organisation, so a project invitation is an organisation
+ * invitation that names the project and lands on it.
+ *
+ * - No account under that address: one is created now (customer, the name the
+ *   inviter typed, no password) and an invitation link is emailed. The link
+ *   lets them set a password and their details, which is when they join.
+ * - An account that can already sign in: it is added to the team at once and
+ *   told so by email; its password and details are never touched, and no
+ *   link signs it in.
+ *
+ * Re-inviting an address with an open invitation refreshes it (new token,
+ * new expiry, new note) rather than stacking duplicates, which is also how
+ * "Resend" works. The raw token is returned to the CALLER for the email; only
+ * its hash is stored.
+ */
+async function inviteMemberOnce(
   user: Express.AuthenticatedUser,
   organisationId: string,
-  input: { email: string; orgRole?: OrgMemberRole; message?: string },
+  input: {
+    email: string
+    firstName?: string
+    lastName?: string
+    orgRole?: OrgMemberRole
+    message?: string
+    projectId?: string
+  },
 ) {
-  await assertOrgAccess(user, organisationId, { requireOwner: !isAdminSide(user) })
-  // Gates the INVITER's own verification, not the invitee's — the invitee
-  // verifies separately when they accept.
+  await assertOrgAccess(user, organisationId, { manage: true })
+  // Gates the INVITER's own verification, not the invitee's — the invitee's
+  // address is proven by using the emailed link.
   if (!isAdminSide(user)) await assertEmailVerified(user.id)
 
   const email = input.email.trim().toLowerCase()
+  const orgRole = input.orgRole ?? OrgMemberRole.MEMBER
 
-  /**
-   * Someone already on the team does not need an invitation. Checked by
-   * email against the user table rather than by membership alone, because the
-   * person may have an account under that address without being a member yet.
-   */
-  const existingUser = await prisma.user.findFirst({
-    where: { email, deletedAt: null },
-    select: { id: true },
-  })
-  if (existingUser) {
-    const alreadyMember = await prisma.organisationMember.findUnique({
-      where: { organisationId_userId: { organisationId, userId: existingUser.id } },
-      select: { id: true },
-    })
-    if (alreadyMember) throw new ConflictError('That person is already on your team')
-  }
+  const project = input.projectId
+    ? await prisma.project.findFirst({
+        where: { id: input.projectId, organisationId, deletedAt: null },
+        select: { id: true, title: true },
+      })
+    : null
+  if (input.projectId && !project) throw new NotFoundError('Project')
 
-  const { raw, hash } = generateOpaqueToken()
-  const expiresAt = new Date(Date.now() + INVITATION_TTL_MS)
-
-  const invitation = await prisma.organisationInvitation.upsert({
-    where: { organisationId_email: { organisationId, email } },
-    create: {
-      organisationId,
-      email,
-      orgRole: input.orgRole ?? OrgMemberRole.MEMBER,
-      message: blankToNull(input.message),
-      tokenHash: hash,
-      invitedById: user.id,
-      expiresAt,
-    },
-    update: {
-      orgRole: input.orgRole ?? OrgMemberRole.MEMBER,
-      message: blankToNull(input.message),
-      tokenHash: hash,
-      invitedById: user.id,
-      expiresAt,
-      // Re-inviting revives a revoked or expired row rather than leaving it
-      // dead alongside a new one.
-      acceptedAt: null,
-      revokedAt: null,
-    },
-    select: invitationSelect,
-  })
-
-  /**
-   * The organisation and inviter names come back with the token because the
-   * caller needs them for the email and has no other cheap way to get them —
-   * `AuthenticatedUser` carries an id and a role, not a display name.
-   */
   const [organisation, inviter] = await Promise.all([
-    prisma.organisation.findUnique({
-      where: { id: organisationId },
-      select: { name: true },
-    }),
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { name: true } }),
     prisma.user.findUnique({
       where: { id: user.id },
       select: { firstName: true, lastName: true },
     }),
   ])
-
-  return {
-    invitation: { ...invitation, state: invitationState(invitation) },
-    token: raw,
+  /**
+   * The names come back with the result because the caller needs them for
+   * the email and `AuthenticatedUser` carries an id and a role, not a name.
+   */
+  const context = {
     organisationName: organisation?.name ?? 'your team',
     invitedByName:
       [inviter?.firstName, inviter?.lastName].filter(Boolean).join(' ') || 'A teammate',
+    project,
+  }
+
+  const invitee = await findInvitee(email)
+  if (
+    invitee &&
+    (invitee.deletedAt ||
+      !CUSTOMER_SIDE_ROLES.includes(invitee.role) ||
+      invitee.status === UserStatus.SUSPENDED ||
+      invitee.status === UserStatus.ARCHIVED)
+  ) {
+    throw new BadRequestError('That address cannot be added to a customer team')
+  }
+  if (invitee) {
+    const alreadyMember = await prisma.organisationMember.findUnique({
+      where: { organisationId_userId: { organisationId, userId: invitee.id } },
+      select: { id: true },
+    })
+    if (alreadyMember) throw new ConflictError('That person is already on your team')
+  }
+
+  if (invitee?.usable) {
+    const member = await prisma.$transaction(async (tx) => {
+      if (invitee.role === Role.USER) {
+        await tx.user.update({ where: { id: invitee.id }, data: { role: Role.CUSTOMER } })
+      }
+      const now = new Date()
+      return tx.organisationMember.create({
+        data: { organisationId, userId: invitee.id, orgRole, invitedAt: now, joinedAt: now },
+        select: {
+          orgRole: true,
+          user: { select: { id: true, email: true } },
+        },
+      })
+    })
+    return { kind: 'added' as const, member, ...context }
+  }
+
+  if (!invitee && !input.firstName) {
+    throw new ValidationError(
+      [{ path: 'firstName', message: 'Enter their first name' }],
+      'Enter their first name',
+    )
+  }
+
+  const { raw, hash } = generateOpaqueToken()
+  const expiresAt = new Date(Date.now() + INVITATION_TTL_MS)
+
+  const invitation = await prisma.$transaction(async (tx) => {
+    if (!invitee) {
+      // No password and not verified: unusable until the link is used.
+      await tx.user.create({
+        data: {
+          email,
+          role: Role.CUSTOMER,
+          status: UserStatus.PENDING,
+          firstName: input.firstName,
+          lastName: blankToNull(input.lastName),
+        },
+      })
+    }
+    return tx.organisationInvitation.upsert({
+      where: { organisationId_email: { organisationId, email } },
+      create: {
+        organisationId,
+        email,
+        orgRole,
+        message: blankToNull(input.message),
+        tokenHash: hash,
+        invitedById: user.id,
+        expiresAt,
+      },
+      update: {
+        orgRole,
+        message: blankToNull(input.message),
+        tokenHash: hash,
+        invitedById: user.id,
+        expiresAt,
+        // Re-inviting revives a revoked or expired row rather than leaving it
+        // dead alongside a new one.
+        acceptedAt: null,
+        revokedAt: null,
+      },
+      select: invitationSelect,
+    })
+  })
+
+  return {
+    kind: 'invited' as const,
+    invitation: { ...invitation, state: invitationState(invitation) },
+    token: raw,
+    // A resend keeps the name the account was created with.
+    firstName: invitee?.firstName ?? input.firstName ?? null,
+    ...context,
+  }
+}
+
+export async function inviteMember(
+  user: Express.AuthenticatedUser,
+  organisationId: string,
+  input: Parameters<typeof inviteMemberOnce>[2],
+) {
+  try {
+    return await inviteMemberOnce(user, organisationId, input)
+  } catch (error) {
+    // Two invites to the same new address at once: the loser finds the
+    // winner's account and invitation on a second pass, and refreshes them.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return inviteMemberOnce(user, organisationId, input)
+    }
+    throw error
   }
 }
 
@@ -547,7 +678,7 @@ export async function revokeInvitation(
   organisationId: string,
   invitationId: string,
 ) {
-  await assertOrgAccess(user, organisationId, { requireOwner: !isAdminSide(user) })
+  await assertOrgAccess(user, organisationId, { manage: true })
 
   const row = await prisma.organisationInvitation.findFirst({
     where: { id: invitationId, organisationId },
@@ -561,6 +692,41 @@ export async function revokeInvitation(
     data: { revokedAt: new Date() },
     select: invitationSelect,
   })
+
+  /*
+    The account this invitation pre-created goes too, if it was never used:
+    left behind, it would hold the address and refuse the person's own
+    sign-up later. Nothing records which invitation created an account, so
+    the delete matches only what an invitation creates and nothing else does:
+    a customer still PENDING, never verified, never signed in, no password,
+    no Google link, not migrated, on no team, and with no other organisation's
+    invitation still open for that address.
+  */
+  const otherOpen = await prisma.organisationInvitation.count({
+    where: {
+      email: updated.email,
+      acceptedAt: null,
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+  })
+  if (otherOpen === 0) {
+    await prisma.user.deleteMany({
+      where: {
+        email: updated.email,
+        role: Role.CUSTOMER,
+        status: UserStatus.PENDING,
+        legacyId: null,
+        deletedAt: null,
+        lastLoginAt: null,
+        emailVerifiedAt: null,
+        passwordHash: null,
+        oauthAccounts: { none: {} },
+        orgMemberships: { none: {} },
+      },
+    })
+  }
+
   return { ...updated, state: invitationState(updated) }
 }
 
@@ -595,8 +761,11 @@ export async function acceptInvitation(user: Express.AuthenticatedUser, rawToken
 
   const account = await prisma.user.findUnique({
     where: { id: user.id },
-    select: { email: true },
+    select: { email: true, role: true },
   })
+  if (account && !CUSTOMER_SIDE_ROLES.includes(account.role)) {
+    throw new ForbiddenError('A tester or staff account cannot join a customer team')
+  }
   if (account?.email.toLowerCase() !== row.email.toLowerCase()) {
     /*
       Name the address, masked.
