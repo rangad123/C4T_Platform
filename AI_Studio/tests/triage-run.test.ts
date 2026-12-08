@@ -13,7 +13,7 @@ import { loadConfig } from "../src/config.js";
 import { aiConfigStore } from "../src/platform/ai-config.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { NOT_GOING } from "../src/platform/routes/triage-runs.js";
-import { CONCURRENCY, RUN_GOING, STALE_MESSAGE } from "../src/platform/triage/run.js";
+import { claimRun, CONCURRENCY, RUN_GOING, STALE_MESSAGE } from "../src/platform/triage/run.js";
 import { buildServer } from "../src/platform/server.js";
 import { startFakeProvider, type FakeProvider } from "./fixtures/fake-llm-provider.js";
 
@@ -153,6 +153,44 @@ describe("with the person's own key", () => {
         expect(JSON.stringify(analyseCalls()[0]!.body)).toContain("Nothing happens.");
         expect(recs(b, "summary")).toHaveLength(1);
         expect(recs(a, "summary").map((x) => x.state).sort()).toEqual(["proposed", "superseded"]);
+    });
+
+    it("re-analyses every open bug when asked, already analysed ones too: a person's value stays, a closed bug is left alone", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        const b = await newBug(pid, "Receipt missing");
+        const closed = await newBug(pid, "Old typo");
+        queueAnswers([a, b, closed]);
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ done: 3 });
+        expect((await me.call("POST", `/api/projects/${pid}/triage/bugs/${a}/decisions`, { action: "SET_SEVERITY", value: "low" })).status).toBe(200);
+        platform.db.run("UPDATE triage_bugs SET status = 'closed' WHERE id = ?", closed);
+        // Nothing is new or changed, so a plain run has nothing to do; re-analysing all takes the two open bugs.
+        fake.reset();
+        expect((await start(pid)).body.run).toMatchObject({ status: "done", total: 0 });
+        queueAnswers([a, b, closed]);
+        const again = await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: true });
+        expect(again.status, again.text).toBe(202);
+        expect(again.body.run).toMatchObject({ status: "running", total: 2 });
+        expect(await finished(pid)).toMatchObject({ status: "done", total: 2, done: 2, failed: 0 });
+        expect(analyseCalls()).toHaveLength(2);
+        expect(bug(a).severity).toBe("low");
+        expect(bug(b).severity).toBe("critical");
+        expect(recs(b, "summary").map((x) => x.state).sort()).toEqual(["proposed", "superseded"]);
+        expect(recs(closed, "summary")).toHaveLength(1);
+        expect((await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: "yes" })).status).toBe(400);
+    });
+
+    it("re-analysing all takes the bugs longest since their last analysis first, so starting it again carries on with the rest", async () => {
+        const pid = await newProject({ duplicates: false });
+        const [x, y, z] = [await newBug(pid, "A"), await newBug(pid, "B"), await newBug(pid, "C")];
+        const rec = (bugId: string, at: string) =>
+            platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES (?, ?, ?, 'summary', '{}', ?)", `${bugId}-${at}`, pid, bugId, at);
+        rec(x, "2026-12-03T00:00:00Z");
+        rec(y, "2026-12-01T00:00:00Z");
+        rec(y, "2026-12-02T00:00:00Z");
+        expect((await claimRun(platform.sql, pid, null, { model: "m", all: true })).bugIds).toEqual([z, y, x]);
+        platform.db.run("UPDATE triage_runs SET status = 'done' WHERE project_id = ?", pid);
     });
 
     it("refuses a second start while a run is going", async () => {

@@ -1,5 +1,5 @@
 import "./bug-page.css";
-import { Play, Square } from "lucide-react";
+import { Play, RotateCcw, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import { Button } from "../../components/ui";
@@ -11,6 +11,7 @@ import type { Run, TriageSummary } from "./types";
 const POLL_MS = 2000;
 const NO_RUN_PERMISSION = "You may not run AI triage in this project.";
 const NOTHING_NEW = "No new or changed bugs to analyse.";
+const NOTHING_OPEN = "No open bugs to analyse.";
 const STEP_WORDS = { comparing: "Comparing with possible duplicates", analysing: "Analysing" } as const;
 
 /** "Model x, 1 min 5 s" while going; "Model x, took 2 min 0 s, 12,345 tokens" afterwards. */
@@ -32,6 +33,7 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
     const [starting, setStarting] = useState(false);
     const [stopping, setStopping] = useState(false);
     const [refusal, setRefusal] = useState<{ text: string; keys: boolean } | null>(null);
+    const [confirmAll, setConfirmAll] = useState(false);
     const finished = useRef(onFinished);
     finished.current = onFinished;
     useEffect(() => setRun(summary.run), [summary.run?.id, summary.run?.status]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -59,11 +61,12 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
         };
     }, [going, projectId]);
 
-    const start = async () => {
+    const start = async (all = false) => {
         setStarting(true);
         setRefusal(null);
+        setConfirmAll(false);
         try {
-            const started = (await triageApi.startRun(projectId)).run;
+            const started = (await triageApi.startRun(projectId, all)).run;
             setRun(started);
             if (started.status !== "running") finished.current();
         } catch (e) {
@@ -89,12 +92,32 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
     const n = summary.newOrChanged;
     const why = !summary.can.run ? NO_RUN_PERMISSION : n === 0 && !going ? NOTHING_NEW : undefined;
     const blocked = refusal ?? (run?.status === "blocked" || run?.status === "failed" ? { text: run.message ?? "The last run stopped.", keys: run.status === "blocked" } : null);
+    const open = summary.openBugs;
+    const allWhy = !summary.can.run ? NO_RUN_PERMISSION : open === 0 ? NOTHING_OPEN : undefined;
     const pct = run && run.total > 0 ? Math.round((run.done / run.total) * 100) : 0;
     return (
         <div className="triage-run" data-testid="triage-run">
             <Button variant="primary" icon={Play} loading={starting || going} disabled={!!why} tip={why} onClick={() => void start()}>
                 {`Run AI triage (${n} new)`}
             </Button>
+            {!going &&
+                (confirmAll ? (
+                    <div className="stack-sm" role="group" aria-label="Re-analyse all bugs">
+                        <p className="t-meta">{`The AI analyses all ${plural(open, "open bug")} again with its current instructions. Values a person set or accepted stay.`}</p>
+                        <div className="row">
+                            <Button variant="primary" size="sm" loading={starting} onClick={() => void start(true)}>
+                                Re-analyse all
+                            </Button>
+                            <Button size="sm" onClick={() => setConfirmAll(false)}>
+                                Cancel
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <Button icon={RotateCcw} disabled={!!allWhy || starting} tip={allWhy ?? "Analyses every open bug again, also those already analysed."} onClick={() => setConfirmAll(true)}>
+                        Re-analyse all bugs
+                    </Button>
+                ))}
             {going && run && (
                 <>
                     <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="AI triage progress">

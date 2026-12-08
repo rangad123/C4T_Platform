@@ -44,8 +44,9 @@ const FIELDS = [
 /**
  * In one transaction: refuse while a run is going, mark a stale one failed, then insert this run: `blocked` with the reason when the
  * person cannot use AI, else `running` over the open new-or-changed bugs (oldest first, at most RUN_CAP), or `done` when there are none.
+ * `all` takes every open bug, the longest since its last analysis first, so starting it again carries on with the rest.
  */
-export async function claimRun(sql: Sql, projectId: string, startedBy: string | null, o: { model: string; blocked?: string }): Promise<{ runId: string; bugIds: string[] }> {
+export async function claimRun(sql: Sql, projectId: string, startedBy: string | null, o: { model: string; blocked?: string; all?: boolean }): Promise<{ runId: string; bugIds: string[] }> {
     return sql.tx(async (t) => {
         const now = nowIso();
         for (const r of await t.all<{ id: string; heartbeat_at: string | null; created_at: string }>("SELECT id, heartbeat_at, created_at FROM triage_runs WHERE project_id = ? AND status = 'running'", projectId)) {
@@ -62,10 +63,18 @@ export async function claimRun(sql: Sql, projectId: string, startedBy: string | 
             await insert("blocked", 0, o.blocked, now);
             return { runId, bugIds: [] };
         }
-        const ids = (await t.all<{ id: string }>(`SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} AND (b.analysed_hash IS NULL OR b.analysed_hash <> b.content_hash) ORDER BY b.number`, projectId)).map((r) => r.id);
+        const ids = (
+            await t.all<{ id: string }>(
+                o.all
+                    ? `SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} ORDER BY COALESCE((SELECT MAX(r.created_at) FROM triage_recommendations r WHERE r.bug_id = b.id), ''), b.number`
+                    : `SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} AND (b.analysed_hash IS NULL OR b.analysed_hash <> b.content_hash) ORDER BY b.number`,
+                projectId,
+            )
+        ).map((r) => r.id);
         const bugIds = ids.slice(0, RUN_CAP);
-        if (!bugIds.length) await insert("done", 0, "No new or changed bugs to analyse.", now);
-        else await insert("running", bugIds.length, ids.length > RUN_CAP ? `Analysing the oldest ${RUN_CAP} of ${ids.length} new or changed bugs. Run again for the rest.` : null, null);
+        const which = o.all ? "open bugs" : "new or changed bugs";
+        if (!bugIds.length) await insert("done", 0, `No ${which} to analyse.`, now);
+        else await insert("running", bugIds.length, ids.length > RUN_CAP ? `Analysing ${RUN_CAP} of ${ids.length} ${which}. ${o.all ? "Re-analyse all" : "Run"} again for the rest.` : null, null);
         return { runId, bugIds };
     });
 }

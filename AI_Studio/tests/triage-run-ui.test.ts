@@ -29,6 +29,7 @@ const summary = (newOrChanged: number, latest: Run | null): TriageSummary => ({
     insights: { fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 },
     tabs: { all: 3, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 },
     newOrChanged,
+    openBugs: 3,
     lastAnalysisAt: null,
     run: latest,
     settings: DEFAULT_TRIAGE_SETTINGS,
@@ -176,6 +177,38 @@ describe("Run AI triage", () => {
         await pwExpect(alert).toContainText("Add your AI key in Settings, AI keys, then run again.");
         await pwExpect(alert.getByRole("link", { name: "Open Settings, AI keys" })).toHaveAttribute("href", "#/settings#ai-keys");
         await page.context().close();
+    });
+
+    it("re-analyses all open bugs after a confirmation that says what stays; Cancel sends nothing", async () => {
+        const posts: unknown[] = [];
+        const { page } = await open(summary(0, null), (rest, method, route) => {
+            if (rest !== "runs" || method !== "POST") return undefined;
+            posts.push(route.request().postDataJSON());
+            return route.fulfill({ status: 202, json: { run: run({ status: "done", done: 3, finishedAt: "2026-12-05T09:01:00.000Z" }) } });
+        });
+        const panel = page.getByTestId("triage-run");
+        await panel.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await pwExpect(panel.getByText("The AI analyses all 3 open bugs again with its current instructions. Values a person set or accepted stay.")).toBeVisible();
+        await panel.getByRole("button", { name: "Cancel" }).click();
+        expect(posts).toEqual([]);
+        await panel.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await panel.getByRole("button", { name: "Re-analyse all", exact: true }).click();
+        await pwExpect(panel.getByText("Last run analysed 3 of 3 bugs")).toBeVisible();
+        expect(posts).toEqual([{ all: true }]);
+        await page.context().close();
+    });
+
+    it("Re-analyse all bugs is off with the reason when no bug is open, and while a run goes it is not offered", async () => {
+        const { page } = await open({ ...summary(0, null), openBugs: 0 }, () => undefined);
+        const button = page.getByRole("button", { name: "Re-analyse all bugs" });
+        await pwExpect(button).toHaveAttribute("aria-disabled", "true");
+        await button.focus();
+        await pwExpect(page.getByText("No open bugs to analyse.")).toBeVisible();
+        await page.context().close();
+        const going = await open(summary(1, run({})), (rest) => (rest === "runs/latest" ? new Promise(() => {}) : undefined));
+        await pwExpect(going.page.getByRole("progressbar")).toBeVisible();
+        await pwExpect(going.page.getByRole("button", { name: "Re-analyse all bugs" })).toHaveCount(0);
+        await going.page.context().close();
     });
 
     it("is off with the reason when nothing is new", async () => {

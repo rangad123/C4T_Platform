@@ -200,6 +200,8 @@ export interface TriageSummary {
     insights: { fixNow: number; duplicates: number; invalid: number; deferred: number; awaiting: number };
     tabs: Record<TriageTab, number>;
     newOrChanged: number;
+    /** Bugs not verified, closed, not a bug or a duplicate: what "Re-analyse all bugs" analyses. */
+    openBugs: number;
     lastAnalysisAt: string | null;
     run: Run | null;
     settings: TriageSettings;

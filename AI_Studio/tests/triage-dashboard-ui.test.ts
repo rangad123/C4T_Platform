@@ -31,6 +31,7 @@ const baseSummary = () => ({
     insights: { fixNow: 4, duplicates: 3, invalid: 2, deferred: 5, awaiting: 7 },
     tabs: { all: 30, triaged: 20, needsReview: 7, duplicates: 3, critical: 4, defer: 5 },
     newOrChanged: 12,
+    openBugs: 28,
     lastAnalysisAt: null as string | null,
     run: null,
     settings: { sources: ["import", "manual"], options: { ...ALL_ON } },

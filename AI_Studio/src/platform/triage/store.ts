@@ -442,8 +442,10 @@ export class TriageStore {
         const tabs = { all: bugs.length, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
         let invalid = 0;
         let newOrChanged = 0;
+        let openBugs = 0;
         for (const b of bugs) {
             const open = !DONE_STATUSES.includes(b.status);
+            if (open) openBugs++;
             if (b.status !== "duplicate") tiles.total++;
             const critical = open && isCritical(b);
             if (critical) tiles.critical++;
@@ -461,7 +463,7 @@ export class TriageStore {
         tabs.critical = tiles.critical;
         const insights = { fixNow: tiles.critical, duplicates: tiles.duplicates, invalid, deferred: tabs.defer, awaiting: tiles.awaitingApproval };
         const last = await this.sql.get<{ at: string | null }>("SELECT MAX(finished_at) AS at FROM triage_runs WHERE project_id = ? AND status = 'done'", projectId);
-        return { tiles, insights, tabs, newOrChanged, lastAnalysisAt: last?.at ?? null, run: await this.latestRun(projectId) };
+        return { tiles, insights, tabs, newOrChanged, openBugs, lastAnalysisAt: last?.at ?? null, run: await this.latestRun(projectId) };
     }
 
     async latestRun(projectId: string): Promise<Run | null> {
