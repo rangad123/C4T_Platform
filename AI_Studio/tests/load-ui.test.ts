@@ -1,6 +1,5 @@
 /**
- * The load check in the real UI: the opt-in toggle (off by default, with the confirmation line, sent only when ticked, stored
- * with the job) and the result view on a test's page. The values shown are produced by the real helper against a real local
+ * The load check in the real UI: the result view on a test's page. The values shown are produced by the real helper against a real local
  * HTTP endpoint, then stored the way a run stores them.
  * Needs web/dist; run under the shared lock after building the UI:
  *   node scripts/with-lock.mjs browser -- node node_modules/vitest/vitest.mjs run tests/load-ui.test.ts
@@ -50,29 +49,6 @@ afterAll(async () => {
     platform?.db.close();
     await new Promise((r) => (fixture.closeAllConnections?.(), fixture.close(r)));
     fs.rmSync(dir, { recursive: true, force: true });
-});
-
-describe("the new-project form", () => {
-    it("has no load check toggle: an exploration never sends load unless asked for through the API, and the job stores it off", async () => {
-        const dead = "http://127.0.0.1:5555/";
-        // Round 37: a project is made on Create a project; exploring is a step on an existing project (`#/new?project=`).
-        const made = platform.repo.createProject({ name: "Load project 1", platforms: ["web"], testingModes: ["agent"] }).id as string;
-        await page.goto(`${BASE}/#/new?project=${made}`);
-        await page.getByLabel("Application URL").fill(dead);
-        await pwExpect(page.getByRole("checkbox", { name: /Load check \(test environments only\)/ })).toHaveCount(0);
-        const sent: Array<Record<string, unknown>> = [];
-        await page.route("**/api/projects/*/test-generation", (route) => {
-            sent.push(route.request().postDataJSON());
-            return route.continue();
-        });
-        await page.getByRole("button", { name: "Start exploring" }).click();
-        await page.waitForURL((u) => u.hash.startsWith("#/projects/"));
-        await pwExpect.poll(() => sent.length).toBe(1);
-        expect(sent[0]).not.toHaveProperty("loadChecks");
-        const projects = (await (await fetch(`${BASE}/api/projects`)).json()) as Array<{ id: string }>;
-        const options = projects.flatMap((p) => platform.repo.listJobs(p.id).map((j) => j.options as unknown as Record<string, unknown>));
-        expect(options.some((o) => o.loadChecks === false)).toBe(true); // the default stored with the job
-    }, 120_000);
 });
 
 describe("the result on the test page", () => {

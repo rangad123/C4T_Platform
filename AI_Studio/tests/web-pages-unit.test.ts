@@ -19,18 +19,6 @@ const render = (s: TestSpec) => playwrightGenerator.render(s, { baseUrl: "http:/
 const FRAMED = { by: "role", role: "button", value: "Pay", frame: [{ by: "name", value: "checkout" }, { by: "title", value: "Card" }] };
 
 describe("the schema", () => {
-    it("accepts frames on a locator, upload and drag steps, and popup fields", () => {
-        const s = spec([
-            { action: "navigate", url: "/" },
-            { action: "click", locator: FRAMED },
-            { action: "upload", locator: { by: "label", value: "Avatar" }, file: "photo.png" },
-            { action: "drag", locator: { by: "text", value: "Card 1" }, target: { by: "role", role: "list", value: "Done" } },
-            { action: "click", locator: { by: "role", role: "link", value: "Terms" }, opensPopup: true },
-            { action: "assert", check: "visible", locator: { by: "role", role: "heading", value: "Terms" }, inPopup: true },
-        ]);
-        expect(s.steps).toHaveLength(6);
-    });
-
     it("refuses a frame with a shared element, a file name with a folder, and frames nested more than three deep", () => {
         expect(StoredStepSchema.safeParse({ action: "click", locator: { ref: "Pay", frame: [{ by: "name", value: "x" }] } }).success).toBe(false);
         for (const file of ["../secret.txt", "a/b.png", "", ".hidden", "x".repeat(101)]) expect(StoredStepSchema.safeParse({ action: "upload", locator: { by: "label", value: "F" }, file }).success, file).toBe(false);

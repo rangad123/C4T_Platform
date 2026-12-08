@@ -35,19 +35,6 @@ function route(href: string) {
     return { parts: pathPart!.split("/").filter(Boolean), query: new URLSearchParams(qs ?? "") };
 }
 
-// ── Test development is out of the sidebar (founder review 2026-11-19, Q2) ──
-
-describe("no guide text points at Test development", () => {
-    it("has no tour step, place help or topic that sends people to it", () => {
-        const said = (t: string, where: string) => expect(t, where).not.toMatch(/Test development/);
-        for (const s of TOUR_STEPS) said(`${s.title} ${s.text} ${s.target ?? ""}`, s.id);
-        expect(TOUR_STEPS.map((s) => s.target)).not.toContain("nav-develop");
-        expect(PLACE_IDS as string[]).not.toContain("develop");
-        for (const id of PLACE_IDS) said(JSON.stringify(PLACES[id]), id);
-        for (const t of topics) said(JSON.stringify(t), t.id);
-    });
-});
-
 // ── search ──────────────────────────────────────────────────────────────────
 
 describe("guide search", () => {
@@ -436,9 +423,8 @@ describe("the tour", () => {
         // Only steps that need nothing remain, plus that one card.
         for (const id of none) if (id !== "no-project") expect(TOUR_STEPS.find((s) => s.id === id)!.needs ?? [], id).toEqual([]);
         expect(none).toEqual(["nav-dashboard", "projects", "nav-agents", "nav-libraries", "nav-integrations", "nav-settings", "nav-help", "no-project", "help", "guide", "tips", "again"]);
-        // A signed-in person adds their sidebar step even without a project. Round 37: Security assessment is not in the sidebar.
+        // A signed-in person adds their sidebar step even without a project.
         expect(ids({ module: true, account: true })).toEqual(expect.arrayContaining(["account"]));
-        expect(TOUR_STEPS.map((s) => s.id)).not.toContain("nav-security");
     });
 
     it("gives an ordinary web project more than 30 steps, and leaves out phones and security until the project has them", () => {

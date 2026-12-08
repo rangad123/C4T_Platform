@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { formatReport, runChecks, type Probes } from "../src/cli/doctor.js";
 import { ADAPTER_PLUGINS_NEED_API_KEY, loadConfig } from "../src/config.js";
 import { AdapterRegistry } from "../src/engine/frameworks/index.js";
-import { checkAdapterShape, checkPluginPath, displayName, ManifestSchema, parseManifest, PLUGIN_LIMITS, sanitizeRuns, sanitizeScript, splitPluginList } from "../src/engine/frameworks/plugin.js";
+import { checkAdapterShape, checkPluginPath, displayName, parseManifest, PLUGIN_LIMITS, sanitizeRuns, sanitizeScript, splitPluginList } from "../src/engine/frameworks/plugin.js";
 import { explainMissingFramework, getPluginStatus, loadPlugins, PluginAdapter, unloadPlugins } from "../src/engine/frameworks/plugin-loader.js";
 import { TestSpecSchema, type TestSpec } from "../src/engine/spec/schema.js";
 
@@ -96,12 +96,6 @@ describe("the manifest (plugin.json)", () => {
     it("refuses a manifest larger than 16 KB", () => {
         const r = parseManifest(JSON.stringify(manifestOf({ description: "x".repeat(PLUGIN_LIMITS.manifestBytes) })), BUILT_IN);
         expect(r.ok).toBe(false);
-    });
-
-    it("limits a plug-in to 5 adapters and an id to the documented pattern", () => {
-        expect(ManifestSchema.safeParse(manifestOf()).success).toBe(true);
-        expect(PLUGIN_LIMITS.adaptersPerPlugin).toBe(5);
-        expect(PLUGIN_LIMITS.plugins).toBe(10);
     });
 });
 

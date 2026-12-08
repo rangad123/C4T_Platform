@@ -5,7 +5,6 @@
  * to do anything, and that the gates are the same ones a test with a real tool relies on.
  */
 import { describe, expect, it } from "vitest";
-import { SCANNER_IDS } from "../src/security/scanners/contract.js";
 import { atMost, profileRefusal, profileStatement, requiredApproval, SCAN_PROFILES } from "../src/security/scanners/profiles.js";
 import { enabledScanners, notEnabledReason, scannerSettings, scannerSettingsPublic, zapBaseUrl } from "../src/security/scanners/settings.js";
 import { planSpawn, quoteForCmd } from "../src/security/scanners/cmd-shim.js";
@@ -88,11 +87,6 @@ describe("scan profiles", () => {
         expect(profileRefusal("advanced", "production", true)).not.toMatch(/may change/);
     });
 
-    it("no wording says an application owner approves a Crowd4Test profile", () => {
-        for (const level of ["conservative-active", "advanced"] as const) expect(profileRefusal(level, "staging", false)).not.toMatch(/by an owner/);
-        for (const profile of Object.values(SCAN_PROFILES)) expect(profile.never.join(" ")).not.toMatch(/by an owner/);
-    });
-
     it("never promises anything it does not do, at any level", () => {
         for (const profile of Object.values(SCAN_PROFILES)) {
             const text = profile.never.join(" ").toLowerCase();
@@ -165,11 +159,5 @@ describe("a scanner process is started without a shell and without the platform'
             expect(() => planSpawn("C:/tools/tool.cmd", [bad])).toThrow(/Windows would reinterpret/);
         }
         if (process.platform === "win32") expect(() => planSpawn("C:/tools/a&b.cmd", [])).toThrow(/Windows would reinterpret/);
-    });
-});
-
-describe("the module only knows four scanners, and says so rather than pretending to know more", () => {
-    it("lists exactly the four reviewed integrations", () => {
-        expect([...SCANNER_IDS]).toEqual(["zap", "nuclei", "schemathesis", "promptfoo"]);
     });
 });

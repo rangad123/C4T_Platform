@@ -417,10 +417,6 @@ describe("runExploration: every stop reason is reachable (E6)", () => {
         expect(signal?.aborted).toBe(true);
         expect(r.outcomes.map((o) => o.status)).toEqual(["interrupted", "not_reached"]);
     });
-
-    it("STOP_REASONS is the fixed list from the plan", () => {
-        expect([...STOP_REASONS].sort()).toEqual(["actions", "ai_calls", "cancelled", "instability", "objectives_done", "safety", "time", "tokens"]);
-    });
 });
 
 describe("runExploration: budgets are the loop's, not the objective's", () => {

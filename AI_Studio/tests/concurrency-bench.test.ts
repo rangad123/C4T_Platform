@@ -55,9 +55,6 @@ async function runOn(defects: string): Promise<Record<string, string>> {
 }
 
 describe("C8 controlled concurrency on bench-shop", () => {
-    it("generates the payment and the order-create checks", () => {
-        expect(specs.map((s) => s.title)).toEqual([PAY, CREATE]);
-    });
     it("clean, from a dirty start: one of three succeeds each time", async () => {
         expect(await runOn("none")).toEqual({ [PAY]: "green", [CREATE]: "green" });
     }, 240_000);

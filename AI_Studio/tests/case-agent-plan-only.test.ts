@@ -25,7 +25,7 @@ import type { LlmClient } from "../src/engine/llm/provider.js";
 import type { StoredPlan } from "../src/engine/planning/preview.js";
 import { ScenarioSchema, TestSpecSchema } from "../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
-import { CASE_AGENT_PLAN_REFUSED, CASE_AGENT_RUN_REFUSED, isCaseAgentProject } from "../src/platform/case-agent.js";
+import { CASE_AGENT_PLAN_REFUSED, CASE_AGENT_RUN_REFUSED } from "../src/platform/case-agent.js";
 import { startHeartbeat } from "../src/platform/ops/heartbeat.js";
 import { PLAN_ARTIFACT } from "../src/platform/plan-store.js";
 import { testingAgentsOf } from "../src/platform/routes/testing-agents.js";
@@ -129,18 +129,6 @@ afterAll(async () => {
     platform?.db.close();
     site?.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
-});
-
-describe("which projects are Test Case Generation projects", () => {
-    it("agent mode with test-generation, alone or with other agents; never a mixed or code project, nor one without it", async () => {
-        expect(await isCaseAgentProject(platform.repo, await project("TCG only", ["agent"], ["test-generation"]))).toBe(true);
-        expect(await isCaseAgentProject(platform.repo, await project("TCG and more", ["agent"], ["test-generation", "accessibility"]))).toBe(true);
-        expect(await isCaseAgentProject(platform.repo, await project("Mixed with TCG", ["agent", "code"], ["test-generation"]))).toBe(false);
-        expect(await isCaseAgentProject(platform.repo, await project("Accessibility only", ["agent"], ["accessibility"]))).toBe(false);
-        expect(await isCaseAgentProject(platform.repo, await project("No choice saved", ["agent"]))).toBe(false);
-        expect(await isCaseAgentProject(platform.repo, await project("Code", ["code"]))).toBe(false);
-        expect(await isCaseAgentProject(platform.repo, "no-such-project")).toBe(false);
-    });
 });
 
 describe("every exploration of a Test Case Generation project is plan-only", () => {

@@ -468,11 +468,4 @@ describe("the phone tools start outside the runner's folder", () => {
         expect(out && fs.realpathSync(out)).toBe(fs.realpathSync(os.tmpdir()));
         expect(toolCwd()).toBe(os.tmpdir());
     });
-
-    it("every place that starts adb or the emulator passes that folder", () => {
-        const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8");
-        expect(src("src/engine/mobile/device/adb.ts").match(/\.\.\.\(cwd \? \{ cwd \} : \{\}\)/g)?.length).toBe(2);
-        expect(src("src/engine/mobile/emulator.ts").match(/\.\.\.\(cwd \? \{ cwd \} : \{\}\)/g)?.length).toBe(2);
-        expect(src("src/agent/computer-check.ts")).toMatch(/const cwd = toolCwd\(\);\s+execFile\(/);
-    });
 });

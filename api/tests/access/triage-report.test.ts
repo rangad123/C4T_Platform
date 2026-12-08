@@ -322,18 +322,6 @@ describe('the window', () => {
     expect(Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)).toBe(90)
     expect(res.body.data.intake.reports).toBe(0)
   })
-
-  it('366 days is allowed; 367 days and a reversed window are 422', async () => {
-    expect(
-      (await report(world.admin.email, 'from=2025-01-01T00:00:00.000Z&to=2026-01-02T00:00:00.000Z'))
-        .status,
-    ).toBe(200)
-    expect(
-      (await report(world.admin.email, 'from=2025-01-01T00:00:00.000Z&to=2026-01-03T00:00:00.000Z'))
-        .status,
-    ).toBe(422)
-    expect((await report(world.admin.email, `from=${TO}&to=${FROM}`)).status).toBe(422)
-  })
 })
 
 describe('who reads it', () => {

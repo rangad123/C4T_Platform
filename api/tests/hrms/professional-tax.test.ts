@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DEFAULT_PROFESSIONAL_TAX_MONTHLY,
   PROFESSIONAL_TAX_THRESHOLD_MONTHLY,
   professionalTaxDeducted,
   professionalTaxFor,
@@ -38,10 +37,6 @@ describe('professionalTaxFor', () => {
 
   it('does not treat a missing gross as high earnings', () => {
     expect(professionalTaxFor({ grossMonthly: Number.NaN, configuredMonthly: null })).toBe(0)
-  })
-
-  it('defaults to the amount the business asked for', () => {
-    expect(DEFAULT_PROFESSIONAL_TAX_MONTHLY).toBe(200)
   })
 })
 

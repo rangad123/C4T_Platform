@@ -273,18 +273,6 @@ describe("the outcome page of a Test Case Generation project", () => {
         await shot("agent-tcg.png");
     });
 
-    it("has no plan card: no 'We will create about', no family counts, no Create the tests, Discard the plan, Edit the plan or What we found (owner 2026-11-20)", async () => {
-        // The project's newest job is a plan-only exploration with a saved plan: the old Dashboard showed it as a plan card here.
-        await dashboard(store);
-        await pwExpect(page.getByTestId("case-outcome")).toBeVisible();
-        for (const name of ["Create the tests", "Discard the plan", "Edit the plan", /What we found/]) {
-            await pwExpect(page.getByRole("button", { name })).toHaveCount(0);
-            await pwExpect(page.getByText(name)).toHaveCount(0);
-        }
-        for (const t of ["We will create about", "Nothing has been created or run yet", "Journeys through the app", "Form input", "Change what is included"]) await pwExpect(page.getByText(t)).toHaveCount(0);
-        await shot("no-plan-card.png");
-    });
-
     it("counts one page per tree node, the same as the server's outcome and its workbook", async () => {
         await dashboard(store);
         const o = (await api("GET", `/api/projects/${store}/outcome`)).body;
@@ -532,19 +520,6 @@ describe("the Projects row of a Test Case Generation project", () => {
             await pwExpect(row(name)).toContainText("3 of 4 tests passing");
             await pwExpect(row(name).locator(".pk-ribbon > *")).toHaveCount(1);
             await pwExpect(row(name).getByTestId("row-cases")).toHaveCount(0);
-        }
-    });
-
-    it("fits a phone", async () => {
-        await page.setViewportSize({ width: 375, height: 800 });
-        try {
-            await visit("#/?page=all");
-            await pwExpect(row("Practice Store").getByTestId("row-cases")).toBeVisible();
-            await page.waitForTimeout(300);
-            await noOverflow();
-            await shot("projects-375.png");
-        } finally {
-            await page.setViewportSize({ width: 1280, height: 900 });
         }
     });
 });

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ManualCaseInputSchema, MAX_CASES, MAX_STEPS, MAX_TITLE, ResultInputSchema } from "../src/engine/manual/cases.js";
-import { casesToJson, CSV_REPLACED, parseJsonCases } from "../src/engine/manual/cases-json.js";
+import { casesToJson, parseJsonCases } from "../src/engine/manual/cases-json.js";
 import { stepsFromCell } from "../src/engine/manual/workbook-import.js";
 import { evaluateSignoff, OVERRIDE_MIN_COMMENT, overrideCommentOk, releaseSentence, rollup, SIGNOFF_RULES, type AutomatedState, type RollupItem } from "../src/engine/manual/signoff.js";
 
@@ -119,12 +119,6 @@ describe("importing JSON", () => {
 
     it("reads JSON text that starts with a byte-order mark", () => {
         expect(parseJsonCases('\uFEFF[{"title":"A"}]').cases).toHaveLength(1);
-    });
-
-    it("has no CSV reader or writer any more: the test case workbook replaced CSV (owner 2026-11-20)", async () => {
-        const mod = (await import("../src/engine/manual/cases-json.js")) as Record<string, unknown>;
-        expect(Object.keys(mod).filter((k) => /csv/i.test(k) && k !== "CSV_REPLACED")).toEqual([]);
-        expect(CSV_REPLACED).toBe("Test cases are no longer imported or exported as CSV files: the test case workbook (.xlsx) replaced them.");
     });
 });
 

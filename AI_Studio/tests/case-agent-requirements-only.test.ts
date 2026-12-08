@@ -7,7 +7,7 @@
  *   - R16.2: no address and no active requirements: refused with "Add the application's address or a requirements document first.",
  *     and no job is made; another kind of project keeps its own refusal.
  * FX25: a scheduled or runbook Explore again on such a project runs the same way (case-agent.ts requirementsOnlyRun).
- * Also (F3 review L1, L5): the stop question promises only what a stopped run keeps, and a TCG project's setup checklist has no test or
+ * Also (F3 review L5): a TCG project's setup checklist has no test or
  * run line.
  *
  *   node scripts/with-lock.mjs tsc -- npx vitest run tests/case-agent-requirements-only.test.ts
@@ -21,10 +21,8 @@ import { loadConfig } from "../src/config.js";
 import type { LlmClient } from "../src/engine/llm/provider.js";
 import { readSheet } from "../src/engine/manual/xlsx-read.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
-import { NO_ADDRESS_OR_REQUIREMENTS } from "../src/platform/case-agent.js";
 import { mergeCaseRuns } from "../src/platform/case-outcome.js";
 import { projectSetupOf, setupItems } from "../src/platform/project-setup.js";
-import { CASE_STOP_QUESTION } from "../web/src/features/runs/run-text.js";
 import { startHeartbeat } from "../src/platform/ops/heartbeat.js";
 import { getScheduleServices } from "../src/platform/schedule-services.js";
 import { buildServer } from "../src/platform/server.js";
@@ -94,7 +92,6 @@ describe("R16.2: neither an address nor a requirements document", () => {
         const r = await call("POST", `/api/projects/${pid}/test-generation`, { plan: true });
         expect(r.status, JSON.stringify(r.body)).toBe(400);
         expect(r.body.error).toBe("Add the application's address or a requirements document first.");
-        expect(NO_ADDRESS_OR_REQUIREMENTS).toBe("Add the application's address or a requirements document first.");
         expect(platform.repo.listJobs(pid)).toEqual([]);
     });
 
@@ -180,10 +177,6 @@ describe("R16.1: a run from the requirements alone", () => {
 });
 
 describe("wording in a Test Case Generation project (F3 review L1, L5)", () => {
-    it("the stop question keeps its promise: pages so far, test cases once written", () => {
-        expect(CASE_STOP_QUESTION.body).toBe("Pages found so far are kept. Test cases are kept once they have been written. You can explore again at any time, and the next run adds to it.");
-    });
-
     it("the setup checklist says nothing about tests or runs", () => {
         const facts = { setup: projectSetupOf({}), hasWebAddress: true, hasAndroidApp: false, hasIosApp: false, canRunIos: false, aiConfigured: true, runner: { runOn: "platform" as const }, runsHere: true, caseAgent: true };
         expect(setupItems(facts).map((i) => i.text)).toEqual(["The application has an address to explore.", "Your AI key is set up."]);

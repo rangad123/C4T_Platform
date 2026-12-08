@@ -1,7 +1,7 @@
 /**
  * UXP item 5: a failure says what was expected and what came back, and a missing API token is named as such. The facts are read
  * from the error the real Playwright runner reported (API checks and a web check against a tiny page), and shown in the test-detail
- * answer as structured fields. Also: the stale advice "edit it and import it again" is gone from the product.
+ * answer as structured fields.
  * Runs a browser: node scripts/with-lock.mjs browser -- node node_modules/vitest/vitest.mjs run tests/ux-failure-facts.test.ts
  * Ports: fixture app 6355.
  */
@@ -10,7 +10,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { REPO_ROOT, loadConfig } from "../src/config.js";
+import { loadConfig } from "../src/config.js";
 import { MISSING_API_TOKEN_REASON, SIGNED_IN_401_REASON, failureFacts, isMissingApiToken, missingApiTokenReason } from "../src/engine/evidence/failure-facts.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
@@ -63,23 +63,6 @@ describe("reading expected and actual from a runner error", () => {
         expect(isMissingApiToken(signed)).toBe(false);
         expect(isMissingApiToken(MISSING_API_TOKEN_REASON)).toBe(true);
         expect(MISSING_API_TOKEN_REASON).toMatch(/^The test needs the project's API token, and none is saved\./);
-    });
-});
-
-describe("the stale advice is gone", () => {
-    it("no message tells the person to edit a test and import it again", () => {
-        const files: string[] = [];
-        const walk = (dir: string) => {
-            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-                const p = path.join(dir, e.name);
-                if (e.isDirectory()) walk(p);
-                else if (/\.(ts|tsx)$/.test(e.name)) files.push(p);
-            }
-        };
-        walk(path.join(REPO_ROOT, "src"));
-        walk(path.join(REPO_ROOT, "web/src"));
-        const hits = files.filter((f) => /edit it and import it again|then import it again/i.test(fs.readFileSync(f, "utf8")));
-        expect(hits).toEqual([]);
     });
 });
 

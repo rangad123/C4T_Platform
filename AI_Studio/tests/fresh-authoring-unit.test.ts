@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { cleanAuthoringPlan, freshAccountScenario } from "../src/engine/explore/clean-account.js";
 import { runExploration, type ObjectiveContext, type ObjectiveRun } from "../src/engine/explore/loop.js";
 import { LEVEL_SETTINGS } from "../src/engine/levels.js";
-import { OBJECTIVE_ACTIONS_FLOOR, objectivePursuits, sessionBudgets } from "../src/engine/orchestrator.js";
+import { objectivePursuits, sessionBudgets } from "../src/engine/orchestrator.js";
 import { ScenarioSchema } from "../src/engine/spec/schema.js";
 
 const scenario = (over: Record<string, unknown> = {}) =>
@@ -62,7 +62,6 @@ describe("freshAccountScenario", () => {
 describe("the objective action share (fix 4)", () => {
     it("is the session's actions over the objectives, at least the floor", () => {
         const level = LEVEL_SETTINGS.thorough.exploration;
-        expect(OBJECTIVE_ACTIONS_FLOOR).toBe(20);
         expect(sessionBudgets(level, 104, 50).objectiveActions).toBe(20); // 750 / 50 = 15, below the floor
         expect(sessionBudgets(level, 12, 5).objectiveActions).toBe(150);
         expect(sessionBudgets({ ...level, actions: 5_000 }, 300, 200).objectiveActions).toBe(25);

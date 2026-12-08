@@ -166,11 +166,6 @@ describe("opening the editor", () => {
         await pwExpect(page.getByRole("heading", { name: "Script", exact: true })).toHaveCount(0);
         // the name is changed from the ⋯ menu, not from a field on this tab
         await pwExpect(page.getByLabel("Test name")).toHaveCount(0);
-        // a hand-written test has no steps to edit: the tab says so once, and lists none
-        await visit(`#/tests/${apiId}`);
-        await pwExpect(page.getByText("This test is code only: it has no steps")).toBeVisible();
-        expect(await page.getByRole("button", { name: "Add a step", exact: true }).count()).toBe(0);
-        expect(await page.locator(".bld-n").count()).toBe(0);
     });
 });
 

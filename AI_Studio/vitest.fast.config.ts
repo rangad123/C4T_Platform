@@ -202,7 +202,6 @@ export default defineConfig({
             "tests/security-open-redirect-unit.test.ts",
             "tests/security-core-unit.test.ts",
             "tests/security-run-unit.test.ts",
-            "tests/security-boundary-unit.test.ts",
             "tests/security-signin-unit.test.ts",
             "tests/security-fx-unit.test.ts",
             "tests/security-redact-locations-unit.test.ts",
@@ -427,7 +426,6 @@ export default defineConfig({
             "tests/case-run-text-unit.test.ts",
             "tests/case-agent-view.test.ts",
             "tests/case-agent-requirements-only.test.ts",
-            "tests/case-agent-wording-unit.test.ts",
             // F3 round 2: requirement areas are not pages (pure).
             "tests/case-outcome-counts-unit.test.ts",
             // Agent Workspace (2026-11-24): one run = one agent, and each agent's outcome (Fastify inject on a temp database, or pure).

@@ -11,7 +11,6 @@ import http from "node:http";
 import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { detectCaptcha } from "../src/engine/auth/captcha.js";
 import type { EngineContext } from "../src/engine/context.js";
 import { launchChromium } from "../src/engine/discovery/browser.js";
 import { localExecutor, renderWithAdapter, type ScriptExecutor } from "../src/engine/frameworks/index.js";
@@ -125,17 +124,4 @@ describe("the verdict of a failed web run", () => {
         expect(f.status, f.reason).toBe("NEEDS_REVIEW");
         expect(assessSeverity(f.spec, f.status, f.reason)).toEqual({ severity: "medium", basis: "defect on a medium-priority journey" });
     }, 240_000);
-
-    it("a live page: a hidden frame an ad script loaded is no captcha, a shown widget is", async () => {
-        const p = await browser.newPage();
-        try {
-            await p.goto(`${FIX}/login`);
-            await p.waitForFunction(() => document.querySelector("iframe") !== null);
-            expect(await detectCaptcha(p)).toBeUndefined();
-            await p.goto(`${FIX}/contact`);
-            expect(await detectCaptcha(p)).toBe("reCAPTCHA");
-        } finally {
-            await p.close();
-        }
-    }, 60_000);
 });

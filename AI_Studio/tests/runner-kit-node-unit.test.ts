@@ -6,7 +6,7 @@
  * never reads) and for per-user and nvm-windows installs on Windows. These tests read the script texts and then RUN them: start-runner.sh
  * under Git Bash's bash, dash and `bash --posix` (when present), start-runner.cmd under cmd.exe on Windows, each against fake Node.js
  * installs laid out the way nvm, Volta, Homebrew, fnm and nvm-windows lay theirs out, with a stub runner.mjs in place of the real
- * runner (the real runner connecting to a real platform is tests/runner-kit-node.test.ts).
+ * runner (the real runner connecting to a real platform is tests/runner-kit.test.ts).
  *
  * A "fake Node.js" is a small shim that answers --version with the version it claims and otherwise runs this machine's real Node.js,
  * or (for the Windows "too old" case) a node.cmd that only prints a version. Nothing is installed, no process is touched but the ones
@@ -62,14 +62,6 @@ describe("start-runner.sh: where it looks and what it says", () => {
         }
     });
 
-    it("tests every candidate for the version instead of trusting the first one, and puts the one it uses first on the PATH", () => {
-        expect(SH).toContain('"$1" --version');
-        expect(SH).toContain('[ "$tn_major" -ge "$NODE_MIN" ]');
-        expect(SH).toContain(`NODE_MIN=${NODE_MIN_MAJOR}`);
-        expect(SH).toContain('PATH="$(dirname "$NODE_BIN"):$PATH"');
-        expect(SH).toContain("export PATH");
-    });
-
     it("has three different sentences: nothing found, found but too old (which one, where), and the one it uses", () => {
         expect(SH).toContain("Node.js was not found on this computer. The runner needs Node.js $NODE_MIN or newer.");
         expect(SH).toContain("I looked on the PATH, in the Homebrew, nvm, fnm, Volta, asdf, mise, nodenv and n folders, and asked your login shell.");
@@ -87,13 +79,6 @@ describe("start-runner.sh: where it looks and what it says", () => {
         expect(SH).toContain('"$AITP_KIT_NO_PAUSE" != "1"');
         expect(SH.indexOf("read -r answer")).toBeGreaterThan(-1);
         expect(SH.indexOf("read -r answer")).toBeLessThan(SH.indexOf("brew install node; then"));
-    });
-
-    it("bounds the slow searches, so a heavy shell profile cannot hang it", () => {
-        expect(SH).toContain("bounded 8");
-        expect(SH).toContain("bounded 10");
-        expect(SH).toContain("kill -9");
-        expect(SH).toContain("</dev/null"); // a shell that waits for input gets none
     });
 
     it("clears macOS's quarantine flag on its own folder, silently", () => {

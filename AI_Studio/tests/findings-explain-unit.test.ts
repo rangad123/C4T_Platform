@@ -183,12 +183,5 @@ describe("explainGroup", () => {
             const one = view({ attempts: [fail()] });
             expect(await explainGroup(scripted(says("flaky")), [one])).toMatchObject({ class: "flaky", aiClass: true });
         });
-
-        it("tells the model when app_defect is supported", async () => {
-            const llm = scripted(says(undefined));
-            await explainGroup(llm, [OPEN()]);
-            expect(llm.seen.systems[0]).toMatch(/app_defect only when the facts show it/);
-            expect(llm.seen.systems[0]).toMatch(/does not itself require is incorrect_expectation/);
-        });
     });
 });

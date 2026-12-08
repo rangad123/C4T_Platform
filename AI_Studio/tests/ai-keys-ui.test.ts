@@ -278,39 +278,6 @@ describe("Settings, AI keys (stand-ins)", () => {
     }, 60_000);
 });
 
-describe("no project AI anywhere", () => {
-    it("the web source has no project AI key setting, no /projects/:id/ai call and no old configuration routes (only the project's model choice)", () => {
-        const files: string[] = [];
-        const walk = (d: string) => {
-            for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-                const p = path.join(d, e.name);
-                if (e.isDirectory()) walk(p);
-                else if (/\.(ts|tsx)$/.test(e.name)) files.push(p);
-            }
-        };
-        walk(path.join(REPO_ROOT, "web/src"));
-        // A project may name the AI model its work uses (/projects/:id/ai-model, docs/features/ai-keys.md); it never holds a key.
-        const bad = files.filter((f) => /\/projects\/\$\{[^}]+\}\/ai(?![\w-])|\/ai-configurations|ProjectAiSettings|AI configuration|who pays|managed AI/i.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(REPO_ROOT, f));
-        expect(bad).toEqual([]);
-        const modelCalls = files.filter((f) => /\/projects\/\$\{[^}]+\}\/ai-model/.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(REPO_ROOT, f));
-        // The project's model choice, and an agent's own model choice (its Settings tab reads the same allowed models).
-        expect(modelCalls.sort()).toEqual(["web/src/features/agent-workspace/AgentSettings.tsx", "web/src/features/workspace/ProjectAiModel.tsx"]);
-        for (const f of modelCalls) expect(fs.readFileSync(path.join(REPO_ROOT, f), "utf8")).not.toMatch(/apiKey|secret/i);
-    });
-
-    it("a project's Settings has no AI section", async () => {
-        const page = await pageFor("t-cora");
-        await page.goto(BASE);
-        const id = await page.evaluate(async () => {
-            const r = await fetch("/api/projects", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "ai-studio" }, body: JSON.stringify({ name: "Shop" }) });
-            return (await r.json()).id as string;
-        });
-        await page.goto(`${BASE}/#/projects/${id}/settings`);
-        await pwExpect(page.getByRole("heading", { name: "Settings" }).first()).toBeVisible();
-        await pwExpect(page.getByText(/AI configuration|Who pays/)).toHaveCount(0);
-    }, 60_000);
-});
-
 // ── part 2: the real routes ──────────────────────────────────────────────────
 
 const fill = async (page: Page, prefix: string, label: string, apiKey: string) => {

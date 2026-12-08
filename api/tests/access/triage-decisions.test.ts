@@ -334,6 +334,23 @@ describe('original reports stay intact', () => {
     expect(bug.statusHistory.map((h) => h.toStatus)).toContain('DUPLICATE')
   })
 
+  it('a report older than every member is marked a duplicate of a member, never of itself', async () => {
+    const one = await makeIssue(world)
+    const older = await makeBug(world, { createdAt: new Date(Date.now() - 30 * 86_400_000) })
+    const res = await decide(manager, one.issueId, {
+      action: 'LINK_REPORT',
+      bugId: older.id,
+      markDuplicate: true,
+    })
+    expect(res.status).toBe(200)
+    const bug = await prisma.bug.findUniqueOrThrow({ where: { id: older.id } })
+    expect(bug).toMatchObject({ status: 'DUPLICATE', duplicateOfId: one.bug.id })
+    const decision = await prisma.triageDecision.findFirstOrThrow({
+      where: { issueId: one.issueId, action: 'LINK_REPORT', bugId: older.id },
+    })
+    expect(decision).toMatchObject({ source: 'HUMAN', actorId: manager.userId })
+  })
+
   it('link as duplicate is one step: when the link is refused the bug does not move', async () => {
     const one = await makeIssue(world)
     const other = await makeIssue(world)

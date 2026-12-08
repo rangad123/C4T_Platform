@@ -116,15 +116,6 @@ describe("before anything starts", () => {
         expect(await understandingMain(["--mode", "understanding", "--apps", "bench-shop", "--approved-budget-usd", "0", "--daily-call-cap", "950", "--out", path.join(tmp, "real")], real)).toBe(2);
         expect(lines.join("\n")).toMatch(/bench-shop\.json is not approved by the owner/);
     });
-    it("a run with a real model refuses any budget but 0", async () => {
-        lines.length = 0;
-        const approved = path.join(tmp, "answers-approved");
-        fs.mkdirSync(approved, { recursive: true });
-        fs.writeFileSync(path.join(approved, "bench-shop.json"), JSON.stringify(smallKey("bench-shop", loadCatalogue().version, "approved")));
-        const { makeLlm: _m, ...real } = deps();
-        expect(await understandingMain(["--mode", "understanding", "--apps", "bench-shop", "--approved-budget-usd", "5", "--daily-call-cap", "950", "--out", path.join(tmp, "real2")], { ...real, answersDir: approved })).toBe(2);
-        expect(lines.join("\n")).toMatch(/free model only/);
-    });
 });
 
 describe("recorded judgements", () => {

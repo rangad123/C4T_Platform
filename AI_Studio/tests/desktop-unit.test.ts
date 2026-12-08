@@ -584,10 +584,3 @@ describe("ledger of started processes", () => {
         expect(parseLedger(text)).toEqual([{ kind: "host", pid: 12, start: "133999999999999999" }, { kind: "app", pid: 77, start: "134000000000000001" }]);
     });
 });
-
-describe("the spec schema stays compatible", () => {
-    it("a web spec is unchanged by the new optional field", () => {
-        const web = TestSpecSchema.parse({ testId: "WEB-001", title: "Home page", kind: "web", steps: [{ action: "navigate", url: "/" }] });
-        expect(web.desktop).toBeUndefined();
-    });
-});

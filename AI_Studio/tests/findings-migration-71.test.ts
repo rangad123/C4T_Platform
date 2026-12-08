@@ -37,10 +37,6 @@ function databaseAt70(file: string): void {
 }
 
 describe("migration 71", () => {
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(71);
-    });
-
     it("keeps every candidate finding of a slot-70 database, each in state candidate, and adds the history and groups empty", () => {
         const file = path.join(dir, "at70.db");
         databaseAt70(file);

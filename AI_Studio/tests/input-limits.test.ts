@@ -192,16 +192,6 @@ describe("through the platform (generated script, validation, finding)", () => {
         expect(nv.severity!.severity).toBe("low");
     }, 300_000);
 
-    it("old-style steps ('safe' / 'all') keep the limit checks on, and the script carries the helper", async () => {
-        const by = await testsOf(projectId);
-        const detail = (await call("GET", `/api/tests/${by["Leaky limits"]!.id}`)).body;
-        const script = detail.scripts[0].content as string;
-        expect(script).toContain("async function inputLimits");
-        expect(script).toContain('inputAssert(page, "safe")');
-        const off = (await call("GET", `/api/tests/${by["Leaky limits switched off"]!.id}`)).body.scripts[0].content as string;
-        expect(off).toContain('inputAssert(page, "safe nolimits")');
-    });
-
     it("never submits or probes POST and login forms with the limit checks (safe and all modes)", async () => {
         const specs = [
             inputSpec("Contact safe", "/contact", "safe"),

@@ -34,7 +34,6 @@ import { filesLine } from "../src/agent/computer-check.js";
 import { loadConfig } from "../src/config.js";
 import { accessControlOf } from "../src/platform/auth/access.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
-import { START_CMD, START_SH } from "../src/platform/runner-kit-scripts.js";
 import { buildMacPkg, POSTINSTALL } from "../src/platform/runner-mac-pkg.js";
 import { buildServer } from "../src/platform/server.js";
 // @ts-expect-error plain JavaScript build script (no type declarations)
@@ -811,17 +810,6 @@ describe("the Mac package, built directly", () => {
 // ── the start scripts ───────────────────────────────────────────────────────
 
 describe("the start scripts with a complete download", () => {
-    it("no kit downloads a browser any more, and both scripts look for the Node.js inside the download first", () => {
-        for (const s of [START_CMD, START_SH]) {
-            expect(s).not.toMatch(/playwright install/);
-            expect(s).not.toMatch(/chromium-installed/);
-            expect(s).toContain("Using the Node.js that came with this download");
-            expect(s).toContain("The test tools came with this download. Nothing to install.");
-        }
-        expect(START_CMD.indexOf('if not exist "node\\node.exe" goto nobundled')).toBeLessThan(START_CMD.indexOf("where node"));
-        expect(START_SH.indexOf("node/bin/node")).toBeLessThan(START_SH.indexOf("find_node; then"));
-    });
-
     it.skipIf(process.platform !== "win32" || !NODE_24 || !fs.existsSync(SYSTEM_TAR))("start-runner.cmd, unzipped with Windows' own tar, runs the runner with the Node.js inside, with no Node.js or npm on the PATH", async () => {
         const r = await complete("windows", "x64");
         const kit = unpackWithSystemTar(r.buf, "cmd");

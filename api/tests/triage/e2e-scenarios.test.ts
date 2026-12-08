@@ -6,7 +6,6 @@ import { resetDatabase } from '../helpers/fixtures.js'
 import {
   FABRICATED_IMPACT,
   INCOMPLETE,
-  INTEGRATED,
   ScriptedAi,
   UPI_500,
   UPI_LOOKALIKE,
@@ -44,7 +43,7 @@ beforeAll(async () => {
   await resetDatabase()
   w = await seedTriageWorld()
   c = await signInAll(w)
-  if (INTEGRATED) await setScriptedAi(ai)
+  await setScriptedAi(ai)
 }, 120_000)
 
 beforeEach(async () => {
@@ -55,7 +54,7 @@ beforeEach(async () => {
 })
 
 afterAll(async () => {
-  if (INTEGRATED) await setScriptedAi(null)
+  await setScriptedAi(null)
   await prisma.$disconnect()
 })
 

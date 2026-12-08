@@ -11,10 +11,8 @@ import { authHeader, capabilitiesFor, connectionProblem, endpointsFor, scrubSecr
 import { xpathLiteral } from "../src/engine/mobile/cloud/farm-runner.js";
 import { appiumSourceToDump } from "../src/engine/mobile/cloud/farm-session.js";
 import { shareOut } from "../src/engine/mobile/cloud/local-parallel.js";
-import { withDeviceChoice } from "../src/engine/mobile/cloud/farm-executor.js";
 import { parseHierarchy } from "../src/engine/mobile/device/uiautomator.js";
 import type { FarmConnection } from "../src/engine/mobile/cloud/types.js";
-import type { ScriptExecutor } from "../src/engine/frameworks/types.js";
 import { Db } from "../src/platform/db.js";
 import { SecretBox } from "../src/platform/secrets.js";
 import { Repo } from "../src/platform/repo.js";
@@ -143,13 +141,6 @@ describe("sharing tests out among phones", () => {
         const g = shareOut(["a", "b", "c", "d", "e"], 2);
         expect(g.map((x) => x.map((y) => y.item))).toEqual([["a", "c", "e"], ["b", "d"]]);
         expect(shareOut(["a"], 4)).toHaveLength(1);
-    });
-
-    it("changes nothing with the defaults", () => {
-        const inner: ScriptExecutor = { name: "local", execute: async () => [] };
-        expect(withDeviceChoice(inner, {})).toBe(inner);
-        expect(withDeviceChoice(inner, { localParallel: 1 })).toBe(inner);
-        expect(withDeviceChoice(inner, { localParallel: 3 })).not.toBe(inner);
     });
 });
 

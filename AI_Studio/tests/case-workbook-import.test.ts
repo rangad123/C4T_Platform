@@ -402,10 +402,6 @@ describe("migration 69", () => {
     const at = "2026-11-19T10:00:00.000Z";
     const schemaOf = (db: Db) => db.all("SELECT name, type, \"notnull\" AS nn, dflt_value AS d FROM pragma_table_info('manual_cases') ORDER BY name");
 
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(69);
-    });
-
     it("upgrades a database at 68: every case keeps its row and reads as having no preconditions, expected result, page or source ID", () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-mig69-"));
         dirs.push(dir);

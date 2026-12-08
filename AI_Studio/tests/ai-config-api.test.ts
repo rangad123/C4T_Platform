@@ -554,13 +554,3 @@ describe("review fixes", () => {
         expect(JSON.stringify(t)).not.toContain("cora-private-model-x9");
     });
 });
-
-describe("no AI on projects", () => {
-    it("the project AI routes are gone", async () => {
-        const pid = (await as("t-cora", "POST", "/api/projects", { name: "No AI choice" })).body.id as string;
-        expect((await as("t-cora", "GET", `/api/projects/${pid}/ai`)).status).toBe(404);
-        expect((await as("t-cora", "PUT", `/api/projects/${pid}/ai`, { mode: "own" })).status).toBe(404);
-        expect((await as("t-cora", "GET", "/api/ai-configurations")).status).toBe(404);
-        expect(platform.db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'project_ai_settings'")).toBeUndefined();
-    });
-});

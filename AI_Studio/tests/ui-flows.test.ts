@@ -400,21 +400,6 @@ describe("project report download", () => {
     }, 90_000);
 });
 
-describe("input handling option", () => {
-    it("is no longer a switch on the form: the exploration keeps it on by default (the Test Case Generation Agent runs it)", async () => {
-        const { platform, base } = await start(4200, {}, false);
-        const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-        const made = platform.repo.createProject({ name: "Input shop", platforms: ["web"], testingModes: ["agent"] }).id as string;
-        await page.goto(`${base}/#/new?project=${made}`);
-        await pwExpect(page.getByRole("heading", { name: "Start exploring" })).toBeVisible();
-        await pwExpect(page.getByLabel(/^Focus/)).toBeVisible();
-        await pwExpect(page.getByRole("checkbox", { name: /Check how forms handle unusual input/ })).toHaveCount(0);
-        await pwExpect(page.locator("summary", { hasText: "Advanced options" })).toHaveCount(0);
-        expect(DEFAULT_JOB_OPTIONS.inputChecks).toBe(true);
-        await page.close();
-    }, 60_000);
-});
-
 describe("API response speed", () => {
     it("shows typical, 95th-percentile and slowest response times against the budget on an API test's page", async () => {
         const { platform, base } = await start(4202, {}, false);

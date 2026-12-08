@@ -6,7 +6,6 @@
  *     connection is made (so DNS rebinding fails too), and "Test this key" shows only a class of failure, never the answer's text.
  *  2. A .docx built to unpack to gigabytes is refused before it is read, and the server keeps answering.
  *  4. A retired runner's open poll receives nothing more.
- *  5. A tester cannot make a runner token (a task offer carries the project's credentials).
  *  6. Staff limited to some projects manage AI configurations of those projects' organisations only, and none of the platform's.
  *  7. Deleting a project needs permission to delete tests; a runner registered from it and serving nothing else is retired with it.
  *  8. Caps (runners, folders, AI configurations, review comments) answer a plain 409, and polling does not sweep on every turn.
@@ -262,12 +261,6 @@ describe("4 and 5. runner tokens", () => {
         expect(svc.offerTo(agent, 1)).toBeUndefined();
         expect(svc.store.claimFor("11111111-1111-4111-8111-111111111112", agent, 60_000)).toBeUndefined();
         expect(svc.store.tokenLive(record.id)).toBe(false);
-    });
-
-    it("a project's runner tokens and kits can no longer be made, by anyone (round 45: one runner per person, from Settings)", async () => {
-        const pid = await newProject("t-ann", "Tester shop");
-        expect((await as("t-ann", "POST", `/api/projects/${pid}/agent-tokens`, { label: "ours" })).status).toBe(404);
-        expect((await as("t-ann", "POST", `/api/projects/${pid}/runner-kits`, { name: "ours", platform: "unix" })).status).toBe(404);
     });
 });
 

@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CodeHostStore } from "../src/platform/code-host/store.js";
-import { createDatabaseAtVersion, Db, knownSchemaVersion } from "../src/platform/db.js";
+import { createDatabaseAtVersion, Db } from "../src/platform/db.js";
 import { SecretBox } from "../src/platform/secrets.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -43,10 +43,6 @@ function databaseAt71(file: string): void {
 }
 
 describe("migration 72", () => {
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(72);
-    });
-
     it("moves each project's code connection to code_repos with readable secrets and keeps the issue trackers", () => {
         const file = path.join(dir, "at71.db");
         databaseAt71(file);

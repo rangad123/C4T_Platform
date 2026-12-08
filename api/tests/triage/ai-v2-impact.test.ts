@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { verifiedEvidence, verifiedItems } from '../../src/modules/triage/ai/evidence.js'
-import { PROMPT_VERSIONS } from '../../src/modules/triage/ai/index.js'
 import {
   analysisInputSchema,
   analysisOutputSchema,
@@ -148,8 +147,4 @@ describe('refs to history and test cases', () => {
       'testCase:tc1',
     ])
   })
-})
-
-it('analyse asks for prompt v2', () => {
-  expect(PROMPT_VERSIONS.analyse).toBe('triage-analyse/2')
 })

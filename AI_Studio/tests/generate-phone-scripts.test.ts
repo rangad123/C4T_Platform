@@ -92,7 +92,6 @@ describe("the model's phone script", () => {
     });
 
     it("a locator that matches part of the text says so in the script (Taqwright matches the whole text unless told)", () => {
-        expect(phoneScriptSystemPrompt()).toContain('add "exact": false to match part of it');
         const r = phoneSpecFrom(steps({ action: "assert", check: "visible", locator: { by: "text", value: "Welcome", exact: false } }, { action: "fill", locator: { by: "placeholder", value: "Search", exact: false }, value: "shoes" }, GOOD.steps[2]), CASE, APP);
         if (!r.ok) throw new Error(r.problems.join("; "));
         const code = renderWithAdapter(r.spec, "taqwright", { baseUrl: "android-app://com.example.shop" }).content;

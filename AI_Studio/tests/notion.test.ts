@@ -7,14 +7,21 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { loadConfig, REPO_ROOT } from "../src/config.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../src/config.js";
 import { TestSpecSchema, type TestSpec } from "../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildIssueDraft, type Block } from "../src/platform/issues/content.js";
-import { NOTION_MAX_BLOCKS, NOTION_TEXT_LIMIT, NOTION_VERSION, richText, toNotionBlocks } from "../src/platform/issues/notion.js";
+import { guardedFetch } from "../src/platform/guarded-fetch.js";
+import { NOTION_MAX_BLOCKS, NOTION_TEXT_LIMIT, NOTION_VERSION, NotionProvider, richText, toNotionBlocks } from "../src/platform/issues/notion.js";
 import { extractNotionDatabaseId } from "../src/platform/issues/types.js";
 import { buildServer } from "../src/platform/server.js";
+
+// The real fetch, watched: the default-address test stops its one call before anything leaves this machine.
+vi.mock("../src/platform/guarded-fetch.js", async (real) => {
+    const m = await real<typeof import("../src/platform/guarded-fetch.js")>();
+    return { ...m, guardedFetch: vi.fn(m.guardedFetch) };
+});
 
 const PORT = 5730;
 const NOTION = `http://127.0.0.1:${PORT}`;
@@ -456,8 +463,8 @@ describe("outbound address guard", () => {
 
 describe("the default address", () => {
     it("is Notion's own API (nothing is sent anywhere else unless an apiUrl is given)", async () => {
-        // Read from the source of the provider rather than calling out: this test must never reach the real service.
-        const src = fs.readFileSync(path.join(REPO_ROOT, "src/platform/issues/notion.ts"), "utf8");
-        expect(src).toContain('"https://api.notion.com"');
+        vi.mocked(guardedFetch).mockRejectedValueOnce(new Error("stopped before sending"));
+        await expect(new NotionProvider({ kind: "notion", databaseId: DB_OK, titleProperty: "Name" } as never, TOKEN).verify()).rejects.toThrow();
+        expect(String(vi.mocked(guardedFetch).mock.lastCall?.[0])).toBe(`https://api.notion.com/v1/databases/${DB_OK}`);
     });
 });

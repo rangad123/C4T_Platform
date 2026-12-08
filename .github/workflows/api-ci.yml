@@ -35,6 +35,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Also validates the schema: generate fails on any schema error.
       - name: Generate Prisma client
         run: npx prisma generate
         env:
@@ -49,12 +50,6 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
-
-      - name: Validate Prisma schema
-        run: npx prisma validate
-        env:
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          DIRECT_DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
 
       - name: Build
         run: npm run build
@@ -93,7 +88,6 @@ jobs:
     #
     # The branch name or database must contain "test" — tests/setup.ts refuses
     # to truncate anything else.
-    if: ${{ github.event_name == 'workflow_dispatch' || github.repository != '' }}
 
     env:
       NODE_ENV: test

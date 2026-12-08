@@ -8,12 +8,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { loadConfig, REPO_ROOT } from "../src/config.js";
+import { loadConfig } from "../src/config.js";
 import { TestSpecSchema, type TestSpec } from "../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { SecretBox } from "../src/platform/secrets.js";
 import { SentrySettings } from "../src/platform/sentry/client.js";
-import { MAX_SHOWN, WEIGHTS, normalizePath, parseIssues, pathMatch, rankRelated, searchWindow, sentryTime, uniquePaths, type Candidate } from "../src/platform/sentry/match.js";
+import { MAX_SHOWN, normalizePath, parseIssues, pathMatch, rankRelated, searchWindow, sentryTime, uniquePaths, type Candidate } from "../src/platform/sentry/match.js";
 import { RelatedCache, CACHE_TTL_MS, relatedCache, relatedErrors } from "../src/platform/sentry/related.js";
 import { SentryStore } from "../src/platform/sentry/store.js";
 import { buildServer } from "../src/platform/server.js";
@@ -98,9 +98,6 @@ describe("matching a failed request to an issue", () => {
 
 describe("ranking", () => {
     const p = ["/api/cart"];
-    it("pins the weights", () => {
-        expect(WEIGHTS).toEqual({ pathEqual: 100, pathMention: 60, newInWindow: 40, errorLevel: 10, countMax: 8 });
-    });
     it("orders by evidence: equal path, mention, new in the window, error level, event count", () => {
         const out = rank(
             [
@@ -743,11 +740,6 @@ describe("when Sentry cannot answer", () => {
         expect(answer).toMatchObject({ connected: true, state: "unavailable", code: "unreachable" });
         expect((answer as { message: string }).message).toMatch(/did not answer in time/);
         expect(requestsToIssues()).toBe(before + 1);
-    });
-
-    it("the default timeout is eight seconds", () => {
-        const src = fs.readFileSync(path.join(REPO_ROOT, "src/platform/sentry/client.ts"), "utf8");
-        expect(src).toMatch(/const TIMEOUT_MS = 8000;/);
     });
 });
 

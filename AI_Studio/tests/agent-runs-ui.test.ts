@@ -115,12 +115,10 @@ beforeEach(() => {
 });
 
 describe("the agent runs page", () => {
-    it("has the form and an empty list, and no Planned card", async () => {
+    it("has the form and an empty list", async () => {
         await openIndex();
         await pwExpect(page.getByText("No agent runs yet")).toBeVisible();
         await pwExpect(page.getByText("They cannot go to a runner yet.")).toBeVisible();
-        expect(await page.locator("[data-testid=planned-agent-runs]").count()).toBe(0);
-        await pwExpect(page.getByText("Phase 5")).toHaveCount(0);
     });
 
     it("runs an objective: live steps, the approval prompt, Approve, then the result, with the reasoning a suggestion", async () => {

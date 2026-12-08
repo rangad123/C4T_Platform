@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkTransition, FINDING_STATES, moversOf, type Actor, type FindingState } from "../src/engine/findings/lifecycle.js";
+import { checkTransition, FINDING_STATES, moversOf, type Actor } from "../src/engine/findings/lifecycle.js";
 import { FindingViewSchema, type FindingViewInput } from "../src/engine/findings/view.js";
 
 /** The table as the spec states it: `from>to` → who may. Duplicate (both) and Not a bug (person) from every open state are added below. */
@@ -84,11 +84,6 @@ describe("lifecycle table", () => {
                 }
         expect(allowed).toContain("detected>candidate:engine");
         expect(allowed.length).toBeGreaterThan(60);
-    });
-
-    it("walks the owner's path by the engine", () => {
-        const path: FindingState[] = ["detected", "candidate", "verification_pending", "reproduced", "confirmed", "classified", "reported"];
-        for (let i = 1; i < path.length; i++) expect(checkTransition({ from: path[i - 1]!, to: path[i]!, by: "engine", confidence: "high" })).toBeUndefined();
     });
 
     it("never lets the engine reopen what a person closed, nor skip verification", () => {

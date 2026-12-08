@@ -96,7 +96,6 @@ describe("the old New project address", () => {
         await pwExpect(page).toHaveURL(/#\/create\?url=/);
         await pwExpect(page.getByRole("heading", { name: "Create a project", level: 1 })).toBeVisible();
         await pwExpect(page.getByLabel("Application URL")).toHaveValue("https://shop.example");
-        await pwExpect(page.getByRole("button", { name: "Explore my app" })).toHaveCount(0);
     });
 });
 
@@ -116,11 +115,6 @@ describe("the Projects page with no project", () => {
         await pwExpect(first.getByText("Runs can’t start on this server yet")).toBeVisible();
         await pwExpect(first).toContainText("npm run worker");
         await pwExpect(first.getByRole("link", { name: "Open Your runner in Settings" })).toHaveCount(0);
-        // None of the old full-page start screen.
-        await pwExpect(page.getByText("Test any web application automatically")).toHaveCount(0);
-        await pwExpect(page.getByText("What kind of testing is this project for?")).toHaveCount(0);
-        await pwExpect(page.getByRole("button", { name: "Explore my app" })).toHaveCount(0);
-        await pwExpect(page.getByText("1. Enter your URL")).toHaveCount(0);
         // The link opens the current Create a project page (platform, testing mode, agents).
         await first.getByRole("link", { name: "Create a project", exact: true }).click();
         await pwExpect(page.getByRole("heading", { name: "Create a project", level: 1 })).toBeVisible();

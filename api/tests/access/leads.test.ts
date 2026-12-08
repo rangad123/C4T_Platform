@@ -43,6 +43,15 @@ afterAll(async () => {
   await prisma.$disconnect()
 })
 
+/**
+ * `leadLimiter` allows 5 submissions an hour per visitor, and this file makes
+ * more than that. Each submission comes from its own visitor address so the
+ * limit never decides a test here.
+ */
+let visitor = 0
+const submit = () =>
+  supertest(testApp()).post('/v1/leads').set('x-c4t-client-ip', `198.51.100.${++visitor}`)
+
 const validLead = {
   firstName: 'Ranganadh',
   lastName: 'Damera',
@@ -56,7 +65,7 @@ const validLead = {
 
 describe('POST /v1/leads — public submission', () => {
   it('accepts an unauthenticated submission', async () => {
-    const res = await supertest(testApp()).post('/v1/leads').send(validLead)
+    const res = await submit().send(validLead)
 
     expect(res.status).toBe(201)
     expect(res.body.data.id).toBeTruthy()
@@ -72,12 +81,8 @@ describe('POST /v1/leads — public submission', () => {
   })
 
   it('files a honeypot hit as SPAM and responds exactly as it does to a human', async () => {
-    const human = await supertest(testApp())
-      .post('/v1/leads')
-      .send({ ...validLead, email: 'human@example.com' })
-    const bot = await supertest(testApp())
-      .post('/v1/leads')
-      .send({ ...validLead, email: 'bot@example.com', honeypot: 'gotcha' })
+    const human = await submit().send({ ...validLead, email: 'human@example.com' })
+    const bot = await submit().send({ ...validLead, email: 'bot@example.com', honeypot: 'gotcha' })
 
     // Identical status and identical response shape — a bot learns nothing.
     expect(bot.status).toBe(human.status)
@@ -88,25 +93,22 @@ describe('POST /v1/leads — public submission', () => {
   })
 
   it('rejects a malformed email and an oversized message at the boundary', async () => {
-    const badEmail = await supertest(testApp())
-      .post('/v1/leads')
-      .send({ ...validLead, email: 'not-an-email' })
-    expect(badEmail.status).toBe(400)
+    const badEmail = await submit().send({ ...validLead, email: 'not-an-email' })
+    expect(badEmail.status).toBe(422)
 
-    const hugeMessage = await supertest(testApp())
-      .post('/v1/leads')
-      .send({ ...validLead, email: 'huge@example.com', message: 'x'.repeat(4001) })
-    expect(hugeMessage.status).toBe(400)
+    const hugeMessage = await submit().send({
+      ...validLead,
+      email: 'huge@example.com',
+      message: 'x'.repeat(4001),
+    })
+    expect(hugeMessage.status).toBe(422)
 
     // Neither reached the database.
     expect(await prisma.lead.count({ where: { email: 'huge@example.com' } })).toBe(0)
   })
 
   it('keeps "Where did you hear about us?" and refuses an answer outside the list', async () => {
-    // Its own rate-limit bucket (see `leadLimiter`), so these three posts do
-    // not use up the shared one the other tests in this file submit from.
-    const post = () => supertest(testApp()).post('/v1/leads').set('x-c4t-client-ip', '203.0.113.27')
-    const answered = await post().send({
+    const answered = await submit().send({
       ...validLead,
       email: 'heard@example.com',
       heardAbout: 'Google Ads',
@@ -116,10 +118,10 @@ describe('POST /v1/leads — public submission', () => {
     expect(stored?.heardAbout).toBe('Google Ads')
 
     // Optional: a lead without an answer is still taken.
-    const unanswered = await post().send({ ...validLead, email: 'unheard@example.com' })
+    const unanswered = await submit().send({ ...validLead, email: 'unheard@example.com' })
     expect(unanswered.status).toBe(201)
 
-    const invented = await post().send({
+    const invented = await submit().send({
       ...validLead,
       email: 'invented@example.com',
       heardAbout: 'A billboard',
@@ -132,8 +134,8 @@ describe('POST /v1/leads — public submission', () => {
     for (const missing of ['firstName', 'lastName', 'email', 'company']) {
       const body: Record<string, unknown> = { ...validLead, email: `m-${missing}@example.com` }
       delete body[missing]
-      const res = await supertest(testApp()).post('/v1/leads').send(body)
-      expect(res.status, `missing ${missing} should be rejected`).toBe(400)
+      const res = await submit().send(body)
+      expect(res.status, `missing ${missing} should be rejected`).toBe(422)
     }
   })
 })
@@ -175,9 +177,7 @@ describe('GET /v1/leads — admin only', () => {
 
 describe('PATCH /v1/leads/:id — triage', () => {
   it('moves status and records who did it', async () => {
-    const created = await supertest(testApp())
-      .post('/v1/leads')
-      .send({ ...validLead, email: 'triage@example.com' })
+    const created = await submit().send({ ...validLead, email: 'triage@example.com' })
     const id = created.body.data.id as string
 
     const res = await supertest(testApp())
@@ -196,9 +196,7 @@ describe('PATCH /v1/leads/:id — triage', () => {
   })
 
   it('refuses a customer', async () => {
-    const created = await supertest(testApp())
-      .post('/v1/leads')
-      .send({ ...validLead, email: 'nope@example.com' })
+    const created = await submit().send({ ...validLead, email: 'nope@example.com' })
 
     const res = await supertest(testApp())
       .patch(`/v1/leads/${created.body.data.id as string}`)

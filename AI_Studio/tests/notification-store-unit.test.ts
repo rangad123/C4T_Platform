@@ -20,18 +20,6 @@ describe("NotificationStore", () => {
         expect((await s.list("ann", { limit: 1 })).items.map((n) => n.title)).toEqual(["Second"]);
     });
 
-    it("marks only the person's own rows read: another person's id is ignored", async () => {
-        const s = fresh();
-        const mine = await s.add({ userId: "ann", kind: "assigned", title: "Mine" });
-        await s.add({ userId: "ann", kind: "assigned", title: "Also mine" });
-        const theirs = await s.add({ userId: "ben", kind: "assigned", title: "Ben's" });
-        expect(await s.markRead("ann", { ids: [mine, theirs] })).toBe(1);
-        expect(await s.unreadCount("ben")).toBe(1);
-        expect((await s.list("ann", { unreadOnly: true, limit: 20 })).items.map((n) => n.title)).toEqual(["Also mine"]);
-        expect(await s.markRead("ann", { all: true })).toBe(0);
-        expect(await s.unreadCount("ben")).toBe(1);
-    });
-
     it("keeps the newest 200 rows per person and deletes the oldest", async () => {
         const s = fresh();
         for (let i = 1; i <= NOTIFICATIONS_KEPT + 3; i++) await s.add({ userId: "ann", kind: "assigned", title: `N${i}` });

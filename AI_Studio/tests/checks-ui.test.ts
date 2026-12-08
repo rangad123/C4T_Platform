@@ -1,8 +1,7 @@
 /**
  * The UI side of the health + security checks, driven in a real browser against a real platform:
  *  1. findings: the weak fixture's health and security tests are validated for real, then the Tests tab
- *     and a test page show them in plain language with the right severity (no jargon, no raw tags);
- *  2. the "New project" form: both toggles exist, default to on, and what the user chooses reaches the job.
+ *     and a test page show them in plain language with the right severity (no jargon, no raw tags).
  * Requires `npm run build:web` (run inside the shared "browser" lock).
  *
  * Ports: fixture 5224 (examples/checks-app, weak), platform 5228.
@@ -152,34 +151,3 @@ describe("findings in the UI", () => {
     });
 });
 
-describe("New project form", () => {
-    it("has no check list: the exploration runs the usual checks, page health and basic security among them", async () => {
-        // A port nothing listens on: the job is accepted (and its options stored) but ends at once.
-        const dead = "http://127.0.0.1:5229/";
-        // Round 37: a project is made on Create a project; exploring is a step on an existing project (`#/new?project=`).
-        const made = platform.repo.createProject({ name: "Checks project 1", platforms: ["web"], testingModes: ["agent"] }).id as string;
-        await page.goto(`${BASE}/#/new?project=${made}`);
-        await page.getByLabel("Application URL").fill(dead);
-        await pwExpect(page.getByRole("checkbox", { name: /Page health checks/ })).toHaveCount(0);
-        await pwExpect(page.getByRole("checkbox", { name: /Basic security checks/ })).toHaveCount(0);
-        await shot("new-project-options");
-
-        const sent: Array<Record<string, unknown>> = [];
-        await page.route("**/api/projects/*/test-generation", (route) => {
-            sent.push(route.request().postDataJSON());
-            return route.continue();
-        });
-        await page.getByRole("button", { name: "Start exploring" }).click();
-        await page.waitForURL((u) => u.hash.startsWith("#/projects/"));
-        await pwExpect.poll(() => sent.length).toBe(1);
-        expect(sent[0]).not.toHaveProperty("healthChecks");
-        expect(sent[0]).not.toHaveProperty("securityChecks");
-
-        // and the job really runs them
-        const projects = (await api("GET", "/projects")).body as Array<{ id: string; name: string }>;
-        const options: Array<Record<string, unknown>> = [];
-        for (const p of projects) for (const j of platform.repo.listJobs(p.id)) options.push(j.options as unknown as Record<string, unknown>);
-        expect(options.some((o) => o.healthChecks === true && o.securityChecks === true)).toBe(true);
-        for (const p of projects) await waitIdle(p.id).catch(() => undefined);
-    }, 120_000);
-});

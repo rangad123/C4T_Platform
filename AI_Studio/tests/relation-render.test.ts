@@ -1,7 +1,6 @@
 /**
  * Rendering the Phase 4 steps (T11b) without a browser: a relation becomes one call to the pasted checker in web and API scripts, a
- * response wait with extract keeps its answer, a database check is refused with one sentence until the database layer exists, and
- * scripts that use none of these carry none of the new helpers.
+ * response wait with extract keeps its answer, and a database check is refused with one sentence until the database layer exists.
  */
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -43,21 +42,6 @@ describe("web scripts", () => {
         expect(webRequestProblems(spec("web", [{ action: "navigate", url: "/" }, { action: "wait", until: "response", value: "/api" }, relation("a == 1")]), ctx)).toHaveLength(1);
         expect(webRequestProblems(spec("web", [{ action: "navigate", url: "/" }, relation("$a == 1")]), ctx)).toEqual([]);
         expect(() => renderScript(spec("web", [{ action: "navigate", url: "/" }, relation("$a == 1")]), "playwright", ctx)).not.toThrow();
-    });
-
-    it("scripts with plain response waits and requests carry none of the new helpers", () => {
-        const plain = renderScript(
-            spec("web", [
-                { action: "navigate", url: "/" },
-                { action: "wait", until: "response", value: "/api/cart" },
-                { action: "request", method: "GET", path: "/api/cart" },
-                { action: "assertResponse", check: "status", expected: 200 },
-            ]),
-            "playwright",
-            ctx,
-        ).content;
-        for (const word of ["relationAssert", "keepAnswer", "RELATION_PREFIX"]) expect(plain).not.toContain(word);
-        expect(plain).toContain('page.waitForResponse((r) => r.url().includes("/api/cart")).catch((e: Error) => e);');
     });
 });
 

@@ -44,11 +44,9 @@ describe("session end on sign-out", () => {
         expect(generateSessionEndSpecs({ apis: [{ method: "POST", path: "/api/logout" }, { method: "GET", path: "/api/me", statuses: [200] }], reach: [ana] })).toEqual([]);
     });
 
-    it("holds no cookie or secret: only addresses, a control's name and the account's name; the helper is in the access helper", () => {
+    it("holds no cookie or secret: only addresses, a control's name and the account's name", () => {
         const [spec] = generateSessionEndSpecs({ apis: RBAC, reach: [anon, ana] });
         expect(JSON.stringify(spec)).not.toMatch(/cookie\s*[:=]|sid=|password/i);
-        expect(ACCESS_HELPER_SOURCE).toContain("async function accessSessionEndAssert(page, base, cfg)");
-        expect(ACCESS_HELPER_SOURCE).toContain("if (cfg.sessionEnd) return await accessSessionEndAssert(page, base, cfg);");
         expect(() => new Function(ACCESS_HELPER_SOURCE)).not.toThrow();
     });
 

@@ -356,28 +356,6 @@ async function settle(scheme: "light" | "dark") {
 // ── journeys ────────────────────────────────────────────────────────────────
 
 describe("Record a test: start", () => {
-    it("opens from its address (Test development, which had the Record button, is out of the sidebar for now), and is not a way of making a test script any more", async () => {
-        resetFake();
-        await page.goto(`${BASE}/#/projects/${projectId}/scripts`);
-        await page.reload();
-        await page.getByRole("button", { name: "New test script", exact: true }).click();
-        await pwExpect(page.getByRole("menuitem", { name: "Build steps by hand", exact: true })).toBeVisible();
-        await pwExpect(page.getByRole("menuitem", { name: "Record it in a browser" })).toHaveCount(0);
-        await page.keyboard.press("Escape");
-        await page.goto(`${BASE}/#/projects/${projectId}/record`);
-        await pwExpect(page.getByRole("heading", { name: "Record a test", exact: true })).toBeVisible();
-        await pwExpect(page.getByText("We open a browser window on the computer that runs this platform.")).toBeVisible();
-        expect(page.url()).toContain(`/#/projects/${projectId}/record`);
-        // the empty state of a project without tests offers New test script, without recording
-        const empty = seedProject(platform, "Empty shop", APP);
-        await page.goto(`${BASE}/#/projects/${empty.projectId}/scripts`);
-        await page.reload();
-        await pwExpect(page.getByRole("heading", { name: "No test scripts yet" })).toBeVisible();
-        await page.getByRole("button", { name: "New test script", exact: true }).last().click();
-        await pwExpect(page.getByRole("menuitem", { name: "Write it as text", exact: true })).toBeVisible();
-        await pwExpect(page.getByRole("menuitem", { name: "Record it in a browser" })).toHaveCount(0);
-    });
-
     it("is not offered to a code project: its address shows a plain message that links to Test scripts, and no form", async () => {
         resetFake();
         const code = platform.repo.createProject({ name: "Code only shop", testingModes: ["code"] }).id as string;

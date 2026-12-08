@@ -3,7 +3,6 @@
  * projects keep the several they have), the app by platform (web address, .apk or Google Play link, iPhone bundle id), and
  * the project list in pages with search and folder filter. No AI and no outside calls.
  */
-import { zipSync } from "fflate";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,7 +34,6 @@ const make = async (body: Record<string, unknown>) => {
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     return r.body.id as string;
 };
-const ipa = (entries: Record<string, string>) => Buffer.from(zipSync(Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, new TextEncoder().encode(v)])), { level: 0 }));
 
 beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-basics-"));
@@ -148,12 +146,6 @@ describe("the app by platform", () => {
         const res = await app.inject({ method: "POST", url: `/api/projects/${id}/mobile-app/apk?filename=shop.apk`, headers: { "x-api-key": KEY, "content-type": "application/vnd.android.package-archive", "content-length": "1000000" }, payload: new PassThrough() });
         expect(res.statusCode).toBe(409);
     }, 10_000);
-
-    it("takes no iPhone app file or App Store link: the app is the one on the simulator, found by its bundle id", async () => {
-        const id = await make({ name: "iPhone shop", platforms: ["ios"], testingModes: ["code"] });
-        expect(await call("PUT", `/api/projects/${id}/app-details`, { appStoreUrl: "https://apps.apple.com/app/id123456789" })).toMatchObject({ status: 400 });
-        expect((await upload(`/api/projects/${id}/app-details/ipa?filename=shop.ipa`, ipa({ "Payload/A.app/Info.plist": "x".repeat(200) }))).status).toBe(404);
-    });
 
     it("answers 404 for a project that is not there", async () => {
         expect((await call("GET", "/api/projects/nope/app-details")).status).toBe(404);

@@ -4,7 +4,7 @@
  *  - retention off removes nothing; a run needs a policy that is on and { confirm: true }; policy bounds
  *  - preview equals run; only baselines and files of no run outlive their period (not the latest run, a failure, an issue, a release
  *    or a pending visual change); passed runs keep no trace or recording; an unknown kind expires with its run; confirmed findings,
- *    their history, issues and test results survive and the readers say the evidence expired; a restore without a policy is on;
+ *    their history, issues and test results survive and the readers say the evidence expired;
  *    run history, trends and flaky detection are unchanged; removed files are marked and say so (410, evidence message)
  *  - a running job blocks pruning; the daily pass runs once a day; a file that cannot be removed is logged, not fatal; a path that
  *    leaves the artifact folder is never touched; the platform default
@@ -637,18 +637,6 @@ describe("an open finding holds its evidence until it is closed plus the failed-
         // pruned
         expect(long.files.some(exists)).toBe(false);
         expect(error(long)).toBeNull();
-    });
-});
-
-describe("a restored project without a saved policy has retention on", () => {
-    it("restores with the built-in default (on: 7 / 30 days)", async () => {
-        const seed = project("Restored default");
-        addTest(platform, seed);
-        const zip = ok(await call("GET", `/api/projects/${seed.projectId}/backup`), 200).raw;
-        const restored = ok(await call("POST", "/api/projects/restore", zip), 201).body;
-        const r = (await call("GET", `/api/projects/${restored.project.id}/retention`)).body;
-        expect(r).toMatchObject({ source: "default", policy: { enabled: true, keepDays: 30, keepFailedDays: 7 } });
-        expect(new RetentionStore(platform.db).saved(restored.project.id)).toBeUndefined();
     });
 });
 

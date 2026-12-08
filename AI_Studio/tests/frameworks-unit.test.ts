@@ -167,11 +167,6 @@ describe("rendering is unchanged", () => {
     const api: TestSpec[] = [apiSpec("API-900"), ...generateLatencySpecs(openapi, { maxEndpoints: 4 }).map((d, i) => TestSpecSchema.parse({ ...d, testId: `API-${String(i + 1).padStart(3, "0")}` }))].filter((s) => s.kind === "api");
     const ctx = { baseUrl: origin, apiBaseUrl: "https://api.shop.example", deleteOps: ["/things/{id}"] };
 
-    it("has a useful spread of fixtures", () => {
-        expect(web.length).toBeGreaterThan(6);
-        expect(api.length).toBeGreaterThan(1);
-    });
-
     it("every spec renders byte for byte the same through the adapter as through the generator", () => {
         const cases: Array<[string, TestSpec[]]> = [["playwright", web], ["playwright-api", api], ["taqwright", [mobileSpec("MOB-001"), mobileSpec("MOB-002"), webSpec("WEB-901")]]];
         let compared = 0;

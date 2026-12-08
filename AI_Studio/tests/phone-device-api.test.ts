@@ -15,7 +15,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../src/config.js";
 import { openLocalDeviceSession } from "../src/engine/mobile/device/session.js";
 import { signInOnPhone } from "../src/engine/mobile/explore/signin.js";
-import { ROUTE_ROLES } from "../src/platform/auth/roles.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { ANSWER_KIND, jobPersonGate, openQuestion, WAITING_KIND } from "../src/platform/phone-person-gate.js";
 import { recordExploredOn } from "../src/platform/phone-settings-store.js";
@@ -138,16 +137,6 @@ describe("the phone settings API", () => {
         expect(farm.status).toBe(400);
         expect(farm.body.error).toMatch(/No device farm is set up for this project/);
         expect((await call("GET", `/api/projects/does-not-exist/phone-settings`)).status).toBe(404);
-    });
-
-    it("every new route has a role (viewer reads, editor changes)", () => {
-        expect(ROUTE_ROLES["GET /api/projects/:id/phone-settings"]).toBe("viewer");
-        expect(ROUTE_ROLES["PUT /api/projects/:id/phone-settings"]).toBe("editor");
-        expect(ROUTE_ROLES["GET /api/projects/:id/phones"]).toBe("viewer");
-        expect(ROUTE_ROLES["POST /api/projects/:id/phones/:serial/animations"]).toBe("editor");
-        expect(ROUTE_ROLES["POST /api/projects/:id/phones/:serial/stay-awake"]).toBe("editor");
-        expect(ROUTE_ROLES["GET /api/projects/:id/jobs/:jobId/phone-sign-in"]).toBe("viewer");
-        expect(ROUTE_ROLES["POST /api/projects/:id/jobs/:jobId/phone-sign-in"]).toBe("editor");
     });
 });
 

@@ -2,7 +2,7 @@
  * One browser journey through storage, retention and backup in the real UI (platform on port 9610, no model):
  *  Settings -> Storage (sizes, bar, table by project) -> project page -> "Storage and backup" (usage, retention form, preview sentence,
  *  save, remove with a confirm dialog, files really gone) -> download a backup (a real zip without secrets) -> restore it as a new
- *  project (summary, what to enter again) -> a removed file's page says so -> axe-clean and no sideways scroll at phone width.
+ *  project (summary, what to enter again) -> axe-clean and no sideways scroll at phone width.
  *
  * Requires web/dist (build inside the browser lock):
  *   node scripts/with-lock.mjs browser -- node node_modules/vite/bin/vite.js build web
@@ -140,12 +140,6 @@ describe("storage, retention and backup in the UI", () => {
         await pwExpect(card().getByTestId("storage-summary")).toContainText("6 files");
         await card().getByText("Recent clean-ups", { exact: true }).click();
         await pwExpect(card().getByText(/^Removed 6 files \(.*\), by you/)).toBeVisible();
-    });
-
-    it("a removed file answers with a plain sentence instead of a broken download", async () => {
-        const res = await fetch(`${BASE}/api/artifacts/${old[0]!.id}`);
-        expect(res.status).toBe(410);
-        expect(((await res.json()) as { error: string }).error).toMatch(old[0]!.kind === "video" ? /^This recording was removed after 7 days, on / : /^This screenshot expired and was removed on /);
     });
 
     it("Download backup saves a real zip with no secret in it", async () => {

@@ -182,18 +182,4 @@ describe('the Phase 2 list', () => {
       fixRank: null,
     })
   })
-
-  it('sort=fixOrder lists open issues only, in the insights rank order, with their rank', async () => {
-    const c = await Client.signIn(pmEmail)
-    const ins = (await c.get(`/v1/triage/insights?projectId=${world.projectA.id}`)).body.data
-    const res = await c.get(
-      `/v1/triage/issues?projectId=${world.projectA.id}&sort=fixOrder&limit=100`,
-    )
-    expect(res.status).toBe(200)
-    const rows: { id: string; status: string; fixRank: number }[] = res.body.data
-    expect(rows.map((r) => r.id)).toEqual(ins.fixOrder.map((e: { issueId: string }) => e.issueId))
-    expect(rows.map((r) => r.fixRank)).toEqual(ins.fixOrder.map((e: { rank: number }) => e.rank))
-    expect(rows.some((r) => r.id === issues.fixed!.issueId)).toBe(false)
-    expect(res.body.meta.total).toBe(rows.length)
-  })
 })

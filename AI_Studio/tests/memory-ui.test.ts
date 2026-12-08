@@ -1,7 +1,7 @@
 /**
  * One browser journey through the site-memory card in the real UI: the Overview says nothing is remembered yet, then
  * explains the first analysis, then shows "Since the last analysis: ..." with the details, survives a failed load,
- * asks before forgetting, and the "Analyze again" form offers (and sends) the memory switch.
+ * and asks before forgetting.
  * The memory itself is written with the real distil / compare / store code from two site models (no jobs run here: the
  * jobs are covered by memory-pipeline.test.ts). Platform on port 5491; no worker is started, so no analysis really runs.
  *
@@ -134,16 +134,5 @@ describe("site memory card", () => {
         await pwExpect(card().getByText("Forgotten. The next exploration starts from scratch.")).toBeVisible();
         await pwExpect(card().getByTestId("site-memory-empty")).toBeVisible();
         expect(latestMemory(platform.db, projectId)).toBeNull();
-    }, 60_000);
-
-    it("the 'Explore again' page has no memory switch: an exploration starts from what was learned (the default)", async () => {
-        await page.goto(`${base}/#/new?project=${projectId}`);
-        await pwExpect(page.getByLabel("Application URL")).toBeVisible();
-        await pwExpect(page.getByRole("checkbox", { name: /Start from what we learned last time/ })).toHaveCount(0);
-        await page.getByLabel("Application URL").fill(base);
-        await page.getByRole("button", { name: "Explore again" }).click();
-        await pwExpect(page.getByRole("heading", { name: "Memory UI" })).toBeVisible();
-        const jobs = platform.repo.listJobs(projectId);
-        expect(jobs[0]!.options.useMemory).toBe(true);
     }, 60_000);
 });

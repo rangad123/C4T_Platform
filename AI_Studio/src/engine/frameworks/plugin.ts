@@ -43,7 +43,7 @@ export const BUILT_IN_RUNTIMES: readonly string[] = ["playwright", "taqwright", 
 
 // ── manifest ─────────────────────────────────────────────────────────────────
 
-export const ManifestSchema = z
+const ManifestSchema = z
     .object({
         name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,48}$/, "name must be 1-49 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit"),
         version: z.string().min(1).max(30),

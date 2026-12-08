@@ -57,10 +57,6 @@ const allGreen = (except: string[] = []) => Object.fromEntries(specs.filter((s) 
 const without = (r: Record<string, string>, ...titles: string[]) => Object.fromEntries(Object.entries(r).filter(([t]) => !titles.includes(t)));
 
 describe("C6 backend operations on bench-shop", () => {
-    it("generates the duplicate and the discount transaction chains", () => {
-        expect(specs.map((s) => s.title)).toEqual(expect.arrayContaining([DUPLICATE, DISCOUNT]));
-    });
-
     it("clean, from a dirty start: every chain is green", async () => {
         expect(await runOn("none")).toEqual(allGreen());
     }, 240_000);

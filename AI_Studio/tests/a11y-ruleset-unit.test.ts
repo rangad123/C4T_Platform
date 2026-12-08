@@ -5,7 +5,6 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { WCAG_TAGS } from "../src/engine/a11y/audit.js";
 import { A11Y_RULESET, generateA11ySpecs } from "../src/engine/a11y/specs.js";
 import { DSL_LIMITS } from "../src/engine/dsl/parser.js";
 import type { AppModel } from "../src/engine/understanding/app-model.js";
@@ -14,7 +13,7 @@ describe("A11Y_RULESET", () => {
     it("names the installed axe-core version and the audited WCAG tags", () => {
         const pkg = createRequire(import.meta.url).resolve("axe-core/package.json");
         const version = (JSON.parse(fs.readFileSync(pkg, "utf8")) as { version: string }).version;
-        expect(A11Y_RULESET).toBe(`axe-core@${version} wcag ${WCAG_TAGS.map((t) => t.replace(/^wcag/, "")).join(",")}`);
+        expect(A11Y_RULESET).toBe(`axe-core@${version} wcag 2a,2aa,21a,21aa`);
         // A generated test must still be writable as text: a tag is at most DSL_LIMITS.tag characters there.
         expect(A11Y_RULESET.length).toBeLessThanOrEqual(DSL_LIMITS.tag);
     });

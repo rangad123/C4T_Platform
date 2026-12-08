@@ -27,12 +27,6 @@ describe('ROLE_BY_LEGACY_ID', () => {
       1 Admin · 2 Company · 3 Manager · 4 Beta Tester
       5 QA Tester · 6 Developer · 7 Crowd Tester · 8 Sub Admin
   */
-  it('maps Crowd Tester, which is nearly every account on the platform', () => {
-    // 6,357 of 6,706 users carry role 7. An earlier table had no entry for it
-    // at all, so they all migrated as USER and their devices and browsers
-    // orphaned for want of a TesterProfile.
-    expect(ROLE_BY_LEGACY_ID['7']).toBe(Role.TESTER)
-  })
 
   it('maps all three tester roles to TESTER', () => {
     expect(ROLE_BY_LEGACY_ID['4']).toBe(Role.TESTER) // Beta Tester

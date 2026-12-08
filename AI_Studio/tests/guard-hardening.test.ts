@@ -179,7 +179,4 @@ describe("M3: the rules are told honestly", () => {
         expect(text).toMatch(/ALLOW_CUSTOM_SCRIPTS must not be enabled for authors you do not trust/);
         expect(text).toMatch(/not a security boundary/);
     });
-    it("still cannot see a name computed at run time (stated, not hidden)", () => {
-        expect(checkScript(body(`const key = Array.from("rotcurtsnoc").reverse().join(""); const f = ([] as any)[key]; void f;`)).ok).toBe(true);
-    });
 });

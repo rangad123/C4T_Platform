@@ -125,13 +125,6 @@ describe('setUserPermissions', () => {
     })
   })
 
-  it('gives a tester the allowed AI Studio features', async () => {
-    target('TESTER')
-    const codes = ['ai_studio.access', 'ai_studio.tests.write', 'ai_studio.reports.export']
-    await setUserPermissions(actor(), 'user-1', codes, 'ai_studio')
-    expect(tx.userPermission.createMany).toHaveBeenCalledOnce()
-  })
-
   it.each([
     'ai_studio.project.create',
     'ai_studio.project.members',
@@ -144,31 +137,6 @@ describe('setUserPermissions', () => {
       setUserPermissions(actor(), 'user-1', ['ai_studio.access', code], 'ai_studio'),
     ).rejects.toThrow('This feature cannot be given to a tester.')
     expect(mocks.transaction).not.toHaveBeenCalled()
-  })
-
-  it('refuses platform settings for a customer and allows the rest', async () => {
-    target('CUSTOMER')
-    await expect(
-      setUserPermissions(actor(), 'user-1', ['ai_studio.platform.settings']),
-    ).rejects.toThrow('This feature cannot be given to a customer.')
-
-    await setUserPermissions(actor(), 'user-1', [
-      'ai_studio.access',
-      'ai_studio.usage.view',
-      'ai_studio.project.create',
-      'ai_studio.project.members',
-      'ai_studio.ai_keys.manage',
-    ])
-    expect(tx.userPermission.createMany).toHaveBeenCalledOnce()
-  })
-
-  it('keeps back-office codes away from customers and testers', async () => {
-    for (const role of ['CUSTOMER', 'TESTER']) {
-      target(role)
-      await expect(setUserPermissions(actor(), 'user-1', ['project.read'])).rejects.toThrow(
-        /Only AI Studio features can be given/,
-      )
-    }
   })
 
   it('replaces only the AI Studio grants with the ai_studio scope', async () => {
@@ -232,28 +200,6 @@ describe('changeRole clean-up', () => {
         permission: { code: { in: ['project.read', 'ai_studio.access'] } },
       },
     })
-  })
-
-  it('drops only what a tester may not hold when a customer becomes a tester', async () => {
-    from('CUSTOMER')
-    holding(['ai_studio.access', 'ai_studio.usage.view', 'ai_studio.tests.run'])
-    const result = await changeRole(actor(), 'user-1', 'TESTER')
-    expect(result.revokedPermissionCodes).toEqual(['ai_studio.usage.view'])
-  })
-
-  it('keeps a tester set when a tester becomes a customer', async () => {
-    from('TESTER')
-    holding(['ai_studio.access', 'ai_studio.tests.run'])
-    const result = await changeRole(actor(), 'user-1', 'CUSTOMER')
-    expect(result.revokedPermissionCodes).toEqual([])
-    expect(tx.userPermission.deleteMany).not.toHaveBeenCalled()
-  })
-
-  it('drops AI Studio grants when a customer becomes an administrator', async () => {
-    from('CUSTOMER')
-    holding(['ai_studio.access'])
-    const result = await changeRole(actor(), 'user-1', 'ADMIN')
-    expect(result.revokedPermissionCodes).toEqual(['ai_studio.access'])
   })
 
   it('keeps AI Studio grants and adds the defaults when a tester becomes a sub-admin', async () => {

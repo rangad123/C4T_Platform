@@ -406,10 +406,4 @@ describe("one runner per person", () => {
         expect(h.text).toContain("Download the new runner in Settings, Your runner");
         expect((await old.poll(1)).status).toBe(404);
     });
-
-    it("the removed routes are gone", async () => {
-        for (const [m, u] of [["GET", "/api/runners"], ["POST", "/api/runners/enroll"], ["GET", `/api/projects/${projectId}/agent-tokens`], ["GET", `/api/projects/${projectId}/runner-access`], ["GET", `/api/projects/${projectId}/runner-choices`]] as const) {
-            expect((await asKey(m, u)).status, `${m} ${u}`).toBe(404);
-        }
-    });
 });

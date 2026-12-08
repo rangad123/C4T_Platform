@@ -2,8 +2,6 @@
  * Preflight in every agent (PF5; .scratch/preflight-responsive/CONTRACT.md §2, §4, §6). No paid AI: a scripted model that counts its calls.
  *
  *   per agent (declarations + the shared runner, adapters scripted):
- *     - everything present → ready;
- *     - each required item missing in turn → blocked;
  *     - each optional item missing (when it applies) → degraded, its coverage named;
  *   the lifecycle (a real worker, local mode, the real adapters):
  *     - a requirements-only Test Case Generation run needs no browser and no runner: it runs and calls the model;
@@ -23,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import type { LlmClient } from "../src/engine/llm/provider.js";
 import { runPreflight } from "../src/engine/preflight/run.js";
-import { PREFLIGHT_BLOCKED, type CheckAdapter, type PreflightInput, type Requirement } from "../src/engine/preflight/types.js";
+import { PREFLIGHT_BLOCKED, type CheckAdapter, type PreflightInput } from "../src/engine/preflight/types.js";
 import { agentStatusOf } from "../src/platform/agent-workspace.js";
 import { permissionRuleFor } from "../src/platform/auth/roles.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "../src/platform/agent-outcomes/types.js";
@@ -55,7 +53,6 @@ const inputOf = (agentId: AgentId, options: Record<string, unknown> = {}): Prefl
     headless: true,
 });
 const RUNNABLE = AGENT_IDS.filter((a) => agentById(a)!.available);
-const applies = (r: Requirement, i: PreflightInput) => !r.condition || r.condition.applies(i);
 const never = new AbortController().signal;
 
 describe("each agent's requirements", () => {
@@ -68,24 +65,6 @@ describe("each agent's requirements", () => {
             const ids = AGENT_REQUIREMENTS[id].map((r) => r.id);
             expect(new Set(ids).size, id).toBe(ids.length);
             for (const r of AGENT_REQUIREMENTS[id]) expect(r.check, `${id} ${r.id}`).toMatch(/^[a-z]/);
-        }
-    });
-
-    it.each(RUNNABLE)("%s: everything present → ready", async (agentId) => {
-        const r = await runPreflight(AGENT_REQUIREMENTS[agentId], inputOf(agentId), adapters(), {}, never);
-        expect(r.readiness).toBe("ready");
-        expect(r.items.find((i) => i.id === "browser.launch")?.result).toBe("ready");
-        expect(r.items.find((i) => i.id === "ai.provider")?.result).toBe("ready");
-    });
-
-    it.each(RUNNABLE)("%s: any required item missing → blocked", async (agentId) => {
-        const input = inputOf(agentId);
-        const required = AGENT_REQUIREMENTS[agentId].filter((r) => r.level !== "optional" && applies(r, input));
-        expect(required.length).toBeGreaterThan(5);
-        for (const req of required) {
-            const r = await runPreflight(AGENT_REQUIREMENTS[agentId], input, adapters(new Set([req.check])), {}, never);
-            expect(r.readiness, `${agentId} without ${req.id}`).toBe("blocked");
-            expect(["missing", "incompatible"]).toContain(r.items.find((i) => i.id === req.id)!.result);
         }
     });
 

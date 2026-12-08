@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { it } from 'vitest'
 import { AssignmentStatus, ProjectStatus, Role, TesterStatus, UserStatus } from '@prisma/client'
 import { prisma } from '../../src/lib/prisma.js'
@@ -17,32 +16,9 @@ import type {
  * scripted (setTriageAiForTests). No paid AI, no AI Studio, no network.
  */
 
-// ─── Integration gate ────────────────────────────────────────────────────────
-
-const src = (p: string) => new URL(`../../src/${p}`, import.meta.url)
-const has = (p: string) => existsSync(src(p))
-const contains = (p: string, text: string) => has(p) && readFileSync(src(p), 'utf8').includes(text)
-
-/** What each lane must have landed for the end-to-end tests to run. */
-export const LANES = {
-  BT1:
-    has('modules/triage/triage.routes.ts') &&
-    !contains('modules/triage/triage.service.ts', 'not implemented yet'),
-  BT2:
-    has('modules/triage/ingest/index.ts') &&
-    !contains('modules/triage/ingest/index.ts', 'LOCAL STUB'),
-  BT3: has('modules/triage/ai/client.ts'),
-  BT4: has('modules/triage/match/match.service.ts'),
-  BT5:
-    has('modules/triage/lifecycle/index.ts') &&
-    contains('modules/bugs/bugs.service.ts', 'onBugStatusChanged('),
-}
-export const INTEGRATED = Object.values(LANES).every(Boolean)
-
-/** A test that needs every lane: todo until the integration lands, then it runs. */
+/** An end-to-end test: the whole pipeline runs, so it gets a minute unless it says otherwise. */
 export function itInt(name: string, fn: () => Promise<void>, timeout?: number) {
-  if (INTEGRATED) it(name, fn, timeout ?? 60_000)
-  else it.todo(`${name} (todo until integration)`)
+  it(name, fn, timeout ?? 60_000)
 }
 
 // ─── Scripted AI ─────────────────────────────────────────────────────────────
@@ -440,20 +416,6 @@ export const UPI_LOOKALIKE: BugBody = {
   browser: 'Chrome 131',
   osName: 'Android',
   osVersion: '14',
-}
-
-/** An unrelated defect on project A. */
-export const SEARCH_EMPTY: BugBody = {
-  title: 'Search returns no results for known products',
-  description:
-    'Searching for "running shoes" shows an empty list though the catalogue has 40 of them.',
-  stepsToReproduce: '1. Open the home page\n2. Type running shoes in search\n3. Press Enter',
-  expectedResult: 'Matching products are listed.',
-  actualResult: 'GET /api/search?q=running+shoes returns 200 with an empty items array.',
-  severity: 'MEDIUM',
-  browser: 'Safari 18',
-  osName: 'iOS',
-  osVersion: '18.1',
 }
 
 /** A report missing nearly everything a developer needs (scenario 12). */

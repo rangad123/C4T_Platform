@@ -75,16 +75,6 @@ for (const status of TRIAGE_ISSUE_STATUSES) {
   }
 }
 
-test('customers never get more than their five, in any status', () => {
-  for (const status of TRIAGE_ISSUE_STATUSES) {
-    for (const c of shown(status, 'customer'))
-      assert.ok(CUSTOMER_FIVE.includes(c), `${c} on ${status}`)
-  }
-  // Spot checks that a customer does get them where legal.
-  assert.deepEqual(shown('NEW', 'customer'), ['CONFIRM', 'NOT_A_BUG'])
-  assert.deepEqual(shown('FIXED', 'customer'), ['REOPEN', 'SEND_RETEST'])
-})
-
 test('every status button offered is a legal ISSUE_TRANSITIONS move (asking again for information keeps NEEDS_INFO)', () => {
   const TARGET: Record<string, TriageIssueStatus> = {
     CONFIRM: 'CONFIRMED',

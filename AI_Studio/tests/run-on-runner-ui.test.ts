@@ -566,18 +566,6 @@ describe("the Schedules panel says whether schedules really start", () => {
     }, 120_000);
 });
 
-describe("the old runner places", () => {
-    it("open Your runner in Settings", async () => {
-        setMine(MINE);
-        for (const old of ["#/runners", "#/runners/tok-mine", "#/runners?add=computer", `#/runners?project=${projectId}`, `#/projects/${projectId}/runners`, `#/projects/${projectId}/settings?section=runners`, "#/settings?section=runners"]) {
-            await visit(old);
-            await pwExpect.poll(() => page.evaluate(() => location.hash), { message: old }).toBe(SETTINGS);
-            await pwExpect(page.getByTestId("your-runner")).toBeVisible();
-        }
-        await pwExpect(page.locator("aside.sidebar a.nav-item", { hasText: /^Runners$/ })).toHaveCount(0);
-    }, 120_000);
-});
-
 describe("no page errors", () => {
     it("logged no errors in the browser console", () => {
         expect(consoleErrors.filter((e) => !/stand-in-job|Run not found|not found/i.test(e))).toEqual([]);

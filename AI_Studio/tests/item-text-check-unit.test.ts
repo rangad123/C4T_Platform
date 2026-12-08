@@ -2,14 +2,14 @@
  * Item text checks (lane I, E2): a text check of a whole table row or list item compares the item as its accessible name reads it (cells
  * apart, a field's value in place of the field), the way the test writer read it. Ladder L4 shop-1 WEB-017 checked the row
  * "Desk Lamp $34.50 Quantity 2 Update $69.00 Remove" with toHaveText, which reads "Desk Lamp$34.50Quantity  Update$69.00Remove" on every
- * app. Rendering only (no browser): which checks change, that the script is valid and carries the helper once, and that the reader is
- * plain JavaScript (the live run turns it into a function). The reader itself ran in a real browser in lane I's probe.
+ * app. Rendering only (no browser): which checks change, and that the script is valid and carries the helper once.
+ * The reader itself ran in a real browser in lane I's probe.
  */
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { renderScript } from "../src/engine/generators/index.js";
 import { TestSpecSchema } from "../src/engine/spec/schema.js";
-import { isItemTextCheck, ITEM_TEXT_SOURCE } from "../src/engine/web/checks.js";
+import { isItemTextCheck } from "../src/engine/web/checks.js";
 
 const ctx = { baseUrl: "http://127.0.0.1:5999" };
 const syntaxErrors = (source: string) => (ts.transpileModule(source, { reportDiagnostics: true, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).diagnostics ?? []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
@@ -46,10 +46,5 @@ describe("item text checks", () => {
         expect(out.split("async function itemText(").length - 1).toBe(1);
         const plain = renderScript(TestSpecSchema.parse({ testId: "WEB-002", title: "Heading", kind: "web", steps: [steps[0], steps[3]] }), "playwright", ctx).content;
         expect(plain).not.toContain("itemText");
-    });
-
-    it("the reader is plain JavaScript that becomes a function", () => {
-        expect(syntaxErrors(`const f = ${ITEM_TEXT_SOURCE};`)).toEqual([]);
-        expect(typeof new Function(`return ${ITEM_TEXT_SOURCE}`)()).toBe("function");
     });
 });

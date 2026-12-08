@@ -9,7 +9,6 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { generateInputSpecs, formIsProbeable } from "../src/engine/inputs/specs.js";
-import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
 import { Worker } from "../src/platform/worker.js";
@@ -123,9 +122,6 @@ describe("which forms are probed (model level)", () => {
         expect(all.map((s) => s.steps[0]!.action === "navigate" && s.steps[0]!.url)).toEqual(["/s", "/c"]);
         expect(all[1]!.steps[1]).toMatchObject({ expected: "all" });
         expect(generateInputSpecs(model, { maxPages: 1, allowMutating: true })).toHaveLength(1);
-    });
-    it("is on by default", () => {
-        expect(DEFAULT_JOB_OPTIONS.inputChecks).toBe(true);
     });
 });
 

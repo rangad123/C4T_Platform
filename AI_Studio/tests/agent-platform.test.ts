@@ -124,15 +124,13 @@ describe("tokens and who may call the agent routes", () => {
         projectId = await newProject("Tokens");
     });
 
-    it("a credential is kept only as its hash, and a project's token routes are gone (round 45: one runner per person, from Settings)", async () => {
+    it("a credential is kept only as its hash", async () => {
         const { secret } = personalRunner(platform, { label: "Maya's laptop" });
         expect(secret).toMatch(/^aitg_[A-Za-z0-9_-]{43}$/);
         expect(JSON.stringify(platform.db.all("SELECT * FROM agent_tokens"))).not.toContain(secret);
         const mine = await admin("GET", "/api/me/runner");
         expect(mine.text).not.toContain(secret);
         expect(mine.text).not.toMatch(/token_hash|tokenHash|[0-9a-f]{64}/);
-        expect((await admin("POST", `/api/projects/${projectId}/agent-tokens`, { label: "x" })).status).toBe(404);
-        expect((await admin("GET", `/api/projects/${projectId}/agent-tokens`)).status).toBe(404);
     });
 
     it("the admin routes need the API key; the agent routes need the token and an API key does not stand in for it", async () => {

@@ -134,7 +134,7 @@ async function narrow(name: string) {
 const rows = async () => (await pwExpect(page.getByTestId("performance-pages")).toBeVisible(), Promise.all((await page.getByTestId("performance-pages").locator("tbody tr").all()).map(async (r) => (await r.locator("td").allTextContents()).map((t) => t.trim()))));
 
 describe("the Performance Testing Agent's page", () => {
-    it("Outcome: each page's timings and budget, slowest first with no second list of them, and the load result, and nothing of another agent's", async () => {
+    it("Outcome: each page's timings and budget, slowest first, and the load result, and nothing of another agent's", async () => {
         await visit(routes.projectAgent(pid, "performance"));
         await pwExpect(page.getByTestId("performance-outcome")).toBeVisible();
         expect(await page.getByTestId("performance-pages").locator("thead th").allTextContents()).toEqual(["Page", "Server starts responding", "First content appears", "Main content appears", "Page finished loading", "Budget"]);
@@ -143,8 +143,6 @@ describe("the Performance Testing Agent's page", () => {
             ["/products/a-very-long-product-page-address-for-narrow-screens", "300 ms", "900 ms", "1.9 s", "2.1 s", "Within budget"],
             ["/", "180 ms", "700 ms", "1.2 s", "1.5 s", "Within budget"],
         ]);
-        await pwExpect(page.getByTestId("performance-slowest")).toHaveCount(0);
-        await pwExpect(page.getByText("Slowest pages")).toHaveCount(0);
         const load = page.getByTestId("performance-load").locator("li");
         await pwExpect(load).toHaveCount(1);
         await pwExpect(load.first()).toContainText("GET /api/products");

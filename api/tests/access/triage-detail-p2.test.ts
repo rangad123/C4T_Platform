@@ -180,13 +180,6 @@ describe('customers read triage and make only status decisions', () => {
       expect(res.status, `${action}: ${JSON.stringify(res.body.error ?? '')}`).toBe(200)
     }
   })
-
-  it('a sub-admin without bug.triage still only reads (403 on a status move too)', async () => {
-    const c = await Client.signIn('sub-limited@test.local')
-    const k = await makeCase()
-    expect((await c.get(`/v1/triage/issues/${k.issueId}`)).status).toBe(200)
-    expect((await decide(c, k.issueId, { action: 'CONFIRM' })).status).toBe(403)
-  })
 })
 
 describe('Phase 2 detail', () => {

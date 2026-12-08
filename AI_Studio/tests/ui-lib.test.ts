@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { codeSpans } from "../web/src/components/code-spans.js";
 import { duration, plural, relativeTime } from "../web/src/lib/format.js";
-import { cleanReason, friendlyError, friendlyJobErrors, jobLabel, phaseText, progressPercent, stepSentence, VALIDATION } from "../web/src/lib/labels.js";
+import { cleanReason, friendlyError, friendlyJobErrors, jobLabel, phaseText, progressPercent, stepSentence } from "../web/src/lib/labels.js";
 import { normalizeUrl } from "../web/src/lib/url.js";
 import { pollDelay } from "../web/src/lib/hooks.js";
 
@@ -27,8 +27,6 @@ describe("normalizeUrl", () => {
 
 describe("status language", () => {
     it("never shows internal state names", () => {
-        const labels = Object.values(VALIDATION).map((v) => v.label);
-        expect(labels).toEqual(["Passing", "Needs a look", "Failing", "Running…", "Not run yet"]);
         for (const status of ["QUEUED", "DISCOVERING", "ANALYZING", "PLANNING", "GENERATING", "VALIDATING", "COMPLETED", "PARTIALLY_COMPLETED", "FAILED"] as const) {
             expect(jobLabel({ status, error: null }).label).not.toMatch(/[A-Z]{4,}_|^[A-Z_]+$/);
         }

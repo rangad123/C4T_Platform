@@ -219,6 +219,7 @@ describe('a started triage', () => {
     const ingest = runs.find((r) => r.kind === TriageRunKind.INGEST)!
     const analyse = runs.find((r) => r.kind === TriageRunKind.ANALYSE)!
     expect(ingest.status).toBe(TriageRunStatus.DONE)
+    expect(ingest.payerId).toBeNull() // placing a report uses no AI, so nobody pays
     expect(analyse.status).toBe(TriageRunStatus.DONE)
     expect(analyse.payerId).toBe(world.subAdminFull.id)
     expect(analyse.requestedById).toBe(world.subAdminFull.id)

@@ -71,7 +71,7 @@ describe("what the agents need", () => {
     let page: Page;
     const dialog = () => page.getByRole("dialog", { name: "Add what the agents need first" });
 
-    it("the Explore page has no Advanced options and keeps Focus", async () => {
+    it("the Explore page keeps Focus and says where the sign-in and documents are kept", async () => {
         page = await (await browser.newContext()).newPage();
         await page.goto(BASE);
         await page.getByLabel("Email").fill("olga@example.com");
@@ -84,8 +84,6 @@ describe("what the agents need", () => {
         await page.getByLabel("Application URL").fill(SITE);
         await pwExpect(page.getByLabel("Application URL")).toHaveValue(SITE);
         await pwExpect(page.getByLabel(/^Focus/)).toBeVisible();
-        await pwExpect(page.getByText("Advanced options")).toHaveCount(0);
-        for (const gone of ["What should we test?", "Username or email", "Bearer token", "OpenAPI document URL", "Requirements document", "Include API tests that change data"]) await pwExpect(page.getByText(gone, { exact: true })).toHaveCount(0);
         await pwExpect(page.getByTestId("inputs-note")).toContainText("The sign-in and API access the agents use are kept in Settings → Sign-in; the OpenAPI document and the requirements on the project’s Requirements tab");
         // No AI model here: said plainly, and only the API is explored.
         await pwExpect(page.getByText("Exploring the web application needs it, so only the application’s API is explored here.", { exact: false })).toBeVisible();

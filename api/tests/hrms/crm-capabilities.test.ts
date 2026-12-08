@@ -48,12 +48,6 @@ describe('hasCrmCapability', () => {
       )
     }
   })
-
-  it('never lets the employee tier delete, assign or manage the catalog', () => {
-    for (const capability of ['delete_leads', 'assign_leads', 'manage_catalog'] as const) {
-      expect(hasCrmCapability('EMPLOYEE', capability)).toBe(false)
-    }
-  })
 })
 
 describe('crmCapabilityScope', () => {

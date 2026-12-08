@@ -3,7 +3,7 @@
  * typed name, one platform and one testing mode, and the app for that platform; an older project with several platforms and
  * both modes shows them and asks for one of each on save; the project's tabs in their new order with no Runners in Settings; old
  * runner links land on Your runner in Settings; the Projects page in pages of 20
- * with the page in the address, View all and search; no Security assessment in the sidebar. Requires `web/dist` (vite build).
+ * with the page in the address, View all and search. Requires `web/dist` (vite build).
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -239,13 +239,6 @@ describe("the project menu and runners", () => {
         await pwExpect(page.getByTestId("your-runner")).toBeVisible();
         await visit(`#/runners?project=${id}`);
         await pwExpect.poll(hash).toBe("#/settings#runner");
-    });
-
-    it("has no Security assessment in the sidebar", async () => {
-        await visit("#/");
-        const side = page.getByRole("complementary", { name: "Main navigation" });
-        await pwExpect(side.getByRole("link", { name: "Projects", exact: true })).toBeVisible();
-        await pwExpect(side.getByRole("link", { name: "Security assessment" })).toHaveCount(0);
     });
 });
 

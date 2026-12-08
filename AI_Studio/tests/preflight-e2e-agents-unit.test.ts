@@ -1,19 +1,19 @@
 /**
  * PF6, brief §8 "Universal preflight tests", for every registered agent: all present, a required one missing, an optional one missing,
- * invalid configuration, invalid permissions, a recoverable and a non-recoverable environment issue.
+ * invalid configuration, invalid permissions. Recovery (provisioning and its re-check) is in tests/preflight-framework.test.ts and, with
+ * the real browser checks, tests/preflight-e2e-browser.test.ts.
  *
  * Expected values come from the brief (PROGRAMME.md §2, §6, §7) and CONTRACT.md §2-§4, §6, never from a run of the code:
  *   - a required item that is not ready blocks the run; an optional one degrades it and names the coverage lost;
  *   - a conditional item that does not apply is "not needed", whatever its check says;
  *   - a failed dependency makes its dependants "skipped", never a second failure for one cause;
- *   - recovery counts only after a passing RE-check, never on the installer's word;
  *   - who must act: input, credentials, permission and AI provider are the user's; the rest the platform's.
  * The environment is a table of check outcomes keyed by requirement id, so the declarations are real and only the machine is pretended.
  * No browser, no network, no AI.
  */
 import { describe, expect, it } from "vitest";
 import { ENGINE_CHECKS, runPreflight } from "../src/engine/preflight/run.js";
-import { PREFLIGHT_BLOCKED, type CheckAdapter, type CheckOutcome, type PreflightInput, type PreflightResult, type ProvisionAdapter, type Requirement } from "../src/engine/preflight/types.js";
+import { PREFLIGHT_BLOCKED, type CheckAdapter, type CheckOutcome, type PreflightInput, type PreflightResult, type Requirement } from "../src/engine/preflight/types.js";
 import { AGENT_REQUIREMENTS, BASELINE_REQUIREMENTS } from "../src/platform/preflight/requirements.js";
 import { TESTING_AGENTS } from "../src/platform/testing-agents.js";
 import { friendlyError } from "../web/src/lib/labels.js";
@@ -48,7 +48,7 @@ function world(reqs: Requirement[], outcomes: Record<string, CheckOutcome | Chec
     return { adapters, calls };
 }
 const fail = (reason = "It is not there.", extra: Partial<CheckOutcome> = {}): CheckOutcome => ({ status: "fail", reason, remediation: "Do the thing, then retry.", ...extra });
-const run = (reqs: Requirement[], inp: PreflightInput, adapters: Record<string, CheckAdapter>, provisioners: Record<string, ProvisionAdapter> = {}) => runPreflight(reqs, inp, adapters, provisioners, new AbortController().signal);
+const run = (reqs: Requirement[], inp: PreflightInput, adapters: Record<string, CheckAdapter>) => runPreflight(reqs, inp, adapters, {}, new AbortController().signal);
 const item = (r: PreflightResult, id: string) => {
     const i = r.items.find((x) => x.id === id);
     expect(i, `${id} in ${r.items.map((x) => x.id).join(", ")}`).toBeTruthy();
@@ -189,42 +189,6 @@ describe.each(RUNNABLE)("preflight for the %s agent", (agentId) => {
             const { adapters } = world(reqs, { [platformReq.id]: fail(), [userReq.id]: fail() });
             expect((await run(reqs, inp, adapters)).blockedBy).toBe("platform");
         }
-    });
-
-    it("a recoverable environment issue: provisioned once, re-checked, and ready only because the re-check passed", async () => {
-        const fixable = needed.filter((q) => q.provision);
-        expect(fixable.length, `${agentId}: the browser can be installed automatically`).toBeGreaterThan(0);
-        for (const q of fixable) {
-            const { adapters, calls } = world(reqs, { [q.id]: [fail("Chromium is not downloaded."), { status: "pass", detected: "Chromium 158" }] });
-            let provisions = 0;
-            const provisioners = { [q.provision!]: (async () => (provisions++, { ok: true })) as ProvisionAdapter };
-            const r = await run(reqs, inp, adapters, provisioners);
-            expect(provisions, q.id).toBe(1);
-            expect(calls[q.id], `${q.id} re-checked`).toBe(2);
-            expect(item(r, q.id).result).toBe("ready");
-            expect(item(r, q.id).recovery).toMatchObject({ attempted: true, ok: true });
-            expect(r.readiness).toBe("ready");
-        }
-    });
-
-    it("a non-recoverable environment issue: the installer's 'ok' does not count when the re-check still fails", async () => {
-        for (const q of needed.filter((x) => x.provision && x.level !== "optional")) {
-            const { adapters, calls } = world(reqs, { [q.id]: fail("Chromium is not downloaded.") });
-            const provisioners = { [q.provision!]: (async () => ({ ok: true })) as ProvisionAdapter };
-            const r = await run(reqs, inp, adapters, provisioners);
-            expect(calls[q.id]).toBe(2);
-            expect(item(r, q.id).recovery).toMatchObject({ attempted: true, ok: false });
-            expect(r.readiness).toBe("blocked");
-            expect(r.blockedBy).toBe("platform");
-        }
-        // Without a safe automatic fix (OS libraries need the owner's sudo): nothing is attempted, and the remediation says what to run.
-        const osDeps = reqs.find((x) => x.id === "browser.os-deps")!;
-        expect(osDeps.provision).toBeUndefined();
-        const { adapters } = world(reqs, { "browser.os-deps": fail("libnss3.so is missing.", { remediation: "sudo npx playwright install-deps chromium" }) });
-        const r = await run(reqs, inp, adapters, {});
-        expect(item(r, "browser.os-deps").recovery).toEqual({ attempted: false });
-        expect(item(r, "browser.os-deps").remediation).toMatch(/install-deps/);
-        expect(r.readiness).toBe("blocked");
     });
 });
 

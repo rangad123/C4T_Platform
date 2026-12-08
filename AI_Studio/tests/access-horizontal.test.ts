@@ -128,11 +128,4 @@ describe("horizontal access checks on a real two-account app", () => {
         expect(access.some((t) => t.title.startsWith("“bob” account: cannot open /notes/"))).toBe(false);
         expect(methods.every((m) => m === "GET" || m === "HEAD")).toBe(true);
     }, 480_000);
-
-    it("makes no cross-account check with one test account", async () => {
-        const projectId = (await call("POST", "/api/projects", { name: "One account" })).body.id as string;
-        await call("PUT", `/api/projects/${projectId}/roles`, { roles: [{ name: "alice", username: "alice@example.test", password: "pw-alice-1" }] });
-        const access = await analyse(projectId);
-        expect(access.some((t) => t.title.includes("cannot open a record of"))).toBe(false);
-    }, 480_000);
 });

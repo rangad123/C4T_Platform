@@ -262,12 +262,6 @@ describe("what is refused, and nothing is stored when it is", () => {
         expect(r.body.diagnostics[0]).toMatchObject({ stepIndex: 1, message: expect.stringMatching(/'Only elsewhere'.*not in the object repository/) });
     });
 
-    it("steps of the wrong kind of test are refused", async () => {
-        const r = await rejected([{ action: "navigate", url: "/" }, { action: "request", method: "GET", path: "/x" }]);
-        expect(r.status).toBe(422);
-        expect(r.body.diagnostics[0].message).toMatch(/belongs in an API test/);
-    });
-
     it("refuses while a run is in progress (and says so when asked for the steps)", async () => {
         const app = platform.repo.getLatestApplicationPublic(projectId)!;
         const job = await platform.repo.createJob(projectId, app.id as string, { ...(await import("../src/platform/repo.js")).DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [] });

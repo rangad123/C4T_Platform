@@ -310,27 +310,3 @@ describe("rules across analyses", () => {
         await expect(store.addVersion({ projectId, model: big })).rejects.toThrow(`An application model is at most ${MAX_MODEL_BYTES} bytes.`);
     });
 });
-
-describe("nothing in test generation reads it yet", () => {
-    it("is imported only by its own store, its route and the migration list", () => {
-        const root = path.resolve(__dirname, "../src");
-        const users: string[] = [];
-        const walk = (dir: string) => {
-            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-                const p = path.join(dir, e.name);
-                if (e.isDirectory()) walk(p);
-                else if (/\.ts$/.test(e.name) && /from "[^"]*(?:\/intel\/[\w/-]+|app-intel-store|\/app-intel|app-analysis)\.js"/.test(fs.readFileSync(p, "utf8"))) users.push(path.relative(root, p));
-            }
-        };
-        walk(root);
-        // The intelligence engine's own files and the understanding benchmark read it; test generation does not. The repeat-run benchmark
-        // reads only the extraction limits; web case scripts are now built in the browser, so case-script.ts no longer reads the model.
-        // The AI response cache reads only the rule-reading answer's schema, to check a stored answer before handing it back.
-        // Impact analysis, the risk facts of the selection preview and a pull request's selection read workflows and rules to link a
-        // change (Phase 6 I2/I3); they generate nothing. TCG 'What is missing' reads TCG-only intel: the Test Case Generation agent's outcome
-        // shows the newest version not made during another agent's run (Agent Workspace W3 review M1).
-        // Verification reads only the form fields' maxlength, so a value the browser cut is the test's own fault (N2E WEB-044); it generates nothing.
-        const outside = users.filter((u) => !u.startsWith("engine/intel/") && !u.startsWith("eval/bench/understanding/"));
-        expect(outside.sort()).toEqual(["engine/explore/objectives.ts", "engine/impact/analyze.ts", "platform/selection/risk-facts.ts", "platform/code-host/pr-impact.ts", "engine/planning/planner.ts", "eval/bench/repeat/run.ts", "eval/quality/score.ts", "platform/app-analysis.ts", "platform/app-intel-store.ts", "platform/agent-outcomes/test-generation.ts", "platform/db.ts", "platform/findings/verify-service.ts", "platform/job-runner.ts", "platform/llm-response-cache-runner.ts", "platform/routes/app-intel.ts", "platform/routes/index.ts", "platform/routes/requirements.ts"].sort());
-    });
-});

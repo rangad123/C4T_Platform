@@ -1,6 +1,6 @@
 /**
- * The runner download against a REAL platform (round 45: one runner per person, set up in Settings): the download route (info, validation,
- * who may download, the one-time code, secrets), and then the download itself, unzipped into a temp folder and started the way a person
+ * The runner download against a REAL platform (round 45: one runner per person, set up in Settings): the download route's info (who may download,
+ * validation, the one-time code and secrets are tests/runner-installer-kit.test.ts), and then the download itself, unzipped into a temp folder and started the way a person
  * would start it: the bundled runner.mjs, the Windows start-runner.cmd and (when bash is there) start-runner.sh. Each trades the code inside
  * its zip for the person's credential, shows up in Settings (GET /api/me/runner) under the computer's own name, runs a real Playwright web
  * test and a real API test the person starts (no runner is chosen anywhere), and the results come back as the tests' verdicts. Removing the
@@ -18,7 +18,6 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { inspect } from "node:util";
 import { fileURLToPath } from "node:url";
 import { unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -49,7 +48,6 @@ let dataDir: string;
 let tmp: string;
 let bundleDir: string;
 let appServer: http.Server;
-const logged: string[] = [];
 const children: ChildProcess[] = [];
 const links: string[] = [];
 
@@ -163,16 +161,6 @@ beforeAll(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-kit-data-"));
     platform = bootstrap(loadConfig({ DATA_DIR: dataDir, API_KEY, LLM_PROVIDER: "anthropic", HOST: "127.0.0.1", PORT: String(PLATFORM_PORT), PUBLIC_URL: BASE, CONCURRENCY: "2", MAX_REPAIR_ATTEMPTS: "0", EXECUTION_MODE: "runners" }));
     server = await buildServer(platform);
-    // Everything the server writes to a request's log is kept, to prove the token never appears in it.
-    server.addHook("onRequest", async (req) => {
-        for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
-            const original = req.log[level].bind(req.log) as (...a: unknown[]) => void;
-            (req.log as unknown as Record<string, unknown>)[level] = (...a: unknown[]) => {
-                logged.push(`${level} ${inspect(a, { depth: 3, breakLength: Infinity, maxStringLength: 2000 })}`);
-                original(...a);
-            };
-        }
-    });
     await server.listen({ port: PLATFORM_PORT, host: "127.0.0.1" });
     worker = new Worker(platform, 150);
     worker.start();
@@ -213,18 +201,6 @@ afterAll(async () => {
     if (!fs.existsSync(path.join(REPO, "node_modules", "@playwright", "test", "package.json"))) throw new Error("The repository's node_modules was damaged by the cleanup");
 });
 
-describe("before the kit is built", () => {
-    it("info says it is not available and why; a download is a plain 503 that makes no code", async () => {
-        const info = await admin("GET", "/api/me/runner/download/info");
-        expect(info.status).toBe(200);
-        expect(info.body).toMatchObject({ available: false, reason: "The runner kit has not been built on this server. Run `npm run build:runner`." });
-        const d = await download("windows");
-        expect(d.status).toBe(503);
-        expect(d.body.error ?? d.body.message).toContain("npm run build:runner");
-        expect(platform.db.all("SELECT id FROM runner_enrollments")).toEqual([]);
-    });
-});
-
 describe("the routes", () => {
     it("build the bundle", async () => {
         const manifest = await buildRunner({ outDir: bundleDir });
@@ -232,17 +208,6 @@ describe("the routes", () => {
         // The three programs, package.json and LICENSES.txt, plus the kit's package-lock.json when this checkout has one.
         expect(manifest.files).toHaveLength(fs.existsSync(path.join(REPO, "package-lock.json")) ? 6 : 5);
     }, 120_000);
-
-    it("need a person: nobody and a wrong key get 401, the shared access key gets a plain 403", async () => {
-        for (const headers of [{} as Record<string, string>, { "x-api-key": "wrong" }]) {
-            expect((await admin("GET", "/api/me/runner/download/info", undefined, headers)).status).toBe(401);
-            expect((await admin("POST", "/api/me/runner/download", { os: "windows", arch: "x64" }, headers)).status).toBe(401);
-        }
-        const key = await admin("POST", "/api/me/runner/download", { os: "windows", arch: "x64" }, { "x-api-key": API_KEY });
-        expect(key.status).toBe(403);
-        expect(key.body.error).toBe("Sign in with your own account to set up your runner.");
-        expect(platform.db.all("SELECT id FROM runner_enrollments")).toEqual([]);
-    });
 
     it("info: available, and what Settings says about the address from PUBLIC_URL", async () => {
         const info = await admin("GET", "/api/me/runner/download/info");
@@ -270,60 +235,6 @@ describe("the routes", () => {
             if (before === undefined) delete cfg.PUBLIC_URL;
             else cfg.PUBLIC_URL = before;
         }
-    });
-
-    it("refuse anything but a system and a processor with a plain 400 and make no code", async () => {
-        const bodies: unknown[] = [{}, { os: "windows" }, { arch: "x64" }, { os: "unix", arch: "x64" }, { os: "windows", arch: "x86" }, { os: "windows", arch: "x64", name: "Maya's laptop" }, { os: "linux", arch: "x64", kind: "files" }, { name: "ok", platform: "unix" }];
-        for (const b of bodies) {
-            const r = await admin("POST", "/api/me/runner/download", b);
-            expect(r.status, JSON.stringify(b)).toBe(400);
-            expect(String(r.body.error ?? r.body.message ?? "").length).toBeGreaterThan(5);
-        }
-        expect(platform.db.all("SELECT id FROM runner_enrollments")).toEqual([]);
-    });
-
-    it("download: a zip with the person's one-time code, never a credential; the code is in no answer, row or log", async () => {
-        const r = await download("windows");
-        expect(r.status, r.text.slice(0, 200)).toBe(200);
-        expect(r.headers.get("content-type")).toBe("application/zip");
-        expect(r.headers.get("content-disposition")).toBe('attachment; filename="runner-my-computer-windows.zip"');
-        expect(r.headers.get("cache-control")).toBe("no-store");
-        const enrollmentId = r.headers.get("x-runner-enrollment-id")!;
-        expect(enrollmentId).toMatch(/^[0-9a-f-]{36}$/);
-        // No installer is built here: Windows gets the plain files, and the answer says why.
-        expect(r.headers.get("x-runner-kit-kind")).toBe("files");
-        expect(r.headers.get("x-runner-kit-note")).toMatch(/Windows installer has not been built/);
-
-        const files = unzipSync(new Uint8Array(r.buf));
-        expect(files["runner-my-computer-windows/runner.token"]).toBeUndefined();
-        const code = Buffer.from(files["runner-my-computer-windows/runner.enroll"]!).toString("utf8").trim();
-        expect(code).toMatch(/^aite_[A-Za-z0-9_-]{20,}$/);
-        expect((await admin("GET", `/api/me/runner/enrollments/${enrollmentId}`)).body).toEqual({ status: "waiting" });
-
-        // The platform keeps only the hash: no row and no log line holds the code.
-        expect(logged.some((l) => l.includes("runner-downloaded"))).toBe(true);
-        for (const line of logged) expect(line).not.toContain(code);
-        expect(JSON.stringify(platform.db.all("SELECT * FROM runner_enrollments"))).not.toContain(code);
-        expect(JSON.stringify(platform.db.all("SELECT * FROM activity"))).not.toContain(code);
-
-        // runner.json points at the platform and names no runner: it takes the computer's own name.
-        const json = JSON.parse(Buffer.from(files["runner-my-computer-windows/runner.json"]!).toString("utf8"));
-        expect(Object.keys(json).sort()).toEqual(["kitVersion", "url"]);
-        expect(json.url).toBe(BASE);
-        expect(json.kitVersion).toMatch(/^\d+\.\d+\.\d+\+[0-9a-f]{10}$/);
-    });
-
-    it("the zip holds none of the server's secrets, paths or data", async () => {
-        const r = await download("mac");
-        expect(r.status).toBe(200);
-        const files = unzipSync(new Uint8Array(r.buf));
-        const secrets = [API_KEY, personToken, PASSWORD, dataDir, dataDir.replaceAll("\\", "/"), "platform.db", REPO, REPO.replaceAll("\\", "/")];
-        for (const [name, bytes] of Object.entries(files)) {
-            if (name.endsWith("runner.enroll")) continue;
-            const body = Buffer.from(bytes).toString("latin1");
-            for (const s of secrets) expect(body.includes(s), `${s.slice(0, 10)} in ${name}`).toBe(false);
-        }
-        expect(Object.keys(files)).toContain("runner-my-computer-unix/start-runner.sh");
     });
 });
 

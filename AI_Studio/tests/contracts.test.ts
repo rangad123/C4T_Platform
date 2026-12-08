@@ -107,13 +107,6 @@ describe("generation", () => {
         expect(items.steps.filter((x) => x.action === "assertResponse" && x.check === "matchesSchema")).toHaveLength(1);
         expect(contractSteps(happy({ contractChecks: false })).every((n) => n === 0)).toBe(true);
     });
-
-    it("marks collapsed oneOf nodes, whose forms are judged instead", () => {
-        const either = happy({}).find((s) => s.title.startsWith("GET /either"));
-        const step = either?.steps.find((x) => x.action === "assertResponse" && x.check === "matchesSchema");
-        // the response is described by oneOf: the schema (if attached at all) must be flagged lossy
-        if (step && step.action === "assertResponse") expect(JSON.stringify(step.schema)).toContain("x-aitp-lossy");
-    });
 });
 
 // ── a real run ────────────────────────────────────────────────────────────────

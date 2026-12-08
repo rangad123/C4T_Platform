@@ -10,10 +10,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { accessControlOf } from "../src/platform/auth/access.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
+import { getScheduleServices } from "../src/platform/schedule-services.js";
 import { buildServer } from "../src/platform/server.js";
 import { fireDueSecuritySchedules, KEY_CANNOT_SCHEDULE, MAKER_LOST_ACCESS, nextSecurityRun, SecurityScheduleStore } from "../src/security/schedules.js";
 import { securityStoreFor } from "../src/security/store.js";
@@ -184,7 +185,10 @@ describe("scheduled passive assessments", () => {
     });
 
     it("is reached through the platform scheduler's tick", async () => {
-        const src = fs.readFileSync(path.join(__dirname, "../src/platform/schedule-services.ts"), "utf8");
-        expect(src).toMatch(/fireDueSecuritySchedules\(p, now/);
+        const id = await newApp("Ticked");
+        expect((await editor("PUT", `${API}/applications/${id}/schedule`, { cadence: { type: "daily", time: "05:00" } })).status).toBe(200);
+        platform.db.run("UPDATE security_schedules SET next_run_at = ? WHERE application_id = ?", Date.now() - 1000, id);
+        await getScheduleServices(platform).scheduler.tick();
+        await vi.waitFor(() => expect(assessmentsOf(id)).toHaveLength(1));
     });
 });

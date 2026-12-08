@@ -194,16 +194,6 @@ beforeEach(() => {
 // ── start ─────────────────────────────────────────────────────────────────────
 
 describe("start: Settings, Mobile app (round 38: not a way of making a test script)", () => {
-    it("is not an entry of New test script", async () => {
-        const p = fake.addProject("No app yet", null);
-        await visit(`#/projects/${p.id}/scripts`);
-        await page.getByRole("button", { name: "New test script", exact: true }).first().click();
-        await pwExpect(page.getByRole("menuitem", { name: "Build steps by hand", exact: true })).toBeVisible();
-        await pwExpect(page.getByRole("menuitem", { name: "Explore the phone app (AI)", exact: true })).toHaveCount(0);
-        await page.keyboard.press("Escape");
-        expect(await dialog().count()).toBe(0);
-    });
-
     it("with an app, Explore with AI in Settings, Mobile app opens the start panel", async () => {
         const p = fake.addProject("Shop");
         await visit(`#/projects/${p.id}/settings?section=mobile`);
@@ -853,35 +843,6 @@ describe("the bar", () => {
         await pwExpect(page.getByTestId("setting-mobile")).toContainText("The AI can explore it");
         await look("Settings, Mobile app", ".content");
         expect(hits).toEqual([]);
-    });
-
-    it("screenshots at 390 px, light and dark, of the panel, the phone Explorer view and the plan (viewed by hand)", async () => {
-        await page.setViewportSize({ width: 390, height: 844 });
-        try {
-            const p = fake.addProject("Shop");
-            const { p: w } = await exploring("Shots");
-            const { p: q } = await planReady();
-            for (const scheme of ["light", "dark"] as const) {
-                await settle(scheme);
-                await visit(startHash(p.id));
-                await pwExpect(dialog()).toBeVisible();
-                await page.waitForTimeout(300);
-                await shot(`start-${scheme}-390`);
-                await visit(`#/projects/${w.id}`);
-                await watchOn(true);
-                await page.reload();
-                await pwExpect(panel().getByTestId("explorer-image")).toBeVisible();
-                await panel().scrollIntoViewIfNeeded();
-                await shot(`explorer-phone-${scheme}-390`);
-                await visit(`#/projects/${q.id}`);
-                await planBox().locator("summary", { hasText: "Edit the plan" }).click();
-                await page.waitForTimeout(300);
-                await shot(`plan-edit-${scheme}-390`);
-            }
-        } finally {
-            await settle(null);
-            await page.setViewportSize({ width: 1280, height: 900 });
-        }
     });
 
     it("the browser reported no errors, and the fake API was asked for nothing it did not know", async () => {

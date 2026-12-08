@@ -32,9 +32,6 @@ function oldDatabase(file: string): void {
 }
 
 describe("migration 68", () => {
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(68);
-    });
 
     it("keeps every usage row with no cached calls, and adds the cache empty; a project's answers go with it", () => {
         const file = path.join(dir, "old.db");

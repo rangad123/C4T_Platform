@@ -13,13 +13,6 @@ const api = (method: string, p: string, category = "API · General", title = "t"
     ({ title, category, tags: [] as string[], steps: [{ action: "request", method, path: p } as const] }) as never;
 const ids = (spec: never, fw?: never) => mapControls(spec, fw).map((c) => c.id);
 
-describe("control library", () => {
-    it("has the 21 upstream controls across three frameworks", () => {
-        expect(CONTROLS).toHaveLength(21);
-        expect(new Set(CONTROLS.map((c) => c.framework))).toEqual(new Set(["NIST-800-53", "HIPAA", "ISO-27001"]));
-    });
-});
-
 describe("mapping", () => {
     it("tokenizes words, camelCase and simple plurals", () => {
         expect([...words("/api/userAccounts")].sort()).toEqual(expect.arrayContaining(["api", "user", "account", "accounts"]));

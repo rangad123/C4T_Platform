@@ -151,17 +151,6 @@ describe("masking on write in the stores", () => {
         platform.repo.setJobStatus(job.id, "FAILED", "test over");
     });
 
-    it("no agent action is stored, whatever the agent reports", async () => {
-        const job = await newJob();
-        const sink = new RepoSink(platform.repo, platform.store, job);
-        const runId = await sink.startAgentRun("web-authoring", "A scenario");
-        for (let i = 0; i < 20; i++) sink.agentAction(runId, { tool: "fill", args: { value: PASSWORD }, ok: true, observation: `url=${TOKEN_URL}` });
-        await sink.finishAgentRun(runId, "done", "ok");
-        await sink.writes.flush();
-        expect(platform.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'agent_actions'")!.n).toBe(0);
-        platform.repo.setJobStatus(job.id, "FAILED", "test over");
-    });
-
     it("a failed job's error, its failure event, its server log line and the reason of a test it interrupted are masked", async () => {
         const job0 = await newJob([], { username: "ada", password: PASSWORD });
         // A test this job had started: an interrupted validation gives it a reason.

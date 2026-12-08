@@ -5,7 +5,6 @@ import {
   aiStudioTriageAi,
   getTriageAi,
   MAX_INPUT_CHARS,
-  setTriageAiForTests,
 } from '../../src/modules/triage/ai/client.js'
 import { verifiedEvidence, verifiedItems } from '../../src/modules/triage/ai/evidence.js'
 import type { AnalysisInput, AnalysisOutput } from '../../src/modules/triage/triage.types.js'
@@ -351,27 +350,11 @@ describe('evidence check', () => {
 })
 
 describe('getTriageAi', () => {
-  it('is off without AI_STUDIO_INTERNAL_ORIGIN, and the test double wins while set', async () => {
+  it('is off without AI_STUDIO_INTERNAL_ORIGIN', async () => {
     expect(await getTriageAi().analyse(inputOf(), { userId: 'pm-1' })).toEqual({
       ok: false,
       reason: 'AI_OFF',
       message: 'AI triage is not set up on this server.',
     })
-    const fake = {
-      analyse: () =>
-        Promise.resolve({ ok: true as const, model: 'fake/m', promptVersion: 'p', output: {} }),
-      keys: () => Promise.resolve({ ok: false as const, message: 'off' }),
-      compare: () =>
-        Promise.resolve({
-          ok: true as const,
-          model: 'fake/m',
-          promptVersion: 'p',
-          output: { verdicts: [] },
-        }),
-    }
-    setTriageAiForTests(fake)
-    expect(getTriageAi()).toBe(fake)
-    setTriageAiForTests(null)
-    expect(getTriageAi()).not.toBe(fake)
   })
 })

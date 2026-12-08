@@ -1168,30 +1168,6 @@ describe("Loading and layout", () => {
         await page.keyboard.press("Escape");
         await page.setViewportSize({ width: 1280, height: 900 });
     });
-
-    it("looks right in dark at 390 px (screenshots only when AS_SHOTS is set)", async () => {
-        if (!shots) return;
-        resetFake();
-        fake.custom = makeCustom("taken-over");
-        history3();
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.emulateMedia({ colorScheme: "dark" });
-        await page.waitForTimeout(400);
-        await visit(editorHash());
-        await editorReady();
-        await focusEditorEnd();
-        await page.keyboard.type('\nconst fs = require("fs");', { delay: 5 });
-        await pwExpect(page.getByTestId("check-state")).toContainText("1 error", { timeout: 8000 });
-        await shot("editor-problems-dark-390");
-        await page.getByRole("button", { name: "Discard changes", exact: true }).click();
-        await page.getByRole("dialog").getByRole("button", { name: "Discard changes", exact: true }).click();
-        await page.getByRole("tab", { name: "History", exact: true }).click();
-        await page.getByTestId("history").getByLabel("Compare code version 1", { exact: true }).check();
-        await page.getByTestId("history").getByLabel("Compare code version 2", { exact: true }).check();
-        await shot("version-diff-dark-390");
-        await page.emulateMedia({ colorScheme: null });
-        await page.setViewportSize({ width: 1280, height: 900 });
-    });
 });
 
 describe("Against the real platform routes", () => {

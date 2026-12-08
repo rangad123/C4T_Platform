@@ -50,7 +50,7 @@ jobs:
         run: npm run typecheck
 
       - name: Unit tests
-        run: npx tsx --test tests/*.test.ts
+        run: npx tsx --test tests/*.test.ts tests/*.test.tsx
 
       - name: Build
         run: npm run build

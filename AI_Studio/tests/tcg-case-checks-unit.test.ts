@@ -37,21 +37,6 @@ describe("the AI is asked for test data, steps and the requirement (schemas)", (
         expect(AnswerSchema.safeParse({ cases: [{ title: "t", priority: "high", type: "automated", steps: [] }] }).success).toBe(false);
     });
 
-    it("the exploration planner's scenarios may carry written steps and test data", () => {
-        const s = PlanSchema.shape.scenarios.element;
-        const ok = s.safeParse({
-            title: "t",
-            description: "d",
-            category: "Cart",
-            expectedResults: ["The total drops by 10%"],
-            caseSteps: [{ action: "Type the code", expected: "It is accepted" }],
-            caseData: [{ field: "Coupon", kind: "boundary", value: "ABCD", missing: false }],
-        });
-        expect(ok.success).toBe(true);
-        expect(ok.success && ok.data.caseSteps?.length).toBe(1);
-        expect(ok.success && ok.data.caseData?.[0]?.kind).toBe("boundary");
-    });
-
     it("keeps a planned idea whose test data rows leave out \"missing\", as the live answers did (MM-LIVE tcgB-rerun1)", () => {
         const s = PlanSchema.shape.scenarios.element;
         // The head of a live planning answer that lost 9 ideas: {"caseData":[{"field":"Page link","kind":"valid","value":"Page 2"}], ...

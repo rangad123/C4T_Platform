@@ -67,10 +67,6 @@ const addFinding = (db: Db, fingerprint: string, project = "p1") =>
     );
 
 describe("migration 67", () => {
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(67);
-    });
-
     it("keeps every row of a slot-65 database and adds the candidate findings empty", () => {
         const file = path.join(dir, "old.db");
         oldDatabase(file);

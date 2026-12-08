@@ -115,19 +115,6 @@ describe("the offer carries it only for work that drives a web browser, and only
         expect(offer("generate", {}).explore).not.toHaveProperty("showBrowser");
         expect(offer("generate", {}, true).env.headless).toBe(true);
     });
-    it("only the exploration dispatch reads the switch: a run's offer never does", () => {
-        const src = path.resolve(__dirname, "../src");
-        const readers: string[] = [];
-        const walk = (d: string) => {
-            for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-                const f = path.join(d, e.name);
-                if (e.isDirectory()) walk(f);
-                else if (f.endsWith(".ts") && /token\??\.showBrowser/.test(fs.readFileSync(f, "utf8"))) readers.push(path.relative(src, f).replaceAll("\\", "/"));
-            }
-        };
-        walk(src);
-        expect(readers.sort()).toEqual(["platform/explore-dispatch.ts"]);
-    });
 });
 
 describe("explore-child: one window, the exploring browser's; its test runs stay hidden", () => {

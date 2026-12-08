@@ -1,7 +1,7 @@
 /**
  * Phone test runs on the right device (round 24, RUN), through the real mobile runner with the fake adb (tests/fixtures/fake-adb.mjs) and a stand-in
  * Taqwright CLI written here: which device a run uses (a ready phone with the app beats the emulator, and no emulator is started then), the screen that
- * opens the app resolved on that device (resolve-activity, the chooser refused in favour of dumpsys package, Windows line ends, a parallel-apps user),
+ * opens the app resolved on that device (resolve-activity, the chooser refused in favour of dumpsys package, a parallel-apps user),
  * pre-flight that stops a run in words, and a failure of the phone itself retried once and then reported as the phone's.
  * Never a real phone or emulator: adb is the fake, the "emulator program" only leaves a mark if anything starts it.
  */
@@ -210,11 +210,6 @@ describe("the screen that opens the app, on the device", () => {
         expect(r.observed[0]!.env.MOBILE_APP_COMPONENT).toBe(`${PKG}/.launcher.SplashAlias`);
         expect(r.log.some((l) => /chooser/.test(l))).toBe(true);
         expect(r.log).toContain(`The app opens with ${PKG}/.launcher.SplashAlias (found by reading the app's description on the phone).`);
-    }, 60_000);
-
-    it("Windows line ends never reach the component", async () => {
-        const r = await run({ devices: "phone", resolve: "crlf" });
-        expect(r.observed[0]!.env.MOBILE_APP_COMPONENT).toBe(`${PKG}/.MainActivity`);
     }, 60_000);
 
     it("an app that is only in the parallel-apps user stops the run before it starts, in words", async () => {

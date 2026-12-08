@@ -1,6 +1,6 @@
 /**
  * Manual test cases and release sign-off through a real platform (real server routes via `inject`, a real database, no model, no browser):
- *  cases (create, edit, delete, JSON import and export, CSV gone with a 410 sentence, caps, limits), releases (the automated snapshot equals what the dashboard
+ *  cases (create, edit, delete, JSON import and export, caps, limits), releases (the automated snapshot equals what the dashboard
  *  says), results, the refused approval with plain reasons, approval after fixing, override with a comment, immutability after sign-off,
  *  reopen and the audit trail, the report page (escaped), API-key protection, per-project isolation, and an issue for a failed check
  *  filed at a local GitHub-shaped receiver. Ports 5710 (receiver).
@@ -220,22 +220,6 @@ describe("import and export", () => {
         const again = await call("POST", `${cases(other)}/import`, { content });
         expect(again.status).toBe(200);
         expect(again.body).toMatchObject({ created: 0, duplicates: 2, total: 2 });
-    });
-
-    it("no longer imports or exports CSV: the test case workbook replaced it (owner 2026-11-20); the old calls answer 410 with that sentence", async () => {
-        const before = (await call("GET", cases(ready))).body.total;
-        const csv = 'title,area,priority,steps\r\n"Login, then logout",Account,critical,"Sign in => The account page opens"\r\n';
-        // Declared as CSV, or CSV text sent without a format (which used to be read as CSV).
-        for (const body of [{ format: "csv", content: csv }, { content: csv }, { content: '"never closed' }]) {
-            const r = await call("POST", `${cases(ready)}/import`, body);
-            expect(r.status, JSON.stringify(body)).toBe(410);
-            expect(r.body.error).toBe("Test cases are no longer imported or exported as CSV files: the test case workbook (.xlsx) replaced them. Import the workbook, or a JSON backup.");
-        }
-        const out = await call("GET", `${cases(ready)}/export?format=csv`);
-        expect(out.status).toBe(410);
-        expect(out.headers["content-type"]).toContain("application/json");
-        expect(out.body.error).toBe("Test cases are no longer imported or exported as CSV files: the test case workbook (.xlsx) replaced them. Export the test cases as JSON instead.");
-        expect((await call("GET", cases(ready))).body.total).toBe(before);
     });
 
     it("imports JSON with steps, reporting the bad rows by position", async () => {

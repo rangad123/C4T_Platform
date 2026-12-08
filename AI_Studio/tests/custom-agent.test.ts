@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Agent } from "../src/agent/agent.js";
-import { parseAgentArgs, USAGE, type AgentConfig } from "../src/agent/config.js";
+import { parseAgentArgs, type AgentConfig } from "../src/agent/config.js";
 import { describeCapabilities } from "../src/agent/capabilities.js";
 import { memoryLogger } from "../src/agent/log.js";
 import { loadConfig } from "../src/config.js";
@@ -118,9 +118,7 @@ describe("the agent's command line", () => {
         // the existing options are untouched
         expect(parseAgentArgs([...base, "--allow-app", "calc.exe"], {})).toMatchObject({ kind: "run", config: { allowApps: ["calc.exe"] } });
     });
-    it("is accepted but no longer in the help (the Settings switch decides); what the agent reports about itself still says so", () => {
-        expect(USAGE).not.toMatch(/--allow-custom-scripts/);
-        expect(USAGE).not.toMatch(/AITP_ALLOW_CUSTOM_SCRIPTS/);
+    it("what the agent reports about itself says whether hand-written scripts are allowed", () => {
         expect(describeCapabilities({ os: "linux", arch: "x64", node: "v24", browsers: ["chromium"], customScripts: true })).toMatch(/hand-written scripts: allowed/);
         expect(describeCapabilities({ os: "linux", arch: "x64", node: "v24", browsers: ["chromium"] })).not.toMatch(/hand-written/);
     });
@@ -196,9 +194,8 @@ describe("an agent started with --allow-custom-scripts", () => {
         await fake?.stop();
     });
 
-    it("reports the capability, and no longer warns about a flag that the Settings switch replaced", () => {
+    it("reports the capability", () => {
         expect(fake.hellos[0]!.capabilities.customScripts).toBe(true);
-        expect(a.lines.join("\n")).not.toMatch(/--allow-custom-scripts/);
     });
 
     it("runs a custom script, with a helper written next to it", async () => {

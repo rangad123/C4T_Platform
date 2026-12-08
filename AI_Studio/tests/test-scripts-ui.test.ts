@@ -1,8 +1,8 @@
 /**
  * The Test scripts place in a real browser against a real platform (port 8798, no AI, nothing runs): the scripts list with its
- * columns (ID, Test script, DSL | Code, Requirement, Status) and actions (Import, Run, New test script, more), the New test script
- * menu (no recording, no phone exploring), DSL | Code opening those tabs of the workbench (DSL and Code first), an old Test cases
- * link with a status landing on the scripts list, a draft reaching its review, the empty states by kind of project, and the
+ * columns (ID, Test script, DSL | Code, Requirement, Status) and actions (Import, Run, New test script, more), DSL | Code opening
+ * those tabs of the workbench (DSL and Code first), an old Test cases link with a status landing on the scripts list, a draft
+ * reaching its review, the empty states by kind of project, and the
  * "Generate test scripts using AI" card on the Test cases page when that page renders it. Requires `web/dist` (vite build).
  *
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/test-scripts-ui.test.ts
@@ -141,18 +141,6 @@ describe("the Test scripts list", () => {
         await pwExpect(headerRun).toHaveCount(1);
     });
 
-    it("offers the ways to write a script: no recording, no phone exploring, no second Import or Generate", async () => {
-        await page.getByRole("button", { name: "New test script", exact: true }).click();
-        for (const name of ["Describe it", "Build steps by hand", "Write it as text", "Write code"]) await pwExpect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
-        // Import is the list's own button, and the AI writes scripts from test cases on Test cases.
-        await pwExpect(page.getByRole("menuitem", { name: /Import/ })).toHaveCount(0);
-        await pwExpect(page.getByRole("menuitem", { name: /Generate from test cases/ })).toHaveCount(0);
-        await pwExpect(page.getByRole("menuitem", { name: "Record it in a browser" })).toHaveCount(0);
-        await pwExpect(page.getByRole("menuitem", { name: /phone app/ })).toHaveCount(0);
-        if (shots) await page.screenshot({ path: path.join(shots, "new-test-script-menu.png") });
-        await page.keyboard.press("Escape");
-    });
-
     it("opens a script on its DSL tab or its Code tab, the first two tabs of the workbench", async () => {
         await row("Home page opens").getByRole("link", { name: "DSL of WEB-001", exact: true }).click();
         await pwExpect(page).toHaveURL(new RegExp(`#/tests/${ids.home}/text$`));
@@ -274,12 +262,5 @@ describe("Generate test scripts using AI", () => {
         await pwExpect(card.getByRole("button", { name: "Generate test scripts" })).toBeDisabled();
         await pwExpect(card).toContainText(`Test scripts cannot be generated with AI: ${NO_AI_KEY}`);
         if (shots) await card.screenshot({ path: path.join(shots, "generate-scripts-card.png") });
-    });
-
-    it("is offered only on Test cases: the New test script menu does not repeat it", async () => {
-        await page.goto(`${BASE}/#/projects/${code}/scripts`);
-        await page.getByRole("button", { name: "New test script", exact: true }).click();
-        await pwExpect(page.getByRole("menuitem", { name: /Generate from test cases/ })).toHaveCount(0);
-        await page.keyboard.press("Escape");
     });
 });
