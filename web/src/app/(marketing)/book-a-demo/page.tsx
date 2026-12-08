@@ -7,7 +7,7 @@ import { CONTACT_FORM, CONTACT_PAGE } from '@/content'
 import { dialCodeOptions } from '@/lib/geo/source'
 import { submitLead } from './actions'
 
-const PATH = '/contact'
+const PATH = '/book-a-demo'
 
 export const metadata: Metadata = buildMetadata(PATH)
 
@@ -83,6 +83,7 @@ export default function ContactPage() {
           title={CONTACT_FORM.title}
           submitLabel={CONTACT_FORM.submitLabel}
           teamSizes={CONTACT_FORM.teamSizes}
+          heardAboutOptions={CONTACT_FORM.heardAboutOptions}
           success={CONTACT_FORM.success}
           dialCodeOptions={dialCodeOptions()}
         />

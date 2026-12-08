@@ -275,7 +275,7 @@ export const COMPANY_SECTIONS = {
   },
 } as const satisfies Record<string, SectionCopy>
 
-/** Hero CTA pairs, per page. All land on /contact. */
+/** Hero CTA pairs, per page. All land on /book-a-demo. */
 export const COMPANY_CTAS = {
   about: { primary: 'Book a demo', secondary: 'Start a pilot' },
   careers: { primary: 'See open roles', secondary: 'Talk to an engineer' },
@@ -297,6 +297,6 @@ export const CAREERS_PANELS = {
      * README map — content.md's `/testers` section was cut — so it stays on
      * Contact rather than pointing at a redirect.
      */
-    href: '/contact',
+    href: '/book-a-demo',
   },
 } as const

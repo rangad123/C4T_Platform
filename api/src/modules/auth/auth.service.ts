@@ -5,6 +5,7 @@ import {
   OrganisationStatus,
   TesterStatus,
   PasswordAlgo,
+  FileScope,
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { verifyTesterOnEmailConfirmed } from '../testers/testers.service.js'
@@ -35,6 +36,9 @@ import {
 } from '../../lib/errors.js'
 import { sendMail, verificationEmail, passwordResetEmail } from '../../lib/mailer.js'
 import { logger } from '../../lib/logger.js'
+import { buildStorageKey, deleteObject, putObject } from '../../lib/storage.js'
+import { env } from '../../config/env.js'
+import { decodeResume } from '../../lib/tester-signup.js'
 import type { RegisterInput, CompleteInvitationInput, LoginInput } from './auth.schema.js'
 
 const MAX_FAILED_LOGINS = 8
@@ -185,67 +189,102 @@ export async function register(
 
   const passwordHash = await hashPassword(input.password)
 
-  const userId = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        email: input.email,
-        passwordHash,
-        role: input.intendedRole,
-        status: UserStatus.PENDING,
-        firstName: input.firstName,
-        lastName: input.lastName ?? null,
-        phone: input.phone ?? null,
-        countryCode: input.countryCode ?? null,
-      },
-      select: { id: true },
-    })
+  // A tester's resume is stored before the account exists, so a refused file
+  // creates nothing. The schema already made it required for a tester.
+  let resume: { storageKey: string; name: string; mimeType: string; sizeBytes: number } | null =
+    null
+  if (input.intendedRole === Role.TESTER && input.resume) {
+    const { bytes, mimeType } = decodeResume(input.resume)
+    const storageKey = buildStorageKey(FileScope.TESTER_DOCUMENT, input.resume.name)
+    await putObject(storageKey, bytes, mimeType)
+    resume = { storageKey, name: input.resume.name, mimeType, sizeBytes: bytes.length }
+  }
 
-    // A CUSTOMER registration also creates the organisation and makes the
-    // registrant its owner (§2.4).
-    if (input.intendedRole === Role.CUSTOMER && input.organisationName) {
-      const base = slugify(input.organisationName) || 'org'
-      let slug = base
-      for (
-        let i = 2;
-        await tx.organisation.findUnique({ where: { slug }, select: { id: true } });
-        i++
-      ) {
-        slug = `${base}-${i}`
-      }
-
-      const org = await tx.organisation.create({
+  const userId = await prisma
+    .$transaction(async (tx) => {
+      const user = await tx.user.create({
         data: {
-          name: input.organisationName,
-          slug,
-          status: OrganisationStatus.PENDING,
-          contactEmail: input.email,
+          email: input.email,
+          passwordHash,
+          role: input.intendedRole,
+          status: UserStatus.PENDING,
+          firstName: input.firstName,
+          lastName: input.lastName ?? null,
+          phone: input.phone ?? null,
+          countryCode: input.countryCode ?? null,
         },
         select: { id: true },
       })
 
-      await tx.organisationMember.create({
-        data: {
-          organisationId: org.id,
-          userId: user.id,
-          orgRole: OrgMemberRole.OWNER,
-          joinedAt: new Date(),
-        },
-      })
-    }
+      // A CUSTOMER registration also creates the organisation and makes the
+      // registrant its owner (§2.4).
+      if (input.intendedRole === Role.CUSTOMER && input.organisationName) {
+        const base = slugify(input.organisationName) || 'org'
+        let slug = base
+        for (
+          let i = 2;
+          await tx.organisation.findUnique({ where: { slug }, select: { id: true } });
+          i++
+        ) {
+          slug = `${base}-${i}`
+        }
 
-    // A TESTER registration opens an application for Admin review (§2.2).
-    if (input.intendedRole === Role.TESTER) {
-      await tx.testerProfile.create({
-        data: {
-          userId: user.id,
-          status: TesterStatus.PENDING,
-          countryCode: input.countryCode ?? null,
-        },
-      })
-    }
+        const org = await tx.organisation.create({
+          data: {
+            name: input.organisationName,
+            slug,
+            status: OrganisationStatus.PENDING,
+            contactEmail: input.email,
+          },
+          select: { id: true },
+        })
 
-    return user.id
-  })
+        await tx.organisationMember.create({
+          data: {
+            organisationId: org.id,
+            userId: user.id,
+            orgRole: OrgMemberRole.OWNER,
+            joinedAt: new Date(),
+          },
+        })
+      }
+
+      // A TESTER registration opens an application for Admin review (§2.2).
+      if (input.intendedRole === Role.TESTER) {
+        const resumeFile = resume
+          ? await tx.fileObject.create({
+              data: {
+                scope: FileScope.TESTER_DOCUMENT,
+                storageKey: resume.storageKey,
+                driver: env.STORAGE_DRIVER,
+                originalName: resume.name,
+                mimeType: resume.mimeType,
+                sizeBytes: resume.sizeBytes,
+                uploadedById: user.id,
+                isComplete: true,
+              },
+              select: { id: true },
+            })
+          : null
+        await tx.testerProfile.create({
+          data: {
+            userId: user.id,
+            status: TesterStatus.PENDING,
+            countryCode: input.countryCode ?? null,
+            linkedinUrl: input.linkedinUrl ?? null,
+            resumeFileId: resumeFile?.id ?? null,
+          },
+        })
+      }
+
+      return user.id
+    })
+    .catch(async (err: unknown) => {
+      // A refused account (say a second click with the same email) must not
+      // leave its stored resume behind with nothing pointing at it.
+      if (resume) await deleteObject(resume.storageKey).catch(() => undefined)
+      throw err
+    })
 
   await sendVerificationEmail(userId, input.email)
 

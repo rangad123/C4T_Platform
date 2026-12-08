@@ -10,7 +10,7 @@ export const runtime = 'nodejs'
  * `/app/tester/upload` — a tester uploads one file.
  *
  * The same three-step presign dance `bugs/upload` does, but for the scopes a
- * tester needs outside a bug report: their avatar and their signed NDA. It is
+ * tester needs outside a bug report: their avatar, signed NDA and resume. It is
  * a Route Handler rather than a Server Action because Server Actions cap
  * request bodies far below a useful file size, and it proxies rather than
  * letting the browser call the API directly because the session cookie is
@@ -32,6 +32,7 @@ export const runtime = 'nodejs'
 const SCOPES = {
   avatar: 'AVATAR',
   nda: 'TESTER_DOCUMENT',
+  resume: 'TESTER_DOCUMENT',
 } as const
 
 /** Matches the API's own `UPLOAD_MAX_BYTES` default. */
@@ -41,7 +42,15 @@ const MAX_BYTES = 52_428_800
 const ALLOWED: Record<keyof typeof SCOPES, readonly string[]> = {
   avatar: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
   nda: ['application/pdf'],
+  resume: [
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ],
 }
+
+/** A resume has the API's own smaller limit (`RESUME_MAX_BYTES`). */
+const RESUME_MAX_BYTES = 5 * 1024 * 1024
 
 export async function POST(request: Request): Promise<Response> {
   const user = await getUser()
@@ -65,6 +74,10 @@ export async function POST(request: Request): Promise<Response> {
     return NextResponse.json({ error: 'That file is larger than the 50MB limit.' }, { status: 400 })
   }
 
+  if (scopeKey === 'resume' && file.size > RESUME_MAX_BYTES) {
+    return NextResponse.json({ error: 'Your resume has to be 5 MB or smaller.' }, { status: 400 })
+  }
+
   const mimeType = file.type || 'application/octet-stream'
   if (!ALLOWED[scopeKey].includes(mimeType)) {
     return NextResponse.json(
@@ -72,7 +85,9 @@ export async function POST(request: Request): Promise<Response> {
         error:
           scopeKey === 'nda'
             ? 'The signed NDA has to be a PDF.'
-            : 'Use a PNG, JPEG, WebP or GIF image.',
+            : scopeKey === 'resume'
+              ? 'Your resume has to be a PDF, DOC or DOCX file.'
+              : 'Use a PNG, JPEG, WebP or GIF image.',
       },
       { status: 400 },
     )

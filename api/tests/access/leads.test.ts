@@ -51,7 +51,7 @@ const validLead = {
   teamSize: '51–500',
   message: 'We ship an LLM assistant and need help testing it.',
   marketingConsent: true,
-  sourcePath: '/contact',
+  sourcePath: '/book-a-demo',
 }
 
 describe('POST /v1/leads — public submission', () => {
@@ -100,6 +100,32 @@ describe('POST /v1/leads — public submission', () => {
 
     // Neither reached the database.
     expect(await prisma.lead.count({ where: { email: 'huge@example.com' } })).toBe(0)
+  })
+
+  it('keeps "Where did you hear about us?" and refuses an answer outside the list', async () => {
+    // Its own rate-limit bucket (see `leadLimiter`), so these three posts do
+    // not use up the shared one the other tests in this file submit from.
+    const post = () => supertest(testApp()).post('/v1/leads').set('x-c4t-client-ip', '203.0.113.27')
+    const answered = await post().send({
+      ...validLead,
+      email: 'heard@example.com',
+      heardAbout: 'Google Ads',
+    })
+    expect(answered.status).toBe(201)
+    const stored = await prisma.lead.findUnique({ where: { id: answered.body.data.id as string } })
+    expect(stored?.heardAbout).toBe('Google Ads')
+
+    // Optional: a lead without an answer is still taken.
+    const unanswered = await post().send({ ...validLead, email: 'unheard@example.com' })
+    expect(unanswered.status).toBe(201)
+
+    const invented = await post().send({
+      ...validLead,
+      email: 'invented@example.com',
+      heardAbout: 'A billboard',
+    })
+    expect(invented.status).toBe(422)
+    expect(await prisma.lead.count({ where: { email: 'invented@example.com' } })).toBe(0)
   })
 
   it('requires the fields a salesperson needs to make contact', async () => {

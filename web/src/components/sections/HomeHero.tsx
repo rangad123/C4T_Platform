@@ -37,9 +37,9 @@ export function HomeHero({ priority = true }: { priority?: boolean }) {
       titleHighlight={HOME_HERO.titleHighlight}
       description={HOME_HERO.description}
       primaryCta={HOME_HERO.primaryCta}
-      primaryHref="/contact"
+      primaryHref="/book-a-demo"
       secondaryCta={HOME_HERO.secondaryCta}
-      secondaryHref="/contact"
+      secondaryHref="/book-a-demo"
       bullets={[
         '2-week pilot · Fixed scope',
         'Named QA lead on every engagement',

@@ -134,8 +134,8 @@ uploadsRouter.post(
  * pattern every other module uses. An Admin bypasses. A Sub-Admin goes through
  * those same checks, so a file on a bug, project or thread needs the matching
  * read permission and respects `project.scope_to_assigned`, exactly as opening
- * the bug, project or thread itself would; files that belong to no project (a
- * tester's documents, for instance) stay readable to them as before.
+ * the bug, project or thread itself would; a tester's own documents need
+ * `tester.read`, as opening that tester's profile does.
  *
  * Avatars and organisation logos are treated as viewable by any authenticated
  * user: they render unscoped in list rows across the admin panel (a tester
@@ -144,8 +144,9 @@ uploadsRouter.post(
  * those lists for no confidentiality gain — they are profile pictures, not
  * sensitive documents.
  *
- * A file with no matching join row (e.g. TESTER_DOCUMENT, OTHER, or an
- * attachment whose parent was deleted) falls back to uploader-only.
+ * A TESTER_DOCUMENT is the tester's and tester readers' only. A file with no
+ * matching join row (OTHER, or an attachment whose parent was deleted) falls
+ * back to uploader-only, plus staff.
  */
 async function assertCanDownload(
   user: Express.AuthenticatedUser,
@@ -266,8 +267,18 @@ async function assertCanDownload(
     }
   }
 
-  // TESTER_DOCUMENT, OTHER, or an attachment row that no longer resolves —
-  // only the person who uploaded it, or the platform's own staff, may fetch it.
+  /**
+   * A tester's own papers — their resume and signed NDA. The tester, and
+   * staff who may read tester profiles (where these are shown); not every
+   * Sub-Admin, and never another tester or a customer.
+   */
+  if (file.scope === FileScope.TESTER_DOCUMENT) {
+    if (file.uploadedById === user.id || hasPermission(user, PERMISSIONS.TESTER_READ)) return
+    throw new ForbiddenError('You do not have access to this file')
+  }
+
+  // OTHER, or an attachment row that no longer resolves — only the person
+  // who uploaded it, or the platform's own staff, may fetch it.
   if (isAdminSide(user)) return
   if (file.uploadedById !== user.id) {
     throw new ForbiddenError('You do not have access to this file')

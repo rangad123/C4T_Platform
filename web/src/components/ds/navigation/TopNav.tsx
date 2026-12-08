@@ -225,7 +225,7 @@ export function TopNav({
           <Button variant="secondary" size="sm" href="/login">
             Sign in
           </Button>
-          <Button variant="primary" size="sm" href="/contact">
+          <Button variant="primary" size="sm" href="/book-a-demo">
             Book a demo
           </Button>
         </div>
@@ -467,7 +467,7 @@ export function TopNav({
               marginTop: 'var(--space-5)',
             }}
           >
-            <Button variant="primary" fullWidth href="/contact">
+            <Button variant="primary" fullWidth href="/book-a-demo">
               Book a demo
             </Button>
             <Button variant="secondary" fullWidth href="/login">

@@ -22,8 +22,9 @@ import { STATS } from '@/content/stats'
  *    The README's map has neither. The two pages worth keeping — the blog and
  *    case studies — moved under `/company`, which is where the nav points.
  *  - `/book-a-demo` and `/start-a-pilot` were separate conversion pages. The
- *    README makes `/contact` the single destination and the prototype sent both
- *    CTAs there, so they are redirects in `redirects.ts`, not pages.
+ *    README made one page the single destination. It is served at
+ *    `/book-a-demo`, the address its content is about; `/contact` and
+ *    `/start-a-pilot` are redirects to it in `redirects.ts`, not pages.
  *  - `/trust` moved to `/company/trust`, matching the nav.
  *
  * Legal routes are not in the README's map either, but they are linked from the
@@ -69,13 +70,14 @@ export const ROUTES: readonly RouteDef[] = [
   },
 
   // ─── Conversion ────────────────────────────────────────────────────────────
-  // One destination, not three. `/book-a-demo` and `/start-a-pilot` redirect
-  // here; both CTA labels are still used, they just land on the same page.
+  // One destination, not three. `/contact` and `/start-a-pilot` redirect
+  // here; every CTA label is still used, they just land on the same page.
+  // Title and description: content.md §17, the `/book-a-demo` row.
   {
-    path: '/contact',
-    title: 'Contact Crowd4Test',
+    path: '/book-a-demo',
+    title: 'Book a Demo',
     description:
-      'Get in touch about testing services, partnerships, press or support. We reply within one business day.',
+      'See the platform and talk through your testing needs with a QA engineer. 30 minutes, no sales script.',
     group: 'convert',
     priority: 0.7,
   },

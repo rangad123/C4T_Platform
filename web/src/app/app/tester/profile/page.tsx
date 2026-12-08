@@ -48,6 +48,7 @@ import {
   acceptNdaAction,
   savePaymentAccountAction,
   setNdaDocumentAction,
+  setResumeAction,
   setAvatarAction,
   requestPayoutFromProfileAction,
   cancelPayoutRequestFromProfileAction,
@@ -129,6 +130,7 @@ interface ProfileDetail {
   profession: string | null
   ndaAcceptedAt: string | null
   ndaFile: { id: string; originalName: string } | null
+  resumeFile: { id: string; originalName: string } | null
   user: {
     id: string
     email: string
@@ -306,6 +308,12 @@ const NOTICES: Record<string, NoticeCopy> = {
   'avatar-saved': { tone: 'success', message: 'Your profile picture has been updated.' },
   'nda-accepted': { tone: 'success', message: 'Thanks — your NDA acceptance is recorded.' },
   'nda-document-saved': { tone: 'success', message: 'Your signed NDA has been attached.' },
+  'resume-saved': { tone: 'success', message: 'Your resume has been attached.' },
+  'linkedin-invalid': {
+    tone: 'error',
+    message:
+      'Enter your LinkedIn profile URL, like https://www.linkedin.com/in/your-name. Nothing on the form was saved.',
+  },
   'verification-sent': {
     tone: 'success',
     message: 'If that address needs verifying, a new email is on its way.',
@@ -676,8 +684,64 @@ export default async function TesterProfilePage({
         </Panel>
       ) : null}
 
+      {/* New testers give both when they apply; testers who joined earlier
+          are reminded here rather than blocked. */}
+      {!profile.resumeFile || !profile.linkedinUrl ? (
+        <Panel
+          title="Add your resume and LinkedIn profile"
+          description="We ask every tester for both. Add what is missing so we can review your profile."
+        >
+          <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+            {!profile.resumeFile ? (
+              <Button
+                href={`${PROFILE_PATH}?section=about&edit=resume`}
+                variant="primary"
+                size="sm"
+                iconLeft="upload"
+              >
+                Upload resume
+              </Button>
+            ) : null}
+            {!profile.linkedinUrl ? (
+              <Button
+                href={`${PROFILE_PATH}?section=about&edit=about`}
+                variant="secondary"
+                size="sm"
+                iconLeft="link-2"
+              >
+                Add LinkedIn profile
+              </Button>
+            ) : null}
+          </div>
+        </Panel>
+      ) : null}
+
       {section === 'about' ? (
         <>
+          <Modal
+            open={edit === 'resume'}
+            closedHref={`${PROFILE_PATH}?section=about`}
+            title={profile.resumeFile ? 'Replace resume' : 'Upload resume'}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+              <SingleFileUpload
+                endpoint="/app/tester/upload"
+                scope="resume"
+                accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                label={profile.resumeFile ? 'Replace resume' : 'Upload resume'}
+                onUploaded={setResumeAction}
+                currentName={profile.resumeFile?.originalName ?? null}
+              />
+              <Muted>PDF, DOC or DOCX, up to 5 MB.</Muted>
+              {/* The upload itself is the save, as with the photo and NDA. */}
+              <div>
+                <Button href={`${PROFILE_PATH}?section=about`} variant="ghost">
+                  Done
+                </Button>
+              </div>
+            </div>
+          </Modal>
+
           <Modal
             open={edit === 'photo'}
             closedHref={`${PROFILE_PATH}?section=about`}
@@ -720,14 +784,24 @@ export default async function TesterProfilePage({
             title="About you"
             description="Shown to project owners considering you for an invite."
             actions={
-              <Button
-                href={`${PROFILE_PATH}?section=about&edit=about`}
-                variant="primary"
-                size="sm"
-                iconLeft="pencil"
-              >
-                Edit
-              </Button>
+              <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+                <Button
+                  href={`${PROFILE_PATH}?section=about&edit=resume`}
+                  variant="secondary"
+                  size="sm"
+                  iconLeft="upload"
+                >
+                  {profile.resumeFile ? 'Replace resume' : 'Upload resume'}
+                </Button>
+                <Button
+                  href={`${PROFILE_PATH}?section=about&edit=about`}
+                  variant="primary"
+                  size="sm"
+                  iconLeft="pencil"
+                >
+                  Edit
+                </Button>
+              </div>
             }
           >
             {/*
@@ -796,6 +870,18 @@ export default async function TesterProfilePage({
                   { label: 'Phone', value: orDash(profile.user.phone) },
                   { label: 'Skype', value: orDash(profile.skype) },
                   { label: 'LinkedIn', value: orDash(profile.linkedinUrl) },
+                  {
+                    label: 'Resume',
+                    value: profile.resumeFile ? (
+                      <DownloadLink
+                        fileId={profile.resumeFile.id}
+                        name={profile.resumeFile.originalName}
+                        basePath="/app/tester/download"
+                      />
+                    ) : (
+                      'Not uploaded'
+                    ),
+                  },
                   { label: 'Profession', value: orDash(profile.profession) },
                   { label: 'Years of experience', value: orDash(profile.experienceYears) },
                   { label: 'Looking for', value: profile.lookingFor ?? 'Not saying' },
@@ -913,7 +999,11 @@ export default async function TesterProfilePage({
                     defaultValue={profile.skype ?? ''}
                   />
                 </Field>
-                <Field label="LinkedIn" htmlFor="linkedinUrl" hint="Full URL, or leave blank.">
+                <Field
+                  label="LinkedIn"
+                  htmlFor="linkedinUrl"
+                  hint="Your profile URL, like https://www.linkedin.com/in/your-name."
+                >
                   <Input
                     id="linkedinUrl"
                     name="linkedinUrl"

@@ -45,6 +45,7 @@ interface LeadDetail {
   company: string
   teamSize: string | null
   message: string | null
+  heardAbout: string | null
   marketingConsent: boolean
   status: string
   notes: string | null
@@ -304,6 +305,9 @@ export default async function LeadDetailPage({
                 />
               ) : null}
               {lead.teamSize ? <DetailRow label="Team size" value={lead.teamSize} /> : null}
+              {lead.heardAbout ? (
+                <DetailRow label="Heard about us" value={lead.heardAbout} />
+              ) : null}
               <DetailRow
                 label="Marketing consent"
                 value={lead.marketingConsent ? 'Opted in' : 'Declined'}

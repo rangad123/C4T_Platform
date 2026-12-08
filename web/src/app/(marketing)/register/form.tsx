@@ -7,6 +7,7 @@ import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Icon } from '@/components/ds/core/Icon'
 import { AuthDivider, GoogleButton } from '@/components/auth/GoogleButton'
 import { registerAction } from '@/lib/auth/register-actions'
+import { ResumeInput } from '@/components/auth/ResumeInput'
 
 /**
  * Self-registration. `/register`
@@ -51,6 +52,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   password_short: 'Use a password of at least 12 characters.',
   password_mismatch: 'Those two passwords don’t match.',
   organisation_required: 'Enter your company name.',
+  tester_details_required: 'Add your LinkedIn profile URL and upload your resume to apply.',
+  resume_too_large: 'Your resume has to be 5 MB or smaller.',
   email_taken: 'An account with this email already exists. Sign in instead.',
   network: 'Could not reach the sign-up service. Check your connection and retry.',
   validation_error: 'Some details need fixing. Check the form and try again.',
@@ -70,6 +73,7 @@ export default async function RegisterForm({
     firstName?: string
     lastName?: string
     organisationName?: string
+    linkedinUrl?: string
     next?: string
   }>
 } = {}) {
@@ -83,6 +87,7 @@ export default async function RegisterForm({
         firstName: undefined,
         lastName: undefined,
         organisationName: undefined,
+        linkedinUrl: undefined,
         next: undefined,
       }
   const role: SignUpRole | null =
@@ -366,6 +371,7 @@ function SignUpForm({
     firstName?: string
     lastName?: string
     organisationName?: string
+    linkedinUrl?: string
     next?: string
   }
 }) {
@@ -524,6 +530,29 @@ function SignUpForm({
               iconLeft="building-2"
             />
           </Field>
+        ) : null}
+
+        {/* A tester applies with both; reviewers read them before approving. The
+            file is not echoed back after a failed submission (a browser cannot
+            refill a file input), so it is picked again. */}
+        {role === 'tester' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-4)' }}>
+            <Field label="LinkedIn profile" htmlFor="linkedinUrl" required>
+              <Input
+                id="linkedinUrl"
+                name="linkedinUrl"
+                type="url"
+                required
+                maxLength={255}
+                defaultValue={params.linkedinUrl ?? ''}
+                placeholder="https://www.linkedin.com/in/your-name"
+                iconLeft="link-2"
+              />
+            </Field>
+            <Field label="Resume" htmlFor="resume" required hint="PDF, DOC or DOCX, up to 5 MB.">
+              <ResumeInput />
+            </Field>
+          </div>
         ) : null}
 
         {/*

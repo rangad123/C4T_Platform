@@ -22,6 +22,9 @@ import { currentAuthHeaders } from './request-context'
 
 const ALLOWED_ROLES = new Set(['CUSTOMER', 'TESTER'])
 
+/** The API's resume limit (`RESUME_MAX_BYTES`), checked here first to say so plainly. */
+const RESUME_MAX_BYTES = 5 * 1024 * 1024
+
 /** Field-level errors from the API, flattened for the query string. */
 interface ApiValidationDetail {
   field?: string
@@ -51,6 +54,10 @@ export async function registerAction(formData: FormData): Promise<void> {
   const acceptedTerms = formString(formData, 'acceptedTerms') === 'on'
   const next = formTrimmed(formData, 'next')
   const honeypot = formTrimmed(formData, 'honeypot')
+  // A tester's application carries both; the API refuses one without them.
+  const linkedinUrl = formTrimmed(formData, 'linkedinUrl')
+  const resumeEntry = formData.get('resume')
+  const resume = resumeEntry instanceof File && resumeEntry.size > 0 ? resumeEntry : null
 
   // Someone completing a team invitation joins the inviting organisation once
   // they accept it — they must not also be forced to create a new one of
@@ -75,6 +82,7 @@ export async function registerAction(formData: FormData): Promise<void> {
     firstName,
     lastName,
     organisationName,
+    linkedinUrl,
     next,
   }
 
@@ -100,6 +108,12 @@ export async function registerAction(formData: FormData): Promise<void> {
   if (role === 'CUSTOMER' && !organisationName && !joiningViaInvitation) {
     backToForm({ ...echo, error: 'organisation_required' })
   }
+  if (role === 'TESTER' && (!linkedinUrl || !resume)) {
+    backToForm({ ...echo, error: 'tester_details_required' })
+  }
+  if (role === 'TESTER' && resume && resume.size > RESUME_MAX_BYTES) {
+    backToForm({ ...echo, error: 'resume_too_large' })
+  }
 
   let response: Response
   try {
@@ -114,6 +128,15 @@ export async function registerAction(formData: FormData): Promise<void> {
         intendedRole: role,
         ...(role === 'CUSTOMER' && organisationName ? { organisationName } : {}),
         ...(joiningViaInvitation ? { joiningViaInvitation: true } : {}),
+        ...(role === 'TESTER' && resume
+          ? {
+              linkedinUrl,
+              resume: {
+                name: resume.name,
+                data: Buffer.from(await resume.arrayBuffer()).toString('base64'),
+              },
+            }
+          : {}),
         acceptedTerms: true,
       }),
       cache: 'no-store',
@@ -124,6 +147,7 @@ export async function registerAction(formData: FormData): Promise<void> {
 
   if (!response.ok) {
     let code = 'failed'
+    let detail: string | undefined
     try {
       const body = (await response.json()) as {
         error?: { code?: string; message?: string; details?: ApiValidationDetail[] }
@@ -133,12 +157,13 @@ export async function registerAction(formData: FormData): Promise<void> {
       // A 422 carries per-field detail; surface the first one rather than a
       // generic "validation failed", which tells the user nothing actionable.
       const first = body?.error?.details?.[0]
-      if (response.status === 422 && first?.message) {
-        backToForm({ ...echo, error: 'field', detail: first.message })
-      }
+      if (response.status === 422 && first?.message) detail = first.message
     } catch {
       // Not JSON — keep the generic code.
     }
+    // Outside the try: `redirect` works by throwing, and the catch above
+    // used to swallow it, so the field detail never reached the form.
+    if (detail) backToForm({ ...echo, error: 'field', detail })
     backToForm({ ...echo, error: code })
   }
 

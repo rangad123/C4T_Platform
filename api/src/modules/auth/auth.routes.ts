@@ -20,13 +20,8 @@ import {
 
 export const authRouter = Router()
 
-authRouter.post(
-  '/register',
-  authIpLimiter,
-  authLimiter,
-  validate({ body: registerSchema }),
-  controller.register,
-)
+// authIpLimiter for this route runs in app.ts, ahead of its larger body parser.
+authRouter.post('/register', authLimiter, validate({ body: registerSchema }), controller.register)
 /**
  * §42 — the invitation link: preview it, then set a password and details,
  * which signs the person in. POST rather than GET so the token stays out of

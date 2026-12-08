@@ -14,6 +14,12 @@ const nextConfig: NextConfig = {
      * with room for the multipart framing around it.
      */
     proxyClientMaxBodySize: '60mb',
+    /**
+     * A tester's sign-up form carries their resume (up to 5MB) through the
+     * register Server Action, past the 1MB default. Other actions still never
+     * carry files; uploads go through the Route Handlers.
+     */
+    serverActions: { bodySizeLimit: '6mb' },
   },
 
   /**

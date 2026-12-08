@@ -3,6 +3,7 @@ import { phoneField } from '../../lib/phone.js'
 import { passwordField as password } from '../../lib/password-policy.js'
 import { Role } from '@prisma/client'
 import { ISO_COUNTRY_CODES } from '../../lib/iso-countries.js'
+import { linkedinUrlField, resumeUploadField } from '../../lib/tester-signup.js'
 
 const email = z.string().trim().toLowerCase().email('Enter a valid email address').max(255)
 
@@ -48,6 +49,9 @@ export const registerSchema = z
      * one of their own, so `organisationName` is not required here.
      */
     joiningViaInvitation: z.boolean().optional(),
+    /** Both required when intendedRole is TESTER; ignored for a customer. */
+    linkedinUrl: linkedinUrlField.optional(),
+    resume: resumeUploadField.optional(),
     acceptedTerms: z.literal(true, {
       errorMap: () => ({ message: 'You must accept the Terms of Use to register' }),
     }),
@@ -60,6 +64,14 @@ export const registerSchema = z
       path: ['organisationName'],
     },
   )
+  .refine((data) => data.intendedRole !== Role.TESTER || !!data.linkedinUrl, {
+    message: 'Add your LinkedIn profile URL',
+    path: ['linkedinUrl'],
+  })
+  .refine((data) => data.intendedRole !== Role.TESTER || !!data.resume, {
+    message: 'Upload your resume',
+    path: ['resume'],
+  })
 
 /** §42 — the token from a team invitation link. */
 export const invitationTokenSchema = z.object({

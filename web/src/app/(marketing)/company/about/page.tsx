@@ -50,9 +50,9 @@ export default async function AboutPage() {
         title={ABOUT_PAGE.title}
         description={ABOUT_PAGE.description}
         primaryCta={COMPANY_CTAS.about.primary}
-        primaryHref="/contact"
+        primaryHref="/book-a-demo"
         secondaryCta={COMPANY_CTAS.about.secondary}
-        secondaryHref="/contact"
+        secondaryHref="/book-a-demo"
         media={
           <SiteImage
             src={PHOTOS.team.src}

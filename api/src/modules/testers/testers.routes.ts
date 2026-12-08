@@ -124,6 +124,8 @@ me.put('/skills', validate({ body: skillsSchema }), controller.setSkills)
 me.put('/languages', validate({ body: languagesSchema }), controller.setLanguages)
 me.post('/nda', validate({ body: acceptNdaSchema }), controller.acceptNda)
 me.post('/nda/document', validate({ body: ndaDocumentSchema }), controller.setNdaDocument)
+// Same body as the NDA document: the id of a file the tester just uploaded.
+me.post('/resume', validate({ body: ndaDocumentSchema }), controller.setResume)
 
 testersRouter.use('/me', me)
 

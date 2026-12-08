@@ -63,6 +63,21 @@ function blankToNull(value: string | undefined): string | null {
 /* ─── Public: submit an enquiry ─────────────────────────────────────────────── */
 
 /**
+ * The form's "Where did you hear about us?" answers. Kept in step with
+ * `CONTACT_FORM.heardAboutOptions` in `web/src/content/pages.ts`; anything
+ * else is refused here, so the column only ever holds one of these.
+ */
+export const HEARD_ABOUT_OPTIONS = [
+  'LinkedIn',
+  'Google Ads',
+  'Google Search',
+  'Instagram',
+  'Facebook',
+  'Referral',
+  'Other',
+] as const
+
+/**
  * Mirrors the form in `web/src/components/ds/marketing/ContactForm.tsx`. The web
  * server action validates first for a fast, per-field error response; this is the
  * boundary that actually matters, because the action is not the only thing that
@@ -76,6 +91,7 @@ const createLeadBody = z.object({
   company: z.string().trim().min(1).max(160),
   teamSize: z.string().trim().max(40).optional(),
   message: z.string().trim().max(4000).optional(),
+  heardAbout: z.enum(HEARD_ABOUT_OPTIONS).optional(),
   marketingConsent: z.boolean().default(false),
   sourcePath: z.string().trim().max(200).optional(),
   /**
@@ -98,6 +114,7 @@ leadsRouter.post('/', leadLimiter, validate({ body: createLeadBody }), async (re
       company: body.company,
       teamSize: body.teamSize ?? null,
       message: body.message ?? null,
+      heardAbout: body.heardAbout ?? null,
       marketingConsent: body.marketingConsent,
       sourcePath: body.sourcePath ?? null,
       status: isSpam ? LeadStatus.SPAM : LeadStatus.NEW,
@@ -153,6 +170,7 @@ const leadSelect = {
   company: true,
   teamSize: true,
   message: true,
+  heardAbout: true,
   marketingConsent: true,
   status: true,
   notes: true,
@@ -248,10 +266,12 @@ leadsRouter.get(
  *
  * No honeypot either: there is no bot on this side of the login.
  */
-const createLeadByAdminBody = createLeadBody.omit({ honeypot: true, sourcePath: true }).extend({
-  status: z.nativeEnum(LeadStatus).optional(),
-  notes: z.string().trim().max(4000).optional(),
-})
+const createLeadByAdminBody = createLeadBody
+  .omit({ honeypot: true, sourcePath: true, heardAbout: true })
+  .extend({
+    status: z.nativeEnum(LeadStatus).optional(),
+    notes: z.string().trim().max(4000).optional(),
+  })
 
 leadsRouter.post(
   '/manual',

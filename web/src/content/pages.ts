@@ -48,9 +48,9 @@ export const AI_TESTING_PAGE = {
     description:
       "AI features fail differently. They're confidently wrong, subtly biased, or fine in English and broken in Hindi. We combine automated evaluation with trained human reviewers to find those failures while you can still fix them.",
     primaryCta: 'Talk to an AI expert',
-    primaryHref: '/contact',
+    primaryHref: '/book-a-demo',
     secondaryCta: 'Start a pilot',
-    secondaryHref: '/contact',
+    secondaryHref: '/book-a-demo',
   } satisfies PageHero,
 
   /** Also the stat band on every AI detail page. */
@@ -183,9 +183,9 @@ export const SERVICES_PAGE = {
     description:
       'No tool to buy. No team to hire. A named QA lead, a scoped plan, and results in your tracker.',
     primaryCta: 'Book a demo',
-    primaryHref: '/contact',
+    primaryHref: '/book-a-demo',
     secondaryCta: 'Start a pilot',
-    secondaryHref: '/contact',
+    secondaryHref: '/book-a-demo',
   } satisfies PageHero,
 
   models: [
@@ -237,7 +237,7 @@ export const PLATFORM_PAGE = {
     description:
       'Our platform runs the AI side of the work and coordinates the human side. Your team sees one pipeline, one set of results, one number that says whether you’re ready to ship.',
     primaryCta: 'Book a demo',
-    primaryHref: '/contact',
+    primaryHref: '/book-a-demo',
     secondaryCta: 'See pricing',
     secondaryHref: '/pricing',
   } satisfies PageHero,
@@ -297,9 +297,9 @@ export const PRICING_PAGE = {
     description:
       "You shouldn't have to sign an annual contract to find out whether a QA partner is any good. Start with a pilot on one release.",
     primaryCta: 'Start a pilot',
-    primaryHref: '/contact',
+    primaryHref: '/book-a-demo',
     secondaryCta: 'Book a demo',
-    secondaryHref: '/contact',
+    secondaryHref: '/book-a-demo',
   } satisfies PageHero,
 
   components: [
@@ -329,7 +329,7 @@ export const PRICING_PAGE = {
       price: 'Fixed',
       period: 'per release',
       cta: 'Start a pilot',
-      href: '/contact',
+      href: '/book-a-demo',
       featuresLabel: 'Includes',
       features: [
         'One release, fixed scope, fixed price',
@@ -347,7 +347,7 @@ export const PRICING_PAGE = {
       price: 'Scoped',
       period: 'per cycle',
       cta: 'Book a demo',
-      href: '/contact',
+      href: '/book-a-demo',
       badge: 'Most chosen',
       highlighted: true,
       featuresLabel: 'Everything in Pilot, plus',
@@ -367,7 +367,7 @@ export const PRICING_PAGE = {
       price: 'Custom',
       period: '',
       cta: 'Talk to sales',
-      href: '/contact',
+      href: '/book-a-demo',
       featuresLabel: 'Everything in Growth, plus',
       features: [
         'Dedicated testing team who learn your product',
@@ -419,7 +419,7 @@ export const PRICING_PAGE = {
   ] satisfies readonly Faq[],
 } as const
 
-/* ─── /contact ─────────────────────────────────────────────────────────────── */
+/* ─── /book-a-demo ──────────────────────────────────────────────────────────── */
 
 export const CONTACT_PAGE = {
   eyebrow: 'Book a demo',
@@ -489,7 +489,7 @@ export const HUB_SECTIONS = {
   aiServices: {
     eyebrow: 'Services',
     title: 'Every AI failure mode, covered.',
-    action: { label: 'Talk to an AI expert', href: '/contact' },
+    action: { label: 'Talk to an AI expert', href: '/book-a-demo' },
   },
   servicesChoose: {
     eyebrow: 'Choose by need',
@@ -512,7 +512,7 @@ export const HUB_SECTIONS = {
   platformModules: {
     eyebrow: 'Modules',
     title: 'Everything in the platform.',
-    action: { label: 'Book a demo', href: '/contact' },
+    action: { label: 'Book a demo', href: '/book-a-demo' },
   },
   platformIntegrations: {
     eyebrow: 'Integrations',
@@ -583,6 +583,20 @@ export const CONTACT_FORM = {
   },
   /** Team-size options. Numbers use the true en dash, per the copy rules. */
   teamSizes: ['1–50', '51–500', '501–5,000', '5,000+'],
+  /**
+   * "Where did you hear about us?" answers. The API accepts only these
+   * (`HEARD_ABOUT_OPTIONS` in `api/src/modules/leads/leads.routes.ts`); change
+   * both together.
+   */
+  heardAboutOptions: [
+    'LinkedIn',
+    'Google Ads',
+    'Google Search',
+    'Instagram',
+    'Facebook',
+    'Referral',
+    'Other',
+  ],
 } as const
 
 /* ─── Error pages ──────────────────────────────────────────────────────────── */
@@ -605,7 +619,7 @@ export const NOT_FOUND_PAGE = {
     { label: 'Services', href: '/services' },
     { label: 'Platform', href: '/platform' },
     { label: 'Pricing', href: '/pricing' },
-    { label: 'Contact', href: '/contact' },
+    { label: 'Book a demo', href: '/book-a-demo' },
   ] as readonly { label: string; href: string }[],
 } as const
 

@@ -105,9 +105,9 @@ export default async function CaseStudyPage({ params }: { params: Promise<{ slug
         title={study.headline}
         description={isDraft ? undefined : `How ${study.client} changed the way they release.`}
         primaryCta="Book a demo"
-        primaryHref="/contact"
+        primaryHref="/book-a-demo"
         secondaryCta="Start a pilot"
-        secondaryHref="/contact"
+        secondaryHref="/book-a-demo"
       />
 
       {isDraft ? (

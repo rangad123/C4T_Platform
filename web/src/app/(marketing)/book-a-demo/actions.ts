@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { env } from '@/lib/env'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
 import { visitorAddress } from '@/lib/auth/request-context'
+import { CONTACT_FORM } from '@/content'
 
 /**
  * The demo-request server action.
@@ -69,6 +70,8 @@ const LeadSchema = z.object({
   company: z.string().trim().min(1, 'Enter your company').max(160),
   size: z.string().trim().max(40).optional(),
   message: z.string().trim().max(4000).optional(),
+  // Optional, like team size. The select submits '' for "not answered".
+  heardAbout: z.enum(['', ...CONTACT_FORM.heardAboutOptions] as const).optional(),
   // An unchecked box submits nothing at all, so absence means "no".
   consent: z.literal('on').optional(),
   honeypot: z.string().max(0),
@@ -148,11 +151,12 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
         company: lead.company,
         teamSize: lead.size,
         message: lead.message,
+        heardAbout: lead.heardAbout?.length ? lead.heardAbout : undefined,
         // The checkbox submits the string "on" or nothing at all; the API wants
         // a boolean, and consent is the one field where "absent" must mean "no"
         // rather than "unknown".
         marketingConsent: lead.consent === 'on',
-        sourcePath: '/contact',
+        sourcePath: '/book-a-demo',
       }),
       // A visitor should not watch a spinner because the API is wedged. Ten
       // seconds is generous for a single insert and short enough that the
@@ -201,6 +205,7 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
       email: lead.email,
       company: lead.company,
       teamSize: lead.size,
+      heardAbout: lead.heardAbout,
       marketingConsent: lead.consent === 'on',
       hasMessage: Boolean(lead.message),
       receivedAt: new Date().toISOString(),

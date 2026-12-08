@@ -36,7 +36,7 @@ export function CtaBanner({
   title,
   description,
   primaryCta = 'Book a demo',
-  primaryHref = '/contact',
+  primaryHref = '/book-a-demo',
   secondaryCta,
   secondaryHref,
   note,

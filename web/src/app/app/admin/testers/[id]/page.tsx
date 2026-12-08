@@ -6,6 +6,7 @@ import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
 import { Panel } from '@/components/admin/Panel'
 import { DescriptionList } from '@/components/admin/DescriptionList'
 import { Avatar } from '@/components/admin/Avatar'
+import { DownloadLink } from '@/components/admin/DownloadLink'
 import { CountryFlag } from '@/components/admin/CountryFlag'
 import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
@@ -91,6 +92,8 @@ interface TesterDetail {
   projectsCompletedCount: number
   verifiedAt: string | null
   ndaAcceptedAt: string | null
+  linkedinUrl: string | null
+  resumeFile: { id: string; originalName: string } | null
   createdAt: string
   user: {
     id: string
@@ -905,6 +908,33 @@ export default async function TesterDetailPage({
               items={[
                 { label: 'Email', value: tester.user.email },
                 { label: 'Phone', value: tester.user.phone },
+                {
+                  label: 'LinkedIn',
+                  // A link only when it is an https URL: older profiles may hold
+                  // free text from before the field was checked.
+                  value: tester.linkedinUrl?.startsWith('https://') ? (
+                    <a
+                      href={tester.linkedinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'var(--text-brand)', wordBreak: 'break-all' }}
+                    >
+                      {tester.linkedinUrl}
+                    </a>
+                  ) : (
+                    tester.linkedinUrl
+                  ),
+                },
+                {
+                  label: 'Resume',
+                  value: tester.resumeFile ? (
+                    <DownloadLink
+                      fileId={tester.resumeFile.id}
+                      name={tester.resumeFile.originalName}
+                      basePath="/app/admin/download"
+                    />
+                  ) : null,
+                },
               ]}
             />
           </Panel>

@@ -22,6 +22,7 @@ export default async function RegisterModal({
     firstName?: string
     lastName?: string
     organisationName?: string
+    linkedinUrl?: string
     next?: string
   }>
 }) {

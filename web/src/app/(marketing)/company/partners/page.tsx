@@ -26,9 +26,9 @@ export default function PartnersPage() {
         title={PARTNERS_PAGE.title}
         description={PARTNERS_PAGE.description}
         primaryCta={COMPANY_CTAS.partners.primary}
-        primaryHref="/contact"
+        primaryHref="/book-a-demo"
         secondaryCta={COMPANY_CTAS.partners.secondary}
-        secondaryHref="/contact"
+        secondaryHref="/book-a-demo"
       />
 
       {/* ─── Partnership types ───────────────────────────────────────────── */}
@@ -64,7 +64,7 @@ export default function PartnersPage() {
           tone="inverse"
         />
         <div style={{ marginTop: 40 }}>
-          <Button variant="inverse" iconRight="arrow-right" href="/contact">
+          <Button variant="inverse" iconRight="arrow-right" href="/book-a-demo">
             {COMPANY_CTAS.partners.primary}
           </Button>
         </div>

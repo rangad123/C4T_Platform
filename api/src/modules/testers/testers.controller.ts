@@ -165,6 +165,19 @@ export async function acceptNda(req: Request, res: Response): Promise<void> {
   res.json({ data: result })
 }
 
+export async function setResume(req: Request, res: Response): Promise<void> {
+  const { fileId } = req.body as { fileId: string }
+  const result = await service.setResume(req.user!.id, fileId)
+  await recordAudit({
+    req,
+    action: 'tester.resume_uploaded',
+    entityType: 'TesterProfile',
+    entityId: result.id,
+    after: { fileId },
+  })
+  res.json({ data: result })
+}
+
 export async function setNdaDocument(req: Request, res: Response): Promise<void> {
   const { fileId } = req.body as { fileId: string }
   const result = await service.setNdaDocument(req.user!.id, fileId)

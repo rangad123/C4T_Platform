@@ -51,12 +51,13 @@ const LEGACY_REDIRECTS: Readonly<Record<string, string>> = {
   '/Arvr': '/services/iot-and-ar-vr-testing',
   '/ChatBots': '/ai-testing/chatbot-testing',
   '/Webinar': '/company/blog',
-  '/Owncrowd': '/contact',
+  '/Owncrowd': '/book-a-demo',
   '/Termsandcontion': '/legal/terms',
   '/Privacy': '/legal/privacy',
   '/Faq': '/company/about',
-  // NOT here, deliberately — see note 1. `/Pricing` and `/Contact` differ from
-  // their destinations only by case, so proxy.ts canonicalises them.
+  // NOT here, deliberately — see note 1. `/Pricing` differs from its
+  // destination only by case, so proxy.ts canonicalises it. `/Contact` is
+  // covered by the `/contact` rule below: matching is case-insensitive.
 }
 
 /**
@@ -65,14 +66,19 @@ const LEGACY_REDIRECTS: Readonly<Record<string, string>> = {
  *
  * These are NOT legacy URLs — nothing links to them from the old site. They are
  * here because the copy, the CTAs and content.md all name them, so somebody will
- * type one. A redirect costs nothing and beats a 404 on `/book-a-demo`.
+ * type one. A redirect costs nothing and beats a 404 on `/start-a-pilot`.
  *
  * If the client reinstates any of these sections, delete the entry and add the
  * route back to the registry — in that order, or the rule will shadow the page.
  */
 const UNBUILT_SECTION_REDIRECTS: Readonly<Record<string, string>> = {
-  '/book-a-demo': '/contact',
-  '/start-a-pilot': '/contact',
+  /**
+   * The demo-booking page used to be served at `/contact`, which named it for
+   * something it is not. It moved to `/book-a-demo`; this keeps every old link
+   * and its search ranking.
+   */
+  '/contact': '/book-a-demo',
+  '/start-a-pilot': '/book-a-demo',
   '/trust': '/company/trust',
   '/company': '/company/about',
   '/resources': '/company/blog',
@@ -83,8 +89,8 @@ const UNBUILT_SECTION_REDIRECTS: Readonly<Record<string, string>> = {
   // absent from the README map. All land on the nearest page that does exist.
   '/industries': '/services',
   '/solutions': '/services',
-  '/testers': '/contact',
-  '/bring-your-own-crowd': '/contact',
+  '/testers': '/book-a-demo',
+  '/bring-your-own-crowd': '/book-a-demo',
 }
 
 /**
@@ -137,7 +143,7 @@ export function legacyRedirects(): Redirect[] {
   const CUT_SECTIONS: Readonly<Record<string, string>> = {
     '/industries': '/services',
     '/solutions': '/services',
-    '/testers': '/contact',
+    '/testers': '/book-a-demo',
     '/resources': '/company/blog',
   }
 

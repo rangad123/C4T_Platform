@@ -9,7 +9,7 @@ import { PhoneNumberControls } from '../forms/PhoneNumberControls'
 import type { SelectOption } from '../forms/Select'
 import { Select } from '../forms/Select'
 import { Textarea } from '../forms/Textarea'
-import type { LeadState } from '@/app/(marketing)/contact/actions'
+import type { LeadState } from '@/app/(marketing)/book-a-demo/actions'
 
 export interface ContactFormProps {
   /** The server action. Passed in so this component stays route-agnostic. */
@@ -19,6 +19,8 @@ export interface ContactFormProps {
   submitLabel?: string
   footnote?: string
   teamSizes: readonly string[]
+  /** "Where did you hear about us?" answers. */
+  heardAboutOptions: readonly string[]
   success: { title: string; body: string }
   /**
    * The dial-code picker's options — computed with `dialCodeOptions()`
@@ -63,6 +65,7 @@ export function ContactForm({
   submitLabel = 'Request my demo',
   footnote,
   teamSizes,
+  heardAboutOptions,
   success,
   dialCodeOptions,
 }: ContactFormProps) {
@@ -258,6 +261,16 @@ export function ContactForm({
           <Select id="ts" name="size" placeholder="Select" options={teamSizes} />
         </Field>
       </div>
+
+      <Field label="Where did you hear about us?" htmlFor="ha" error={err.heardAbout}>
+        <Select
+          id="ha"
+          name="heardAbout"
+          placeholder="Select"
+          options={heardAboutOptions}
+          invalid={Boolean(err.heardAbout)}
+        />
+      </Field>
 
       <Field label="What do you need tested?" htmlFor="msg" error={err.message}>
         <Textarea id="msg" name="message" rows={3} invalid={Boolean(err.message)} />

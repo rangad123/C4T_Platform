@@ -1,4 +1,4 @@
-import { type Prisma, BugStatus, TesterStatus, Role, UserStatus } from '@prisma/client'
+import { type Prisma, BugStatus, FileScope, TesterStatus, Role, UserStatus } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { searchTerms } from '../../lib/search.js'
 import { NotFoundError, BadRequestError, ForbiddenError } from '../../lib/errors.js'
@@ -13,6 +13,13 @@ import {
   type AssignmentCandidatesQuery,
 } from './testers.schema.js'
 import { createNotification } from '../notifications/notifications.service.js'
+import {
+  isLinkedInProfileUrl,
+  LINKEDIN_URL_MESSAGE,
+  RESUME_MAX_BYTES,
+  RESUME_TYPE_MESSAGE,
+  resumeTypeFor,
+} from '../../lib/tester-signup.js'
 
 /**
  * A bug that "counts" for the tester who reported it.
@@ -50,6 +57,7 @@ const profileSelect = {
   ndaAcceptedAt: true,
   ndaFileId: true,
   ndaFile: { select: { id: true, originalName: true, mimeType: true, sizeBytes: true } },
+  resumeFile: { select: { id: true, originalName: true, mimeType: true, sizeBytes: true } },
   createdAt: true,
   user: {
     select: {
@@ -566,7 +574,7 @@ async function requireOwnProfile(userId: string) {
     where: { userId },
     // `ndaAcceptedAt` is here so `setNdaDocument` can preserve an existing
     // acceptance timestamp rather than overwriting it with today's date.
-    select: { id: true, status: true, ndaAcceptedAt: true },
+    select: { id: true, status: true, ndaAcceptedAt: true, linkedinUrl: true },
   })
   if (!profile) throw new NotFoundError('Tester profile')
   return profile
@@ -596,6 +604,19 @@ const CLEARABLE_PROFILE_FIELDS = [
 
 export async function updateMyProfile(userId: string, input: Record<string, unknown>) {
   const profile = await requireOwnProfile(userId)
+
+  // Checked only when the link changes: the profile form sends every field on
+  // each save, and a tester whose older link predates this rule must still be
+  // able to edit the rest of their profile.
+  const linkedinUrl = input.linkedinUrl
+  if (
+    typeof linkedinUrl === 'string' &&
+    linkedinUrl !== '' &&
+    linkedinUrl !== profile.linkedinUrl &&
+    !isLinkedInProfileUrl(linkedinUrl)
+  ) {
+    throw new BadRequestError(LINKEDIN_URL_MESSAGE)
+  }
 
   const data: Record<string, unknown> = { ...input }
   for (const field of CLEARABLE_PROFILE_FIELDS) {
@@ -635,6 +656,46 @@ export async function setNdaDocument(userId: string, fileId: string) {
     // online acceptance, so recording only the file would leave the profile
     // reading "NDA not accepted" while holding a signed copy.
     data: { ndaFileId: fileId, ndaAcceptedAt: profile.ndaAcceptedAt ?? new Date() },
+    select: profileSelect,
+  })
+}
+
+/**
+ * Attach the tester's resume, uploaded through the tester upload route.
+ *
+ * Their own finished upload only (same rule as the NDA), filed as a private
+ * TESTER_DOCUMENT so only they and staff who read testers can download it,
+ * and of the same types and size sign-up accepts.
+ */
+export async function setResume(userId: string, fileId: string) {
+  const profile = await requireOwnProfile(userId)
+
+  const file = await prisma.fileObject.findUnique({
+    where: { id: fileId },
+    select: {
+      uploadedById: true,
+      isComplete: true,
+      scope: true,
+      originalName: true,
+      mimeType: true,
+      sizeBytes: true,
+    },
+  })
+  if (!file?.isComplete) throw new NotFoundError('File')
+  if (file.uploadedById !== userId) {
+    throw new ForbiddenError('That file belongs to someone else')
+  }
+  if (
+    file.scope !== FileScope.TESTER_DOCUMENT ||
+    resumeTypeFor(file.originalName) !== file.mimeType ||
+    file.sizeBytes > RESUME_MAX_BYTES
+  ) {
+    throw new BadRequestError(RESUME_TYPE_MESSAGE)
+  }
+
+  return prisma.testerProfile.update({
+    where: { id: profile.id },
+    data: { resumeFileId: fileId },
     select: profileSelect,
   })
 }

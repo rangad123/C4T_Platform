@@ -698,6 +698,13 @@ model TesterProfile {
   /// online. Scope on the FileObject is TESTER_DOCUMENT.
   ndaFileId String? @map("nda_file_id")
 
+  /// The tester's resume (PDF, DOC or DOCX). Required when a tester signs up
+  /// through the registration form; nullable because testers who joined
+  /// before it was asked for add it from their profile. Scope on the
+  /// FileObject is TESTER_DOCUMENT, so only the tester and staff who can read
+  /// testers may download it.
+  resumeFileId String? @map("resume_file_id")
+
   /// Denormalised aggregates, recomputed on rating/bug write. Kept on the row
   /// because the admin tester list sorts and filters on them.
   ratingAverage          Decimal? @map("rating_average") @db.Decimal(3, 2)
@@ -720,6 +727,7 @@ model TesterProfile {
 
   user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   ndaFile     FileObject?         @relation("TesterNda", fields: [ndaFileId], references: [id], onDelete: SetNull)
+  resumeFile  FileObject?         @relation("TesterResume", fields: [resumeFileId], references: [id], onDelete: SetNull)
   devices     TesterDevice[]
   browsers    TesterBrowser[]
   skills      TesterSkill[]
@@ -2516,6 +2524,7 @@ model FileObject {
 
   userAvatars         User[]              @relation("UserAvatar")
   testerNdas          TesterProfile[]     @relation("TesterNda")
+  testerResumes       TesterProfile[]     @relation("TesterResume")
   orgLogos            Organisation[]      @relation("OrgLogo")
   projectLogos        Project[]           @relation("ProjectLogo")
   projectMaterials    ProjectMaterial[]   @relation("MaterialFile")
@@ -2589,6 +2598,9 @@ model Lead {
   /// options are marketing copy and will change without a migration.
   teamSize  String? @map("team_size")
   message   String?
+  /// "Where did you hear about us?" from the demo form. One of
+  /// `HEARD_ABOUT_OPTIONS` in leads.routes.ts; null when not answered.
+  heardAbout String? @map("heard_about")
 
   /// Whether they opted in to the benchmark report. Consent evidence, so it is
   /// stored as given rather than inferred later.

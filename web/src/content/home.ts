@@ -586,11 +586,11 @@ export const CLOSING_CTA = {
   description:
     "Book a 30-minute call. We'll map your release process, show you where quality is leaking, and scope a pilot you can run on your next release.",
   primaryCta: 'Book a demo',
-  primaryHref: '/contact',
+  primaryHref: '/book-a-demo',
   secondaryCta: 'Start a pilot',
   // Both CTAs land on Contact, as they did in the prototype (`go("Contact")`).
   // content.md's sitemap had a separate /start-a-pilot page; the README route
   // map does not, so the path redirects there instead of being built.
-  secondaryHref: '/contact',
+  secondaryHref: '/book-a-demo',
   note: 'No commitment. No sales script. A QA engineer will be on the call.',
 } as const

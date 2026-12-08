@@ -31,9 +31,9 @@ export default function TrustPage() {
         title={TRUST_PAGE.title}
         description={TRUST_PAGE.description}
         primaryCta={COMPANY_CTAS.trust.primary}
-        primaryHref="/contact"
+        primaryHref="/book-a-demo"
         secondaryCta={COMPANY_CTAS.trust.secondary}
-        secondaryHref="/contact"
+        secondaryHref="/book-a-demo"
       />
 
       {/* ─── The four panels ─────────────────────────────────────────────── */}
@@ -80,7 +80,7 @@ export default function TrustPage() {
           ))}
         </div>
         <div style={{ marginTop: 40 }}>
-          <Button variant="inverse" iconRight="arrow-right" href="/contact">
+          <Button variant="inverse" iconRight="arrow-right" href="/book-a-demo">
             {COMPANY_CTAS.trust.primary}
           </Button>
         </div>

@@ -30,6 +30,7 @@ export default async function RegisterPage({
     firstName?: string
     lastName?: string
     organisationName?: string
+    linkedinUrl?: string
     /** Where to land after a successful sign-up — e.g. an invitation link. */
     next?: string
   }>

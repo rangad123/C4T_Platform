@@ -33,7 +33,7 @@ import { useConsent } from '@/lib/analytics/useConsent'
  * territory.
  *
  * IT RESERVES ITS OWN SPACE. Being `position: fixed`, it sat on top of
- * whatever happened to be at the bottom of the page. On /contact that was the
+ * whatever happened to be at the bottom of the page. On /book-a-demo that was the
  * "Book my demo" submit button: the banner covered it and swallowed the
  * click, so a first-time visitor — the only kind who sees this banner — could
  * not book a demo at all. See the effect below.

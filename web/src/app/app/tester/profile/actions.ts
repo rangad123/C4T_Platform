@@ -130,7 +130,10 @@ export async function updateBasicInfoAction(formData: FormData): Promise<void> {
 
     revalidatePath(PROFILE_PATH)
   } catch (error) {
-    notice = failureNotice(error)
+    notice =
+      error instanceof ApiError && error.message.includes('LinkedIn')
+        ? 'linkedin-invalid'
+        : failureNotice(error)
   }
 
   // No `edit=` param — this is what closes the modal. See `failureNotice`'s
@@ -158,6 +161,24 @@ export async function setNdaDocumentAction(formData: FormData): Promise<void> {
   let notice = 'nda-document-saved'
   try {
     await actionFetch('testers/me/nda/document', { method: 'POST', body: { fileId } })
+  } catch (error) {
+    notice = failureNotice(error)
+  }
+
+  revalidatePath(PROFILE_PATH)
+  redirect(`${PROFILE_PATH}?notice=${notice}`, 'replace')
+}
+
+/** Attaches an already-uploaded file as the tester's resume, like the NDA above. */
+export async function setResumeAction(formData: FormData): Promise<void> {
+  await requireRole(['TESTER'])
+
+  const fileId = formTrimmed(formData, 'fileId')
+  if (!fileId) return
+
+  let notice = 'resume-saved'
+  try {
+    await actionFetch('testers/me/resume', { method: 'POST', body: { fileId } })
   } catch (error) {
     notice = failureNotice(error)
   }

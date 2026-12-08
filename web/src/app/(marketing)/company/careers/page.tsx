@@ -58,11 +58,11 @@ export default function CareersPage() {
         title={CAREERS_PAGE.title}
         description={CAREERS_PAGE.description}
         primaryCta={COMPANY_CTAS.careers.primary}
-        // Anchors down the page rather than to /contact: "See open roles" that
+        // Anchors down the page rather than to /book-a-demo: "See open roles" that
         // opens a demo-booking form would be a bait and switch.
         primaryHref="#open-roles"
         secondaryCta={COMPANY_CTAS.careers.secondary}
-        secondaryHref="/contact"
+        secondaryHref="/book-a-demo"
         media={
           <SiteImage
             src={PHOTOS.scoping.src}
@@ -108,7 +108,7 @@ export default function CareersPage() {
             {CAREERS_PAGE.roles.map((role) => (
               <Link
                 key={role.title}
-                href="/contact"
+                href="/book-a-demo"
                 className={s.roleRow}
                 style={{ borderBottom: '1px solid var(--border-inverse)' }}
               >

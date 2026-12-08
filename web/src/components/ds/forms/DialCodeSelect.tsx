@@ -60,9 +60,24 @@ export function DialCodeSelect({
   style?: React.CSSProperties
 }) {
   const [code, setCode] = useState(() => labelFor(options, defaultValue, placeholder))
+  /**
+   * The box never gets narrower than the chosen code plus the label's 14px
+   * left and 40px right padding, so any code ("+1" to "+1268") stays fully
+   * visible and clear of the chevron. The caller's ratio sizing alone
+   * squeezed it to about 68px on the demo form, which cut off every code
+   * longer than "+1".
+   */
 
   return (
-    <span style={{ position: 'relative', display: 'block', ...style }}>
+    <span
+      style={{
+        position: 'relative',
+        display: 'block',
+        fontSize: 'var(--type-body-md-size)',
+        minWidth: `calc(${code.length}ch + 54px)`,
+        ...style,
+      }}
+    >
       <select
         id={id}
         name={name}
