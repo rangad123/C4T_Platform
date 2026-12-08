@@ -1,14 +1,12 @@
 /**
- * History signals of one bug (triage/history.ts), within its project and a 90-day window: reopened (rows of one action count once),
- * recurred (a match to a verified or closed bug), a hot area (2+ bugs), a repeated environment (3+ bugs), similar root causes.
+ * What a triage run reads of a project's past (triage/history.ts): reopens (rows of one action count once), and who fixed which kind of bug.
  */
 import { describe, expect, it } from "vitest";
 import { Db } from "../src/platform/db.js";
-import { historySignals, memberHistory, reopenEvents } from "../src/platform/triage/history.js";
+import { memberHistory, reopenEvents } from "../src/platform/triage/history.js";
 import { TriageStore } from "../src/platform/triage/store.js";
 
 const T0 = new Date().toISOString();
-const LONG_AGO = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 async function setup() {
     const db = new Db(":memory:");
@@ -21,8 +19,7 @@ async function setup() {
         for (const c of cols) db.run(`UPDATE triage_bugs SET ${c} = ? WHERE id = ?`, over[c]!, id);
         return id;
     };
-    const row = (id: string) => db.get("SELECT * FROM triage_bugs WHERE id = ?", id)!;
-    return { db, store, bug, row };
+    return { db, store, bug };
 }
 
 describe("reopen events", () => {
@@ -30,39 +27,6 @@ describe("reopen events", () => {
         expect(reopenEvents([])).toBe(0);
         expect(reopenEvents(["2026-12-01T10:00:00Z", "2026-12-01T10:00:03Z"])).toBe(1);
         expect(reopenEvents(["2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z", "2026-12-03T10:00:00Z"])).toBe(3);
-    });
-});
-
-describe("history signals", () => {
-    it("names reopens, a recurrence of a verified bug, a hot area, a repeated browser and a similar root cause", async () => {
-        const { db, store, bug, row } = await setup();
-        const fixed = await bug("p1", { title: "Checkout crashes", area: "Checkout", environment: "Chrome 120 on Windows 11", status: "verified", root_cause: "Cart total is null on empty carts", actual: "TypeError: Cannot read properties of undefined (reading 'total')" });
-        await bug("p1", { title: "Coupon ignored", area: "checkout", environment: "Chrome 119 on macOS" });
-        const me = await bug("p1", { title: "Pay crashes", area: "Checkout ", environment: "Chrome 121 on Windows 10", actual: "TypeError: Cannot read properties of undefined (reading 'total')" });
-        // The same area and browser in another project count for nothing here.
-        await bug("p2", { area: "Checkout", environment: "Chrome 120" });
-        db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, state, created_at) VALUES ('m1','p1',?,?,'likely','system',80,'proposed',?)", me, fixed, T0);
-        await store.addDecision({ projectId: "p1", bugId: me, action: "REOPEN", note: "Back again", actorId: null });
-
-        const signals = await historySignals(db.sql, "p1", row(me));
-        const kinds = signals.map((s) => s.kind);
-        expect(kinds).toEqual(["reopened", "recurred", "hot_area", "repeated_environment", "similar_root_cause"]);
-        const by = (k: string) => signals.find((s) => s.kind === k)!;
-        expect(by("reopened").text).toBe("Reopened once after it was thought fixed.");
-        expect(by("recurred").refs).toEqual([{ id: fixed, ref: "BUG-1" }]);
-        expect(by("hot_area").text).toContain("3 bugs in the last 90 days");
-        expect(by("repeated_environment").text).toMatch(/^Chrome appears in 3 bugs/);
-        expect(by("similar_root_cause").text).toContain("Cart total is null on empty carts");
-    });
-
-    it("leaves out bugs older than 90 days, a recurrence of a bug still open, and areas with one bug", async () => {
-        const { db, bug, row } = await setup();
-        await bug("p1", { area: "Search", environment: "Firefox", created_at: LONG_AGO(120) });
-        await bug("p1", { area: "Search", environment: "Firefox", created_at: LONG_AGO(100) });
-        const open = await bug("p1", { area: "Profile" });
-        const me = await bug("p1", { area: "Search", environment: "Firefox 120" });
-        db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, state, created_at) VALUES ('m1','p1',?,?,'exact','system',95,'proposed',?)", me, open, T0);
-        expect(await historySignals(db.sql, "p1", row(me))).toEqual([]);
     });
 });
 

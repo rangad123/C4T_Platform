@@ -59,7 +59,7 @@ export function BugForm({ projectId, bug, onClose, onSaved }: { projectId: strin
         <div className="field">
             <label htmlFor={`bug-${k}`}>{label} (optional)</label>
             <select id={`bug-${k}`} className="input" value={d[k]} onChange={(e) => set(k, e.target.value)}>
-                <option value="">Let the AI suggest</option>
+                <option value="">Not set</option>
                 {values.map((v) => (
                     <option key={v} value={v}>
                         {word(v)}

@@ -53,24 +53,6 @@ export const DEFAULT_TRIAGE_SETTINGS: TriageSettings = {
     options: Object.fromEntries(TRIAGE_OPTIONS.map((o) => [o, true])) as Record<TriageOption, boolean>,
 };
 
-export const RECOMMENDATION_KINDS = [
-    "summary",
-    "classification",
-    "severity",
-    "priority",
-    "root_cause",
-    "impact",
-    "missing_info",
-    "investigation",
-    "assignee",
-] as const;
-export type RecommendationKind = (typeof RECOMMENDATION_KINDS)[number];
-export const REVIEW_STATES = ["proposed", "accepted", "rejected", "superseded"] as const;
-export type ReviewState = (typeof REVIEW_STATES)[number];
-
-export const MATCH_KINDS = ["exact", "likely", "related", "independent"] as const;
-export type MatchKind = (typeof MATCH_KINDS)[number];
-
 export const DECISION_ACTIONS = [
     "EDIT",
     "SET_CATEGORY",
@@ -149,7 +131,7 @@ export const SOURCE_WORDS: Record<BugSource, { title: string; hint: string }> = 
 export const OPTION_WORDS: Record<TriageOption, string> = {
     description: "Bug description analysis",
     category: "Bug categorisation",
-    duplicates: "Duplicate detection (with review)",
+    duplicates: "Duplicate detection",
     severity: "Severity recommendation",
     priority: "Priority recommendation",
     assignment: "Developer assignment",
@@ -158,8 +140,8 @@ export const OPTION_WORDS: Record<TriageOption, string> = {
     closure: "Bug closure (human verification)",
 };
 
-/** "all" is the Bugs list (values as filed), "triaged" the bugs the AI analysed (current values); the rest show current values. */
-export type TriageTab = "all" | "triaged" | "needsReview" | "duplicates" | "critical" | "defer";
+/** "all" is the Bugs list (values as filed), "triaged" the bugs the AI analysed (their final values). */
+export type TriageTab = "all" | "triaged";
 export const IMPORT_FIELDS = [
     "externalRef",
     "title",
@@ -226,28 +208,6 @@ export interface BugRow {
     createdAt: string;
     updatedAt: string;
 }
-export interface Rec {
-    id: string;
-    kind: RecommendationKind;
-    value: Record<string, unknown>;
-    rationale: string | null;
-    evidence: { type: string; id: string; field: string; quote: string }[];
-    confidence: number | null;
-    state: ReviewState;
-    model: string | null;
-    promptVersion: string | null;
-    createdAt: string;
-}
-export interface Match {
-    id: string;
-    candidate: { id: string; ref: string; title: string; status: BugStatus };
-    kind: MatchKind;
-    method: "system" | "ai";
-    confidence: number | null;
-    explanation: string | null;
-    signals: string[];
-    state: ReviewState;
-}
 export interface Decision {
     id: string;
     action: DecisionAction;
@@ -266,10 +226,7 @@ export interface RetestRound {
     resultAt: string | null;
     note: string | null;
 }
-export type HistorySignalKind = "reopened" | "recurred" | "hot_area" | "repeated_environment" | "similar_root_cause";
 export interface BugDetail extends BugRow {
-    /** The values a triage run wrote that no person has set or accepted since. */
-    runSet: { severity: boolean; priority: boolean; category: boolean; rootCause: boolean };
     description: string | null;
     steps: string | null;
     expected: string | null;
@@ -278,16 +235,14 @@ export interface BugDetail extends BugRow {
     area: string | null;
     reporter: string | null;
     rootCause: string | null;
+    /** The category, severity and priority as filed; the bug's own values are the ones after AI triage (or a person's edit). */
+    filed: { category: Category | null; severity: Severity | null; priority: Priority | null };
+    /** The AI's one-line reason for each value it gave, while the bug still has that value. */
+    why: Partial<Record<"category" | "severity" | "priority" | "rootCause" | "duplicateOf", string>>;
     retester: Person | null;
     jira: { key: string; url: string | null; status: string | null; checkedAt: string | null; error: string | null } | null;
-    recommendations: Rec[];
-    matches: Match[];
     decisions: Decision[];
     retestRounds: RetestRound[];
-    history: { signals: { kind: HistorySignalKind; text: string; refs: { id: string; ref: string }[] }[] };
-    seenElsewhere: { projectId: string; projectName: string; bugId: string; ref: string; title: string; status: BugStatus }[];
-    plan: { missingInfo: string[]; nextSteps: string[] };
-    suggestedAssignee: (Person & { reason: string }) | null;
     allowedActions: DecisionAction[];
     /** The fields Approve still needs, from the server. */
     approveMissing: Array<"severity" | "priority" | "assignee">;
@@ -312,8 +267,6 @@ export interface DecisionInput {
     action: DecisionAction;
     note?: string;
     value?: string;
-    recommendationId?: string;
-    matchId?: string;
     assigneeId?: string;
     retesterId?: string;
 }

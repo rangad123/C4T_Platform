@@ -19,8 +19,8 @@ import { analyseBug, type AnalyseResult, type TriageBugInput } from "./analyse.j
 import { memberHistory, reopenCount } from "./history.js";
 import { liveEnd, liveStart, liveWorking, type LiveRun } from "./live.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
-import { bugInputOf, OPEN_SQL, parseJson, RUN_FIELDS, runJobId, TriageStore, writtenByRun, type RunField } from "./store.js";
-import { bugRef, isCritical, type Person, type TriageSettings } from "./types.js";
+import { bugInputOf, OPEN_SQL, parseJson, personSetOf, RUN_FIELDS, runJobId, TriageStore, type AiPart, type RunField } from "./store.js";
+import { bugRef, isCritical, type Category, type Person, type Priority, type Severity, type TriageSettings } from "./types.js";
 
 /** The most bugs one run analyses; the rest wait for the next. */
 export const RUN_CAP = 200;
@@ -88,9 +88,12 @@ export interface RunDeps {
 /** What one stored analysis changed, for the notices sent at the end. */
 interface Stored {
     becameCritical: boolean;
-    newDuplicates: boolean;
     toAnalysed: boolean;
 }
+/** The recommendation kind whose rationale is the AI's reason for each value. */
+const WHY_KIND: Record<RunField, string> = { severity: "severity", priority: "priority", category: "classification", rootCause: "root_cause" };
+/** A strong duplicate is applied only while the bug is being triaged, never to one somebody is already working on. */
+const TRIAGING = ["new", "ai_analysed", "in_review"];
 
 /** What went wrong with one bug, in plain words for the run's card: never the provider's own text. */
 function problemOf(e: unknown): string {
@@ -123,7 +126,6 @@ export async function runTriage(d: RunDeps): Promise<void> {
                 try {
                     const s = await analyseOne(d, llm, live, bugId, others, members, history);
                     if (s?.becameCritical) notices.push({ projectId, bugId, event: "critical", actorId: null });
-                    if (s?.newDuplicates) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
                     anyAnalysed ||= Boolean(s?.toAnalysed);
                 } catch (e) {
                     if (meter.stop) stop = LIMIT_MESSAGE;
@@ -163,21 +165,22 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
         await sql.run("UPDATE triage_runs SET done = done + 1, heartbeat_at = ? WHERE id = ? AND status = 'running'", nowIso(), d.runId);
         return null;
     }
-    const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(row.profile_json, null)?.aiSet ?? {};
-    const decided = await sql.all<{ action: string; from_value: string | null }>(
-        "SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'ACCEPT_RECOMMENDATION')",
-        bugId,
-    );
-    // A value is a person's when the run did not write it (entered, imported) or a person set or accepted it.
-    const wrote = writtenByRun(row, decided);
-    const personSet = Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && !wrote[f.key]])) as Record<RunField, boolean>;
+    const decided = await sql.all<{ action: string; from_value: string | null }>("SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'UNDO')", bugId);
+    const personSet = personSetOf(decided);
+    // A person who took the bug out of Duplicate keeps it a bug of its own.
+    const keepOwn = decided.some((x) => x.action === "UNDO" && x.from_value === "duplicate");
 
     const shown = { bugId, ref: bugRef(Number(row.number)), title: String(row.title ?? "") };
     liveWorking(live, shown, "analysing");
     try {
         const result = await analyseBug({
-            // What the AI wrote last time is not what the bug was filed with.
-            bug: { ...bugInputOf(row), ...(!personSet.severity && { severity: null }), ...(!personSet.priority && { priority: null }), ...(!personSet.category && { category: null }) },
+            // The AI reads the values as filed, or as a person set them; never what it wrote last time.
+            bug: {
+                ...bugInputOf(row),
+                ...(!personSet.severity && { severity: (row.filed_severity as Severity | null) ?? null }),
+                ...(!personSet.priority && { priority: (row.filed_priority as Priority | null) ?? null }),
+                ...(!personSet.category && { category: (row.filed_category as Category | null) ?? null }),
+            },
             others: [...others.values()].filter((o) => o.id !== bugId),
             members,
             history,
@@ -189,8 +192,10 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
             onCompareFailed: (e) => (live.problem = `${shown.ref}, duplicate check: ${problemOf(e)}; the system's matches stand.`),
         });
 
-        const stored = await sql.tx((t) => store(t, d, row, result, personSet, aiSet));
-        if (stored) others.set(bugId, bugInputOf(stored.row));
+        const stored = await sql.tx((t) => store(t, d, row, result, personSet, keepOwn));
+        // A bug that became a duplicate is no longer one the others are compared with.
+        if (stored?.row.status === "duplicate") others.delete(bugId);
+        else if (stored) others.set(bugId, bugInputOf(stored.row));
         return stored?.s ?? null;
     } catch (e) {
         live.problem = `${shown.ref}: ${problemOf(e)}`;
@@ -200,7 +205,7 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
     }
 }
 
-async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, personSet: Record<string, boolean>, aiSet: Record<string, unknown>): Promise<{ row: Row; s: Stored } | null> {
+async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, personSet: Record<RunField, boolean>, keepOwn: boolean): Promise<{ row: Row; s: Stored } | null> {
     const bugId = analysed.id as string;
     const { projectId, runId } = d;
     const now = nowIso();
@@ -209,66 +214,35 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
     const current = await new TriageStore(t).bug(projectId, bugId);
     if (!current) return null;
 
-    const kinds = [...new Set(result.recommendations.map((r) => r.kind))];
-    if (kinds.length) await t.run(`UPDATE triage_recommendations SET state = 'superseded' WHERE bug_id = ? AND state = 'proposed' AND kind IN (${kinds.map(() => "?").join(",")})`, bugId, ...kinds);
-    for (const r of result.recommendations) {
-        await t.run(
-            "INSERT INTO triage_recommendations (id, project_id, bug_id, run_id, kind, value_json, rationale, evidence_json, confidence, state, model, prompt_version, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?,?,?)",
-            randomUUID(), projectId, bugId, runId, r.kind, JSON.stringify(r.value), r.rationale, JSON.stringify(r.evidence), r.confidence, r.model, r.promptVersion, now,
-        );
-    }
-
-    let newDuplicates = false;
-    if (d.settings.options.duplicates) {
-        const kept: string[] = [];
-        for (const m of result.matches) {
-            const was = await t.get<{ id: string; state: string; kind: string }>(
-                "SELECT id, state, kind FROM triage_matches WHERE (bug_id = ? AND candidate_id = ?) OR (bug_id = ? AND candidate_id = ?)",
-                bugId, m.candidateId, m.candidateId, bugId,
-            );
-            const strong = STRONG.includes(m.kind);
-            if (was && (was.state === "accepted" || was.state === "rejected")) {
-                kept.push(was.id); // a person decided this pair
-                continue;
-            }
-            if (was) {
-                await t.run("UPDATE triage_matches SET kind = ?, method = ?, confidence = ?, signals_json = ?, explanation = ?, state = 'proposed' WHERE id = ?", m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, was.id);
-                kept.push(was.id);
-                if (strong && (was.state !== "proposed" || !STRONG.includes(was.kind))) newDuplicates = true;
-            } else {
-                const id = randomUUID();
-                await t.run(
-                    "INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, signals_json, explanation, state, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?)",
-                    id, projectId, bugId, m.candidateId, m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, now,
-                );
-                kept.push(id);
-                if (strong) newDuplicates = true;
-            }
-        }
-        // This bug's earlier proposals that the new analysis no longer makes. Pairs another bug proposed are dropped only when this bug changed
-        // since its last analysis: on a first analysis it may simply not have compared with that bug (pool and match limits).
-        const changed = analysed.analysed_hash != null;
-        await t.run(
-            `UPDATE triage_matches SET state = 'superseded' WHERE (bug_id = ?${changed ? " OR candidate_id = ?" : ""}) AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`,
-            ...(changed ? [bugId, bugId] : [bugId]), ...kept,
-        );
-    }
-
-    const set: Record<string, SqlParam> = { profile_json: "", analysed_hash: analysed.content_hash as string, updated_at: now };
-    const nextAiSet = { ...aiSet };
+    const before = parseJson<AiPart | null>(analysed.profile_json, null) ?? {};
+    const aiSet = { ...before.aiSet };
+    const aiWhy = { ...before.aiWhy };
+    const set: Record<string, SqlParam> = { analysed_hash: analysed.content_hash as string, updated_at: now };
     for (const f of RUN_FIELDS) {
         const value = result[f.key];
-        // A person's value wins; so does one a person changed while the AI was working.
+        // The AI's value is final, over the filed one too; a person's edit wins, and so does a change made while the AI was working.
         if (value == null || personSet[f.key] || current[f.col] !== analysed[f.col]) continue;
         set[f.col] = value;
-        nextAiSet[f.key] = value;
+        aiSet[f.key] = value;
+        aiWhy[f.key] = result.recommendations.find((r) => r.kind === WHY_KIND[f.key])?.rationale ?? undefined;
     }
-    set.profile_json = JSON.stringify({ ...result.profile, aiSet: nextAiSet });
     if (result.aiConfidence != null) set.ai_confidence = result.aiConfidence;
-    const toAnalysed = current.status === "new";
-    if (toAnalysed) set.status = "ai_analysed";
+    if (current.status === "new") set.status = "ai_analysed";
+
+    // The strongest exact or likely match with an older bug that is not itself a duplicate: this bug becomes its duplicate.
+    if (!keepOwn && TRIAGING.includes(current.status as string) && current.status === analysed.status) {
+        for (const m of result.matches.filter((x) => STRONG.includes(x.kind))) {
+            const older = await t.get<{ id: string }>("SELECT id FROM triage_bugs WHERE id = ? AND project_id = ? AND number < ? AND status <> 'duplicate'", m.candidateId, projectId, Number(analysed.number));
+            if (!older) continue;
+            Object.assign(set, { duplicate_of: older.id, status: "duplicate" });
+            aiSet.duplicateOf = older.id;
+            aiWhy.duplicateOf = m.explanation || undefined;
+            break;
+        }
+    }
+    set.profile_json = JSON.stringify({ ...result.profile, aiSet, aiWhy });
     const cols = Object.keys(set);
     await t.run(`UPDATE triage_bugs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...cols.map((c) => set[c]!), bugId);
     const row = { ...current, ...set };
-    return { row, s: { becameCritical: !isCritical(current) && isCritical(row), newDuplicates, toAnalysed } };
+    return { row, s: { becameCritical: row.status !== "duplicate" && !isCritical(current) && isCritical(row), toAnalysed: current.status === "new" } };
 }

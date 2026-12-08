@@ -7,7 +7,7 @@
  *   R3  "critical" once per bug, ever
  *   R4  at most UNREAD_CAP unread notices per person and project, except critical and assigned
  */
-export type TriageEvent = "assigned" | "retest" | "reopened" | "critical" | "duplicates" | "awaiting_review" | "run_finished";
+export type TriageEvent = "assigned" | "retest" | "reopened" | "critical" | "awaiting_review" | "run_finished";
 
 export const UNREAD_CAP = 10;
 
@@ -22,7 +22,6 @@ export function recipientsOf(event: TriageEvent, f: { targetUserId: string | nul
         case "reopened":
             return [...one(f.assigneeId), ...one(f.retesterId)];
         case "critical":
-        case "duplicates":
         case "awaiting_review":
             return f.approvers;
         case "run_finished":
@@ -63,7 +62,7 @@ export function applyRules(input: {
 /** Title (what happened) and body (what to do), plain sentences. */
 export function copyOf(
     event: TriageEvent,
-    f: { ref: string; bugTitle: string; projectName: string; duplicates: number; run: { status: string; done: number; failed: number; message: string | null } | null },
+    f: { ref: string; bugTitle: string; projectName: string; run: { status: string; done: number; failed: number; message: string | null } | null },
 ): { title: string; body: string } {
     switch (event) {
         case "assigned":
@@ -74,8 +73,6 @@ export function copyOf(
             return { title: `${f.ref} was reopened`, body: f.bugTitle };
         case "critical":
             return { title: `Critical bug ${f.ref}: ${f.bugTitle}`, body: `It needs attention first in ${f.projectName}.` };
-        case "duplicates":
-            return { title: `Possible duplicates of ${f.ref}`, body: `${f.duplicates} possible ${f.duplicates === 1 ? "duplicate" : "duplicates"} to review.` };
         case "awaiting_review":
             return { title: `Bugs need a decision in ${f.projectName}`, body: "Open Bug triage to decide on each one." };
         case "run_finished": {

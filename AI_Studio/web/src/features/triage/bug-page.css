@@ -21,27 +21,18 @@
 .bug-facts dt { color: var(--text-muted); font-size: var(--type-body-sm-size); }
 .bug-facts dd { margin: 0; overflow-wrap: anywhere; }
 
-.ai-note { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-left: 3px solid var(--border-brand); background: var(--surface-brand-subtle); border-radius: var(--radius-sm); min-width: 0; }
-.ai-note .disclosure > summary { min-height: 32px; padding: 0; }
-.bug-quotes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
-.bug-quotes li { display: grid; gap: 2px; overflow-wrap: anywhere; }
-
-.bug-triple { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-/* One column per shown part (an option can hide one). */
-@media (min-width: 900px) { .bug-triple { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
-.bug-cell { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-sunken); min-width: 0; }
-.bug-cell .label { font-size: var(--type-label-size); font-weight: var(--fw-medium); }
-
-.bug-items { display: grid; gap: var(--space-3); }
-.bug-item { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); overflow-wrap: anywhere; }
 .bug-assign { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
 .bug-assign .field { flex: 1 1 220px; }
-.bug-steps { margin: 0; padding-left: var(--space-6); display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
 
 .bug-table-wrap { overflow-x: auto; }
 .bug-table { width: 100%; border-collapse: collapse; font-size: var(--type-body-sm-size); }
 .bug-table th, .bug-table td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
 .bug-table th { color: var(--text-muted); font-weight: var(--fw-medium); white-space: nowrap; }
+/* As filed and After AI triage: the field names read as row headings; an AI value has its reason under it. */
+.bug-triage th[scope="row"] { color: var(--text-secondary); }
+.bug-triage td { overflow-wrap: break-word; }
+.bug-after { display: grid; gap: var(--space-1); min-width: 0; }
+.bug-after .input { max-width: 16rem; }
 .bug-log { display: grid; gap: var(--space-3); }
 .bug-log li { display: grid; gap: 2px; }
 

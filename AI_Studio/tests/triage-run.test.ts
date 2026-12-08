@@ -1,8 +1,8 @@
 /**
  * The AI triage run (routes/triage-runs.ts, triage/run.ts) against a real server and a local fake provider (port 9750; never a real
  * model), on the starting person's own key: only new or changed bugs are analysed, one run per project (a second start is refused, a
- * stale one is taken over), no key gives 422 and a blocked run, an option that is off stores nothing of its kind, a person's severity
- * stays, one failing bug is counted while the rest are done, the starter is told when it finishes, several bugs are analysed at once,
+ * stale one is taken over), no key gives 422 and a blocked run, an option that is off stores nothing of its kind, the AI's values are
+ * final over the filed ones while a person's edit stays, a strong match makes the newer bug a duplicate, one failing bug is counted while the rest are done, the starter is told when it finishes, several bugs are analysed at once,
  * and a person can stop a run (what it analysed stays, a bug still being analysed is not stored).
  */
 import fs from "node:fs";
@@ -104,8 +104,6 @@ const finished = async (pid: string) => {
     }
     throw new Error("The run did not finish.");
 };
-const recs = (bugId: string, kind?: string) =>
-    platform.db.all<{ kind: string; state: string; value_json: string }>(`SELECT kind, state, value_json FROM triage_recommendations WHERE bug_id = ?${kind ? " AND kind = ?" : ""}`, ...(kind ? [bugId, kind] : [bugId]));
 const bug = (id: string) => platform.db.get<Record<string, unknown>>("SELECT * FROM triage_bugs WHERE id = ?", id)!;
 const analyseCalls = () => fake.seen.filter((s) => JSON.stringify(s.body).includes("using only these keys"));
 const askedKeys = (call: { body: unknown }) => /using only these keys: ([A-Z_, ]+)\./.exec(JSON.stringify(call.body))![1]!.split(", ");
@@ -136,14 +134,14 @@ describe("with the person's own key", () => {
         expect(first.body.run).toMatchObject({ status: "running", total: 2 });
         expect(await finished(pid)).toMatchObject({ status: "done", total: 2, done: 2, failed: 0 });
         expect(bug(a)).toMatchObject({ status: "ai_analysed", analysed_hash: bug(a).content_hash, category: "functional", severity: "critical" });
-        expect(recs(a, "summary")).toHaveLength(1);
         expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND kind = 'run_finished' AND project_id = ?", meId, pid)).toHaveLength(1);
-        // The bug page carries the plan worked out from the stored analysis.
+        // The bug page carries the AI's reason under each value it gave; nothing waits to be accepted (no suggestion is stored).
         const detail = (await me.call("GET", `/api/projects/${pid}/triage/bugs/${a}`)).body;
-        expect(detail.plan.missingInfo).toEqual(expect.arrayContaining(["Missing: expected result.", "Missing: actual result."]));
-        expect(detail).toMatchObject({ history: { signals: [] }, seenElsewhere: [], suggestedAssignee: null });
+        expect(detail.why.category).toBe("The report says so.");
+        expect(detail.why.severity).toEqual(expect.any(String));
+        expect(platform.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM triage_recommendations WHERE project_id = ?", pid)!.c).toBe(0);
 
-        // Only the changed bug goes into the next run; the other keeps its single summary.
+        // Only the changed bug goes into the next run.
         expect((await me.call("PATCH", `/api/projects/${pid}/triage/bugs/${a}`, { actual: "Nothing happens." })).status).toBe(200);
         fake.reset();
         queueAnswers([a, b]);
@@ -151,8 +149,6 @@ describe("with the person's own key", () => {
         expect(await finished(pid)).toMatchObject({ status: "done", total: 1, done: 1 });
         expect(analyseCalls()).toHaveLength(1);
         expect(JSON.stringify(analyseCalls()[0]!.body)).toContain("Nothing happens.");
-        expect(recs(b, "summary")).toHaveLength(1);
-        expect(recs(a, "summary").map((x) => x.state).sort()).toEqual(["proposed", "superseded"]);
     });
 
     it("re-analyses every open bug when asked, already analysed ones too: a person's value stays, a closed bug is left alone", async () => {
@@ -176,19 +172,15 @@ describe("with the person's own key", () => {
         expect(analyseCalls()).toHaveLength(2);
         expect(bug(a).severity).toBe("low");
         expect(bug(b).severity).toBe("critical");
-        expect(recs(b, "summary").map((x) => x.state).sort()).toEqual(["proposed", "superseded"]);
-        expect(recs(closed, "summary")).toHaveLength(1);
         expect((await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: "yes" })).status).toBe(400);
     });
 
     it("re-analysing all takes the bugs longest since their last analysis first, so starting it again carries on with the rest", async () => {
-        // Only the duplicate check on: an analysis keeps no suggestion, so the order cannot come from suggestions.
         const pid = await newProject({ description: false, severity: false, priority: false, category: false, rootCause: false, assignment: false });
         const [x, y, z] = [await newBug(pid, "A"), await newBug(pid, "B"), await newBug(pid, "C")];
         queueAnswers([x, y, z]);
         await start(pid);
         await finished(pid);
-        expect(platform.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM triage_recommendations WHERE project_id = ?", pid)!.c).toBe(0);
         const analysedAt = (id: string, at: string) => platform.db.run("UPDATE triage_bugs SET updated_at = ? WHERE id = ?", at, id);
         analysedAt(x, "2026-12-03T00:00:00Z");
         analysedAt(y, "2026-12-01T00:00:00Z");
@@ -225,39 +217,41 @@ describe("with the person's own key", () => {
         queueAnswers([a]);
         await start(pid);
         await finished(pid);
-        const kinds = recs(a).map((r) => r.kind);
-        expect(kinds).toContain("priority");
-        expect(kinds).toContain("classification");
-        expect(kinds).not.toContain("summary");
-        expect(kinds).not.toContain("severity");
-        expect(bug(a).severity).toBeNull();
+        expect(bug(a)).toMatchObject({ severity: null, category: "functional" });
+        expect(bug(a).priority).not.toBeNull();
+        expect(Object.keys(JSON.parse(String(bug(a).profile_json)).aiWhy).sort()).toEqual(["category", "priority"]);
         // The AI was not asked for them either.
         expect(askedKeys(analyseCalls()[0]!)).toEqual(expect.arrayContaining(["CLASSIFICATION", "PRIORITY"]));
         expect(askedKeys(analyseCalls()[0]!)).not.toContain("SEVERITY");
         expect(askedKeys(analyseCalls()[0]!)).not.toContain("SUMMARY");
     });
 
-    it("keeps a severity a person set, entered with the bug or set as a decision", async () => {
+    it("writes the AI's values over the filed ones: Bugs shows them as filed, Triaged bugs and the bug page after AI triage; a person's edit stays after Re-analyse all", async () => {
         const pid = await newProject({ duplicates: false });
-        const entered = await newBug(pid, "Pay fails", { severity: "low" });
-        const decided = await newBug(pid, "Receipt missing");
-        const control = await newBug(pid, "Refund fails");
-        queueAnswers([entered, decided, control]);
+        const a = await newBug(pid, "Pay fails", { severity: "low", category: "functional" });
+        const item = (value: unknown) => ({ value, rationale: "The report says so.", evidence: [{ type: "bug", id: a }], confidence: 90 });
+        const text = JSON.stringify({ SEVERITY: item({ severity: "HIGH" }), CLASSIFICATION: item({ category: "UI" }) });
+        fake.queue("triage-model", { text }, { text });
         await start(pid);
-        await finished(pid);
-        expect(bug(control).severity).toBe("critical");
-        expect(bug(entered).severity).toBe("low");
-        expect(JSON.parse(recs(entered, "severity")[0]!.value_json)).toEqual({ severity: "critical" });
+        expect(await finished(pid)).toMatchObject({ done: 1, failed: 0 });
+        // The AI was given the bug as filed.
+        expect(JSON.stringify(analyseCalls()[0]!.body)).toMatch(/\\?"severity\\?":\s*\\?"low\\?"/);
 
-        // The AI wrote critical on `decided`; a person sets low; a changed text is analysed again and low stays.
-        const set = await me.call("POST", `/api/projects/${pid}/triage/bugs/${decided}/decisions`, { action: "SET_SEVERITY", value: "low" });
-        expect(set.status, set.text).toBe(200);
-        expect((await me.call("PATCH", `/api/projects/${pid}/triage/bugs/${decided}`, { actual: "No email arrives." })).status).toBe(200);
-        fake.reset();
-        queueAnswers([entered, decided, control]);
-        await start(pid);
-        expect(await finished(pid)).toMatchObject({ done: 1 });
-        expect(bug(decided).severity).toBe("low");
+        const list = async (view: string) => (await me.call("GET", `/api/projects/${pid}/triage/bugs?view=${view}`)).body.items.map((i: { severity: string; category: string }) => [i.severity, i.category]);
+        expect(await list("filed")).toEqual([["low", "functional"]]);
+        expect(await list("triaged")).toEqual([["high", "ui"]]);
+        const page = async () => (await me.call("GET", `/api/projects/${pid}/triage/bugs/${a}`)).body;
+        expect(await page()).toMatchObject({ filed: { severity: "low", category: "functional" }, severity: "high", category: "ui", why: { category: "The report says so." } });
+
+        expect((await me.call("POST", `/api/projects/${pid}/triage/bugs/${a}/decisions`, { action: "SET_SEVERITY", value: "medium" })).status).toBe(200);
+        await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: true });
+        expect(await finished(pid)).toMatchObject({ done: 1, failed: 0 });
+        expect(analyseCalls()).toHaveLength(2);
+        expect(await list("triaged")).toEqual([["medium", "ui"]]);
+        expect(await list("filed")).toEqual([["low", "functional"]]);
+        const after = await page();
+        expect(after).toMatchObject({ severity: "medium", category: "ui", why: { category: "The report says so." } });
+        expect(after.why.severity).toBeUndefined();
     });
 
     it("does not take a category the AI wrote last time as the one the bug was filed with", async () => {
@@ -276,20 +270,29 @@ describe("with the person's own key", () => {
         expect(bug(a).severity).toBe("low");
     });
 
-    it("supersedes a proposed match where the re-analysed bug is the candidate, once that bug changed; keeps it on its first analysis", async () => {
-        for (const reanalysed of [true, false]) {
-            const pid = await newProject();
-            const a = await newBug(pid, "Pay fails");
-            // Analysed before with other text: the run picks it up as changed.
-            if (reanalysed) platform.db.run("UPDATE triage_bugs SET analysed_hash = 'older-text' WHERE id = ?", a);
-            const other = await newBug(pid, "Logo blurry", { description: "The logo on the About page is blurry.", steps: "Open About" });
-            platform.db.run("UPDATE triage_bugs SET analysed_hash = content_hash, status = 'ai_analysed' WHERE id = ?", other);
-            platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES (?, ?, ?, ?, 'likely', 'system', 'proposed', ?)", `m-cand-${reanalysed}`, pid, other, a, new Date().toISOString());
-            queueAnswers([a]);
-            expect((await start(pid)).body.run.total).toBe(1);
-            expect(await finished(pid)).toMatchObject({ done: 1 });
-            expect(platform.db.get("SELECT state FROM triage_matches WHERE id = ?", `m-cand-${reanalysed}`)).toEqual({ state: reanalysed ? "superseded" : "proposed" });
-        }
+    it("makes the newer of two strongly matching bugs a duplicate of the older, stores no match to review, and leaves a bug a person took out of Duplicate", async () => {
+        const pid = await newProject();
+        const error = { actual: "TypeError: Cannot read properties of undefined (reading 'total')" };
+        const a = await newBug(pid, "Pay crashes", error);
+        const b = await newBug(pid, "Checkout crashes again", error);
+        const c = await newBug(pid, "Logo blurry", { description: "The logo on the About page is blurry.", steps: "Open About" });
+        queueAnswers([a, b, c]);
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ done: 3, failed: 0 });
+        expect(bug(b)).toMatchObject({ status: "duplicate", duplicate_of: a });
+        expect(bug(a)).toMatchObject({ status: "ai_analysed", duplicate_of: null });
+        expect(bug(c)).toMatchObject({ status: "ai_analysed", duplicate_of: null });
+        const page = (await me.call("GET", `/api/projects/${pid}/triage/bugs/${b}`)).body;
+        expect(page).toMatchObject({ duplicateOf: { id: a, ref: "BUG-1" } });
+        expect(page.why.duplicateOf).toEqual(expect.any(String));
+        expect(platform.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM triage_matches WHERE project_id = ?", pid)!.c).toBe(0);
+        expect((await me.call("GET", `/api/projects/${pid}/triage/summary`)).body.tiles.duplicates).toBe(1);
+
+        expect((await me.call("POST", `/api/projects/${pid}/triage/bugs/${b}/decisions`, { action: "UNDO" })).body).toMatchObject({ status: "in_review", duplicateOf: null });
+        queueAnswers([a, b, c]);
+        await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: true });
+        expect(await finished(pid)).toMatchObject({ done: 3, failed: 0 });
+        expect(bug(b)).toMatchObject({ status: "in_review", duplicate_of: null });
     });
 
     it("counts one failing bug and finishes the rest", async () => {

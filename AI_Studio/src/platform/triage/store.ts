@@ -1,6 +1,6 @@
 /**
- * Bug Triage projects: the bugs, the AI's recommendations and duplicate matches, every decision people make, the AI runs and the
- * in-app notifications (migration slot 80). Portable SQL on the async `Sql` (POSTGRES_S3_MIGRATION.md §3.2).
+ * Bug Triage projects: the bugs, every decision people make, the AI runs and the in-app notifications (migration slot 80; its
+ * triage_recommendations and triage_matches tables are no longer written: a run writes its result onto the bug). Portable SQL on the async `Sql` (POSTGRES_S3_MIGRATION.md §3.2).
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -20,11 +20,8 @@ import {
     type BugStatus,
     type Category,
     type DecisionAction,
-    type MatchKind,
     type Person,
     type Priority,
-    type RecommendationKind,
-    type ReviewState,
     type RunStatus,
     type Severity,
     type TriageSettings,
@@ -98,21 +95,21 @@ export function backfillFiledValues(raw: DatabaseSync): void {
     }
 }
 
-/** The columns a triage run writes, the decisions by which a person sets each, and the recommendation kind a person may accept for it. */
+/** The columns a triage run writes, and the decision by which a person sets each (that value then wins over the AI's). */
 export const RUN_FIELDS = [
-    { col: "severity", key: "severity", set: "SET_SEVERITY", rec: "severity" },
-    { col: "priority", key: "priority", set: "SET_PRIORITY", rec: "priority" },
-    { col: "category", key: "category", set: "SET_CATEGORY", rec: "classification" },
-    { col: "root_cause", key: "rootCause", set: null, rec: "root_cause" },
+    { col: "severity", key: "severity", set: "SET_SEVERITY" },
+    { col: "priority", key: "priority", set: "SET_PRIORITY" },
+    { col: "category", key: "category", set: "SET_CATEGORY" },
+    { col: "root_cause", key: "rootCause", set: null },
 ] as const;
 export type RunField = (typeof RUN_FIELDS)[number]["key"];
 
-/** Which of the bug's values a run wrote (profile_json aiSet) and no person has set or accepted since: the rest are a person's or the report's. */
-export function writtenByRun(row: Row, decided: Array<{ action: string; from_value: string | null }>): Record<RunField, boolean> {
-    const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(row.profile_json, null)?.aiSet ?? {};
-    const byPerson = (f: (typeof RUN_FIELDS)[number]) => decided.some((d) => d.action === f.set || (d.action === "ACCEPT_RECOMMENDATION" && d.from_value === f.rec));
-    return Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && aiSet[f.key] === row[f.col] && !byPerson(f)])) as Record<RunField, boolean>;
-}
+/** Which values a person set by editing the bug after it was filed: the run never overwrites those. Filed or imported values do not count. */
+export const personSetOf = (decided: Array<{ action: string }>): Record<RunField, boolean> =>
+    Object.fromEntries(RUN_FIELDS.map((f) => [f.key, decided.some((d) => d.action === f.set)])) as Record<RunField, boolean>;
+
+/** What the run stores in profile_json besides the report's facts: the values it wrote, and its one-line reason for each. */
+export type AiPart = { aiSet?: Partial<Record<RunField | "duplicateOf", unknown>>; aiWhy?: Partial<Record<RunField | "duplicateOf", string>> };
 
 export const TEXT_FIELDS = ["title", "description", "steps", "expected", "actual", "environment", "area", "reporter"] as const;
 export type TextField = (typeof TEXT_FIELDS)[number];
@@ -158,28 +155,6 @@ export interface BugRow {
     createdAt: string;
     updatedAt: string;
 }
-export interface Rec {
-    id: string;
-    kind: RecommendationKind;
-    value: Record<string, unknown>;
-    rationale: string | null;
-    evidence: Array<{ type: string; id: string; field: string; quote: string }>;
-    confidence: number | null;
-    state: ReviewState;
-    model: string | null;
-    promptVersion: string | null;
-    createdAt: string;
-}
-export interface Match {
-    id: string;
-    candidate: { id: string; ref: string; title: string; status: BugStatus };
-    kind: MatchKind;
-    method: "system" | "ai";
-    confidence: number | null;
-    explanation: string | null;
-    signals: string[];
-    state: ReviewState;
-}
 export interface Decision {
     id: string;
     action: DecisionAction;
@@ -198,10 +173,7 @@ export interface RetestRound {
     resultAt: string | null;
     note: string | null;
 }
-export type HistorySignal = { kind: "reopened" | "recurred" | "hot_area" | "repeated_environment" | "similar_root_cause"; text: string; refs: Array<{ id: string; ref: string }> };
 export interface BugDetail extends BugRow {
-    /** The values a triage run wrote that no person has set or accepted since. */
-    runSet: Record<RunField, boolean>;
     description: string | null;
     steps: string | null;
     expected: string | null;
@@ -210,30 +182,25 @@ export interface BugDetail extends BugRow {
     area: string | null;
     reporter: string | null;
     rootCause: string | null;
+    /** The category, severity and priority as filed; the bug's own values are the ones after AI triage (or a person's edit). */
+    filed: { category: Category | null; severity: Severity | null; priority: Priority | null };
+    /** The AI's one-line reason for each value it gave, while the bug still has that value. */
+    why: Partial<Record<RunField | "duplicateOf", string>>;
     retester: Person | null;
     jira: { key: string; url: string | null; status: string | null; checkedAt: string | null; error: string | null } | null;
-    recommendations: Rec[];
-    matches: Match[];
     decisions: Decision[];
     retestRounds: RetestRound[];
-    history: { signals: HistorySignal[] };
-    seenElsewhere: Array<{ projectId: string; projectName: string; bugId: string; ref: string; title: string; status: BugStatus }>;
-    plan: { missingInfo: string[]; nextSteps: string[] };
-    suggestedAssignee: (Person & { reason: string }) | null;
     allowedActions: DecisionAction[];
     /** The fields Approve still needs (machine.ts approveMissing); the web shows them and never works them out. */
     approveMissing: Array<"severity" | "priority" | "assignee">;
     settings: TriageSettings;
 }
 
-export const TABS = ["all", "needsReview", "duplicates", "critical", "defer"] as const;
-export type Tab = (typeof TABS)[number];
 export const SORTS = ["newest", "oldest", "updated", "priority", "severity"] as const;
 export type Sort = (typeof SORTS)[number];
 export const VIEWS = ["filed", "triaged"] as const;
 export type View = (typeof VIEWS)[number];
 export interface ListQuery {
-    tab?: Tab;
     /** filed: every bug with its category, severity and priority as filed; triaged: only bugs the AI analysed, with their current values. */
     view?: View;
     q?: string;
@@ -266,18 +233,6 @@ type UserRow = { id: string; name: string | null; email: string };
 const personOf = (r: UserRow): Person => ({ id: r.id, name: r.name?.trim() || r.email });
 /** An open bug (not in DONE_STATUSES), for a query of triage_bugs aliased `b`. */
 export const OPEN_SQL = `b.status NOT IN (${DONE_STATUSES.map((s) => `'${s}'`).join(", ")})`;
-/** A pair the bug pages warn about as a duplicate, for a query of triage_matches; either bug of the pair is warned about. */
-export const WARNED_PAIR_SQL = "state = 'proposed' AND kind IN ('exact', 'likely')";
-const DUP_MATCH = `EXISTS (SELECT 1 FROM triage_matches m WHERE ${WARNED_PAIR_SQL} AND (m.bug_id = b.id OR m.candidate_id = b.id))`;
-/** types.ts isCritical, in SQL. */
-const CRITICAL_SQL = `(${OPEN_SQL} AND (b.severity = 'critical' OR b.priority = 'P0'))`;
-const TAB_SQL: Record<Tab, string> = {
-    all: "1 = 1",
-    needsReview: "b.status IN ('ai_analysed', 'in_review')",
-    duplicates: `(${DUP_MATCH} OR b.status = 'duplicate')`,
-    critical: CRITICAL_SQL,
-    defer: `(${OPEN_SQL} AND b.priority = 'P3')`,
-};
 const rank = (col: string, values: readonly string[]) => `CASE ${col} ${values.map((v, i) => `WHEN '${v}' THEN ${i}`).join(" ")} ELSE ${values.length} END`;
 /** `col`: the column a value field reads in the view (filed_severity in the filed view). */
 const orderBy = (sort: Sort, col: (f: "severity" | "priority") => string): string =>
@@ -318,6 +273,13 @@ export function bugInputOf(r: Row): TriageBugInput {
         duplicateOf: s("duplicate_of"),
         createdAt: r.created_at as string,
     };
+}
+
+/** The AI's reasons for the values the bug still has from it: a value a person changed since keeps no AI reason. */
+function whyOf(r: Row): BugDetail["why"] {
+    const { aiSet = {}, aiWhy = {} } = parseJson<AiPart | null>(r.profile_json, null) ?? {};
+    const now: Record<string, unknown> = { ...Object.fromEntries(RUN_FIELDS.map((f) => [f.key, r[f.col]])), duplicateOf: r.duplicate_of };
+    return Object.fromEntries(Object.entries(aiWhy).filter(([k, why]) => why && now[k] != null && aiSet[k as keyof typeof aiSet] === now[k]));
 }
 
 export class TriageStore {
@@ -393,7 +355,7 @@ export class TriageStore {
 
     async list(projectId: string, q: ListQuery): Promise<{ items: BugRow[]; total: number }> {
         const col = (f: "category" | "severity" | "priority") => (q.view === "filed" ? `b.filed_${f}` : `b.${f}`);
-        const where: string[] = ["b.project_id = ?", TAB_SQL[q.tab ?? "all"]];
+        const where: string[] = ["b.project_id = ?"];
         if (q.view === "triaged") where.push("b.analysed_hash IS NOT NULL");
         const params: SqlParam[] = [projectId];
         const needle = q.q?.trim().toLowerCase();
@@ -449,22 +411,21 @@ export class TriageStore {
 
     /** Tiles, insights and tab counts as CONTRACT.md defines them. */
     async summary(projectId: string) {
-        const bugs = await this.sql.all<{ id: string; status: BugStatus; severity: string | null; priority: string | null; analysed_hash: string | null; content_hash: string }>(
-            "SELECT id, status, severity, priority, analysed_hash, content_hash FROM triage_bugs WHERE project_id = ?",
+        const bugs = await this.sql.all<{ status: BugStatus; severity: string | null; priority: string | null; analysed_hash: string | null; content_hash: string }>(
+            "SELECT status, severity, priority, analysed_hash, content_hash FROM triage_bugs WHERE project_id = ?",
             projectId,
         );
-        const flagged = new Set(
-            (await this.sql.all<{ bug_id: string; candidate_id: string }>(`SELECT bug_id, candidate_id FROM triage_matches WHERE project_id = ? AND ${WARNED_PAIR_SQL}`, projectId)).flatMap((m) => [m.bug_id, m.candidate_id]),
-        );
-        const tiles = { total: 0, critical: 0, high: 0, medium: 0, low: 0, duplicates: flagged.size, awaitingApproval: 0 };
-        const tabs = { all: bugs.length, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
+        const tiles = { total: 0, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0 };
+        const tabs = { all: bugs.length, triaged: 0 };
         let invalid = 0;
+        let deferred = 0;
         let newOrChanged = 0;
         let openBugs = 0;
         for (const b of bugs) {
             const open = !DONE_STATUSES.includes(b.status);
             if (open) openBugs++;
             if (b.status !== "duplicate") tiles.total++;
+            else tiles.duplicates++;
             const critical = open && isCritical(b);
             if (critical) tiles.critical++;
             else if (open && b.priority === "P1") tiles.high++;
@@ -472,14 +433,11 @@ export class TriageStore {
             else if (open && b.priority === "P3") tiles.low++;
             if (b.status === "ai_analysed" || b.status === "in_review") tiles.awaitingApproval++;
             if (b.status === "not_a_bug" || b.status === "needs_info") invalid++;
-            if (flagged.has(b.id) || b.status === "duplicate") tabs.duplicates++;
-            if (open && b.priority === "P3") tabs.defer++;
+            if (open && b.priority === "P3") deferred++;
             if (b.analysed_hash != null) tabs.triaged++;
             if (open && (b.analysed_hash == null || b.analysed_hash !== b.content_hash)) newOrChanged++;
         }
-        tabs.needsReview = tiles.awaitingApproval;
-        tabs.critical = tiles.critical;
-        const insights = { fixNow: tiles.critical, duplicates: tiles.duplicates, invalid, deferred: tabs.defer, awaiting: tiles.awaitingApproval };
+        const insights = { fixNow: tiles.critical, duplicates: tiles.duplicates, invalid, deferred, awaiting: tiles.awaitingApproval };
         const last = await this.sql.get<{ at: string | null }>("SELECT MAX(finished_at) AS at FROM triage_runs WHERE project_id = ? AND status = 'done'", projectId);
         return { tiles, insights, tabs, newOrChanged, openBugs, lastAnalysisAt: last?.at ?? null, run: await this.latestRun(projectId) };
     }
@@ -513,25 +471,10 @@ export class TriageStore {
         );
     }
 
-    async recommendation(bugId: string, recId: string, t: Sql = this.sql): Promise<Row | undefined> {
-        return t.get("SELECT * FROM triage_recommendations WHERE id = ? AND bug_id = ?", recId, bugId);
-    }
-
-    async match(bugId: string, matchId: string, t: Sql = this.sql): Promise<Row | undefined> {
-        return t.get("SELECT * FROM triage_matches WHERE id = ? AND (bug_id = ? OR candidate_id = ?)", matchId, bugId, bugId);
-    }
-
-    /** Everything of the bug page except what is worked out per person (allowedActions) and by later lanes (history, plan...). */
+    /** Everything of the bug page except what is worked out per person (allowedActions). */
     async detailParts(projectId: string, bugId: string) {
         const r = await this.sql.get<Row>("SELECT b.*, d.number AS dup_number FROM triage_bugs b LEFT JOIN triage_bugs d ON d.id = b.duplicate_of WHERE b.id = ? AND b.project_id = ?", bugId, projectId);
         if (!r) return undefined;
-        const recs = await this.sql.all<Row>("SELECT * FROM triage_recommendations WHERE bug_id = ? AND state <> 'superseded' ORDER BY created_at DESC, id DESC", bugId);
-        const matches = await this.sql.all<Row>(
-            `SELECT m.*, o.id AS other_id, o.number AS other_number, o.title AS other_title, o.status AS other_status
-               FROM triage_matches m JOIN triage_bugs o ON o.id = CASE WHEN m.bug_id = ? THEN m.candidate_id ELSE m.bug_id END
-              WHERE (m.bug_id = ? OR m.candidate_id = ?) AND m.state <> 'superseded' ORDER BY m.confidence DESC, m.created_at DESC`,
-            bugId, bugId, bugId,
-        );
         const decisions = await this.sql.all<Row>("SELECT * FROM triage_decisions WHERE bug_id = ? ORDER BY created_at DESC, id DESC", bugId);
         // Decisions name people by id where a person is the value (ASSIGN, SEND_RETEST): shown by name.
         const personValued = (d: Row) => d.action === "ASSIGN" || d.action === "SEND_RETEST";
@@ -557,35 +500,10 @@ export class TriageStore {
                 area: (r.area as string | null) ?? null,
                 reporter: (r.reporter as string | null) ?? null,
                 rootCause: (r.root_cause as string | null) ?? null,
-                runSet: writtenByRun(r, decisions as Array<{ action: string; from_value: string | null }>),
+                filed: { category: (r.filed_category as Category | null) ?? null, severity: (r.filed_severity as Severity | null) ?? null, priority: (r.filed_priority as Priority | null) ?? null },
+                why: whyOf(r),
                 retester: r.retester_id ? (people.get(r.retester_id as string) ?? null) : null,
                 jira: r.jira_key ? { key: r.jira_key as string, url: (r.jira_url as string | null) ?? null, status: (r.jira_status as string | null) ?? null, checkedAt: (r.jira_checked_at as string | null) ?? null, error: (r.jira_error as string | null) ?? null } : null,
-                recommendations: recs.map(
-                    (x): Rec => ({
-                        id: x.id as string,
-                        kind: x.kind as RecommendationKind,
-                        value: parseJson(x.value_json, {}),
-                        rationale: (x.rationale as string | null) ?? null,
-                        evidence: parseJson(x.evidence_json, []),
-                        confidence: x.confidence == null ? null : Number(x.confidence),
-                        state: x.state as ReviewState,
-                        model: (x.model as string | null) ?? null,
-                        promptVersion: (x.prompt_version as string | null) ?? null,
-                        createdAt: x.created_at as string,
-                    }),
-                ),
-                matches: matches.map(
-                    (m): Match => ({
-                        id: m.id as string,
-                        candidate: { id: m.other_id as string, ref: bugRef(Number(m.other_number)), title: m.other_title as string, status: m.other_status as BugStatus },
-                        kind: m.kind as MatchKind,
-                        method: m.method as "system" | "ai",
-                        confidence: m.confidence == null ? null : Number(m.confidence),
-                        explanation: (m.explanation as string | null) ?? null,
-                        signals: parseJson(m.signals_json, []),
-                        state: m.state as ReviewState,
-                    }),
-                ),
                 decisions: decisions.map(
                     (d): Decision => ({
                         id: d.id as string,

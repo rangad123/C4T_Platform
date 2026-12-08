@@ -25,8 +25,8 @@ const refused = (f: () => unknown, status: number, text?: RegExp) => {
 const everyone = { write: true, approve: true };
 
 describe("triage machine: the table", () => {
-    it("edits and AI review steps take new and AI-analysed bugs to In review, and keep In review there", () => {
-        for (const a of ["EDIT", "SET_SEVERITY", "SET_PRIORITY", "SET_CATEGORY", "ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION"] as const) {
+    it("edits take new and AI-analysed bugs to In review, and keep In review there", () => {
+        for (const a of ["EDIT", "SET_SEVERITY", "SET_PRIORITY", "SET_CATEGORY"] as const) {
             expect(move(a, "new")).toBe("in_review");
             expect(move(a, "ai_analysed")).toBe("in_review");
             expect(move(a, "in_review")).toBe("in_review");
@@ -78,8 +78,8 @@ describe("triage machine: the table", () => {
         for (const s of ["new", "ai_analysed", "in_review", "assigned", "in_progress", "fixed", "retesting", "reopened"] as const) {
             expect(move("REQUEST_INFO", s)).toBe("needs_info");
             expect(move("NOT_A_BUG", s)).toBe("not_a_bug");
-            expect(move("ACCEPT_MATCH", s)).toBe("duplicate");
-            expect(move("REJECT_MATCH", s)).toBe(s);
+            // The AI's result is final: nothing is accepted or rejected any more.
+            for (const a of ["ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "ACCEPT_MATCH", "REJECT_MATCH"] as const) refused(() => move(a, s), 409);
         }
         expect(move("RESUME", "needs_info")).toBe("in_review");
         expect(move("EDIT", "needs_info")).toBe("in_review");
@@ -106,7 +106,7 @@ describe("triage machine: refusals and allowed actions", () => {
     });
 
     it("lists only what the bug's status allows and the person may do", () => {
-        expect(allowedActions(bug("fixed"), ON, everyone).filter((a) => a !== "EDIT" && a !== "EXTERNAL_ISSUE").sort()).toEqual(["ACCEPT_MATCH", "NOT_A_BUG", "REJECT_MATCH", "REQUEST_INFO", "SEND_RETEST"]);
+        expect(allowedActions(bug("fixed"), ON, everyone).filter((a) => a !== "EDIT" && a !== "EXTERNAL_ISSUE").sort()).toEqual(["NOT_A_BUG", "REQUEST_INFO", "SEND_RETEST"]);
         expect(allowedActions(bug("verified"), ON, everyone)).toContain("CLOSE");
         expect(allowedActions(bug("verified"), off("closure"), everyone)).not.toContain("CLOSE");
         expect(allowedActions(bug("in_review"), off("approval"), everyone)).not.toContain("APPROVE");

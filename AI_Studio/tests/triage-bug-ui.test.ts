@@ -1,5 +1,6 @@
 /**
- * The bug page of a Bug Triage project (#/projects/:id/triage/:bugId): sections follow the project's Triage options, the decision bar
+ * The bug page of a Bug Triage project (#/projects/:id/triage/:bugId): the report, then the values as filed beside the values after AI
+ * triage with the AI's reasons (rows follow the project's Triage options, no Accept or Reject anywhere), the decision bar
  * shows only the moves the server allows, Approve says what it still needs, each control sends the decision the contract names, notes
  * and retesters are asked for, a Jira key is checked before it is sent, and the page is axe-clean and fits a 390 px phone. The bug's
  * reads and decisions are browser routes standing in for the triage API (the server's own rules are tested by the route tests).
@@ -48,7 +49,6 @@ function bug(over: Partial<BugDetail> = {}, options: Partial<Record<TriageOption
         analysed: true,
         createdAt: "2026-12-01T10:00:00.000Z",
         updatedAt: "2026-12-01T10:00:00.000Z",
-        runSet: { category: false, severity: false, priority: false, rootCause: false },
         description: "Pressing Pay on the checkout page does nothing.",
         steps: "1. Add an item\n2. Open checkout\n3. Press Pay",
         expected: "The order is placed",
@@ -56,22 +56,14 @@ function bug(over: Partial<BugDetail> = {}, options: Partial<Record<TriageOption
         environment: "Chrome 120 / Windows 11",
         area: "Checkout",
         reporter: "A tester",
-        rootCause: null,
+        rootCause: "The click handler is not bound.",
+        filed: { category: "functional", severity: "low", priority: null },
+        why: { severity: "Customers cannot pay.", rootCause: "The button has no listener in the page script." },
         retester: null,
         jira: null,
-        recommendations: [
-            { id: "rec-sum", kind: "summary", value: { text: "The Pay button has no effect." }, rationale: "From the steps.", evidence: [{ type: "bug", id: "bug-1", field: "actual", quote: "Nothing happens" }], confidence: 80, state: "proposed", model: "m", promptVersion: "1", createdAt: "2026-12-01T10:01:00.000Z" },
-            { id: "rec-sev", kind: "severity", value: { severity: "critical" }, rationale: "Customers cannot pay.", evidence: [], confidence: 90, state: "proposed", model: "m", promptVersion: "1", createdAt: "2026-12-01T10:01:00.000Z" },
-            { id: "rec-rc", kind: "root_cause", value: { hypothesis: "The click handler is not bound.", component: "checkout form" }, rationale: null, evidence: [], confidence: 60, state: "proposed", model: "m", promptVersion: "1", createdAt: "2026-12-01T10:01:00.000Z" },
-        ],
-        matches: [{ id: "m-1", candidate: { id: "bug-0", ref: "BUG-0", title: "Pay does not work", status: "assigned" }, kind: "likely", method: "system", confidence: 74, explanation: "Same page and same result.", signals: ["same area"], state: "proposed" }],
         decisions: [],
         retestRounds: [],
-        history: { signals: [] },
-        seenElsewhere: [{ projectId: "p-2", projectName: "Shop app", bugId: "b-9", ref: "BUG-9", title: "Pay button broken", status: "fixed" }],
-        plan: { missingInfo: [], nextSteps: ["Check the console for errors."] },
-        suggestedAssignee: { ...DEV, reason: "Fixed 4 functional bugs." },
-        allowedActions: ["EDIT", "SET_CATEGORY", "SET_SEVERITY", "SET_PRIORITY", "ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "ACCEPT_MATCH", "REJECT_MATCH", "APPROVE", "ASSIGN", "REQUEST_INFO", "NOT_A_BUG", "EXTERNAL_ISSUE"],
+        allowedActions: ["EDIT", "SET_CATEGORY", "SET_SEVERITY", "SET_PRIORITY", "APPROVE", "ASSIGN", "REQUEST_INFO", "NOT_A_BUG", "EXTERNAL_ISSUE"],
         approveMissing: [],
         settings: { sources: [...DEFAULT_TRIAGE_SETTINGS.sources], options: { ...DEFAULT_TRIAGE_SETTINGS.options, ...options } },
         ...over,
@@ -111,7 +103,7 @@ async function open(detail: BugDetail, answer: (d: DecisionInput) => BugDetail |
         }
         return route.continue();
     });
-    await page.goto(`${BASE}/#/projects/${projectId}/triage/bug-1?tab=critical`);
+    await page.goto(`${BASE}/#/projects/${projectId}/triage/bug-1?tab=triaged`);
     await pwExpect(page.getByRole("heading", { level: 1, name: /BUG-1/ })).toBeVisible();
     return stub;
 }
@@ -137,20 +129,18 @@ afterAll(async () => {
 });
 
 describe("Bug page", () => {
-    it("shows every section with all options on, and hides a section whose option is off", async () => {
+    it("shows the report and the triage block with all options on, and leaves out a row or section whose option is off", async () => {
         const all = await open(bug());
-        for (const h of ["Summary of changes", "Bug description analysis", "Category, severity and priority", "Duplicate detection", "Developer assignment", "Root cause analysis", "History", "Jira"])
-            await pwExpect(all.page.getByRole("heading", { level: 2, name: h, exact: true })).toBeVisible();
-        await pwExpect(all.page.getByText("Assistance only")).toBeVisible();
-        await pwExpect(all.page.getByText("Seen in other projects")).toBeVisible();
+        for (const h of ["Bug report", "Triage", "Developer assignment", "History", "Jira"]) await pwExpect(all.page.getByRole("heading", { level: 2, name: h, exact: true })).toBeVisible();
+        await pwExpect(all.page.getByTestId("triage-result").locator("tbody tr")).toHaveCount(5);
         await all.page.context().close();
 
         const some = await open(bug({}, { description: false, duplicates: false, rootCause: false, assignment: false, severity: false }));
-        for (const h of ["Bug description analysis", "Duplicate detection", "Root cause analysis", "Developer assignment"]) await pwExpect(some.page.getByRole("heading", { level: 2, name: h, exact: true })).toHaveCount(0);
-        await pwExpect(some.page.locator("[data-column=Severity]")).toHaveCount(0);
-        await pwExpect(some.page.locator("[data-column=Category]")).toBeVisible();
-        await pwExpect(some.page.locator("[data-column=Priority]")).toBeVisible();
-        for (const h of ["Summary of changes", "History", "Jira"]) await pwExpect(some.page.getByRole("heading", { level: 2, name: h, exact: true })).toBeVisible();
+        await pwExpect(some.page.getByRole("heading", { level: 2, name: "Developer assignment", exact: true })).toHaveCount(0);
+        await pwExpect(some.page.getByTestId("triage-result").locator("tbody tr")).toHaveCount(2);
+        for (const f of ["category", "priority"]) await pwExpect(some.page.locator(`[data-field=${f}]`)).toBeVisible();
+        // The report is the bug itself: it shows whatever the options.
+        for (const h of ["Bug report", "Triage", "History", "Jira"]) await pwExpect(some.page.getByRole("heading", { level: 2, name: h, exact: true })).toBeVisible();
         await some.page.context().close();
     });
 
@@ -186,71 +176,34 @@ describe("Bug page", () => {
         await page.context().close();
     });
 
-    it("accepting the AI severity sends that recommendation and shows the server's answer", async () => {
-        const accepted = bug({ severity: "critical", status: "in_review" });
-        accepted.recommendations = accepted.recommendations.map((r) => (r.id === "rec-sev" ? { ...r, state: "accepted" } : r));
-        const { page, decisions } = await open(bug(), () => accepted);
-        const col = page.locator("[data-column=Severity]");
-        await pwExpect(col.locator(".bug-value")).toHaveText("High");
-        await col.getByRole("button", { name: "Accept" }).click();
-        expect(decisions).toEqual([{ action: "ACCEPT_RECOMMENDATION", recommendationId: "rec-sev" }]);
-        await pwExpect(col.locator(".bug-value")).toHaveText("Critical");
-        await pwExpect(col.getByText("Accepted")).toBeVisible();
-        await pwExpect(page.locator(".bug-head").getByText("In review")).toBeVisible();
+    it("shows each value as filed beside its value after AI triage, with the AI's reason, and offers no Accept or Reject", async () => {
+        const { page } = await open(bug({ duplicateOf: { id: "bug-0", ref: "BUG-0" }, why: { severity: "Customers cannot pay.", duplicateOf: "Same page and same result." } }));
+        const row = (f: string) => page.locator(`[data-field=${f}]`);
+        await pwExpect(row("severity").locator("td").first()).toHaveText("Low");
+        await pwExpect(row("severity").getByLabel("Change severity")).toHaveValue("high");
+        await pwExpect(row("severity").getByText("Customers cannot pay.")).toBeVisible();
+        await pwExpect(row("category").locator("td").first()).toHaveText("Functional");
+        await pwExpect(row("priority").locator("td").first()).toHaveText("Not set");
+        await pwExpect(row("rootCause").locator("td").last()).toHaveText("The click handler is not bound.");
+        await pwExpect(row("duplicateOf").getByRole("link", { name: "BUG-0" })).toHaveAttribute("href", `#/projects/${projectId}/triage/bug-0`);
+        await pwExpect(row("duplicateOf").getByText("Same page and same result.")).toBeVisible();
+        await pwExpect(page.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
+        await pwExpect(page.getByText(/AI suggests|AI agrees|Set by the|Evidence|confident/)).toHaveCount(0);
+        await pwExpect(page.getByText("Not analysed by the AI yet.", { exact: false })).toHaveCount(0);
         await page.context().close();
+
+        // Without edit rights the values are text; before the first analysis the page says so.
+        const fresh = await open(bug({ analysed: false, why: {}, allowedActions: [] }));
+        await pwExpect(fresh.page.locator("[data-field=severity] .bug-value")).toHaveText("High");
+        await pwExpect(fresh.page.getByText("Not analysed by the AI yet.", { exact: false })).toBeVisible();
+        await fresh.page.context().close();
     });
 
-    it("offers Accept and Reject only where the AI's value differs from the bug's; agreement is shown without buttons", async () => {
-        const base = bug();
-        const recs = [
-            ...base.recommendations.map((r) => (r.id === "rec-sev" ? { ...r, value: { severity: "high" }, evidence: [{ type: "bug", id: "bug-1", field: "actual", quote: "Nothing happens" }] } : r)),
-            { ...base.recommendations[1]!, id: "rec-cls", kind: "classification" as const, value: { category: "functional" }, rationale: "A broken control." },
-            // Decided by the triage rules (no model), not the AI.
-            { ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model: null, confidence: 70 },
-        ];
-        const { page } = await open(bug({ recommendations: recs }));
-        for (const [column, words] of [["Severity", "AI agrees: High"], ["Category", "AI agrees: Functional"]] as const) {
-            const col = page.locator(`[data-column=${column}]`);
-            await pwExpect(col.locator(".ai-note")).toContainText(words);
-            await pwExpect(col.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveCount(0);
-        }
-        const sev = page.locator("[data-column=Severity]");
-        await pwExpect(sev.getByText("Customers cannot pay.")).toBeVisible();
-        await pwExpect(sev.getByText("Evidence (1)")).toBeVisible();
-        // Priority is not set yet: the AI's P1 is a change, so it can be accepted or rejected.
-        const pri = page.locator("[data-column=Priority]");
-        await pwExpect(pri.locator(".ai-note")).toContainText("The triage rules suggest P1");
-        await pwExpect(pri.getByText("Suggested by the triage rules, 70% confident")).toBeVisible();
-        await pwExpect(sev.getByText("Suggested by AI, 90% confident")).toBeVisible();
-        await pwExpect(pri.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
-        // A text suggestion has nothing to agree with: it keeps its buttons.
-        await pwExpect(page.locator(".ai-note[data-rec=summary]").getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
-        await page.context().close();
-    });
-
-    it("a value the run wrote says it was set by the AI or the rules, not that they agree; one a person set to the same value says agrees; no buttons", async () => {
-        const base = bug();
-        const pri = (model: string | null) => ({ ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model, confidence: 80 });
-        const cases = [
-            ["triage-model", true, "Set by the AI: P1"],
-            [null, true, "Set by the triage rules: P1"],
-            ["triage-model", false, "AI agrees: P1"],
-        ] as const;
-        for (const [model, runSet, words] of cases) {
-            const { page } = await open(bug({ priority: "P1", runSet: { ...base.runSet, priority: runSet }, recommendations: [...base.recommendations, pri(model)] }));
-            const note = page.locator("[data-column=Priority] .ai-note");
-            await pwExpect(note).toContainText(words);
-            // Where the lead says who set it, the line under it gives only the confidence.
-            await pwExpect(note.locator(".row .t-meta")).toHaveText(runSet ? "80% confident" : "Suggested by AI, 80% confident");
-            await pwExpect(note.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveCount(0);
-            await page.context().close();
-        }
-    });
-
-    it("changing the priority and assigning the suggested person send SET_PRIORITY and ASSIGN", async () => {
+    it("changing the priority and assigning a person send SET_PRIORITY and ASSIGN", async () => {
         const { page, decisions } = await open(bug());
         await page.getByLabel("Change priority").selectOption("P1");
-        await page.getByRole("button", { name: "Assign suggested" }).click();
+        await page.getByLabel("Assign to").selectOption(DEV.id);
+        await page.getByRole("button", { name: "Assign", exact: true }).click();
         expect(decisions).toEqual([
             { action: "SET_PRIORITY", value: "P1" },
             { action: "ASSIGN", assigneeId: DEV.id },
@@ -335,7 +288,7 @@ describe("Bug page", () => {
 
     it("keeps the dashboard's query on the back link", async () => {
         const { page } = await open(bug());
-        await pwExpect(page.getByRole("link", { name: "Back to bug triage" })).toHaveAttribute("href", `#/projects/${projectId}/triage?tab=critical`);
+        await pwExpect(page.getByRole("link", { name: "Back to bug triage" })).toHaveAttribute("href", `#/projects/${projectId}/triage?tab=triaged`);
         await page.context().close();
     });
 

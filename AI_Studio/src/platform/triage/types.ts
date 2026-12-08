@@ -39,7 +39,7 @@ export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 export type Priority = (typeof PRIORITIES)[number];
-/** A critical bug (tiles, the Critical tab, the critical notice); store.ts CRITICAL_SQL says the same in SQL. */
+/** A critical bug (the tiles and the critical notice). */
 export const isCritical = (b: { severity?: unknown; priority?: unknown }): boolean => b.severity === "critical" || b.priority === "P0";
 /** C4T's bug types plus OTHER, lower-case. */
 export const CATEGORIES = ["crash", "app_freeze", "functional", "ui", "ux", "security", "performance", "other"] as const;
@@ -84,12 +84,11 @@ export const RECOMMENDATION_KINDS = [
     "assignee",
 ] as const;
 export type RecommendationKind = (typeof RECOMMENDATION_KINDS)[number];
-export const REVIEW_STATES = ["proposed", "accepted", "rejected", "superseded"] as const;
-export type ReviewState = (typeof REVIEW_STATES)[number];
 
 export const MATCH_KINDS = ["exact", "likely", "related", "independent"] as const;
 export type MatchKind = (typeof MATCH_KINDS)[number];
 
+/** ACCEPT_/REJECT_RECOMMENDATION and ACCEPT_/REJECT_MATCH are no longer taken (the AI's result is final); older decision logs still hold them. */
 export const DECISION_ACTIONS = [
     "EDIT",
     "SET_CATEGORY",

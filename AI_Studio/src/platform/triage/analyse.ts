@@ -129,7 +129,7 @@ const CATEGORY_LABEL: Record<Category, string> = {
     other: "other",
 };
 
-/** What the matcher compares for one bug (crossproject.ts uses it too). */
+/** What the matcher compares for one bug. */
 export function matchFactsOf(bug: TriageBugInput, profile = extractFacts(bug)): MatchFacts {
     return {
         bugId: bug.id,

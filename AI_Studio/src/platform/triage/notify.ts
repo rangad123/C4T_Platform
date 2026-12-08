@@ -6,7 +6,6 @@
 import { NotificationStore } from "../notification-store.js";
 import type { Sql } from "../sql.js";
 import { applyRules, copyOf, recipientsOf, type TriageEvent } from "./notify-rules.js";
-import { WARNED_PAIR_SQL } from "./store.js";
 import { bugRef, isCritical } from "./types.js";
 
 export interface TriageNotice {
@@ -43,25 +42,6 @@ async function approversOf(sql: Sql, projectId: string): Promise<string[]> {
     return rows.map((r) => r.user_id);
 }
 
-/** Critical by the person's value, else the newest AI value still standing. */
-async function criticalNow(sql: Sql, bugId: string, bug: BugFacts): Promise<boolean> {
-    let { severity, priority } = bug;
-    if (!severity || !priority) {
-        const recs = await sql.all<{ kind: string; value_json: string }>(
-            "SELECT kind, value_json FROM triage_recommendations WHERE bug_id = ? AND kind IN ('severity', 'priority') AND state IN ('proposed', 'accepted') ORDER BY created_at DESC",
-            bugId,
-        );
-        const ai = (kind: string): string | null => {
-            const r = recs.find((x) => x.kind === kind);
-            const v = r ? (JSON.parse(r.value_json) as Record<string, unknown>)[kind] : undefined;
-            return typeof v === "string" ? v : null;
-        };
-        severity ??= ai("severity");
-        priority ??= ai("priority");
-    }
-    return isCritical({ severity, priority });
-}
-
 async function deliver(sql: Sql, n: TriageNotice): Promise<void> {
     const project = await sql.get<{ name: string }>("SELECT name FROM projects WHERE id = ?", n.projectId);
     if (!project) return;
@@ -76,18 +56,13 @@ async function deliver(sql: Sql, n: TriageNotice): Promise<void> {
           )
         : undefined;
     if (n.event === "run_finished" ? !run : !bug && n.event !== "awaiting_review") return;
-    if (n.event === "critical" && !(await criticalNow(sql, n.bugId!, bug!))) return;
-    const duplicates =
-        n.event === "duplicates"
-            ? Number((await sql.get<{ c: number }>(`SELECT COUNT(*) AS c FROM triage_matches WHERE (bug_id = ? OR candidate_id = ?) AND ${WARNED_PAIR_SQL}`, n.bugId!, n.bugId!))?.c ?? 0)
-            : 0;
-    if (n.event === "duplicates" && duplicates === 0) return;
+    if (n.event === "critical" && !isCritical(bug!)) return;
 
     const named = recipientsOf(n.event, {
         targetUserId: n.targetUserId ?? null,
         assigneeId: bug?.assignee_id ?? null,
         retesterId: bug?.retester_id ?? null,
-        approvers: n.event === "critical" || n.event === "duplicates" || n.event === "awaiting_review" ? await approversOf(sql, n.projectId) : [],
+        approvers: n.event === "critical" || n.event === "awaiting_review" ? await approversOf(sql, n.projectId) : [],
         runStarter: run?.started_by ?? null,
     });
     if (!named.length) return;
@@ -98,7 +73,7 @@ async function deliver(sql: Sql, n: TriageNotice): Promise<void> {
     // Awaiting review is one notice per project (a run can leave many bugs to decide), like the run's own notice.
     const projectWide = n.event === "awaiting_review" || n.event === "run_finished" || !bug;
     const href = projectWide ? `#/projects/${n.projectId}` : `#/projects/${n.projectId}/triage/${n.bugId}`;
-    const copy = copyOf(n.event, { ref: bug ? bugRef(bug.number) : "", bugTitle: bug?.title ?? "", projectName: project.name, duplicates, run: run ?? null });
+    const copy = copyOf(n.event, { ref: bug ? bugRef(bug.number) : "", bugTitle: bug?.title ?? "", projectName: project.name, run: run ?? null });
     const ids = inList(people);
     const unreadSame = await sql.all<{ user_id: string }>(`SELECT user_id FROM notifications WHERE user_id IN (${ids}) AND kind = ? AND href = ? AND title = ? AND read_at IS NULL`, ...people, n.event, href, copy.title);
     const criticalBefore = n.event === "critical" ? await sql.all<{ user_id: string }>(`SELECT user_id FROM notifications WHERE user_id IN (${ids}) AND kind = 'critical' AND href = ?`, ...people, href) : [];

@@ -30,7 +30,7 @@ describe("the rules", () => {
             ["ann", 10],
             ["ben", 9],
         ]);
-        expect(applyRules({ ...base, event: "duplicates", candidates: ["ann", "ben"], unreadInProject })).toEqual({ sent: ["ben"], skipped: [{ userId: "ann", rule: "R4" }] });
+        expect(applyRules({ ...base, event: "reopened", candidates: ["ann", "ben"], unreadInProject })).toEqual({ sent: ["ben"], skipped: [{ userId: "ann", rule: "R4" }] });
         expect(applyRules({ ...base, event: "assigned", candidates: ["ann"], unreadInProject }).sent).toEqual(["ann"]);
         expect(applyRules({ ...base, event: "critical", candidates: ["ann"], unreadInProject }).sent).toEqual(["ann"]);
     });
@@ -40,7 +40,7 @@ describe("the rules", () => {
         expect(recipientsOf("assigned", f)).toEqual(["tia"]);
         expect(recipientsOf("retest", f)).toEqual(["tia"]);
         expect(recipientsOf("reopened", f)).toEqual(["ava", "rex"]);
-        for (const e of ["critical", "duplicates", "awaiting_review"] as const) expect(recipientsOf(e, f)).toEqual(["amy", "alf"]);
+        for (const e of ["critical", "awaiting_review"] as const) expect(recipientsOf(e, f)).toEqual(["amy", "alf"]);
         expect(recipientsOf("run_finished", f)).toEqual(["sam"]);
     });
 });
@@ -96,15 +96,6 @@ describe("notifyTriage", () => {
         db.run("DELETE FROM notifications");
         await notifyTriage(db.sql, { projectId: "p1", bugId: "b1", event: "critical", actorId: null });
         expect(await store.unreadCount("admin")).toBe(0);
-    });
-
-    it("tells Project Admins about duplicates where the bug is the candidate of the pair", async () => {
-        const { db, store } = setup();
-        const t = "2026-12-01T00:00:00.000Z";
-        db.run("INSERT INTO triage_bugs (id, project_id, number, source, title, content_hash, status, created_at, updated_at) VALUES ('b2', 'p1', 8, 'manual', 'Checkout broken', 'h2', 'new', ?, ?)", t, t);
-        db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('m1', 'p1', 'b2', 'b1', 'likely', 'system', 'proposed', ?)", t);
-        await notifyTriage(db.sql, { projectId: "p1", bugId: "b1", event: "duplicates", actorId: null });
-        expect(await store.unreadCount("admin")).toBe(1);
     });
 
     it("tells the run's starter when the run finishes, even when named as the actor", async () => {

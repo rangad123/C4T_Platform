@@ -2,7 +2,7 @@
  * Bug Triage projects (project_type 'triage'), CONTRACT.md HTTP API, under /api/projects/:id/triage:
  *
  *   GET   /summary                    tiles, insights, tab counts, what the asker may do
- *   GET   /bugs                       the list: tab, view (filed or triaged values), search, filters, sort, paging
+ *   GET   /bugs                       the list: view (filed or triaged values), search, filters, sort, paging
  *   GET   /bugs/:bugId                the bug page (BugDetail, with the decisions the asker may take now)
  *   POST  /bugs                       a bug entered by hand (when the manual source is on)
  *   PATCH /bugs/:bugId                its text changed (recorded as EDIT)
@@ -20,12 +20,11 @@ import type { Row } from "../db.js";
 import { HttpError } from "../http-error.js";
 import { projectSetupOf, projectTypeOf } from "../project-setup.js";
 import type { Sql, SqlParam } from "../sql.js";
-import { detailExtras } from "../triage/detail.js";
 import { commitImport, IMPORT_FIELDS, IMPORT_MAX_BYTES, previewImport, type Mapping } from "../triage/import.js";
 import { allowedActions, approveMissing, needsApprove, nextStatus, type Can, type MachineBug } from "../triage/machine.js";
 import { notifyTriage, type TriageNotice } from "../triage/notify.js";
-import { MAX_TITLE, parseJson, SORTS, TABS, TriageStore, VIEWS, type BugDetail } from "../triage/store.js";
-import { BUG_STATUSES, bugRef, CATEGORIES, DECISION_ACTIONS, PRIORITIES, SEVERITIES, type TriageSettings } from "../triage/types.js";
+import { MAX_TITLE, SORTS, TriageStore, VIEWS, type BugDetail } from "../triage/store.js";
+import { BUG_STATUSES, CATEGORIES, DECISION_ACTIONS, PRIORITIES, SEVERITIES, type TriageSettings } from "../triage/types.js";
 import { parsePlain } from "./project-settings.js";
 import type { RouteCtx } from "./types.js";
 
@@ -60,7 +59,6 @@ export async function bugDetailFor(ctx: RouteCtx, req: FastifyRequest, projectId
     if (!parts) throw new HttpError(404, NO_BUG);
     return {
         ...parts.base,
-        ...(await detailExtras(ctx.repo.db.sql, req, projectId, settings, parts.row, parts.base)),
         allowedActions: allowedActions(parts.row as unknown as MachineBug, settings, canIn(ctx.app, req, projectId)),
         approveMissing: approveMissing(parts.row as unknown as MachineBug, settings),
         settings,
@@ -98,7 +96,6 @@ const listOf = <T extends string>(all: readonly T[], what: string) =>
             return parts as T[];
         });
 const ListQuery = z.object({
-    tab: z.enum(TABS, { error: `A tab is ${TABS.join(", ")}.` }).optional(),
     view: z.enum(VIEWS, { error: `A view is ${VIEWS.join(" or ")}.` }).optional(),
     q: z.string().max(200, "Search for at most 200 characters.").optional(),
     severity: listOf(SEVERITIES, "severity").optional(),
@@ -115,8 +112,6 @@ const DecisionBody = z
         action: z.enum(DECISION_ACTIONS, { error: "That is not a triage step." }),
         note: z.string().trim().max(2000, "A note is at most 2,000 characters.").optional(),
         value: z.string().max(40).optional(),
-        recommendationId: z.string().max(64).optional(),
-        matchId: z.string().max(64).optional(),
         assigneeId: z.string().max(64).optional(),
         retesterId: z.string().max(64).optional(),
     })
@@ -199,41 +194,17 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
         const person = action === "ASSIGN" ? body.assigneeId : action === "SEND_RETEST" ? body.retesterId : undefined;
         if ((action === "ASSIGN" || action === "SEND_RETEST") && !person) throw new HttpError(400, action === "ASSIGN" ? "Choose who will fix it." : "Choose who will retest it.");
         if (person && !(await isMember(pid, person))) throw new HttpError(400, NOT_A_MEMBER);
-        const members = action === "ACCEPT_RECOMMENDATION" ? new Set((await store.assignees(pid)).map((p) => p.id)) : undefined;
         const actorId = userIdOf(req);
         const notices: TriageNotice[] = [];
 
         await sql.tx(async (t) => {
-            const acted = await store.bug(pid, bugId, t);
-            if (!acted) throw new HttpError(404, NO_BUG);
-            let bug = acted;
+            const bug = await store.bug(pid, bugId, t);
+            if (!bug) throw new HttpError(404, NO_BUG);
             const set: Record<string, SqlParam> = {};
-            let fromValue: string | null = null;
-            let toValue: string | null = null;
             const now = new Date().toISOString();
-
-            if (action === "ACCEPT_MATCH" || action === "REJECT_MATCH") {
-                if (!body.matchId) throw new HttpError(400, "Say which match.");
-                const m = await store.match(bugId, body.matchId, t);
-                if (!m || m.project_id !== pid) throw new HttpError(404, "This bug has no match with that id.");
-                if (m.state !== "proposed") throw new HttpError(409, "This match was already decided.");
-                // A related bug shares an area, not the fault: only an exact or likely match can make one bug the other's duplicate.
-                if (action === "ACCEPT_MATCH" && m.kind !== "exact" && m.kind !== "likely") throw new HttpError(400, "Only an exact or likely duplicate can be accepted. A related bug stays a bug of its own.");
-                const otherId = (m.bug_id === bugId ? m.candidate_id : m.bug_id) as string;
-                const other = (await store.bug(pid, otherId, t))!;
-                await t.run("UPDATE triage_matches SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?", action === "ACCEPT_MATCH" ? "accepted" : "rejected", actorId, now, m.id as string);
-                if (action === "ACCEPT_MATCH") {
-                    // The newer of the two becomes the duplicate of the older, whichever page the step was taken on.
-                    const [older, newer] = Number(acted.number) < Number(other.number) ? [acted, other] : [other, acted];
-                    bug = newer;
-                    set.duplicate_of = older.id as string;
-                    toValue = bugRef(Number(older.number));
-                } else toValue = bugRef(Number(other.number));
-            }
-
-            const from = bug.status as string;
             const to = nextStatus(action, bug as unknown as MachineBug, settings);
-            if (action !== "ACCEPT_MATCH" && action !== "REJECT_MATCH") (fromValue = from), (toValue = to);
+            let fromValue = (bug.status as string | null) ?? null;
+            let toValue: string | null = to;
 
             if (action in VALUE_OF) {
                 const [col, schema] = VALUE_OF[action as keyof typeof VALUE_OF];
@@ -241,27 +212,6 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                 set[col] = v;
                 fromValue = (bug[col] as string | null) ?? null;
                 toValue = v;
-            } else if (action === "ACCEPT_RECOMMENDATION" || action === "REJECT_RECOMMENDATION") {
-                if (!body.recommendationId) throw new HttpError(400, "Say which recommendation.");
-                const rec = await store.recommendation(bugId, body.recommendationId, t);
-                if (!rec) throw new HttpError(404, "This bug has no recommendation with that id.");
-                if (rec.state !== "proposed") throw new HttpError(409, "This recommendation was already decided.");
-                await t.run("UPDATE triage_recommendations SET state = ? WHERE id = ?", action === "ACCEPT_RECOMMENDATION" ? "accepted" : "rejected", rec.id as string);
-                fromValue = rec.kind as string;
-                toValue = null;
-                if (action === "ACCEPT_RECOMMENDATION") {
-                    const v = parseJson<Record<string, unknown>>(rec.value_json, {});
-                    const apply = (col: string, value: unknown, ok: boolean) => {
-                        if (!ok) throw new HttpError(409, "This recommendation's value is not one this project can take. Set it by hand.");
-                        set[col] = value as string;
-                        toValue = String(value);
-                    };
-                    if (rec.kind === "severity") apply("severity", v.severity, Severity.safeParse(v.severity).success);
-                    else if (rec.kind === "priority") apply("priority", v.priority, Priority.safeParse(v.priority).success);
-                    else if (rec.kind === "classification") apply("category", v.category, Category.safeParse(v.category).success);
-                    else if (rec.kind === "root_cause") apply("root_cause", v.hypothesis, typeof v.hypothesis === "string" && v.hypothesis.length > 0);
-                    else if (rec.kind === "assignee") apply("assignee_id", v.userId, typeof v.userId === "string" && members!.has(v.userId));
-                }
             } else if (action === "ASSIGN") {
                 fromValue = (bug.assignee_id as string | null) ?? null;
                 toValue = person!;
@@ -282,8 +232,8 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
             set.status = to;
             set.updated_at = now;
             const cols = Object.keys(set);
-            await t.run(`UPDATE triage_bugs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...cols.map((c) => set[c]!), bug.id as string);
-            await store.addDecision({ projectId: pid, bugId: bug.id as string, action, fromValue, toValue, note: body.note || null, actorId }, t);
+            await t.run(`UPDATE triage_bugs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...cols.map((c) => set[c]!), bugId);
+            await store.addDecision({ projectId: pid, bugId, action, fromValue, toValue, note: body.note || null, actorId }, t);
         });
         // After the commit; a notification that fails never undoes the decision.
         for (const n of notices) await notifyTriage(sql, n).catch(() => undefined);

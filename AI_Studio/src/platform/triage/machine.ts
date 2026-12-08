@@ -24,7 +24,7 @@ const WORKING: readonly BugStatus[] = ["assigned", "in_progress", "reopened"];
 const isOpen = (s: BugStatus) => !DONE_STATUSES.includes(s);
 
 /** Needs tests.approve (everything else needs tests.write). */
-const APPROVER_ACTIONS: readonly DecisionAction[] = ["APPROVE", "CLOSE", "NOT_A_BUG", "ACCEPT_MATCH", "UNDO"];
+const APPROVER_ACTIONS: readonly DecisionAction[] = ["APPROVE", "CLOSE", "NOT_A_BUG", "UNDO"];
 export const needsApprove = (a: DecisionAction): boolean => APPROVER_ACTIONS.includes(a);
 
 /** The fields Approve needs that the bug still lacks; a field whose option is off has no control on the bug page, so it is not required. */
@@ -42,9 +42,12 @@ export function permitted(action: DecisionAction, bug: MachineBug, settings: Tri
         case "SET_CATEGORY":
         case "SET_SEVERITY":
         case "SET_PRIORITY":
+            return UNTRIAGED.includes(s);
         case "ACCEPT_RECOMMENDATION":
         case "REJECT_RECOMMENDATION":
-            return UNTRIAGED.includes(s);
+        case "ACCEPT_MATCH":
+        case "REJECT_MATCH":
+            return false;
         case "APPROVE":
             return settings.options.approval && UNTRIAGED.includes(s);
         case "ASSIGN":
@@ -65,8 +68,6 @@ export function permitted(action: DecisionAction, bug: MachineBug, settings: Tri
         case "REQUEST_INFO":
             return isOpen(s) && s !== "needs_info";
         case "NOT_A_BUG":
-        case "ACCEPT_MATCH":
-        case "REJECT_MATCH":
             return isOpen(s);
         case "RESUME":
             return s === "needs_info";
@@ -78,7 +79,7 @@ export function permitted(action: DecisionAction, bug: MachineBug, settings: Tri
 }
 
 const ALL_ACTIONS: readonly DecisionAction[] = [
-    "EDIT", "SET_CATEGORY", "SET_SEVERITY", "SET_PRIORITY", "ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "ACCEPT_MATCH", "REJECT_MATCH",
+    "EDIT", "SET_CATEGORY", "SET_SEVERITY", "SET_PRIORITY",
     "APPROVE", "ASSIGN", "START", "MARK_FIXED", "SEND_RETEST", "VERIFY", "REOPEN", "CLOSE", "REQUEST_INFO", "RESUME", "NOT_A_BUG", "UNDO", "EXTERNAL_ISSUE",
 ];
 
@@ -97,8 +98,6 @@ export function nextStatus(action: DecisionAction, bug: MachineBug, settings: Tr
         case "SET_CATEGORY":
         case "SET_SEVERITY":
         case "SET_PRIORITY":
-        case "ACCEPT_RECOMMENDATION":
-        case "REJECT_RECOMMENDATION":
             return "in_review";
         case "APPROVE": {
             const missing = approveMissing(bug, settings)[0];
@@ -123,14 +122,15 @@ export function nextStatus(action: DecisionAction, bug: MachineBug, settings: Tr
             return "needs_info";
         case "NOT_A_BUG":
             return "not_a_bug";
-        case "ACCEPT_MATCH":
-            return "duplicate";
         case "RESUME":
         case "UNDO":
             return "in_review";
-        case "REJECT_MATCH":
         case "EXTERNAL_ISSUE":
-            return s;
+        case "ACCEPT_RECOMMENDATION":
+        case "REJECT_RECOMMENDATION":
+        case "ACCEPT_MATCH":
+        case "REJECT_MATCH":
+            return s; // never permitted: refused above
     }
 }
 

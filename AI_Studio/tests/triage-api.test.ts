@@ -1,6 +1,6 @@
 /**
  * The Bug Triage API through the real server (Fastify inject, real database), with Crowd4Test accounts from a stand-in sign-in
- * service (port 9700): manual bugs numbered per project, the list's tabs, filters, search and paging, the summary counts against
+ * service (port 9700): manual bugs numbered per project, the list's views, filters, search and paging, the summary counts against
  * CONTRACT.md's definitions, the workflow with its permissions and retest rounds, a testing project's 404, the source switches, and
  * importing a CSV and an XLSX bug list.
  */
@@ -79,7 +79,7 @@ describe("bugs entered by hand", () => {
         const pid = await newTriage("Numbers");
         const one = await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Cart empties on reload", steps: "Add an item, reload", severity: "high" });
         expect(one.status, JSON.stringify(one.body)).toBe(201);
-        expect(one.body).toMatchObject({ ref: "BUG-1", number: 1, source: "manual", status: "new", severity: "high", steps: "Add an item, reload", assignee: null, history: { signals: [] } });
+        expect(one.body).toMatchObject({ ref: "BUG-1", number: 1, source: "manual", status: "new", severity: "high", steps: "Add an item, reload", assignee: null, filed: { severity: "high", priority: null, category: null }, why: {} });
         const two = await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Search is slow" });
         expect(two.body.ref).toBe("BUG-2");
         const other = await newTriage("Numbers elsewhere");
@@ -120,36 +120,31 @@ describe("the list and the summary", () => {
             bug.push(r.body.id);
             platform.db.run("UPDATE triage_bugs SET status = ?, severity = ?, priority = ?, assignee_id = ? WHERE id = ?", status, severity, priority, title.startsWith("B4") ? ids.wren! : null, r.body.id);
         }
-        const t = new Date().toISOString();
-        const match = (id: string, a: number, b: number, kind: string, state: string) =>
-            platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES (?,?,?,?,?,?,?,?)", id, pid, bug[a]!, bug[b]!, kind, "system", state, t);
-        match("m1", 3, 2, "likely", "proposed"); // B4 ~ B3: counts
-        match("m2", 1, 0, "exact", "rejected"); // decided: does not count
-        match("m3", 5, 4, "related", "proposed"); // related: does not count
     });
 
     it("counts tiles, insights and tabs as the contract defines them", async () => {
         const s = await as("t-wren", "GET", `${T(pid)}/summary`);
         expect(s.status).toBe(200);
-        expect(s.body.tiles).toEqual({ total: 8, critical: 2, high: 1, medium: 1, low: 2, duplicates: 2, awaitingApproval: 2 });
-        expect(s.body.insights).toEqual({ fixNow: 2, duplicates: 2, invalid: 2, deferred: 2, awaiting: 2 });
+        // Duplicates are the bugs marked Duplicate (B7).
+        expect(s.body.tiles).toEqual({ total: 8, critical: 2, high: 1, medium: 1, low: 2, duplicates: 1, awaitingApproval: 2 });
+        expect(s.body.insights).toEqual({ fixNow: 2, duplicates: 1, invalid: 2, deferred: 2, awaiting: 2 });
         // None of the seeded bugs was analysed by the AI, so none is under Triaged bugs.
-        expect(s.body.tabs).toEqual({ all: 9, triaged: 0, needsReview: 2, duplicates: 3, critical: 2, defer: 2 });
+        expect(s.body.tabs).toEqual({ all: 9, triaged: 0 });
         expect(s.body.can).toEqual({ write: true, approve: false, run: false, export: false });
         expect(s.body.settings.options.approval).toBe(true);
         expect(s.body.run).toBeNull();
     });
 
-    it("lists by tab, filters, searches and pages", async () => {
+    it("filters, searches and pages", async () => {
         const refs = async (q: string) => {
             const r = await as("t-wren", "GET", `${T(pid)}/bugs?${q}`);
             expect(r.status, JSON.stringify(r.body)).toBe(200);
             return { refs: (r.body.items as Array<{ ref: string }>).map((i) => i.ref), total: r.body.total as number };
         };
-        expect(await refs("tab=critical")).toEqual({ refs: ["BUG-2", "BUG-1"], total: 2 });
-        expect(await refs("tab=needsReview&sort=oldest")).toEqual({ refs: ["BUG-2", "BUG-3"], total: 2 });
-        expect(await refs("tab=duplicates")).toEqual({ refs: ["BUG-7", "BUG-4", "BUG-3"], total: 3 });
-        expect(await refs("tab=defer")).toEqual({ refs: ["BUG-9", "BUG-5"], total: 2 });
+        // What the dashboard's insights open: the waiting bugs, the duplicates, and the P3 bugs.
+        expect(await refs("status=ai_analysed,in_review&sort=oldest")).toEqual({ refs: ["BUG-2", "BUG-3"], total: 2 });
+        expect(await refs("status=duplicate")).toEqual({ refs: ["BUG-7"], total: 1 });
+        expect(await refs("priority=P3")).toEqual({ refs: ["BUG-9", "BUG-5"], total: 2 });
         expect(await refs("status=not_a_bug,needs_info")).toEqual({ refs: ["BUG-9", "BUG-8"], total: 2 });
         expect(await refs("priority=P1&status=closed")).toEqual({ refs: ["BUG-6"], total: 1 });
         expect(await refs("q=SEARCH")).toEqual({ refs: ["BUG-4", "BUG-3"], total: 2 });
@@ -158,7 +153,6 @@ describe("the list and the summary", () => {
         expect((await refs("assignee=none")).total).toBe(8);
         expect(await refs("limit=2&offset=2")).toEqual({ refs: ["BUG-7", "BUG-6"], total: 9 });
         expect((await as("t-wren", "GET", `${T(pid)}/bugs?status=new,lost`)).status).toBe(400);
-        expect((await as("t-wren", "GET", `${T(pid)}/bugs?tab=mine`)).status).toBe(400);
     });
 });
 
@@ -172,9 +166,8 @@ describe("Bugs and Triaged bugs", () => {
         // A and B analysed; the AI filled B's empty priority, as a run does.
         platform.db.run("UPDATE triage_bugs SET analysed_hash = content_hash, status = 'ai_analysed' WHERE id IN (?, ?)", a, b);
         platform.db.run("UPDATE triage_bugs SET priority = 'P1' WHERE id = ?", b);
-        platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES ('rv', ?, ?, 'severity', ?, ?)", pid, a, JSON.stringify({ severity: "critical" }), new Date().toISOString());
         const decide = (body: object) => as("t-wren", "POST", `${T(pid)}/bugs/${a}/decisions`, body);
-        expect((await decide({ action: "ACCEPT_RECOMMENDATION", recommendationId: "rv" })).status).toBe(200);
+        expect((await decide({ action: "SET_SEVERITY", value: "critical" })).status).toBe(200);
         await decide({ action: "SET_PRIORITY", value: "P0" });
         await decide({ action: "SET_CATEGORY", value: "functional" });
         expect((await as("t-wren", "PATCH", `${T(pid)}/bugs/${a}`, { title: "Pay fails on checkout" })).status).toBe(200);
@@ -196,17 +189,16 @@ describe("Bugs and Triaged bugs", () => {
         expect((await view("view=filed&sort=severity")).rows.map((r) => r[0])).toEqual(["BUG-2", "BUG-1", "BUG-3"]);
         expect((await view("view=triaged&sort=severity")).rows.map((r) => r[0])).toEqual(["BUG-1", "BUG-2"]);
         expect((await as("t-wren", "GET", `${T(pid)}/summary`)).body.tabs).toMatchObject({ all: 3, triaged: 2 });
-        // The bug page says which values the run wrote: B's priority, until a person sets it (even to the same value).
-        const runSet = async (id: string) => (await as("t-wren", "GET", `${T(pid)}/bugs/${id}`)).body.runSet;
-        // As a run stores it: the bug's facts with the values it wrote.
+        // The bug page gives the values as filed, and the AI's reason for each value the bug still has from the AI: B's priority, until a person changes it.
+        const page = async (id: string) => (await as("t-wren", "GET", `${T(pid)}/bugs/${id}`)).body;
+        // As a run stores it: the bug's facts with the values it wrote and why.
         const facts = extractFacts(bugInputOf(platform.db.get("SELECT * FROM triage_bugs WHERE id = ?", b)!));
-        platform.db.run("UPDATE triage_bugs SET profile_json = ? WHERE id = ?", JSON.stringify({ ...facts, aiSet: { priority: "P1", severity: "low" } }), b);
-        expect(await runSet(b)).toEqual({ severity: false, priority: true, category: false, rootCause: false });
-        expect(await runSet(a)).toEqual({ severity: false, priority: false, category: false, rootCause: false });
-        const setB = (value: string) => as("t-wren", "POST", `${T(pid)}/bugs/${b}/decisions`, { action: "SET_PRIORITY", value });
-        expect((await setB("P0")).status).toBe(200);
-        expect((await setB("P1")).status).toBe(200);
-        expect((await runSet(b)).priority).toBe(false);
+        platform.db.run("UPDATE triage_bugs SET profile_json = ? WHERE id = ?", JSON.stringify({ ...facts, aiSet: { priority: "P1", severity: "low" }, aiWhy: { priority: "Search is used on every visit.", severity: "Slow, not broken." } }), b);
+        expect(await page(b)).toMatchObject({ filed: { severity: "medium", priority: null, category: null }, priority: "P1", why: { priority: "Search is used on every visit." } });
+        expect((await page(b)).why.severity).toBeUndefined();
+        expect(await page(a)).toMatchObject({ filed: { severity: "low", priority: "P3", category: "ui" }, severity: "critical", priority: "P0", category: "functional", why: {} });
+        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${b}/decisions`, { action: "SET_PRIORITY", value: "P0" })).status).toBe(200);
+        expect((await page(b)).why).toEqual({});
         expect((await as("t-wren", "GET", `${T(pid)}/bugs?view=mine`)).status).toBe(400);
     });
 
@@ -225,12 +217,9 @@ describe("Bugs and Triaged bugs", () => {
 });
 
 describe("decisions", () => {
-    it("approves with the AI's suggestions left open: approval needs only the fields, not an accepted suggestion", async () => {
+    it("approves an analysed bug as it is: approval needs only the fields", async () => {
         const pid = await newTriage("Approve as is");
         const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Checkout fails", severity: "high", priority: "P1" })).body.id as string;
-        const t = new Date().toISOString();
-        // The AI agrees with both values; nobody accepts or rejects that.
-        platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES ('ag1', ?, ?, 'severity', ?, ?), ('ag2', ?, ?, 'priority', ?, ?)", pid, id, JSON.stringify({ severity: "high" }), t, pid, id, JSON.stringify({ priority: "P1" }), t);
         platform.db.run("UPDATE triage_bugs SET analysed_hash = content_hash, status = 'ai_analysed' WHERE id = ?", id);
         await as("t-wren", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "ASSIGN", assigneeId: ids.wren });
         const before = (await as("t-abe", "GET", `${T(pid)}/bugs/${id}`)).body;
@@ -238,7 +227,6 @@ describe("decisions", () => {
         expect(before.allowedActions).toContain("APPROVE");
         const approved = await as("t-abe", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "APPROVE" });
         expect(approved.body).toMatchObject({ status: "assigned", severity: "high", priority: "P1" });
-        expect(approved.body.recommendations.map((r: { state: string }) => r.state)).toEqual(["proposed", "proposed"]);
     });
 
 
@@ -284,38 +272,29 @@ describe("decisions", () => {
         expect((await decide("t-wren", { action: "START" })).status).toBe(409);
     });
 
-    it("an edit is recorded and moves a new bug to In review; an accepted match makes the newer bug a duplicate of the older", async () => {
+    it("an edit is recorded and moves a new bug to In review; accepting or rejecting a suggestion or a match is no longer a step; Undo takes a bug out of Duplicate", async () => {
         const pid = await newTriage("Dups");
         const a = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Login broken" })).body.id as string;
         const b = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Cannot log in", description: "x" })).body.id as string;
         const edited = await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "Cannot log in at all", description: "" });
         expect(edited.body).toMatchObject({ status: "in_review", title: "Cannot log in at all", description: null, decisions: [{ action: "EDIT", fromValue: "new", toValue: "in_review" }] });
+        expect(edited.body.allowedActions).not.toEqual(expect.arrayContaining(["ACCEPT_RECOMMENDATION"]));
         expect((await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "" })).status).toBe(400);
-        platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('mx', ?, ?, ?, 'likely', 'system', 'proposed', ?)", pid, b, a, new Date().toISOString());
-        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mx" })).status).toBe(403);
-        // Accepted on the older bug's page: still the newer one becomes the duplicate.
-        const older = await as("t-abe", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mx" });
-        expect(older.body).toMatchObject({ status: "new", matches: [{ state: "accepted", candidate: { ref: "BUG-2", status: "duplicate" } }] });
+        for (const action of ["ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "ACCEPT_MATCH", "REJECT_MATCH"]) {
+            expect((await as("t-abe", "POST", `${T(pid)}/bugs/${b}/decisions`, { action })).status, action).toBe(409);
+            expect((await as("t-abe", "GET", `${T(pid)}/bugs/${b}`)).body.allowedActions).not.toContain(action);
+        }
+        // A duplicate (as a run marks one) goes back to review with Undo.
+        platform.db.run("UPDATE triage_bugs SET status = 'duplicate', duplicate_of = ? WHERE id = ?", a, b);
         expect((await as("t-abe", "GET", `${T(pid)}/bugs/${b}`)).body).toMatchObject({ status: "duplicate", duplicateOf: { id: a, ref: "BUG-1" } });
         expect((await as("t-abe", "POST", `${T(pid)}/bugs/${b}/decisions`, { action: "UNDO" })).body).toMatchObject({ status: "in_review", duplicateOf: null });
-        // A related match is not a duplicate: accepting it is refused and nothing changes.
-        const c = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Login page slow" })).body.id as string;
-        platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('mr', ?, ?, ?, 'related', 'system', 'proposed', ?)", pid, c, a, new Date().toISOString());
-        const related = await as("t-abe", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mr" });
-        expect(related.status).toBe(400);
-        expect((await as("t-abe", "GET", `${T(pid)}/bugs/${c}`)).body).toMatchObject({ status: "new", duplicateOf: null });
     });
 
-    it("tells the person a decision assigns the bug to: Assign, or an accepted assignee recommendation", async () => {
-        const pid = await newTriage("Rec assignee");
-        const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Checkout fails" })).body.id as string;
-        platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES ('ra', ?, ?, 'assignee', ?, ?)", pid, id, JSON.stringify({ userId: ids.abe }), new Date().toISOString());
-        const accepted = await as("t-wren", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "ACCEPT_RECOMMENDATION", recommendationId: "ra" });
-        expect(accepted.body).toMatchObject({ assignee: { id: ids.abe } });
+    it("tells the person a decision assigns the bug to", async () => {
+        const pid = await newTriage("Assignee told");
+        const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Search slow" })).body.id as string;
+        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "ASSIGN", assigneeId: ids.abe })).body).toMatchObject({ assignee: { id: ids.abe } });
         expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids.abe, pid)).toEqual([{ kind: "assigned" }]);
-        const other = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Search slow" })).body.id as string;
-        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${other}/decisions`, { action: "ASSIGN", assigneeId: ids.abe })).body).toMatchObject({ assignee: { id: ids.abe } });
-        expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids.abe, pid)).toEqual([{ kind: "assigned" }, { kind: "assigned" }]);
     });
 
     it("searches for the typed text literally: % and _ are not wildcards", async () => {

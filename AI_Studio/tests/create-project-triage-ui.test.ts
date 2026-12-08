@@ -25,7 +25,7 @@ let page: Page;
 const OPTIONS = [
     "Bug description analysis",
     "Bug categorisation",
-    "Duplicate detection (with review)",
+    "Duplicate detection",
     "Severity recommendation",
     "Priority recommendation",
     "Developer assignment",

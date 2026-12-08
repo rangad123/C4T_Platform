@@ -39,16 +39,13 @@ const PAGE_SIZE = 25;
 /** The list's filters, kept in the hash query so links, Back and Refresh keep them. */
 const FILTER_KEYS = ["tab", "q", "severity", "priority", "category", "status", "assignee"] as const;
 const INVALID = "not_a_bug,needs_info";
+const AWAITING = "ai_analysed,in_review";
 
 const PRIORITY_TONE: Record<Priority, Tone> = { P0: "danger", P1: "warning", P2: "info", P3: "neutral" };
 
-const TABS: Array<{ key: TriageTab; label: string; note?: string }> = [
+const TABS: Array<{ key: TriageTab; label: string; note: string }> = [
     { key: "all", label: "Bugs", note: "Every bug, with its category, severity and priority as filed." },
-    { key: "triaged", label: "Triaged bugs", note: "The bugs the AI has analysed, with their current category, severity and priority." },
-    { key: "needsReview", label: "Needs review" },
-    { key: "duplicates", label: "Duplicates" },
-    { key: "critical", label: "Critical" },
-    { key: "defer", label: "Defer (next release)" },
+    { key: "triaged", label: "Triaged bugs", note: "The bugs the AI has analysed, with their category, severity and priority after AI triage." },
 ];
 
 const initials = (name: string) =>
@@ -62,14 +59,12 @@ const initials = (name: string) =>
 /** A Bug Triage project's dashboard: the counts, the list with its filters, what the AI noticed, and the quick actions. */
 export function TriagePage({ id, project }: { id: string; /** The project, when the page that opened this already read it. */ project?: Fetched<ProjectDetail> }) {
     const { query } = useRoute();
-    const tab = (TABS.some((t) => t.key === query.get("tab")) ? query.get("tab") : "all") as TriageTab;
+    const tab: TriageTab = query.get("tab") === "triaged" ? "triaged" : "all";
     const page = Math.max(1, Number(query.get("page")) || 1);
     const filters = Object.fromEntries(FILTER_KEYS.map((k) => [k, query.get(k) ?? undefined]));
     const summary = useFetch<TriageSummary>(`${triagePath(id)}/summary`);
-    // Bugs and Triaged bugs are the server's "all" tab in its filed or triaged view.
-    const view = tab === "all" ? "filed" : tab === "triaged" ? "triaged" : undefined;
-    const list = useFetch<{ items: BugRow[]; total: number }>(`${triagePath(id)}/bugs${queryString({ ...filters, tab: view ? "all" : tab, view, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })}`);
-    const note = TABS.find((t) => t.key === tab)?.note;
+    const list = useFetch<{ items: BugRow[]; total: number }>(`${triagePath(id)}/bugs${queryString({ ...filters, tab: undefined, view: tab === "all" ? "filed" : "triaged", limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })}`);
+    const note = TABS.find((t) => t.key === tab)!.note;
     const [dialog, setDialog] = useState<"import" | "add" | null>(null);
     const [reportError, setReportError] = useState<string | null>(null);
     const [search, setSearch] = useState(query.get("q") ?? "");
@@ -83,6 +78,8 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
         if (q.get("page") === "1") q.delete("page");
         return routes.triage(id, q.toString());
     };
+    /** A list with only `changes` as its filters: what an insight or quick action opens, whatever list is open now. */
+    const listHref = (changes: Record<string, string | null>) => hrefWith({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, null])), ...changes });
     const replace = (changes: Record<string, string | null>) => location.replace(`${location.pathname}${location.search}${hrefWith(changes)}`);
     // The timer below runs after later renders; it must use the address as it is then, or it undoes a filter picked meanwhile.
     const latestReplace = useRef(replace);
@@ -102,16 +99,9 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
     const writeWhy = can && !can.write ? "You may not add bugs in this project." : undefined;
     const lastAnalysis = s?.lastAnalysisAt ? new Date(s.lastAnalysisAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
     const qs = query.toString();
-    const tabs = useRef<HTMLElement>(null);
     useEffect(() => {
         if (listWanted && list.data && summary.data) (listWanted = false), showList();
     }, [list.data, summary.data]);
-    // On a narrow screen the tab row scrolls sideways: bring the open tab into view without moving the page.
-    useEffect(() => {
-        const nav = tabs.current;
-        const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-        if (nav && el) nav.scrollLeft = el.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2;
-    }, [tab, s?.tabs.all]);
 
     const importButton = sources.includes("import") && (
         <Button icon={Upload} disabled={!can?.write} tip={writeWhy} onClick={() => setDialog("import")}>
@@ -153,7 +143,7 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                         {/* The summary and actions come before the list. */}
                         {/* Every link here opens a list, which is below: show it, even when the link is the one already open. */}
                         <aside className="tri-side stack" aria-label="Insights and actions" onClick={(e) => showListAfter((e.target as Element).closest("a[href]"))}>
-                            <Insights s={s} hrefWith={hrefWith} />
+                            <Insights s={s} listHref={listHref} />
                             <section className="card card-pad stack-sm" aria-labelledby="tri-actions-title" data-testid="quick-actions">
                                 <h2 className="t-card" id="tri-actions-title">
                                     Quick actions
@@ -161,10 +151,10 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                                 <RunButton projectId={id} summary={s} onFinished={reload} />
                                 {importButton}
                                 {addButton}
-                                <LinkButton icon={UserCheck} href={hrefWith({ tab: "needsReview", assignee: null })}>
-                                    {`Triage approvals (${s.tabs.needsReview})`}
+                                <LinkButton icon={UserCheck} href={listHref({ status: AWAITING })}>
+                                    {`Triage approvals (${s.tiles.awaitingApproval})`}
                                 </LinkButton>
-                                <LinkButton icon={Users} href={hrefWith({ tab: "all", assignee: "none" })}>
+                                <LinkButton icon={Users} href={listHref({ assignee: "none" })}>
                                     Assign developers
                                 </LinkButton>
                                 {can?.export && (
@@ -203,7 +193,7 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                                 </div>
                             ) : (
                                 <section className="card tri-list" id="tri-bugs" tabIndex={-1} aria-label="Bugs">
-                                    <nav className="tri-tabs" aria-label="Bug lists" ref={tabs}>
+                                    <nav className="tri-tabs" aria-label="Bug lists">
                                         {TABS.map((t) => (
                                             <a key={t.key} className="tab" href={hrefWith({ tab: t.key })} aria-current={tab === t.key ? "page" : undefined}>
                                                 {t.label}
@@ -222,9 +212,9 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                                         <FilterSelect name="severity" label="Severity" value={query.get("severity")} options={SEVERITIES.map((v) => [v, SEVERITY_WORDS[v]])} onPick={replace} />
                                         <FilterSelect name="priority" label="Priority" value={query.get("priority")} options={PRIORITIES.map((v) => [v, v])} onPick={replace} />
                                         <FilterSelect name="category" label="Category" value={query.get("category")} options={CATEGORIES.map((v) => [v, CATEGORY_WORDS[v]])} onPick={replace} />
-                                        <FilterSelect name="status" label="Status" value={query.get("status")} options={[...BUG_STATUSES.map((v) => [v, STATUS_WORDS[v]] as [string, string]), [INVALID, "Not a bug or needs info"]]} onPick={replace} />
+                                        <FilterSelect name="status" label="Status" value={query.get("status")} options={[...BUG_STATUSES.map((v) => [v, STATUS_WORDS[v]] as [string, string]), [INVALID, "Not a bug or needs info"], [AWAITING, "Waiting for approval"]]} onPick={replace} />
                                     </div>
-                                    {note && <p className="t-meta tri-note" data-testid="tab-note">{note}</p>}
+                                    <p className="t-meta tri-note" data-testid="tab-note">{note}</p>
                                     {query.get("assignee") === "none" && (
                                         <p className="t-meta tri-note">
                                             Showing bugs with nobody assigned. <a href={hrefWith({ assignee: null })}>Show everyone’s</a>
@@ -276,7 +266,7 @@ function Tiles({ s }: { s: TriageSummary }) {
         { icon: Flag, tone: "warning", value: t.high, label: "High priority" },
         { icon: CircleDot, tone: "warning", value: t.medium, label: "Medium priority" },
         { icon: CircleCheck, tone: "success", value: t.low, label: "Low priority" },
-        { icon: Copy, tone: "neutral", value: t.duplicates, label: "Possible duplicates" },
+        { icon: Copy, tone: "neutral", value: t.duplicates, label: "Duplicates" },
         { icon: UserCheck, tone: "info", value: t.awaitingApproval, label: "Awaiting approval" },
     ];
     return (
@@ -291,14 +281,15 @@ function Tiles({ s }: { s: TriageSummary }) {
     );
 }
 
-function Insights({ s, hrefWith }: { s: TriageSummary; hrefWith: (c: Record<string, string | null>) => string }) {
+function Insights({ s, listHref }: { s: TriageSummary; listHref: (c: Record<string, string | null>) => string }) {
     const i = s.insights;
     const lines: Array<{ icon: LucideIcon; tone: string; text: string; href: string }> = [
-        { icon: TriangleAlert, tone: "danger", text: `${plural(i.fixNow, "bug")} should be fixed immediately (critical or P0)`, href: hrefWith({ tab: "critical" }) },
-        { icon: Copy, tone: "neutral", text: `${plural(i.duplicates, "possible duplicate")} found`, href: hrefWith({ tab: "duplicates" }) },
-        { icon: XCircle, tone: "neutral", text: `${plural(i.invalid, "bug")} not a bug or waiting for more information`, href: hrefWith({ tab: "all", status: INVALID }) },
-        { icon: Clock, tone: "info", text: `${plural(i.deferred, "bug")} can wait for the next release (P3)`, href: hrefWith({ tab: "defer" }) },
-        { icon: ClipboardCheck, tone: "success", text: `${plural(i.awaiting, "bug")} waiting for approval`, href: hrefWith({ tab: "needsReview" }) },
+        // Each opens the list that shows those bugs: the AI's values are in Triaged bugs, the statuses in either list.
+        { icon: TriangleAlert, tone: "danger", text: `${plural(i.fixNow, "bug")} should be fixed immediately (critical or P0)`, href: listHref({ tab: "triaged", severity: "critical" }) },
+        { icon: Copy, tone: "neutral", text: `${plural(i.duplicates, "duplicate")} found`, href: listHref({ status: "duplicate" }) },
+        { icon: XCircle, tone: "neutral", text: `${plural(i.invalid, "bug")} not a bug or waiting for more information`, href: listHref({ status: INVALID }) },
+        { icon: Clock, tone: "info", text: `${plural(i.deferred, "bug")} can wait for the next release (P3)`, href: listHref({ tab: "triaged", priority: "P3" }) },
+        { icon: ClipboardCheck, tone: "success", text: `${plural(i.awaiting, "bug")} waiting for approval`, href: listHref({ status: AWAITING }) },
     ];
     return (
         <section className="card card-pad stack-sm" aria-labelledby="tri-insights-title" data-testid="triage-insights">

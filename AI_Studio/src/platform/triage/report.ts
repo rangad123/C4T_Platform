@@ -50,12 +50,6 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
     const at = (iso: string) => iso >= from && iso <= to;
     const bugs = await sql.all<Bug>("SELECT id, status, severity, priority, area, source, jira_key, jira_status, jira_error, created_at FROM triage_bugs WHERE project_id = ?", projectId);
     const decisions = await sql.all<Decision>(`SELECT bug_id, action, created_at FROM triage_decisions WHERE project_id = ? ORDER BY created_at, ${sql.dialect.insertionOrder()}`, projectId);
-    const recs = await sql.all<{ kind: string; state: string; n: number }>(
-        "SELECT kind, state, COUNT(*) AS n FROM triage_recommendations WHERE project_id = ? AND created_at >= ? AND created_at <= ? GROUP BY kind, state",
-        projectId,
-        from,
-        to,
-    );
 
     const inWindow = bugs.filter((b) => at(b.created_at));
     const open = bugs.filter((b) => !(DONE_STATUSES as readonly string[]).includes(b.status));
@@ -130,12 +124,6 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
     section("Open bugs by priority", [...PRIORITIES.map((p) => [p, byPriority.get(p) ?? 0]), ["Not set", open.filter((b) => !b.priority).length]]);
     section("Open bugs by severity", [...SEVERITIES.map((s) => [words(s), bySeverity.get(s) ?? 0]), ["Not set", open.filter((b) => !b.severity).length]]);
     section("Decisions made in this period", byAction.size ? [...byAction.entries()].sort((a, b) => b[1] - a[1]).map(([a, n]) => [words(a), n]) : [["None yet", 0]]);
-    const recKinds = [...new Set(recs.map((r) => r.kind))].sort();
-    const recCount = (kind: string, state: string) => Number(recs.find((r) => r.kind === kind && r.state === state)?.n ?? 0);
-    section(
-        "AI recommendations in this period",
-        recKinds.length ? [["Kind", "Accepted", "Rejected", "Open"], ...recKinds.map((k) => [words(k), recCount(k, "accepted"), recCount(k, "rejected"), recCount(k, "proposed")])] : [["None yet", 0]],
-    );
     section("Retesting", [
         ["Retests sent", rounds.length],
         ["Passed", rounds.filter((r) => r === "VERIFY").length],

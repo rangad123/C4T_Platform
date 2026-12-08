@@ -792,8 +792,8 @@ describe("every route builder opens a page without an error", () => {
             guide: [routes.guide],
             guideTopic: [routes.guideTopic("first-steps")],
             guideWords: [routes.guideWords],
-            triage: [routes.triage(triage), routes.triage(triage, "tab=critical&page=2")],
-            triageBug: [routes.triageBug(triage, triageBug, "tab=critical")],
+            triage: [routes.triage(triage), routes.triage(triage, "tab=triaged&page=2")],
+            triageBug: [routes.triageBug(triage, triageBug, "tab=triaged")],
         };
         const missing = Object.keys(routes).filter((k) => !(k in samples));
         expect(missing, "add a sample for the new route builder").toEqual([]);

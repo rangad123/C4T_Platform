@@ -837,11 +837,11 @@ export const PLACES: Record<PlaceId, PlaceHelp> = {
     },
     triage: {
         title: "Bug Triage",
-        what: "The bugs of a Bug Triage project: how many there are, how urgent, which may be duplicates and which wait for your approval. The AI suggests; people decide.",
+        what: "The bugs of a Bug Triage project in two lists: Bugs, as they were filed, and Triaged bugs, with the AI's category, severity and priority.",
         canDo: [
             { text: "Bring in bugs with Import bugs (CSV / XLSX), or type one in with Add bug.", button: "Open the project", to: here("overview"), ui: ["Import bugs (CSV / XLSX)", "Add bug"] },
-            { text: "Let the AI read the new and changed bugs: it suggests a category, severity, priority, duplicates, a root cause and who could fix each one.", button: "Read about AI keys", to: { topic: "ai-keys" } },
-            { text: "Open a bug to accept or change what the AI suggested, assign it and approve it.", button: "Open the project", to: here("overview") },
+            { text: "Let the AI read the new and changed bugs: it sets a category, severity, priority and root cause, and marks clear duplicates.", button: "Read about AI keys", to: { topic: "ai-keys" } },
+            { text: "Open a bug to see it as filed beside the AI's result, change a value, assign it and approve it.", button: "Open the project", to: here("overview") },
             { text: "Pick which parts the AI does, and how bugs come in, in the project settings.", button: "Open settings", to: here("setup") },
         ],
         words: ["finding", "severity"],
@@ -850,9 +850,9 @@ export const PLACES: Record<PlaceId, PlaceHelp> = {
     },
     "triage-bug": {
         title: "Bug",
-        what: "One bug: its text, what the AI suggested and why, possible duplicates, who works on it, and every decision made on it.",
+        what: "One bug: its report, its values as filed and after AI triage with the AI's reasons, who works on it, and every decision made on it.",
         canDo: [
-            { text: "Accept or reject each AI suggestion, or set the value yourself.", button: "Open the project", to: here("overview") },
+            { text: "Change a category, severity or priority yourself: a value you set stays when the AI runs again.", button: "Open the project", to: here("overview") },
             { text: "Assign it, then use Approve triage when severity, priority and the person are right.", button: "Open the project", to: here("overview"), ui: ["Approve triage"] },
             { text: "When it is fixed, use Send for retest and pick who checks it; they mark it passed or reopen it.", button: "Open the project", to: here("overview"), ui: ["Send for retest"] },
             { text: "Create a Jira issue for it, or link one that exists.", button: "Read about issue trackers", to: { topic: "issue-trackers" } },
