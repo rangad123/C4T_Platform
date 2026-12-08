@@ -23,6 +23,7 @@ import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { JiraIssuePanel, type BugExport } from '@/components/bug-tracker/BugTracker'
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, personName } from '@/lib/admin/format'
+import { bugBack } from '@/lib/admin/bug-back'
 import { RecordingLink } from '@/components/admin/RecordingLink'
 import { addBugComment, moveBugStatus } from './actions'
 
@@ -210,12 +211,19 @@ export default async function CustomerBugDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ error?: string; section?: string; edit?: string; jiraError?: string }>
+  searchParams: Promise<{
+    error?: string
+    section?: string
+    edit?: string
+    jiraError?: string
+    /** The list this bug was opened from — see `bugBack`. */
+    from?: string
+  }>
 }) {
   await requireRole(['CUSTOMER'])
 
   const { id } = await params
-  const { error, section: rawSection, edit, jiraError } = await searchParams
+  const { error, section: rawSection, edit, jiraError, from } = await searchParams
   const section = resolveSection(SECTIONS, rawSection)
 
   let bug: BugDetail
@@ -264,6 +272,7 @@ export default async function CustomerBugDetailPage({
 
   const { capabilities } = bug
   const projectHref = `/app/customer/projects/${bug.project.id}`
+  const back = bugBack(from, projectHref, LIST_PATH)
   const transitions = capabilities.availableTransitions
   const isDuplicate = bug.status === 'DUPLICATE' || bug.duplicateOfId !== null
 
@@ -328,7 +337,16 @@ export default async function CustomerBugDetailPage({
   return (
     <DetailShell
       root={ROOT}
-      crumbs={[{ label: 'Bugs', href: LIST_PATH }, { label: bug.reference }]}
+      crumbs={
+        back.toList
+          ? [{ label: 'Bugs', href: back.href }, { label: bug.reference }]
+          : [
+              { label: 'Projects', href: '/app/customer/projects' },
+              { label: bug.project.reference, href: projectHref },
+              { label: 'Bugs', href: back.href },
+              { label: bug.reference },
+            ]
+      }
       eyebrow="Delivery"
       title={bug.title}
       badges={
@@ -348,6 +366,7 @@ export default async function CustomerBugDetailPage({
       tabs={
         <SectionTabs
           basePath={detailPath}
+          preserve={{ from: back.from }}
           tabs={SECTIONS.map((t) =>
             t.value === 'attachments'
               ? { ...t, count: bug.attachments.length + (bug.videoUrl ? 1 : 0) }

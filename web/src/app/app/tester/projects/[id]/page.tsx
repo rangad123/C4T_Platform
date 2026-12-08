@@ -25,6 +25,12 @@ import { loadList } from '@/lib/admin/list'
 import { requireRole } from '@/lib/auth/session'
 import { ApiError } from '@/lib/api/types'
 import { formatDate, formatDateTime, formatMoney, personName, titleCase } from '@/lib/admin/format'
+import { bugHref } from '@/lib/admin/bug-back'
+import {
+  ProjectBugFilters,
+  parseProjectBugFilters,
+  lastEditedColumn,
+} from '@/components/admin/ProjectBugFilters'
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { reportTestResult, respondToInvitation } from './actions'
 import type {
@@ -122,16 +128,21 @@ export default async function TesterProjectWorkspacePage({
     notice?: string
     announcement?: string
     buildId?: string
+    /** The Bugs tabs' filters — see `ProjectBugFilters`. */
+    bugStatus?: string
+    bugSeverity?: string
   }>
 }) {
   const user = await requireRole(['TESTER'])
   const { id } = await params
+  const resolvedSearchParams = await searchParams
   const {
     section: rawSection,
     notice,
     announcement: announcementId,
     buildId: requestedBuildId,
-  } = await searchParams
+  } = resolvedSearchParams
+  const bugFilters = parseProjectBugFilters(resolvedSearchParams)
 
   let project: ProjectDetail | null = null
   let loadError: 'forbidden' | 'unknown' | null = null
@@ -208,6 +219,25 @@ export default async function TesterProjectWorkspacePage({
   ] as const
   const section = resolveSection(SECTIONS, rawSection)
   const detailPath = `${LIST_PATH}/${project.id}`
+  /** This Bugs tab's address, filters included — where a bug's breadcrumb comes back to. */
+  const bugListHref = (filters = bugFilters): string => {
+    const sp = new URLSearchParams({ section })
+    if (requestedBuildId) sp.set('buildId', requestedBuildId)
+    if (filters.bugStatus) sp.set('bugStatus', filters.bugStatus)
+    if (filters.bugSeverity) sp.set('bugSeverity', filters.bugSeverity)
+    return `${detailPath}?${sp.toString()}`
+  }
+  const bugsFiltered = !!bugFilters.bugStatus || !!bugFilters.bugSeverity
+  const bugFilterStrip = (
+    <div style={{ padding: 'var(--space-4) var(--space-6)' }}>
+      <ProjectBugFilters
+        action={detailPath}
+        hidden={{ section, buildId: requestedBuildId }}
+        clearHref={bugListHref({})}
+        values={bugFilters}
+      />
+    </div>
+  )
 
   /**
    * Section-gated reads. `Promise.resolve(null)` for a tab that is not open
@@ -228,6 +258,8 @@ export default async function TesterProjectWorkspacePage({
             query: {
               buildId: activeBuildId,
               reportedById: user.id,
+              status: bugFilters.bugStatus,
+              severity: bugFilters.bugSeverity,
               limit: BUG_PAGE_SIZE,
               sort: 'createdAt',
               order: 'desc',
@@ -239,6 +271,8 @@ export default async function TesterProjectWorkspacePage({
             query: {
               buildId: activeBuildId,
               excludeReportedById: user.id,
+              status: bugFilters.bugStatus,
+              severity: bugFilters.bugSeverity,
               limit: BUG_PAGE_SIZE,
               sort: 'createdAt',
               order: 'desc',
@@ -319,6 +353,7 @@ export default async function TesterProjectWorkspacePage({
       align: 'right',
       render: (row) => formatDate(row.createdAt),
     },
+    lastEditedColumn<BugRow>(),
   ]
 
   const otherBugColumns: readonly TableColumn<BugRow>[] = [
@@ -330,6 +365,7 @@ export default async function TesterProjectWorkspacePage({
       align: 'right',
       render: (row) => formatDate(row.createdAt),
     },
+    lastEditedColumn<BugRow>(),
   ]
 
   return (
@@ -679,6 +715,7 @@ export default async function TesterProjectWorkspacePage({
           }
           flush
         >
+          {bugFilterStrip}
           {!myBugs ? (
             <div style={{ padding: 'var(--space-6)' }}>
               <Muted>The bugs service is unreachable. Refresh in a moment.</Muted>
@@ -689,11 +726,15 @@ export default async function TesterProjectWorkspacePage({
               columns={bugColumns}
               rows={myBugs}
               rowKey={(row) => row.id}
-              rowHref={(row) => `/app/tester/bugs/${row.id}`}
+              rowHref={(row) => bugHref(`/app/tester/bugs/${row.id}`, bugListHref())}
               style={bareTableStyle}
               emptyState={
                 <div style={{ padding: 'var(--space-6)' }}>
-                  <Muted>You have not filed anything against this build yet.</Muted>
+                  <Muted>
+                    {bugsFiltered
+                      ? 'No bug matches these filters.'
+                      : 'You have not filed anything against this build yet.'}
+                  </Muted>
                 </div>
               }
             />
@@ -708,6 +749,7 @@ export default async function TesterProjectWorkspacePage({
           description="Reports filed by the rest of the crowd on this build. Read them before filing — a duplicate helps nobody."
           flush
         >
+          {bugFilterStrip}
           {!otherBugs ? (
             <div style={{ padding: 'var(--space-6)' }}>
               <Muted>The bugs service is unreachable. Refresh in a moment.</Muted>
@@ -718,11 +760,15 @@ export default async function TesterProjectWorkspacePage({
               columns={otherBugColumns}
               rows={otherBugs}
               rowKey={(row) => row.id}
-              rowHref={(row) => `/app/tester/bugs/${row.id}`}
+              rowHref={(row) => bugHref(`/app/tester/bugs/${row.id}`, bugListHref())}
               style={bareTableStyle}
               emptyState={
                 <div style={{ padding: 'var(--space-6)' }}>
-                  <Muted>Nobody else has filed against this build yet.</Muted>
+                  <Muted>
+                    {bugsFiltered
+                      ? 'No bug matches these filters.'
+                      : 'Nobody else has filed against this build yet.'}
+                  </Muted>
                 </div>
               }
             />

@@ -169,6 +169,7 @@ export interface BugRow {
   status: string
   type: string | null
   createdAt: string
+  updatedAt: string
   feature: { id: string; name: string } | null
   reportedBy: Person | null
   project: { id: string; reference: string; title: string } | null

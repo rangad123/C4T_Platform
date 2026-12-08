@@ -76,6 +76,8 @@ export interface ListFiltersProps {
    * only ever sends its own named fields.
    */
   hidden?: Record<string, string | undefined>
+  /** Where Clear goes. Default `action`; a tabbed page passes its tab's address so Clear keeps the tab. */
+  clearHref?: string
 }
 
 /**
@@ -100,6 +102,7 @@ export function ListFilters({
   texts = [],
   sort,
   hidden,
+  clearHref,
 }: ListFiltersProps) {
   const hasApplied =
     Boolean(search?.value) ||
@@ -233,7 +236,7 @@ export function ListFilters({
       >
         <LiveFormStatus />
         {hasApplied ? (
-          <Button href={action} type="button" variant="ghost">
+          <Button href={clearHref ?? action} type="button" variant="ghost">
             Clear
           </Button>
         ) : null}

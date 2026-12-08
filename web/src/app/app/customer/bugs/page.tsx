@@ -6,6 +6,8 @@ import { ListFilters } from '@/components/admin/ListFilters'
 import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { loadList, parsePage, pageHrefBuilder } from '@/lib/admin/list'
 import { formatDate, personName, searchTerm, titleCase, hasFilter } from '@/lib/admin/format'
+import { bugHref } from '@/lib/admin/bug-back'
+import { lastEditedColumn } from '@/components/admin/ProjectBugFilters'
 import type { TableColumn } from '@/components/ds/admin/Table'
 import { BUG_SEVERITIES, BUG_STATUSES } from '@/lib/domain/enums'
 
@@ -23,6 +25,7 @@ interface BugRow {
   status: string
   type: string | null
   createdAt: string
+  updatedAt: string
   project: { id: string; reference: string; title: string } | null
   reportedBy: {
     id: string
@@ -70,6 +73,8 @@ export default async function CustomerBugsPage({
     query: { status, severity, search, projectId },
   })
 
+  const hrefFor = pageHrefBuilder(BASE, { status, severity, search, projectId })
+
   const columns: readonly TableColumn<BugRow>[] = [
     {
       key: 'title',
@@ -105,6 +110,7 @@ export default async function CustomerBugsPage({
       align: 'right',
       render: (row) => formatDate(row.createdAt),
     },
+    lastEditedColumn<BugRow>(),
   ]
 
   return (
@@ -125,8 +131,8 @@ export default async function CustomerBugsPage({
       result={result}
       columns={columns}
       rowKey={(row) => row.id}
-      rowHref={(row) => `${BASE}/${row.id}`}
-      hrefFor={pageHrefBuilder(BASE, { status, severity, search, projectId })}
+      rowHref={(row) => bugHref(`${BASE}/${row.id}`, hrefFor(page))}
+      hrefFor={hrefFor}
       filtered={hasFilter([status, severity, search, projectId])}
       permission="bug.read"
       emptyIcon="clipboard-check"
@@ -140,6 +146,9 @@ export default async function CustomerBugsPage({
         <div style={{ flex: 1, minWidth: 280 }}>
           <ListFilters
             action={BASE}
+            // A project-scoped list stays on its project while filtering and after Clear.
+            hidden={{ projectId }}
+            clearHref={projectId ? `${BASE}?projectId=${projectId}` : undefined}
             search={{ value: search, placeholder: 'Title or reference' }}
             selects={[
               {

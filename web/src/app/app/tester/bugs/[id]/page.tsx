@@ -21,6 +21,7 @@ import { requireRole } from '@/lib/auth/session'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, formatDateTime, personName } from '@/lib/admin/format'
+import { bugBack } from '@/lib/admin/bug-back'
 import { addBugComment, addBugEvidenceAction, moveBugStatus, updateBugAction } from './actions'
 import { EvidenceFields } from '@/components/tester/EvidenceFields'
 import { linkHost, safeHttpUrl } from '@/lib/safe-url'
@@ -259,12 +260,19 @@ export default async function TesterBugDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ error?: string; section?: string; edit?: string; field?: string }>
+  searchParams: Promise<{
+    error?: string
+    section?: string
+    edit?: string
+    field?: string
+    /** The list this bug was opened from — see `bugBack`. */
+    from?: string
+  }>
 }) {
   await requireRole(['TESTER'])
 
   const { id } = await params
-  const { error, section: rawSection, edit, field } = await searchParams
+  const { error, section: rawSection, edit, field, from } = await searchParams
   const section = resolveSection(SECTIONS, rawSection)
 
   let bug: BugDetail
@@ -312,6 +320,7 @@ export default async function TesterBugDetailPage({
   const statusModalOpen = edit === 'status' || Boolean(error?.startsWith('status:'))
   const reportModalOpen = edit === 'edit-report' || Boolean(error?.startsWith('report:'))
   const projectHref = `/app/tester/projects/${bug.project.id}`
+  const back = bugBack(from, projectHref)
 
   /**
    * Only fetched when the edit form can actually render — `capabilities`
@@ -385,10 +394,7 @@ export default async function TesterBugDetailPage({
   return (
     <DetailShell
       root={ROOT}
-      crumbs={[
-        { label: bug.project.title, href: `${projectHref}?section=bugs` },
-        { label: bug.reference },
-      ]}
+      crumbs={[{ label: bug.project.title, href: back.href }, { label: bug.reference }]}
       eyebrow="Work"
       title={bug.title}
       badges={
@@ -409,6 +415,7 @@ export default async function TesterBugDetailPage({
       tabs={
         <SectionTabs
           basePath={detailPath}
+          preserve={{ from: back.from }}
           tabs={SECTIONS.map((t) =>
             t.value === 'attachments'
               ? { ...t, count: bug.attachments.length + (recordingUrl ? 1 : 0) }

@@ -56,6 +56,12 @@ import { requireRole, hasPermission } from '@/lib/auth/session'
 import { rateTesterAction, awardBadgeAction } from '../../testers/[id]/actions'
 import { ApiError } from '@/lib/api/types'
 import { formatDate, personName, titleCase } from '@/lib/admin/format'
+import { bugHref } from '@/lib/admin/bug-back'
+import {
+  ProjectBugFilters,
+  parseProjectBugFilters,
+  lastEditedColumn,
+} from '@/components/admin/ProjectBugFilters'
 import { BuildSwitcher } from '@/components/admin/BuildSwitcher'
 import {
   ASSIGNMENT_STATUSES,
@@ -158,6 +164,9 @@ export default async function ProjectDetailPage({
     bugPage?: string
     /** `build` narrows the Bugs tab to the active build; absent means all of them. */
     bugScope?: string
+    /** The Bugs tab's own filters — see `ProjectBugFilters`. */
+    bugStatus?: string
+    bugSeverity?: string
     error?: string
     name?: string
     rate?: string
@@ -297,10 +306,13 @@ export default async function ProjectDetailPage({
     narrows it to one build for anyone who wants that instead.
   */
   const bugsScopedToBuild = resolvedSearchParams.bugScope === 'build'
+  const bugFilters = parseProjectBugFilters(resolvedSearchParams)
   const bugQueryString = (params: Record<string, string | undefined>): string => {
     const sp = new URLSearchParams({ section: 'bugs' })
     if (resolvedSearchParams.buildId) sp.set('buildId', resolvedSearchParams.buildId)
     if (bugsScopedToBuild) sp.set('bugScope', 'build')
+    if (bugFilters.bugStatus) sp.set('bugStatus', bugFilters.bugStatus)
+    if (bugFilters.bugSeverity) sp.set('bugSeverity', bugFilters.bugSeverity)
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined) sp.delete(key)
       else sp.set(key, value)
@@ -344,6 +356,8 @@ export default async function ProjectDetailPage({
             query: {
               projectId: project.id,
               ...(bugsScopedToBuild ? { buildId: activeBuildId } : {}),
+              status: bugFilters.bugStatus,
+              severity: bugFilters.bugSeverity,
             },
           })
         : Promise.resolve({ error: 'forbidden' as const }),
@@ -1019,6 +1033,7 @@ export default async function ProjectDetailPage({
         ]),
     { key: 'reporter', header: 'Reported by', render: (row) => personName(row.reportedBy) },
     { key: 'logged', header: 'Logged', align: 'right', render: (row) => formatDate(row.createdAt) },
+    lastEditedColumn<ProjectBugRow>(),
     ...(bugTriage
       ? [
           {
@@ -2779,6 +2794,18 @@ export default async function ProjectDetailPage({
                 {resolvedSearchParams.triageError.slice(0, 300)}
               </p>
             ) : null}
+            <div style={{ padding: 'var(--space-4) var(--space-6)' }}>
+              <ProjectBugFilters
+                action={`/app/admin/projects/${id}`}
+                hidden={{
+                  section: 'bugs',
+                  buildId: resolvedSearchParams.buildId,
+                  bugScope: bugsScopedToBuild ? 'build' : undefined,
+                }}
+                clearHref={bugQueryString({ bugStatus: undefined, bugSeverity: undefined })}
+                values={bugFilters}
+              />
+            </div>
             {'error' in bugs ? (
               <div style={{ padding: 'var(--space-6)' }}>
                 <Muted>
@@ -2793,14 +2820,16 @@ export default async function ProjectDetailPage({
                 columns={bugColumns}
                 rows={bugs.items}
                 rowKey={(row) => row.id}
-                rowHref={(row) => `/app/admin/bugs/${row.id}`}
+                rowHref={(row) => bugHref(`/app/admin/bugs/${row.id}`, bugPageHref(bugPage))}
                 style={bareTableStyle}
                 emptyState={
                   <div style={{ padding: 'var(--space-6)' }}>
                     <Muted>
-                      {bugsScopedToBuild
-                        ? 'No defect has been logged against this build yet.'
-                        : 'No defect has been logged against this project yet.'}
+                      {bugFilters.bugStatus || bugFilters.bugSeverity
+                        ? 'No bug matches these filters.'
+                        : bugsScopedToBuild
+                          ? 'No defect has been logged against this build yet.'
+                          : 'No defect has been logged against this project yet.'}
                     </Muted>
                   </div>
                 }

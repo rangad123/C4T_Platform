@@ -300,6 +300,7 @@ export interface ProjectBugRow {
   severity: string
   status: string
   createdAt: string
+  updatedAt: string
   reportedBy: ProjectPerson | null
   /** Which build it was logged against — the list can span all of them. */
   build: { id: string; name: string } | null

@@ -25,6 +25,7 @@ import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { JiraIssuePanel, type BugExport } from '@/components/bug-tracker/BugTracker'
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, personName } from '@/lib/admin/format'
+import { bugBack } from '@/lib/admin/bug-back'
 import { RecordingLink } from '@/components/admin/RecordingLink'
 import {
   triageBugSeverity,
@@ -269,12 +270,14 @@ export default async function BugDetailPage({
     section?: string
     edit?: string
     jiraError?: string
+    /** The list this bug was opened from — see `bugBack`. */
+    from?: string
   }>
 }) {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const { id } = await params
-  const { error, section: rawSection, edit, jiraError } = await searchParams
+  const { error, section: rawSection, edit, jiraError, from } = await searchParams
   const section = resolveSection(SECTIONS, rawSection)
 
   let bug: BugDetail
@@ -326,6 +329,7 @@ export default async function BugDetailPage({
 
   const { capabilities } = bug
   const projectHref = `/app/admin/projects/${bug.project.id}`
+  const back = bugBack(from, projectHref, LIST_PATH)
   const transitions = capabilities.availableTransitions
   const canMarkDuplicate = transitions.includes('DUPLICATE')
 
@@ -411,7 +415,16 @@ export default async function BugDetailPage({
 
   return (
     <DetailShell
-      crumbs={[{ label: 'Bugs', href: LIST_PATH }, { label: bug.reference }]}
+      crumbs={
+        back.toList
+          ? [{ label: 'Bugs', href: back.href }, { label: bug.reference }]
+          : [
+              { label: 'Projects', href: '/app/admin/projects' },
+              { label: bug.project.reference, href: projectHref },
+              { label: 'Bugs', href: back.href },
+              { label: bug.reference },
+            ]
+      }
       eyebrow="Delivery"
       title={bug.title}
       badges={
@@ -432,6 +445,7 @@ export default async function BugDetailPage({
       tabs={
         <SectionTabs
           basePath={`${LIST_PATH}/${bug.id}`}
+          preserve={{ from: back.from }}
           tabs={SECTIONS.map((t) =>
             t.value === 'attachments'
               ? { ...t, count: bug.attachments.length + (bug.videoUrl ? 1 : 0) }

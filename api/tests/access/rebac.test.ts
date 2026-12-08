@@ -166,6 +166,26 @@ describe('bug visibility', () => {
     const forCustomerA = await customerA.get('/v1/bugs').expect(200)
     expect(forCustomerA.body.data.map((b: { id: string }) => b.id)).toContain(world.bugA.id)
   })
+
+  // A project's Bugs tab filters by status and severity through the API and
+  // shows each row's last edit, so the filters must narrow without widening.
+  it("status and severity filters narrow a project's bug list, never past scope", async () => {
+    const ids = (res: { body: { data: { id: string }[] } }) => res.body.data.map((b) => b.id)
+    const list = (q: string) => `/v1/bugs?projectId=${world.projectA.id}&${q}`
+
+    const match = await customerA.get(list('status=NEW&severity=HIGH')).expect(200)
+    expect(ids(match)).toEqual([world.bugA.id])
+    expect(Number.isNaN(Date.parse(match.body.data[0].updatedAt))).toBe(false)
+    expect(match.body.meta.total).toBe(1)
+
+    const otherStatus = await customerA.get(list('status=FIXED')).expect(200)
+    expect(ids(otherStatus)).toEqual([])
+    expect(otherStatus.body.meta.total).toBe(0)
+    expect(ids(await customerA.get(list('severity=LOW')).expect(200))).toEqual([])
+
+    expect(ids(await customerB.get(list('status=NEW&severity=HIGH')).expect(200))).toEqual([])
+    await customerA.get(list('status=NOT_A_STATUS')).expect(422)
+  })
 })
 
 describe('internal comments', () => {

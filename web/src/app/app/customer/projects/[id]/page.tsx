@@ -37,6 +37,12 @@ import { loadList, parsePage } from '@/lib/admin/list'
 import { requireRole } from '@/lib/auth/session'
 import { ApiError } from '@/lib/api/types'
 import { formatDate, formatDateTime, personName, titleCase } from '@/lib/admin/format'
+import { bugHref } from '@/lib/admin/bug-back'
+import {
+  ProjectBugFilters,
+  parseProjectBugFilters,
+  lastEditedColumn,
+} from '@/components/admin/ProjectBugFilters'
 import { formatMinutes } from '@/lib/testing/workflow'
 import { BuildSwitcher } from '@/components/admin/BuildSwitcher'
 import {
@@ -336,6 +342,9 @@ export default async function CustomerProjectDetailPage({
     bugPage?: string
     /** `build` narrows the Bugs tab to the active build; absent means all of them. */
     bugScope?: string
+    /** The Bugs tab's own filters — see `ProjectBugFilters`. */
+    bugStatus?: string
+    bugSeverity?: string
     section?: string
     edit?: string
     buildId?: string
@@ -421,10 +430,13 @@ export default async function CustomerProjectDetailPage({
     like most of them had gone missing.
   */
   const bugsScopedToBuild = resolvedSearchParams.bugScope === 'build'
+  const bugFilters = parseProjectBugFilters(resolvedSearchParams)
   const bugQueryString = (params: Record<string, string | undefined>): string => {
     const sp = new URLSearchParams({ section: 'bugs' })
     if (resolvedSearchParams.buildId) sp.set('buildId', resolvedSearchParams.buildId)
     if (bugsScopedToBuild) sp.set('bugScope', 'build')
+    if (bugFilters.bugStatus) sp.set('bugStatus', bugFilters.bugStatus)
+    if (bugFilters.bugSeverity) sp.set('bugSeverity', bugFilters.bugSeverity)
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined) sp.delete(key)
       else sp.set(key, value)
@@ -484,6 +496,8 @@ export default async function CustomerProjectDetailPage({
           query: {
             projectId: project.id,
             ...(bugsScopedToBuild ? { buildId: activeBuildId } : {}),
+            status: bugFilters.bugStatus,
+            severity: bugFilters.bugSeverity,
           },
         })
       : Promise.resolve(null),
@@ -911,6 +925,7 @@ export default async function CustomerProjectDetailPage({
           },
         ]),
     { key: 'logged', header: 'Logged', align: 'right', render: (row) => formatDate(row.createdAt) },
+    lastEditedColumn<ProjectBugRow>(),
   ]
 
   /* One source for every "what should this be tested on" picker — see
@@ -2012,6 +2027,18 @@ export default async function CustomerProjectDetailPage({
           }
           flush
         >
+          <div style={{ padding: 'var(--space-4) var(--space-6)' }}>
+            <ProjectBugFilters
+              action={`/app/customer/projects/${id}`}
+              hidden={{
+                section: 'bugs',
+                buildId: resolvedSearchParams.buildId,
+                bugScope: bugsScopedToBuild ? 'build' : undefined,
+              }}
+              clearHref={bugQueryString({ bugStatus: undefined, bugSeverity: undefined })}
+              values={bugFilters}
+            />
+          </div>
           {!bugs || 'error' in bugs ? (
             <div style={{ padding: 'var(--space-6)' }}>
               <Muted>The bugs service is unreachable. Refresh in a moment.</Muted>
@@ -2022,11 +2049,15 @@ export default async function CustomerProjectDetailPage({
               columns={bugColumns}
               rows={bugs.items}
               rowKey={(row) => row.id}
-              rowHref={(row) => `/app/customer/bugs/${row.id}`}
+              rowHref={(row) => bugHref(`/app/customer/bugs/${row.id}`, bugPageHref(bugPage))}
               style={bareTableStyle}
               emptyState={
                 <div style={{ padding: 'var(--space-6)' }}>
-                  <Muted>No defect has been logged against this project yet.</Muted>
+                  <Muted>
+                    {bugFilters.bugStatus || bugFilters.bugSeverity
+                      ? 'No bug matches these filters.'
+                      : 'No defect has been logged against this project yet.'}
+                  </Muted>
                 </div>
               }
             />

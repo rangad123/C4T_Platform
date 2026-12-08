@@ -304,7 +304,7 @@ export async function listAssignmentCandidates(buildId: string, query: Assignmen
           },
         },
       },
-      orderBy: buildOrderBy(query.sort, query.order, TESTER_SORT_FIELDS, 'ratingAverage'),
+      orderBy: testerOrderBy(query.sort, query.order, 'ratingAverage'),
       ...toSkipTake(query),
     }),
     prisma.testerProfile.count({ where }),
@@ -345,13 +345,23 @@ export async function listMessageRecipients(query: ListTestersQuery) {
     prisma.testerProfile.findMany({
       where,
       select: candidateSelect,
-      orderBy: buildOrderBy(query.sort, query.order, TESTER_SORT_FIELDS, 'ratingAverage'),
+      orderBy: testerOrderBy(query.sort, query.order, 'ratingAverage'),
       ...toSkipTake(query),
     }),
     prisma.testerProfile.count({ where }),
   ])
 
   return { items, meta: buildMeta(query, total) }
+}
+
+/** Unrated testers (null average) sort last either way; Postgres puts NULL first on DESC. */
+function testerOrderBy(
+  sort: string | undefined,
+  order: 'asc' | 'desc',
+  fallback: (typeof TESTER_SORT_FIELDS)[number],
+): Prisma.TesterProfileOrderByWithRelationInput {
+  const orderBy = buildOrderBy(sort, order, TESTER_SORT_FIELDS, fallback)
+  return orderBy.ratingAverage ? { ratingAverage: { sort: order, nulls: 'last' } } : orderBy
 }
 
 export async function listTesters(query: ListTestersQuery) {
@@ -361,7 +371,7 @@ export async function listTesters(query: ListTestersQuery) {
     prisma.testerProfile.findMany({
       where,
       select: profileSelect,
-      orderBy: buildOrderBy(query.sort, query.order, TESTER_SORT_FIELDS, 'createdAt'),
+      orderBy: testerOrderBy(query.sort, query.order, 'createdAt'),
       ...toSkipTake(query),
     }),
     prisma.testerProfile.count({ where }),
@@ -740,14 +750,16 @@ async function resolveDeviceCatalogMirror(
     // catalog can keep pace with. Only the brand mirrors here.
     if (model) mirror.manufacturer = model.brand.name
   }
-  if (input.osVersionRefId && !input.osName && !input.osVersion) {
+  // Each field is filled on its own: the form sends a typed OS name beside the
+  // picked version, and requiring both blank dropped the picked version.
+  if (input.osVersionRefId && (!input.osName || !input.osVersion)) {
     const version = await prisma.osVersion.findUnique({
       where: { id: input.osVersionRefId },
       select: { version: true, operatingSystem: { select: { name: true } } },
     })
     if (version) {
-      mirror.osName = version.operatingSystem.name
-      mirror.osVersion = version.version
+      if (!input.osName) mirror.osName = version.operatingSystem.name
+      if (!input.osVersion) mirror.osVersion = version.version
     }
   }
   if (input.primaryNetworkId && !input.network) {
@@ -1121,7 +1133,7 @@ export async function discoverTesters(query: {
     prisma.testerProfile.findMany({
       where,
       select: DISCOVERABLE_TESTER_SELECT,
-      orderBy: [{ ratingAverage: 'desc' }, { bugsAcceptedCount: 'desc' }],
+      orderBy: [{ ratingAverage: { sort: 'desc', nulls: 'last' } }, { bugsAcceptedCount: 'desc' }],
       ...toSkipTake(query),
     }),
     prisma.testerProfile.count({ where }),
