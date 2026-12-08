@@ -12,6 +12,8 @@ const POLL_MS = 2000;
 const NO_RUN_PERMISSION = "You may not run AI triage in this project.";
 const NOTHING_NEW = "No new or changed bugs to analyse.";
 const NOTHING_OPEN = "No open bugs to analyse.";
+/** The most bugs one run analyses (src/platform/triage/run.ts RUN_CAP). */
+const RUN_CAP = 200;
 const STEP_WORDS = { comparing: "Comparing with possible duplicates", analysing: "Analysing" } as const;
 
 /** "Model x, 1 min 5 s" while going; "Model x, took 2 min 0 s, 12,345 tokens" afterwards. */
@@ -103,7 +105,11 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
             {!going &&
                 (confirmAll ? (
                     <div className="stack-sm" role="group" aria-label="Re-analyse all bugs">
-                        <p className="t-meta">{`The AI analyses all ${plural(open, "open bug")} again with its current instructions. Values a person set or accepted stay.`}</p>
+                        <p className="t-meta">
+                            {open > RUN_CAP
+                                ? `The AI analyses the ${RUN_CAP} open bugs analysed longest ago, of ${open.toLocaleString()}, again with its current instructions. Press again for the rest. Values a person set or accepted stay.`
+                                : `The AI analyses all ${plural(open, "open bug")} again with its current instructions. Values a person set or accepted stay.`}
+                        </p>
                         <div className="row">
                             <Button variant="primary" size="sm" loading={starting} onClick={() => void start(true)}>
                                 Re-analyse all

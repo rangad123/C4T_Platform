@@ -14,6 +14,8 @@ import { accessControlOf } from "../src/platform/auth/access.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
+import { extractFacts } from "../src/platform/triage/extract.js";
+import { bugInputOf } from "../src/platform/triage/store.js";
 import { buildXlsx } from "../src/shared/xlsx.js";
 
 type App = Awaited<ReturnType<typeof buildServer>>;
@@ -194,10 +196,17 @@ describe("Bugs and Triaged bugs", () => {
         expect((await view("view=filed&sort=severity")).rows.map((r) => r[0])).toEqual(["BUG-2", "BUG-1", "BUG-3"]);
         expect((await view("view=triaged&sort=severity")).rows.map((r) => r[0])).toEqual(["BUG-1", "BUG-2"]);
         expect((await as("t-wren", "GET", `${T(pid)}/summary`)).body.tabs).toMatchObject({ all: 3, triaged: 2 });
-        // The bug page carries what was filed beside the current values.
-        const page = async (id: string) => (await as("t-wren", "GET", `${T(pid)}/bugs/${id}`)).body;
-        expect(await page(a)).toMatchObject({ filed: { category: "ui", severity: "low", priority: "P3" }, category: "functional", severity: "critical", priority: "P0" });
-        expect(await page(b)).toMatchObject({ filed: { category: null, severity: "medium", priority: null }, priority: "P1" });
+        // The bug page says which values the run wrote: B's priority, until a person sets it (even to the same value).
+        const runSet = async (id: string) => (await as("t-wren", "GET", `${T(pid)}/bugs/${id}`)).body.runSet;
+        // As a run stores it: the bug's facts with the values it wrote.
+        const facts = extractFacts(bugInputOf(platform.db.get("SELECT * FROM triage_bugs WHERE id = ?", b)!));
+        platform.db.run("UPDATE triage_bugs SET profile_json = ? WHERE id = ?", JSON.stringify({ ...facts, aiSet: { priority: "P1", severity: "low" } }), b);
+        expect(await runSet(b)).toEqual({ severity: false, priority: true, category: false, rootCause: false });
+        expect(await runSet(a)).toEqual({ severity: false, priority: false, category: false, rootCause: false });
+        const setB = (value: string) => as("t-wren", "POST", `${T(pid)}/bugs/${b}/decisions`, { action: "SET_PRIORITY", value });
+        expect((await setB("P0")).status).toBe(200);
+        expect((await setB("P1")).status).toBe(200);
+        expect((await runSet(b)).priority).toBe(false);
         expect((await as("t-wren", "GET", `${T(pid)}/bugs?view=mine`)).status).toBe(400);
     });
 

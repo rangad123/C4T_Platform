@@ -48,7 +48,7 @@ function bug(over: Partial<BugDetail> = {}, options: Partial<Record<TriageOption
         analysed: true,
         createdAt: "2026-12-01T10:00:00.000Z",
         updatedAt: "2026-12-01T10:00:00.000Z",
-        filed: { category: "functional", severity: "high", priority: null },
+        runSet: { category: false, severity: false, priority: false, rootCause: false },
         description: "Pressing Pay on the checkout page does nothing.",
         steps: "1. Add an item\n2. Open checkout\n3. Press Pay",
         expected: "The order is placed",
@@ -228,14 +228,21 @@ describe("Bug page", () => {
         await page.context().close();
     });
 
-    it("a value the report left empty and the AI or the rules filled says it was set by them, not that they agree; no buttons", async () => {
+    it("a value the run wrote says it was set by the AI or the rules, not that they agree; one a person set to the same value says agrees; no buttons", async () => {
         const base = bug();
-        const pri = (model: string | null) => ({ ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model });
-        for (const [model, words] of [["triage-model", "Set by the AI: P1"], [null, "Set by the triage rules: P1"]] as const) {
-            const { page } = await open(bug({ priority: "P1", recommendations: [...base.recommendations, pri(model)] }));
-            const col = page.locator("[data-column=Priority]");
-            await pwExpect(col.locator(".ai-note")).toContainText(words);
-            await pwExpect(col.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveCount(0);
+        const pri = (model: string | null) => ({ ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model, confidence: 80 });
+        const cases = [
+            ["triage-model", true, "Set by the AI: P1"],
+            [null, true, "Set by the triage rules: P1"],
+            ["triage-model", false, "AI agrees: P1"],
+        ] as const;
+        for (const [model, runSet, words] of cases) {
+            const { page } = await open(bug({ priority: "P1", runSet: { ...base.runSet, priority: runSet }, recommendations: [...base.recommendations, pri(model)] }));
+            const note = page.locator("[data-column=Priority] .ai-note");
+            await pwExpect(note).toContainText(words);
+            // Where the lead says who set it, the line under it gives only the confidence.
+            await pwExpect(note.locator(".row .t-meta")).toHaveText(runSet ? "80% confident" : "Suggested by AI, 80% confident");
+            await pwExpect(note.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveCount(0);
             await page.context().close();
         }
     });

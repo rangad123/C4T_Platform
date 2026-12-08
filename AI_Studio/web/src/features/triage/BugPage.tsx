@@ -255,13 +255,13 @@ interface Part {
 }
 
 /** An AI suggestion: what it says, why, how sure, the quotes behind it (collapsed), and Accept / Reject while it is open and would change something. */
-function AiNote({ rec, can, busy, decide, agrees = false, children }: { rec: Rec; agrees?: boolean; children: ReactNode } & Omit<Part, "detail">) {
+function AiNote({ rec, can, busy, decide, agrees = false, set = false, children }: { rec: Rec; agrees?: boolean; /** The value is the one the run wrote: the lead already says who set it. */ set?: boolean; children: ReactNode } & Omit<Part, "detail">) {
     return (
         <div className="ai-note" data-rec={rec.kind}>
             {children}
             {rec.rationale && <p className="t-secondary">{rec.rationale}</p>}
             <div className="row">
-                <span className="t-meta">{[rec.model === null ? "Suggested by the triage rules" : "Suggested by AI", pct(rec.confidence)].filter(Boolean).join(", ")}</span>
+                <span className="t-meta">{[!set && (rec.model === null ? "Suggested by the triage rules" : "Suggested by AI"), pct(rec.confidence)].filter(Boolean).join(", ")}</span>
                 {rec.state === "accepted" && <Badge tone="success">Accepted</Badge>}
                 {rec.state === "rejected" && <Badge>Rejected</Badge>}
                 {rec.state === "proposed" && !agrees && can.has("ACCEPT_RECOMMENDATION") && (
@@ -347,7 +347,7 @@ function DescriptionSection({ detail, ...rest }: Part) {
     );
 }
 
-/** How a classification card opens: who gave the value, and whether it differs from the bug's, matches what was filed, or filled an empty field. */
+/** How a classification card opens: who gave the value, and whether it differs from the bug's, agrees with a value a person or the report gave, or is the value the run wrote. */
 const LEAD = {
     ai: { suggests: "AI suggests ", agrees: "AI agrees: ", set: "Set by the AI: " },
     rules: { suggests: "The triage rules suggest ", agrees: "The triage rules agree: ", set: "Set by the triage rules: " },
@@ -363,7 +363,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             label: "Category",
             action: "SET_CATEGORY" as const,
             value: detail.category,
-            filed: detail.filed.category,
+            runSet: detail.runSet.category,
             options: CATEGORIES.map((c) => [c, CATEGORY_WORDS[c]] as const),
             rec: cls,
             recValue: cls?.value.category,
@@ -374,7 +374,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             label: "Severity",
             action: "SET_SEVERITY" as const,
             value: detail.severity,
-            filed: detail.filed.severity,
+            runSet: detail.runSet.severity,
             options: SEVERITIES.map((s) => [s, SEVERITY_WORDS[s]] as const),
             rec: sev,
             recValue: sev?.value.severity,
@@ -385,7 +385,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             label: "Priority",
             action: "SET_PRIORITY" as const,
             value: detail.priority,
-            filed: detail.filed.priority,
+            runSet: detail.runSet.priority,
             options: PRIORITIES.map((p) => [p, p] as const),
             rec: pri,
             recValue: pri?.value.priority,
@@ -408,10 +408,10 @@ function ResultSection({ detail, can, busy, decide }: Part) {
                         <h3 className="bug-sub">{c.label}</h3>
                         <p className="bug-value">{word(c.value) ?? "Not set"}</p>
                         {c.rec && c.recText && (
-                            <AiNote rec={c.rec} can={can} busy={busy} decide={decide} agrees={c.recValue === c.value}>
+                            <AiNote rec={c.rec} can={can} busy={busy} decide={decide} agrees={c.recValue === c.value} set={c.recValue === c.value && c.runSet}>
                                 <p>
-                                    {/* A recommendation without a model was decided by the triage rules, not the AI. A value the report left empty was set, not agreed with. */}
-                                    {LEAD[c.rec.model === null ? "rules" : "ai"][c.recValue !== c.value ? "suggests" : c.filed == null ? "set" : "agrees"]}
+                                    {/* A recommendation without a model was decided by the triage rules, not the AI. A value the run wrote itself was set, not agreed with. */}
+                                    {LEAD[c.rec.model === null ? "rules" : "ai"][c.recValue !== c.value ? "suggests" : c.runSet ? "set" : "agrees"]}
                                     <strong>{c.recText}</strong>
                                 </p>
                                 {c.extra}

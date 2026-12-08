@@ -182,14 +182,18 @@ describe("with the person's own key", () => {
     });
 
     it("re-analysing all takes the bugs longest since their last analysis first, so starting it again carries on with the rest", async () => {
-        const pid = await newProject({ duplicates: false });
+        // Only the duplicate check on: an analysis keeps no suggestion, so the order cannot come from suggestions.
+        const pid = await newProject({ description: false, severity: false, priority: false, category: false, rootCause: false, assignment: false });
         const [x, y, z] = [await newBug(pid, "A"), await newBug(pid, "B"), await newBug(pid, "C")];
-        const rec = (bugId: string, at: string) =>
-            platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES (?, ?, ?, 'summary', '{}', ?)", `${bugId}-${at}`, pid, bugId, at);
-        rec(x, "2026-12-03T00:00:00Z");
-        rec(y, "2026-12-01T00:00:00Z");
-        rec(y, "2026-12-02T00:00:00Z");
-        expect((await claimRun(platform.sql, pid, null, { model: "m", all: true })).bugIds).toEqual([z, y, x]);
+        queueAnswers([x, y, z]);
+        await start(pid);
+        await finished(pid);
+        expect(platform.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM triage_recommendations WHERE project_id = ?", pid)!.c).toBe(0);
+        const analysedAt = (id: string, at: string) => platform.db.run("UPDATE triage_bugs SET updated_at = ? WHERE id = ?", at, id);
+        analysedAt(x, "2026-12-03T00:00:00Z");
+        analysedAt(y, "2026-12-01T00:00:00Z");
+        analysedAt(z, "2026-12-02T00:00:00Z");
+        expect((await claimRun(platform.sql, pid, null, { model: "m", all: true })).bugIds).toEqual([y, z, x]);
         platform.db.run("UPDATE triage_runs SET status = 'done' WHERE project_id = ?", pid);
     });
 

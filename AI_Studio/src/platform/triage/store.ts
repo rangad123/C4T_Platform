@@ -98,6 +98,22 @@ export function backfillFiledValues(raw: DatabaseSync): void {
     }
 }
 
+/** The columns a triage run writes, the decisions by which a person sets each, and the recommendation kind a person may accept for it. */
+export const RUN_FIELDS = [
+    { col: "severity", key: "severity", set: "SET_SEVERITY", rec: "severity" },
+    { col: "priority", key: "priority", set: "SET_PRIORITY", rec: "priority" },
+    { col: "category", key: "category", set: "SET_CATEGORY", rec: "classification" },
+    { col: "root_cause", key: "rootCause", set: null, rec: "root_cause" },
+] as const;
+export type RunField = (typeof RUN_FIELDS)[number]["key"];
+
+/** Which of the bug's values a run wrote (profile_json aiSet) and no person has set or accepted since: the rest are a person's or the report's. */
+export function writtenByRun(row: Row, decided: Array<{ action: string; from_value: string | null }>): Record<RunField, boolean> {
+    const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(row.profile_json, null)?.aiSet ?? {};
+    const byPerson = (f: (typeof RUN_FIELDS)[number]) => decided.some((d) => d.action === f.set || (d.action === "ACCEPT_RECOMMENDATION" && d.from_value === f.rec));
+    return Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && aiSet[f.key] === row[f.col] && !byPerson(f)])) as Record<RunField, boolean>;
+}
+
 export const TEXT_FIELDS = ["title", "description", "steps", "expected", "actual", "environment", "area", "reporter"] as const;
 export type TextField = (typeof TEXT_FIELDS)[number];
 export type BugText = { title: string } & Partial<Record<Exclude<TextField, "title">, string | null>>;
@@ -184,8 +200,8 @@ export interface RetestRound {
 }
 export type HistorySignal = { kind: "reopened" | "recurred" | "hot_area" | "repeated_environment" | "similar_root_cause"; text: string; refs: Array<{ id: string; ref: string }> };
 export interface BugDetail extends BugRow {
-    /** The category, severity and priority as filed; null where the report gave none. */
-    filed: { category: Category | null; severity: Severity | null; priority: Priority | null };
+    /** The values a triage run wrote that no person has set or accepted since. */
+    runSet: Record<RunField, boolean>;
     description: string | null;
     steps: string | null;
     expected: string | null;
@@ -541,7 +557,7 @@ export class TriageStore {
                 area: (r.area as string | null) ?? null,
                 reporter: (r.reporter as string | null) ?? null,
                 rootCause: (r.root_cause as string | null) ?? null,
-                filed: { category: (r.filed_category as Category | null) ?? null, severity: (r.filed_severity as Severity | null) ?? null, priority: (r.filed_priority as Priority | null) ?? null },
+                runSet: writtenByRun(r, decisions as Array<{ action: string; from_value: string | null }>),
                 retester: r.retester_id ? (people.get(r.retester_id as string) ?? null) : null,
                 jira: r.jira_key ? { key: r.jira_key as string, url: (r.jira_url as string | null) ?? null, status: (r.jira_status as string | null) ?? null, checkedAt: (r.jira_checked_at as string | null) ?? null, error: (r.jira_error as string | null) ?? null } : null,
                 recommendations: recs.map(

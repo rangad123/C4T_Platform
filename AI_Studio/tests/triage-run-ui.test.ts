@@ -181,7 +181,7 @@ describe("Run AI triage", () => {
 
     it("re-analyses all open bugs after a confirmation that says what stays; Cancel sends nothing", async () => {
         const posts: unknown[] = [];
-        const { page } = await open(summary(0, null), (rest, method, route) => {
+        let { page } = await open(summary(0, null), (rest, method, route) => {
             if (rest !== "runs" || method !== "POST") return undefined;
             posts.push(route.request().postDataJSON());
             return route.fulfill({ status: 202, json: { run: run({ status: "done", done: 3, finishedAt: "2026-12-05T09:01:00.000Z" }) } });
@@ -191,9 +191,21 @@ describe("Run AI triage", () => {
         await pwExpect(panel.getByText("The AI analyses all 3 open bugs again with its current instructions. Values a person set or accepted stay.")).toBeVisible();
         await panel.getByRole("button", { name: "Cancel" }).click();
         expect(posts).toEqual([]);
-        await panel.getByRole("button", { name: "Re-analyse all bugs" }).click();
-        await panel.getByRole("button", { name: "Re-analyse all", exact: true }).click();
-        await pwExpect(panel.getByText("Last run analysed 3 of 3 bugs")).toBeVisible();
+        await page.context().close();
+        // Over one run's 200 bugs, it says how many this press takes.
+        const big = await open({ ...summary(0, null), openBugs: 450 }, () => undefined);
+        await big.page.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await pwExpect(big.page.getByText("The AI analyses the 200 open bugs analysed longest ago, of 450, again with its current instructions. Press again for the rest.", { exact: false })).toBeVisible();
+        await big.page.context().close();
+        ({ page } = await open(summary(0, null), (rest, method, route) => {
+            if (rest !== "runs" || method !== "POST") return undefined;
+            posts.push(route.request().postDataJSON());
+            return route.fulfill({ status: 202, json: { run: run({ status: "done", done: 3, finishedAt: "2026-12-05T09:01:00.000Z" }) } });
+        }));
+        const again = page.getByTestId("triage-run");
+        await again.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await again.getByRole("button", { name: "Re-analyse all", exact: true }).click();
+        await pwExpect(again.getByText("Last run analysed 3 of 3 bugs")).toBeVisible();
         expect(posts).toEqual([{ all: true }]);
         await page.context().close();
     });

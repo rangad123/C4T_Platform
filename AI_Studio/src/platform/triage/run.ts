@@ -19,7 +19,7 @@ import { analyseBug, type AnalyseResult, type TriageBugInput } from "./analyse.j
 import { memberHistory, reopenCount } from "./history.js";
 import { liveEnd, liveStart, liveWorking, type LiveRun } from "./live.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
-import { bugInputOf, OPEN_SQL, parseJson, runJobId, TriageStore } from "./store.js";
+import { bugInputOf, OPEN_SQL, parseJson, RUN_FIELDS, runJobId, TriageStore, writtenByRun, type RunField } from "./store.js";
 import { bugRef, isCritical, type Person, type TriageSettings } from "./types.js";
 
 /** The most bugs one run analyses; the rest wait for the next. */
@@ -33,13 +33,6 @@ export const LIMIT_MESSAGE = "Stopped: the AI token limit was reached. Raise the
 
 const nowIso = () => new Date().toISOString();
 const STRONG = ["exact", "likely"];
-/** The columns the run writes, the decisions by which a person set each, and the recommendation kind a person may accept for it. */
-const FIELDS = [
-    { col: "severity", key: "severity", set: "SET_SEVERITY", rec: "severity" },
-    { col: "priority", key: "priority", set: "SET_PRIORITY", rec: "priority" },
-    { col: "category", key: "category", set: "SET_CATEGORY", rec: "classification" },
-    { col: "root_cause", key: "rootCause", set: null, rec: "root_cause" },
-] as const;
 
 /**
  * In one transaction: refuse while a run is going, mark a stale one failed, then insert this run: `blocked` with the reason when the
@@ -63,10 +56,11 @@ export async function claimRun(sql: Sql, projectId: string, startedBy: string | 
             await insert("blocked", 0, o.blocked, now);
             return { runId, bugIds: [] };
         }
+        // Every analysis stores the bug (updated_at), even one that keeps no suggestion, so the oldest come first.
         const ids = (
             await t.all<{ id: string }>(
                 o.all
-                    ? `SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} ORDER BY COALESCE((SELECT MAX(r.created_at) FROM triage_recommendations r WHERE r.bug_id = b.id), ''), b.number`
+                    ? `SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} ORDER BY b.updated_at, b.number`
                     : `SELECT b.id FROM triage_bugs b WHERE b.project_id = ? AND ${OPEN_SQL} AND (b.analysed_hash IS NULL OR b.analysed_hash <> b.content_hash) ORDER BY b.number`,
                 projectId,
             )
@@ -175,9 +169,8 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
         bugId,
     );
     // A value is a person's when the run did not write it (entered, imported) or a person set or accepted it.
-    const byPerson = (f: (typeof FIELDS)[number], value: unknown) =>
-        value != null && (aiSet[f.key] !== value || decided.some((x) => x.action === f.set || (x.action === "ACCEPT_RECOMMENDATION" && x.from_value === f.rec)));
-    const personSet = Object.fromEntries(FIELDS.map((f) => [f.key, byPerson(f, row[f.col])])) as Record<(typeof FIELDS)[number]["key"], boolean>;
+    const wrote = writtenByRun(row, decided);
+    const personSet = Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && !wrote[f.key]])) as Record<RunField, boolean>;
 
     const shown = { bugId, ref: bugRef(Number(row.number)), title: String(row.title ?? "") };
     liveWorking(live, shown, "analysing");
@@ -263,7 +256,7 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
 
     const set: Record<string, SqlParam> = { profile_json: "", analysed_hash: analysed.content_hash as string, updated_at: now };
     const nextAiSet = { ...aiSet };
-    for (const f of FIELDS) {
+    for (const f of RUN_FIELDS) {
         const value = result[f.key];
         // A person's value wins; so does one a person changed while the AI was working.
         if (value == null || personSet[f.key] || current[f.col] !== analysed[f.col]) continue;
