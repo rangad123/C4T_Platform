@@ -249,8 +249,12 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                 await t.run("UPDATE triage_recommendations SET state = ? WHERE id = ?", action === "ACCEPT_RECOMMENDATION" ? "accepted" : "rejected", rec.id as string);
                 fromValue = rec.kind as string;
                 toValue = null;
-                if (action === "ACCEPT_RECOMMENDATION") {
-                    const v = parseJson<Record<string, unknown>>(rec.value_json, {});
+                const v = parseJson<Record<string, unknown>>(rec.value_json, {});
+                if (action === "REJECT_RECOMMENDATION") {
+                    // The decision history names the value that was turned down.
+                    const turnedDown = rec.kind === "severity" ? Severity.safeParse(v.severity) : rec.kind === "priority" ? Priority.safeParse(v.priority) : rec.kind === "classification" ? Category.safeParse(v.category) : null;
+                    if (turnedDown?.success) toValue = turnedDown.data;
+                } else {
                     const apply = (col: string, value: unknown, ok: boolean) => {
                         if (!ok) throw new HttpError(409, "This recommendation's value is not one this project can take. Set it by hand.");
                         set[col] = value as string;

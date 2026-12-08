@@ -1,5 +1,5 @@
 import "./bug-page.css";
-import { ArrowLeft, ExternalLink, Pencil } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Pencil } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Disclosure, ErrorState, ListSkeleton } from "../../components/ui";
 import { Modal } from "../../components/Modal";
@@ -90,6 +90,9 @@ const VERB: Record<DecisionAction, string> = {
     UNDO: "Undid the outcome",
     EXTERNAL_ISSUE: "Updated the Jira issue",
 };
+/** What each AI suggestion is about, for the decision history; a short value is named after it, a long text is not. */
+const REC_WORDS: Record<RecommendationKind, string> = { summary: "summary", classification: "category", severity: "severity", priority: "priority", root_cause: "root cause", impact: "impact", missing_info: "missing information", investigation: "next steps", assignee: "assignee" };
+const SHORT_REC = new Set<RecommendationKind>(["classification", "severity", "priority", "assignee"]);
 /** Decisions not worth a line in the summary: edits, the AI suggestions' own clicks and Jira. */
 const QUIET = new Set<DecisionAction>(["EDIT", "ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "REJECT_MATCH", "EXTERNAL_ISSUE"]);
 
@@ -109,6 +112,11 @@ export function decisionSentence(d: Decision, people: Map<string, string>): stri
         return who ? `${verb} to ${who}` : verb;
     }
     if (d.action === "EXTERNAL_ISSUE") return d.toValue ? `${verb} (${d.toValue})` : verb;
+    if ((d.action === "ACCEPT_RECOMMENDATION" || d.action === "REJECT_RECOMMENDATION") && d.fromValue && d.fromValue in REC_WORDS) {
+        const kind = d.fromValue as RecommendationKind;
+        const value = !d.toValue || !SHORT_REC.has(kind) ? null : kind === "assignee" ? (people.get(d.toValue) ?? null) : word(d.toValue);
+        return `${d.action === "ACCEPT_RECOMMENDATION" ? "Accepted" : "Rejected"} the AI's ${REC_WORDS[kind]}${value ? `: ${value}` : ""}`;
+    }
     const isStatus = (v: string | null) => v !== null && v in STATUS_WORDS;
     return isStatus(d.fromValue) && isStatus(d.toValue) ? `${verb} (${word(d.fromValue)} to ${word(d.toValue)})` : verb;
 }
@@ -332,7 +340,6 @@ function DescriptionSection({ detail, ...rest }: Part) {
                                 <li key={m}>{m}</li>
                             ))}
                         </ul>
-                        {missing && <AiNote rec={missing} {...rest}>{null}</AiNote>}
                     </div>
                 )}
                 {impact && (
@@ -439,7 +446,12 @@ function ResultSection({ detail, can, busy, decide }: Part) {
     );
 }
 
+const MATCHES_PER_PAGE = 3;
+
 function DuplicateSection({ detail, projectId, can, busy, decide }: Part & { projectId: string }) {
+    const [wanted, setPage] = useState(1);
+    const pages = Math.max(1, Math.ceil(detail.matches.length / MATCHES_PER_PAGE));
+    const page = Math.min(wanted, pages);
     return (
         <Section title="Duplicate detection">
             <div className="stack-sm">
@@ -450,7 +462,7 @@ function DuplicateSection({ detail, projectId, can, busy, decide }: Part & { pro
                 )}
                 {detail.matches.length ? (
                     <ul className="list bug-items">
-                        {detail.matches.map((m) => (
+                        {detail.matches.slice((page - 1) * MATCHES_PER_PAGE, page * MATCHES_PER_PAGE).map((m) => (
                             <li key={m.id} className="bug-item" data-match={m.id}>
                                 <div>
                                     <a href={bugHref(projectId, m.candidate.id)}>{m.candidate.ref}</a> {m.candidate.title} <span className="t-meta">({STATUS_WORDS[m.candidate.status]})</span>
@@ -482,6 +494,21 @@ function DuplicateSection({ detail, projectId, can, busy, decide }: Part & { pro
                     </ul>
                 ) : (
                     !detail.duplicateOf && <p>No duplicates found.</p>
+                )}
+                {pages > 1 && (
+                    <nav className="row" aria-label="Pages of matches">
+                        {page > 1 && (
+                            <Button size="sm" icon={ChevronLeft} onClick={() => setPage(page - 1)}>
+                                Previous
+                            </Button>
+                        )}
+                        <span className="t-meta">{`Page ${page} of ${pages}`}</span>
+                        {page < pages && (
+                            <Button size="sm" icon={ChevronRight} onClick={() => setPage(page + 1)}>
+                                Next
+                            </Button>
+                        )}
+                    </nav>
                 )}
                 {detail.seenElsewhere.length > 0 && (
                     <>
@@ -577,25 +604,47 @@ function RootCauseSection({ detail, ...rest }: Part) {
     );
 }
 
+/** A long list shows its first few items, with Show more / Show less for the rest, so the page does not keep growing. */
+function Folded<T>({ items, children }: { items: T[]; children: (shown: T[]) => ReactNode }) {
+    const [open, setOpen] = useState(false);
+    const FIRST = 5;
+    return (
+        <>
+            {children(open ? items : items.slice(0, FIRST))}
+            {items.length > FIRST && (
+                <div className="row">
+                    <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+                        {open ? "Show less" : "Show more"}
+                    </Button>
+                </div>
+            )}
+        </>
+    );
+}
+
 function HistorySection({ detail, projectId, names }: { detail: BugDetail; projectId: string; names: Map<string, string> }) {
     const { signals } = detail.history;
     return (
         <Section title="History">
             <div className="stack-sm">
                 {signals.length ? (
-                    <ul className="bullets">
-                        {signals.map((s, i) => (
-                            <li key={i}>
-                                {s.text}
-                                {s.refs.map((r) => (
-                                    <span key={r.id}>
-                                        {" "}
-                                        <a href={bugHref(projectId, r.id)}>{r.ref}</a>
-                                    </span>
+                    <Folded items={signals}>
+                        {(shown) => (
+                            <ul className="bullets">
+                                {shown.map((s, i) => (
+                                    <li key={i}>
+                                        {s.text}
+                                        {s.refs.map((r) => (
+                                            <span key={r.id}>
+                                                {" "}
+                                                <a href={bugHref(projectId, r.id)}>{r.ref}</a>
+                                            </span>
+                                        ))}
+                                    </li>
                                 ))}
-                            </li>
-                        ))}
-                    </ul>
+                            </ul>
+                        )}
+                    </Folded>
                 ) : (
                     <p>No earlier signs of this problem.</p>
                 )}
@@ -632,18 +681,22 @@ function HistorySection({ detail, projectId, names }: { detail: BugDetail; proje
                 )}
                 <h3 className="bug-sub">Decision history</h3>
                 {detail.decisions.length ? (
-                    <ol className="list bug-log">
-                        {detail.decisions.map((d) => (
-                            <li key={d.id}>
-                                <span>{decisionSentence(d, names)}.</span>
-                                <span className="t-meta">
-                                    {d.actor ? `${d.actor.name}, ` : ""}
-                                    {relativeTime(d.createdAt)}
-                                </span>
-                                {d.note && <span className="t-secondary bug-text">{d.note}</span>}
-                            </li>
-                        ))}
-                    </ol>
+                    <Folded items={detail.decisions}>
+                        {(shown) => (
+                            <ol className="list bug-log">
+                                {shown.map((d) => (
+                                    <li key={d.id}>
+                                        <span>{decisionSentence(d, names)}.</span>
+                                        <span className="t-meta">
+                                            {d.actor ? `${d.actor.name}, ` : ""}
+                                            {relativeTime(d.createdAt)}
+                                        </span>
+                                        {d.note && <span className="t-secondary bug-text">{d.note}</span>}
+                                    </li>
+                                ))}
+                            </ol>
+                        )}
+                    </Folded>
                 ) : (
                     <p className="t-secondary">No decisions yet.</p>
                 )}

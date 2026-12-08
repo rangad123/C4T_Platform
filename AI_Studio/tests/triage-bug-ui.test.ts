@@ -16,7 +16,7 @@ import { loadConfig, REPO_ROOT } from "../src/config.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { buildServer } from "../src/platform/server.js";
 import { DEFAULT_TRIAGE_SETTINGS, type TriageOption } from "../src/platform/triage/types.js";
-import type { BugDetail, DecisionInput } from "../web/src/features/triage/types.js";
+import type { BugDetail, Decision, DecisionInput, Rec } from "../web/src/features/triage/types.js";
 
 const PORT = 9730;
 const BASE = `http://localhost:${PORT}`;
@@ -356,5 +356,114 @@ describe("Bug page", () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
         expect(await bar(page).evaluate((el) => getComputedStyle(el).position)).toBe("static");
         await page.context().close();
+    });
+
+    const decision = (id: string, action: Decision["action"], fromValue: string | null, toValue: string | null, minute = 0): Decision => ({ id, action, fromValue, toValue, note: null, actor: DEV, createdAt: `2026-12-01T11:${String(59 - minute).padStart(2, "0")}:00.000Z` });
+    const logLines = (page: Page) => page.locator(".bug-log > li > span:first-child");
+
+    it("decision history says which AI suggestion was accepted or rejected, with its value where it is short", async () => {
+        const { page } = await open(
+            bug({
+                decisions: [
+                    decision("d1", "ACCEPT_RECOMMENDATION", "severity", "high"),
+                    decision("d2", "ACCEPT_RECOMMENDATION", "classification", "ui"),
+                    decision("d3", "ACCEPT_RECOMMENDATION", "root_cause", "The click handler is not bound."),
+                    decision("d4", "REJECT_RECOMMENDATION", "priority", "P1"),
+                    decision("d5", "ACCEPT_RECOMMENDATION", "assignee", DEV.id),
+                ],
+            }),
+        );
+        await pwExpect(logLines(page)).toHaveText(["Accepted the AI's severity: High.", "Accepted the AI's category: UI.", "Accepted the AI's root cause.", "Rejected the AI's priority: P1.", "Accepted the AI's assignee: Dana Dev."]);
+        await page.context().close();
+
+        // Older decisions: a reject kept no value, and the oldest kept neither kind nor value.
+        const old = await open(bug({ decisions: [decision("o1", "REJECT_RECOMMENDATION", "priority", null), decision("o2", "ACCEPT_RECOMMENDATION", null, null)] }));
+        await pwExpect(logLines(old.page)).toHaveText(["Rejected the AI's priority.", "Accepted an AI suggestion."]);
+        await old.page.context().close();
+    });
+
+    it("lists missing information without Accept, Reject or suggestion wording", async () => {
+        const missing: Rec = { id: "rec-mi", kind: "missing_info", value: { items: ["Browser version"] }, rationale: "The report does not say which browser.", evidence: [], confidence: 70, state: "proposed", model: "m", promptVersion: "1", createdAt: "2026-12-01T10:01:00.000Z" };
+        const { page } = await open(bug({ recommendations: [missing] }));
+        const section = page.locator("section", { has: page.getByRole("heading", { name: "Bug description analysis", exact: true }) });
+        await pwExpect(section.getByRole("heading", { name: "Missing information" })).toBeVisible();
+        await pwExpect(section.getByRole("listitem").filter({ hasText: "Browser version" })).toBeVisible();
+        await pwExpect(section.getByRole("button", { name: /Accept|Reject/ })).toHaveCount(0);
+        await pwExpect(section.getByText(/Suggested|confident/)).toHaveCount(0);
+        await page.context().close();
+    });
+
+    it("pages duplicate matches 3 at a time, in the order the server gave", async () => {
+        const matches = Array.from({ length: 7 }, (_, i) => ({ ...bug().matches[0]!, id: `m-${i + 1}`, candidate: { id: `bug-c${i + 1}`, ref: `BUG-${i + 11}`, title: `Pay fails ${i + 1}`, status: "new" as const } }));
+        const { page } = await open(bug({ matches }));
+        const section = page.locator("section", { has: page.getByRole("heading", { name: "Duplicate detection", exact: true }) });
+        const shown = () => section.locator("[data-match]").evaluateAll((els) => els.map((e) => e.getAttribute("data-match")));
+        await pwExpect(section.getByText("Page 1 of 3")).toBeVisible();
+        expect(await shown()).toEqual(["m-1", "m-2", "m-3"]);
+        await pwExpect(section.getByRole("button", { name: "Previous" })).toHaveCount(0);
+        await section.getByRole("button", { name: "Next" }).click();
+        await pwExpect(section.getByText("Page 2 of 3")).toBeVisible();
+        expect(await shown()).toEqual(["m-4", "m-5", "m-6"]);
+        await section.getByRole("button", { name: "Next" }).click();
+        await pwExpect(section.getByText("Page 3 of 3")).toBeVisible();
+        expect(await shown()).toEqual(["m-7"]);
+        await pwExpect(section.getByRole("button", { name: "Next" })).toHaveCount(0);
+        await section.getByRole("button", { name: "Previous" }).click();
+        await pwExpect(section.getByText("Page 2 of 3")).toBeVisible();
+        expect(await shown()).toEqual(["m-4", "m-5", "m-6"]);
+        await page.context().close();
+
+        // Three or fewer: no pager.
+        const few = await open(bug());
+        await pwExpect(few.page.locator("[data-match]")).toHaveCount(1);
+        await pwExpect(few.page.getByText(/Page \d+ of/)).toHaveCount(0);
+        await few.page.context().close();
+    });
+
+    it("lines up Change category, Change severity and Change priority along the bottom when the columns hold different amounts of text", async () => {
+        const base = bug();
+        const pri: Rec = { ...base.recommendations[1]!, id: "rec-pri", kind: "priority", value: { priority: "P1", factors: ["Customers are blocked", "No workaround", "Seen on every browser"] }, rationale: "Checkout is the main flow." };
+        const { page } = await open(bug({ recommendations: [...base.recommendations, pri] }));
+        await page.evaluate(() => document.fonts.ready);
+        // The columns' text really differs: what sits above each control ends at different heights.
+        const above = await page.locator(".bug-cell .field").evaluateAll((els) => els.map((e) => e.previousElementSibling!.getBoundingClientRect().bottom));
+        expect(above).toHaveLength(3);
+        expect(Math.max(...above) - Math.min(...above)).toBeGreaterThan(20);
+        const bottoms = await Promise.all(
+            ["Change category", "Change severity", "Change priority"].map(async (l) => {
+                const b = (await page.getByLabel(l).boundingBox())!;
+                return b.y + b.height;
+            }),
+        );
+        expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1);
+        await page.context().close();
+    });
+
+    it("shows the 5 newest decisions and history lines, with Show more and Show less for the rest", async () => {
+        const decisions = Array.from({ length: 7 }, (_, i) => decision(`d${i + 1}`, "SET_PRIORITY", null, `P${i % 4}`, i));
+        const signals = Array.from({ length: 7 }, (_, i) => ({ kind: "recurred" as const, text: `Signal ${i + 1}.`, refs: [] }));
+        const { page } = await open(bug({ decisions, history: { signals } }));
+        const history = page.locator("section", { has: page.getByRole("heading", { name: "History", exact: true }) });
+        const signalLines = history.locator("ul.bullets > li");
+        await pwExpect(logLines(page)).toHaveCount(5);
+        await pwExpect(logLines(page).first()).toHaveText("Changed the priority from not set to P0.");
+        await pwExpect(signalLines).toHaveText(["Signal 1.", "Signal 2.", "Signal 3.", "Signal 4.", "Signal 5."]);
+        // History lines come first on the page, then decision history.
+        const more = history.getByRole("button", { name: "Show more" });
+        await pwExpect(more).toHaveCount(2);
+        await more.last().click();
+        await pwExpect(logLines(page)).toHaveCount(7);
+        await pwExpect(signalLines).toHaveCount(5);
+        await history.getByRole("button", { name: "Show less" }).click();
+        await pwExpect(logLines(page)).toHaveCount(5);
+        await history.getByRole("button", { name: "Show more" }).first().click();
+        await pwExpect(signalLines).toHaveCount(7);
+        await page.context().close();
+
+        // Five or fewer: nothing to fold.
+        const few = await open(bug({ decisions: decisions.slice(0, 5), history: { signals: signals.slice(0, 5) } }));
+        await pwExpect(logLines(few.page)).toHaveCount(5);
+        await pwExpect(few.page.getByRole("button", { name: /Show (more|less)/ })).toHaveCount(0);
+        await few.page.context().close();
     });
 });

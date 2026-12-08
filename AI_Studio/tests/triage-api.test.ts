@@ -318,6 +318,24 @@ describe("decisions", () => {
         expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids.abe, pid)).toEqual([{ kind: "assigned" }, { kind: "assigned" }]);
     });
 
+    it("keeps which AI suggestion a decision accepted or rejected and its value, for the decision history", async () => {
+        const pid = await newTriage("Rec history");
+        const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Checkout fails" })).body.id as string;
+        const now = new Date().toISOString();
+        platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES ('rs', ?, ?, 'severity', ?, ?)", pid, id, JSON.stringify({ severity: "critical" }), now);
+        platform.db.run("INSERT INTO triage_recommendations (id, project_id, bug_id, kind, value_json, created_at) VALUES ('rp', ?, ?, 'priority', ?, ?)", pid, id, JSON.stringify({ priority: "P1" }), now);
+        expect((await as("t-wren", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "ACCEPT_RECOMMENDATION", recommendationId: "rs" })).status).toBe(200);
+        const rejected = await as("t-wren", "POST", `${T(pid)}/bugs/${id}/decisions`, { action: "REJECT_RECOMMENDATION", recommendationId: "rp" });
+        expect(rejected.status, JSON.stringify(rejected.body)).toBe(200);
+        // Rejecting changes nothing on the bug; the history still says what was turned down.
+        expect(rejected.body.priority).toBeNull();
+        const recDecisions = (rejected.body.decisions as Array<{ action: string; fromValue: string | null; toValue: string | null }>).filter((d) => d.action.endsWith("_RECOMMENDATION")).map((d) => [d.action, d.fromValue, d.toValue]);
+        expect(recDecisions.sort()).toEqual([
+            ["ACCEPT_RECOMMENDATION", "severity", "critical"],
+            ["REJECT_RECOMMENDATION", "priority", "P1"],
+        ]);
+    });
+
     it("searches for the typed text literally: % and _ are not wildcards", async () => {
         const pid = await newTriage("Search");
         await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Load takes 500 ms" });

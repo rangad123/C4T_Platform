@@ -29,7 +29,9 @@
 .bug-triple { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 /* One column per shown part (an option can hide one). */
 @media (min-width: 900px) { .bug-triple { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
-.bug-cell { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-sunken); min-width: 0; }
+/* A column, so each Change control can sit on the bottom whatever text is above it. */
+.bug-cell { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-sunken); min-width: 0; }
+.bug-cell > .field { margin-top: auto; }
 .bug-cell .label { font-size: var(--type-label-size); font-weight: var(--fw-medium); }
 
 .bug-items { display: grid; gap: var(--space-3); }
