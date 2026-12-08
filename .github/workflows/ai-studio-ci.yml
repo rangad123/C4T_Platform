@@ -18,8 +18,34 @@ defaults:
     working-directory: AI_Studio
 
 jobs:
+  # Releases fast-forward main to a commit whose pull request already passed both jobs below. Testing that
+  # exact commit again on the push only delays the deploy, so the push skips them; skipped jobs still count
+  # as a success for Deploy AI Studio. A merge commit, or a commit whose PR run failed, is tested in full.
+  tested:
+    name: Already tested on its pull request
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      checks: read
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      done: ${{ steps.check.outputs.done }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success" and (.name == "Typecheck, build, access tests" or .name == "Docker image with a working browser")) | .name] | unique | length')
+          echo "Jobs that already passed for $GITHUB_SHA: $passed of 2"
+          echo "done=$([ "$passed" = 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   quality:
     name: Typecheck, build, access tests
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
 
@@ -92,6 +118,8 @@ jobs:
   # The complete runner downloads (about 400 MB) are left out here; they do not touch the browser.
   image:
     name: Docker image with a working browser
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
