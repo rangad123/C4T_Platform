@@ -10,7 +10,7 @@ import { leadLimiter } from '../../middleware/rateLimit.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { phoneField } from '../../lib/phone.js'
-import { NotFoundError } from '../../lib/errors.js'
+import { NotFoundError, ValidationError } from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
 import { createNotifications } from '../notifications/notifications.service.js'
 import { PERMISSIONS } from '../../config/permissions.js'
@@ -63,19 +63,23 @@ function blankToNull(value: string | undefined): string | null {
 /* ─── Public: submit an enquiry ─────────────────────────────────────────────── */
 
 /**
- * The form's "Where did you hear about us?" answers. Kept in step with
- * `CONTACT_FORM.heardAboutOptions` in `web/src/content/pages.ts`; anything
- * else is refused here, so the column only ever holds one of these.
+ * The form's "Where did you hear about us?" answers: the active rows of the
+ * catalog's heard-about list, which admins edit. Public, because the form is.
  */
-export const HEARD_ABOUT_OPTIONS = [
-  'LinkedIn',
-  'Google Ads',
-  'Google Search',
-  'Instagram',
-  'Facebook',
-  'Referral',
-  'Other',
-] as const
+async function heardAboutOptions(): Promise<string[]> {
+  const rows = await prisma.heardAboutSource.findMany({
+    where: { isActive: true },
+    select: { name: true },
+    orderBy: { name: 'asc' },
+  })
+  const names = rows.map((r) => r.name)
+  // "Other" reads as the last resort, so it goes last whatever it sorts as.
+  return [...names.filter((n) => n !== 'Other'), ...names.filter((n) => n === 'Other')]
+}
+
+leadsRouter.get('/heard-about-options', async (_req, res) => {
+  res.json({ data: await heardAboutOptions() })
+})
 
 /**
  * Mirrors the form in `web/src/components/ds/marketing/ContactForm.tsx`. The web
@@ -91,7 +95,7 @@ const createLeadBody = z.object({
   company: z.string().trim().min(1).max(160),
   teamSize: z.string().trim().max(40).optional(),
   message: z.string().trim().max(4000).optional(),
-  heardAbout: z.enum(HEARD_ABOUT_OPTIONS).optional(),
+  heardAbout: z.string().trim().min(1).max(120).optional(),
   marketingConsent: z.boolean().default(false),
   sourcePath: z.string().trim().max(200).optional(),
   /**
@@ -103,6 +107,13 @@ const createLeadBody = z.object({
 
 leadsRouter.post('/', leadLimiter, validate({ body: createLeadBody }), async (req, res) => {
   const body = req.body as z.infer<typeof createLeadBody>
+  // Anything not on the list is refused, so the column only holds listed answers.
+  if (body.heardAbout && !(await heardAboutOptions()).includes(body.heardAbout)) {
+    throw new ValidationError(
+      [{ path: 'heardAbout', message: 'Pick one of the listed answers' }],
+      'Pick one of the listed answers',
+    )
+  }
   const isSpam = Boolean(body.honeypot && body.honeypot.length > 0)
 
   const lead = await prisma.lead.create({

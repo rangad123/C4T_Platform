@@ -41,6 +41,10 @@ import { bugHref } from '@/lib/admin/bug-back'
 import {
   ProjectBugFilters,
   parseProjectBugFilters,
+  projectBugApiQuery,
+  projectBugsFiltered,
+  setProjectBugParams,
+  NO_BUG_FILTERS,
   lastEditedColumn,
 } from '@/components/admin/ProjectBugFilters'
 import { formatMinutes } from '@/lib/testing/workflow'
@@ -345,8 +349,14 @@ export default async function CustomerProjectDetailPage({
     /** `build` narrows the Bugs tab to the active build; absent means all of them. */
     bugScope?: string
     /** The Bugs tab's own filters — see `ProjectBugFilters`. */
+    bugSearch?: string
     bugStatus?: string
     bugSeverity?: string
+    bugType?: string
+    bugFrom?: string
+    bugTo?: string
+    bugSort?: string
+    bugOrder?: string
     section?: string
     edit?: string
     buildId?: string
@@ -437,8 +447,7 @@ export default async function CustomerProjectDetailPage({
     const sp = new URLSearchParams({ section: 'bugs' })
     if (resolvedSearchParams.buildId) sp.set('buildId', resolvedSearchParams.buildId)
     if (bugsScopedToBuild) sp.set('bugScope', 'build')
-    if (bugFilters.bugStatus) sp.set('bugStatus', bugFilters.bugStatus)
-    if (bugFilters.bugSeverity) sp.set('bugSeverity', bugFilters.bugSeverity)
+    setProjectBugParams(sp, bugFilters)
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined) sp.delete(key)
       else sp.set(key, value)
@@ -498,8 +507,7 @@ export default async function CustomerProjectDetailPage({
           query: {
             projectId: project.id,
             ...(bugsScopedToBuild ? { buildId: activeBuildId } : {}),
-            status: bugFilters.bugStatus,
-            severity: bugFilters.bugSeverity,
+            ...projectBugApiQuery(bugFilters),
           },
         })
       : Promise.resolve(null),
@@ -2079,7 +2087,7 @@ export default async function CustomerProjectDetailPage({
                 buildId: resolvedSearchParams.buildId,
                 bugScope: bugsScopedToBuild ? 'build' : undefined,
               }}
-              clearHref={bugQueryString({ bugStatus: undefined, bugSeverity: undefined })}
+              clearHref={bugQueryString({ ...NO_BUG_FILTERS })}
               values={bugFilters}
             />
           </div>
@@ -2098,7 +2106,7 @@ export default async function CustomerProjectDetailPage({
               emptyState={
                 <div style={{ padding: 'var(--space-6)' }}>
                   <Muted>
-                    {bugFilters.bugStatus || bugFilters.bugSeverity
+                    {projectBugsFiltered(bugFilters)
                       ? 'No bug matches these filters.'
                       : 'No defect has been logged against this project yet.'}
                   </Muted>

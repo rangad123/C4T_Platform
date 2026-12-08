@@ -21,6 +21,8 @@ import {
   addNetworkAction,
   addProfessionAction,
   addIndustryAction,
+  addHeardAboutAction,
+  setHeardAboutActiveAction,
   addSkillCategoryAction,
   addSkillAction,
 } from './actions'
@@ -48,6 +50,7 @@ const SECTIONS = [
   { value: 'skills', label: 'Skills', icon: 'graduation-cap' },
   { value: 'professions', label: 'Professions', icon: 'briefcase' },
   { value: 'industries', label: 'Industries', icon: 'building-2' },
+  { value: 'heard-about', label: 'Where did you hear about us?', icon: 'radio-tower' },
 ] as const
 
 /**
@@ -81,6 +84,13 @@ const GROUPS = [
     icon: 'briefcase',
     sections: ['professions', 'industries'],
   },
+  /* The answers the book-a-demo form offers. */
+  {
+    key: 'heard',
+    label: 'Where did you hear about us?',
+    icon: 'radio-tower',
+    sections: ['heard-about'],
+  },
 ] as const satisfies readonly {
   key: string
   label: string
@@ -95,6 +105,7 @@ function groupFor(section: string): (typeof GROUPS)[number] {
 interface Catalog {
   professions: readonly { id: string; name: string; isActive: boolean }[]
   industries: readonly { id: string; name: string; isActive: boolean }[]
+  heardAboutSources: readonly { id: string; name: string; isActive: boolean }[]
   brands: readonly { id: string; name: string; isActive: boolean }[]
   deviceModels: readonly {
     id: string
@@ -574,6 +585,50 @@ export default async function CatalogPage({
             </Field>
             <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
               Add industry
+            </SubmitButton>
+          </form>
+        </Panel>
+      ) : null}
+
+      {activeGroup.key === 'heard' ? (
+        <Panel
+          title="Where did you hear about us?"
+          description={`${catalog.heardAboutSources.filter((h) => h.isActive).length} answers offered on the book-a-demo form. Retiring one stops offering it; leads that already chose it keep their answer.`}
+        >
+          <ul style={CHIP_LIST}>
+            {catalog.heardAboutSources.map((h) => (
+              <li key={h.id} style={h.isActive ? CHIP : CHIP_RETIRED}>
+                {h.name}
+                {!h.isActive ? (
+                  <span style={{ fontSize: 'var(--type-caption-size)' }}>· Retired</span>
+                ) : null}
+                <form action={setHeardAboutActiveAction}>
+                  <input type="hidden" name="id" value={h.id} />
+                  <input type="hidden" name="active" value={h.isActive ? 'false' : 'true'} />
+                  <SubmitButton
+                    variant="ghost"
+                    size="sm"
+                    pendingLabel="Saving…"
+                    aria-label={`${h.isActive ? 'Retire' : 'Restore'} ${h.name}`}
+                  >
+                    {h.isActive ? 'Retire' : 'Restore'}
+                  </SubmitButton>
+                </form>
+              </li>
+            ))}
+          </ul>
+          <form action={addHeardAboutAction} style={INLINE_FORM}>
+            <Field label="Answer" htmlFor="heardAboutName">
+              <Input
+                id="heardAboutName"
+                name="name"
+                required
+                maxLength={120}
+                placeholder="YouTube"
+              />
+            </Field>
+            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+              Add answer
             </SubmitButton>
           </form>
         </Panel>

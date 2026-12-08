@@ -584,9 +584,8 @@ export const CONTACT_FORM = {
   /** Team-size options. Numbers use the true en dash, per the copy rules. */
   teamSizes: ['1–50', '51–500', '501–5,000', '5,000+'],
   /**
-   * "Where did you hear about us?" answers. The API accepts only these
-   * (`HEARD_ABOUT_OPTIONS` in `api/src/modules/leads/leads.routes.ts`); change
-   * both together.
+   * "Where did you hear about us?" answers, used only when the API's list
+   * (Catalog → Where did you hear about us?) cannot be read.
    */
   heardAboutOptions: [
     'LinkedIn',

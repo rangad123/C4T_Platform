@@ -1027,6 +1027,20 @@ model Industry {
   @@map("industries")
 }
 
+/// An answer to "Where did you hear about us?" on the book-a-demo form.
+///
+/// Same shape and reasoning as `Profession`: `Lead.heardAbout` stores the NAME,
+/// so retiring an entry stops it being offered without touching old leads.
+model HeardAboutSource {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("heard_about_sources")
+}
+
 model SkillCategory {
   id        String   @id @default(cuid())
   name      String   @unique
@@ -2598,8 +2612,8 @@ model Lead {
   /// options are marketing copy and will change without a migration.
   teamSize  String? @map("team_size")
   message   String?
-  /// "Where did you hear about us?" from the demo form. One of
-  /// `HEARD_ABOUT_OPTIONS` in leads.routes.ts; null when not answered.
+  /// "Where did you hear about us?" from the demo form. A name from
+  /// `HeardAboutSource` when it was submitted; null when not answered.
   heardAbout String? @map("heard_about")
 
   /// Whether they opted in to the benchmark report. Consent evidence, so it is

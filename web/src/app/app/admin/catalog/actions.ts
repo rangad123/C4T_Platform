@@ -1,6 +1,6 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
+import { revalidatePath, updateTag } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { actionFetch } from '@/lib/api/action-fetch'
 import { ApiError } from '@/lib/api/types'
@@ -132,4 +132,44 @@ export async function addIndustryAction(formData: FormData): Promise<void> {
   const name = formTrimmed(formData, 'name')
   if (!name) return
   await submit('catalog/industries', { name })
+}
+
+/**
+ * "Where did you hear about us?" answers. Both actions also refresh the
+ * cached book-a-demo form, which reads this list.
+ */
+const HEARD_PATH = `${PATH}?section=heard-about`
+
+export async function addHeardAboutAction(formData: FormData): Promise<void> {
+  await requireRole(['ADMIN', 'SUB_ADMIN'])
+  const name = formTrimmed(formData, 'name')
+  if (!name) return
+  let reason: string | null = null
+  try {
+    await actionFetch('catalog/heard-about', { method: 'POST', body: { name } })
+  } catch (error) {
+    reason = reasonFor(error)
+  }
+  updateTag('heard-about-options')
+  revalidatePath(PATH)
+  redirect(reason ? `${HEARD_PATH}&error=${reason}` : HEARD_PATH)
+}
+
+export async function setHeardAboutActiveAction(formData: FormData): Promise<void> {
+  await requireRole(['ADMIN', 'SUB_ADMIN'])
+  const id = formTrimmed(formData, 'id')
+  if (!id) return
+  let failed = false
+  try {
+    await actionFetch(`catalog/heard-about/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { isActive: formData.get('active') === 'true' },
+    })
+  } catch {
+    failed = true
+  }
+  updateTag('heard-about-options')
+  revalidatePath(PATH)
+  // Retired rows only show with `all=true`, so stay on that view to allow Restore.
+  redirect(`${HEARD_PATH}&all=true${failed ? '&error=failed' : ''}`)
 }

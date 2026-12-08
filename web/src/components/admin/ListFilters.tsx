@@ -36,7 +36,9 @@ export interface TextFilter {
   /** Currently applied value, or undefined. */
   value: string | undefined
   /** Placeholder, e.g. "US". */
-  placeholder: string
+  placeholder?: string
+  /** `date` renders a date picker; the value is `YYYY-MM-DD`. Default `text`. */
+  type?: 'text' | 'date'
   /** Optional `maxlength` hint — not enforced server-side, just a UI nudge. */
   maxLength?: number
 }
@@ -62,7 +64,7 @@ export interface ListFiltersProps {
   /** Form target — the page's own path. */
   action: string
   /** Include a free-text search box. */
-  search?: { value: string | undefined; placeholder: string }
+  search?: { value: string | undefined; placeholder: string; name?: string }
   /** Zero or more dropdowns. */
   selects?: readonly SelectFilter[]
   /** Zero or more compact text inputs. Use for short, fixed-format codes. */
@@ -136,10 +138,10 @@ export function ListFilters({
         value ? <input key={name} type="hidden" name={name} value={value} /> : null,
       )}
       {search ? (
-        <Field label="Search" htmlFor="search" style={{ flex: '2 1 220px' }}>
+        <Field label="Search" htmlFor={search.name ?? 'search'} style={{ flex: '2 1 220px' }}>
           <Input
-            id="search"
-            name="search"
+            id={search.name ?? 'search'}
+            name={search.name ?? 'search'}
             type="search"
             /*
               The browser remembers what was submitted under a given field
@@ -189,7 +191,7 @@ export function ListFilters({
           <Input
             id={filter.name}
             name={filter.name}
-            type="text"
+            type={filter.type ?? 'text'}
             defaultValue={filter.value ?? ''}
             placeholder={filter.placeholder}
             maxLength={filter.maxLength}

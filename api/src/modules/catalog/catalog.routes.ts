@@ -76,6 +76,7 @@ catalogRouter.get('/', validate({ query: listQuery }), async (_req, res) => {
     skillCategories,
     professions,
     industries,
+    heardAboutSources,
   ] = await Promise.all([
     prisma.deviceBrand.findMany({ where, orderBy: { name: 'asc' } }),
     prisma.deviceModel.findMany({
@@ -148,6 +149,7 @@ catalogRouter.get('/', validate({ query: listQuery }), async (_req, res) => {
     }),
     prisma.profession.findMany({ where, orderBy: { name: 'asc' } }),
     prisma.industry.findMany({ where, orderBy: { name: 'asc' } }),
+    prisma.heardAboutSource.findMany({ where, orderBy: { name: 'asc' } }),
   ])
 
   res.json({
@@ -160,6 +162,7 @@ catalogRouter.get('/', validate({ query: listQuery }), async (_req, res) => {
       skillCategories,
       professions,
       industries,
+      heardAboutSources,
       // Static, not queried — see the doc comment on `ISO_639_1_LANGUAGES`.
       languages: ISO_639_1_LANGUAGES,
     },
@@ -752,15 +755,15 @@ catalogRouter.delete(
   },
 )
 
-// ─── Professions and industries ──────────────────────────────────────────────
+// ─── Professions, industries and heard-about sources ─────────────────────────
 //
-// Two flat name lists behind one pair of handlers. They are separate tables
+// Three flat name lists behind one pair of handlers. They are separate tables
 // rather than one with a `kind` column because the rest of this catalog is
 // modelled that way — a `Browser` is not a `DeviceBrand` with a discriminator
 // — and because the admin screens read better when each has its own section.
 //
-// Neither is referenced by a foreign key: `TesterProfile.profession` and
-// `Organisation.industry` still store the NAME. See the model comments for
+// None is referenced by a foreign key: `TesterProfile.profession`,
+// `Organisation.industry` and `Lead.heardAbout` store the NAME. See the model comments for
 // why. That makes deactivating an entry safe — it stops being offered, and
 // nothing that already used it breaks.
 
@@ -781,6 +784,7 @@ function slugify(name: string): string {
 for (const [path, model, label] of [
   ['professions', 'profession', 'Profession'],
   ['industries', 'industry', 'Industry'],
+  ['heard-about', 'heardAboutSource', 'Source'],
 ] as const) {
   catalogRouter.post(`/${path}`, adminOnly, validate({ body: termBody }), async (req, res) => {
     const input = req.body as z.infer<typeof termBody>

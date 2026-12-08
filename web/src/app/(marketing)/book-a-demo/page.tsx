@@ -5,6 +5,7 @@ import s from '@/components/sections/sections.module.css'
 import { buildMetadata } from '@/lib/seo/metadata'
 import { CONTACT_FORM, CONTACT_PAGE } from '@/content'
 import { dialCodeOptions } from '@/lib/geo/source'
+import { publicFetch } from '@/lib/api/public'
 import { submitLead } from './actions'
 
 const PATH = '/book-a-demo'
@@ -23,7 +24,20 @@ export const metadata: Metadata = buildMetadata(PATH)
  * split is asymmetric (copy + agenda + trust chips on one side, a form on the
  * other) and Hero's media slot is not a form.
  */
-export default function ContactPage() {
+/** The admin-edited answers; the built-in list if the API cannot be read. */
+async function heardAboutOptions(): Promise<readonly string[]> {
+  try {
+    const names = await publicFetch<string[]>('leads/heard-about-options', {
+      next: { tags: ['heard-about-options'], revalidate: 300 },
+    })
+    return names.length > 0 ? names : CONTACT_FORM.heardAboutOptions
+  } catch {
+    return CONTACT_FORM.heardAboutOptions
+  }
+}
+
+export default async function ContactPage() {
+  const heardAbout = await heardAboutOptions()
   return (
     <Section tone="inverse" className={s.deep}>
       <div
@@ -83,7 +97,7 @@ export default function ContactPage() {
           title={CONTACT_FORM.title}
           submitLabel={CONTACT_FORM.submitLabel}
           teamSizes={CONTACT_FORM.teamSizes}
-          heardAboutOptions={CONTACT_FORM.heardAboutOptions}
+          heardAboutOptions={heardAbout}
           success={CONTACT_FORM.success}
           dialCodeOptions={dialCodeOptions()}
         />

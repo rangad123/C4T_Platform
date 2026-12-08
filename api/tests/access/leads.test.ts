@@ -108,6 +108,17 @@ describe('POST /v1/leads — public submission', () => {
   })
 
   it('keeps "Where did you hear about us?" and refuses an answer outside the list', async () => {
+    // The list admins edit in the catalog; a retired answer is no longer offered.
+    await prisma.heardAboutSource.createMany({
+      data: [
+        { name: 'Other', slug: 'other' },
+        { name: 'Google Ads', slug: 'google-ads' },
+        { name: 'Billboard', slug: 'billboard', isActive: false },
+      ],
+    })
+    const offered = await supertest(testApp()).get('/v1/leads/heard-about-options')
+    expect(offered.body.data).toEqual(['Google Ads', 'Other'])
+
     const answered = await submit().send({
       ...validLead,
       email: 'heard@example.com',
@@ -128,6 +139,13 @@ describe('POST /v1/leads — public submission', () => {
     })
     expect(invented.status).toBe(422)
     expect(await prisma.lead.count({ where: { email: 'invented@example.com' } })).toBe(0)
+
+    const retired = await submit().send({
+      ...validLead,
+      email: 'retired@example.com',
+      heardAbout: 'Billboard',
+    })
+    expect(retired.status).toBe(422)
   })
 
   it('requires the fields a salesperson needs to make contact', async () => {

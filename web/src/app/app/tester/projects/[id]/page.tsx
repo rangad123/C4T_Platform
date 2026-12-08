@@ -29,6 +29,9 @@ import { bugHref } from '@/lib/admin/bug-back'
 import {
   ProjectBugFilters,
   parseProjectBugFilters,
+  projectBugApiQuery,
+  projectBugsFiltered,
+  setProjectBugParams,
   lastEditedColumn,
 } from '@/components/admin/ProjectBugFilters'
 import { DownloadLink } from '@/components/admin/DownloadLink'
@@ -129,8 +132,14 @@ export default async function TesterProjectWorkspacePage({
     announcement?: string
     buildId?: string
     /** The Bugs tabs' filters — see `ProjectBugFilters`. */
+    bugSearch?: string
     bugStatus?: string
     bugSeverity?: string
+    bugType?: string
+    bugFrom?: string
+    bugTo?: string
+    bugSort?: string
+    bugOrder?: string
   }>
 }) {
   const user = await requireRole(['TESTER'])
@@ -223,11 +232,10 @@ export default async function TesterProjectWorkspacePage({
   const bugListHref = (filters = bugFilters): string => {
     const sp = new URLSearchParams({ section })
     if (requestedBuildId) sp.set('buildId', requestedBuildId)
-    if (filters.bugStatus) sp.set('bugStatus', filters.bugStatus)
-    if (filters.bugSeverity) sp.set('bugSeverity', filters.bugSeverity)
+    setProjectBugParams(sp, filters)
     return `${detailPath}?${sp.toString()}`
   }
-  const bugsFiltered = !!bugFilters.bugStatus || !!bugFilters.bugSeverity
+  const bugsFiltered = projectBugsFiltered(bugFilters)
   const bugFilterStrip = (
     <div style={{ padding: 'var(--space-4) var(--space-6)' }}>
       <ProjectBugFilters
@@ -258,11 +266,9 @@ export default async function TesterProjectWorkspacePage({
             query: {
               buildId: activeBuildId,
               reportedById: user.id,
-              status: bugFilters.bugStatus,
-              severity: bugFilters.bugSeverity,
               limit: BUG_PAGE_SIZE,
-              sort: 'createdAt',
-              order: 'desc',
+              // Newest first unless the tester picks a sort.
+              ...projectBugApiQuery(bugFilters),
             },
           })
         : Promise.resolve(null),
@@ -271,11 +277,9 @@ export default async function TesterProjectWorkspacePage({
             query: {
               buildId: activeBuildId,
               excludeReportedById: user.id,
-              status: bugFilters.bugStatus,
-              severity: bugFilters.bugSeverity,
               limit: BUG_PAGE_SIZE,
-              sort: 'createdAt',
-              order: 'desc',
+              // Newest first unless the tester picks a sort.
+              ...projectBugApiQuery(bugFilters),
             },
           })
         : Promise.resolve(null),

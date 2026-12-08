@@ -5,7 +5,6 @@ import { z } from 'zod'
 import { env } from '@/lib/env'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
 import { visitorAddress } from '@/lib/auth/request-context'
-import { CONTACT_FORM } from '@/content'
 
 /**
  * The demo-request server action.
@@ -71,7 +70,8 @@ const LeadSchema = z.object({
   size: z.string().trim().max(40).optional(),
   message: z.string().trim().max(4000).optional(),
   // Optional, like team size. The select submits '' for "not answered".
-  heardAbout: z.enum(['', ...CONTACT_FORM.heardAboutOptions] as const).optional(),
+  // The API checks it against the admin-edited list.
+  heardAbout: z.string().trim().max(120).optional(),
   // An unchecked box submits nothing at all, so absence means "no".
   consent: z.literal('on').optional(),
   honeypot: z.string().max(0),
