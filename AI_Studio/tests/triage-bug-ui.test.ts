@@ -48,6 +48,7 @@ function bug(over: Partial<BugDetail> = {}, options: Partial<Record<TriageOption
         analysed: true,
         createdAt: "2026-12-01T10:00:00.000Z",
         updatedAt: "2026-12-01T10:00:00.000Z",
+        filed: { category: "functional", severity: "high", priority: null },
         description: "Pressing Pay on the checkout page does nothing.",
         steps: "1. Add an item\n2. Open checkout\n3. Press Pay",
         expected: "The order is placed",
@@ -225,6 +226,18 @@ describe("Bug page", () => {
         // A text suggestion has nothing to agree with: it keeps its buttons.
         await pwExpect(page.locator(".ai-note[data-rec=summary]").getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
         await page.context().close();
+    });
+
+    it("a value the report left empty and the AI or the rules filled says it was set by them, not that they agree; no buttons", async () => {
+        const base = bug();
+        const pri = (model: string | null) => ({ ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model });
+        for (const [model, words] of [["triage-model", "Set by the AI: P1"], [null, "Set by the triage rules: P1"]] as const) {
+            const { page } = await open(bug({ priority: "P1", recommendations: [...base.recommendations, pri(model)] }));
+            const col = page.locator("[data-column=Priority]");
+            await pwExpect(col.locator(".ai-note")).toContainText(words);
+            await pwExpect(col.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveCount(0);
+            await page.context().close();
+        }
     });
 
     it("changing the priority and assigning the suggested person send SET_PRIORITY and ASSIGN", async () => {

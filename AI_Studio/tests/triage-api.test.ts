@@ -194,6 +194,10 @@ describe("Bugs and Triaged bugs", () => {
         expect((await view("view=filed&sort=severity")).rows.map((r) => r[0])).toEqual(["BUG-2", "BUG-1", "BUG-3"]);
         expect((await view("view=triaged&sort=severity")).rows.map((r) => r[0])).toEqual(["BUG-1", "BUG-2"]);
         expect((await as("t-wren", "GET", `${T(pid)}/summary`)).body.tabs).toMatchObject({ all: 3, triaged: 2 });
+        // The bug page carries what was filed beside the current values.
+        const page = async (id: string) => (await as("t-wren", "GET", `${T(pid)}/bugs/${id}`)).body;
+        expect(await page(a)).toMatchObject({ filed: { category: "ui", severity: "low", priority: "P3" }, category: "functional", severity: "critical", priority: "P0" });
+        expect(await page(b)).toMatchObject({ filed: { category: null, severity: "medium", priority: null }, priority: "P1" });
         expect((await as("t-wren", "GET", `${T(pid)}/bugs?view=mine`)).status).toBe(400);
     });
 

@@ -268,6 +268,8 @@ export interface RetestRound {
 }
 export type HistorySignalKind = "reopened" | "recurred" | "hot_area" | "repeated_environment" | "similar_root_cause";
 export interface BugDetail extends BugRow {
+    /** The category, severity and priority as filed; null where the report gave none. */
+    filed: { category: Category | null; severity: Severity | null; priority: Priority | null };
     description: string | null;
     steps: string | null;
     expected: string | null;

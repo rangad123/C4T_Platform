@@ -184,6 +184,8 @@ export interface RetestRound {
 }
 export type HistorySignal = { kind: "reopened" | "recurred" | "hot_area" | "repeated_environment" | "similar_root_cause"; text: string; refs: Array<{ id: string; ref: string }> };
 export interface BugDetail extends BugRow {
+    /** The category, severity and priority as filed; null where the report gave none. */
+    filed: { category: Category | null; severity: Severity | null; priority: Priority | null };
     description: string | null;
     steps: string | null;
     expected: string | null;
@@ -539,6 +541,7 @@ export class TriageStore {
                 area: (r.area as string | null) ?? null,
                 reporter: (r.reporter as string | null) ?? null,
                 rootCause: (r.root_cause as string | null) ?? null,
+                filed: { category: (r.filed_category as Category | null) ?? null, severity: (r.filed_severity as Severity | null) ?? null, priority: (r.filed_priority as Priority | null) ?? null },
                 retester: r.retester_id ? (people.get(r.retester_id as string) ?? null) : null,
                 jira: r.jira_key ? { key: r.jira_key as string, url: (r.jira_url as string | null) ?? null, status: (r.jira_status as string | null) ?? null, checkedAt: (r.jira_checked_at as string | null) ?? null, error: (r.jira_error as string | null) ?? null } : null,
                 recommendations: recs.map(

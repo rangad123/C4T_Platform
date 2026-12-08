@@ -347,6 +347,12 @@ function DescriptionSection({ detail, ...rest }: Part) {
     );
 }
 
+/** How a classification card opens: who gave the value, and whether it differs from the bug's, matches what was filed, or filled an empty field. */
+const LEAD = {
+    ai: { suggests: "AI suggests ", agrees: "AI agrees: ", set: "Set by the AI: " },
+    rules: { suggests: "The triage rules suggest ", agrees: "The triage rules agree: ", set: "Set by the triage rules: " },
+} as const;
+
 function ResultSection({ detail, can, busy, decide }: Part) {
     const o = detail.settings.options;
     const cls = latest(detail, "classification");
@@ -357,6 +363,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             label: "Category",
             action: "SET_CATEGORY" as const,
             value: detail.category,
+            filed: detail.filed.category,
             options: CATEGORIES.map((c) => [c, CATEGORY_WORDS[c]] as const),
             rec: cls,
             recValue: cls?.value.category,
@@ -367,6 +374,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             label: "Severity",
             action: "SET_SEVERITY" as const,
             value: detail.severity,
+            filed: detail.filed.severity,
             options: SEVERITIES.map((s) => [s, SEVERITY_WORDS[s]] as const),
             rec: sev,
             recValue: sev?.value.severity,
@@ -377,6 +385,7 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             label: "Priority",
             action: "SET_PRIORITY" as const,
             value: detail.priority,
+            filed: detail.filed.priority,
             options: PRIORITIES.map((p) => [p, p] as const),
             rec: pri,
             recValue: pri?.value.priority,
@@ -401,8 +410,8 @@ function ResultSection({ detail, can, busy, decide }: Part) {
                         {c.rec && c.recText && (
                             <AiNote rec={c.rec} can={can} busy={busy} decide={decide} agrees={c.recValue === c.value}>
                                 <p>
-                                    {/* A recommendation without a model was decided by the triage rules, not the AI. */}
-                                    {c.rec.model === null ? (c.recValue === c.value ? "The triage rules agree: " : "The triage rules suggest ") : c.recValue === c.value ? "AI agrees: " : "AI suggests "}
+                                    {/* A recommendation without a model was decided by the triage rules, not the AI. A value the report left empty was set, not agreed with. */}
+                                    {LEAD[c.rec.model === null ? "rules" : "ai"][c.recValue !== c.value ? "suggests" : c.filed == null ? "set" : "agrees"]}
                                     <strong>{c.recText}</strong>
                                 </p>
                                 {c.extra}
