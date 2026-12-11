@@ -1,25 +1,25 @@
 import { loadConfiguredPlugins } from "./engine/frameworks/plugin-loader.js";
-import { installCrashGuard } from "./platform/crash-guard.js";
-import { secretKeyNote } from "./platform/secrets.js";
+import { installCrashGuard } from "./platform/ops/crash-guard.js";
+import { secretKeyNote } from "./platform/secrets/secrets.js";
 import { bootstrap } from "./platform/bootstrap.js";
-import { getRunbookServices } from "./platform/runbook-runner.js";
-import { getScheduleServices } from "./platform/schedule-services.js";
+import { getRunbookServices } from "./platform/automation/runbook-runner.js";
+import { getScheduleServices } from "./platform/automation/schedule-services.js";
 import { installProcessLogging, startProcessOps } from "./platform/ops/process.js";
-import { applyServerNetwork } from "./platform/outbound-network.js";
+import { applyServerNetwork } from "./platform/http/outbound-network.js";
 import { buildServer } from "./platform/server.js";
 import { Worker } from "./platform/worker.js";
-import { getAgentServices } from "./platform/agent-services.js";
-import { runnersOnly } from "./platform/runner-only.js";
+import { getAgentServices } from "./platform/runners/agent-services.js";
+import { runnersOnly } from "./platform/runners/runner-only.js";
 import { adoDepsOf } from "./platform/azure-devops/process.js";
 import { createAdoWorker } from "./platform/azure-devops/worker.js";
 
 installCrashGuard();
 // LOG_FORMAT=json and the error-line count for /metrics: before anything writes a line (platform/ops/process.ts).
 const ops = installProcessLogging();
-// Company networks: outbound calls honour HTTPS_PROXY / NO_PROXY and the computer's certificate store (platform/outbound-network.ts).
+// Company networks: outbound calls honour HTTPS_PROXY / NO_PROXY and the computer's certificate store (platform/http/outbound-network.ts).
 for (const line of applyServerNetwork()) console.log(line);
 const platform = bootstrap();
-// Where the encryption key came from, said once (never the key): the key file in the data folder is for self-hosted installs (platform/secrets.ts).
+// Where the encryption key came from, said once (never the key): the key file in the data folder is for self-hosted installs (platform/secrets/secrets.ts).
 const keyNote = secretKeyNote(platform.config);
 if (keyNote) (platform.config.SECRET_KEY ? console.warn : console.log)(`[security] ${keyNote}`);
 // Adapter plug-ins (off unless ALLOW_ADAPTER_PLUGINS=true with an API_KEY) are loaded before the server accepts a request or the worker claims a job.

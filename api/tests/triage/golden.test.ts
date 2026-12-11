@@ -12,7 +12,7 @@ import { assessPriority, type PriorityFacts } from '../../src/modules/triage/pri
 import type { AnalysisInput, EvidenceRef } from '../../src/modules/triage/triage.types.js'
 
 /**
- * The triage rules golden cases, shared with AI Studio (its tests/triage-golden-unit.test.ts runs the
+ * The triage rules golden cases, shared with AI Studio (its tests/platform/triage/triage-golden-unit.test.ts runs the
  * same file): both systems' copies of extraction, duplicate scoring, the evidence check and priority
  * must give these same answers. The file lives in AI_Studio/, read here from the repository root.
  */

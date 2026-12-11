@@ -1,6 +1,6 @@
 /**
  * The model calls whose answers the platform may keep and give again for the same question (the AI response cache,
- * platform/llm-response-cache.ts). Only calls that read something and describe it are here: the understanding of the explored pages, the
+ * platform/ai/llm-response-cache.ts). Only calls that read something and describe it are here: the understanding of the explored pages, the
  * business rules read from a source, the documentation pages read during discovery and the requirements read from a document.
  *
  * Never here, whatever their inputs: test plans and suite proposals (planning), test authoring and the agents' tool loops (tied to the live

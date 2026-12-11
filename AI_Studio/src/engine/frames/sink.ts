@@ -6,7 +6,7 @@
  *   - At most one picture a second, and never while another is being taken.
  *   - The picture is small (at most 640 px wide, at most 120 KB), with password, one-time-code and card fields covered before it is taken.
  *
- * Pictures go to a `FrameTarget` (the platform keeps the latest one per job in memory, see platform/frame-hub.ts). Nothing here writes a file.
+ * Pictures go to a `FrameTarget` (the platform keeps the latest one per job in memory, see platform/explore/frame-hub.ts). Nothing here writes a file.
  */
 import type { Page } from "playwright";
 import { FRAME_LIMITS, shootPage, type Shot } from "./shoot.js";

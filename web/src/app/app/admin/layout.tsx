@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { requireRole, hasPermission } from '@/lib/auth/session'
-import { Sidebar, type SidebarSection } from '@/components/admin/Sidebar'
-import { AppShell } from '@/components/admin/AppShell'
+import { Sidebar, type SidebarSection } from '@/components/admin/shell/Sidebar'
+import { AppShell } from '@/components/admin/shell/AppShell'
 import { withAiStudio } from '@/lib/navigation/ai-studio'
 
 export const metadata: Metadata = {

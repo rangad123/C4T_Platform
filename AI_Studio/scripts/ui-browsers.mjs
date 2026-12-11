@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const UI_FILES = ["tests/ui-smoke.test.ts", "tests/ui-flows.test.ts"];
+export const UI_FILES = ["tests/web/ui-smoke.test.ts", "tests/web/ui-flows.test.ts"];
 
 /** What can run: the three engines always, then the two branded browsers. */
 export const BROWSERS = [

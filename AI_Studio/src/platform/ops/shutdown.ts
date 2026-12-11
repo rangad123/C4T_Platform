@@ -15,7 +15,7 @@
  * A second signal while this runs exits at once.
  */
 import type { Repo } from "../repo.js";
-import type { Db } from "../db.js";
+import type { Db } from "../db/db.js";
 
 export const INTERRUPTED_MESSAGE = "Interrupted: the platform was shut down before this job finished. Start it again when the platform is back.";
 /** After the grace period: how long the stop path of the job gets to close its browsers and record what ran. */

@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { Icon } from '@/components/ds/core/Icon'
 import { HrSignOutButton } from './HrSignOutButton'
-import styles from '@/components/admin/Topbar.module.css'
+import styles from '@/components/admin/shell/Topbar.module.css'
 
 export interface HrCrumb {
   label: string

@@ -2,9 +2,9 @@ import type { Config } from "../../config.js";
 import { BROWSER_CHECKS, BROWSER_PROVISIONERS } from "../../engine/preflight/browser.js";
 import { preflightEvent, readinessOf, runPreflight } from "../../engine/preflight/run.js";
 import { type PreflightInput, type PreflightItem, type PreflightResult, type Requirement } from "../../engine/preflight/types.js";
-import type { AgentId } from "../testing-agents.js";
+import type { AgentId } from "../testing-agents/agents.js";
 import type { JobRow, Repo } from "../repo.js";
-import type { ArtifactStore } from "../storage.js";
+import type { ArtifactStore } from "../storage/storage.js";
 import { serverChecks, type ServerCheckContext } from "./adapters.js";
 import { AGENT_REQUIREMENTS, BASELINE_REQUIREMENTS } from "./requirements.js";
 

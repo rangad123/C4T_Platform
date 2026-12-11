@@ -3,12 +3,12 @@
  * status. Never changes our status: Jira's status is stored beside the bug for people to see, and a person decides. Create and
  * link record an EXTERNAL_ISSUE decision.
  */
-import { HttpError } from "../http-error.js";
+import { HttpError } from "../http/http-error.js";
 import type { Block, IssueDraft } from "../issues/content.js";
 import { TrackerError } from "../issues/http.js";
 import { JiraProvider } from "../issues/jira.js";
 import type { IntegrationStore } from "../issues/store.js";
-import type { Sql } from "../sql.js";
+import type { Sql } from "../db/sql.js";
 import { TriageStore } from "./store.js";
 import { bugRef } from "./types.js";
 
@@ -41,7 +41,7 @@ export function jiraFor(store: IntegrationStore, projectId: string): JiraProvide
     return provider;
 }
 
-/** Upstream failures are 502 with Jira's plain sentence, as for issues filed from a test (routes/integrations.ts). */
+/** Upstream failures are 502 with Jira's plain sentence, as for issues filed from a test (issues/routes.ts). */
 const upstream = (e: unknown): never => {
     if (e instanceof TrackerError) throw new HttpError(502, e.message, { code: e.code, upstreamStatus: e.upstreamStatus });
     throw e;

@@ -1,6 +1,6 @@
 import type { Job } from "../../api.js";
 
-/** The Explorer view, the parts that need no React and no network: the shapes, the words and the picture this tab keeps. The long version is docs/features/ux-explorer-view.md. */
+/** The Explorer view, the parts that need no React and no network: the shapes, the words and the picture this tab keeps. The long version is docs/features/exploration/ux-explorer-view.md. */
 
 /** What the platform answers for GET /projects/:id/jobs/:jobId/frame. */
 export interface FrameAnswer {

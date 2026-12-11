@@ -16,7 +16,7 @@
 //    again (it now uses the credential it saved, the one-time code is used up) and waits for it to be online again.
 // 5b. On Mac (installer) and Linux: downloads again and starts the new download while the runner runs; the earlier one must stop and the
 //    new one come online (a new download replaces a running runner, round 50).
-// 5c. With --explore (round 51): explores the sample app on the runner (Explore my app in runners mode, docs/features/explore-on-runner.md).
+// 5c. With --explore (round 51): explores the sample app on the runner (Explore my app in runners mode, docs/features/runners/explore-on-runner.md).
 //    The platform's AI is a scripted model double this script serves on the port after the sample app's (an OpenAI-compatible address,
 //    never a real AI provider). Checks the exploration ran on the runner, created tests, and that the platform opened no browser.
 // 6. Removes the computer (Settings, Your runner, Remove this computer) and checks the runner ends with the plain "no longer accepts this
@@ -26,7 +26,7 @@
 //    started, a Unix process group it created). Never anything by name or by port. Deletes its temporary folder.
 // It prints a short report and writes report.json, report.md and the logs (secrets removed) to --out. Exit code: 0 passed or skipped
 // (for example: the complete download was not built on this platform), 1 failed, 2 wrong arguments.
-// See docs/features/real-machine-checks.md. CI: .github/workflows/runner-matrix.yml.
+// See docs/features/runners/real-machine-checks.md. CI: .github/workflows/runner-matrix.yml.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";

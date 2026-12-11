@@ -3,7 +3,7 @@
  * The server sends `allowedActions` with every bug; the web app never works it out again. The AI run's new → ai_analysed move is the
  * run's own and is not a decision.
  */
-import { HttpError } from "../http-error.js";
+import { HttpError } from "../http/http-error.js";
 import { DONE_STATUSES, type BugStatus, type DecisionAction, type TriageSettings } from "./types.js";
 
 /** What the person holds in this project. */

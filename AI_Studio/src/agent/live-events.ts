@@ -1,5 +1,5 @@
 /**
- * Protocol 2: a run's live events, from this computer to the platform (docs/features/runner-protocol-2.md).
+ * Protocol 2: a run's live events, from this computer to the platform (docs/features/runners/runner-protocol-2.md).
  *
  * Events are numbered from 0 per attempt and sent in batches: at most 50 at a time, never more than about a second after the first one
  * waiting. A batch that does not arrive (network trouble, a platform restart) is sent again with the same numbers, which the platform

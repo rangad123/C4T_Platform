@@ -6,12 +6,12 @@ import { DetailShell } from '@/components/admin/DetailShell'
 import { Modal } from '@/components/admin/Modal'
 import { LiveGetForm, LiveFormStatus } from '@/components/admin/LiveGetForm'
 import { ConfirmSubmit } from '@/components/admin/ConfirmSubmit'
-import { AssignmentBulkUpdate } from '@/components/admin/AssignmentBulkUpdate'
+import { AssignmentBulkUpdate } from '@/components/admin/assign/AssignmentBulkUpdate'
 import { Panel } from '@/components/admin/Panel'
 import {
   ProjectBugAnalytics,
   type ProjectBugAnalyticsData,
-} from '@/components/admin/ProjectBugAnalytics'
+} from '@/components/bug-tracker/ProjectBugAnalytics'
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
 import {
@@ -65,8 +65,8 @@ import {
   setProjectBugParams,
   NO_BUG_FILTERS,
   lastEditedColumn,
-} from '@/components/admin/ProjectBugFilters'
-import { BuildSwitcher } from '@/components/admin/BuildSwitcher'
+} from '@/components/bug-tracker/ProjectBugFilters'
+import { BuildSwitcher } from '@/components/projects/BuildSwitcher'
 import {
   ASSIGNMENT_STATUSES,
   BUILD_STATUSES,

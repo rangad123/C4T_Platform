@@ -3,8 +3,8 @@
  * and invalid data they use, traceability to requirements and what nothing covers. The cases are written, not run: there is no pass/fail.
  * Evidence: the tree's pages and the project's requirements (project-level refs); the cases are the merged outcome of this agent's runs.
  */
-import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../case-outcome-types.js";
-import { outcomeCounts } from "../../case-outcome-types.js";
+import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../cases/outcome-types.js";
+import { outcomeCounts } from "../../cases/outcome-types.js";
 import { claim, type Claim, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";

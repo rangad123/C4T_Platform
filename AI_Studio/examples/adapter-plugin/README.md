@@ -2,7 +2,7 @@
 
 A small, real plug-in that adds a testing framework to the platform without changing the platform. It runs **API tests** as plain Node.js scripts that use the built-in `fetch` and `node:assert`. No dependencies.
 
-It is meant to be read and copied. The full guide, the contract and the safety notes are in `docs/features/adapter-plugins.md`.
+It is meant to be read and copied. The full guide, the contract and the safety notes are in `docs/features/integrations/adapter-plugins.md`.
 
 ## The files
 

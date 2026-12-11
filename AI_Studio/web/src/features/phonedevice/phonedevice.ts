@@ -2,7 +2,7 @@
  * Phones, round 24 (DEVICE): the parts of the screens that need no React and no network. The words of "Where phone tests run", "How thorough" and
  * "Already signed in on this phone", the ready check as the platform sends it, the counters of a running exploration, the coverage line of a plan,
  * and the question an exploration waits on. The platform decides everything; this file turns its answers into plain words.
- * The long version is docs/features/phone-ready-and-sign-in.md.
+ * The long version is docs/features/phone/phone-ready-and-sign-in.md.
  */
 import type { EventRow } from "../../api.js";
 import { plural } from "../../lib/format.js";

@@ -2,7 +2,7 @@
  * The plan an exploration hands back before anything is created: what was found, the test ideas, and how many tests each
  * kind of check would create. Pure: it only reads the application model (what discovery found) and calls the same generators
  * the orchestrator calls in its generation phase, with the same limits, so the numbers shown to a person are the numbers the
- * platform then produces (tests/onboarding-plan.test.ts compares them against a real run).
+ * platform then produces (tests/engine/authoring/onboarding-plan.test.ts compares them against a real run).
  *
  * What it cannot know: how many of the browser journeys the AI will manage to author (each is tried in a real browser and
  * some do not work out), and the signed-in speed and visual checks (they need a sign-in that is only tried during creation).

@@ -11,7 +11,7 @@ import { Select } from '@/components/ds/forms/Select'
 import { Input } from '@/components/ds/forms/Input'
 import { Button } from '@/components/ds/core/Button'
 import { BarChart } from '@/components/admin/charts/BarChart'
-import { BugBreakdownView, type BugBreakdown } from '@/components/admin/BugBreakdownView'
+import { BugBreakdownView, type BugBreakdown } from '@/components/bug-tracker/BugBreakdownView'
 import { formatDate } from '@/lib/admin/format'
 import { TriageReportSection } from '@/components/triage/report/TriageReportSection'
 

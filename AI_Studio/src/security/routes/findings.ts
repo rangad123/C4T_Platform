@@ -17,8 +17,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { isCrowd4TestActor, permissionRefusal, permissionsOf, type Actor } from "../../platform/auth/actor.js";
-import { HttpError } from "../../platform/http-error.js";
-import { toPdf } from "../../platform/pdf.js";
+import { HttpError } from "../../platform/http/http-error.js";
+import { toPdf } from "../../platform/reports/pdf.js";
 import { CATEGORIES, SEVERITIES, VALIDATION_STATES, type SecurityFinding } from "../contract.js";
 import { computeOverview } from "../findings/overview.js";
 import { buildReport, renderReportCsv, renderReportHtml, reportFileBase, type SecurityReportData } from "../findings/report.js";

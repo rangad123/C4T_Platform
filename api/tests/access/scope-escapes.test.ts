@@ -1,8 +1,8 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest'
 import { FileScope, Role, TransactionType } from '@prisma/client'
 import { prisma } from '../../src/lib/prisma.js'
-import { listLeads } from '../../src/modules/hrms/hr-crm-leads.service.js'
-import { listLeadsQuery } from '../../src/modules/hrms/hr-crm-leads.schema.js'
+import { listLeads } from '../../src/modules/hrms/crm/hr-crm-leads.service.js'
+import { listLeadsQuery } from '../../src/modules/hrms/crm/hr-crm-leads.schema.js'
 import { resetDatabase, seedWorld, type World } from '../helpers/fixtures.js'
 import { Client } from '../helpers/client.js'
 

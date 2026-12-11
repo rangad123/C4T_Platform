@@ -36,7 +36,7 @@ const STATUS_TONE = { confirmed: "danger", review: "warning", rest: "neutral" } 
 /** What a person may change: the actions the lifecycle allows them, a reason for Not a bug, and the issue it was filed as. */
 interface Act {
     write: boolean;
-    /** May run tests here: Check the fix runs the finding's test (routes/findings.ts). */
+    /** May run tests here: Check the fix runs the finding's test (findings/routes.ts). */
     run: boolean;
     tracker: Integration | undefined;
     onChanged: () => void;

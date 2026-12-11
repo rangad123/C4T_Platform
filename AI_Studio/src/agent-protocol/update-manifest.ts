@@ -1,5 +1,5 @@
 /**
- * Signed runner updates (docs/features/runner-updates.md, "Signed updates").
+ * Signed runner updates (docs/features/runners/runner-updates.md, "Signed updates").
  *
  * The deploy writes two files next to the runner bundle (scripts/sign-runner-update.mjs):
  *   update-manifest.json  what an update may contain: the version, every bundle file (name, size, sha256) and, per complete download,
@@ -122,7 +122,7 @@ export function offerMismatch(offer: Pick<RunnerUpdateOffer, "version" | "files"
 /**
  * The bytes of a complete part's list file, from the complete download's manifest entries (path relative to the download, mode, sizes,
  * sha256). The platform serves exactly these bytes and scripts/sign-runner-update.mjs signs their sha256, so both must make them the same
- * way (tests/runner-update-unit.test.ts checks that they do).
+ * way (tests/platform/runner-install/runner-update-unit.test.ts checks that they do).
  */
 export function partListBytes(entries: ReadonlyArray<{ path: string; mode: number; size: number; csize: number; sha256: string }>, folder: "node_modules" | "node"): Buffer {
     const prefix = `${folder}/`;

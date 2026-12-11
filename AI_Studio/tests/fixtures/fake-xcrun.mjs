@@ -1,4 +1,4 @@
-// Stand-in for `xcrun`, used only by tests/ios.test.ts (IOS_XCRUN_CLI): it answers `simctl list|boot|bootstatus|shutdown` from a state file in the
+// Stand-in for `xcrun`, used only by tests/engine/devices/ios.test.ts (IOS_XCRUN_CLI): it answers `simctl list|boot|bootstatus|shutdown` from a state file in the
 // temp folder and writes down every call, so a test can check which simulator was started and which was stopped. Nothing real is touched.
 import fs from "node:fs";
 import os from "node:os";

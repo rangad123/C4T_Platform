@@ -1,5 +1,5 @@
 /**
- * The switch of smaller page snapshots (docs/features/smaller-snapshots.md): on by default; `LLM_COMPACT_SNAPSHOTS=false` (or off/0/no)
+ * The switch of smaller page snapshots (docs/features/ai/smaller-snapshots.md): on by default; `LLM_COMPACT_SNAPSHOTS=false` (or off/0/no)
  * turns it off; a choice saved in Settings (AI model) wins over both. The platform installs where the saved choice is read
  * (platform/snapshot-setting.ts). It is read when an authoring session or a phone exploration starts, so a change applies to the next one.
  */
@@ -31,5 +31,5 @@ export function compactSnapshotSetting(cfg: Partial<Pick<Config, "LLM_COMPACT_SN
 
 export const compactSnapshotsOn = (cfg: Partial<Pick<Config, "LLM_COMPACT_SNAPSHOTS">> | undefined): boolean => compactSnapshotSetting(cfg).enabled;
 
-/** The job event an authoring session or phone exploration writes with its snapshot counts; the usage answer adds them up (platform/routes/usage.ts). */
+/** The job event an authoring session or phone exploration writes with its snapshot counts; the usage answer adds them up (platform/ai/usage-routes.ts). */
 export const EVENT_SNAPSHOT_SAVINGS = "snapshot_savings";

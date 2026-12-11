@@ -29,7 +29,7 @@
  */
 import { ensureScheduleTables } from "./schedule-schema.js";
 import { randomUUID } from "node:crypto";
-import type { Db, Row } from "../platform/db.js";
+import type { Db, Row } from "../platform/db/db.js";
 import { actorLabel, currentActor } from "../platform/auth/actor.js";
 import {
     FINISHED_STATES,

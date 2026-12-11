@@ -188,7 +188,7 @@ async function resolveTarget(page: Page, l: Locator, data: RuntimeData): Promise
                 const LANDMARK_TAGS = new Set(["form", "main", "nav", "header", "footer", "aside", "dialog", "search", "fieldset"]);
                 const LANDMARK_ROLES = new Set(["form", "main", "navigation", "banner", "contentinfo", "complementary", "dialog", "alertdialog", "search", "region", "group", "tabpanel", "list", "table", "grid", "menu", "toolbar"]);
                 // No helper functions in here: tsx (the platform's and the runner's loader) wraps each in a `__name(…)` call the page does not
-                // have, and the identity would silently be lost (tests/page-scripts-under-tsx.test.ts).
+                // have, and the identity would silently be lost (tests/ci/page-scripts-under-tsx.test.ts).
                 const parts: string[] = [];
                 for (let e: Element | null = node.parentElement; e; e = e.parentElement) {
                     const tag = e.tagName.toLowerCase();
@@ -1383,7 +1383,7 @@ ${snapshot}`;
 async function statusMessage(page: Page): Promise<string | undefined> {
     try {
         return await page.evaluate(() => {
-            // No helper functions in here (tests/page-scripts-under-tsx.test.ts).
+            // No helper functions in here (tests/ci/page-scripts-under-tsx.test.ts).
             const out: string[] = [];
             let alert = false;
             for (const e of Array.from(document.querySelectorAll('[role="status"], output, [role="alert"]'))) {
@@ -1407,7 +1407,7 @@ async function statusMessage(page: Page): Promise<string | undefined> {
 async function shownValues(page: Page): Promise<ShownValue[]> {
     try {
         const found = await page.evaluate(() => {
-            // No helper functions in here (tests/page-scripts-under-tsx.test.ts).
+            // No helper functions in here (tests/ci/page-scripts-under-tsx.test.ts).
             const out: Array<{ label: string; text: string; testId: string; id: string; css: string }> = [];
             const fold = /\s+/g;
             for (const el of Array.from(document.querySelectorAll("dt, tr, p, li, span, div"))) {

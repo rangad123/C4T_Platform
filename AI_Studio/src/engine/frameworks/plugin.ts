@@ -5,7 +5,7 @@
  *
  * A plug-in is code that runs inside the platform process. Nothing here makes it safe: it keeps a careless plug-in from corrupting
  * what the platform stores (a bad status, a huge string, a path outside the run folder) and keeps a broken one from stopping the
- * platform. Only load plug-ins you wrote or reviewed (docs/features/adapter-plugins.md).
+ * platform. Only load plug-ins you wrote or reviewed (docs/features/integrations/adapter-plugins.md).
  */
 import fs from "node:fs";
 import path from "node:path";

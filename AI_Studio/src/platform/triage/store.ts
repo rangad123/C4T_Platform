@@ -5,11 +5,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { redactText } from "../../shared/redact-text.js";
-import type { Row } from "../db.js";
+import type { Row } from "../db/db.js";
 import type { TriageBugInput } from "./analyse.js";
 import { liveRun, type LiveStep } from "./live.js";
-import { HttpError } from "../http-error.js";
-import type { Sql, SqlParam } from "../sql.js";
+import { HttpError } from "../http/http-error.js";
+import type { Sql, SqlParam } from "../db/sql.js";
 import {
     bugRef,
     DONE_STATUSES,

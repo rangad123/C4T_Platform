@@ -5,7 +5,7 @@
  * HTML-escaped. The page has no script and no external file. Nothing secret is ever part of a release.
  */
 import { RESULT_LABEL } from "../../engine/manual/cases.js";
-import type { ReleaseView } from "../manual-releases.js";
+import type { ReleaseView } from "../cases/manual-releases.js";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "");

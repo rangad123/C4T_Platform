@@ -4,7 +4,7 @@
  * application whose target is the job's application (the same origin). Read from the project's records only; a job's options or a
  * request body never set it.
  */
-import type { Db } from "../platform/db.js";
+import type { Db } from "../platform/db/db.js";
 import { securityStoreFor } from "./store.js";
 
 const originOf = (url: string): string | undefined => {

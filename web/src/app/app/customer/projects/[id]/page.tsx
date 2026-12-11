@@ -3,8 +3,8 @@ import { notFound } from 'next/navigation'
 import { Avatar } from '@/components/admin/Avatar'
 import { Pagination } from '@/components/ds/admin/Pagination'
 import { DetailShell } from '@/components/admin/DetailShell'
-import { InboxList } from '@/components/admin/InboxList'
-import { MarkReadOnView } from '@/components/admin/MarkReadOnView'
+import { InboxList } from '@/components/admin/communication/InboxList'
+import { MarkReadOnView } from '@/components/admin/communication/MarkReadOnView'
 import {
   buildAnnouncementItems,
   loadBroadcastReads,
@@ -46,9 +46,9 @@ import {
   setProjectBugParams,
   NO_BUG_FILTERS,
   lastEditedColumn,
-} from '@/components/admin/ProjectBugFilters'
+} from '@/components/bug-tracker/ProjectBugFilters'
 import { formatMinutes } from '@/lib/testing/workflow'
-import { BuildSwitcher } from '@/components/admin/BuildSwitcher'
+import { BuildSwitcher } from '@/components/projects/BuildSwitcher'
 import {
   BUILD_STATUSES,
   PROJECT_PRIORITIES,
@@ -67,12 +67,12 @@ import {
   type ProjectReportSummary,
   BUG_FIELD_TYPE_LABEL,
 } from './constants'
-import { BugBreakdownView } from '@/components/admin/BugBreakdownView'
+import { BugBreakdownView } from '@/components/bug-tracker/BugBreakdownView'
 import {
   ProjectBugAnalytics,
   type ProjectBugAnalyticsData,
-} from '@/components/admin/ProjectBugAnalytics'
-import { CustomFieldForm } from '@/components/admin/CustomFieldForm'
+} from '@/components/bug-tracker/ProjectBugAnalytics'
+import { CustomFieldForm } from '@/components/projects/CustomFieldForm'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
 import { BarChart } from '@/components/admin/charts/BarChart'
 import { DonutChart } from '@/components/admin/charts/DonutChart'

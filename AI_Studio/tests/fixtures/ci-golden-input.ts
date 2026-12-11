@@ -1,6 +1,6 @@
 /**
  * A fixed `ai-test` result used to prove the CLI's HTML / Markdown / console / JSON / JUnit / SARIF output
- * never changes when the renderer's internals are shared with the project report (tests/reports.test.ts).
+ * never changes when the renderer's internals are shared with the project report (tests/platform/reports/reports.test.ts).
  * The goldens in tests/fixtures/golden-ci/ were captured from the renderer BEFORE it was refactored.
  */
 import { summarize, type CiReport, type CiTest } from "../../src/cli/model.js";

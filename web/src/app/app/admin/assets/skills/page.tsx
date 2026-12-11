@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requirePermission } from '@/lib/auth/session'
 import { serverFetchOrNull } from '@/lib/api/server'
-import { Topbar } from '@/components/admin/Topbar'
+import { Topbar } from '@/components/admin/shell/Topbar'
 import { AssetsTabs } from '../tabs'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { EmptyState } from '@/components/ds/admin/EmptyState'

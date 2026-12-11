@@ -303,7 +303,7 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
 /**
  * Self-contained axe-core audit emitted into scripts that contain an a11y step. Mirrors
  * runA11yAudit/formatA11yViolations in ../a11y/audit.ts (same tags, threshold and message);
- * tests/a11y.test.ts checks the two produce identical failure messages. `allRules` (A11Y_ALL_RULES_TAG): it also attaches every rule
+ * tests/engine/checks/a11y.test.ts checks the two produce identical failure messages. `allRules` (A11Y_ALL_RULES_TAG): it also attaches every rule
  * found, at every impact, as the run's notes (formatA11yAllRules), passed or failed. `keyboard` (A11Y_KEYBOARD_TAG): a whole-page audit
  * also runs the keyboard trap check (../a11y/keyboard.ts), whose trap joins the violations.
  */

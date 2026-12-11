@@ -631,9 +631,9 @@ export const BENCH_VERIFY_BUDGET = { ...VERIFY_BUDGET, findingsPerRun: Number.MA
  */
 export const verifierOf = (platform: Platform, attempts: number, root = REPO_ROOT) => async (projectId: string, jobIds: string[], findingTests: ReadonlySet<string> | undefined, source: string, reset?: BenchReset): Promise<Verification> => {
     const { verifyAfterJob } = await import("../../platform/findings/verify-service.js");
-    const { CandidateFindingStore } = await import("../../platform/candidate-finding-store.js");
+    const { CandidateFindingStore } = await import("../../platform/findings/candidate-finding-store.js");
     const { JobMeter } = await import("../../engine/llm/metered.js");
-    const { usageStoreFor } = await import("../../platform/usage-store.js");
+    const { usageStoreFor } = await import("../../platform/ai/usage-store.js");
     const { randomUUID } = await import("node:crypto");
     const meter = platform.llm.modelName !== "unavailable" ? new JobMeter({ backend: usageStoreFor(platform.db, platform.config), jobId: `verify-${randomUUID()}`, projectId }) : undefined;
     const llm = meter?.wrap(platform.llm);
@@ -662,9 +662,9 @@ export async function withRootCauses(platform: Platform, projectId: string, v: V
     const { rootCause } = await import("../../engine/findings/root-cause.js");
     const { localCodeSource } = await import("../../engine/findings/code-source.js");
     const { fromCandidate } = await import("../../platform/findings/adapters.js");
-    const { CandidateFindingStore } = await import("../../platform/candidate-finding-store.js");
+    const { CandidateFindingStore } = await import("../../platform/findings/candidate-finding-store.js");
     const { JobMeter } = await import("../../engine/llm/metered.js");
-    const { usageStoreFor } = await import("../../platform/usage-store.js");
+    const { usageStoreFor } = await import("../../platform/ai/usage-store.js");
     const { totalsOf } = await import("../../engine/llm/usage.js");
     const { randomUUID } = await import("node:crypto");
     const code = localCodeSource(path.join(root, source), "the bench source");
@@ -714,7 +714,7 @@ export async function startPlatform(dataDir: string, env: NodeJS.ProcessEnv, dep
     const platform = bootstrap(config);
     if (deps.makeLlm) platform.llm = deps.makeLlm(config);
     const server = await buildServer(platform);
-    const hooks = deps.jobHooks ? { onJobFinished: (await import("../../platform/schedule-services.js")).getScheduleServices(platform).onJobFinished } : {};
+    const hooks = deps.jobHooks ? { onJobFinished: (await import("../../platform/automation/schedule-services.js")).getScheduleServices(platform).onJobFinished } : {};
     const worker = new Worker({ ...platform, ...hooks, ...(deps.makeLlm ? { makeLlm: deps.makeLlm } : {}) }, deps.pollMs ?? 300);
     worker.start();
     return {

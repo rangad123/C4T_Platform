@@ -41,17 +41,17 @@ Value is "for finding real, previously unknown defects in a customer's applicati
 | 2 | Intelligent exploratory testing | Partial | Web crawl never submits (`discovery/crawler.ts:313`); objective agent (`agent/objective.ts`); phone map explorer sends forms under safety rules, logcat crash detection (`mobile/explore/map-explorer.ts`, `mobile/quality/*`) | L | Very high | 1, 6, 12 |
 | 3 | Stateful workflow testing | Partial | API CRUD chains, off by default (`api/workflows.ts:14-16`, `platform/repo.ts:168`); `remember`/`remembered`; screen map transitions | L | High | 1, cleanup |
 | 4 | Boundary and negative testing | Partial | API boundary = `""` and 5,000 chars, `statusBelow 500` only (`api/test-specs.ts:256-272`); field edge generator only behind data-changing tests (`testdata/generate.ts:145,233-266`, `web/author.ts:309`); 7 fixed input probes (`inputs/checks.ts:1-20`) | M | High | 1 (constraints) |
-| 5 | API contract testing | Existing | Response schema checks (`contracts/check.ts`), OpenAPI diff (`contracts/diff.ts`, `routes/contracts.ts:42`), live drift (`contracts/drift.ts`, `platform/drift-store.ts`) | S-M | Medium | none |
+| 5 | API contract testing | Existing | Response schema checks (`contracts/check.ts`), OpenAPI diff (`contracts/diff.ts`, `quality/contracts-routes.ts:42`), live drift (`contracts/drift.ts`, `platform/quality/drift-store.ts`) | S-M | Medium | none |
 | 6 | UI/API/backend correlation | Missing (evidence only) | Evidence keeps request metadata, never bodies (`evidence/capture.ts:9-11`); web response checks renderable but not offered to the author (`web/checks.ts:141`); planner forbids API expectations (`planning/planner.ts:107-108`) | M-L | High | observation storage |
 | 7 | Database invariant validation | Missing | No connection to the application's data store anywhere in `src/engine`; only "GET returns the created id" round trip (`api/workflows.ts:8-9`) | L-XL | High (where allowed) | 1, 6, runner connector |
 | 8 | Property-based testing | Missing | No fast-check; Schemathesis (property-based) only as an external scanner, not hosted; seeded deterministic data generator exists (`testdata/generate.ts:1-7`) | M | Medium | 1, 4 |
 | 9 | Concurrency and race-condition testing | Missing | Load check is GET-only, ≤10 users, latency/error budgets (`performance/load.ts:1-21`); Schemathesis stateful checks unreachable | M | High (commerce, quotas) | 3, 13, cleanup |
 | 10 | Security and authorization testing | Partial | Passive assessment + full findings lifecycle (`security/findings/ingest.ts:13-24`); vertical role checks for pages and privileged-looking GET endpoints (`identity/access.ts:230,323-397`); no horizontal object-level check; assessment kind hard-coded `passive` (`security/store.ts:641`) | M (BOLA) | Very high | 1 (ownership), accounts |
 | 11 | Visual regression and accessibility | Existing | axe WCAG 2.0/2.1 A+AA (`a11y/audit.ts:21`); visual baselines, off by default (`visual/baseline.ts`, `orchestrator.ts:109-110,816`); phone a11y rules (`mobile/quality/a11y.ts`); vision judge opt-in | S | Medium-low | none |
-| 12 | Bug reproduction and verification | Partial | Authoring defects stored without a script run (`orchestrator.ts:621-627`); security retest marks fixed (`ingest.ts:21-23`); known-bug tests render `test.fail` (`generators/playwright.ts:305-309`, `platform/job-runner.ts:116`) | M | Very high (precision) | 13 |
+| 12 | Bug reproduction and verification | Partial | Authoring defects stored without a script run (`orchestrator.ts:621-627`); security retest marks fixed (`ingest.ts:21-23`); known-bug tests render `test.fail` (`generators/playwright.ts:305-309`, `platform/runs/job-runner.ts:116`) | M | Very high (precision) | 13 |
 | 13 | Duplicate detection | Partial | Security fingerprint upsert (`findings/normalize.ts:139`, `security/store.ts:116`); phone crash dedupe per run (`mobile/quality/explore.ts:61-70`); functional failures have no finding entity | M | High | none |
 | 14 | Root-cause analysis | Partial (weak) | LLM triage categories + first wrong step (`validation/repair.ts:21`); prefix classifiers (`validator.ts:508-509`); expected/actual facts (`evidence/failure-facts.ts`); Sentry ranking, "not causation" (`platform/sentry/match.ts`, `related.ts`) | L | Medium | 6, 13, 15 |
-| 15 | Change-aware regression testing | Partial | Memory diff of pages/endpoints, used only as an event (`memory/diff.ts`, `memory/session.ts:121-124`); OpenAPI diff; trigger runs store a commit SHA only (`platform/trigger-store.ts:27,153`); runbooks select by suite/tag/type (`runbook-runner.ts:156-178`) | M-L | Medium-high | 1, coverage map |
+| 15 | Change-aware regression testing | Partial | Memory diff of pages/endpoints, used only as an event (`memory/diff.ts`, `memory/session.ts:121-124`); OpenAPI diff; trigger runs store a commit SHA only (`platform/automation/trigger-store.ts:27,153`); runbooks select by suite/tag/type (`runbook-runner.ts:156-178`) | M-L | Medium-high | 1, coverage map |
 | 16 | Historical defect intelligence | Partial (data only) | Trends, flaky detection, quarantine, security finding history and sightings, issue links, perf metrics, API snapshots are stored; none feeds planning or exploration | M | Medium | 13 |
 | 17 | Testing effectiveness benchmarking | Partial | `src/eval` measures stability, coverage, duplicates, cost (`eval/metrics.ts`); deliberate-fault strength on one assertion (`mutation/faults.ts`); fixtures with planted security/health flaws only (`examples/checks-app`, `examples/security-fixture`) | M | Very high (gates all) | none |
 
@@ -119,14 +119,14 @@ check-backed verdict rule, `testdata/generate.ts` (tagged, cleanable values), `c
 `allowMutating`, `api/workflows.ts:14-16`), with value extraction (`request.extract`) and the "GET returns the created id" round trip;
 `remember`/`remembered` comparisons across web steps; planner prompt asks for persistence after reload; screen map transitions;
 phone "longer journeys" family (`mobile/explore/types.ts:251`). Records created by tests are tagged and cleaned up
-(`cleanup/ledger.ts`, `platform/cleanup-store.ts`).
+(`cleanup/ledger.ts`, `platform/environments/cleanup-store.ts`).
 
 **What is missing**: a state model per entity (allowed and forbidden transitions), tests of invalid transitions (cancel a shipped
 order, approve twice), transition coverage, cross-workflow data flow ("created in A, visible in B"). Mutating tests are off by
 default (`platform/repo.ts:168`), so even the CRUD chains rarely run.
 
 **Reusable**: workflow chain generator, extraction/interpolation, cleanup ledger, run tags, environments and data sets, test-data
-reset hook (`platform/test-data-reset-run.ts`).
+reset hook (`platform/environments/test-data-reset-run.ts`).
 
 **Effort** L. **Value** high (state-transition and persistence defects are two benchmark categories). **Depends on** 1, cleanup.
 
@@ -155,8 +155,8 @@ same rule in UI and API); numeric/date/currency edges; negative cases that asser
 **What exists**: a dependency-free JSON-Schema subset validator pasted into scripts (`contracts/check.ts:1-17`: type, enum, required,
 properties, additionalProperties:false, items, ranges, lengths, pattern, 4 formats; severities); contract findings classified by prefix
 (`contracts/specs.ts:22`, `validator.ts:508`); OpenAPI diff with breaking-change markdown (`contracts/diff.ts:124,175`,
-`routes/contracts.ts:42`); live shape drift without a spec (`contracts/drift.ts`, `platform/drift-store.ts`, dashboard
-`platform/dashboard.ts:361`). Local `drift.test.ts` (29 tests) passes. Schemathesis adapter exists for status/content-type/header/schema
+`quality/contracts-routes.ts:42`); live shape drift without a spec (`contracts/drift.ts`, `platform/quality/drift-store.ts`, dashboard
+`platform/quality/dashboard.ts:361`). Local `drift.test.ts` (29 tests) passes. Schemathesis adapter exists for status/content-type/header/schema
 conformance (`security/scanners/schemathesis/adapter.ts:56`).
 
 **What is missing**: `oneOf`/`anyOf` are skipped (`check.ts:9-10`); request-side conformance (the server accepting what the spec
@@ -184,7 +184,7 @@ any backend signal beyond Sentry.
 ## 7. Database invariant validation — Missing
 
 No code connects to the application's data store; the engine sees the application only through browser, HTTP and adb. The closest
-things are the API round trip (`api/workflows.ts:8-9`) and the test-data reset hook, which is an HTTP request (`platform/test-data-reset-run.ts`).
+things are the API round trip (`api/workflows.ts:8-9`) and the test-data reset hook, which is an HTTP request (`platform/environments/test-data-reset-run.ts`).
 
 **What is missing**: a read-only connector (credentials in the secret box, executed from the runner's network), an invariant language
 (SQL query or API query + expected relation), and a schedule (after each mutating step or after a run).
@@ -198,7 +198,7 @@ existing request steps. **Depends on** 1 (rules), 6.
 ## 8. Property-based testing — Missing
 
 No fast-check or equivalent; no generator/shrinker. Schemathesis (property-based over OpenAPI) is wrapped but runs only on a server
-with the binary installed and not in hosted mode (`platform/runner-only.ts:68`). `testdata/generate.ts` is a seeded, deterministic value
+with the binary installed and not in hosted mode (`platform/runners/runner-only.ts:68`). `testdata/generate.ts` is a seeded, deterministic value
 generator (`:5-7`) that could feed generators.
 
 **What is missing**: properties derived from rules (round trip, idempotent GET, sort order, total = sum), input generators from schemas
@@ -244,7 +244,7 @@ the outcome (one record, one charge, consistent counter) rather than of status c
   `ignored_auth` are advanced-only (`schemathesis/adapter.ts:58`), and an assessment is always created with kind `"passive"`
   (`security/store.ts:641`; the start body accepts only `retestOf`, `routes/assessments.ts:111`). So the advanced profile cannot be
   started from the API today: **present but unused**.
-- External scanners do not run in hosted mode (`platform/runner-only.ts:68`, `routes/assessments.ts:66-70`).
+- External scanners do not run in hosted mode (`platform/runners/runner-only.ts:68`, `routes/assessments.ts:66-70`).
 - Mutating authorization (can B update/delete A's record), privilege escalation via mass assignment, session handling tests.
 
 **Reusable**: role sign-in helpers and API tokens per account (`access.ts`), the API model's id-bearing paths and response ids
@@ -274,7 +274,7 @@ phone visual baselines; contrast on phones; a11y inside journeys (only key pages
 - Security retests: open findings not seen again become fixed (`findings/ingest.ts:21-23`).
 - Phone quality tests are stored as "Needs a look" with the facts seen and re-checked on the device whenever run (`mobile/quality/create.ts:1-5`).
 - Known bugs: a test linked to an issue renders `test.fail(...)`, so a pass says "seems fixed" (`generators/playwright.ts:305-309`,
-  `platform/job-runner.ts:112-124`). The tracker's own state is never read: a link stays open until a person removes it.
+  `platform/runs/job-runner.ts:112-124`). The tracker's own state is never read: a link stays open until a person removes it.
 - Healing proposals only, never applied automatically (`healing/heal.ts:1-11`).
 
 **What is missing**: execution of authoring-time defects as scripts before reporting (they are stored as NEEDS_REVIEW without a run,
@@ -290,7 +290,7 @@ on a clean session and across browsers/data; step minimisation; recorded precond
 **What exists**: security fingerprint `category + check + rule + normalised location` (`findings/normalize.ts:139`), unique per application,
 upsert with sightings; phone crashes deduplicated within a run by kind + exception + screen with a count (`mobile/quality/explore.ts:61-70`);
 planner removes lexical duplicates (quality audit, `planner.ts:256-259`); eval counts duplicate tests; issue creation dedupes per test +
-tracker only (`routes/integrations.ts:147`).
+tracker only (`issues/routes.ts:147`).
 
 **What is missing**: a functional finding entity (P0-B: failures are tests in NEEDS_REVIEW); fingerprints for functional failures
 (endpoint + status, page template + console signature, assertion + element), across tests and runs; similarity for near duplicates.
@@ -315,9 +315,9 @@ first-failing version/commit, use of the per-action observations that do not yet
 
 **What exists**: memory change summary of pages added/removed/changed and endpoints (`memory/diff.ts`), which is emitted as an event
 (`memory/session.ts:121-124`) and not used to choose tests; exploration reuse skips unchanged pages for the model (`memory/reuse.ts`);
-OpenAPI diff and API drift; deploy triggers that store a commit SHA (`platform/trigger-store.ts:27,153`) and a CLI for CI; runbook
-selection by ids, suite, tag, type (`platform/runbook-runner.ts:156-178`); git import of hand-written Playwright files with provenance and
-a line-count diff on refresh (`engine/gitimport/provenance.ts`, `platform/git-import-service.ts`). Nothing reads a source diff.
+OpenAPI diff and API drift; deploy triggers that store a commit SHA (`platform/automation/trigger-store.ts:27,153`) and a CLI for CI; runbook
+selection by ids, suite, tag, type (`platform/automation/runbook-runner.ts:156-178`); git import of hand-written Playwright files with provenance and
+a line-count diff on refresh (`engine/gitimport/provenance.ts`, `platform/git-import/service.ts`). Nothing reads a source diff.
 
 **What is missing**: a coverage map (test → pages, controls, endpoints it touches), change → impacted tests selection and ordering,
 targeted exploration of changed pages, use of the commit or a code diff.
@@ -329,7 +329,7 @@ explored first). **Depends on** 1 (versioned model) and a coverage map.
 
 ## 16. Historical defect intelligence — Partial (data only)
 
-**What exists (stored)**: test executions and steps, run summaries and pass-rate trends, flaky detection (`platform/trends.ts`),
+**What exists (stored)**: test executions and steps, run summaries and pass-rate trends, flaky detection (`platform/quality/trends.ts`),
 quarantine (`quarantine/rules.ts`; check-family tests never eligible, consistent failures not eligible), security finding history and
 sightings, issue links, perf metrics history, API snapshots, healing proposals.
 
@@ -365,7 +365,7 @@ temperature/seed in planning or authoring, per the quality audit).
 | Functional checks (access, contract, input, a11y, visual, health) | Yes, in the starter's runner | P0-B; same engine on the runner |
 | Phone exploration with crash/ANR/start-up checks | Yes, local device session on the runner | `agent/explore-child.ts:168`, `device/session.ts:211-214` |
 | Security passive probes | Yes, on the runner; loop on the server | `security/assessment/on-runner.ts`, `routes/assessments.ts:66-70` |
-| ZAP, nuclei, Schemathesis, promptfoo | No | `platform/runner-only.ts:68` |
+| ZAP, nuclei, Schemathesis, promptfoo | No | `platform/runners/runner-only.ts:68` |
 | Advanced/active security profiles | Not reachable in any mode | `security/store.ts:641`, `routes/assessments.ts:111` |
 | Sentry lookups, issue filing | Server | `platform/sentry/*`, `platform/issues/*` |
 

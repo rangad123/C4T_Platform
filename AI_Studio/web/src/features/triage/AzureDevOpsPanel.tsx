@@ -6,12 +6,12 @@ import { describeApiError, type Tone } from "../../lib/labels";
 import { adoApi, adoPath, type AdoConnection, type AdoItem, type AdoItemStatus, type AdoSetupResult } from "./api";
 
 /** The docs page for Azure DevOps admins: the Service Hook, the field and queries, and the manual steps. */
-const DOCS_URL = "https://github.com/rangad123/C4T_Platform/blob/main/AI_Studio/docs/features/azure-devops-triage.md";
+const DOCS_URL = "https://github.com/rangad123/C4T_Platform/blob/main/AI_Studio/docs/features/integrations/azure-devops-triage.md";
 const STATUS_TONE: Record<AdoItemStatus, Tone> = { Pending: "neutral", Processing: "info", Triaged: "success", "Needs Information": "warning", Failed: "danger" };
 const SECRET_STYLE = { overflowWrap: "anywhere", padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-sm)", background: "var(--code-bg)", color: "var(--code-text)" } as const;
 
 /**
- * Azure DevOps in a Bug Triage project's Settings (docs/features/azure-devops-triage.md): connect an organisation and project, get the
+ * Azure DevOps in a Bug Triage project's Settings (docs/features/integrations/azure-devops-triage.md): connect an organisation and project, get the
  * Service Hook address and secret once, set up the AI Triage Status field and queries, and see the latest triaged work items.
  */
 /** `canEdit`: change project settings (connect, set up, remove). `canTriage`: start AI triage, which Retry and Re-triage do with the connection owner's AI key. */

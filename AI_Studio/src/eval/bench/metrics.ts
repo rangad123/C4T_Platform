@@ -1,5 +1,5 @@
 /**
- * Benchmark numbers (pure functions, unit-tested in tests/bench-metrics-unit.test.ts). Definitions, with their denominators:
+ * Benchmark numbers (pure functions, unit-tested in tests/eval/bench-metrics-unit.test.ts). Definitions, with their denominators:
  *
  *   finding                a test the platform reported as a possible application problem (validation status NEEDS_REVIEW)
  *   detected               a seeded defect at least one CONFIRMED finding was attributed to by replay

@@ -1,4 +1,4 @@
-/** Exit codes of `ai-test run`. Documented in docs/features/ci.md; pipelines rely on them. */
+/** Exit codes of `ai-test run`. Documented in docs/features/integrations/ci.md; pipelines rely on them. */
 export const EXIT = { OK: 0, GATE_FAILED: 1, ERROR: 2 } as const;
 
 /** The command line itself is wrong (unknown flag, missing value...). Exit code 2. */

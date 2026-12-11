@@ -8,10 +8,10 @@ import { Icon } from '@/components/ds/core/Icon'
 import type { IconName } from '@/components/ds/core/icon-registry'
 import type { HrRole } from '@/lib/hrms/hr-types'
 import { HrAvatar } from './HrAvatar'
-import styles from '@/components/admin/Sidebar.module.css'
+import styles from '@/components/admin/shell/Sidebar.module.css'
 
 /**
- * HRMS's own sidebar. Structural copy of `components/admin/Sidebar.tsx` —
+ * HRMS's own sidebar. Structural copy of `components/admin/shell/Sidebar.tsx` —
  * same collapse/mobile/active-link behaviour, same stylesheet (imported
  * directly; it is plain CSS Modules classnames with no logic tying it to the
  * platform's component) — with `HrRole` in place of the platform's `Role`.

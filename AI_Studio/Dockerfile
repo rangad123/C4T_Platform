@@ -30,7 +30,7 @@ RUN npm run build:web
 # The runner kit (the download in Setup, Runners): the agent and engine bundled for computers without a checkout.
 # With --complete it also builds the complete downloads (their own Node.js, checked against nodejs.org's SHASUMS256.txt, and every pinned
 # package), about 55 to 70 MB each, so the image grows by roughly 400 MB for all six. Fewer: --build-arg RUNNER_COMPLETE_TARGETS=win-x64,mac-arm64;
-# none: --build-arg RUNNER_COMPLETE_TARGETS=none (the complete choice is then not offered). See docs/features/runner-complete-kit.md.
+# none: --build-arg RUNNER_COMPLETE_TARGETS=none (the complete choice is then not offered). See docs/features/runners/runner-complete-kit.md.
 ARG RUNNER_COMPLETE_TARGETS=all
 RUN npm run build:runner -- --complete --targets "$RUNNER_COMPLETE_TARGETS" && rm -rf dist/runner-cache
 # The runner installers (the Installer choice in Add a runner). The Mac app is plain files and builds here. The Windows program needs the C# compiler

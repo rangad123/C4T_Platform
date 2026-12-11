@@ -1,5 +1,5 @@
 /**
- * The runner makes sure it has a browser for web tests (see docs/features/runner-browsers.md and ../engine/browsers/choice.ts).
+ * The runner makes sure it has a browser for web tests (see docs/features/runners/runner-browsers.md and ../engine/browsers/choice.ts).
  *
  * At start (`prepare`, before the runner says it is ready for web tests) it looks for Playwright's own Chromium and for an installed
  * Google Chrome or Microsoft Edge, and picks one by the browser setting (`--browser`, AITP_BROWSER, runner.json `browser`; default auto).

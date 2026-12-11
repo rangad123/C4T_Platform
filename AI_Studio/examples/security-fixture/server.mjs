@@ -3,7 +3,7 @@
 //
 //   node examples/security-fixture/server.mjs [port]
 //
-// The default port is 5310. Keep it: 5470 and 5471 belong to tests/vision.test.ts (its fixture app and its scripted model endpoint), and
+// The default port is 5310. Keep it: 5470 and 5471 belong to tests/engine/checks/vision.test.ts (its fixture app and its scripted model endpoint), and
 // squatting on either makes that whole file fail with EADDRINUSE.
 //
 // Everything it does is deterministic, so a test can assert on an exact finding:

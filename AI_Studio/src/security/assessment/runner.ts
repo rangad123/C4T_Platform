@@ -14,7 +14,7 @@
  * PARTIALLY_COMPLETED with the reason.
  */
 import { randomUUID } from "node:crypto";
-import type { Db } from "../../platform/db.js";
+import type { Db } from "../../platform/db/db.js";
 import type { SecurityApplication, SecurityAssessment, SensitiveWorkflow } from "../contract.js";
 import { ingest, retestTargets, type RawResult } from "../findings/ingest.js";
 import { buildReport } from "../findings/report.js";

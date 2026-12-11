@@ -30,10 +30,10 @@
  * only when both of its accounts are named there.
  *
  * Schema: module-owned, created on first use like the other security tables (no migration slot): two additive columns on
- * security_authorizations and one table of approvals. Kept in step with src/platform/pg/baseline.sql.
+ * security_authorizations and one table of approvals. Kept in step with src/platform/db/pg-baseline.sql.
  */
 import { createHash, randomUUID } from "node:crypto";
-import type { Db, Row } from "../platform/db.js";
+import type { Db, Row } from "../platform/db/db.js";
 import { detailsFingerprint, expiryOf, scopeFingerprint } from "./authorization.js";
 import { ASSESSMENT_KINDS, type AssessmentKind, type SecurityApplication } from "./contract.js";
 import { readExtras } from "./extras.js";

@@ -7,7 +7,7 @@
 import { LATENCY_FAILURE_PREFIX } from "../../engine/performance/latency.js";
 import { LOAD_FAILURE_PREFIX } from "../../engine/performance/load.js";
 import { PERFORMANCE_FAILURE_PREFIX } from "../../engine/performance/checks.js";
-import { testHistory, type Sample } from "../perf-store.js";
+import { testHistory, type Sample } from "../quality/perf-store.js";
 import type { JobRow, TestRow } from "../repo.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
 

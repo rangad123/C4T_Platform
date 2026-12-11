@@ -8,10 +8,10 @@
  * passes c4t-service.ts assertC4tOwnerMayRun, which asks Crowd4Test whether a Crowd4Test maker is still active and may run tests). When
  * that check refuses, or Crowd4Test cannot answer, the trigger's runs would not start as this preview describes: unresolved.
  */
-import { OWNER_MAY_NOT_RUN, OWNER_NOT_ACTIVE } from "../c4t-service.js";
-import { OPEN_OWNER_ID, runnerOwnerOf } from "../agent-store.js";
+import { OWNER_MAY_NOT_RUN, OWNER_NOT_ACTIVE } from "../auth/c4t-service.js";
+import { OPEN_OWNER_ID, runnerOwnerOf } from "../runners/agent-store.js";
 import type { Repo } from "../repo.js";
-import { runnableTestIds } from "../scheduler.js";
+import { runnableTestIds } from "../automation/scheduler.js";
 
 /** One active deploy token compared with the viewer. */
 export interface TriggerParity {

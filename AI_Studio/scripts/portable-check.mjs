@@ -16,7 +16,7 @@
 // 3. Checks: every test passed, the Playwright that ran is the one asked for, the download carries package.json with exact versions,
 //    package-lock.json, .nvmrc, playwright.config.ts and README.md.
 // Stops only what it started (by the handles it holds) and deletes its temporary folder. Writes report.md and report.json (and the logs)
-// to --out. Exit code: 0 passed, 1 failed, 2 wrong arguments. See docs/features/portable-code-tests.md; CI: the portable-exports job of
+// to --out. Exit code: 0 passed, 1 failed, 2 wrong arguments. See docs/features/authoring/portable-code-tests.md; CI: the portable-exports job of
 // .github/workflows/runner-matrix.yml.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";

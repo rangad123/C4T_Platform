@@ -14,7 +14,7 @@
  * approved, the rate the client agreed to, the request budget, the time limit, the uploaded API document and the configured AI
  * interface. An adapter that wants anything else has to say so, not fetch it.
  */
-import type { Db } from "../../../platform/db.js";
+import type { Db } from "../../../platform/db/db.js";
 import type { SecurityApplication } from "../../contract.js";
 import type { RawResult } from "../../findings/ingest.js";
 import { apiDocumentText } from "../../extras.js";

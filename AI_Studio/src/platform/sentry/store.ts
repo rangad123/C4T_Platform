@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "../db.js";
-import type { SecretBox } from "../secrets.js";
+import type { Db } from "../db/db.js";
+import type { SecretBox } from "../secrets/secrets.js";
 import { SentryClient, type SentryConfig, type SentrySettings } from "./client.js";
 
 const now = () => new Date().toISOString();

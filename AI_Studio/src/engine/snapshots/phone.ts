@@ -1,5 +1,5 @@
 /**
- * Smaller screen descriptions for AI phone exploration (docs/features/smaller-snapshots.md). The explorer lists a screen's elements one per line,
+ * Smaller screen descriptions for AI phone exploration (docs/features/ai/smaller-snapshots.md). The explorer lists a screen's elements one per line,
  * `[12] TextView "Product 4" id=product_4 (label only)`, and the model names an element by its number. Each turn is a fresh question (the
  * model keeps no history between turns), so there is no "what changed" list here; only the screen itself is made smaller:
  *

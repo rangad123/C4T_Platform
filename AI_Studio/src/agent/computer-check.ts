@@ -1,5 +1,5 @@
 /**
- * "Check this computer" for the runner (docs/features/runner-check.md).
+ * "Check this computer" for the runner (docs/features/runners/runner-check.md).
  *
  * `node runner.mjs --check` (and check-computer.cmd / check-computer.sh in every download, which find Node.js the way the start scripts do)
  * prints one plain line per item, each ok, missing or optional, with how to fix what is not ok: Node.js, the runner's files against the

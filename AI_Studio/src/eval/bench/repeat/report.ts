@@ -12,7 +12,7 @@
  *                 page, or the off arm made no AI call (nothing to compare against).
  */
 
-import type { RunReuse } from "../../../platform/reuse-metrics.js";
+import type { RunReuse } from "../../../platform/knowledge/reuse-metrics.js";
 
 export interface RunMetrics {
     wallMs: number;

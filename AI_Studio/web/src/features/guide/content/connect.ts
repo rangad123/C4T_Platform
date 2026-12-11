@@ -20,7 +20,7 @@ export const connect: Topic[] = [
         words: ["api-token", "severity", "evidence", "finding"],
         related: ["sentry", "alerts", "findings"],
         keywords: ["github", "jira", "notion", "ticket", "bug", "file a bug", "raise issue", "tracker", "create issue"],
-        moreDoc: "docs/features/issues.md",
+        moreDoc: "docs/features/integrations/issues.md",
     },
     {
         id: "pull-requests",
@@ -39,7 +39,7 @@ export const connect: Topic[] = [
         words: ["api-token", "build-pipeline"],
         related: ["run-after-deploy", "pipeline", "quality-card"],
         keywords: ["pull request", "github", "pr", "webhook", "changed code", "which tests", "merge", "repository", "code review"],
-        moreDoc: "docs/features/change-aware-testing.md",
+        moreDoc: "docs/features/runs/change-aware-testing.md",
     },
     {
         id: "sentry",
@@ -57,7 +57,7 @@ export const connect: Topic[] = [
         words: ["api-token"],
         related: ["issue-trackers", "what-the-page-did", "alerts"],
         keywords: ["sentry", "error tracker", "production errors", "monitoring", "crash", "exceptions", "live errors", "related errors"],
-        moreDoc: "docs/features/notion-and-sentry.md",
+        moreDoc: "docs/features/integrations/notion-and-sentry.md",
     },
     {
         id: "alerts",
@@ -76,7 +76,7 @@ export const connect: Topic[] = [
         words: ["alert", "flaky"],
         related: ["schedules", "run-sequences", "api-changes"],
         keywords: ["slack", "teams", "email", "notification", "notify", "webhook", "message", "tell me when", "alert"],
-        moreDoc: "docs/features/notifications-and-import.md",
+        moreDoc: "docs/features/integrations/notifications-and-import.md",
     },
     {
         id: "pipeline",
@@ -92,7 +92,7 @@ export const connect: Topic[] = [
         words: ["build-pipeline"],
         related: ["run-after-deploy", "reports", "import-from-git"],
         keywords: ["ci", "github actions", "jenkins", "gitlab", "pipeline", "build", "fail the build", "command line", "pull request"],
-        moreDoc: "docs/features/ci.md",
+        moreDoc: "docs/features/integrations/ci.md",
     },
     {
         id: "ai-tool",
@@ -113,7 +113,7 @@ export const connect: Topic[] = [
         words: ["exploration", "production"],
         related: ["control", "explore-my-app", "pipeline"],
         keywords: ["mcp", "claude", "cursor", "assistant", "chatgpt", "ai agent", "ask ai", "copilot"],
-        moreDoc: "docs/features/mcp-server.md",
+        moreDoc: "docs/features/integrations/mcp-server.md",
     },
     {
         id: "plug-ins",
@@ -131,6 +131,6 @@ export const connect: Topic[] = [
         words: ["plug-in", "frameworks", "runner"],
         related: ["framework-settings", "runners", "settings-page"],
         keywords: ["plugin", "extension", "adapter", "new framework", "other tool", "extend", "add technology", "custom framework"],
-        moreDoc: "docs/features/adapter-plugins.md",
+        moreDoc: "docs/features/integrations/adapter-plugins.md",
     },
 ];

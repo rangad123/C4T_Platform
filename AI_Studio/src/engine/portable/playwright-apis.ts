@@ -1,10 +1,10 @@
 /**
  * Which Playwright versions the generated code works with, and the check that keeps it that way.
  *
- * A downloaded test project pins the Playwright the platform runs (see ../../platform/portable-export.ts), but people bring their own:
+ * A downloaded test project pins the Playwright the platform runs (see ../../platform/custom-scripts/portable-export.ts), but people bring their own:
  * an older one their company standardised on, a newer one they upgraded to. Generated code therefore only uses Playwright APIs that
  * exist in OLDEST_PLAYWRIGHT. This file lists every Playwright method the generators emit (and the options of those calls that came
- * later than the method itself), each with the version that introduced it. tests/portable-api-range.test.ts renders scripts for every
+ * later than the method itself), each with the version that introduced it. tests/platform/integrations/portable-api-range.test.ts renders scripts for every
  * kind of step and check, reads them with the TypeScript parser and fails when a script calls something this list does not know, or
  * something newer than OLDEST_PLAYWRIGHT. The real proof on real machines is the `portable-exports` job of
  * .github/workflows/runner-matrix.yml, which runs an export with the oldest and the newest version.

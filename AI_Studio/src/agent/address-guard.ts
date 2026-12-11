@@ -18,7 +18,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import type { HelloResponse, WireRunEnv } from "../agent-protocol/schema.js";
 import { GuardProxy } from "../engine/discovery/guard-proxy.js";
-import { isPrivateHost } from "../platform/net-guard.js";
+import { isPrivateHost } from "../platform/http/net-guard.js";
 
 /** The environment variable that hands the guard's address to the run (engine/net/test-proxy.ts writes it into the run's config). */
 export const ADDRESS_GUARD_ENV = "AITP_ADDRESS_GUARD";

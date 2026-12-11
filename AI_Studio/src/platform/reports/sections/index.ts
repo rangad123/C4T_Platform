@@ -4,7 +4,7 @@
  * speak that agent's trade. The composer (compose.ts, RQ-C) adds the summary, scope, glossary and order. Pure: every fact comes from the
  * outcome, every citation from the index; nothing is invented, and nothing changes a finding's state, severity or confidence.
  */
-import type { AgentId } from "../../testing-agents.js";
+import type { AgentId } from "../../testing-agents/agents.js";
 import type { AgentReport, Claim, ReportFinding, ReportSection, Verdict } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import { accessibilitySections } from "./accessibility.js";

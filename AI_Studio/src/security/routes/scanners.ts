@@ -21,7 +21,7 @@
  * `allowedHere: null` rather than guessing at an environment nobody named.
  */
 import { z } from "zod";
-import { HttpError } from "../../platform/http-error.js";
+import { HttpError } from "../../platform/http/http-error.js";
 import { ASSESSMENT_KINDS, type SecurityEnvironment } from "../contract.js";
 import { profileProblem, scannerHealth } from "../scanners/registry.js";
 import { listRuns, projectScanners, requestLogOfAssessment, runsOfAssessment, setProjectScanners } from "../scanners/store.js";

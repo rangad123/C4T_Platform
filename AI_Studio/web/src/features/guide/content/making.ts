@@ -22,7 +22,7 @@ export const making: Topic[] = [
         words: ["exploration", "plan", "needs-a-look"],
         related: ["explore-my-app", "places", "control"],
         keywords: ["start", "first time", "getting started", "begin", "tutorial", "new here", "quick start", "first project"],
-        moreDoc: "docs/features/ux-first-run.md",
+        moreDoc: "docs/features/ux/ux-first-run.md",
     },
     {
         id: "explore-my-app",
@@ -40,7 +40,7 @@ export const making: Topic[] = [
         words: ["exploration", "plan", "test-account"],
         related: ["describe-a-test", "first-steps", "test-accounts"],
         keywords: ["start", "generate tests", "scan my site", "crawl", "no code", "new project", "explore", "first tests"],
-        moreDoc: "docs/features/exploratory-testing.md",
+        moreDoc: "docs/features/exploration/exploratory-testing.md",
     },
     {
         id: "watch-the-ai",
@@ -61,7 +61,7 @@ export const making: Topic[] = [
         words: ["exploration"],
         related: ["explore-my-app", "describe-a-test", "control"],
         keywords: ["watch", "live", "see the browser", "screen", "picture", "what is the ai doing", "explorer view", "follow along"],
-        moreDoc: "docs/features/ux-explorer-view.md",
+        moreDoc: "docs/features/exploration/ux-explorer-view.md",
     },
     {
         id: "explore-phone-app",
@@ -84,7 +84,7 @@ export const making: Topic[] = [
         words: ["exploration", "plan", "emulator"],
         related: ["phones-and-emulators", "explore-my-app", "watch-the-ai"],
         keywords: ["android", "phone", "mobile app", "apk", "emulator", "native app", "explore app", "phone tests"],
-        moreDoc: "docs/features/ux-phone-ai.md",
+        moreDoc: "docs/features/phone/ux-phone-ai.md",
     },
     {
         id: "describe-a-test",
@@ -106,7 +106,7 @@ export const making: Topic[] = [
         words: ["needs-a-look", "production"],
         related: ["record-a-test", "explore-my-app", "build-steps-by-hand"],
         keywords: ["plain english", "write a sentence", "one test", "add a test", "natural language", "describe", "new test", "ai test"],
-        moreDoc: "docs/features/plain-english-tests.md",
+        moreDoc: "docs/features/authoring/plain-english-tests.md",
     },
     {
         id: "record-a-test",
@@ -129,7 +129,7 @@ export const making: Topic[] = [
         words: ["needs-a-look"],
         related: ["build-steps-by-hand", "describe-a-test", "test-page"],
         keywords: ["record", "recorder", "click through", "capture", "macro", "no ai", "journey", "browser"],
-        moreDoc: "docs/features/recorder.md",
+        moreDoc: "docs/features/authoring/recorder.md",
     },
     {
         id: "build-steps-by-hand",
@@ -148,7 +148,7 @@ export const making: Topic[] = [
         words: ["shared-element", "version"],
         related: ["write-test-as-text", "shared-elements", "test-page"],
         keywords: ["form", "steps", "manual build", "no code", "visual builder", "add a step", "edit steps", "drag"],
-        moreDoc: "docs/features/visual-builder.md",
+        moreDoc: "docs/features/authoring/visual-builder.md",
     },
     {
         id: "write-test-as-text",
@@ -170,7 +170,7 @@ export const making: Topic[] = [
         words: ["code-test"],
         related: ["build-steps-by-hand", "write-code", "test-page"],
         keywords: ["text", "lines", "paste", "plain text", "write steps", "dsl", "type steps", "did you mean"],
-        moreDoc: "docs/features/text-tests.md",
+        moreDoc: "docs/features/authoring/text-tests.md",
     },
     {
         id: "files-frames-popups",
@@ -187,7 +187,7 @@ export const making: Topic[] = [
         open: { label: "Open Test data", to: { place: "library", section: "data" } },
         related: ["build-steps-by-hand", "write-test-as-text"],
         keywords: ["upload", "file", "drag and drop", "iframe", "frame", "popup", "new tab", "reset test data"],
-        moreDoc: "docs/features/frames-uploads-popups.md",
+        moreDoc: "docs/features/authoring/frames-uploads-popups.md",
     },
     {
         id: "write-code",
@@ -206,7 +206,7 @@ export const making: Topic[] = [
         words: ["code-test", "helper", "version"],
         related: ["write-test-as-text", "history-and-undo", "import-from-git"],
         keywords: ["code", "script", "developer", "programming", "javascript", "typescript", "edit script", "own code", "take over"],
-        moreDoc: "docs/features/custom-scripts.md",
+        moreDoc: "docs/features/authoring/custom-scripts.md",
     },
     {
         id: "import-tests",
@@ -225,7 +225,7 @@ export const making: Topic[] = [
         words: ["emulator", "git-repository"],
         related: ["import-from-git", "reports", "phones-and-emulators"],
         keywords: ["import", "upload", "json", "maestro", "move tests", "copy tests", "existing tests", "migrate"],
-        moreDoc: "docs/features/notifications-and-import.md",
+        moreDoc: "docs/features/integrations/notifications-and-import.md",
     },
     {
         id: "import-from-git",
@@ -244,7 +244,7 @@ export const making: Topic[] = [
         words: ["git-repository", "code-test", "api-token"],
         related: ["import-tests", "write-code", "pipeline"],
         keywords: ["git", "github", "repository", "repo", "playwright", "developer tests", "sync", "refresh"],
-        moreDoc: "docs/features/git-import.md",
+        moreDoc: "docs/features/integrations/git-import.md",
     },
     {
         id: "reusable-steps",
@@ -266,7 +266,7 @@ export const making: Topic[] = [
         words: ["reusable-steps", "library"],
         related: ["shared-elements", "test-data", "build-steps-by-hand"],
         keywords: ["reuse", "sign in steps", "login steps", "same steps", "copy paste", "group of steps", "shared steps", "block"],
-        moreDoc: "docs/features/step-blocks.md",
+        moreDoc: "docs/features/authoring/step-blocks.md",
     },
     {
         id: "shared-elements",
@@ -285,7 +285,7 @@ export const making: Topic[] = [
         words: ["shared-element", "library"],
         related: ["reusable-steps", "repair-suggestions", "build-steps-by-hand"],
         keywords: ["renamed button", "button changed", "locator", "selector", "one place", "object repository", "element", "fix everywhere"],
-        moreDoc: "docs/features/object-repository.md",
+        moreDoc: "docs/features/authoring/object-repository.md",
     },
     {
         id: "test-data",
@@ -304,7 +304,7 @@ export const making: Topic[] = [
         words: ["test-data", "library"],
         related: ["test-accounts", "reusable-steps", "test-data-cleanup"],
         keywords: ["data driven", "csv", "many values", "rows", "table", "parameters", "variables", "spreadsheet"],
-        moreDoc: "docs/features/environments-and-data.md",
+        moreDoc: "docs/features/authoring/environments-and-data.md",
     },
     {
         id: "project-sign-in",
@@ -322,7 +322,7 @@ export const making: Topic[] = [
         words: ["test-account", "environment"],
         related: ["test-accounts", "environments", "hard-sign-ins"],
         keywords: ["login", "sign in", "password", "credentials", "username", "credentials.username", "credentials.password", "placeholder"],
-        moreDoc: "docs/features/identity.md",
+        moreDoc: "docs/features/checks/identity.md",
     },
     {
         id: "test-accounts",
@@ -341,7 +341,7 @@ export const making: Topic[] = [
         words: ["test-account", "library"],
         related: ["project-sign-in", "access-control-checks", "explore-my-app"],
         keywords: ["login", "sign in", "password", "credentials", "admin user", "authenticator", "two factor", "2fa", "mfa"],
-        moreDoc: "docs/features/identity.md",
+        moreDoc: "docs/features/checks/identity.md",
     },
     {
         id: "hard-sign-ins",
@@ -360,6 +360,6 @@ export const making: Topic[] = [
         words: ["test-account", "library"],
         related: ["test-accounts", "explore-my-app"],
         keywords: ["sso", "single sign-on", "google sign in", "microsoft sign in", "oauth", "captcha", "magic link", "email code", "verification email", "saved session"],
-        moreDoc: "docs/features/hard-sign-ins.md",
+        moreDoc: "docs/features/authoring/hard-sign-ins.md",
     },
 ];

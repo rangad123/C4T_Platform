@@ -5,7 +5,7 @@
  * copied (a `${PASSWORD}` becomes the placeholder `{{credentials.password}}`, any other `${NAME}` becomes `{{env.NAME}}`, which the
  * script reads from the run's environment). What cannot be converted is reported per step with the reason, never dropped silently.
  *
- * Only a documented subset is supported (see docs/features/notifications-and-import.md). The result is checked against
+ * Only a documented subset is supported (see docs/features/integrations/notifications-and-import.md). The result is checked against
  * `TestSpecSchema`, so whatever this module returns can be stored and rendered by the normal pipeline.
  */
 import { parseAllDocuments } from "yaml";

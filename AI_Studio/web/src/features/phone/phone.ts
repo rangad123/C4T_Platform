@@ -1,6 +1,6 @@
 /**
  * AI phone tests, the parts that need no React and no network: the words, the choices a person is offered, and what is read from the
- * platform's answers. The long version is docs/features/ux-phone-ai.md.
+ * platform's answers. The long version is docs/features/phone/ux-phone-ai.md.
  *
  * The platform decides everything that matters (where it can run, what the AI may tap). This file only turns its answers into plain words, and
  * never shows a state the answers do not support: a runner that does not say it can explore a phone is shown as one that cannot.

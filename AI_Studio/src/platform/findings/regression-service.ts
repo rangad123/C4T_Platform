@@ -3,7 +3,7 @@
  * the finding is Fixed only when that check passes. Never assumed fixed.
  *
  *  - Link: a pull request whose title or commit messages say "Fixes #n" (closes, resolves) for an issue filed from a finding
- *    (issue_links, routes/integrations.ts), or a person's "Check the fix" on the finding (routes/findings.ts). A change that only touches
+ *    (issue_links, issues/routes.ts), or a person's "Check the fix" on the finding (findings/routes.ts). A change that only touches
  *    where a finding happened is shown as such by the pull request's impact analysis (code-host/pr-impact.ts, reasons.findings): a
  *    suggestion, never a link, so it never starts a check.
  *  - Check: a verification job (mode "verify", job-runner.ts) runs the finding's test again through V1 (verify-service.ts attemptsOn: a
@@ -17,12 +17,12 @@
 import { FINDING_STATES, STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
-import { CandidateFindingStore, type CandidateFindingRecord } from "../candidate-finding-store.js";
+import { CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
 import type { CodeHostStore } from "../code-host/store.js";
 import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow } from "../repo.js";
 import { projectCoverage } from "../selection/facts.js";
 import { previewSelection, readChanges, RECOMMENDATION_NOTE } from "../selection/preview.js";
-import { SuiteStore } from "../suite-store.js";
+import { SuiteStore } from "../runs/suite-store.js";
 import { pastFindings } from "./past.js";
 import { attemptsSetting, VERIFY_BUDGET, withinBudget } from "../../engine/findings/reproduce.js";
 import { attemptsOn, verifyDepsOf, type VerifyDeps, type VerifyTest } from "./verify-service.js";

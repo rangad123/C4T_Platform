@@ -7,7 +7,7 @@
  *   - the same text compiled here (`checkedAddress`) judges the steps the platform drives itself while the AI writes a test;
  *   - at save, `placeholderCanMoveAddress` refuses a placeholder that could change the scheme or the host, while private targets are blocked.
  *
- * The verdict is the outbound guard's (`assertAllowedTarget`, platform/net-guard.ts): http(s) only, the application's own site always passes, and
+ * The verdict is the outbound guard's (`assertAllowedTarget`, platform/http/net-guard.ts): http(s) only, the application's own site always passes, and
  * with BLOCK_PRIVATE_TARGETS=true nothing else may be loopback, a private range or a link-local address (169.254.169.254), by name or by what
  * the name resolves to. A test run by a runner agent uses the agent's own setting, as the agent's network is its owner's.
  */
@@ -22,10 +22,10 @@ export const RUN_ADDRESS_IMPORT = `import { lookup as addressLookup } from "${RU
 
 /**
  * Plain JavaScript on purpose (no type annotations): the text is pasted into generated scripts and also compiled with `new Function`, so the
- * platform and its tests run the exact helper the scripts carry. A script has no access to platform/net-guard.ts, so `privateAddress` repeats
- * the rules of `isPrivateHost` for an address as the URL parser writes it (tests/run-address-unit.test.ts holds the two together).
+ * platform and its tests run the exact helper the scripts carry. A script has no access to platform/http/net-guard.ts, so `privateAddress` repeats
+ * the rules of `isPrivateHost` for an address as the URL parser writes it (tests/platform/runs/run-address-unit.test.ts holds the two together).
  */
-export const RUN_ADDRESS_HELPER_SOURCE = String.raw`/** The rule of platform/net-guard.ts, for an address read by the URL parser. */
+export const RUN_ADDRESS_HELPER_SOURCE = String.raw`/** The rule of platform/http/net-guard.ts, for an address read by the URL parser. */
 function privateAddress(raw) {
     const h = String(raw).toLowerCase().replace(/\.$/, "");
     if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".internal")) return true;

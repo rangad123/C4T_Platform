@@ -1,7 +1,7 @@
 # Test-quality model
 
 How AI Studio scores the quality of a generated test (testing-engine Phase 1). Code: `src/eval/quality/score.ts`; tests:
-`tests/test-quality-unit.test.ts`.
+`tests/engine/checks/test-quality-unit.test.ts`.
 
 ## Principles
 

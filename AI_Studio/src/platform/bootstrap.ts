@@ -1,21 +1,21 @@
 import { loadConfig, type Config } from "../config.js";
 import { createLlmClientOrUnavailable, type LlmClient } from "../engine/llm/provider.js";
-import { Db } from "./db.js";
-import type { Sql } from "./sql.js";
+import { Db } from "./db/db.js";
+import type { Sql } from "./db/sql.js";
 import { Repo } from "./repo.js";
-import { SecretBox, secretKeySource } from "./secrets.js";
-import { createObjectStore, type ObjectStore } from "./object-store.js";
-import { getAgentServices } from "./agent-services.js";
-import { installRunnerOnly } from "./runner-only.js";
-import { installFrameworkGate } from "./framework-settings-store.js";
-import { installCustomGate } from "./custom-policy.js";
-import { installPluginGate } from "./plugin-gate.js";
-import { installLlmHealth } from "./llm-health.js";
-import { installCompactSnapshots } from "./snapshot-settings.js";
-import { installLlmRouting } from "./llm-routing.js";
-import { installPromptCache } from "./prompt-cache-settings.js";
-import { installWithoutAi } from "./without-ai-settings.js";
-import { recordRetentionStart } from "./retention-runner.js";
+import { SecretBox, secretKeySource } from "./secrets/secrets.js";
+import { createObjectStore, type ObjectStore } from "./storage/object-store.js";
+import { getAgentServices } from "./runners/agent-services.js";
+import { installRunnerOnly } from "./runners/runner-only.js";
+import { installFrameworkGate } from "./projects/framework-settings-store.js";
+import { installCustomGate } from "./custom-scripts/policy.js";
+import { installPluginGate } from "./custom-scripts/plugin-gate.js";
+import { installLlmHealth } from "./ai/llm-health.js";
+import { installCompactSnapshots } from "./ai/snapshot-settings.js";
+import { installLlmRouting } from "./ai/llm-routing.js";
+import { installPromptCache } from "./ai/prompt-cache-settings.js";
+import { installWithoutAi } from "./ai/without-ai-settings.js";
+import { recordRetentionStart } from "./retention/runner.js";
 
 export interface Platform {
     config: Config;
@@ -34,11 +34,11 @@ export function bootstrap(config: Config = loadConfig()): Platform {
     const repo = new Repo(db, new SecretBox(config.dataDir, config.SECRET_KEY));
     repo.ensureDefaultUser();
     recordRetentionStart(db); // first-deploy retention grace: written once (INSERT ... ON CONFLICT DO NOTHING), never moved by restarts
-    // Fallback models saved in Settings, and AI model health shared between processes (docs/features/ai-model-reliability.md).
+    // Fallback models saved in Settings, and AI model health shared between processes (docs/features/ai/ai-model-reliability.md).
     installLlmHealth(db);
     // Smaller page snapshots switch saved in Settings (snapshot-settings.ts): read when an authoring session or phone exploration starts.
     installCompactSnapshots(db);
-    // The fast model saved in Settings (docs/features/model-routing.md).
+    // The fast model saved in Settings (docs/features/ai/model-routing.md).
     installLlmRouting(db);
     // Prompt caching switch saved in Settings (prompt-cache-settings.ts): read by the engine at every model call.
     installPromptCache(db);

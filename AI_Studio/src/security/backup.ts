@@ -1,6 +1,6 @@
 /**
  * The Security Assessment part of a project backup (Storage and backup, `GET /api/projects/:id/backup`, restore with
- * `POST /api/projects/restore`): one document, `security.json`, in the project's zip. src/platform/backup.ts calls these four:
+ * `POST /api/projects/restore`): one document, `security.json`, in the project's zip. src/platform/retention/backup.ts calls these four:
  *
  *   exportSecurityData(db, projectId)   the document, its counts and what must be entered again; undefined for a project without
  *                                       security data (its backup then looks exactly as before)
@@ -26,11 +26,11 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { HttpError } from "../platform/http-error.js";
-import type { Db, Row } from "../platform/db.js";
+import { HttpError } from "../platform/http/http-error.js";
+import type { Db, Row } from "../platform/db/db.js";
 import { recordSecurityEvent, SECURITY_ACTIVITY_PREFIX } from "./audit.js";
 import { currentActor } from "../platform/auth/actor.js";
-import { UserStore } from "../platform/user-store.js";
+import { UserStore } from "../platform/auth/user-store.js";
 import { ASSESSMENT_KINDS, ASSESSMENT_STATES, CATEGORIES, CONFIDENCES, ENVIRONMENTS, FINISHED_STATES, SEVERITIES, VALIDATION_STATES } from "./contract.js";
 import { apiDocumentText, EXTRAS_LIMITS, saveApiDocument, writeExtras } from "./extras.js";
 import { redactEvidence, redactText } from "./findings/redact.js";

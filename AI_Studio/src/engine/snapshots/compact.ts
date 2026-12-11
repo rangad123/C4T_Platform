@@ -1,5 +1,5 @@
 /**
- * Smaller page snapshots for the web authoring agent (docs/features/smaller-snapshots.md).
+ * Smaller page snapshots for the web authoring agent (docs/features/ai/smaller-snapshots.md).
  *
  * The agent reads the page as Playwright's accessibility snapshot (YAML lines like `- button "Log in"`) after every action, and every
  * earlier snapshot stays in the conversation, so snapshot text is most of what a run sends. This module makes it smaller without

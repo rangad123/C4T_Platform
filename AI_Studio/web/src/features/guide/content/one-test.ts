@@ -24,7 +24,7 @@ export const oneTest: Topic[] = [
         words: ["passing", "failing", "version", "evidence"],
         related: ["history-and-undo", "repair-suggestions", "what-the-page-did"],
         keywords: ["why did it fail", "test failed", "broken test", "failing test", "see steps", "edit test", "workbench", "expected got"],
-        moreDoc: "docs/features/ux-workbench.md",
+        moreDoc: "docs/features/authoring/ux-workbench.md",
     },
     {
         id: "history-and-undo",
@@ -43,7 +43,7 @@ export const oneTest: Topic[] = [
         words: ["history", "version", "repair"],
         related: ["test-page", "repair-suggestions", "write-code"],
         keywords: ["undo", "restore", "previous version", "old version", "revert", "roll back", "compare", "changed my test"],
-        moreDoc: "docs/features/ux-workbench.md",
+        moreDoc: "docs/features/authoring/ux-workbench.md",
     },
     {
         id: "repair-suggestions",
@@ -65,7 +65,7 @@ export const oneTest: Topic[] = [
         words: ["repair", "auto-fix", "shared-element"],
         related: ["auto-fix", "shared-elements", "history-and-undo"],
         keywords: ["broken button", "button moved", "renamed", "app changed", "test broke", "keeps failing", "healing", "locator changed"],
-        moreDoc: "docs/features/healing-and-triggers.md",
+        moreDoc: "docs/features/runs/healing-and-triggers.md",
     },
     {
         id: "auto-fix",
@@ -85,7 +85,7 @@ export const oneTest: Topic[] = [
         words: ["auto-fix", "repair", "history"],
         related: ["repair-suggestions", "test-page", "history-and-undo"],
         keywords: ["auto fix", "fixed itself", "second try", "attempts", "self healing", "created passing", "retry", "how many tries"],
-        moreDoc: "docs/features/ux-explain.md",
+        moreDoc: "docs/features/ux/ux-explain.md",
     },
     {
         id: "what-the-page-did",
@@ -103,7 +103,7 @@ export const oneTest: Topic[] = [
         words: ["evidence", "trace"],
         related: ["test-page", "issue-trackers", "repair-suggestions"],
         keywords: ["network", "console error", "script error", "failed request", "screenshot", "trace", "video", "why it failed"],
-        moreDoc: "docs/features/failure-evidence.md",
+        moreDoc: "docs/features/runs/failure-evidence.md",
     },
     {
         id: "quarantine",
@@ -125,6 +125,6 @@ export const oneTest: Topic[] = [
         words: ["quarantine", "flaky", "finding"],
         related: ["trends", "alerts", "release-signoff"],
         keywords: ["flaky", "unreliable", "keeps failing", "sometimes fails", "false alarm", "bench a test", "ignore a test", "intermittent"],
-        moreDoc: "docs/features/quarantine.md",
+        moreDoc: "docs/features/runs/quarantine.md",
     },
 ];

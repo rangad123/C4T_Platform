@@ -1,4 +1,4 @@
-/** Types and plain-language wording for named environments and test data sets (see src/platform/routes/environments.ts). */
+/** Types and plain-language wording for named environments and test data sets (see src/platform/environments/routes.ts). */
 
 export interface Environment {
     id: string;

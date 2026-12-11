@@ -4,7 +4,7 @@
  * triage tables; no names, emails or bug text, only counts, area names and Jira status names.
  */
 import { buildXlsx, type XlsxCell } from "../../shared/xlsx.js";
-import type { Sql } from "../sql.js";
+import type { Sql } from "../db/sql.js";
 import { BUG_STATUSES, DONE_STATUSES, PRIORITIES, SEVERITIES } from "./types.js";
 
 const DAY = 86_400_000;

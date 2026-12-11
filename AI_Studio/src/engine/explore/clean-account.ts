@@ -18,7 +18,7 @@
  * shared account, and says so: the verdict is "not checked on clean state" (`not_on_clean_state`), never `independent` / high.
  * A test that never signs in is replayed signed out in a fresh browser: no account state to clean.
  *
- * The project's test-data reset hook (platform/test-data-reset-run.ts) is not used: it resets the whole application, is sent from the
+ * The project's test-data reset hook (platform/environments/test-data-reset-run.ts) is not used: it resets the whole application, is sent from the
  * platform's server (private hosts refused in runners mode), and runs only before validation runs by design; sent per replay it would
  * wipe what the scenarios written alongside (other lanes) depend on. The `prepare` hook of ./independence.ts can carry such a reset
  * later. No AI calls.

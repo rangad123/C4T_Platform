@@ -1,5 +1,5 @@
 /**
- * A real platform with Crowd4Test sign-ins (a stand-in Crowd4Test API on a local port, as tests/explorer-knowledge.test.ts does) for the
+ * A real platform with Crowd4Test sign-ins (a stand-in Crowd4Test API on a local port, as tests/engine/intel/explorer-knowledge.test.ts does) for the
  * project knowledge route tests: an admin, a member who may only read, a member who may do everything (AI usage included), and a person
  * of another organisation who is no member.
  */

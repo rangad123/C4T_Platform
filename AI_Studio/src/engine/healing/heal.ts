@@ -4,7 +4,7 @@
  * When a web test fails because an element could not be found, open the page at that step in a real browser (the steps before
  * it are replayed with the live interpreter, as repair does), look at what the page offers now and, if exactly one element
  * clearly stands for the old locator, describe it as a PROPOSAL. Nothing is changed here: applying a proposal is a person's
- * decision (see platform/routes/healing.ts).
+ * decision (see platform/reviews/healing-routes.ts).
  *
  * EXTENSION POINT: `proposeHeal` is where a model-based fallback would go (for example, "ask a model to choose among these
  * candidates") when the ranking finds nothing. It is deliberately absent: the heal must stay free, repeatable and testable,

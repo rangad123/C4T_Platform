@@ -65,16 +65,16 @@ const EnvSchema = z.object({
         .transform((v) => v !== "false"),
     WORKER_POLL_MS: z.coerce.number().default(1500),
     /**
-     * Where test code runs (docs/features/runner-only-mode.md). "local" (the default, for self-hosted installs and development): jobs run in
+     * Where test code runs (docs/features/runners/runner-only-mode.md). "local" (the default, for self-hosted installs and development): jobs run in
      * this process or a worker next to it, and each project chooses this server or a runner, as before. "runners" (the hosted platform):
      * the server never runs test code and never opens a browser for a run; a dispatch worker in the API process hands every run to a runner.
      */
     EXECUTION_MODE: z.enum(["local", "runners"]).default("local"),
     /** EXECUTION_MODE=runners: how many runner jobs the dispatch worker looks after at once (each waits for its runner without holding the others). */
     DISPATCH_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(8),
-    /** A job that runs longer than this is stopped and recorded as failed, with the reason (platform/job-runner.ts). 0 = no limit. */
+    /** A job that runs longer than this is stopped and recorded as failed, with the reason (platform/runs/job-runner.ts). 0 = no limit. */
     JOB_MAX_MINUTES: z.coerce.number().min(0).max(10_080).default(120),
-    /** Recordings with a browser on this server at once, in all projects (platform/recorder-service.ts). */
+    /** Recordings with a browser on this server at once, in all projects (platform/recorder/service.ts). */
     RECORDINGS_MAX: z.coerce.number().int().min(1).max(50).default(2),
     /** Concurrent test authoring/validation tasks inside one job. */
     CONCURRENCY: z.coerce.number().min(1).max(8).default(3),
@@ -84,7 +84,7 @@ const EnvSchema = z.object({
     LLM_API_KEY: z.string().optional(),
     LLM_BASE_URL: z.string().optional(),
     /**
-     * AI model reliability (docs/features/ai-model-reliability.md). Kept as plain strings and read by engine/llm/provider.ts, so an empty
+     * AI model reliability (docs/features/ai/ai-model-reliability.md). Kept as plain strings and read by engine/llm/provider.ts, so an empty
      * line or a typo keeps the default. Fallback models: `[provider:]model`, comma-separated, asked in order when the main model is
      * unavailable or out of credit (a list saved in Settings wins).
      */
@@ -95,27 +95,27 @@ const EnvSchema = z.object({
     LLM_TIMEOUT_MS: z.string().optional(),
     /** Time limit of one whole call, retries and fallbacks included, in ms (default 600000). */
     LLM_CALL_DEADLINE_MS: z.string().optional(),
-    /** Prompt caching (docs/features/prompt-caching.md): on unless "false"/"off"/"0"; a choice saved in Settings wins. Plain string, read by engine/llm/prompt-cache.ts. */
+    /** Prompt caching (docs/features/ai/prompt-caching.md): on unless "false"/"off"/"0"; a choice saved in Settings wins. Plain string, read by engine/llm/prompt-cache.ts. */
     LLM_PROMPT_CACHE: z.string().optional(),
-    /** Repair without AI first (docs/features/repair-and-reuse-without-ai.md): on unless "false"/"off"/"0"; a choice saved in Settings wins. Read by engine/llm/without-ai.ts. */
+    /** Repair without AI first (docs/features/ai/repair-and-reuse-without-ai.md): on unless "false"/"off"/"0"; a choice saved in Settings wins. Read by engine/llm/without-ai.ts. */
     LLM_DETERMINISTIC_REPAIR: z.string().optional(),
     /** Reuse the earlier understanding of pages that did not change since the last exploration (same doc): on unless "false"/"off"/"0"; Settings wins. */
     LLM_EXPLORATION_REUSE: z.string().optional(),
-    /** The AI response cache (platform/llm-response-cache.ts): an allowed reading call asked again with the same bytes gets the stored answer. On unless "false"/"off"/"0". */
+    /** The AI response cache (platform/ai/llm-response-cache.ts): an allowed reading call asked again with the same bytes gets the stored answer. On unless "false"/"off"/"0". */
     LLM_RESPONSE_CACHE: z.string().optional(),
     /**
-     * Fast model for routine steps (docs/features/model-routing.md): `[provider:]model`; empty = the main model does everything (as before).
+     * Fast model for routine steps (docs/features/ai/model-routing.md): `[provider:]model`; empty = the main model does everything (as before).
      * A value saved in Settings wins. LLM_MODEL_FAST_IMAGES=true lets calls with images use it too. Plain strings, read by engine/llm/routing.ts.
      */
     LLM_MODEL_FAST: z.string().optional(),
     LLM_MODEL_FAST_IMAGES: z.string().optional(),
-    /** Smaller page snapshots for the AI (docs/features/smaller-snapshots.md): on unless "false"/"off"/"0"; a choice saved in Settings wins. Read by engine/snapshots/setting.ts. */
+    /** Smaller page snapshots for the AI (docs/features/ai/smaller-snapshots.md): on unless "false"/"off"/"0"; a choice saved in Settings wins. Read by engine/snapshots/setting.ts. */
     LLM_COMPACT_SNAPSHOTS: z.string().optional(),
 
     /** Emulator (AVD) for mobile tests when a project does not name one. Default: the first AVD found. */
     MOBILE_AVD: z.string().optional(),
     /**
-     * How a phone exploration chooses its actions (docs/features/phone-ai-tests.md): "map" (default) maps the app screen by screen at the
+     * How a phone exploration chooses its actions (docs/features/phone/phone-ai-tests.md): "map" (default) maps the app screen by screen at the
      * phone's speed and asks the AI only for forms, when it is stuck, and to name screens; "ai" lets the AI choose every action (the earlier
      * explorer: slower, many more AI calls).
      */
@@ -142,7 +142,7 @@ const EnvSchema = z.object({
     C4T_API_ORIGIN: z.string().optional(),
     C4T_SITE_URL: z.string().optional(),
     /**
-     * Crowd4Test's service endpoints (organisations, their projects, the people search; platform/c4t-service.ts): the same value as
+     * Crowd4Test's service endpoints (organisations, their projects, the people search; platform/auth/c4t-service.ts): the same value as
      * AI_STUDIO_SERVICE_TOKEN on the Crowd4Test API. Off when unset; never returned by any endpoint.
      */
     C4T_SERVICE_TOKEN: z.string().optional(),
@@ -150,7 +150,7 @@ const EnvSchema = z.object({
     ALERT_MIN_SEVERITY: z.enum(["critical", "high", "medium", "low"]).default("low"),
     /**
      * Mail server for email alert channels (every email channel uses it unless it carries settings of its own). Kept as plain
-     * strings here and read by `serverSmtp()` in platform/alert-email.ts, so an empty line in .env counts as "not set".
+     * strings here and read by `serverSmtp()` in platform/alerts/email.ts, so an empty line in .env counts as "not set".
      */
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.string().optional(),
@@ -188,7 +188,7 @@ const EnvSchema = z.object({
         .transform((v) => v !== "false"),
     /**
      * Hand-written (custom) scripts are arbitrary code: they may run on this server only when this is exactly "true" (default off).
-     * A runner agent decides for itself (--allow-custom-scripts). See platform/custom-policy.ts.
+     * A runner agent decides for itself (--allow-custom-scripts). See platform/custom-scripts/policy.ts.
      */
     ALLOW_CUSTOM_SCRIPTS: z
         .string()
@@ -214,7 +214,7 @@ const EnvSchema = z.object({
     /** Semicolon-separated absolute paths of plug-in files or folders. Read from the environment only, never from the API. */
     ADAPTER_PLUGINS: z.string().optional(),
     /**
-     * Security Assessment module (src/security, docs/features/security-assessment.md). Plain strings, parsed leniently by
+     * Security Assessment module (src/security, docs/features/security/security-assessment.md). Plain strings, parsed leniently by
      * src/security/settings.ts (an empty line or a typo keeps the default): on/off switch (default on), private targets (default off),
      * retention days (365), request cap per assessment (2000), bytes read per response (5 MB), time limit in minutes (30).
      */

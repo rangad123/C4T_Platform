@@ -2,7 +2,7 @@
  * The stored-data seeds the database layer must find (PHASE_4_PLAN T20/T21): one action through the app's own API, then one database
  * check through a `DatabaseProbe`. `red` is true when the check shows the defect. Expected values come from the spec and the apps'
  * requirements: no orphan along a declared foreign key, e-mail addresses unique whatever the case, a 2xx update is stored, and a placed
- * order is both stored and listed. Shared by tests/db-bench-data.test.ts (D-a) and tests/db-bench-sqlite.test.ts (D-b).
+ * order is both stored and listed. Shared by tests/engine/api/db-bench-data.test.ts (D-a) and tests/engine/api/db-bench-sqlite.test.ts (D-b).
  */
 import type { DatabaseProbe } from "../../src/engine/database/probe.js";
 import { BenchClient, obj } from "../../src/eval/bench/verify/http.js";

@@ -5,9 +5,9 @@
  * page in the findings view, so they are not linked here.
  */
 import type { PastFinding } from "../../engine/impact/analyze.js";
-import { CandidateFindingStore } from "../candidate-finding-store.js";
+import { CandidateFindingStore } from "./candidate-finding-store.js";
 import type { Repo } from "../repo.js";
-import type { Sql } from "../sql.js";
+import type { Sql } from "../db/sql.js";
 
 /** "POST /api/cart -> 500" → method, address and status. */
 const REQUEST = /^([A-Z]{3,7})\s+(\S+)(?:\s*->\s*(\d{3}))?/;

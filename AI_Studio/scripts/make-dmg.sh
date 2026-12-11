@@ -8,7 +8,7 @@
 #
 # Run in CI on macOS (.github/workflows/runner-matrix.yml, ai-studio-deploy.yml); not by hand on a real Mac yet. The image holds no
 # runner download: the runner files and the one-time code come from a download made on the platform's Runners page, so an app opened
-# from the image asks you to choose the unzipped download. Signing and notarising: docs/features/runner-installer-mac.md.
+# from the image asks you to choose the unzipped download. Signing and notarising: docs/features/runners/runner-installer-mac.md.
 
 if [ "$(uname -s)" != "Darwin" ]; then
     echo "make-dmg.sh needs macOS (hdiutil). It was not run." >&2

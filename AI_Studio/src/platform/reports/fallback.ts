@@ -12,7 +12,7 @@ import type { PerformanceOutcome } from "../agent-outcomes/performance.js";
 import { testedPages, testedSizes, type ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
 import { isStateful, type SecurityOutcome } from "../agent-outcomes/security.js";
 import type { UxOutcome } from "../agent-outcomes/ux.js";
-import type { AgentId } from "../testing-agents.js";
+import type { AgentId } from "../testing-agents/agents.js";
 import { claim, hash, type Claim, type EvidenceRef, type ReportFinding, type Severity } from "./agent-report.js";
 import { listWords, plainWords, sentence } from "./writing.js";
 

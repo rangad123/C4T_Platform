@@ -1,5 +1,5 @@
 /**
- * The test case workbook (src/platform/case-workbook.ts) read back as test cases for a code project (founder 2026-11-19, SPEC R6, owner
+ * The test case workbook (src/platform/cases/workbook.ts) read back as test cases for a code project (founder 2026-11-19, SPEC R6, owner
  * decisions Q1 and Q3).
  *
  * Only the "Test cases" sheet is read (xlsx-read.ts `readTable`, which bounds the file and refuses what it cannot read safely), with the

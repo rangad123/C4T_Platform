@@ -1,4 +1,4 @@
-import { Topbar } from '@/components/admin/Topbar'
+import { Topbar } from '@/components/admin/shell/Topbar'
 import { Panel } from '@/components/admin/Panel'
 import { Modal } from '@/components/admin/Modal'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'

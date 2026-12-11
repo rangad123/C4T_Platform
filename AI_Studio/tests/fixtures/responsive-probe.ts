@@ -1,5 +1,5 @@
 /**
- * Run by tests/responsive-under-tsx.test.ts through tsx, the way the platform (`npm start`, `node --import tsx`) and the runner's task
+ * Run by tests/ci/responsive-under-tsx.test.ts through tsx, the way the platform (`npm start`, `node --import tsx`) and the runner's task
  * process load the engine. tsx (esbuild keepNames) wraps a helper declared inside page-side code in `__name(...)`, which the page does not
  * have; vitest does not, so in-process tests cannot see it. This runs the real responsive engine on PF6's fixture app and prints its
  * report as one JSON line. No AI.

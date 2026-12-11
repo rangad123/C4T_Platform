@@ -1,6 +1,6 @@
 /**
  * Pattern redaction for free text, shared by the security module (findings, evidence) and the platform's masking on write
- * (src/platform/redact-text.ts). Moved here from src/security/findings/redact.ts so the platform does not import the security module;
+ * (src/platform/secrets/redact-text.ts). Moved here from src/security/findings/redact.ts so the platform does not import the security module;
  * the rules live only here. Besides credentials it hides personal data (e-mails, also URL-encoded; phone numbers; postal addresses; card
  * numbers that pass the Luhn check), query values that are one of these once decoded, and secret-shaped words (a token written as plain
  * page text). It is a pattern filter, not a guarantee: a secret that is shaped like an ordinary word, with nothing around it, is not found.

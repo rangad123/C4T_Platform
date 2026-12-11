@@ -1,5 +1,5 @@
 {
-  "about": "Triage rules golden cases, run by AI_Studio/tests/triage-golden-unit.test.ts and api/tests/triage/golden.test.ts against each system's own copy of the rules. Change a case here and both copies must still pass.",
+  "about": "Triage rules golden cases, run by AI_Studio/tests/platform/triage/triage-golden-unit.test.ts and api/tests/triage/golden.test.ts against each system's own copy of the rules. Change a case here and both copies must still pass.",
   "signatures": [
     { "text": "TypeError: Cannot read properties of undefined (reading 'name')", "expected": "typeerror: cannot read properties of undefined (reading 'name')" },
     { "text": "TypeError: Cannot read properties of undefined (reading \"name\")", "expected": "typeerror: cannot read properties of undefined (reading 'name')" },

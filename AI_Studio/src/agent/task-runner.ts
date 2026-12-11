@@ -710,7 +710,7 @@ export class TaskRunner {
     }
 
     /**
-     * Round 51: an exploration (docs/features/explore-on-runner.md). The engine runs in the task's own process (explore-child.ts) with this
+     * Round 51: an exploration (docs/features/runners/explore-on-runner.md). The engine runs in the task's own process (explore-child.ts) with this
      * runner's browser and address rule; its AI calls and what it saves are sent to the platform from here, with this task's attempt, and its
      * engine events go out as live events. The result carries the engine's summary.
      */

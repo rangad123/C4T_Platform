@@ -26,7 +26,7 @@ import { cacheKeyTag } from "./prompt-cache.js";
 import { answeredSlot, type ModelV3 } from "./resilience.js";
 import { BudgetExceeded, SpendLimitExceeded, budgetTokens, capDetail, capMessage, decideBudget, estimateTokens, monthOf, normalisePurpose, warningMessage, type CapHit, type Caps, type LlmPurpose, type Used, type UsageBilling } from "./usage.js";
 
-/** What the meter needs from the store (implemented by `platform/usage-store.ts`, replaced by plain objects in unit tests). */
+/** What the meter needs from the store (implemented by `platform/ai/usage-store.ts`, replaced by plain objects in unit tests). */
 export interface MeterBackend {
     /** `cacheReadTokens`/`cacheWriteTokens`: of the input tokens, prompt-cache reads and writes (prompt-cache.ts); missing = none. */
     /** `repair`: how this call's structured answer was made usable, or that it failed (provider.ts `structured()`); missing = it was fine. */
@@ -74,7 +74,7 @@ export interface MeterOptions {
 
 /**
  * The purpose of a direct model call (`client.model`), when the caller knows it: a model call an exploration on a runner proxies through the
- * platform says what it was for (platform/explore-llm.ts). Left unset, a direct call is the authoring agent's.
+ * platform says what it was for (platform/explore/llm.ts). Left unset, a direct call is the authoring agent's.
  */
 export const modelCallPurpose = new AsyncLocalStorage<LlmPurpose>();
 

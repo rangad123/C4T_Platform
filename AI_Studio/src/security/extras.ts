@@ -11,7 +11,7 @@
  *   readExtras(db, appId) -> { signInAccount, sensitiveWorkflows }      writeExtras(db, appId, patch)
  *   apiDocumentSummary(db, appId) · apiDocumentText(db, appId) · saveApiDocument(db, appId, doc) · deleteApiDocument(db, appId)
  */
-import type { Db, Row } from "../platform/db.js";
+import type { Db, Row } from "../platform/db/db.js";
 import type { ApiDocumentSummary, SensitiveWorkflow } from "./contract.js";
 
 /** Migration slot 33. */

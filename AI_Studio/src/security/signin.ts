@@ -1,6 +1,6 @@
 /**
  * Round 20 (SIGN): signed-in assessments. The application names one of the project's saved sign-ins ("main" = the project's own, or a
- * test account's): the browser storage state a person saved after signing in by hand (src/platform/session-store.ts, hard sign-ins).
+ * test account's): the browser storage state a person saved after signing in by hand (src/platform/environments/session-store.ts, hard sign-ins).
  *
  * What this file guarantees:
  *  - no password is ever read or typed: only the saved storage state (cookies and local storage) is used, decrypted for the assessment
@@ -15,10 +15,10 @@
  */
 import type { Config } from "../config.js";
 import { secretValuesOf, type StorageState } from "../engine/auth/storage-state.js";
-import type { Db } from "../platform/db.js";
-import { IdentityStore } from "../platform/identity-store.js";
-import { SecretBox } from "../platform/secrets.js";
-import { ACCOUNT_NAME, MAIN_ACCOUNT, SessionStore, type PublicSession } from "../platform/session-store.js";
+import type { Db } from "../platform/db/db.js";
+import { IdentityStore } from "../platform/environments/identity-store.js";
+import { SecretBox } from "../platform/secrets/secrets.js";
+import { ACCOUNT_NAME, MAIN_ACCOUNT, SessionStore, type PublicSession } from "../platform/environments/session-store.js";
 import { signInLabel } from "./authorization.js";
 import type { SecurityApplication } from "./contract.js";
 import { inScope } from "./scope.js";

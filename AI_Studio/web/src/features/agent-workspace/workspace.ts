@@ -1,5 +1,5 @@
 /**
- * The Agent Workspace on the web side (src/platform/routes/agent-workspace.ts; .scratch/agent-workspace/SPEC.md). A project has it when it
+ * The Agent Workspace on the web side (src/platform/testing-agents/workspace-routes.ts; .scratch/agent-workspace/SPEC.md). A project has it when it
  * is tested by the AI agent alone and its agents are chosen (the same rule as the server's agent-workspace.ts workspaceAgents): its landing
  * is the Workspace and each agent has its own page. Every other project keeps its Dashboard.
  */

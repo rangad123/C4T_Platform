@@ -4,9 +4,9 @@
  * Azure DevOps. Portable SQL on the async `Sql`.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import type { Row } from "../db.js";
-import type { SecretBox } from "../secrets.js";
-import type { Sql } from "../sql.js";
+import type { Row } from "../db/db.js";
+import type { SecretBox } from "../secrets/secrets.js";
+import type { Sql } from "../db/sql.js";
 import type { AdoTarget, AdoTriageStatus } from "./types.js";
 
 export const ADO_MIGRATION = `CREATE TABLE ado_connections (

@@ -12,5 +12,5 @@ references/
 .validation/
 .agent-work/
 .playwright-mcp/
-# A prebuilt Windows installer for the Docker image (see docs/features/runner-installer.md); never commit binaries
+# A prebuilt Windows installer for the Docker image (see docs/features/runners/runner-installer.md); never commit binaries
 installer/prebuilt/

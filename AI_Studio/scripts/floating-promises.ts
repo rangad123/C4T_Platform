@@ -12,7 +12,7 @@
  *   - spread      a promise spread or indexed as if it were its value.
  *   - argument    a promise passed where the callee expects a plain value.
  *
- * tests/floating-promises-unit.test.ts runs it over src/ and compares it with the known list below, which only ever shrinks.
+ * tests/ci/floating-promises-unit.test.ts runs it over src/ and compares it with the known list below, which only ever shrinks.
  */
 import fs from "node:fs";
 import path from "node:path";

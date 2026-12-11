@@ -29,7 +29,7 @@
     "demo:sample-app": "node examples/sample-app/server.mjs",
     "demo:e2e": "tsx --env-file-if-exists=.env scripts/e2e.ts",
     "test:ui:browsers": "node scripts/ui-browsers.mjs",
-    "test:mobile:device": "vitest run tests/mobile-device.test.ts",
+    "test:mobile:device": "vitest run tests/engine/devices/mobile-device.test.ts",
     "test:fast": "vitest run --config vitest.fast.config.ts",
     "test:browser": "node scripts/test-run.mjs browser",
     "test:phone": "node scripts/test-run.mjs phone",

@@ -11,9 +11,9 @@
  *   approved again by  a run approved it again (record `policy`) at `since`; a latest run on the deploy target older than that ran
  *   the policy         before the change (a variant's run can be the one that approved it again).
  */
-import { changedParts, DepsReader, describeParts, readDeps } from "../approval-deps.js";
-import type { Db } from "../db.js";
-import { ReviewStore } from "../review-store.js";
+import { changedParts, DepsReader, describeParts, readDeps } from "../reviews/approval-deps.js";
+import type { Db } from "../db/db.js";
+import { ReviewStore } from "../reviews/store.js";
 
 export type SharedPartChange =
     /** A run holds it back: it does not run until it is approved again. */

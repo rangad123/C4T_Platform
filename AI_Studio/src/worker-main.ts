@@ -1,24 +1,24 @@
 import { loadConfiguredPlugins } from "./engine/frameworks/plugin-loader.js";
 import { bootstrap } from "./platform/bootstrap.js";
-import { installCrashGuard } from "./platform/crash-guard.js";
-import { secretKeyNote } from "./platform/secrets.js";
-import { getRunbookServices } from "./platform/runbook-runner.js";
-import { getScheduleServices } from "./platform/schedule-services.js";
+import { installCrashGuard } from "./platform/ops/crash-guard.js";
+import { secretKeyNote } from "./platform/secrets/secrets.js";
+import { getRunbookServices } from "./platform/automation/runbook-runner.js";
+import { getScheduleServices } from "./platform/automation/schedule-services.js";
 import { installProcessLogging, startProcessOps } from "./platform/ops/process.js";
-import { applyServerNetwork } from "./platform/outbound-network.js";
+import { applyServerNetwork } from "./platform/http/outbound-network.js";
 import { Worker } from "./platform/worker.js";
-import { runnersOnly } from "./platform/runner-only.js";
-import { getAgentServices } from "./platform/agent-services.js";
+import { runnersOnly } from "./platform/runners/runner-only.js";
+import { getAgentServices } from "./platform/runners/agent-services.js";
 import { startStandaloneAssessmentLoop } from "./security/standalone.js";
 
 // Standalone worker process: run with WORKER_EMBEDDED=false on the API process.
 installCrashGuard();
 // LOG_FORMAT=json and the error-line count: before anything writes a line (platform/ops/process.ts).
 const ops = installProcessLogging();
-// Company networks: outbound calls honour HTTPS_PROXY / NO_PROXY and the computer's certificate store (platform/outbound-network.ts).
+// Company networks: outbound calls honour HTTPS_PROXY / NO_PROXY and the computer's certificate store (platform/http/outbound-network.ts).
 for (const line of applyServerNetwork()) console.log(line);
 const platform = bootstrap();
-// Where the encryption key came from, said once (never the key): the key file in the data folder is for self-hosted installs (platform/secrets.ts).
+// Where the encryption key came from, said once (never the key): the key file in the data folder is for self-hosted installs (platform/secrets/secrets.ts).
 const keyNote = secretKeyNote(platform.config);
 if (keyNote) (platform.config.SECRET_KEY ? console.warn : console.log)(`[security] ${keyNote}`);
 // A standalone worker runs the jobs, so it needs the same adapter plug-ins as the API process (same environment, same rules).

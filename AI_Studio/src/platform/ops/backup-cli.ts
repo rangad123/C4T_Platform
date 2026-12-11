@@ -5,7 +5,7 @@
  * Exit code 0 = ok, 1 = failed (the reason is printed).
  */
 import { loadConfig } from "../../config.js";
-import { Db } from "../db.js";
+import { Db } from "../db/db.js";
 import { makeBackup, verifyBackupFile } from "./backup-schedule.js";
 import { loadOpsSettings } from "./settings.js";
 

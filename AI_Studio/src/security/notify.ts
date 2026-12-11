@@ -1,6 +1,6 @@
 /**
  * Messages when a security assessment ends: through the project's existing alert channels (webhook, Slack, Microsoft Teams, email; see
- * src/platform/alerts.ts), with a per-project setting.
+ * src/platform/alerts/channels.ts), with a per-project setting.
  *
  * Stable API (UI2 builds the switch on the routes in ./routes/notifications.ts):
  *   notificationSettings(db, projectId)            the setting (defaults when never saved)
@@ -24,11 +24,11 @@
  */
 import { z } from "zod";
 import type { Config } from "../config.js";
-import { buildEmail, sendEmail, serverSmtp, type MessageContent } from "../platform/alert-email.js";
-import { AlertStore, deliver, teamsPayload, type AlertChannel, type DeliveryOptions, type DeliveryResult } from "../platform/alerts.js";
-import type { Db } from "../platform/db.js";
-import { SecretBox } from "../platform/secrets.js";
-import { EVERYONE_OPTED_OUT } from "../platform/project-folders.js";
+import { buildEmail, sendEmail, serverSmtp, type MessageContent } from "../platform/alerts/email.js";
+import { AlertStore, deliver, teamsPayload, type AlertChannel, type DeliveryOptions, type DeliveryResult } from "../platform/alerts/channels.js";
+import type { Db } from "../platform/db/db.js";
+import { SecretBox } from "../platform/secrets/secrets.js";
+import { EVERYONE_OPTED_OUT } from "../platform/projects/folders.js";
 import { SEVERITIES, type SecurityApplication, type SecurityAssessment, type Severity } from "./contract.js";
 
 export interface SecurityNotificationSettings {

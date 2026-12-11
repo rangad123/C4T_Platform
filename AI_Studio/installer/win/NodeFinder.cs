@@ -1,4 +1,4 @@
-// Finding Node.js 24 or newer the way start-runner.cmd does (src/platform/runner-kit-scripts.ts): the same places, the same rule (the first
+// Finding Node.js 24 or newer the way start-runner.cmd does (src/platform/runner-kit/scripts.ts): the same places, the same rule (the first
 // candidate whose `--version` answers 24 or newer wins, an older one found first does not stop the search), plus the private copy this
 // installer put in its own folder. Only node.exe files are tried; start-runner.cmd also accepts a node.cmd, which the runner could not
 // use as its own process anyway.

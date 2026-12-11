@@ -4,7 +4,7 @@
  * shows it as plain text and cannot be made to link, mention or format anything from it.
  */
 import { RESULT_LABEL } from "../../engine/manual/cases.js";
-import type { ViewItem } from "../manual-releases.js";
+import type { ViewItem } from "../cases/manual-releases.js";
 import type { Block, IssueDraft } from "./content.js";
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

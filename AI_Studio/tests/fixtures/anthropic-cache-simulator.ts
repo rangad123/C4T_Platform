@@ -1,6 +1,6 @@
 /**
  * A fake Anthropic Messages endpoint that bills like Anthropic's prompt cache as documented, for the prompt-caching tests (never a real
- * provider). Moved here from tests/prompt-cache.test.ts so several test files can measure with it.
+ * provider). Moved here from tests/engine/llm/prompt-cache.test.ts so several test files can measure with it.
  */
 import crypto from "node:crypto";
 import http from "node:http";

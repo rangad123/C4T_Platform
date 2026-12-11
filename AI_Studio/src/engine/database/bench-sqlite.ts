@@ -47,7 +47,7 @@ const q = (name: string) => {
 /** Opens an allowed bench database file (benchDatabaseFile) read-only: a write through the connection fails. */
 export async function openBenchDatabase(file: string, root = BENCH_DATA_ROOT): Promise<DatabaseSync> {
     const real = benchDatabaseFile(file, root);
-    // As platform/db.ts loads it: the test runner's bundler does not know node:sqlite as a built-in.
+    // As platform/db/db.ts loads it: the test runner's bundler does not know node:sqlite as a built-in.
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     const d = new DatabaseSync(`${pathToFileURL(real).href}?mode=ro`, { readOnly: true, timeout: 2000 });
     // Case folding the way the D-a back end folds (JavaScript's toLowerCase), not SQLite's ASCII-only lower().

@@ -1,5 +1,5 @@
 /**
- * The public keys a runner trusts for its own updates (docs/features/runner-updates.md, "Signed updates"). Built into runner.mjs, so a
+ * The public keys a runner trusts for its own updates (docs/features/runners/runner-updates.md, "Signed updates"). Built into runner.mjs, so a
  * runner never takes a key from the platform it updates from.
  *
  * Each entry is the raw 32-byte Ed25519 public key, base64. The matching private key lives only in the deploy workflow's secret

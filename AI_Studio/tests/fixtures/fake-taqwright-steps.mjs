@@ -1,4 +1,4 @@
-// Stand-in for the Taqwright CLI used by tests/phone-reliability.test.ts (never a real Appium run). The runner gives its child only a few environment
+// Stand-in for the Taqwright CLI used by tests/engine/devices/phone-reliability.test.ts (never a real Appium run). The runner gives its child only a few environment
 // variables, so the settings come from a file: <tmp>/aitp-fake-tq-steps.json = { missing: ["signin_old"], log: "<file>", observed: "<file>" }.
 // It "runs" each *.spec.ts in the working directory: a step whose code names a value listed in `missing` fails the way Taqwright reports an element it
 // never found; every other step passes. Each run appends ["taqwright", <spec files>] to `log` (the same file the fake adb logs to, so a test sees the

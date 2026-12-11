@@ -1,7 +1,7 @@
 /**
  * Named environments (staging, production...): the pure rules. Which tests a read-only production must not run, how an
  * environment's variables reach a script, and the names that are allowed. Storage lives in
- * platform/environments-store.ts; running in ./run.ts.
+ * platform/environments/store.ts; running in ./run.ts.
  *
  * Idea ported from ai-testing-agent's `env_manager.py` (environments like Postman, with a read-only "production"
  * mode that blocks destructive tests); see THIRD_PARTY_LICENSES.md.

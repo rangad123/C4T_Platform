@@ -13,11 +13,11 @@ first and becomes the implementation record as work lands.
 | API boundary tests only assert "no 5xx" | `engine/api/test-specs.ts:256-272` | Holds. |
 | Security assessments are always created `passive` | `security/store.ts:641` literal, start body accepts only `retestOf` (`security/routes/assessments.ts:111`) | Holds. |
 | Security findings have fingerprint, sightings, history | `security/findings/*`, `security/store.ts` | Holds. |
-| Evaluation harness measures stability and coverage, not defects | `src/eval/metrics.ts`, `harness.ts`, `platform/eval-store.ts`, `routes/eval.ts`, `web/src/features/eval/QualityPanel.tsx` | Holds; the harness drives the real platform API (explore, plan, create, rerun) and stores runs. This is the benchmark's base. |
+| Evaluation harness measures stability and coverage, not defects | `src/eval/metrics.ts`, `harness.ts`, `platform/quality/eval-store.ts`, `quality/eval-routes.ts`, `web/src/features/eval/QualityPanel.tsx` | Holds; the harness drives the real platform API (explore, plan, create, rerun) and stores runs. This is the benchmark's base. |
 
 Discrepancies that change the plan:
 - **No Prisma in AI Studio.** The phase prompt mentions a Prisma schema; Prisma is used only by the separate Crowd4Test API (`../api`).
-  AI Studio has its own ordered migration slots (`platform/db.ts`, each store owns its SQL, portable subset, `pg/baseline.sql` kept in
+  AI Studio has its own ordered migration slots (`platform/db/db.ts`, each store owns its SQL, portable subset, `db/pg-baseline.sql` kept in
   step). New tables follow that convention.
 - **AI keys changed after Phase 0** (uncommitted at the time of writing): projects no longer choose an AI configuration; each
   person has one chosen key (organisational or personal). The benchmark records the model through the same job usage rows, unaffected.
@@ -61,7 +61,7 @@ proven not to change generation output.
 
 | Area | Change |
 |---|---|
-| Database | One migration slot for the intelligence store (application model versions, rules); the evaluation run schema gains benchmark fields (JSON + a few columns); `pg/baseline.sql` kept in step |
+| Database | One migration slot for the intelligence store (application model versions, rules); the evaluation run schema gains benchmark fields (JSON + a few columns); `db/pg-baseline.sql` kept in step |
 | API | Evaluation run route accepts the benchmark fields; read routes for model versions and rules (platform admins / project editors as today's eval and project routes) |
 | Runner | None (benchmark runs on the developer machine or CI against local fixtures; a runner is not required) |
 | Frontend | Benchmark section in the existing Quality panel |

@@ -1,7 +1,7 @@
 import type { Tone } from "../../lib/labels";
 import type { ValidationStatus } from "../../api";
 
-/** Review and approval of test versions (src/platform/routes/reviews.ts). */
+/** Review and approval of test versions (src/platform/reviews/routes.ts). */
 export type VersionState = "draft" | "in_review" | "approved" | "rejected" | "superseded";
 export type VersionSource = "ai" | "person" | "healing" | "import" | "shared" | "takeover" | "upgrade" | "dependency";
 export type SyncStatus = "in_sync" | "text_changed" | "code_changed" | "needs_regeneration" | "code_only";

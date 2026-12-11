@@ -1,4 +1,4 @@
-/** A runner's updates in Settings (docs/features/runner-updates.md): its version, what it is doing about an update, and Update now. */
+/** A runner's updates in Settings (docs/features/runners/runner-updates.md): its version, what it is doing about an update, and Update now. */
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { ApiError, api } from "../../api";

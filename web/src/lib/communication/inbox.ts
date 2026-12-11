@@ -1,5 +1,5 @@
 import { serverFetchPage } from '@/lib/api/server'
-import type { InboxItem } from '@/components/admin/InboxList'
+import type { InboxItem } from '@/components/admin/communication/InboxList'
 import { personName } from '@/lib/admin/format'
 
 /**

@@ -1,5 +1,5 @@
 /**
- * What a run may take from the runner's computer (docs/features/runner-resources.md). Node has no portable way to put a process in a
+ * What a run may take from the runner's computer (docs/features/runners/runner-resources.md). Node has no portable way to put a process in a
  * cgroup or a job object, so the runner does what works the same on Windows, macOS and Linux:
  *  - test processes run at below-normal priority (`os.setPriority` on the task's process; the test runner, its workers and the browsers it
  *    starts inherit it), so the person using the computer keeps a responsive desktop. AITP_AGENT_TEST_PRIORITY=normal switches it off;

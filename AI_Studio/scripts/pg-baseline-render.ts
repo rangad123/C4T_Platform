@@ -1,6 +1,6 @@
 /**
- * Renders src/platform/pg/baseline.sql from a fresh SQLite database (all migration slots plus the out-of-band column patches and
- * scanner tables). scripts/pg-baseline.ts writes the result; tests/pg-baseline-unit.test.ts renders it again and compares it with the
+ * Renders src/platform/db/pg-baseline.sql from a fresh SQLite database (all migration slots plus the out-of-band column patches and
+ * scanner tables). scripts/pg-baseline.ts writes the result; tests/migrations/pg-baseline-unit.test.ts renders it again and compares it with the
  * committed file byte for byte, so the file is always exactly what this produces.
  *
  * Order: SQLite's own order (sqlite_master rowid, PRAGMA column and index order) is not stable across migrations. A slot that rebuilds a
@@ -9,7 +9,7 @@
  * baseline: what it already has keeps its place, and anything new follows the item the SQLite order puts before it (in practice a
  * new slot's tables and columns are appended). A referenced table still always comes before the tables that reference it.
  */
-import { Db, knownSchemaVersion } from "../src/platform/db.js";
+import { Db, knownSchemaVersion } from "../src/platform/db/db.js";
 import { ensureSecurityTables } from "../src/security/store.js";
 
 /** Tables ordered with `db.dialect.insertionOrder()`: on PostgreSQL they carry `seq`, which SQLite has as its rowid. */
@@ -64,7 +64,7 @@ export function renderBaseline(previous: string): string {
 --
 -- Equal to SQLite migration slots 1-${knownSchemaVersion()} plus the schema changes made outside them (§1.3: addActorColumns,
 -- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version ${knownSchemaVersion()};
--- later slots are written in the portable subset. tests/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
+-- later slots are written in the portable subset. tests/migrations/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
 -- Mapping (§1.2, phase 1): every INTEGER is BIGINT (epoch milliseconds overflow INTEGER); 0/1 flags stay numbers; REAL is

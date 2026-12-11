@@ -1,7 +1,7 @@
 # Workstream 3: execution evidence and observability audit
 
 Read-only audit, 2026-11-14. Code state: `main` = `7a164a8`, plus the uncommitted Phase 1 work (`src/eval/*`, `examples/bench-*`,
-`src/engine/intel/`, `src/platform/app-intel-store.ts`, `routes/app-intel.ts`, `db.ts` slot 62, `pg/baseline.sql`, `roles.ts`,
+`src/engine/intel/`, `src/platform/knowledge/app-intel-store.ts`, `knowledge/app-intel-routes.ts`, `db.ts` slot 62, `db/pg-baseline.sql`, `roles.ts`,
 `eval-store.ts`, `web/src/features/eval/*`). Nothing was changed except this file. No test, build, browser or server was run, and the
 running benchmark (`node scripts/eval.mjs bench --max --baseline ...`, data `eval/.data-bench`) was not touched or read.
 
@@ -55,7 +55,7 @@ Paths are relative to `AI_Studio/`. Line numbers are for `7a164a8` plus the work
 
 | Evidence | Status | Where (file:function:line) | What is kept | Notes |
 |---|---|---|---|---|
-| Playwright traces | **Verified (failure only)** | `validation/runner.ts` config `:155` `trace: { mode: "retain-on-failure-and-retries", snapshots: { dom, aria, screen } }`. Collected in `parseReport` `:826`. Cleaned by `scrubRunTraces` `:580` → `evidence/trace-scrub.ts:539-560`. Runner: `agent/task-runner.ts:953-963` (cleaned before upload). Platform re-clean: `platform/agent-services.ts:1676`. Phone: `validation/mobile-runner.ts:123,372-373` (Taqwright HTML trace) | The full trace: actions, DOM/ARIA snapshots, screencast, network log with headers and bodies, console | Masking by known value only (`trace-scrub.ts:28-34`). `scrubRunTraces` returns at once when the run has no secrets (`:540`), so the trace is stored as Playwright wrote it. A trace that cannot be cleaned is deleted and a note added (`:551-555`). Authoring keeps a trace only for **blocked** scenarios (`web/author.ts:649-669`). |
+| Playwright traces | **Verified (failure only)** | `validation/runner.ts` config `:155` `trace: { mode: "retain-on-failure-and-retries", snapshots: { dom, aria, screen } }`. Collected in `parseReport` `:826`. Cleaned by `scrubRunTraces` `:580` → `evidence/trace-scrub.ts:539-560`. Runner: `agent/task-runner.ts:953-963` (cleaned before upload). Platform re-clean: `platform/runners/agent-services.ts:1676`. Phone: `validation/mobile-runner.ts:123,372-373` (Taqwright HTML trace) | The full trace: actions, DOM/ARIA snapshots, screencast, network log with headers and bodies, console | Masking by known value only (`trace-scrub.ts:28-34`). `scrubRunTraces` returns at once when the run has no secrets (`:540`), so the trace is stored as Playwright wrote it. A trace that cannot be cleaned is deleted and a note added (`:551-555`). Authoring keeps a trace only for **blocked** scenarios (`web/author.ts:649-669`). |
 | Screenshots | **Verified (failure only)** | `runner.ts:153` `screenshot: "only-on-failure"`, `:825`. Mobile inline base64 `:816-822`. Vision shots `:792-815`. Live failure picture: `task-runner.ts:910-926`. Stored by `repo-sink.ts:183-193` | PNG at the end of the test | Not masked (`trace-scrub.ts:30-31` says so). Explorer frames are masked separately (`frames/shoot.ts:54-58`, `frames/sink.ts:7`). |
 | Videos | **Verified (failure only)** | `runner.ts:157` `video: { mode: "retain-on-failure", show: { actions, test: step } }`. Turned off when no video tool is present (`:176-177`). `:827` | WebM of the whole test with action overlays | Recorded for every run, kept on failure. Not masked; cannot be scrubbed. |
 | Console logs | **Verified (failure only)** | `capture.ts:214-217` (`console`). Serialised `:255-262`. Re-masked `model.ts:96-101` | type, masked text ≤2 KB, source location, step, time from start. ≤200 lines, errors and warnings kept first (`capture.ts:26,212`) | Masked twice (script, then platform). |
@@ -64,11 +64,11 @@ Paths are relative to `AI_Studio/`. Line numbers are for `7a164a8` plus the work
 | API execution logs | **Partial** | `generators/api.ts:32-37` (`responses` attachment), `:69`. Parsed at `runner.ts:784-790`. Persisted only as drift observations (`repo-sink.ts:177`, `recordObservations`) | method, spec path, status, optional body *shape* for successful GETs | No step index, no duration, no request headers, no body excerpts. Not kept as an execution artifact. The richer `calls` array (headers, body text, set-cookie, `api.ts:29,34`) lives only in memory for passive security checks. |
 | Runner logs | **Verified** | `agent/log.ts:49-56` (every line redacted with registered secrets and their variants). Platform keeps progress lines scrubbed: `agent-services.ts:505-506,575-578` (≤300 chars, kept with the task for a day) | Plain lines | Not a per-execution artifact. Tasks are forgotten after a day (`agent/outbox.ts:22`). |
 | Platform logs | **Verified** | `platform/ops/logger.ts:1-60` (`LOG_FORMAT=json`, `scrubLogText`, `requestId`, `job`, `component`) | JSON lines | `requestId` is the platform's own HTTP request id. It is unrelated to the tested application (`EXISTING_INFRASTRUCTURE_MAP.md` §2.13). |
-| Job execution status / live events | **Verified** | `agent_events` (`db.ts:124-128`). SSE `stream-core.ts`, `event-bus.ts:1-20`. Live run events `runner.ts:252-257` (`test_started/finished`, `step_started/finished` **with `durationMs`**, `screenshot`). Stored scrubbed `agent-services.ts:607-650` | Event rows per job | Step durations reach the event stream only for live runs on a runner. They are not attached to the execution. |
-| Execution records | **Partial** | `test_executions` (`db.ts:107-111`, plus `variant` `:143`, `environment` `environments-store.ts:38`, `test_version_id` `review-store.ts:81`, filled `:537`). `test_execution_steps` (`db.ts:112-115`). Written by `repo.ts:addExecution:903-933`, `variants-store.ts:29-32`, `environments-store.ts:240-243` | status, duration, error, started/finished; per step idx/title/status/error | **No step timing**; `PwStep` ignores Playwright's `startTime`/`duration` (`runner.ts:619-623`). `errorContext` (ARIA snapshot at the failure, `runner.ts:764-768`), `notes`, `vision`, `created` are not persisted with the execution. |
-| Artifact storage | **Verified** | `platform/object-store.ts:1-40` (`ObjectStore`, `LocalDiskStore`; S3 later). `artifacts` table (`db.ts:129-133` + `pruned_at`/`pruned_reason`, `retention-store.ts:11-14`). Keys `<projectId>/_artifacts/<testKey>/<run dir>/<kind>.<ext>` (`repo-sink.ts:180-189`) | kinds `screenshot, trace, video, visual-actual, visual-diff, vision-shot, evidence` (`runner.ts:79`) | Download `GET /api/artifacts/:id` (`server.ts:957-981`), project-scoped (`auth/project-scope.ts:75`), signed 5-minute links when the store supports them. |
-| Execution reports | **Verified** | `evidence-read.ts:31-63` (`evidenceView`), `routes/evidence.ts:15` (`GET /api/tests/:id/evidence`), `evidence/summary.ts` (deterministic sentence), `evidence/failure-facts.ts` (expected/received from the error text), `issues/content.ts:79-81`, `reports/project-report.ts:100-112,185`, `reports/junit.ts`, UI `web/src/features/evidence/EvidenceSection.tsx`, `FailureSummary.tsx` | Summary sentence, highlights, screenshot in the HTML/PDF report | JUnit has no evidence. Issues carry only the summary sentence and a link, never files (`issues/*.ts`). |
-| Retention | **Verified (off by default)** | `engine/retention/policy.ts:10-12,43-49`, `rules.ts:23` (`PRUNABLE_KINDS`), `platform/retention-runner.ts:1-11` | Keeps the artifact rows; removes files | `enabled: false` unless the project or `RETENTION_DEFAULT_DAYS` sets a policy. |
+| Job execution status / live events | **Verified** | `agent_events` (`db.ts:124-128`). SSE `stream/core.ts`, `event-bus.ts:1-20`. Live run events `runner.ts:252-257` (`test_started/finished`, `step_started/finished` **with `durationMs`**, `screenshot`). Stored scrubbed `agent-services.ts:607-650` | Event rows per job | Step durations reach the event stream only for live runs on a runner. They are not attached to the execution. |
+| Execution records | **Partial** | `test_executions` (`db.ts:107-111`, plus `variant` `:143`, `environment` `environments/store.ts:38`, `test_version_id` `reviews/store.ts:81`, filled `:537`). `test_execution_steps` (`db.ts:112-115`). Written by `repo.ts:addExecution:903-933`, `variants-store.ts:29-32`, `environments/store.ts:240-243` | status, duration, error, started/finished; per step idx/title/status/error | **No step timing**; `PwStep` ignores Playwright's `startTime`/`duration` (`runner.ts:619-623`). `errorContext` (ARIA snapshot at the failure, `runner.ts:764-768`), `notes`, `vision`, `created` are not persisted with the execution. |
+| Artifact storage | **Verified** | `platform/storage/object-store.ts:1-40` (`ObjectStore`, `LocalDiskStore`; S3 later). `artifacts` table (`db.ts:129-133` + `pruned_at`/`pruned_reason`, `retention/store.ts:11-14`). Keys `<projectId>/_artifacts/<testKey>/<run dir>/<kind>.<ext>` (`repo-sink.ts:180-189`) | kinds `screenshot, trace, video, visual-actual, visual-diff, vision-shot, evidence` (`runner.ts:79`) | Download `GET /api/artifacts/:id` (`server.ts:957-981`), project-scoped (`auth/project-scope.ts:75`), signed 5-minute links when the store supports them. |
+| Execution reports | **Verified** | `evidence-read.ts:31-63` (`evidenceView`), `runs/evidence-routes.ts:15` (`GET /api/tests/:id/evidence`), `evidence/summary.ts` (deterministic sentence), `evidence/failure-facts.ts` (expected/received from the error text), `issues/content.ts:79-81`, `reports/project-report.ts:100-112,185`, `reports/junit.ts`, UI `web/src/features/evidence/EvidenceSection.tsx`, `FailureSummary.tsx` | Summary sentence, highlights, screenshot in the HTML/PDF report | JUnit has no evidence. Issues carry only the summary sentence and a link, never files (`issues/*.ts`). |
+| Retention | **Verified (off by default)** | `engine/retention/policy.ts:10-12,43-49`, `rules.ts:23` (`PRUNABLE_KINDS`), `platform/retention/runner.ts:1-11` | Keeps the artifact rows; removes files | `enabled: false` unless the project or `RETENTION_DEFAULT_DAYS` sets a policy. |
 | Evidence for passing runs | **Missing (opt-in env only)** | `capture.ts:274-275` `AITP_EVIDENCE=always` (passed through `runner.ts:519-520`). Not set anywhere in `src` | — | Change-aware selection (Workstream 4) needs what a *passing* test touched. Today nothing records it. |
 | UI state per step | **Missing** (outside the trace) | Only in the trace's DOM/ARIA snapshots, and the `errorContext` ARIA snapshot at the failing check (`runner.ts:764-768`, used by repair, not stored) | — | No URL or title per step in structured form. |
 
@@ -172,7 +172,7 @@ version before this is built. Treat the format as unstable and never fail a run 
 - **Optional, only for Workstream 4:** a passing-run "footprint" (method + normalised path + status per step, no console). It is about
   2–5 KB per execution if stored as an `evidence` artifact with `AITP_EVIDENCE=always`-like gating per project. That is one more file per
   passing run, and it is prunable. A JSON column on `test_executions` would avoid the file but needs a migration in `db.ts` *and*
-  `pg/baseline.sql`, both currently edited by Phase 1. Defer the decision to Workstream 4 (Proposed).
+  `db/pg-baseline.sql`, both currently edited by Phase 1. Defer the decision to Workstream 4 (Proposed).
 
 ---
 
@@ -239,12 +239,12 @@ D.4. "Script change" means the rendered Playwright/API script text changes.
 
 | Step | Change | Files | Script change | Size |
 |---|---|---|---|---|
-| E1 | One secret set: `secretsOfRun` takes the same inputs as `traceSecretsOfRun` (vars, storageState values); runner collect uses it | `engine/evidence/model.ts`, `platform/agent-services.ts:1629`, `validation/runner.ts:577` | no | S |
+| E1 | One secret set: `secretsOfRun` takes the same inputs as `traceSecretsOfRun` (vars, storageState values); runner collect uses it | `engine/evidence/model.ts`, `platform/runners/agent-services.ts:1629`, `validation/runner.ts:577` | no | S |
 | E2 | Mask discovery/authoring problem lines; authoring trace scrub with the full secret set | `engine/discovery/browser.ts:159`, `engine/web/author.ts:659` (+ the run's secrets reach `AuthorInput`) | no | S |
 | E3 | Reproduce C8 with a unit test; if confirmed, mask `error`/`steps[].error` after `parseReport` | `validation/runner.ts:575-580` | no | S |
 | E4 | Personal-data patterns in the platform re-mask (email, Luhn card, IBAN) | `engine/evidence/model.ts` (+ reuse `security/findings/redact.ts` EMAIL) | no | S |
 | E5 | Step timing: read `startTime`/`duration` of top-level steps from report.json; `StepResult.durationMs?`; evidence v2 `steps[].ms` (merged at `storeEvidence`) | `validation/runner.ts:619-623,733-745,602-616`, `engine/evidence/model.ts` (v2 schema, v1 accepted) | no | S |
-| E6 | Read-time outcome view: join spec step, step result, `failure-facts`, evidence and artifacts into `outcomes[]` on `GET /api/tests/:id/evidence` | `platform/evidence-read.ts`, `engine/evidence/summary.ts`, `routes/evidence.ts`, `web/src/features/evidence/*` | no | M |
+| E6 | Read-time outcome view: join spec step, step result, `failure-facts`, evidence and artifacts into `outcomes[]` on `GET /api/tests/:id/evidence` | `platform/runs/evidence-read.ts`, `engine/evidence/summary.ts`, `runs/evidence-routes.ts`, `web/src/features/evidence/*` | no | M |
 | E7 | Trace digest into v2 `actions` (after format check); header-name masking in trace network log | `engine/evidence/trace-scrub.ts` (or a new `engine/evidence/trace-digest.ts`), `validation/runner.ts`, `agent-services.ts:1676` | no | M |
 | E8 (batch) | Script-side additions in one release: `pageerror` stack, allow-listed correlation header → `corr`, step URL/title at step change, `_KEY` env names as secrets; API `responses` gain `step`/`ms` | `engine/evidence/capture.ts`, `engine/generators/api.ts`, keep the `evidenceStep(page, N);` line format unchanged for `mutation/faults.ts` and `web/socket-faults.ts` | **yes** | M |
 | E9 | Opt-in screenshot cover fixture and "no failure video" project setting; project report screenshot opt-in | `validation/runner.ts` config, `engine/frames/shoot.ts` (export), `reports/project-report.ts` | yes (fixture), config | M |
@@ -310,7 +310,7 @@ Columns:
 | E10 | yes | no | no | no | yes | more storage only | yes | **WS4** (consumer) |
 
 None of the steps depends on Phase 1 database models (`app_intel_*`, slot 62) or on Phase 1 application intelligence (`src/engine/intel/`).
-None needs a migration, which avoids `db.ts` and `pg/baseline.sql` (both edited by Phase 1).
+None needs a migration, which avoids `db.ts` and `db/pg-baseline.sql` (both edited by Phase 1).
 
 **Shared files (merge-conflict risk):**
 
@@ -321,12 +321,12 @@ None needs a migration, which avoids `db.ts` and `pg/baseline.sql` (both edited 
 | `src/engine/evidence/trace-scrub.ts` | WS3 (E7), WS1 |
 | `src/engine/evidence/model.ts` | WS3, WS1 |
 | `src/engine/generators/playwright.ts`, `generators/api.ts` | WS2 (waits, locators), WS1 (security checks via `calls`), WS3 (E8) |
-| `src/platform/agent-services.ts` | WS2 (runner protocol, retries), WS3 (E1, E7), WS1 |
+| `src/platform/runners/agent-services.ts` | WS2 (runner protocol, retries), WS3 (E1, E7), WS1 |
 | `src/engine/web/author.ts` (also a Phase 1 prompt fingerprint) | WS2 (authoring reliability), WS3 (E2) |
 | `src/engine/discovery/browser.ts` | WS2 (session), WS1, WS3 (E2) |
-| `src/platform/evidence-read.ts`, `web/src/features/evidence/*` | WS3 (E6), WS4 (footprint view), WS1 (finding evidence) |
+| `src/platform/runs/evidence-read.ts`, `web/src/features/evidence/*` | WS3 (E6), WS4 (footprint view), WS1 (finding evidence) |
 | `src/engine/mutation/faults.ts`, `web/socket-faults.ts` (anchor on `evidenceStep` line) | WS3 must not change the marker; WS2 if it changes step emission |
-| `src/platform/repo-sink.ts` | WS2, WS3, WS4 (if footprint stored) |
+| `src/platform/runs/repo-sink.ts` | WS2, WS3, WS4 (if footprint stored) |
 
 **Recommended order (Proposed):**
 1. E1, E3, E4 (redaction, platform-only, small). They can be prepared now on a branch and merged first after the baseline.

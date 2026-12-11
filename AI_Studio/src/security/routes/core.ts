@@ -23,13 +23,13 @@
  */
 import net from "node:net";
 import { z } from "zod";
-import { HttpError } from "../../platform/http-error.js";
-import { runnersOnly } from "../../platform/runner-only.js";
+import { HttpError } from "../../platform/http/http-error.js";
+import { runnersOnly } from "../../platform/runners/runner-only.js";
 import { authorizationStatement, signInLabel } from "../authorization.js";
 import { ASSESSMENT_KINDS, ENVIRONMENTS, type AssessmentKind, type SecurityApplication } from "../contract.js";
 import { ACTIVE_ENVIRONMENTS, addApproval, approvalStateOf, isCrowd4TestAdminUser, approvalStatement, GATE_WORDS, getApproval, listApprovals, withdrawApproval } from "../profile-gate.js";
 import { sideOf, type Actor } from "../../platform/auth/actor.js";
-import { crowd4testOn } from "../../platform/ai-config.js";
+import { crowd4testOn } from "../../platform/ai/config.js";
 import { profileRefusal, rank, SCAN_PROFILES } from "../scanners/profiles.js";
 import { METADATA_HOSTS, addressClass, staticTargetProblem } from "../scope.js";
 import { SECURITY_LIMITS as L, TESTING_TYPES, type ApplicationPatch } from "../store.js";
@@ -37,7 +37,7 @@ import { SECURITY_API, type SecurityRouteCtx } from "./context.js";
 import { stopOne } from "./assessments.js";
 import { EXTRAS_LIMITS } from "../extras.js";
 import { accountNames, signInStatus } from "../signin.js";
-import { ACCOUNT_NAME } from "../../platform/session-store.js";
+import { ACCOUNT_NAME } from "../../platform/environments/session-store.js";
 
 const TEXT_OK = /^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/;
 

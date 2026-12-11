@@ -1,7 +1,7 @@
 /**
  * Removing what the tests created: collect the records a run reported, then send the recorded DELETEs.
  *
- * Rules that make this safe (each is covered by tests/cleanup.test.ts):
+ * Rules that make this safe (each is covered by tests/platform/ops/cleanup.test.ts):
  *  - only records a script captured in THIS run are ever deleted: nothing is listed, guessed or looked up;
  *  - one DELETE per record, newest first, one at a time, each with a timeout; 404 and 410 mean "already gone";
  *  - the same credentials the tests used (the run's API token or auth header);

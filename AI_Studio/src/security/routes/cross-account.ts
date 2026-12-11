@@ -12,7 +12,7 @@
  * a resource outside the application's scope, under an excluded path or a sensitive workflow, a sign-out address or a GraphQL mutation. The
  * assessment checks all of it again when it runs. No answer carries a sign-in value or anything an assessment received.
  */
-import { HttpError } from "../../platform/http-error.js";
+import { HttpError } from "../../platform/http/http-error.js";
 import { DesignationSchema, environmentProblem, refusalOf, type Designation } from "../assessment/cross-account.js";
 import { withSensitiveExclusions } from "../assessment/runner.js";
 import type { SecurityApplication } from "../contract.js";

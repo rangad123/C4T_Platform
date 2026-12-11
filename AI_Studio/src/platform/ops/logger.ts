@@ -9,9 +9,9 @@
  */
 import { format } from "node:util";
 import { hideAuthCredentials } from "../../shared/redact-text.js";
-import { scrubSecrets } from "../agent-routing.js";
-import { redactStreamUrl } from "../stream-core.js";
-import { redactTriggerUrl } from "../trigger-store.js";
+import { scrubSecrets } from "../runners/agent-routing.js";
+import { redactStreamUrl } from "../stream/core.js";
+import { redactTriggerUrl } from "../automation/trigger-store.js";
 
 export type Level = "debug" | "info" | "warn" | "error";
 

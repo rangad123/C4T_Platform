@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import type { ApiListRow } from "../engine/identity/access.js";
-import type { Db, Row } from "../platform/db.js";
+import type { Db, Row } from "../platform/db/db.js";
 import { DesignationSchema, refusalOf, type Designation } from "./assessment/cross-account.js";
 
 export const CROSS_ACCOUNT_MIGRATION = `

@@ -15,7 +15,7 @@
  *            only for people with access to all projects
  *
  * Routes with their own credential or none ("own" and "public" in auth/roles.ts) are "none". Any other route this table does not
- * know is "all" (fail closed), and tests/project-access.test.ts fails when a registered route is not classified, so a new route
+ * know is "all" (fail closed), and tests/platform/access/project-access.test.ts fails when a registered route is not classified, so a new route
  * has to be placed deliberately.
  *
  * For a limited person: a project or object outside their list answers 404 with the same words as an unknown one (its existence is
@@ -30,10 +30,10 @@
  * platform settings (a code only Crowd4Test staff can hold).
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { Db } from "../db.js";
-import { HttpError } from "../http-error.js";
-import { ProjectAccessStore } from "../project-access-store.js";
-import { recorderOf } from "../routes/recorder.js";
+import type { Db } from "../db/db.js";
+import { HttpError } from "../http/http-error.js";
+import { ProjectAccessStore } from "./project-access-store.js";
+import { recorderOf } from "../recorder/routes.js";
 import { isCrowd4TestActor, lowerRole, permissionRefusal, permissionsOf, sideOf, type Actor, type Role } from "./actor.js";
 import { intersect, ROLE_PERMISSIONS, type Permission } from "./permissions.js";
 import type { PermissionRule } from "./roles.js";
@@ -103,18 +103,18 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     "GET /api/v1/security/status": "none",
     // The platform's scanner settings, the profiles and the reviewed AI cases: nothing of any one project.
     "GET /api/v1/security/scanners": "none",
-    // Organisations, not projects: the handler shows a customer only their own and a tester none (routes/project-settings.ts).
+    // Organisations, not projects: the handler shows a customer only their own and a tester none (projects/routes.ts).
     "GET /api/organizations": "none",
-    // A person's own preferences; folders, whose handlers narrow them to the person's organisation and reachable projects (routes/project-folders.ts).
+    // A person's own preferences; folders, whose handlers narrow them to the person's organisation and reachable projects (projects/folders-routes.ts).
     "GET /api/me/preferences": "none",
     "PUT /api/me/preferences": "none",
-    // A person's own notifications (routes/notifications.ts).
+    // A person's own notifications (alerts/notifications-routes.ts).
     "GET /api/notifications": "none",
     "POST /api/notifications/read": "none",
     "POST /api/folders": "none",
     "PATCH /api/folders/:folderId": "none",
     "DELETE /api/folders/:folderId": "none",
-    // Reusable libraries: the handlers narrow them to the organisations the person works in (routes/libraries.ts).
+    // Reusable libraries: the handlers narrow them to the organisations the person works in (authoring/libraries-routes.ts).
     "POST /api/libraries/folders": "none",
     "PATCH /api/libraries/folders/:folderId": "none",
     "DELETE /api/libraries/folders/:folderId": "none",
@@ -122,7 +122,7 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     "PATCH /api/libraries/items/:itemId": "none",
     "PUT /api/libraries/items/:itemId/content": "none",
     "DELETE /api/libraries/items/:itemId": "none",
-    // AI keys (round 57): a person's own, and the admins' organisational keys; no project in the path (routes/ai-config.ts).
+    // AI keys (round 57): a person's own, and the admins' organisational keys; no project in the path (ai/config-routes.ts).
     "GET /api/me/ai": "none",
     "PUT /api/me/ai/chosen": "none",
     "POST /api/me/ai/keys": "none",
@@ -135,12 +135,12 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     "DELETE /api/admin/ai-keys/:keyId": "none",
     "POST /api/admin/ai-keys/:keyId/test": "none",
     "PUT /api/admin/ai-keys/:keyId/assignees": "none",
-    // Shared integrations: the handlers keep them to the person's organisation (routes/shared-integrations.ts).
+    // Shared integrations: the handlers keep them to the person's organisation (issues/shared-integrations-routes.ts).
     "POST /api/shared-integrations": "none",
     "PATCH /api/shared-integrations/:sid": "none",
     "DELETE /api/shared-integrations/:sid": "none",
     "POST /api/shared-integrations/:sid/test": "none",
-    // Round 45: the person's own runner, and the admins' list of everyone's (routes/runners.ts, routes/runner-kits.ts); no project in the path.
+    // Round 45: the person's own runner, and the admins' list of everyone's (runners/routes.ts, runner-kit/routes.ts); no project in the path.
     "GET /api/me/runner": "none",
     "PATCH /api/me/runner": "none",
     "POST /api/me/runner/retire": "none",
@@ -153,7 +153,7 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     "GET /api/dashboard": "list",
     "GET /api/reviews": "list",
     "GET /api/folders": "list",
-    // Testing agents: the catalogue, with the asker's projects that use each (routes/testing-agents.ts).
+    // Testing agents: the catalogue, with the asker's projects that use each (testing-agents/routes.ts).
     "GET /api/testing-agents": "list",
     "GET /api/testing-agents/:agentId": "list",
     "GET /api/libraries": "list",
@@ -272,7 +272,7 @@ export function createProjectScope(app: FastifyInstance, db: Db): ProjectScope {
             case "security-authorization":
                 return one("SELECT a.project_id AS p FROM security_authorizations z JOIN security_applications a ON a.id = z.application_id WHERE z.id = ?", id);
             case "recording":
-                // Recordings live in memory (routes/recorder.ts); a gone one has no project ("").
+                // Recordings live in memory (recorder/routes.ts); a gone one has no project ("").
                 return recorderOf(app)?.get(id)?.projectId || undefined;
         }
     };

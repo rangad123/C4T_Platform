@@ -3,7 +3,7 @@
  * keeps it only as a note, "AI explanation: <explanation>[ It reads this as <class> (the rules left … open).] Next: <next>", so reports
  * can show it without a schema change. The newest such note wins; a note in another shape is not an explanation and is skipped.
  */
-import type { Sql } from "../sql.js";
+import type { Sql } from "../db/sql.js";
 
 export interface StoredExplanation {
     explanation: string;

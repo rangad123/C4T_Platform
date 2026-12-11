@@ -5,7 +5,7 @@ import type { RunnerOs, RunnerState } from "./my-runner.js";
 
 export type { RanOn };
 
-/** How to bring an offline runner back, for the system it last ran on (the background start at sign-in is the installer's; docs/features/runner-installer.md). */
+/** How to bring an offline runner back, for the system it last ran on (the background start at sign-in is the installer's; docs/features/runners/runner-installer.md). */
 export function offlineSteps(os: RunnerOs | null | undefined): string[] {
     if (os === "windows") {
         return [
@@ -36,7 +36,7 @@ export const STATUS_WORDS: Record<RunnerState | "not-connected" | "retired", { l
 
 // ── shapes shared with the run screens ──────────────────────────────────────
 
-/** A runner's updates, as Settings shows them (docs/features/runner-updates.md). Present for a runner started from a download. */
+/** A runner's updates, as Settings shows them (docs/features/runners/runner-updates.md). Present for a runner started from a download. */
 export interface RunnerUpdateView {
     /** The runner can replace its own files (a download from the version with updates on). */
     can: boolean;
@@ -57,7 +57,7 @@ export interface RunnerUpdateView {
     retryAt?: string;
 }
 
-/** The runner's "Check this computer" (docs/features/runner-check.md): never a token, a password or a path. */
+/** The runner's "Check this computer" (docs/features/runners/runner-check.md): never a token, a password or a path. */
 export interface RunnerCheck {
     at: string;
     items: Array<{ id: string; status: "ok" | "missing" | "optional"; title: string; fix?: string }>;

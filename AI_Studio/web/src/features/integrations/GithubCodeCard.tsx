@@ -6,7 +6,7 @@ import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 import { routes } from "../../lib/router";
 
-/** GET /api/projects/:id/code-host (routes/code-host.ts): never the token, the webhook secret or the webhook address. */
+/** GET /api/projects/:id/code-host (code-host/routes.ts): never the token, the webhook secret or the webhook address. */
 interface CodeHost {
     connected: boolean;
     connection?: { owner: string; repo: string; feedback: boolean; webhookSecretSet: boolean; webhookUrlSet: boolean };
@@ -17,7 +17,7 @@ type ProjectRef = { id: string; name: string };
 const newSecret = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /**
- * Connect GitHub: one project's repository for change-aware testing (docs/features/change-aware-testing.md). Three inputs: the
+ * Connect GitHub: one project's repository for change-aware testing (docs/features/runs/change-aware-testing.md). Three inputs: the
  * repository, the token and whether pull requests get a comment and a check. The webhook address (and the secret this page made for it)
  * is shown once, by the save that made it, as the API returns it. Changing it needs the permission to manage keys and connections.
  */

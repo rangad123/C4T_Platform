@@ -1,4 +1,4 @@
-/** Shapes of the reusable libraries API (src/platform/routes/libraries.ts) and the words the pages share. */
+/** Shapes of the reusable libraries API (src/platform/authoring/libraries-routes.ts) and the words the pages share. */
 export type ItemKind = "steps" | "helper" | "element";
 export const KIND_LABEL: Record<ItemKind, string> = { steps: "Reusable steps", helper: "Helper (code)", element: "Shared element" };
 

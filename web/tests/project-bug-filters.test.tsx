@@ -7,7 +7,7 @@ import {
   parseProjectBugFilters,
   projectBugApiQuery,
   projectBugsFiltered,
-} from '@/components/admin/ProjectBugFilters'
+} from '@/components/bug-tracker/ProjectBugFilters'
 
 test('drops values the API would refuse, so a hand-edited link shows the whole list', () => {
   const parsed = parseProjectBugFilters({

@@ -20,7 +20,7 @@ export const running: Topic[] = [
         words: ["run", "runner", "environment"],
         related: ["stop-a-run", "runs-page", "schedules"],
         keywords: ["run tests", "start a run", "execute", "run all", "run failing", "run selected", "rerun", "run again"],
-        moreDoc: "docs/features/ux-run-control.md",
+        moreDoc: "docs/features/runs/ux-run-control.md",
     },
     {
         id: "stop-a-run",
@@ -38,7 +38,7 @@ export const running: Topic[] = [
         words: ["run", "exploration"],
         related: ["run-panel", "runs-page", "control"],
         keywords: ["cancel", "stop", "abort", "wrong run", "taking too long", "kill", "halt", "stuck"],
-        moreDoc: "docs/features/ux-run-control.md",
+        moreDoc: "docs/features/runs/ux-run-control.md",
     },
     {
         id: "runs-page",
@@ -57,7 +57,7 @@ export const running: Topic[] = [
         words: ["run", "failing"],
         related: ["run-panel", "trends", "schedules"],
         keywords: ["history", "last night", "past runs", "results", "what happened", "run list", "who ran", "live progress"],
-        moreDoc: "docs/features/live-stream.md",
+        moreDoc: "docs/features/runs/live-stream.md",
     },
     {
         id: "findings",
@@ -76,7 +76,7 @@ export const running: Topic[] = [
         words: ["finding", "severity", "evidence", "exploration"],
         related: ["runs-page", "issue-trackers", "quality-card"],
         keywords: ["finding", "bug", "confirm", "not a bug", "what was found", "possible bug", "needs review", "verify"],
-        moreDoc: "docs/features/bug-verification.md",
+        moreDoc: "docs/features/runs/bug-verification.md",
     },
     {
         id: "other-browsers",
@@ -96,7 +96,7 @@ export const running: Topic[] = [
         words: ["emulator"],
         related: ["run-panel", "phones-and-emulators", "visual-changes"],
         keywords: ["firefox", "safari", "mobile screen", "tablet", "responsive", "cross browser", "different browsers", "dark mode", "high contrast", "javascript off"],
-        moreDoc: "docs/features/variants.md",
+        moreDoc: "docs/features/checks/variants.md",
     },
     {
         id: "schedules",
@@ -119,7 +119,7 @@ export const running: Topic[] = [
         words: ["schedule", "exploration", "flaky"],
         related: ["run-sequences", "run-after-deploy", "alerts"],
         keywords: ["nightly", "every night", "cron", "timetable", "daily", "weekly", "automatic", "recurring", "overnight"],
-        moreDoc: "docs/features/schedules.md",
+        moreDoc: "docs/features/runs/schedules.md",
     },
     {
         id: "run-after-deploy",
@@ -138,7 +138,7 @@ export const running: Topic[] = [
         words: ["deploy-token", "build-pipeline"],
         related: ["pipeline", "run-sequences", "schedules"],
         keywords: ["deploy", "release", "webhook", "after deployment", "new version", "pipeline trigger", "ci", "automatic run"],
-        moreDoc: "docs/features/healing-and-triggers.md",
+        moreDoc: "docs/features/runs/healing-and-triggers.md",
     },
     {
         id: "run-sequences",
@@ -157,7 +157,7 @@ export const running: Topic[] = [
         words: ["run-sequence", "schedule"],
         related: ["schedules", "run-after-deploy", "alerts"],
         keywords: ["runbook", "workflow", "smoke then full", "release gate", "conditions", "branch", "chain", "if then"],
-        moreDoc: "docs/features/runbooks.md",
+        moreDoc: "docs/features/runs/runbooks.md",
     },
     {
         id: "environments",
@@ -179,7 +179,7 @@ export const running: Topic[] = [
         words: ["environment", "production", "staging", "api-token"],
         related: ["run-panel", "test-accounts", "runners"],
         keywords: ["staging", "production", "qa", "test server", "different address", "dev", "uat", "live site"],
-        moreDoc: "docs/features/environments-and-data.md",
+        moreDoc: "docs/features/authoring/environments-and-data.md",
     },
     {
         id: "runners",
@@ -202,7 +202,7 @@ export const running: Topic[] = [
         words: ["runner", "environment"],
         related: ["run-panel", "phones-and-emulators", "windows-apps"],
         keywords: ["private network", "internal app", "vpn", "my computer", "another computer", "local app", "behind firewall", "remote machine", "offline"],
-        moreDoc: "docs/features/runner-settings.md",
+        moreDoc: "docs/features/runners/runner-settings.md",
     },
     {
         id: "phones-and-emulators",
@@ -225,7 +225,7 @@ export const running: Topic[] = [
         words: ["emulator", "runner"],
         related: ["explore-phone-app", "import-tests", "runners"],
         keywords: ["android", "phone", "mobile app", "apk", "emulator", "mobile testing", "device", "app test"],
-        moreDoc: "docs/features/phone-ai-tests.md",
+        moreDoc: "docs/features/phone/phone-ai-tests.md",
     },
     {
         id: "phone-ready",
@@ -248,7 +248,7 @@ export const running: Topic[] = [
         words: ["emulator"],
         related: ["phones-and-emulators", "explore-phone-app"],
         keywords: ["phone ready", "usb debugging", "animations", "oneplus", "xiaomi", "samsung", "sign in", "one-time code", "device"],
-        moreDoc: "docs/features/phone-ready-and-sign-in.md",
+        moreDoc: "docs/features/phone/phone-ready-and-sign-in.md",
     },
     {
         id: "phone-start-state",
@@ -265,7 +265,7 @@ export const running: Topic[] = [
         open: { label: "Open Mobile app", to: { place: "setup", section: "mobile" } },
         related: ["phones-and-emulators", "explore-phone-app"],
         keywords: ["clean start", "clear data", "permissions", "fresh install", "phone", "android", "app data"],
-        moreDoc: "docs/features/phone-reliability.md",
+        moreDoc: "docs/features/phone/phone-reliability.md",
     },
     {
         id: "windows-apps",
@@ -287,7 +287,7 @@ export const running: Topic[] = [
         words: ["runner"],
         related: ["runners", "import-tests", "ios-tests"],
         keywords: ["windows", "desktop app", "exe", "native app", "notepad", "program", "desktop", "win32"],
-        moreDoc: "docs/features/windows-desktop-tests.md",
+        moreDoc: "docs/features/authoring/windows-desktop-tests.md",
     },
     {
         id: "ios-tests",
@@ -308,6 +308,6 @@ export const running: Topic[] = [
         words: ["runner", "emulator"],
         related: ["runners", "phones-and-emulators", "import-tests"],
         keywords: ["ios", "iphone", "ipad", "apple", "mac", "simulator", "xcode", "swift app"],
-        moreDoc: "docs/features/ios-tests.md",
+        moreDoc: "docs/features/phone/ios-tests.md",
     },
 ];

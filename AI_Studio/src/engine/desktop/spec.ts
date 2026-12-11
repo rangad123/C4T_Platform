@@ -3,7 +3,7 @@
  * `desktop` with a `desktop` target); this file adds the rules that only make sense for desktop tests, so an import can say
  * exactly what is wrong in plain words.
  *
- * Vocabulary (documented in docs/features/windows-desktop-tests.md):
+ * Vocabulary (documented in docs/features/authoring/windows-desktop-tests.md):
  *   launchApp                      start the application of the spec's `desktop` target (must be the first step, once)
  *   click / fill / select / check  act on an element through its UI Automation patterns (Invoke, Value, SelectionItem, Toggle)
  *   wait                           pause, at most 10 s

@@ -5,10 +5,10 @@
  */
 import { isFailedRequest } from "../../engine/evidence/summary.js";
 import { TrackerError } from "../issues/http.js";
-import { runStepsOf } from "../block-store.js";
-import { evidenceView } from "../evidence-read.js";
+import { runStepsOf } from "../authoring/block-store.js";
+import { evidenceView } from "../runs/evidence-read.js";
 import type { Repo } from "../repo.js";
-import type { ArtifactStore } from "../storage.js";
+import type { ArtifactStore } from "../storage/storage.js";
 import { rankRelated, searchWindow, uniquePaths, type Candidate, type RelatedIssue, type SearchWindow } from "./match.js";
 import type { SentryStore } from "./store.js";
 

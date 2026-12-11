@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { frameHub } from "./frame-hub.js";
-import { jobsWaitingForRunner } from "./agent-services.js";
-import { cleanScratch, runJob, type RunnerDeps } from "./job-runner.js";
+import { frameHub } from "./explore/frame-hub.js";
+import { jobsWaitingForRunner } from "./runners/agent-services.js";
+import { cleanScratch, runJob, type RunnerDeps } from "./runs/job-runner.js";
 import { diskFreeBytes } from "./ops/health.js";
 import { loadOpsSettings } from "./ops/settings.js";
 import type { JobMode } from "./repo.js";
-import { dispatching, RUNNER_JOB_MODES } from "./runner-only.js";
-import { handOver, whenParked } from "./runner-handover.js";
+import { dispatching, RUNNER_JOB_MODES } from "./runners/runner-only.js";
+import { handOver, whenParked } from "./runners/runner-handover.js";
 
 /** What kind of worker this is. The default is today's: one job at a time, every kind of job, run in this process. */
 export interface WorkerOptions {

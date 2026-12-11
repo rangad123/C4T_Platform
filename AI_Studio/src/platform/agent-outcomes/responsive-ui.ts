@@ -30,8 +30,8 @@ import { CONDITION_VARIANT_IDS, isSizeVariant, VARIANT_IDS, VARIANTS, type Varia
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
-import { CandidateFindingStore } from "../candidate-finding-store.js";
-import type { Row } from "../db.js";
+import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
+import type { Row } from "../db/db.js";
 import type { JobRow, TestRow } from "../repo.js";
 import { findingsOfTests, testsOfRuns, VERIFIED_STATES } from "./security.js";
 import type { AgentOutcomeModule } from "./types.js";

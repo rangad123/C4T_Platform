@@ -7,7 +7,7 @@
  * What this is NOT: a security boundary. A determined author can write code the guard cannot understand (for example a
  * property name that only exists at run time). The real boundary is WHERE hand-written scripts may run: a runner agent
  * whose owner started it with --allow-custom-scripts, or the platform host with ALLOW_CUSTOM_SCRIPTS=true (see
- * platform/custom-policy.ts). The guard catches accidents and the obvious ways of reaching the machine; docs/features/
+ * platform/custom-scripts/policy.ts). The guard catches accidents and the obvious ways of reaching the machine; docs/features/
  * custom-scripts.md lists what it cannot see.
  *
  * Pure: no files, no network. Used by the platform when a script is saved or about to run, by the editor while a person

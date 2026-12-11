@@ -1,7 +1,7 @@
 # Workstream 4: change-aware test selection (audit and plan)
 
 Read-only audit, 2026-11-14, against `main` at `7a164a8` with the uncommitted Phase 1 work in the tree (`src/engine/intel/`,
-`src/platform/app-intel-store.ts`, `src/platform/routes/app-intel.ts`, `src/eval/*`, `db.ts` slot 62, `pg/baseline.sql` `app_*` tables).
+`src/platform/knowledge/app-intel-store.ts`, `src/platform/knowledge/app-intel-routes.ts`, `src/eval/*`, `db.ts` slot 62, `db/pg-baseline.sql` `app_*` tables).
 Nothing was run, built or modified apart from this file. Paths are relative to `AI_Studio/src/` unless they start with `AI_Studio/`.
 
 Labels: **Verified** (read in current code), **Partial** (exists but does not do the job), **Missing** (searched for, not found),
@@ -38,19 +38,19 @@ Labels: **Verified** (read in current code), **Partial** (exists but does not do
 | Jira and Notion are the same: write-only issue creation. Tracker state (fixed, won't fix) is never read back | Verified | `platform/issues/jira.ts`, `platform/issues/store.ts:40-47`; no fetch/status method in the providers |
 | The CI CLI can post one sticky PR comment. It reads the PR number from `$GITHUB_EVENT_PATH` but not the PR's changed files or base SHA | Verified | `cli/github-comment.ts:18-58`, `cli/run.ts:234-242`, flags `cli/args.ts:42-47` |
 | The CLI has no test-selection flags (no `--changed`, `--tag`, `--suite`) | Verified | `cli/args.ts:14-52` |
-| Issue links are stored per test: provider, external id, url, title. No state, no labels, no component | Verified | `issue_links` in `platform/pg/baseline.sql:366-377` |
+| Issue links are stored per test: provider, external id, url, title. No state, no labels, no component | Verified | `issue_links` in `platform/db/pg-baseline.sql:366-377` |
 | Sentry: "related errors" for a failed test, ranked by matching `culprit` (the route or function Sentry blames) against failed request paths. Answers are cached in memory for 10 minutes and never written to disk | Verified | `platform/sentry/related.ts:1-30` (`CACHE_TTL_MS`), `platform/sentry/match.ts:46,165-168` `pathMatch` |
 
 ### A2. Commit and branch handling
 
 | Claim | Label | Evidence |
 |---|---|---|
-| A deploy trigger accepts `commit` (free text up to 80 characters), `environment`, `url` and `callbackUrl`. There is no branch, base commit or changed-file list | Verified | `platform/trigger-services.ts:28-38` `TriggerRunBody` |
-| The commit is stored and echoed back, never interpreted | Verified | `trigger_runs.commit_sha` (`platform/trigger-store.ts:24-33`, `addRun` `:153-158`); `JobOptions.deploy` (`platform/repo.ts:124`); response at `platform/routes/triggers.ts:84` |
-| A deploy trigger runs **every runnable test** | Verified | `platform/trigger-services.ts:184` `runnableTestIds(repo, projectId, "validate", …)` → `options.testIds` (`:190-199`) |
-| A token linked to a runbook runs that runbook's scope (all, ids, suite, tag, type). The commit is shown as a label only | Verified | `platform/runbook-triggers.ts:24-53`; `platform/runbook-runner.ts:58` `StartedBy.deploy.commit`, `:569,582` |
-| Git import: shallow clone (`--depth 1 --single-branch`) or a single-commit fetch. It lists the tree with blob ids (`ls-tree -r -l`), reads blobs with `cat-file --batch`, never writes a working tree and never runs a diff | Verified | `engine/gitimport/git-args.ts:39-52`; `platform/git-checkout.ts:28-43` (`TreeEntry.sha`), `:130-160` |
-| A git-import refresh compares imported **test files** by content and reports changed or added test files. The line-count "diff" is a multiset count for display | Verified | `platform/git-import-service.ts:318-340` `check`; `engine/gitimport/provenance.ts:21-34` `summarizeDiff` |
+| A deploy trigger accepts `commit` (free text up to 80 characters), `environment`, `url` and `callbackUrl`. There is no branch, base commit or changed-file list | Verified | `platform/automation/trigger-services.ts:28-38` `TriggerRunBody` |
+| The commit is stored and echoed back, never interpreted | Verified | `trigger_runs.commit_sha` (`platform/automation/trigger-store.ts:24-33`, `addRun` `:153-158`); `JobOptions.deploy` (`platform/repo.ts:124`); response at `platform/automation/triggers-routes.ts:84` |
+| A deploy trigger runs **every runnable test** | Verified | `platform/automation/trigger-services.ts:184` `runnableTestIds(repo, projectId, "validate", …)` → `options.testIds` (`:190-199`) |
+| A token linked to a runbook runs that runbook's scope (all, ids, suite, tag, type). The commit is shown as a label only | Verified | `platform/automation/runbook-triggers.ts:24-53`; `platform/automation/runbook-runner.ts:58` `StartedBy.deploy.commit`, `:569,582` |
+| Git import: shallow clone (`--depth 1 --single-branch`) or a single-commit fetch. It lists the tree with blob ids (`ls-tree -r -l`), reads blobs with `cat-file --batch`, never writes a working tree and never runs a diff | Verified | `engine/gitimport/git-args.ts:39-52`; `platform/git-import/checkout.ts:28-43` (`TreeEntry.sha`), `:130-160` |
+| A git-import refresh compares imported **test files** by content and reports changed or added test files. The line-count "diff" is a multiset count for display | Verified | `platform/git-import/service.ts:318-340` `check`; `engine/gitimport/provenance.ts:21-34` `summarizeDiff` |
 | Test provenance keeps host, path, ref, commit and file for imported tests only | Verified | `engine/gitimport/provenance.ts:3-18` |
 
 ### A3. Changed-file detection and source analysis
@@ -59,35 +59,35 @@ Labels: **Verified** (read in current code), **Partial** (exists but does not do
 |---|---|---|
 | No code path computes changed files of the customer application between two commits | Missing | No `diff`/`log`/`compare` git arguments in `engine/gitimport/git-args.ts`; no GitHub compare call in `platform/issues/github.ts` |
 | Source analysis exists only for imported test files. The TypeScript parser extracts each file's imports so disallowed modules can be refused | Partial (not usable for selection) | `engine/gitimport/files.ts:86` `scanTestFile`, `:131-145` `importProblems` |
-| The primitives for a cheap, safe "changed files between A and B" exist: two depth-1 checkouts give two `TreeEntry[]` lists with blob SHAs, and comparing them gives added, removed and modified paths with no history | Verified (primitive), Proposed (use) | `platform/git-checkout.ts:28-43`, `GitSession.withCheckout` |
+| The primitives for a cheap, safe "changed files between A and B" exist: two depth-1 checkouts give two `TreeEntry[]` lists with blob SHAs, and comparing them gives added, removed and modified paths with no history | Verified (primitive), Proposed (use) | `platform/git-import/checkout.ts:28-43`, `GitSession.withCheckout` |
 | The Phase 1 intelligence model names `source_code` as a source type and allows `file` evidence, but nothing fills it | Verified (types only) | `engine/intel/model.ts:16,30`; not imported by the pipeline (`PHASE_1_IMPLEMENTATION.md` §2 item 8) |
 
 ### A4. Black-box change detection (what the platform observes)
 
 | Signal | Label | Evidence | Drives selection? |
 |---|---|---|---|
-| **Site-memory diff**: pages added, removed or changed (by structural fingerprint), endpoints added or removed, journeys no longer validating | Verified | `engine/memory/diff.ts:19-59` `diffKnowledge` (pure, deterministic); emitted as event `memory_changes` at `engine/memory/session.ts:121-124`; stored in `site_memory.changes_json` (`platform/memory-store.ts:19,42-52`) | No |
-| The memory diff is produced only by **analysis (generation) jobs**, not validate runs. `site_memory` keeps only the latest row per origin (upsert), so there is no history of diffs | Verified | `engine/orchestrator.ts:466` (`openMemory` in `runWebAndApiGeneration`); `platform/memory-store.ts:50-51` `ON CONFLICT … DO UPDATE` | No |
+| **Site-memory diff**: pages added, removed or changed (by structural fingerprint), endpoints added or removed, journeys no longer validating | Verified | `engine/memory/diff.ts:19-59` `diffKnowledge` (pure, deterministic); emitted as event `memory_changes` at `engine/memory/session.ts:121-124`; stored in `site_memory.changes_json` (`platform/knowledge/memory-store.ts:19,42-52`) | No |
+| The memory diff is produced only by **analysis (generation) jobs**, not validate runs. `site_memory` keeps only the latest row per origin (upsert), so there is no history of diffs | Verified | `engine/orchestrator.ts:466` (`openMemory` in `runWebAndApiGeneration`); `platform/knowledge/memory-store.ts:50-51` `ON CONFLICT … DO UPDATE` | No |
 | **Exploration reuse** skips sending unchanged pages to the model | Verified | `engine/memory/reuse.ts`; `ufp` in `engine/memory/types.ts:36-41` | Affects AI calls, not tests |
-| **OpenAPI diff** of two documents: breaking and non-breaking changes per operation (`GET /users/{}`) | Verified | `engine/contracts/diff.ts:124` `diffOpenApi`; route `POST /api/projects/:id/api-diff` (`platform/routes/contracts.ts:38`) | No |
-| **Observed API drift**: per-job snapshot of statuses and response shapes per operation, last 20 kept, diff between snapshots | Verified | `platform/drift-store.ts:7-21,46-64` `recordObservations`, `:87-100` `apiChanges`; `engine/contracts/drift.ts:258` `diffSnapshots`; route `GET /api/projects/:id/api-changes` (`platform/routes/contracts.ts:50`) | No |
-| A drift snapshot from a run of only **some** API tests is marked `complete = 0`, so a missing operation proves nothing | Verified | `platform/drift-store.ts:31-39` `coversAllApiTests` | Relevant: selective runs weaken drift (see D4) |
-| **Phase 1 model diff** (pages and workflows added or removed between model versions) | Verified (code), Missing (data) | `engine/intel/model.ts:155-174` `diffModels`; `app_model_versions.diff_json` (`platform/app-intel-store.ts:14-26`); not populated | No |
+| **OpenAPI diff** of two documents: breaking and non-breaking changes per operation (`GET /users/{}`) | Verified | `engine/contracts/diff.ts:124` `diffOpenApi`; route `POST /api/projects/:id/api-diff` (`platform/quality/contracts-routes.ts:38`) | No |
+| **Observed API drift**: per-job snapshot of statuses and response shapes per operation, last 20 kept, diff between snapshots | Verified | `platform/quality/drift-store.ts:7-21,46-64` `recordObservations`, `:87-100` `apiChanges`; `engine/contracts/drift.ts:258` `diffSnapshots`; route `GET /api/projects/:id/api-changes` (`platform/quality/contracts-routes.ts:50`) | No |
+| A drift snapshot from a run of only **some** API tests is marked `complete = 0`, so a missing operation proves nothing | Verified | `platform/quality/drift-store.ts:31-39` `coversAllApiTests` | Relevant: selective runs weaken drift (see D4) |
+| **Phase 1 model diff** (pages and workflows added or removed between model versions) | Verified (code), Missing (data) | `engine/intel/model.ts:155-174` `diffModels`; `app_model_versions.diff_json` (`platform/knowledge/app-intel-store.ts:14-26`); not populated | No |
 
 ### A5. Test-to-module (test → surface) relationships
 
 | Relationship | Label | Evidence |
 |---|---|---|
 | Test → pages it **declares**: `navigate` steps (`url`) | Verified | `engine/spec/schema.ts:290` |
-| Test → screens and transitions: `coverWithTests` walks navigate, click and url-assert steps over the screen map. The map is built during analysis and saved inside the app model (`applications.app_model_json`) | Verified | `engine/screenmap/map.ts:216-246`; built at `engine/orchestrator.ts:448`, covered at `:938-941`; saved by `platform/repo-sink.ts:65` → `platform/repo.ts:446` |
+| Test → screens and transitions: `coverWithTests` walks navigate, click and url-assert steps over the screen map. The map is built during analysis and saved inside the app model (`applications.app_model_json`) | Verified | `engine/screenmap/map.ts:216-246`; built at `engine/orchestrator.ts:448`, covered at `:938-941`; saved by `platform/runs/repo-sink.ts:65` → `platform/repo.ts:446` |
 | `startPath` exists on the **Scenario** (plan), not on the stored `TestSpec`. A test's first page comes from its first `navigate` step | Verified | `engine/spec/schema.ts:553` (Scenario) vs `:507-541` (TestSpec) |
 | Test → endpoints it **declares**: API `request` steps (`method`, `path`) | Verified | `engine/spec/schema.ts:409-420` |
 | Test → endpoints it **called** (API tests): the generated script attaches `responses` (method, path, status). The runner returns them in `ScriptRun.responses` | Verified | `engine/generators/api.ts:32-36`; `engine/validation/runner.ts:89,751` |
-| …but they are **not stored per test execution**. `recordExecution` folds them into the job-wide `api_snapshots` row, and `test_executions` has no endpoint column | Verified (gap) | `platform/repo-sink.ts:164-180`; `test_executions` columns at `platform/pg/baseline.sql:192-207` |
+| …but they are **not stored per test execution**. `recordExecution` folds them into the job-wide `api_snapshots` row, and `test_executions` has no endpoint column | Verified (gap) | `platform/runs/repo-sink.ts:164-180`; `test_executions` columns at `platform/db/pg-baseline.sql:192-207` |
 | Test → endpoints it **called** (UI tests): the evidence recorder logs every request (method, path, status, step) but attaches it only when the test fails, unless `AITP_EVIDENCE=always`. It is capped at 300 requests, with successful ones dropped first | Verified (gap) | `engine/evidence/capture.ts:24-29,181-215,273-276`; switch passed at `engine/validation/runner.ts:519-520` |
 | Test → journey: `spec.source.journey` is set by web authoring. Memory journeys carry `priority` (critical, high, medium, low) and `pages` | Verified | `engine/web/author.ts:734-739`; `engine/memory/types.ts:46-56` |
-| Test → requirement: `requirement_links` (many to many). Requirements have `priority` and `updated_at`. Specs also carry `source.requirements` | Verified | `platform/pg/baseline.sql:1350-1363` (links), `:602-618` (requirements); `engine/spec/schema.ts:536-537`; coverage `platform/requirement-store.ts:8-10` |
-| Test → own priority, type, suite, tags | Verified | `test_cases.priority`, `spec.tags` (`platform/pg/baseline.sql:126-146`; `engine/spec/schema.ts:521-530`) |
+| Test → requirement: `requirement_links` (many to many). Requirements have `priority` and `updated_at`. Specs also carry `source.requirements` | Verified | `platform/db/pg-baseline.sql:1350-1363` (links), `:602-618` (requirements); `engine/spec/schema.ts:536-537`; coverage `platform/cases/requirement-store.ts:8-10` |
+| Test → own priority, type, suite, tags | Verified | `test_cases.priority`, `spec.tags` (`platform/db/pg-baseline.sql:126-146`; `engine/spec/schema.ts:521-530`) |
 | Test → workflow (Phase 1): `ScenarioSchema.covers {pages, endpoints, rules}` + `testCaseId`; `WorkflowStepSchema {page, endpoint}` | Verified (types), Missing (data) | `engine/intel/model.ts:78-90,121-136` |
 | Test → source module | Missing | nothing |
 
@@ -95,13 +95,13 @@ Labels: **Verified** (read in current code), **Partial** (exists but does not do
 
 | Claim | Label | Evidence |
 |---|---|---|
-| Per-execution history: status, attempt, script, job, environment, variant, test version | Verified | `test_executions` (`platform/pg/baseline.sql:192-211`) |
-| Run summaries per job with per-test results and a diff against what was known before (newly failing, fixed, still failing, flaky passes). A smaller run does not erase one test's history | Verified | `platform/trends.ts:93-125` `collectResults`, `:127-133` `knownBefore`, `:141-158` `diffRuns`; `run_summaries` (`platform/pg/baseline.sql:333-352`) |
-| Flakiness: flips, flip rate and flaky passes per test over a window | Verified | `platform/trends.ts:385` `detectFlaky`; `engine/quarantine/rules.ts:88-93` `FlakyEvidence` |
-| Last 20 executions of the current script per test | Verified | `platform/quarantine-store.ts:120-146` `recentExecutions` |
-| Quarantine gate (quarantined tests do not fail a run); check-family and consistently failing tests are never eligible | Verified | `platform/quarantine-store.ts:148`; `engine/quarantine/rules.ts:62,106,130-139` |
-| A commit can be joined to results: `trigger_runs.job_id` → `test_executions.job_id`. `run_summaries` itself has no commit column | Verified | `platform/trigger-store.ts:24-33`; `platform/pg/baseline.sql:333-352` |
-| Security findings with identity across runs (`fingerprint`), `location` (URL or path), first and last seen, sightings | Verified | `security_findings` (`platform/pg/baseline.sql:1231-1261`), `security_finding_sightings` (`:1276`) |
+| Per-execution history: status, attempt, script, job, environment, variant, test version | Verified | `test_executions` (`platform/db/pg-baseline.sql:192-211`) |
+| Run summaries per job with per-test results and a diff against what was known before (newly failing, fixed, still failing, flaky passes). A smaller run does not erase one test's history | Verified | `platform/quality/trends.ts:93-125` `collectResults`, `:127-133` `knownBefore`, `:141-158` `diffRuns`; `run_summaries` (`platform/db/pg-baseline.sql:333-352`) |
+| Flakiness: flips, flip rate and flaky passes per test over a window | Verified | `platform/quality/trends.ts:385` `detectFlaky`; `engine/quarantine/rules.ts:88-93` `FlakyEvidence` |
+| Last 20 executions of the current script per test | Verified | `platform/quality/quarantine-store.ts:120-146` `recentExecutions` |
+| Quarantine gate (quarantined tests do not fail a run); check-family and consistently failing tests are never eligible | Verified | `platform/quality/quarantine-store.ts:148`; `engine/quarantine/rules.ts:62,106,130-139` |
+| A commit can be joined to results: `trigger_runs.job_id` → `test_executions.job_id`. `run_summaries` itself has no commit column | Verified | `platform/automation/trigger-store.ts:24-33`; `platform/db/pg-baseline.sql:333-352` |
+| Security findings with identity across runs (`fingerprint`), `location` (URL or path), first and last seen, sightings | Verified | `security_findings` (`platform/db/pg-baseline.sql:1231-1261`), `security_finding_sightings` (`:1276`) |
 | History is not used to choose or order tests anywhere | Verified (gap) | no reader of `detectFlaky`, `issue_links` or `run_summaries` in `runbook-runner.ts`, `trigger-services.ts`, `scheduler.ts` |
 
 ### A7. Application and workflow relationships
@@ -110,17 +110,17 @@ Labels: **Verified** (read in current code), **Partial** (exists but does not do
 |---|---|---|
 | Journeys (name, priority, pages, validated scenario titles) in site memory | Verified | `engine/memory/types.ts:46-56` |
 | Screen map (screens as URL patterns, transitions, which are covered) | Verified | `engine/screenmap/map.ts:29-84,161,294` |
-| Phase 1 workflows, entities, relationships and rules with evidence: schema and store exist, generation does not fill them yet. `WorkflowSchema` has **no priority or criticality field** | Verified | `engine/intel/model.ts:80-90`; `platform/app-intel-store.ts` |
+| Phase 1 workflows, entities, relationships and rules with evidence: schema and store exist, generation does not fill them yet. `WorkflowSchema` has **no priority or criticality field** | Verified | `engine/intel/model.ts:80-90`; `platform/knowledge/app-intel-store.ts` |
 
 ### A8. Selection today
 
 | Path | What it selects | Evidence |
 |---|---|---|
-| Deploy trigger (plain) | all runnable tests | `platform/trigger-services.ts:184` |
-| Runbook "run tests" step | `all`, or test ids, suite, tag, type, intersected with runnable, minus load checks and (optionally) mobile | `platform/runbook-runner.ts:156-180` `selectTests` |
-| Manual run | chosen test ids | `platform/routes/runs.ts:20,39-62` |
-| CI validation route | every executable non-mobile, non-desktop test | `platform/routes/integrations.ts:200-228` |
-| Schedules | through runbooks or all runnable tests | `platform/scheduler.ts:43` `runnableTestIds` |
+| Deploy trigger (plain) | all runnable tests | `platform/automation/trigger-services.ts:184` |
+| Runbook "run tests" step | `all`, or test ids, suite, tag, type, intersected with runnable, minus load checks and (optionally) mobile | `platform/automation/runbook-runner.ts:156-180` `selectTests` |
+| Manual run | chosen test ids | `platform/runs/routes.ts:20,39-62` |
+| CI validation route | every executable non-mobile, non-desktop test | `platform/issues/routes.ts:200-228` |
+| Schedules | through runbooks or all runnable tests | `platform/automation/scheduler.ts:43` `runnableTestIds` |
 
 ---
 
@@ -150,7 +150,7 @@ a filename or a title. (Proposed)
 | Endpoint | `METHOD /path/{}` | `engine/contracts/drift.ts:175-190` `templatePath`, `operationKey`; `engine/contracts/diff.ts:33` `template` | Verified (normaliser) |
 | Screen | URL pattern (`/course/{slug}`) | `engine/discovery/crawler.ts` `urlPattern`; `engine/screenmap/map.ts` `ScreenIndex` | Verified (normaliser) |
 | Journey | lower-cased trimmed name | `engine/memory/diff.ts:12` `jkey` | Verified |
-| Requirement | `ref_key` | `requirements.ref_key` (`platform/pg/baseline.sql:606,618`) | Verified |
+| Requirement | `ref_key` | `requirements.ref_key` (`platform/db/pg-baseline.sql:606,618`) | Verified |
 | Workflow (Phase 1) | `Workflow.id` | `engine/intel/model.ts:80` | Verified (types) |
 
 Both sides of the drift and OpenAPI diffs already use the same operation key (`GET /users/{}`), so endpoint changes and test endpoints can
@@ -212,7 +212,7 @@ evidence:
      a `pages/` directory) is a convention declared by the framework, so it may be used only when the project explicitly names its
      framework. It must never be guessed from a filename. (Proposed, later)
 3. **Changed files → tests directly**: only for **imported** Playwright tests, whose own files changed. This is already detected by
-   `GitImportService.check` (`platform/git-import-service.ts:318-340`). (Verified)
+   `GitImportService.check` (`platform/git-import/service.ts:318-340`). (Verified)
 
 **Not proposed**: an AI-built dependency graph of the customer's code. Nothing in the black-box chain needs it. The endpoint and screen
 items above are already what tests touch, and an AI graph cannot be explained or verified per edge. It would be justified only if, after
@@ -297,13 +297,13 @@ Small steps, each shippable alone. Steps 1 to 5 need no migration and do not cha
 | 1 | **Static coverage extractor** (pure): `coverageOf(spec, screenIndex?) → {endpoints[], screens[], journey?, requirements[]}` with provenance `declared` | `engine/selection/coverage.ts`; reuse `contracts/drift.ts` `operationKey`, `screenmap/map.ts` (export a per-test variant of `coverWithTests`; leave the existing function unchanged) | Unit tests: API spec → `POST /orders/{}`; web spec with navigate + click → screen keys; `/users/42` and `/users/{id}` give the same key (settles the B2 suspicion); no I/O; `screenmap/map.ts` existing tests still pass |
 | 2 | **Selector** (pure): `select(pool, edges, change, facts, opts) → {mode, selected[{testId, score, reasons[]}], notSelected[], uncovered[], fallback?}` | `engine/selection/select.ts` | Unit tests for each rule in C2: empty change → fallback all; unknown coverage → selected; flaky only changes order; deterministic order; every selected test has at least one reason; a test with no hits and known coverage is not selected |
 | 3 | **Facts adapter** (read-only): last result, fails in 20, flaky, open issue links, quarantine, requirement `updated_at` vs last run, latest memory `changes_json`, latest `apiChanges` | `platform/selection-facts.ts` (reads `trends.ts`, `quarantine-store.ts`, `memory-store.ts`, `drift-store.ts`, `requirement-store.ts`; no writes) | Integration test on a seeded DB: facts match hand-computed values; no table written |
-| 4 | **Preview route**: `POST /api/projects/:id/selection/preview` body `{changes?, openapi?, since?}` → the selector output; nothing queued | `platform/routes/selection.ts`; one line in `platform/routes/index.ts`; permission in `platform/auth/roles.ts` | Same access as runs; returns reasons; with no input returns `mode: all`; no job row is created |
-| 5 | **Opt-in on runs**: `TriggerRunBody.select` + `changes`; runbook `scope.impacted`; CLI `--select impacted`. The selection (reasons, uncovered, fallback) is saved in `JobOptions.selection` (JSON in `options_json`, no schema change) | `platform/trigger-services.ts`, `platform/runbook-runner.ts` (`selectTests`), runbook schema, `cli/args.ts`, `cli/run.ts` | Without the new fields, `testIds` is byte-identical to today (regression test on both paths); with `impacted`, `testIds` = selector output; callback and status include `selection.count` and `fallback` |
+| 4 | **Preview route**: `POST /api/projects/:id/selection/preview` body `{changes?, openapi?, since?}` → the selector output; nothing queued | `platform/selection/routes.ts`; one line in `platform/routes/index.ts`; permission in `platform/auth/roles.ts` | Same access as runs; returns reasons; with no input returns `mode: all`; no job row is created |
+| 5 | **Opt-in on runs**: `TriggerRunBody.select` + `changes`; runbook `scope.impacted`; CLI `--select impacted`. The selection (reasons, uncovered, fallback) is saved in `JobOptions.selection` (JSON in `options_json`, no schema change) | `platform/automation/trigger-services.ts`, `platform/automation/runbook-runner.ts` (`selectTests`), runbook schema, `cli/args.ts`, `cli/run.ts` | Without the new fields, `testIds` is byte-identical to today (regression test on both paths); with `impacted`, `testIds` = selector output; callback and status include `selection.count` and `fallback` |
 | 6 | **Run page "Why these tests"**: reasons, not-run list, uncovered changes with "Explore this page" | `web/src/features/runs/*` | Selected and not-run lists render from `options.selection`; full runs show "Full regression" |
-| 7 | **Observed coverage store**: per execution, the set of operation keys called (API: `run.responses`; UI: same-origin fetch/XHR from the network log) | migration (new slot after Phase 1's 62) `test_execution_endpoints(execution_id, op_key)` or a JSON column; `platform/repo-sink.ts` `recordExecution` (one added call, never throws, like `recordObservations`) | Values never stored, only `METHOD /templated/path`; bounded (≤300 per execution); failure to record never affects a job; edges age out when the script hash changes |
-| 8 | **Post-run widening**: after an impacted run, compare this run's drift with the previous complete snapshot; list changed endpoints no selected test covered and offer "run the N tests that cover them" | `platform/selection-facts.ts`, `platform/trends.ts` (summary field only) | A seeded change on an uncovered endpoint is reported; nothing is started automatically |
+| 7 | **Observed coverage store**: per execution, the set of operation keys called (API: `run.responses`; UI: same-origin fetch/XHR from the network log) | migration (new slot after Phase 1's 62) `test_execution_endpoints(execution_id, op_key)` or a JSON column; `platform/runs/repo-sink.ts` `recordExecution` (one added call, never throws, like `recordObservations`) | Values never stored, only `METHOD /templated/path`; bounded (≤300 per execution); failure to record never affects a job; edges age out when the script hash changes |
+| 8 | **Post-run widening**: after an impacted run, compare this run's drift with the previous complete snapshot; list changed endpoints no selected test covered and offer "run the N tests that cover them" | `platform/selection-facts.ts`, `platform/quality/trends.ts` (summary field only) | A seeded change on an uncovered endpoint is reported; nothing is started automatically |
 | 9 | **Phase 1 edges**: read `Scenario.covers` and `Workflow.steps[].endpoint/page` from the latest model version once Phase 1 fills it; add a workflow priority field there if Phase 1 accepts it | `platform/selection-facts.ts`; `engine/intel/model.ts` (Phase 1 owns it) | Edges carry `modelled` provenance and `sourceType`; inferred items are never the only reason for skipping a test |
-| 10 (later) | **Repository connection**: changed files by blob comparison of two commits; changed endpoints from an OpenAPI document generated at each commit; route-declaration parsing after that | `platform/git-checkout.ts` (one new method), `platform/selection-repo.ts` | Changed-file list equals `git diff --name-status A B` on fixture repositories; no file contents kept; a filename alone never creates an edge |
+| 10 (later) | **Repository connection**: changed files by blob comparison of two commits; changed endpoints from an OpenAPI document generated at each commit; route-declaration parsing after that | `platform/git-import/checkout.ts` (one new method), `platform/selection-repo.ts` | Changed-file list equals `git diff --name-status A B` on fixture repositories; no file contents kept; a filename alone never creates an edge |
 
 Complexity: steps 1-4 small (S, about 2-3 days with tests), step 5 S-M, step 6 S, step 7 M (migration + evidence dependency),
 step 8 S, step 9 S once Phase 1 data exists, step 10 M-L.
@@ -329,16 +329,16 @@ step 8 S, step 9 S once Phase 1 data exists, step 10 M-L.
 | 4 preview route | Yes | No | No | No | No | No | Phase 1 and others edit `routes/index.ts` and `auth/roles.ts` (one-line merges) |
 | 5 opt-in on runs | Yes | No | No | No | No (bench drives the API without `select`) | Only when opted in | WS1 (if it hardens `trigger-services.ts` / trigger body), WS2 (if it changes `runbook-runner.ts` `selectTests` or `scheduler.ts` `runnableTestIds`) |
 | 6 run page | Yes | No | No | No | No | No | WS3 (run/evidence views in `web/src/features/runs`) |
-| 7 observed coverage | Schema slot after 62 | Ordering only (slot numbering in `db.ts`, `pg/baseline.sql`) | No | No | No | No (write-only side store) | **WS3**: the per-action network log is the UI source; both touch `engine/evidence/capture.ts`, `engine/validation/runner.ts`, `platform/repo-sink.ts`. Build one shared per-execution request summary, not two |
+| 7 observed coverage | Schema slot after 62 | Ordering only (slot numbering in `db.ts`, `db/pg-baseline.sql`) | No | No | No | No (write-only side store) | **WS3**: the per-action network log is the UI source; both touch `engine/evidence/capture.ts`, `engine/validation/runner.ts`, `platform/runs/repo-sink.ts`. Build one shared per-execution request summary, not two |
 | 8 post-run widening | Yes | No | No | No | No | No | WS3 (run summary fields) |
 | 9 Phase 1 edges | No | Yes (`app_model_versions`) | Yes | No | No | No | Phase 1 owns `engine/intel/model.ts` |
-| 10 repository | Yes | No | No | No | No | No | WS1 (git safety in `git-checkout.ts`, outbound guards) |
+| 10 repository | Yes | No | No | No | No | No | WS1 (git safety in `git-import/checkout.ts`, outbound guards) |
 
-Shared files (merge-conflict watch list): `platform/db.ts` and `platform/pg/baseline.sql` (migration slots; Phase 1 holds slot 62,
-uncommitted), `platform/routes/index.ts` and `platform/auth/roles.ts` (Phase 1 modified, uncommitted), `platform/repo-sink.ts`
+Shared files (merge-conflict watch list): `platform/db/db.ts` and `platform/db/pg-baseline.sql` (migration slots; Phase 1 holds slot 62,
+uncommitted), `platform/routes/index.ts` and `platform/auth/roles.ts` (Phase 1 modified, uncommitted), `platform/runs/repo-sink.ts`
 (`recordExecution`: WS3 evidence and this step 7), `engine/evidence/capture.ts` and `engine/validation/runner.ts` (WS3, WS2),
-`platform/trigger-services.ts` and `platform/runbook-runner.ts` (WS1/WS2 and step 5), `platform/scheduler.ts` (`runnableTestIds`, WS2),
-`platform/trends.ts` (WS2 flakiness, step 8), `engine/intel/model.ts` (Phase 1 only).
+`platform/automation/trigger-services.ts` and `platform/automation/runbook-runner.ts` (WS1/WS2 and step 5), `platform/automation/scheduler.ts` (`runnableTestIds`, WS2),
+`platform/quality/trends.ts` (WS2 flakiness, step 8), `engine/intel/model.ts` (Phase 1 only).
 
 Recommended order: 1 → 2 → 3 → 4 (all new files, can start now) → 5 after WS1/WS2 have landed their trigger and runbook changes →
 7 together with WS3's network-log work, after Phase 1's slot 62 is committed → 6, 8 → 9 when Phase 1 fills the model → 10 only if
@@ -355,5 +355,5 @@ post-run widening shows measured misses.
   `trendsFor` (`trends.ts:277`). Per-test history is safe (`trends.ts:136-140`), but the project pass-rate chart should mark or filter
   selective runs. Needs checking in the dashboard before step 5 ships.
 - **Phase 1 benchmark**: none of the steps touch generation, repair, prompts, eval or runner behaviour. The benchmark calls the platform
-  API without `select`, so steps 1-8 cannot change its results. Do not modify `routes/index.ts`, `roles.ts`, `db.ts` or `baseline.sql`
+  API without `select`, so steps 1-8 cannot change its results. Do not modify `routes/index.ts`, `roles.ts`, `db.ts` or `pg-baseline.sql`
   until Phase 1's uncommitted hunks in those files are committed. (Verified: those files are modified in the working tree)

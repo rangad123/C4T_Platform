@@ -61,7 +61,7 @@ export const checks: Topic[] = [
         words: ["page-health", "finding"],
         related: ["accessibility", "security-checks", "speed-checks"],
         keywords: ["broken links", "404", "console errors", "javascript errors", "http content", "mixed content", "page title", "not found"],
-        moreDoc: "docs/features/checks.md",
+        moreDoc: "docs/features/checks/checks.md",
     },
     {
         id: "phone-quality",
@@ -81,7 +81,7 @@ export const checks: Topic[] = [
         words: ["finding", "needs-a-look", "severity"],
         related: ["explore-phone-app", "phones-and-emulators", "accessibility"],
         keywords: ["crash", "anr", "not responding", "freeze", "logcat", "start-up time", "cold start", "touch target", "content description", "talkback"],
-        moreDoc: "docs/features/phone-quality-checks.md",
+        moreDoc: "docs/features/phone/phone-quality-checks.md",
     },
     {
         id: "speed-checks",
@@ -102,7 +102,7 @@ export const checks: Topic[] = [
         words: ["finding", "load-check"],
         related: ["load-check", "page-health", "overview"],
         keywords: ["performance", "slow", "speed", "load time", "lighthouse", "page size", "fast", "web vitals"],
-        moreDoc: "docs/features/performance.md",
+        moreDoc: "docs/features/checks/performance.md",
     },
     {
         id: "load-check",
@@ -123,7 +123,7 @@ export const checks: Topic[] = [
         words: ["load-check", "api", "production"],
         related: ["speed-checks", "api-tests", "environments"],
         keywords: ["load test", "stress", "many users", "concurrent", "capacity", "performance", "10 users", "pressure"],
-        moreDoc: "docs/features/load-testing.md",
+        moreDoc: "docs/features/checks/load-testing.md",
     },
     {
         id: "form-input-checks",
@@ -142,7 +142,7 @@ export const checks: Topic[] = [
         words: ["finding"],
         related: ["security-checks", "page-health", "accessibility"],
         keywords: ["form", "emoji", "long text", "special characters", "quotes", "empty field", "validation", "search box"],
-        moreDoc: "docs/features/input-checks.md",
+        moreDoc: "docs/features/checks/input-checks.md",
     },
     {
         id: "security-checks",
@@ -200,7 +200,7 @@ export const checks: Topic[] = [
         words: ["drift", "api", "alert"],
         related: ["api-contract", "api-tests", "alerts"],
         keywords: ["api changed", "field removed", "breaking change", "drift", "schema change", "response changed", "compare runs", "api diff"],
-        moreDoc: "docs/features/api-drift.md",
+        moreDoc: "docs/features/checks/api-drift.md",
     },
     {
         id: "api-contract",
@@ -218,7 +218,7 @@ export const checks: Topic[] = [
         words: ["contract", "openapi", "finding"],
         related: ["api-changes", "api-tests", "security-checks"],
         keywords: ["openapi", "swagger", "documentation", "contract", "schema", "wrong type", "missing field", "api docs"],
-        moreDoc: "docs/features/contracts.md",
+        moreDoc: "docs/features/checks/contracts.md",
     },
     {
         id: "access-control-checks",
@@ -235,7 +235,7 @@ export const checks: Topic[] = [
         words: ["test-account", "finding", "severity"],
         related: ["test-accounts", "security-checks", "compliance"],
         keywords: ["admin page", "permissions", "roles", "who can open", "authorization", "broken access control", "privileges", "user vs admin"],
-        moreDoc: "docs/features/role-aware-checks.md",
+        moreDoc: "docs/features/checks/role-aware-checks.md",
     },
     {
         id: "ai-screen-review",
@@ -255,7 +255,7 @@ export const checks: Topic[] = [
         words: ["ai-screen-review", "finding"],
         related: ["visual-changes", "accessibility", "page-health"],
         keywords: ["vision", "screenshot review", "overlap", "cut off", "broken image", "ai look", "layout bug", "looks wrong"],
-        moreDoc: "docs/features/vision-judgement.md",
+        moreDoc: "docs/features/ai/vision-judgement.md",
     },
     {
         id: "database-checks",
@@ -272,7 +272,7 @@ export const checks: Topic[] = [
         words: ["api-token"],
         related: ["api-tests", "test-data", "requirements-coverage"],
         keywords: ["database", "stored data", "probe", "data check", "saved", "records", "db", "persistence"],
-        moreDoc: "docs/features/database-checks.md",
+        moreDoc: "docs/features/checks/database-checks.md",
     },
     {
         id: "requirements-coverage",
@@ -293,7 +293,7 @@ export const checks: Topic[] = [
         words: ["exploration", "test"],
         related: ["explore-my-app", "compliance", "release-signoff"],
         keywords: ["requirements", "coverage", "user stories", "spec document", "traceability", "missing tests", "acceptance criteria", "forgotten"],
-        moreDoc: "docs/features/application-understanding.md",
+        moreDoc: "docs/features/exploration/application-understanding.md",
     },
     {
         id: "compliance",

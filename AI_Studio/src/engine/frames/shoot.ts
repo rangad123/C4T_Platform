@@ -89,7 +89,7 @@ export function fieldsToCover(fields: ReadonlyArray<CoverFacts>): number[] {
 // covering agree. Reading walks one field further, to tell a frame with more than MAX_FIELDS (no picture) from one with exactly as many.
 // The page-side code declares no helper function of its own (no `const f = () => …`, no `function f`): the platform and the runner
 // load the engine through tsx, which keeps function names by wrapping each such helper in a `__name(…)` call the page does not have
-// (tests/page-scripts-under-tsx.test.ts). Loops and inline callbacks only.
+// (tests/ci/page-scripts-under-tsx.test.ts). Loops and inline callbacks only.
 
 // ── covering secret fields ──────────────────────────────────────────────────
 

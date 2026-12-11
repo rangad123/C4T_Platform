@@ -1,4 +1,4 @@
-/** Types for deploy trigger tokens (the API shape lives in src/platform/routes/triggers.ts). */
+/** Types for deploy trigger tokens (the API shape lives in src/platform/automation/triggers-routes.ts). */
 export interface TriggerToken {
     id: string;
     label: string | null;

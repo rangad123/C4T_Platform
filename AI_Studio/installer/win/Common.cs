@@ -2,7 +2,7 @@
 //
 // Language level: the compiler that ships with Windows (csc 4.8) speaks C# 5 only, so no interpolated strings, no null-conditional dot and no expression-bodied members.
 //
-// Test-only environment variables (documented in docs/features/runner-installer.md; people never need them):
+// Test-only environment variables (documented in docs/features/runners/runner-installer.md; people never need them):
 //   AITP_NODE_DIST_URL                  base address of the Node.js downloads instead of https://nodejs.org/dist (plain http allowed then)
 //   AITP_INSTALLER_SKIP_NPM=1           do not run npm install
 //   AITP_INSTALLER_NODE_SEARCH_ONLY=a;b look for Node.js only in these folders (and in the private copy)
@@ -500,7 +500,7 @@ namespace AITestingRunner
         }
     }
     /// <summary>
-    /// The one-file download (round 49): the platform appends this download's kit to the program (src/platform/runner-installer.ts
+    /// The one-file download (round 49): the platform appends this download's kit to the program (src/platform/runner-kit/installer.ts
     /// buildInstallerExe). Layout: the program, a zip of the kit under one top folder, then 16 bytes: the zip's length (uint32 LE), the
     /// format (uint32 LE, 1) and the ASCII bytes "AITP-KIT". Setup unpacks the kit into a folder only this user can read and goes on as if it
     /// had been started from the unzipped folder. A file without the footer (an older zip download, the installed copy) is all program.

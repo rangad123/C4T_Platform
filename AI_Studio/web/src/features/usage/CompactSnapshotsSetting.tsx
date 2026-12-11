@@ -4,14 +4,14 @@ import { Button, Callout, Skeleton } from "../../components/ui";
 import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 
-/** GET/PUT /api/llm/compact-snapshots (platform/snapshot-settings.ts). */
+/** GET/PUT /api/llm/compact-snapshots (platform/ai/snapshot-settings.ts). */
 interface CompactSnapshotsAnswer {
     enabled: boolean;
     source: "app" | "environment" | "default";
     environment: boolean | null;
 }
 
-/** Settings, inside "How the AI works here": the switch for smaller page snapshots (docs/features/smaller-snapshots.md). */
+/** Settings, inside "How the AI works here": the switch for smaller page snapshots (docs/features/ai/smaller-snapshots.md). */
 export function CompactSnapshotsSetting() {
     const answer = useFetch<CompactSnapshotsAnswer>("/llm/compact-snapshots");
     const [busy, setBusy] = useState(false);

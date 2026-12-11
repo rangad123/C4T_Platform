@@ -7,8 +7,8 @@
  * Nothing secret is ever a label or a value.
  */
 import fs from "node:fs";
-import type { Db } from "../db.js";
-import { ONLINE_MS } from "../agent-store.js";
+import type { Db } from "../db/db.js";
+import { ONLINE_MS } from "../runners/agent-store.js";
 import { JOB_STATES } from "../repo.js";
 import { errorLineCount } from "./logger.js";
 

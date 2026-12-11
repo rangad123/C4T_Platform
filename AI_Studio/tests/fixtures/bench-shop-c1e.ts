@@ -1,6 +1,6 @@
 /**
  * Row 205: the bench-shop model and rules from the C1e candidate trial (bench-shop-c1e-model.json), as the job runner hands them to the
- * engine (platform/job-runner.ts appKnowledgeOf): usable rules, usable workflows without their pages, and the objective inputs.
+ * engine (platform/runs/job-runner.ts appKnowledgeOf): usable rules, usable workflows without their pages, and the objective inputs.
  */
 import { readFileSync } from "node:fs";
 import { objectiveInputsOf, usableRules, usableWorkflows, type AppKnowledge, type KnowledgeRule } from "../../src/engine/planning/planner.js";

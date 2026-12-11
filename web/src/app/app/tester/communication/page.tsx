@@ -1,7 +1,7 @@
 import { requireRole } from '@/lib/auth/session'
 import { serverFetchOrNull } from '@/lib/api/server'
-import { InboxList } from '@/components/admin/InboxList'
-import { MarkReadOnView } from '@/components/admin/MarkReadOnView'
+import { InboxList } from '@/components/admin/communication/InboxList'
+import { MarkReadOnView } from '@/components/admin/communication/MarkReadOnView'
 import {
   buildInboxItems,
   loadBroadcastReads,

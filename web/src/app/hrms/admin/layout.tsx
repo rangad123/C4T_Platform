@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { requireHrRole } from '@/lib/hrms/hr-session'
 import { HrSidebar, type HrSidebarSection } from '@/components/hrms/HrSidebar'
-import { AppShell } from '@/components/admin/AppShell'
+import { AppShell } from '@/components/admin/shell/AppShell'
 
 /**
  * No `title` here, deliberately — every page under `/admin/*` sets its own,

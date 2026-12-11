@@ -46,7 +46,7 @@ export const STATE_ORDER: Readiness[] = ["blocked", "needs-attention", "unknown"
 export const STATE_LABEL: Record<Readiness, string> = { blocked: "Blocked", "needs-attention": "Needs attention", unknown: "Unknown", ready: "Ready" };
 
 /**
- * What each readiness state means, in one or two sentences (the summary of src/platform/dashboard.ts READINESS_RULES; the full
+ * What each readiness state means, in one or two sentences (the summary of src/platform/quality/dashboard.ts READINESS_RULES; the full
  * rules are in "How readiness is decided"). Used where the rules are not in the answer, such as a release.
  */
 export const STATE_HELP: Record<Readiness, string> = {

@@ -7,7 +7,7 @@ import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { loadList, parsePage, pageHrefBuilder } from '@/lib/admin/list'
 import { formatDate, personName, searchTerm, titleCase, hasFilter } from '@/lib/admin/format'
 import { bugHref } from '@/lib/admin/bug-back'
-import { lastEditedColumn } from '@/components/admin/ProjectBugFilters'
+import { lastEditedColumn } from '@/components/bug-tracker/ProjectBugFilters'
 import type { TableColumn } from '@/components/ds/admin/Table'
 import { BUG_SEVERITIES, BUG_STATUSES } from '@/lib/domain/enums'
 

@@ -9,7 +9,7 @@ name: Deploy AI Studio
 # the box is small and shared with crowd4test.com. The finished files are copied
 # over with the same SSH secrets, and deploy.sh puts them in place.
 #
-# Signing (docs/features/runner-updates.md, runner-installer.md): each step runs
+# Signing (docs/features/runners/runner-updates.md, runner-installer.md): each step runs
 # only when its secrets are set, and says so in the log when they are not.
 #   RUNNER_UPDATE_SIGNING_KEY  signs the runner update (Ed25519). Without it no
 #                              runner is offered an update; people download new
@@ -101,7 +101,7 @@ jobs:
         working-directory: AI_Studio
     env:
       # The complete downloads (own Node.js and test tools): Mac on both processors, and Linux on Intel or AMD. About 60 MB each. None for
-      # Windows: its installer installs the test tools itself, and its plain files fallback never carries them (routes/runner-kits.ts).
+      # Windows: its installer installs the test tools itself, and its plain files fallback never carries them (runner-kit/routes.ts).
       RUNNER_TARGETS: mac-arm64,mac-x64,linux-x64
     steps:
       - uses: actions/checkout@v4

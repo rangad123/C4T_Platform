@@ -1,5 +1,5 @@
 /**
- * Records the accessibility snapshots the smaller-snapshot tests read (tests/snapshot-compact.test.ts), from a real Chromium on the
+ * Records the accessibility snapshots the smaller-snapshot tests read (tests/engine/recorder/snapshot-compact.test.ts), from a real Chromium on the
  * sample app (examples/sample-app) and on the catalog fixture (tests/fixtures/snapshot-catalog.ts). Rerun after a Playwright upgrade:
  *
  *   node scripts/with-lock.mjs browser -- node node_modules/tsx/dist/cli.mjs tests/fixtures/snapshots/record.ts

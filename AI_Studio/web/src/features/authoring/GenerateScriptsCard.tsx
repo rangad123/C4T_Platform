@@ -18,7 +18,7 @@ import { useReadiness } from "../runners/my-runner";
 import "../manual/manual.css";
 import "./authoring.css";
 
-/** POST /api/projects/:id/manual-cases/generate-scripts (src/platform/routes/generate-scripts.ts). */
+/** POST /api/projects/:id/manual-cases/generate-scripts (src/platform/cases/generate-scripts-routes.ts). */
 type SkipReason = "manual" | "has-script" | "not-found" | "later" | "ai-failed" | "refused";
 interface GenerateAnswer {
     /** What the AI writes: text steps (web and API) or phone tests (Android). Absent from older servers. */
@@ -26,16 +26,16 @@ interface GenerateAnswer {
     created: Array<{ caseId: string; testId: string; key: string }>;
     skipped: Array<{ caseId: string; reason: SkipReason; detail: string }>;
     eligible?: string[];
-    /** Web: the scripts are built one case after the other in a real browser, from this job on (src/platform/case-scripts.ts). */
+    /** Web: the scripts are built one case after the other in a real browser, from this job on (src/platform/cases/scripts.ts). */
     started?: { jobId: string; caseIds: string[] };
     /** Set when the project's AI model is not one of this person's own and their default AI was used (components/AiModelNote.tsx). */
     aiNote?: string;
 }
-/** What the endpoint answers for an iOS-only project and an Android one without its app (src/platform/routes/generate-scripts.ts), said before the click. */
+/** What the endpoint answers for an iOS-only project and an Android one without its app (src/platform/cases/generate-scripts-routes.ts), said before the click. */
 export const IOS_PROJECT = "The AI writes phone test scripts for Android apps only for now. This project tests an iOS app: write its scripts by hand or import them.";
 export const NO_APP_FOR_SCRIPTS = "This project has no Android app yet, and a phone test script is saved for the app it tests. Add the app under Settings, Mobile app, then generate the test scripts.";
 export const NO_ADDRESS_FOR_SCRIPTS = "This project has no application address yet, and a test script is saved for the address it tests. Add the address in Settings → General, then generate the test scripts.";
-/** How a web script is made from a test case: as Test scripts, Describe it makes one (src/platform/case-scripts.ts). */
+/** How a web script is made from a test case: as Test scripts, Describe it makes one (src/platform/cases/scripts.ts). */
 const BUILT_LIVE = "The AI does each test case's steps in a real browser on the application, signed in with the project's sign-in, and keeps the steps that worked and checks what the page really shows. The scripts are not run: you run them with Run when you are ready.";
 const ON_DEVICE = "The AI has not seen the app: it finds each button and field by its visible text or accessibility label, so check each script on the device before approving it.";
 

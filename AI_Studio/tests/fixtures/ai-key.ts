@@ -1,8 +1,8 @@
 /**
- * Since round 57 a signed-in person's AI work uses their own chosen key, never the server's (docs/features/ai-keys.md). Tests whose people
+ * Since round 57 a signed-in person's AI work uses their own chosen key, never the server's (docs/features/ai/ai-keys.md). Tests whose people
  * do AI work give each of them a personal key on the test's stand-in provider, chosen, as a person would in Settings, AI keys.
  */
-import { aiConfigStore } from "../../src/platform/ai-config.js";
+import { aiConfigStore } from "../../src/platform/ai/config.js";
 import type { Platform } from "../../src/platform/bootstrap.js";
 
 export async function givePersonalKeys(platform: Pick<Platform, "sql" | "config">, personIds: readonly string[], ai: { baseUrl: string; model: string; apiKey?: string }): Promise<void> {

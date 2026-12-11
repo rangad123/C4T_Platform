@@ -1,6 +1,6 @@
 /**
  * The web's copy of the shared report model (src/platform/reports/agent-report.ts, types only: the web does not import server files).
- * Keep it identical to the server file's type block; tests/agent-report-html-unit.test.ts fails when they differ.
+ * Keep it identical to the server file's type block; tests/platform/reports/agent-report-html-unit.test.ts fails when they differ.
  */
 import type { AgentId } from "../../testing-agents/testing-agents";
 

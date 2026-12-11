@@ -1,4 +1,4 @@
-/** Types, wording and the editor's draft model for runbooks (see src/platform/routes/runbooks.ts and src/engine/runbook/schema.ts). */
+/** Types, wording and the editor's draft model for runbooks (see src/platform/automation/runbooks-routes.ts and src/engine/runbook/schema.ts). */
 import type { Tone } from "../../lib/labels";
 
 export type StepType = "run" | "analyze" | "condition" | "notify" | "wait";
@@ -101,7 +101,7 @@ export interface RunbookList {
 
 // ── wording ─────────────────────────────────────────────────────────────────
 
-/** `help`: what the status means, from finalStatus (src/engine/runbook/flow.ts) and the runner (src/platform/runbook-runner.ts). */
+/** `help`: what the status means, from finalStatus (src/engine/runbook/flow.ts) and the runner (src/platform/automation/runbook-runner.ts). */
 export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone; help: string }> = {
     running: { label: "Running", tone: "info", help: "The steps are going now, one at a time." },
     passed: { label: "Passed", tone: "success", help: "It reached the end, or a step ended it early on purpose, and no step failed." },

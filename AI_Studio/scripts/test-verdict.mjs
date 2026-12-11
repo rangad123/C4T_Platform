@@ -1,4 +1,4 @@
-// The release gate's rules, as pure functions (tests/test-run-unit.test.ts checks them). Used by scripts/test-run.mjs.
+// The release gate's rules, as pure functions (tests/ci/test-run-unit.test.ts checks them). Used by scripts/test-run.mjs.
 
 /** Per file from vitest's JSON results: duration, counts, failed test names, and an error outside the tests (a hook, an import). */
 export function filesOf(results, rel) {

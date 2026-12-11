@@ -1,4 +1,4 @@
-// A tiny stand-in benchmark app for tests/bench-controller.test.ts (the benchmark apps' interface: BENCH_DEFECTS, BENCH_RESET_TOKEN,
+// A tiny stand-in benchmark app for tests/eval/bench-controller.test.ts (the benchmark apps' interface: BENCH_DEFECTS, BENCH_RESET_TOKEN,
 // POST /__bench/reset). Three behaviours, chosen so the result is known in advance with a scripted model:
 //   SI-1  the shop page's item list request fails (HTTP 500)        → page health finds it, only with SI-1 on: confirmed
 //   SI-2  the home page shows a wrong total                         → nothing checks it: missed

@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requireRole } from '@/lib/auth/session'
 import { serverFetchOrNull } from '@/lib/api/server'
-import { Topbar } from '@/components/admin/Topbar'
+import { Topbar } from '@/components/admin/shell/Topbar'
 import { KpiCard } from '@/components/admin/KpiCard'
 import { Panel } from '@/components/admin/Panel'
 import { DescriptionList } from '@/components/admin/DescriptionList'

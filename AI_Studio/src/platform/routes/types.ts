@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Platform } from "../bootstrap.js";
 import type { JobRow, Repo } from "../repo.js";
-import type { Row } from "../db.js";
+import type { Row } from "../db/db.js";
 
 /** Everything a feature's route module needs from the core server (kept small and stable on purpose). */
 export interface RouteCtx {

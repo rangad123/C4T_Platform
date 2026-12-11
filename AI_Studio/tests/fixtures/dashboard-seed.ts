@@ -6,7 +6,7 @@ import { defaultFramework } from "../../src/engine/generators/index.js";
 import { TestSpecSchema, type Priority } from "../../src/engine/spec/schema.js";
 import type { Platform } from "../../src/platform/bootstrap.js";
 import { DEFAULT_JOB_OPTIONS } from "../../src/platform/repo.js";
-import { saveRunSummary, summarizeJob } from "../../src/platform/trends.js";
+import { saveRunSummary, summarizeJob } from "../../src/platform/quality/trends.js";
 
 const DAY = 86_400_000;
 const framework = defaultFramework("api");

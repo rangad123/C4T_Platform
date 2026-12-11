@@ -1,4 +1,4 @@
-/** Types and wording of the test suites a person builds (see src/platform/routes/suites.ts). */
+/** Types and wording of the test suites a person builds (see src/platform/runs/suites-routes.ts). */
 import type { Job, ValidationStatus } from "../../api";
 import type { VariantId } from "../variants/variants";
 
@@ -96,7 +96,7 @@ export function runResult(r: SuiteRun): string {
     return `${bits.join(", ")} of ${r.testCount}`;
 }
 
-/** POST /projects/:id/test-suites/generate { by: "requirement", dryRun? }: one suite per requirement (src/platform/routes/suites.ts). */
+/** POST /projects/:id/test-suites/generate { by: "requirement", dryRun? }: one suite per requirement (src/platform/runs/suites-routes.ts). */
 export interface RequirementSuitesAnswer {
     dryRun: boolean;
     suites: Array<{

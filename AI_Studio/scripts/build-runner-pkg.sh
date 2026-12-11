@@ -7,7 +7,7 @@
 #   --out       where AI-Testing-Runner.pkg goes (default: dist/installer-pkg)
 #   --sign-app  sign the app with this Developer ID Application identity first (codesign, hardened runtime, secure time stamp). The
 #               package itself is signed afterwards with productsign and notarised with notarytool (the deploy workflow does both when
-#               its Apple secrets are set; see docs/features/runner-installer-mac.md).
+#               its Apple secrets are set; see docs/features/runners/runner-installer-mac.md).
 #
 # The package installs the app into /Applications, or into ~/Applications when the person chooses "Install for me only" (the
 # distribution allows both). It holds the app only: no runner download, no code, no credential, and no script runs while it installs.

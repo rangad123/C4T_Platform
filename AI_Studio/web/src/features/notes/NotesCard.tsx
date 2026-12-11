@@ -7,7 +7,7 @@ import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 import { useHere } from "../auth/project-access";
 
-/** GET /api/projects/:id/notes (src/platform/routes/notes.ts). */
+/** GET /api/projects/:id/notes (src/platform/knowledge/notes-routes.ts). */
 interface Note {
     id: string;
     path: string;

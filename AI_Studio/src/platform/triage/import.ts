@@ -5,8 +5,8 @@
  */
 import { parseCsv, DataSetError } from "../../engine/testdata/dataset.js";
 import { readSheet, XlsxReadError } from "../../engine/manual/xlsx-read.js";
-import { HttpError } from "../http-error.js";
-import type { Sql } from "../sql.js";
+import { HttpError } from "../http/http-error.js";
+import type { Sql } from "../db/sql.js";
 import { TriageStore, type BugText } from "./store.js";
 import { CATEGORIES, PRIORITIES, SEVERITIES, type Category, type Priority, type Severity } from "./types.js";
 

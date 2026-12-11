@@ -1,7 +1,7 @@
 /**
  * AI usage: counting, budget rules and the price table. Pure functions only (no database, no clock of its own,
  * no model), so every rule here is covered by fast unit tests. The wrapper that applies these rules to a model
- * client is `metered.ts`; the storage is `platform/usage-store.ts`.
+ * client is `metered.ts`; the storage is `platform/ai/usage-store.ts`.
  *
  * Only counts and labels ever pass through this module: never a prompt, an answer or an image.
  */
@@ -225,7 +225,7 @@ export interface UsageRow {
     /** Of the input tokens: read from / written to the provider's prompt cache (0 or missing when nothing was cached). */
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
-    /** Calls answered from the AI response cache instead of the model (platform/llm-response-cache.ts), and the tokens they saved; missing = none. */
+    /** Calls answered from the AI response cache instead of the model (platform/ai/llm-response-cache.ts), and the tokens they saved; missing = none. */
     cachedCalls?: number;
     savedInputTokens?: number;
     savedOutputTokens?: number;

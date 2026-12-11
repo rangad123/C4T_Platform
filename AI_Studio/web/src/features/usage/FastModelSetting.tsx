@@ -5,7 +5,7 @@ import { HelpTip } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 
-/** GET /api/llm/fast-model (src/platform/llm-routing.ts). */
+/** GET /api/llm/fast-model (src/platform/ai/llm-routing.ts). */
 interface FastModelAnswer {
     provider: string | null;
     model: string | null;

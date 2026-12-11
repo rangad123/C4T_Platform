@@ -6,7 +6,7 @@
  * module is not imported, so nothing it would do at import time happens.
  *
  * A plug-in is code that runs inside the platform process with all its power. This is not a sandbox: the wrapper contains mistakes
- * (a thrown error, a hung call, a malformed answer), not bad intent. See docs/features/adapter-plugins.md.
+ * (a thrown error, a hung call, a malformed answer), not bad intent. See docs/features/integrations/adapter-plugins.md.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";

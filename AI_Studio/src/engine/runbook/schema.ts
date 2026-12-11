@@ -1,6 +1,6 @@
 /**
  * Runbooks: the definition of a small ordered workflow ("run the smoke tests; if they pass run everything, otherwise tell the
- * team and stop"). Pure: no I/O, no clock. The platform (platform/runbook-runner.ts) executes a definition through the jobs it
+ * team and stop"). Pure: no I/O, no clock. The platform (platform/automation/runbook-runner.ts) executes a definition through the jobs it
  * already has; this file only says what a valid definition is.
  *
  * A runbook always terminates: a step may route only to a LATER step (or "next" / "stop"), so there are no loops, and the list

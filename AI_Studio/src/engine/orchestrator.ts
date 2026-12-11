@@ -2,7 +2,7 @@
  * AI Orchestrator: URL → discovery → understanding → planning → generation → validation.
  *
  * Pure engine logic. All persistence goes through `GenerationSink`, so the same pipeline can be
- * driven by the platform's job worker (platform/repo-sink.ts) or by any other host.
+ * driven by the platform's job worker (platform/runs/repo-sink.ts) or by any other host.
  * Phases fail independently where possible: e.g. if the web path fails because no LLM is
  * configured, deterministic OpenAPI-driven API tests can still be generated and validated.
  */
@@ -97,7 +97,7 @@ import { DB_CHECKS_MAX, duplicateChecksOf, integrityChecks, webPersistenceChecks
 import type { DbSchema } from "./database/probe.js";
 import { proposeRowRelations, type RowRelationReport } from "./database/propose.js";
 import { dbServiceFor, type DbCheckService } from "./database/service.js";
-import { maskValue } from "../platform/redact-text.js";
+import { maskValue } from "../platform/secrets/redact-text.js";
 
 /** The event a job emits when the test cases it wrote were not run (runTestCases false), and its sentence. */
 /** C11 stored-markup tests a run makes at most (each is a written workflow run again). */
@@ -293,7 +293,7 @@ export interface TestHandle {
 /**
  * Everything the orchestrator needs persisted. Every method that reads or writes returns a promise and the engine awaits it, so the stores
  * behind it can become asynchronous (POSTGRES_S3_MIGRATION.md 3.2). `agentAction` alone stays synchronous: it is called from inside an
- * agent's tool loop, and the host queues it in order with the job's events (platform/job-write-queue.ts).
+ * agent's tool loop, and the host queues it in order with the job's events (platform/db/job-write-queue.ts).
  */
 export interface GenerationSink {
     phase(status: JobStatusName, phase: PhaseName, state: "running" | "done" | "skipped" | "failed"): Promise<void>;
@@ -341,7 +341,7 @@ export interface GenerationSink {
     startAgentRun(role: string, subject: string): Promise<string>;
     agentAction(runId: string, a: { tool: string; args: unknown; ok: boolean; observation: string }): void;
     finishAgentRun(runId: string, status: string, summary?: string): Promise<void>;
-    /** Round 24 (optional): keep what a phone exploration or run learned about the device with the project's mobile app (platform/phone-run-store.ts). */
+    /** Round 24 (optional): keep what a phone exploration or run learned about the device with the project's mobile app (platform/mobile/phone-run-store.ts). */
     rememberPhone?(d: PhoneMemory): Promise<void>;
 }
 

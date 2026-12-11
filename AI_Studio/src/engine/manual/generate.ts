@@ -151,7 +151,7 @@ export interface WrittenCases {
 }
 
 /**
- * Cases for many requirements, as the "write cases" button does it (routes/requirements.ts): one call per batch, `concurrency` at once.
+ * Cases for many requirements, as the "write cases" button does it (cases/requirements-routes.ts): one call per batch, `concurrency` at once.
  * A requirement its batch left without a case (the call failed, or the answer left it out) is asked once more on its own. A failed call
  * never throws: what got no case is in `missed`. A reached AI limit stops further calls. Throws only when `signal` is aborted.
  * `onCases` hears each call's cases as they come, so a run shows them before the last call ends.

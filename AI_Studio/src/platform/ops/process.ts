@@ -4,7 +4,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import type { Platform } from "../bootstrap.js";
-import { opsRuntimeFor } from "../routes/ops.js";
+import { opsRuntimeFor } from "./routes.js";
 import { startBackupSchedule, type BackupSchedule } from "./backup-schedule.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { createOpsLogger, installConsole, serverSecrets } from "./logger.js";

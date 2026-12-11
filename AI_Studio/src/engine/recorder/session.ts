@@ -4,7 +4,7 @@
  * started (stop, discard, timeout, crash, closed window, shutdown), checking by process id that it is really gone.
  *
  * It has no dependency on the platform: it reports its state through `onChange` and is driven through plain methods. Two drivers use it:
- * the platform's local driver (src/platform/recorder-service.ts, the platform opens the window on its own machine) and the runner agent's record
+ * the platform's local driver (src/platform/recorder/service.ts, the platform opens the window on its own machine) and the runner agent's record
  * task (src/agent/record-child.ts, the agent opens the window on the tester's machine and pushes this state to the platform).
  *
  * State is in memory on purpose: a session is interactive and short.
@@ -27,7 +27,7 @@ import { isPositionalCss, locatorLooksGenerated, parseCands, rankCandidates, sho
 
 /**
  * Playwright's Chromium, loaded when it is first needed rather than when this file is: the runner program bundles this file and must start
- * without its test tools installed, so "node runner.mjs --check" can still say what is missing (docs/features/runner-check.md).
+ * without its test tools installed, so "node runner.mjs --check" can still say what is missing (docs/features/runners/runner-check.md).
  */
 const chromium = (): typeof import("playwright").chromium => (createRequire(import.meta.url)("playwright") as typeof import("playwright")).chromium;
 

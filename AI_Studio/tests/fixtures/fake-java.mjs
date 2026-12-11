@@ -1,4 +1,4 @@
-// Stand-in for `java -jar bundletool.jar build-apks ...`, used by tests/phone-reliability.test.ts through AITP_JAVA_PATH (never a real Java or
+// Stand-in for `java -jar bundletool.jar build-apks ...`, used by tests/engine/devices/phone-reliability.test.ts through AITP_JAVA_PATH (never a real Java or
 // bundletool). It checks the arguments the platform passes and writes an .apks set (a zip) holding universal.apk, like bundletool --mode=universal.
 // A bundle whose bytes contain BROKEN-BUNDLE fails the way bundletool does.
 import fs from "node:fs";

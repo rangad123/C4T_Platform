@@ -1,7 +1,7 @@
 /**
  * How a structured answer gives an object whose keys are not known in advance. Anthropic compiles the schema into a grammar that can only
  * give `{}` for such an object (a record, or z.unknown()'s object form): the keys must be listed. So the model is asked for a list of
- * { name, value } pairs, or for JSON text, and the answer is turned back into the object here (tests/llm-schema-limits-unit.test.ts).
+ * { name, value } pairs, or for JSON text, and the answer is turned back into the object here (tests/engine/llm/llm-schema-limits-unit.test.ts).
  */
 import { z } from "zod";
 

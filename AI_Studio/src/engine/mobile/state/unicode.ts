@@ -2,7 +2,7 @@
  * Typing any text (accents, other scripts, emoji) on a phone, safely.
  *
  * `adb shell input text` can only type printable ASCII, so the device session refuses anything else. When the phone's CURRENT keyboard is ADBKeyboard
- * (an open-source keyboard app, installed and selected by the owner; see docs/features/phone-reliability.md), text can instead be sent to it as one
+ * (an open-source keyboard app, installed and selected by the owner; see docs/features/phone/phone-reliability.md), text can instead be sent to it as one
  * broadcast whose only argument is the base64 of the UTF-8 text: letters, digits, + / and =, nothing any shell reads. The platform never installs the
  * keyboard and never switches the phone's keyboard (that would change a setting); it only looks at which keyboard is selected.
  */

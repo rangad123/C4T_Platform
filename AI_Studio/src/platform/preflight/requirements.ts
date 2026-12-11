@@ -13,7 +13,7 @@ import type { EngineEvent } from "../../engine/context.js";
 import { BROWSER_REQUIREMENTS, BROWSER_START_FAILED } from "../../engine/preflight/browser.js";
 import { z } from "zod";
 import type { PreflightInput, PreflightResult, Requirement } from "../../engine/preflight/types.js";
-import type { AgentId } from "../testing-agents.js";
+import type { AgentId } from "../testing-agents/agents.js";
 
 const EXPLORING_MODES = new Set(["generate", "plain", "agent"]);
 /** The run drives a browser: an exploration, a described test or an agent run, of a web app or its API, not from requirements alone. */
@@ -68,7 +68,7 @@ export const BASELINE_REQUIREMENTS: Requirement[] = [...RUNNER, ...EXECUTOR_REQU
 
 export const AGENT_REQUIREMENTS: Record<AgentId, Requirement[]> = {
     "test-generation": COMMON,
-    // The OpenAPI document or the calls earlier explorations captured (routes/agent-inputs.ts missingInputs, the creation route's 409 rule).
+    // The OpenAPI document or the calls earlier explorations captured (testing-agents/inputs-routes.ts missingInputs, the creation route's 409 rule).
     api: [...COMMON, { id: "input.openapi", label: "API documentation or captured API calls", kind: "input", level: "required", check: "input.present", site: "server" }],
     accessibility: [...RULES, { id: "package.@axe-core/playwright", label: "Accessibility rules (axe-core)", kind: "package", level: "required", check: "package.resolve", site: "server" }],
     security: [

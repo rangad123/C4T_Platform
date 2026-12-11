@@ -10,7 +10,7 @@ import { missingSignIn } from "./spec/sign-in-needed.js";
 import { resolveApiToken, type OAuth2ClientCredentials } from "./api/oauth.js";
 import { throwIfAborted, type EngineContext } from "./context.js";
 import { launchChromium } from "./discovery/browser.js";
-import { isPrivateHost } from "../platform/net-guard.js";
+import { isPrivateHost } from "../platform/http/net-guard.js";
 import { MobileTargetSchema, type MobileTarget } from "./mobile/target.js";
 import { startStateSentence } from "./mobile/state/clean-start.js";
 import { mobileAvailability } from "./mobile/toolchain.js";
@@ -79,7 +79,7 @@ export interface TestToValidate {
     endpointDoc?: unknown;
     /** A hand-written test: the script that runs, as stored (never rendered from the spec, never repaired). */
     custom?: { filename: string; content: string; scriptId: string | null };
-    /** Set only for a test stored for an adapter plug-in framework (platform/plugin-gate.ts); every other test is run by the framework its kind belongs to. */
+    /** Set only for a test stored for an adapter plug-in framework (platform/custom-scripts/plugin-gate.ts); every other test is run by the framework its kind belongs to. */
     framework?: string;
 }
 
@@ -210,7 +210,7 @@ export async function runValidationOnly(ctx: EngineContext, req: ValidationOnlyR
         // When the scripts run on a runner agent, the application may only be reachable from the agent's network: this machine's browser must not go there, so repair is skipped for a private address.
         const agentOnlyTarget = ctx.executor?.remote === true && isPrivateHost(new URL(req.url).hostname.replace(/^\[|\]$/g, ""));
         const wantsRepairBrowser = pending.some((t) => !t.custom && getAdapter(t.framework).traits.browserRepair);
-        // EXECUTION_MODE=runners: this server opens no browser (platform/runner-only.ts), so a failing test gets no repair suggestion that needs one.
+        // EXECUTION_MODE=runners: this server opens no browser (platform/runners/runner-only.ts), so a failing test gets no repair suggestion that needs one.
         const noServerBrowser = ctx.config.EXECUTION_MODE === "runners";
         if (noServerBrowser && wantsRepairBrowser) ctx.emit({ stage: "validation", kind: "repair_browser_skipped", message: "Repair suggestions that need a browser are not made for this run: tests run only on runners here, and the platform opens no browser of its own." });
         const browser = !agentOnlyTarget && !noServerBrowser && wantsRepairBrowser ? await launchChromium(ctx.config.HEADLESS) : undefined;

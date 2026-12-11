@@ -3,9 +3,9 @@
  * single outcome computed on read from that agent's own runs, or null until its wave builds it (the route then answers 501).
  */
 import type { Platform } from "../bootstrap.js";
-import type { AppModelReader } from "../case-outcome.js";
+import type { AppModelReader } from "../cases/outcome.js";
 import type { JobRow } from "../repo.js";
-import type { AgentId } from "../testing-agents.js";
+import type { AgentId } from "../testing-agents/agents.js";
 
 export interface AgentOutcomeCtx {
     p: Platform;
@@ -13,7 +13,7 @@ export interface AgentOutcomeCtx {
     agentId: AgentId;
     /** This agent's runs only, newest first (agent-workspace.ts jobBelongsTo). */
     runs: JobRow[];
-    /** The project's latest application model (routes/app-intel.ts latestAppModel). */
+    /** The project's latest application model (knowledge/app-intel-routes.ts latestAppModel). */
     appModel: AppModelReader;
 }
 

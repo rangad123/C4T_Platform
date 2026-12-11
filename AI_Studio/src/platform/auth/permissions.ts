@@ -6,7 +6,7 @@
  *
  * Accounts that are not Crowd4Test accounts (people made here, the access key, open access, runners) keep their owner, editor or
  * viewer role, and each role stands for a fixed set of codes (ROLE_PERMISSIONS). The sets are chosen so that every route allows
- * and refuses exactly what it did when the route table named roles (tests/permissions-unit.test.ts proves it route by route).
+ * and refuses exactly what it did when the route table named roles (tests/platform/access/permissions-unit.test.ts proves it route by route).
  */
 import type { Role } from "./actor.js";
 

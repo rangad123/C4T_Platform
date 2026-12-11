@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ findFirst: vi.fn(), count: vi.fn() }))
 
 vi.mock('../../src/lib/prisma.js', () => ({ prisma: { hrEmployee: mocks } }))
 
-import { assertNotLastAdministrator } from '../../src/modules/hrms/hr-employees.service.js'
+import { assertNotLastAdministrator } from '../../src/modules/hrms/employees/hr-employees.service.js'
 import { BadRequestError } from '../../src/lib/errors.js'
 
 const { findFirst, count } = mocks

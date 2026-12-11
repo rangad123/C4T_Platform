@@ -47,7 +47,7 @@ export function QualityPanel() {
                         ))}
                     </ul>
                     <p className="t-secondary eval-hint">
-                        Run it again with <code className="mono">{COMMAND}</code>. See docs/features/evaluation.md for the options and what each measure means.
+                        Run it again with <code className="mono">{COMMAND}</code>. See docs/features/ai/evaluation.md for the options and what each measure means.
                     </p>
                 </>
             )}

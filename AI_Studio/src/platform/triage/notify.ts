@@ -3,8 +3,8 @@
  * notifications table (notification-store.ts). Callers (decisions, the AI run) call it after their write commits; it never throws, so
  * a notice that cannot be written never undoes or fails the work that caused it.
  */
-import { NotificationStore } from "../notification-store.js";
-import type { Sql } from "../sql.js";
+import { NotificationStore } from "../alerts/notification-store.js";
+import type { Sql } from "../db/sql.js";
 import { applyRules, copyOf, recipientsOf, type TriageEvent } from "./notify-rules.js";
 import { WARNED_PAIR_SQL } from "./store.js";
 import { bugRef, isCritical } from "./types.js";

@@ -20,7 +20,7 @@ export const platform: Topic[] = [
         words: ["library"],
         related: ["first-steps", "help", "overview"],
         keywords: ["navigation", "where is", "menu", "tabs", "sidebar", "lost", "find", "layout of the app"],
-        moreDoc: "docs/features/ux-navigation.md",
+        moreDoc: "docs/features/ux/ux-navigation.md",
     },
     {
         id: "help",
@@ -39,7 +39,7 @@ export const platform: Topic[] = [
         words: [],
         related: ["places", "first-steps", "control"],
         keywords: ["help", "guide", "tour", "how do i", "explain", "documentation", "what does this mean", "glossary", "stuck"],
-        moreDoc: "docs/features/ux-guide.md",
+        moreDoc: "docs/features/ux/ux-guide.md",
     },
     {
         id: "control",
@@ -81,7 +81,7 @@ export const platform: Topic[] = [
         words: ["access-key"],
         related: ["ai-usage", "doctor", "plug-ins"],
         keywords: ["settings", "ai not set up", "access key", "api key", "connected", "locked out", "denied", "let a colleague in", "out of credit", "fallback model"],
-        moreDoc: "docs/features/ai-model-reliability.md",
+        moreDoc: "docs/features/ai/ai-model-reliability.md",
     },
     {
         id: "storage-and-backup",
@@ -103,7 +103,7 @@ export const platform: Topic[] = [
         words: ["evidence"],
         related: ["settings-page", "site-memory", "test-data-cleanup"],
         keywords: ["disk", "space", "backup", "restore", "clean up", "delete old", "retention", "export project", "storage"],
-        moreDoc: "docs/features/storage-and-backup.md",
+        moreDoc: "docs/features/administration/storage-and-backup.md",
     },
     {
         id: "people-and-access",
@@ -125,7 +125,7 @@ export const platform: Topic[] = [
         words: ["access-key"],
         related: ["settings-page", "ai-usage"],
         keywords: ["users", "accounts", "sign in", "password", "roles", "invite", "colleague", "single sign-on", "sso", "who did what"],
-        moreDoc: "docs/features/people-and-access.md",
+        moreDoc: "docs/features/administration/people-and-access.md",
     },
     {
         id: "ai-usage",
@@ -148,7 +148,7 @@ export const platform: Topic[] = [
         words: ["exploration", "schedule"],
         related: ["settings-page", "schedules", "explore-my-app"],
         keywords: ["cost", "budget", "limit", "spend", "bill", "usage", "money", "ai limit", "too expensive"],
-        moreDoc: "docs/features/ai-usage-budgets.md",
+        moreDoc: "docs/features/ai/ai-usage-budgets.md",
     },
     {
         id: "ai-keys",
@@ -171,7 +171,7 @@ export const platform: Topic[] = [
         words: ["exploration"],
         related: ["ai-usage", "settings-page"],
         keywords: ["ai key", "api key", "openrouter", "anthropic", "openai", "organisational key", "personal key", "assign key", "no ai", "ai not set up"],
-        moreDoc: "docs/features/ai-keys.md",
+        moreDoc: "docs/features/ai/ai-keys.md",
     },
     {
         id: "site-memory",
@@ -190,7 +190,7 @@ export const platform: Topic[] = [
         words: ["site-memory", "exploration", "journey"],
         related: ["explore-my-app", "explorer-knowledge", "storage-and-backup"],
         keywords: ["memory", "remember", "forget", "what changed", "new pages", "learned", "previous exploration", "reset"],
-        moreDoc: "docs/features/site-memory.md",
+        moreDoc: "docs/features/exploration/site-memory.md",
     },
     {
         id: "explorer-knowledge",
@@ -209,7 +209,7 @@ export const platform: Topic[] = [
         words: ["site-memory", "exploration"],
         related: ["site-memory", "explore-my-app", "ai-usage"],
         keywords: ["site map", "thumbnails", "pictures", "reused", "faster", "cache", "ai calls saved", "what was found"],
-        moreDoc: "docs/features/explorer-knowledge.md",
+        moreDoc: "docs/features/exploration/explorer-knowledge.md",
     },
     {
         id: "test-data-cleanup",
@@ -232,7 +232,7 @@ export const platform: Topic[] = [
         words: ["test-data"],
         related: ["api-tests", "test-data", "storage-and-backup"],
         keywords: ["cleanup", "leftover data", "delete records", "mess", "test records", "remove data", "orphans", "created data"],
-        moreDoc: "docs/features/test-data-cleanup.md",
+        moreDoc: "docs/features/authoring/test-data-cleanup.md",
     },
     {
         id: "framework-settings",
@@ -251,7 +251,7 @@ export const platform: Topic[] = [
         words: ["frameworks", "flaky"],
         related: ["runners", "plug-ins", "phones-and-emulators"],
         keywords: ["timeout", "time limit", "parallel", "settings", "turn off", "slow app", "show browser", "emulator default"],
-        moreDoc: "docs/features/framework-settings.md",
+        moreDoc: "docs/features/authoring/framework-settings.md",
     },
     {
         id: "doctor",
@@ -268,6 +268,6 @@ export const platform: Topic[] = [
         words: ["runner"],
         related: ["runners", "settings-page", "phones-and-emulators"],
         keywords: ["doctor", "setup check", "missing", "install", "new machine", "ready", "prerequisites", "diagnose"],
-        moreDoc: "docs/features/doctor.md",
+        moreDoc: "docs/features/administration/doctor.md",
     },
 ];

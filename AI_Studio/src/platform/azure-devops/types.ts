@@ -1,6 +1,6 @@
 /**
  * Azure DevOps bug triage: the shapes every part of the integration shares. A Bug saved in Azure DevOps reaches the webhook
- * (routes/azure-devops.ts), is queued once (store.ts), analysed by the existing triage engine (triage/analyse.ts) against the same Azure
+ * (azure-devops/routes.ts), is queued once (store.ts), analysed by the existing triage engine (triage/analyse.ts) against the same Azure
  * DevOps project's earlier bugs, and the results are written back to that same work item (writeback.ts). No copy of a bug is kept here.
  */
 

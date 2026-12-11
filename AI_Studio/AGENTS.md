@@ -6,9 +6,9 @@ Project-specific commands and conventions. Node 24 or later (`engines`). Run eve
 - Typecheck both projects: `npx tsc --noEmit` (server) and `npx tsc --noEmit -p web` (web UI).
 - Web build: `npx vite build web` (UI tests read `web/dist`).
 - Missed `await` check: `npx tsx scripts/floating-promises.ts` (exit 1 on new findings).
-- After adding a migration slot: `npx tsx scripts/pg-baseline.ts`, then read the diff of `src/platform/pg/baseline.sql`.
+- After adding a migration slot: `npx tsx scripts/pg-baseline.ts`, then read the diff of `src/platform/db/pg-baseline.sql`.
 
-### Test tiers (details: `docs/features/test-suite.md`)
+### Test tiers (details: `docs/features/administration/test-suite.md`)
 | Command | Runs |
 |---|---|
 | `npm run test:fast` | files listed in `vitest.fast.config.ts`, no browser, in parallel |
@@ -32,24 +32,27 @@ Locks are taken in the fixed order build < browser and released in reverse. `wit
 ## Layout
 - `src/engine/`: test generation and execution (spec schema, generators, live interpreter, authoring agent, healing, evidence,
   retention rules, identity checks).
-- `src/platform/`: the HTTP server, stores, routes (`routes/`), auth and permissions (`auth/`), migrations (`db.ts`),
-  PostgreSQL baseline (`pg/baseline.sql`).
+- `src/platform/`: the HTTP server. The core (`bootstrap.ts`, `server.ts`, `worker.ts`, `repo.ts`) sits at the root; each product
+  domain has one folder holding its stores, services and routes (`triage/`, `runners/`, `cases/`, ...); shared infrastructure is in
+  `db/` (migrations in `db/db.ts`, PostgreSQL baseline `db/pg-baseline.sql`), `storage/`, `http/`, `secrets/` and `stream/`.
+  `routes/` keeps only the registry (`index.ts`) and `RouteCtx` (`types.ts`). Auth and permissions are in `auth/`.
 - `src/security/`: security assessments, scanner adapters, egress guard, authorization and approval gates.
 - `src/agent/`: the runner program people install on their own machine.
 - `src/shared/`: code used by more than one side (for example `redact-text.ts`).
 - `web/src/`: the React UI (`features/`, `pages/`, `components/`, `styles/`).
-- `tests/`: vitest files; tiers are worked out from the files themselves.
-- `docs/`: user, admin, API and architecture guides; `docs/features/*.md` per feature.
+- `tests/`: vitest files grouped by domain (`engine/<area>/`, `platform/<domain>/`, `security/`, `eval/`, `migrations/`, `web/`, `ci/`),
+  shared `fixtures/` and `helpers/`; tiers are worked out from the files themselves.
+- `docs/`: user, admin, API and architecture guides; `docs/features/<area>/*.md` per feature.
 
 ## Conventions
 - 4-space indentation, double quotes, semicolons, long lines allowed. Do not run prettier on this folder; match the surrounding file.
 - User-facing text is plain language: short whole sentences that say what happened and what to do next, without jargon. Refusals are `HttpError` with a status (often 409/403/422) and a sentence, never a 500.
 - Permission checks happen on the server for every route and action (`src/platform/auth/`); hiding a button is not a check.
-- Secrets are write-only and SecretBox-encrypted; the API never returns them. `tests/secret-leak.test.ts` must keep passing.
+- Secrets are write-only and SecretBox-encrypted; the API never returns them. `tests/platform/secrets/secret-leak.test.ts` must keep passing.
 - Mask on write: text that can hold application content (URLs, step errors, logs, AI reasoning) goes through `maskText` /
-  the shared redaction before it is stored (`tests/masking-on-write.test.ts`).
-- Migrations are append-only: add a new numbered slot at the end of `MIGRATIONS` in `src/platform/db.ts` with a comment saying what it
-  does; never edit a shipped slot. Mirror the schema in `src/platform/pg/baseline.sql` (`tests/pg-baseline-unit.test.ts` compares them).
+  the shared redaction before it is stored (`tests/platform/secrets/masking-on-write.test.ts`).
+- Migrations are append-only: add a new numbered slot at the end of `MIGRATIONS` in `src/platform/db/db.ts` with a comment saying what it
+  does; never edit a shipped slot. Mirror the schema in `src/platform/db/pg-baseline.sql` (`tests/migrations/pg-baseline-unit.test.ts` compares them).
   Write slots in the portable SQL subset.
 - Stores are async: `await` every store call; a promise in a condition makes a permission check silently pass.
 - Tests use scripted doubles for AI providers and external services; they never contact a real provider or a production host.

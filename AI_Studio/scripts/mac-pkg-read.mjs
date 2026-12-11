@@ -1,4 +1,4 @@
-// Reads the Mac download (ai-testing-runner-mac.pkg, src/platform/runner-mac-pkg.ts) without Apple's tools, checking every checksum:
+// Reads the Mac download (ai-testing-runner-mac.pkg, src/platform/runner-kit/mac-pkg.ts) without Apple's tools, checking every checksum:
 // the xar header and its TOC, each file in the heap, the gzip of Scripts and the odc cpio inside it. Used by the tests and by the smoke
 // check (scripts/smoke-runner.mjs) to put the app with its kit inside it where a person would have it, as the round 50 zip did.
 //   node scripts/mac-pkg-read.mjs <file.pkg>        lists what it holds

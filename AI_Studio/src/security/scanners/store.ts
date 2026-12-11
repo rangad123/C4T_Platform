@@ -21,7 +21,7 @@
  * ran, in words a person can read.
  */
 import { randomUUID } from "node:crypto";
-import type { Db, Row } from "../../platform/db.js";
+import type { Db, Row } from "../../platform/db/db.js";
 import { SCANNER_IDS, type ScannerId } from "./contract.js";
 import type { ScanApproval, ScannerCoverage, ScanIntensity } from "./contract.js";
 import { MAX_PER_SOURCE, mergeRequestLogs, totalsOfEntries, type StoredRequestLog } from "../egress/request-log.js";

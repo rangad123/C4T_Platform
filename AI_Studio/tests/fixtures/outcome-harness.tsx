@@ -1,5 +1,5 @@
 /**
- * A test page for the outcome report (tests/outcome-report-ui.test.ts bundles it with esbuild): the app's styles and one CaseOutcome,
+ * A test page for the outcome report (tests/platform/reports/outcome-report-ui.test.ts bundles it with esbuild): the app's styles and one CaseOutcome,
  * chosen by `?fixture=` (tests/fixtures/outcome-fixtures.ts). `&download=0` leaves out the workbook link (a person who may not export).
  * `&grow=1` first shows only the fixture's first page, then the whole fixture, as a run still exploring is polled.
  */

@@ -5,7 +5,7 @@ import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton } from "..
 import { useFetch } from "../../lib/hooks";
 import { friendlyError } from "../../lib/labels";
 
-/** One person on a project (GET /api/projects/:id/members, src/platform/routes/members.ts). */
+/** One person on a project (GET /api/projects/:id/members, src/platform/auth/members-routes.ts). */
 interface Member {
     personId: string;
     name: string;

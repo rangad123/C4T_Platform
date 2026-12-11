@@ -126,7 +126,7 @@ function NotStartedNotice({ items }: { items: NotStarted[] }) {
     );
 }
 
-/** "Not a bug" with a reason: kept for this page, problem and element, so later runs show it dismissed too (routes/layout-dismiss.ts). */
+/** "Not a bug" with a reason: kept for this page, problem and element, so later runs show it dismissed too (findings/layout-dismiss-routes.ts). */
 function NotABug({ f, projectId, onDone }: { f: LayoutFinding; projectId: string; onDone: () => void }) {
     const [asking, setAsking] = useState(false);
     const [reason, setReason] = useState("");

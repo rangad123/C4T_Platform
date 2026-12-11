@@ -4,7 +4,7 @@
 //   node scripts/build-installer-win.mjs              writes dist/installer/win/
 //   node scripts/build-installer-win.mjs --out <dir>  writes somewhere else (the tests do)
 //
-// The program is not signed. Windows SmartScreen shows "unknown publisher" the first time it runs; docs/features/runner-installer.md says what
+// The program is not signed. Windows SmartScreen shows "unknown publisher" the first time it runs; docs/features/runners/runner-installer.md says what
 // signing needs. The build refuses to finish if the exe holds a path of this computer.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

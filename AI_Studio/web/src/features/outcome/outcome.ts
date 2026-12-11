@@ -1,11 +1,11 @@
 /**
  * The outcome report of a Test Case Generation project (founder 2026-11-19 P3, R8, R15): the types of `GET /api/projects/:id/outcome`
- * (PLAN.md "Outcome contract", src/platform/case-outcome-types.ts) and the pure helpers the report is drawn from. One page count is used
+ * (PLAN.md "Outcome contract", src/platform/cases/outcome-types.ts) and the pure helpers the report is drawn from. One page count is used
  * everywhere (`outcomeCounts`): the tree's real pages. Requirement areas are counted apart, and addresses that failed to load are one
  * number, `notOpened`.
  */
 import { friendlyJobErrors } from "../../lib/labels.js";
-import { outcomeCounts, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/case-outcome-types.js";
+import { outcomeCounts, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/cases/outcome-types.js";
 
 export type { CaseOutcome, CaseOutcomeCounts, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeTreeNode, CaseOutcomeType };
 

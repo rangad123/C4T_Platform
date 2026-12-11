@@ -13,7 +13,7 @@
  *     but its probe catalogue is broad and its output is oriented around probe hits rather than a bounded, client-reviewed set of
  *     assertions, so it is better suited to an operator-run engagement than to a per-project assessment record.
  *   - Licences: Promptfoo is MIT, PyRIT is MIT, garak is Apache-2.0. All three permit commercial use; licence was not the deciding
- *     factor. Deployment shape and result repeatability were. See docs/features/security-scanners.md.
+ *     factor. Deployment shape and result repeatability were. See docs/features/security/security-scanners.md.
  *
  * This is the one adapter that evaluates a model rather than a web application, so it is also the one with the strictest guard:
  *   - It runs ONLY when somebody configured an explicit `AiInterface` for the application. The platform never guesses that a website

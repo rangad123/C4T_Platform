@@ -2,8 +2,8 @@
  * Seen elsewhere: the same defect reported in another Bug Triage project of the same organisation that the person can see. Facts only
  * (the same error, or an exact or likely score from score.ts); a project without an organisation is never compared.
  */
-import type { Row } from "../db.js";
-import type { Sql } from "../sql.js";
+import type { Row } from "../db/db.js";
+import type { Sql } from "../db/sql.js";
 import { matchFactsOf } from "./analyse.js";
 import { NORMALISER_VERSION, type ReportFacts } from "./extract.js";
 import { compareVerdicts, scoreDeterministic, type MatchFacts, type Verdict } from "./score.js";

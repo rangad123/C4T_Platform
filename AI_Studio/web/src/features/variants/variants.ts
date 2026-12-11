@@ -1,6 +1,6 @@
 /**
  * Browser / screen-size variants and conditions as the UI shows them. The ids and names mirror the server's list
- * (src/engine/validation/variants.ts EXTRA_VARIANT_IDS / VARIANTS); tests/variants-ui.test.ts checks the two stay in step.
+ * (src/engine/validation/variants.ts EXTRA_VARIANT_IDS / VARIANTS); tests/engine/steps/variants-ui.test.ts checks the two stay in step.
  * Whether a variant can run on this server comes from GET /api/config, never from here.
  */
 export type VariantId = "firefox" | "webkit" | "mobile-chrome" | "tablet" | "dark" | "locale" | "high-contrast" | "reduced-motion" | "no-js";

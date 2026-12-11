@@ -5,7 +5,7 @@
  *   request; the server compares it with the token stored for the session (a site that is not this one can neither read nor set it).
  */
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { SESSION_ABSOLUTE_MS } from "../user-store.js";
+import { SESSION_ABSOLUTE_MS } from "./user-store.js";
 
 export const SESSION_COOKIE = "aitp_session";
 export const CSRF_COOKIE = "aitp_csrf";

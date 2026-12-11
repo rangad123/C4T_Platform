@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createEmployeeSchema,
   updateOwnDetailsSchema,
-} from '../../src/modules/hrms/hr-employees.schema.js'
+} from '../../src/modules/hrms/employees/hr-employees.schema.js'
 import { todayInIndia } from '../../src/lib/hrms/hr-calendar.js'
 
 describe('createEmployeeSchema', () => {

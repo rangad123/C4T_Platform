@@ -5,7 +5,7 @@ import { HelpTip } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 
-/** GET /api/llm/prompt-cache (src/platform/prompt-cache-settings.ts). */
+/** GET /api/llm/prompt-cache (src/platform/ai/prompt-cache-settings.ts). */
 interface PromptCacheAnswer {
     enabled: boolean;
     source: "app" | "environment" | "default";

@@ -1,5 +1,5 @@
 /**
- * A page made only of the shared components (web/src/components/ui.tsx, Tooltip.tsx), so tests/tooltips-ui.test.ts can check the
+ * A page made only of the shared components (web/src/components/ui.tsx, Tooltip.tsx), so tests/web/tooltips-ui.test.ts can check the
  * tooltip behaviour in a real browser without depending on any feature page. Built by that test with Vite into a temporary folder.
  */
 import { MoreHorizontal, Trash2 } from "lucide-react";

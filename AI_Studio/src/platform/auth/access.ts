@@ -18,22 +18,22 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Platform } from "../bootstrap.js";
-import { HttpError } from "../http-error.js";
-import { SecretBox } from "../secrets.js";
-import { isTriggerTokenRoute, redactTriggerUrl } from "../trigger-store.js";
-import { isAgentRoute } from "../agent-routing.js";
-import { isStreamTicketRequest } from "../routes/stream.js";
-import { AI_KEYS_PATH, TRIAGE_AI_PATH } from "../routes/c4t-triage-ai.js";
-import { TOKEN_PREFIX, UserStore } from "../user-store.js";
+import { HttpError } from "../http/http-error.js";
+import { SecretBox } from "../secrets/secrets.js";
+import { isTriggerTokenRoute, redactTriggerUrl } from "../automation/trigger-store.js";
+import { isAgentRoute } from "../runners/agent-routing.js";
+import { isStreamTicketRequest } from "../stream/routes.js";
+import { AI_KEYS_PATH, TRIAGE_AI_PATH } from "../triage/c4t-ai-routes.js";
+import { TOKEN_PREFIX, UserStore } from "./user-store.js";
 import { ACTOR_WORDS, enterActor, isCrowd4TestActor, lowerRole, permissionRefusal, permissionsOf, type Actor, type Role } from "./actor.js";
 import { CSRF_COOKIE, readCookie, SESSION_COOKIE } from "./cookies.js";
 import { installCostHiding } from "./cost-hiding.js";
 import { ALL_PERMISSIONS, ROLE_PERMISSIONS, type Permission } from "./permissions.js";
 import { permissionRuleFor, UNLISTED_NEEDS } from "./roles.js";
 import { attachProjectScope, classifyRoute, createProjectScope, type ProjectScope } from "./project-scope.js";
-import { isArchived, PROJECT_ARCHIVED } from "../project-folders.js";
+import { isArchived, PROJECT_ARCHIVED } from "../projects/folders.js";
 import { crowd4testFromConfig, personFor, type Crowd4Test } from "./crowd4test.js";
-import { c4tServiceOf, clientIpOf } from "../c4t-service.js";
+import { c4tServiceOf, clientIpOf } from "./c4t-service.js";
 
 export const KEY_REFUSED = "Missing or invalid x-api-key";
 export const SIGN_IN_FIRST = "Sign in first, or send an access key or a personal API token";
@@ -77,7 +77,7 @@ export function assertHoldsHere(app: FastifyInstance, req: FastifyRequest, proje
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-/** The changes an archived project still accepts: restoring it and deleting it (routes/project-folders.ts). */
+/** The changes an archived project still accepts: restoring it and deleting it (projects/folders-routes.ts). */
 const ARCHIVE_EXEMPT = new Set(["POST /api/projects/:id/archive", "POST /api/projects/:id/unarchive", "DELETE /api/projects/:id"]);
 const ACTOR = Symbol("aitp.actor");
 const REFUSED = Symbol("aitp.refusedPermission");
@@ -296,9 +296,9 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
             if (isTriggerTokenRoute(req.method, pathOnly)) return enter(req, { kind: "trigger", name: ACTOR_WORDS.trigger, role: "editor", permissions: ROLE_PERMISSIONS.editor, side: "local" }, done);
             // A runner agent's credential is its own token (checked by the agent routes themselves): exactly the protocol routes, same exact-match rule.
             if (isAgentRoute(req.method, pathOnly)) return enter(req, { kind: "runner", name: ACTOR_WORDS.runner, role: "editor", permissions: ROLE_PERMISSIONS.editor, side: "local" }, done);
-            // A live-update stream opened by a browser carries a single-use ticket instead of the key; the stream route checks it (routes/stream.ts).
+            // A live-update stream opened by a browser carries a single-use ticket instead of the key; the stream route checks it (stream/routes.ts).
             if (isStreamTicketRequest(req.method, pathOnly, req.url)) return done();
-            // Crowd4Test's AI triage call, and its list of keys, carry the shared service token, which those routes check themselves (routes/c4t-triage-ai.ts); never a session.
+            // Crowd4Test's AI triage call, and its list of keys, carry the shared service token, which those routes check themselves (triage/c4t-ai-routes.ts); never a session.
             if (req.method === "POST" && (pathOnly === TRIAGE_AI_PATH || pathOnly === AI_KEYS_PATH)) return done();
 
             // The web app's catch-all page route ("/*") also catches an /api address that matches no route: that is no route at all,
@@ -368,7 +368,7 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
             const actor = actorOf(req);
             const template = req.routeOptions?.url;
             // The security assessment module records its own plainer events, and a fallback line for any change that did not (src/security/routes/index.ts).
-            // So do a project's member changes once they succeed (routes/members.ts); a refused one is recorded here.
+            // So do a project's member changes once they succeed (auth/members-routes.ts); a refused one is recorded here.
             const ownEvent = template?.startsWith("/api/projects/:id/members") && reply.statusCode < 400;
             if (actor && template && !ownEvent && !SAFE_METHODS.has(req.method) && actor.kind !== "runner" && !template.startsWith("/api/auth/") && !template.startsWith("/api/v1/security/")) {
                 const params = (req.params ?? {}) as Record<string, string>;

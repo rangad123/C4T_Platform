@@ -24,7 +24,7 @@
  *
  * Calling it twice for the same assessment never duplicates a finding (the second call only refreshes last-seen and evidence).
  */
-import type { Db } from "../../platform/db.js";
+import type { Db } from "../../platform/db/db.js";
 import type { SecurityAssessment, Severity } from "../contract.js";
 import { SEVERITIES } from "../contract.js";
 import { SecurityStore, securityStoreFor } from "../store.js";

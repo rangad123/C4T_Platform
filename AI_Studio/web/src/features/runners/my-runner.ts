@@ -1,5 +1,5 @@
 /**
- * The person's own runner (docs/features/runner-settings.md): one runner per person, set up once in Settings and used for every run they start.
+ * The person's own runner (docs/features/runners/runner-settings.md): one runner per person, set up once in Settings and used for every run they start.
  * A runner is the program on your computer that runs your tests. The shapes here are those of GET /api/me/runner and its routes.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";

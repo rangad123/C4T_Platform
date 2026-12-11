@@ -270,7 +270,7 @@ install_runner_downloads() {
   built="$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' "$RUNNER_DOWNLOADS/build-info.json" 2>/dev/null | head -n 1 || true)"
   here="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)"
   say "runner downloads installed in $RUNNER_DOWNLOADS ($(du -sm "$RUNNER_DOWNLOADS" | cut -f1) MB; $(ls "$RUNNER_DOWNLOADS/runner-complete" 2>/dev/null | tr '\n' ' '))"
-  # Signed runner updates (docs/features/runner-updates.md): the workflow signs them only when RUNNER_UPDATE_SIGNING_KEY is set.
+  # Signed runner updates (docs/features/runners/runner-updates.md): the workflow signs them only when RUNNER_UPDATE_SIGNING_KEY is set.
   if [ -s "$RUNNER_DOWNLOADS/runner/update-manifest.json" ] && [ -s "$RUNNER_DOWNLOADS/runner/update-manifest.sig" ]; then
     say "runner update signed (version $(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$RUNNER_DOWNLOADS/runner/update-manifest.json" | head -n 1)): runners that update themselves are offered it"
   else

@@ -3,12 +3,12 @@
  * attempt received, from the evidence package verification kept (verify-service.ts keepEvidence, already masked), and the sign-in names
  * of the project's test accounts. Read only; never a password, token or authenticator secret.
  */
-import type { Db } from "../db.js";
-import { IdentityStore } from "../identity-store.js";
+import type { Db } from "../db/db.js";
+import { IdentityStore } from "../environments/identity-store.js";
 import type { Repo } from "../repo.js";
-import type { SecretBox } from "../secrets.js";
-import type { ArtifactStore } from "../storage.js";
-import type { Sql } from "../sql.js";
+import type { SecretBox } from "../secrets/secrets.js";
+import type { ArtifactStore } from "../storage/storage.js";
+import type { Sql } from "../db/sql.js";
 import { artifactsOfRun } from "../reports/evidence.js";
 import type { EvidencePackage } from "./verify-service.js";
 

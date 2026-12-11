@@ -1,5 +1,5 @@
 /**
- * Child process for tests/preflight-e2e-root-cause.test.ts. Playwright fixes its browser folder when it is first loaded, so each machine
+ * Child process for tests/platform/preflight/preflight-e2e-root-cause.test.ts. Playwright fixes its browser folder when it is first loaded, so each machine
  * layout (PLAYWRIGHT_BROWSERS_PATH) needs a fresh process. Runs the real `runVariantChecks` for the Responsive UI agent's sizes on one
  * validated visual web test, with a stand-in executor that passes every script, and prints what was recorded as one JSON line.
  * PF6_CHOICE (JSON): the runner's browser choice, applied the way explore-child.ts does (`useChromium`). PF6_HEADLESS: "1" or "0".

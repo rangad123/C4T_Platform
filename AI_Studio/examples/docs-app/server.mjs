@@ -1,5 +1,5 @@
 // DocsDemo: a tiny dependency-free site that documents its own test cases (/test_cases) and API
-// (/api_list), the way some practice sites do. Used by tests/docs-scrape.test.ts.
+// (/api_list), the way some practice sites do. Used by tests/engine/discovery/docs-scrape.test.ts.
 //   node examples/docs-app/server.mjs [port]      (default 5095)
 import http from "node:http";
 

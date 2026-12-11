@@ -1,6 +1,6 @@
 /**
  * Round 51: the GenerationSink of an exploration job running on this runner. Every call goes to the platform (explore/sink), which applies
- * it to the job's own RepoSink in the order it was made (src/platform/explore-sink.ts).
+ * it to the job's own RepoSink in the order it was made (src/platform/explore/sink.ts).
  *
  * One ordered queue, sent in batches: the methods that return nothing resolve at once and are sent with the next batch; the ones that
  * return a value (a test key, a test handle, a script id, an agent run id, site memory, baselines) wait for the platform's answer, so the

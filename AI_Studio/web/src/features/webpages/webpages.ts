@@ -1,6 +1,6 @@
 /**
  * Test files (for upload steps) and the test data reset before a run: the shapes the platform answers with and the plain sentences made
- * from them. No React here, so a plain test can run it. Platform side: src/platform/routes/web-pages.ts.
+ * from them. No React here, so a plain test can run it. Platform side: src/platform/environments/web-pages-routes.ts.
  */
 import { ApiError, csrfHeader, getKey } from "../../api";
 

@@ -1,6 +1,6 @@
 /**
- * "What the explorer knows" (GET /api/projects/:id/jobs/:jobId/knowledge, src/platform/routes/knowledge.ts) and the Workspace's
- * "Knowledge and reuse" (GET /api/projects/:id/knowledge, routes/project-knowledge.ts): the answers' shapes and every sentence they are
+ * "What the explorer knows" (GET /api/projects/:id/jobs/:jobId/knowledge, src/platform/knowledge/routes.ts) and the Workspace's
+ * "Knowledge and reuse" (GET /api/projects/:id/knowledge, knowledge/project-routes.ts): the answers' shapes and every sentence they are
  * explained with (PHASE_3_DESIGN.md §4). Pure (no React, no network), so each sentence is unit-tested against the fact it needs.
  */
 // lib/format's plural, inline: this module is also read by the server's tests (no extension-less imports there).

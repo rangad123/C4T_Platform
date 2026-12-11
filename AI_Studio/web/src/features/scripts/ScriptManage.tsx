@@ -7,7 +7,7 @@ import { Tooltip } from "../../components/Tooltip";
 import { describeApiError } from "../../lib/labels";
 import "./script-manage.css";
 
-/** The same limits the server keeps (src/platform/routes/test-manage.ts). */
+/** The same limits the server keeps (src/platform/authoring/test-manage-routes.ts). */
 export const TITLE_MIN = 3;
 export const TITLE_MAX = 200;
 

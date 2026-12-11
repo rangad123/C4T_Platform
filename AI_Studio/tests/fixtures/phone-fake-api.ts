@@ -1,9 +1,9 @@
 /**
  * A fake platform API for the AI phone tests screens: a small HTTP server that serves the built web UI (web/dist) and answers the /api routes
  * the phone screens use from state a test controls. It runs nothing and decides nothing; the real platform behind these routes is MX-B's work
- * (tests/phone-ai-real.test.ts exercises that once it exists). The shapes are the ones the real routes answer (read from src/platform/routes/plans.ts,
- * routes/explorer.ts and the explorer's events): a job answer that does not say what it explored, a picture whose address is android-app://<package>,
- * events named mobile_*, and a plan with a `phone` part. See docs/features/ux-phone-ai.md.
+ * (tests/engine/devices/phone-ai-real.test.ts exercises that once it exists). The shapes are the ones the real routes answer (read from src/platform/explore/plans-routes.ts,
+ * explore/explorer-routes.ts and the explorer's events): a job answer that does not say what it explored, a picture whose address is android-app://<package>,
+ * events named mobile_*, and a plan with a `phone` part. See docs/features/phone/ux-phone-ai.md.
  *
  * Every request is recorded in `requests`, so a test can say what the screens asked for and what they sent.
  */
@@ -315,10 +315,10 @@ export class PhoneFake {
             if (method === "GET" && ["framework-settings", "api-changes", "memory", "performance", "cleanup", "application-model", "quality"].includes(rest)) return { status: 404, body: { error: "Not found" } };
             // Cards of the project's Dashboard (round 34), as a project with nothing to report answers them.
             if (method === "GET" && rest === "setup-check") return { body: { items: [] } };
-            // The project's AI model (General settings): none chosen and no models of this person's keys (routes/project-ai-model.ts).
+            // The project's AI model (General settings): none chosen and no models of this person's keys (ai/project-model-routes.ts).
             if (method === "GET" && rest === "ai-model") return { body: { selected: null, selectedYours: true, choices: [] } };
             // What the agents need (General settings' "Keep page thumbnails" reads it): a project not tested by the AI agent, nothing
-            // saved, as routes/agent-inputs.ts answers it.
+            // saved, as testing-agents/inputs-routes.ts answers it.
             if (method === "GET" && rest === "agent-inputs")
                 return { body: { applies: false, application: null, signIn: { username: null, hasPassword: false, hasTotpSecret: false }, apiAccess: { hasToken: false, oauth2: null }, openApiUrl: null, allowMutatingApiTests: false, keepThumbnails: true, cleanupAfter: true, requirements: { active: 0 }, agents: null, missing: [] } };
             if (method === "GET" && rest === "requirements/coverage") return { body: { total: 0, notCovered: 0, covered: 0, passing: 0, failing: 0, retired: 0 } };

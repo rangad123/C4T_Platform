@@ -1,6 +1,6 @@
 # Run the platform on a small server (Ubuntu VPS)
 
-Step by step, for one server with a domain name and automatic HTTPS. What each piece does is in [docs/features/production-hosting.md](../docs/features/production-hosting.md).
+Step by step, for one server with a domain name and automatic HTTPS. What each piece does is in [docs/features/administration/production-hosting.md](../docs/features/administration/production-hosting.md).
 
 > Honest note: these files were written and checked by reading the Docker, Caddy and systemd documentation. They have **not** been run on a VPS or under Docker yet. Run the check commands in each step.
 
@@ -126,7 +126,7 @@ Useful alerts: `aitp_backup_last_ok == 0`, `time() - aitp_backup_last_success_ti
 
 ## 8. Runner installers
 
-Runner kits and the Mac installer are built into the image. The Windows installer needs a Windows computer: build it there with `npm run build:installer`, copy `dist/installer/` to `deploy/runner-installer/` on the server, and uncomment the two `runner-installer` lines in `deploy/docker-compose.prod.yml` (see [runner-installer.md](../docs/features/runner-installer.md)). Or put a prebuilt `installer/prebuilt/AITestingRunnerSetup.exe` in place before `--build`.
+Runner kits and the Mac installer are built into the image. The Windows installer needs a Windows computer: build it there with `npm run build:installer`, copy `dist/installer/` to `deploy/runner-installer/` on the server, and uncomment the two `runner-installer` lines in `deploy/docker-compose.prod.yml` (see [runner-installer.md](../docs/features/runners/runner-installer.md)). Or put a prebuilt `installer/prebuilt/AITestingRunnerSetup.exe` in place before `--build`.
 
 ## Without Docker (systemd)
 
@@ -151,4 +151,4 @@ Put a reverse proxy with HTTPS in front (Caddy installed from its apt repository
 
 ## Limits
 
-One server: the database is SQLite (WAL) and lives on the same machine as the platform and its worker. Fine for a team running a few jobs at a time; see "Database" in [production-hosting.md](../docs/features/production-hosting.md) for when to move on.
+One server: the database is SQLite (WAL) and lives on the same machine as the platform and its worker. Fine for a team running a few jobs at a time; see "Database" in [production-hosting.md](../docs/features/administration/production-hosting.md) for when to move on.

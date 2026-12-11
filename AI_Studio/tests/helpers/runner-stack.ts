@@ -20,8 +20,8 @@ import { loadConfig, REPO_ROOT } from "../../src/config.js";
 import type { Role } from "../../src/platform/auth/actor.js";
 import { hashPassword } from "../../src/platform/auth/password.js";
 import { bootstrap } from "../../src/platform/bootstrap.js";
-import { SecretBox } from "../../src/platform/secrets.js";
-import { UserStore } from "../../src/platform/user-store.js";
+import { SecretBox } from "../../src/platform/secrets/secrets.js";
+import { UserStore } from "../../src/platform/auth/user-store.js";
 
 export type ExecutionMode = "runners" | "local";
 

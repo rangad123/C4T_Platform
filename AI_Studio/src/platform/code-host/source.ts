@@ -9,8 +9,8 @@ import { rootCause, type RootCause } from "../../engine/findings/root-cause.js";
 import type { FindingView } from "../../engine/findings/view.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import { redactText } from "../../shared/redact-text.js";
-import type { Db } from "../db.js";
-import { SecretBox } from "../secrets.js";
+import type { Db } from "../db/db.js";
+import { SecretBox } from "../secrets/secrets.js";
 import { CodeHostStore } from "./store.js";
 
 const KEEP_MS = 5 * 60_000;

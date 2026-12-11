@@ -1,9 +1,9 @@
 /**
  * Outcomes of a Test Case Generation project, as `GET /api/projects/:id/outcome` answers them (PLAN.md "Outcome contract"), for the
- * outcome report's browser test (tests/outcome-report-ui.test.ts, rendered by tests/fixtures/outcome-harness.tsx). The full one is a small
+ * outcome report's browser test (tests/platform/reports/outcome-report-ui.test.ts, rendered by tests/fixtures/outcome-harness.tsx). The full one is a small
  * shop after three runs: 12 pages in three levels, 16 test cases, 5 addresses that failed to load, two "what is missing" lines.
  */
-import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../src/platform/case-outcome-types.js";
+import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../src/platform/cases/outcome-types.js";
 
 const ORIGIN = "http://127.0.0.1:6731";
 const PAGES: Array<[path: string, parent: string | null, title: string, purpose: string]> = [

@@ -1,6 +1,6 @@
 TEST ONLY. These files are not secrets and must never be trusted outside the platform's own tests.
 
-They stand in for a company security tool that re-signs https traffic (tests/company-network*.test.ts):
+They stand in for a company security tool that re-signs https traffic (tests/platform/network/company-network*.test.ts):
 
   test-company-root.crt   a self-made root ("TEST ONLY Company Security Root (not a real CA)"). Its private key was thrown away
                           right after signing the leaf below, so nobody can make more certificates with it.

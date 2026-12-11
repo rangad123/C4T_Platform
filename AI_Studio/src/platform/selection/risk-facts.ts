@@ -1,9 +1,9 @@
 import { workflowSteps } from "../../engine/impact/analyze.js";
-import { AppIntelStore } from "../app-intel-store.js";
+import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import type { Platform } from "../bootstrap.js";
 import { pastFindings } from "../findings/past.js";
-import { quarantineGate, recentExecutions } from "../quarantine-store.js";
-import { detectFlaky } from "../trends.js";
+import { quarantineGate, recentExecutions } from "../quality/quarantine-store.js";
+import { detectFlaky } from "../quality/trends.js";
 import type { TestCoverage } from "./coverage.js";
 import { matchesChange, readChanges } from "./preview.js";
 import type { RiskFacts } from "./risk.js";

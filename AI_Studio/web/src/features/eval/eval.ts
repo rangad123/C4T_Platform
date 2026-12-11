@@ -1,4 +1,4 @@
-/** Shapes of the evaluation routes (see src/platform/routes/eval.ts and src/eval/run.ts). Only counts, rates, titles and one-line reasons. */
+/** Shapes of the evaluation routes (see src/platform/quality/eval-routes.ts and src/eval/run.ts). Only counts, rates, titles and one-line reasons. */
 
 export interface Rates {
     firstPass: number | null;

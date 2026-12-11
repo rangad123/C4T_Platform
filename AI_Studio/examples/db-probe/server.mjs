@@ -7,7 +7,7 @@
  *
  * HTTPS with --cert and --key. Without them it serves plain HTTP on a loopback address only (behind the customer's own TLS proxy, or
  * for a local trial); any other address without TLS is refused. The audit log is one JSON line per request (default: stderr).
- * Set-up guide: docs/features/database-checks.md.
+ * Set-up guide: docs/features/checks/database-checks.md.
  */
 import fs from "node:fs";
 import http from "node:http";

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Evaluation harness: measure the AI tester on the corpus of real apps (docs/features/evaluation.md).
+// Evaluation harness: measure the AI tester on the corpus of real apps (docs/features/ai/evaluation.md).
 //   node scripts/eval.mjs [--corpus file] [--repeat N] [--only id] [--plan-only] [--fail-under stable=0.8,flaky=0.1] [--yes]
 // The harness is TypeScript, run through tsx like the platform's other entry points. The AI model and its key come from .env.
 // It starts browsers, so it holds the machine-wide "browser" lock for its whole run (scripts/lock.mjs): it waits while another run has it.

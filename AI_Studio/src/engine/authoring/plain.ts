@@ -53,7 +53,7 @@ export interface PlainRequest {
     /** Rebuild this test from the new description instead of adding one (same id, new script version, history kept). */
     replace?: { handle: TestHandle; spec: TestSpec };
     /**
-     * Build and save the test, never run it: a script made from a written test case (platform/case-scripts.ts) waits, "Not run yet",
+     * Build and save the test, never run it: a script made from a written test case (platform/cases/scripts.ts) waits, "Not run yet",
      * until the person runs it with Run (sheet #27).
      */
     buildOnly?: boolean;

@@ -64,13 +64,13 @@ or repair · (5) changes benchmark execution if merged mid-run · (6) can change
 
 | File | Touched by | Note |
 |---|---|---|
-| `src/platform/db.ts`, `src/platform/pg/baseline.sql` | Phase 1 (slot 62, uncommitted), WS4 step 7 | WS1 avoids them with module-owned `ALTER`s (pattern `security/scanners/store.ts:71`); WS4 step 7 takes the next slot after Phase 1 is committed |
+| `src/platform/db/db.ts`, `src/platform/db/pg-baseline.sql` | Phase 1 (slot 62, uncommitted), WS4 step 7 | WS1 avoids them with module-owned `ALTER`s (pattern `security/scanners/store.ts:71`); WS4 step 7 takes the next slot after Phase 1 is committed |
 | `src/platform/auth/roles.ts`, `routes/index.ts` | Phase 1, WS1 S2, WS4 step 4 | append-only edits; merge after Phase 1 commit |
 | `src/engine/discovery/browser.ts` | WS2 C1/C4, WS3 E4, WS1 (sign-in reuse) | one owner at a time |
 | `src/engine/discovery/auth.ts` | WS2 C1, WS1 S8 | WS2 first |
 | `src/engine/validation/runner.ts`, `generators/playwright.ts` | WS2 C3, WS3 E5-E8, WS4 (footprint) | batch generator changes in one release |
 | `src/engine/evidence/*`, `trace-scrub.ts` | WS3, WS1 | WS3 first |
-| `src/eval/bench/*`, `vitest.fast.config.ts`, `tests/bench-*` | Phase 1 only | other workstreams add their own test files |
+| `src/eval/bench/*`, `vitest.fast.config.ts`, `tests/eval/bench-*` | Phase 1 only | other workstreams add their own test files |
 
 ## 5. Recommended order (minimises conflicts)
 

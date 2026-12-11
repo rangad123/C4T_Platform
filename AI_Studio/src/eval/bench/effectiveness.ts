@@ -129,7 +129,7 @@ export function effectiveness(trial: BenchAppResult, saved: SavedTrial | undefin
  * connection fails, so a saved trial is never changed.
  */
 export function readSavedTrial(dataDir: string, projectId: string): SavedTrial {
-    // As platform/db.ts loads it: the test runner's bundler does not know node:sqlite as a built-in.
+    // As platform/db/db.ts loads it: the test runner's bundler does not know node:sqlite as a built-in.
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     const db = new DatabaseSync(`${pathToFileURL(path.join(dataDir, "platform.db")).href}?mode=ro`, { readOnly: true });
     try {

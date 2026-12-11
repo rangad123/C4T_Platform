@@ -4,7 +4,7 @@
  * check is at most 10 users on safe GET calls, not a capacity test). Findings: each page, call or load check over a budget.
  */
 import type { EndpointResult, PageTiming, PerformanceOutcome } from "../../agent-outcomes/performance.js";
-import type { Sample } from "../../perf-store.js";
+import type { Sample } from "../../quality/perf-store.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";

@@ -1,6 +1,6 @@
 /**
  * Read-only access to an application's source code for root cause (testing-engine Phase 5, spec §5.1 item 6). One interface, three
- * backings: a local folder (the bench apps' source), the git-import checkout (platform/git-checkout.ts: files read from git's object
+ * backings: a local folder (the bench apps' source), the git-import checkout (platform/git-import/checkout.ts: files read from git's object
  * store, nothing checked out), and the Phase 6 repository connection (its files read at one commit, platform/code-host/source.ts).
  *
  * Nothing here runs code. Paths are repository paths (forward slashes, relative, no `..`); a local folder resolves each one and refuses
@@ -79,7 +79,7 @@ export function localCodeSource(root: string, label = "the local source folder")
     };
 }
 
-/** What a git-import checkout gives (platform/git-checkout.ts `Checkout`), without importing the platform. */
+/** What a git-import checkout gives (platform/git-import/checkout.ts `Checkout`), without importing the platform. */
 export interface CheckoutLike {
     commit: string;
     entries: ReadonlyArray<{ path: string; type: string; sha: string; size: number }>;

@@ -14,7 +14,7 @@
  */
 import { isPreflightBlocked, preflightWhy as notStartedWhy, type PreflightResult } from "../../engine/preflight/types.js";
 import type { JobRow } from "../repo.js";
-import { agentById, type AgentId } from "../testing-agents.js";
+import { agentById, type AgentId } from "../testing-agents/agents.js";
 import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "../agent-outcomes/types.js";
 import { AGENT_REPORT_VERSION, claim, evidenceIds, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity, type Verdict } from "./agent-report.js";

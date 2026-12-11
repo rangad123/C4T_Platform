@@ -30,7 +30,7 @@ import { LEVELS, type ExploreLevel } from "../../../engine/levels.js";
 import type { LlmClient } from "../../../engine/llm/provider.js";
 import type { AppModel } from "../../../engine/understanding/app-model.js";
 import type { Platform } from "../../../platform/bootstrap.js";
-import { loadStoredPlan } from "../../../platform/plan-store.js";
+import { loadStoredPlan } from "../../../platform/explore/plan-store.js";
 import { ok, type PlatformClient } from "../../client.js";
 import { BENCH_APPS, BenchAppHost, benchApp, type BenchApp } from "../apps.js";
 import { loadPrices } from "../cost.js";
@@ -38,7 +38,7 @@ import type { PriceRow } from "../schema.js";
 import { INPUTS_DIR } from "../understanding/answer-key.js";
 import { requirementsOf, seedApp } from "../understanding/run.js";
 import { ChangeProxy, PAGE_CHANGES, type PageChange } from "./change-proxy.js";
-import { runReuseOf, type ReuseEvent } from "../../../platform/reuse-metrics.js";
+import { runReuseOf, type ReuseEvent } from "../../../platform/knowledge/reuse-metrics.js";
 import { buildRepeatReport, renderRepeatMd, type Arm, type RepeatTrial, type RunMetrics } from "./report.js";
 
 /**

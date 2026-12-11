@@ -4,7 +4,7 @@
  * stored evidence uses (capture.ts evidenceText): the run's known secrets in their encoded forms, and "name=value" pairs whose name says
  * they are secret. After the shared secret policy lands, callers should build `secrets` with runSecretValues (secret-policy.ts).
  */
-import { maskText } from "../../platform/redact-text.js";
+import { maskText } from "../../platform/secrets/redact-text.js";
 import { redactText } from "../../shared/redact-text.js";
 import { loadEvidenceRuntime } from "./capture.js";
 import { isSensitiveField } from "./proof-style.js";

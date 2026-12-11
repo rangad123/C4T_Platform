@@ -5,7 +5,7 @@
  * lockfile it carries is cut out of the platform's own lockfile: the entries of the pinned packages and of everything they need, at the
  * same places in node_modules, with the same versions, download addresses and integrity hashes npm wrote when it installed them here.
  * Every entry is copied, nothing is invented, and an entry that is missing makes the cut fail instead of producing a lockfile that
- * `npm ci` would reject (see docs/features/portable-code-tests.md).
+ * `npm ci` would reject (see docs/features/authoring/portable-code-tests.md).
  */
 
 /** One entry of a version 2/3 lockfile's `packages` map (only the fields this code reads are named). */

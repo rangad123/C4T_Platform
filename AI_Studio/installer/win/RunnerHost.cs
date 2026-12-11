@@ -98,7 +98,7 @@ namespace AITestingRunner
                 if (code == 3) { Set(RunnerPhase.AccessRemoved, "The platform no longer accepts this runner. It was removed, another computer was set up in its place, or its one-time code was already used or has expired. Set up your runner again from Settings, Your runner in the platform.", 3); break; }
                 if (code == 4) { Set(RunnerPhase.NeedsAttention, "This runner and the platform are different versions. Download a new runner from the platform.", 4); break; }
                 if (code == 5) { Set(RunnerPhase.NeedsAttention, "The platform refused this runner. The log says why.", 5); break; }
-                // 75: the runner switched to a new version of itself (docs/features/runner-updates.md); start it again at once.
+                // 75: the runner switched to a new version of itself (docs/features/runners/runner-updates.md); start it again at once.
                 if (code == 75) { Set(RunnerPhase.Starting, "The runner updated itself. Starting the new version", 0); log.Line("The runner updated itself. Starting the new version."); continue; }
                 Set(RunnerPhase.NotConnected, "The runner stopped unexpectedly (code " + code + "). Starting it again in 5 seconds", code);
                 log.Line("The runner stopped unexpectedly (code " + code + "). Starting it again in 5 seconds.");

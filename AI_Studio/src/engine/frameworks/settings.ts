@@ -1,11 +1,11 @@
 /**
  * Per-project framework settings: the few things that genuinely change how a project's tests run, with defaults equal to what the
  * platform always did. Pure (no database, no network): the schema, defaults, clamping, merge, and the decision "what would a run
- * use here" (`effectiveSettings`). The store lives in src/platform/framework-settings-store.ts, the part that applies the values to
+ * use here" (`effectiveSettings`). The store lives in src/platform/projects/framework-settings-store.ts, the part that applies the values to
  * a run in settings-executor.ts.
  *
  * What is deliberately NOT a setting:
- *  - Retries. A retry hides a flaky test; the platform reports flakiness instead (see docs/features/framework-settings.md).
+ *  - Retries. A retry hides a flaky test; the platform reports flakiness instead (see docs/features/authoring/framework-settings.md).
  *  - The Windows application allow-list. It stays on the computer that runs the tests (a project must not widen it).
  *  - Headed browsers on the platform host. Headed is for a person watching a run on a runner agent.
  */

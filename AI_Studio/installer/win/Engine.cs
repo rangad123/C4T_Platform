@@ -355,7 +355,7 @@ namespace AITestingRunner
                 else if (CanReach(PlatformUrl, out why)) Set("connection", S.Done, why);
                 else Set("connection", S.Failed, why);
 
-                // 7. The runner's own "Check this computer" (docs/features/runner-check.md): its lines in the details and the log
+                // 7. The runner's own "Check this computer" (docs/features/runners/runner-check.md): its lines in the details and the log
                 RunComputerCheck();
                 // Done with a one-file download's unpacked kit (and its copy of the one-time code).
                 Stamp.Cleanup();
@@ -700,7 +700,7 @@ namespace AITestingRunner
         string ExtrasText()
         {
             string adb = FindAdb();
-            // Phone tools: the runner fetches Google's platform-tools (adb) into its own folder when a phone session needs them (docs/features/phone-setup-simple.md).
+            // Phone tools: the runner fetches Google's platform-tools (adb) into its own folder when a phone session needs them (docs/features/phone/phone-setup-simple.md).
             string android = adb != null ? "Android tools found" : "Android tools not found: the runner gets Google's phone tools (adb, about 10 MB) itself when a phone session needs them";
             return android + "; Windows desktop apps off; Firefox and WebKit are fetched by the runner only when a run needs them";
         }
@@ -749,7 +749,7 @@ namespace AITestingRunner
                     message = "Reached " + host + " (it answered " + (int)r.StatusCode + ")";
                     return true;
                 }
-                message = "Cannot reach " + baseUrl + " (" + e.Message + "). Likely reasons: this computer is offline, a firewall or proxy blocks it, the address is wrong, or the platform is switched off. On a company network a proxy may be the reason: the runner uses the Windows proxy setting or HTTPS_PROXY, and you can add \"proxy\" (and \"caFile\" for a company certificate) to runner.json; see docs/features/company-networks.md.";
+                message = "Cannot reach " + baseUrl + " (" + e.Message + "). Likely reasons: this computer is offline, a firewall or proxy blocks it, the address is wrong, or the platform is switched off. On a company network a proxy may be the reason: the runner uses the Windows proxy setting or HTTPS_PROXY, and you can add \"proxy\" (and \"caFile\" for a company certificate) to runner.json; see docs/features/runners/company-networks.md.";
                 return false;
             }
             catch (Exception e)

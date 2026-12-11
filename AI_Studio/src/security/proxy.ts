@@ -1,8 +1,8 @@
 /**
  * Assessments through the company proxy (SECURITY_USE_PROXY=on, default off).
  *
- * The proxy is the one the platform's other outbound calls use (HTTPS_PROXY / HTTP_PROXY / NO_PROXY, see src/platform/outbound-network.ts
- * and docs/features/company-networks.md), chosen the same way: an https address uses HTTPS_PROXY (else HTTP_PROXY), an http address uses
+ * The proxy is the one the platform's other outbound calls use (HTTPS_PROXY / HTTP_PROXY / NO_PROXY, see src/platform/http/outbound-network.ts
+ * and docs/features/runners/company-networks.md), chosen the same way: an https address uses HTTPS_PROXY (else HTTP_PROXY), an http address uses
  * HTTP_PROXY, and an address in NO_PROXY (or this computer's own: localhost, 127.0.0.1, ::1) is reached directly.
  *
  * What stays the same with a proxy: every address is still checked by the scope guard first, on the platform, with its DNS answers

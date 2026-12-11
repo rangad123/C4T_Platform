@@ -10,7 +10,7 @@ import dns from "node:dns/promises";
 import http from "node:http";
 import net from "node:net";
 import type { Browser, BrowserContext, BrowserContextOptions } from "playwright";
-import { isPrivateHost } from "../../platform/net-guard.js";
+import { isPrivateHost } from "../../platform/http/net-guard.js";
 
 /** Shown by the proxy in place of a refused page. */
 export const PRIVATE_ADDRESS_REFUSED = "This address is private to the server's network, so the browser may not open it.";
@@ -126,7 +126,7 @@ export class GuardProxy {
     }
 }
 
-/** Is the guard on? The same switch as the platform's outbound guard (platform/net-guard.ts). */
+/** Is the guard on? The same switch as the platform's outbound guard (platform/http/net-guard.ts). */
 export const privateTargetsBlocked = (): boolean => process.env.BLOCK_PRIVATE_TARGETS === "true";
 
 /**

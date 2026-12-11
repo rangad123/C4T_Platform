@@ -1,4 +1,4 @@
-/** Types and wording for locator-healing suggestions (the API shape lives in src/platform/routes/healing.ts). */
+/** Types and wording for locator-healing suggestions (the API shape lives in src/platform/reviews/healing-routes.ts). */
 export interface Locator {
     by: "role" | "label" | "text" | "placeholder" | "testId" | "css";
     role?: string;

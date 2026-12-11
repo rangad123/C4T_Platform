@@ -57,7 +57,7 @@ export function objectiveCoverage(
         ...(r.evidenceGone ? { evidenceGone: r.evidenceGone as NonNullable<KnowledgeRule["evidenceGone"]> } : {}),
     }));
     const workflows: KnowledgeWorkflow[] = model.workflows.map((w) => ({ id: w.id, name: w.name, steps: w.steps.map((s) => ({ order: s.order, action: s.action })), preconditions: w.preconditions, postconditions: w.postconditions, sourceType: w.sourceType }));
-    // As a live run gets them (platform/job-runner.ts appKnowledgeOf): a workflow no source states gives only its pages (explore-only).
+    // As a live run gets them (platform/runs/job-runner.ts appKnowledgeOf): a workflow no source states gives only its pages (explore-only).
     const stated = new Set(usableWorkflows(workflows).map((w) => w.id));
     const exploreFlows = exploreFlowsOf(model, model.workflows.filter((w) => !stated.has(w.id)));
     const built = build({ ...model, exploreFlows }, rules, workflows, { maxObjectives: MAX_OBJECTIVES, budget: { steps: AGENT_LIMITS.steps.default, minutes: AGENT_LIMITS.minutes.default, tokens: AGENT_LIMITS.tokens.default } });

@@ -17,7 +17,7 @@ import { runWorkbookPath, useCaseOutcome } from "./case-runs";
 import { useCan } from "../auth/permissions";
 import "./runs.css";
 
-/** The event a run of such a project ends with once it has said what it wrote (src/platform/case-outcome.ts noteCaseRunFinished). */
+/** The event a run of such a project ends with once it has said what it wrote (src/platform/cases/outcome.ts noteCaseRunFinished). */
 const FINAL_KIND = "case_outcome_written";
 
 /**

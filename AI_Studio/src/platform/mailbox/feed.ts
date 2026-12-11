@@ -3,7 +3,7 @@
  * platform and kept, encrypted, for a day). Only the project the run belongs to is ever read.
  */
 import type { MailSource } from "../../engine/auth/mail.js";
-import type { SessionStore } from "../session-store.js";
+import type { SessionStore } from "../environments/session-store.js";
 import { imapSource, type ImapOptions } from "./imap.js";
 
 /** Forwarded mail is stamped with this platform's clock, the same clock the test uses: only a small allowance is needed. */

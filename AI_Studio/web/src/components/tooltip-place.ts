@@ -1,6 +1,6 @@
 /**
  * Where a tooltip panel goes: next to its element on the asked side, flipped to the other side when it does not fit, then shifted
- * along the edge so it stays inside the window. Pure (no DOM), so tests/tooltips-unit.test.ts checks it in Node.
+ * along the edge so it stays inside the window. Pure (no DOM), so tests/web/tooltips-unit.test.ts checks it in Node.
  */
 export type Placement = "top" | "bottom" | "left" | "right";
 

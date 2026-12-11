@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Db, Row } from "../db.js";
-import type { SecretBox } from "../secrets.js";
+import type { Db, Row } from "../db/db.js";
+import type { SecretBox } from "../secrets/secrets.js";
 import { GithubProvider } from "./github.js";
 import { JiraProvider } from "./jira.js";
 import { NotionProvider } from "./notion.js";

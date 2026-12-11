@@ -1,7 +1,7 @@
 /**
  * Text tests, step 2: the grammar. One table says how every step of the canonical spec is written as one line of text. The parser,
  * the printer, the "Phrases you can use" list in the editor and the documentation are all made from this table, so they cannot drift.
- * A test (tests/dsl-unit.test.ts) fails when a step action or a check of the schema has no phrase.
+ * A test (tests/engine/steps/dsl-unit.test.ts) fails when a step action or a check of the schema has no phrase.
  *
  * A phrase is a template of words and slots:
  *   Click {locator:loc}                                  words are matched without regard to case, slots read a value

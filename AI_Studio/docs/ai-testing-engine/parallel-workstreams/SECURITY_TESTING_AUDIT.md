@@ -1,8 +1,8 @@
 # Workstream 1 — Security testing audit
 
 Read-only audit, 2026-11-14. Base: `main` = `7a164a8`, with uncommitted Phase 1 work in the tree (`src/eval/*`, `src/engine/intel/`,
-`src/platform/app-intel-store.ts`, `src/platform/eval-store.ts`, `db.ts` slot 62, `roles.ts` intel routes, `routes/index.ts`,
-`pg/baseline.sql`, `examples/bench-*`). Nothing was run: no tests, builds, servers or scanners. Every claim below comes from reading code.
+`src/platform/knowledge/app-intel-store.ts`, `src/platform/quality/eval-store.ts`, `db.ts` slot 62, `roles.ts` intel routes, `routes/index.ts`,
+`db/pg-baseline.sql`, `examples/bench-*`). Nothing was run: no tests, builds, servers or scanners. Every claim below comes from reading code.
 
 Labels: **Verified** (read in current code), **Partial** (exists but incomplete), **Missing**, **Suspected** (needs reproduction),
 **Proposed**. References are `file:function:line` against the working tree, relative to `AI_Studio/src/` unless they say otherwise.
@@ -42,7 +42,7 @@ Labels: **Verified** (read in current code), **Partial** (exists but incomplete)
 
 | Capability | State | Where |
 |---|---|---|
-| Named test accounts per project (username, password, TOTP, optional API token), encrypted at rest, at most 6 | Verified | `platform/identity-store.ts:Role:18-26`, `MAX_ROLES:37`; loaded per job `platform/job-runner.ts:269-274` |
+| Named test accounts per project (username, password, TOTP, optional API token), encrypted at rest, at most 6 | Verified | `platform/environments/identity-store.ts:Role:18-26`, `MAX_ROLES:37`; loaded per job `platform/runs/job-runner.ts:269-274` |
 | Page reach survey: short crawl as visitor and as each account | Verified | `engine/identity/access.ts:surveyAccess:215`, called `engine/orchestrator.ts:343-346` when `accessChecks !== false && roles.length` |
 | Vertical page checks: "lesser account cannot open <page>", judged by the page heading as marker | Verified | `access.ts:generateAccessSpecs:240`; GET-only navigation |
 | Horizontal page checks (same-privilege accounts) | **Missing by design** | `access.ts:258`: `if (viewer !== "anonymous" && owner.pages.length <= vReach.pages.length) continue;` means two accounts that reach the same number of pages are never compared |
@@ -68,7 +68,7 @@ Labels: **Verified** (read in current code), **Partial** (exists but incomplete)
 | Findings lifecycle: normalise, redact, fingerprint, upsert, sightings, history, retest marks unseen ones fixed | Verified | `findings/ingest.ts:13-26,119`; `findings/normalize.ts:fingerprintOf:139`; `store.ts` upsert `:745-800` |
 | Validation states `confirmed, probable, needs-review, false-positive, fixed, accepted-risk`; accepted-risk needs `tests.approve` | Verified | `contract.ts:VALIDATION_STATES`; `auth/roles.ts:547-548` comment and route |
 | Report and xlsx export | Verified | `findings/report.ts`, `findings/xlsx.ts` |
-| Assessment scheduling | **Missing** | no reference to security assessments in `platform/schedule-store.ts`, `scheduler.ts` or `runbook-*.ts`. Only "notify when finished" exists (`security/notify.ts`) |
+| Assessment scheduling | **Missing** | no reference to security assessments in `platform/automation/schedule-store.ts`, `scheduler.ts` or `runbook-*.ts`. Only "notify when finished" exists (`security/notify.ts`) |
 | Cross-account, session or mutating checks | **Missing** | the guard forbids non-read methods, and the assessment has a single identity |
 
 ---
@@ -86,7 +86,7 @@ Labels: **Verified** (read in current code), **Partial** (exists but incomplete)
 | Lower privilege invokes a higher-privilege operation (read) | V | **Verified** for GET | `surveyApiAccess`, `generateApiAccessSpecs` | — |
 | Lower privilege invokes a higher-privilege mutation (e.g. role change) | V | **Missing** | GET-only everywhere. Schemathesis `advanced` would send POST, PUT, PATCH and DELETE with one identity, so it cannot compare roles | S7 |
 | Missing authentication | — | **Verified** (API with documented auth; pages via the anonymous viewer) | `test-specs.ts:199-212`, `validator.ts:apiFinding` | S3 adds "replay A's authenticated GETs with no credential" in the assessment |
-| Session expiry and invalid session (garbled or expired token, reuse after sign-out) | — | **Missing** | The module only detects that *its own* saved sign-in expired (`signin-rules.ts:judgeSignedInPage:72`, `tests/security-signin-expiry.test.ts`). Cookie flags are judged (`assessment/judge.ts`) | S5: GET replay with an altered credential (conservative-active). Reuse after sign-out needs a sign-out, so it belongs in S7 |
+| Session expiry and invalid session (garbled or expired token, reuse after sign-out) | — | **Missing** | The module only detects that *its own* saved sign-in expired (`signin-rules.ts:judgeSignedInPage:72`, `tests/security/security-signin-expiry.test.ts`). Cookie flags are judged (`assessment/judge.ts`) | S5: GET replay with an altered credential (conservative-active). Reuse after sign-out needs a sign-out, so it belongs in S7 |
 | Role changes and stale permissions (revoked share, demoted user) | H/V | **Missing** | needs a state change (revoke or demote) between two reads | Later: S7 with a client-declared "revoke" operation; otherwise out of scope |
 
 The Phase 1 benchmark app `examples/bench-rbac` already seeds BR-01 to BR-06 (`eval/bench/catalogue.json:118-170`): horizontal read,
@@ -127,15 +127,15 @@ reachable (`scanners/binaries.ts`, `registry.ts:usableAdapters:133`); the profil
 
 | Scanner | Code | Operational end to end? | Notes |
 |---|---|---|---|
-| ZAP (daemon, API key) | `scanners/zap/adapter.ts` (552 lines) | **Partial.** Passive profile: `accessUrl` per URL, then the passive queue. Active profiles: `ascan` with protect mode and a context that includes the origin and excludes exclusions (`:323-357`). The live test is env-gated (`tests/security-scanner-e2e.test.ts:10-12`) | No auth header is used, so it scans signed out. **Suspected:** `ascan` with `recurse:true` from the origin (`:357`) scans everything in ZAP's site tree for that origin, and ZAP's active rules can submit forms. The profile text "nothing is created, changed or deleted" (`profiles.ts:60`) is not guaranteed by ZAP's policy. Needs reproduction |
-| nuclei (binary plus a reviewed template directory) | `scanners/nuclei/adapter.ts`, `policy.ts` | **Partial.** The tag allow-list per profile (`policy.ts:PROFILE_TAGS:51-53`); xss, sqli, ssrf and rce are blocked at every profile | At passive the adapter adds `-passive` (`adapter.ts:226`). The repo's own integration test notes that this drops most templates ("1 of these 3 survives", `tests/security-scanner-integration.test.ts:72-74`). **Suspected:** near-zero passive coverage in practice |
+| ZAP (daemon, API key) | `scanners/zap/adapter.ts` (552 lines) | **Partial.** Passive profile: `accessUrl` per URL, then the passive queue. Active profiles: `ascan` with protect mode and a context that includes the origin and excludes exclusions (`:323-357`). The live test is env-gated (`tests/security/security-scanner-e2e.test.ts:10-12`) | No auth header is used, so it scans signed out. **Suspected:** `ascan` with `recurse:true` from the origin (`:357`) scans everything in ZAP's site tree for that origin, and ZAP's active rules can submit forms. The profile text "nothing is created, changed or deleted" (`profiles.ts:60`) is not guaranteed by ZAP's policy. Needs reproduction |
+| nuclei (binary plus a reviewed template directory) | `scanners/nuclei/adapter.ts`, `policy.ts` | **Partial.** The tag allow-list per profile (`policy.ts:PROFILE_TAGS:51-53`); xss, sqli, ssrf and rce are blocked at every profile | At passive the adapter adds `-passive` (`adapter.ts:226`). The repo's own integration test notes that this drops most templates ("1 of these 3 survives", `tests/security/security-scanner-integration.test.ts:72-74`). **Suspected:** near-zero passive coverage in practice |
 | Schemathesis (CLI plus an uploaded API document) | `scanners/schemathesis/adapter.ts` | **Partial.** Reviewed checks, positive mode, safe methods only below `advanced` (`methodsFor:96`) | (a) No auth header is passed, so `ignored_auth` and `object_level_authorization` cannot work with one identity or none. (b) **Suspected:** `object_level_authorization` (`:58`) may not be a check name in the installed Schemathesis version. An unknown name could fail the whole advanced run. (c) **Suspected:** excluded paths and sensitive workflows are checked only on `target.urls` (`:369`). The document's operations under those prefixes are not removed from the spec and no exclude flag is passed (`args :409-447`), so at `advanced` a DELETE under a sensitive path could be generated |
 | promptfoo (CLI plus a configured AI interface) | `scanners/promptfoo/adapter.ts`, `cases.ts` | **Partial.** Needs `aiInterface`, which `loopDeps` never supplies (`routes/assessments.ts:105-107` passes `settings` only; `RunnerDeps.scanners.aiInterface` stays unset) | **Suspected:** never receives an interface in the product, so it always refuses. Needs reproduction |
 
 Hosted platform (Verified from code and `deploy/c4t-box/deploy.sh:140`):
 - `runnersOnly(config)` makes `loopDeps` return deps without `scanners` (`routes/assessments.ts:70-86`), so
   `runner.ts:385` (`if (this.deps.scanners && !work.scanners)`) never runs the scanner stage. Coverage carries
-  `SCANNERS_NOT_ON_RUNNER` (`platform/runner-only.ts:68`).
+  `SCANNERS_NOT_ON_RUNNER` (`platform/runners/runner-only.ts:68`).
 - Production's actual env file was not read (out of bounds). The deploy script writes `EXECUTION_MODE=runners`.
 
 ### 4.3 What activation needs (Proposed, smallest first)
@@ -195,9 +195,9 @@ Not proposed:
    - Sensitive workflows and excluded paths are never requested at any profile.
 3. **Non-production only for mutating checks:**
    - `advanced` stays refused where `app.environment === "production"` (`profiles.ts:78`).
-   - Also refuse when the URL matches a project environment flagged `production` (`platform/environments-store.ts` `production`
+   - Also refuse when the URL matches a project environment flagged `production` (`platform/environments/store.ts` `production`
      column), so a mislabelled application cannot slip through. This reuses the platform's production rule
-     (`platform/environment-run.ts:35,41-49`).
+     (`platform/environments/run.ts:35,41-49`).
 4. **Test accounts only:** both identities must be saved sign-ins of named test accounts. The project's main account is not allowed
    as the peer, and real customer accounts are not supported.
 5. **Approval:** advanced requires an approval (`tests.approve`) recorded with the assessment, as already modelled
@@ -217,7 +217,7 @@ Not proposed:
   - A POST without `kind` behaves byte-for-byte as today (same row, audit text, UI).
   - `kind:"advanced"` on a production application → 409 with the `profileRefusal` sentence. Without an approval → 409.
   - With an approval → `approval_json` is stored, and `orchestration/run.ts` runs the allowed adapters (unit test with fake adapters,
-    as in `tests/security-scanner-orchestration-unit.test.ts:191-212`).
+    as in `tests/security/security-scanner-orchestration-unit.test.ts:191-212`).
   - Existing authorizations stay `current` after the upgrade.
 - **S3–S6, on a local fixture with two same-role accounts (a new security fixture, not the Phase 1 bench app):**
   - A note readable by B → one `access-control` finding (one per path template), `probable`, with evidence for A, B and anonymous.
@@ -240,9 +240,9 @@ Not proposed:
 
 | Need | Reuse | Note |
 |---|---|---|
-| Auth and session | `security/signin.ts:resolveSignIn`, `limitToScope:124`; `signin-rules.ts:cookieHeaderFor:29`, `isSignOut:17`, `scrubSecrets:54`; `platform/session-store.ts` (saved sign-ins per account) | A second resolved sign-in per application is the only new piece |
+| Auth and session | `security/signin.ts:resolveSignIn`, `limitToScope:124`; `signin-rules.ts:cookieHeaderFor:29`, `isSignOut:17`, `scrubSecrets:54`; `platform/environments/session-store.ts` (saved sign-ins per account) | A second resolved sign-in per application is the only new piece |
 | Roles and permissions | Platform: `auth/roles.ts:ROUTE_PERMISSIONS` (security routes `:525-570`; approvals use `ai_studio.tests.approve`). App under test: `identity-store.ts` names | Role names carry no privilege order. The engine infers it from page counts (`access.ts:258`); the module needs none (pairwise) |
-| Test accounts | `IdentityStore` (passwords, TOTP, API tokens; engine) and `SessionStore` (saved storage states; security module). Environments can carry their own accounts (`environments-store.ts:use_project_accounts`) | The security module never types a password, so the peer must be a saved sign-in |
+| Test accounts | `IdentityStore` (passwords, TOTP, API tokens; engine) and `SessionStore` (saved storage states; security module). Environments can carry their own accounts (`environments/store.ts:use_project_accounts`) | The security module never types a password, so the peer must be a saved sign-in |
 | Finding lifecycle and dedupe | `findings/ingest.ts:ingest:119`, `normalize.ts:fingerprintOf:139`, `normalizeLocation:128`, `store.ts` upsert, sightings and history, retest `ingest.ts:retestTargets:203` | Only a path-template normaliser for ids is new |
 | Evidence | `contract.ts:Evidence:161` (`status`, `body-excerpt`, `note`), capped at 20 items and 4000 chars (`store.ts:233-234`) | Enough for A, B and anonymous statuses and the marker |
 | Scheduling and execution | `AssessmentLoop` (lease, restart, cancel); `on-runner.ts` and `probe.ts` for hosted; retest | No schedule exists (S9) |
@@ -269,7 +269,7 @@ Shared files and merge risk:
 
 | File | Phase 1 state | Other workstreams | Risk |
 |---|---|---|---|
-| `platform/db.ts` (migration list) | **modified**, slot 62 = `APP_INTEL_MIGRATION` | any WS adding tables | High. Security tables are created through `ensureSecurityTables` and `ensureScannerTables` with additive ALTERs (`scanners/store.ts:71`). S2 and S3 should add columns there (application `peer_sign_in`, authorization `max_profile`) instead of taking slot 63, and also update `pg/baseline.sql` (**modified** by Phase 1) only once Phase 1 has merged |
+| `platform/db/db.ts` (migration list) | **modified**, slot 62 = `APP_INTEL_MIGRATION` | any WS adding tables | High. Security tables are created through `ensureSecurityTables` and `ensureScannerTables` with additive ALTERs (`scanners/store.ts:71`). S2 and S3 should add columns there (application `peer_sign_in`, authorization `max_profile`) instead of taking slot 63, and also update `db/pg-baseline.sql` (**modified** by Phase 1) only once Phase 1 has merged |
 | `platform/auth/roles.ts` | **modified** (intel routes) | WS3/WS4 new routes | Medium (append-only map; rebase conflict only) |
 | `platform/routes/index.ts` | **modified** | — | Low. Security routes register inside `security/routes/index.ts` |
 | `engine/identity/access.ts`, `engine/orchestrator.ts` | read by the benchmark | WS2 (sign-in helper `ACCESS_HELPER_SOURCE:30-86`, `discovery/auth.ts`), WS4 | High. S8 waits for Phase 1 |
@@ -293,7 +293,7 @@ parallel. S7 comes once the WS3 evidence shape is agreed. S8 and S9 come after P
   `probable` rather than `confirmed`, and a person validates.
 - Customer consent: existing authorizations say "passive". Active checks must require a new statement; they must never reuse an old
   authorization.
-- Merge conflicts on `db.ts` and `baseline.sql` with Phase 1. Avoided by the additive ensure-ALTER pattern until Phase 1 lands.
+- Merge conflicts on `db.ts` and `pg-baseline.sql` with Phase 1. Avoided by the additive ensure-ALTER pattern until Phase 1 lands.
 
 ## 11. Complexity
 

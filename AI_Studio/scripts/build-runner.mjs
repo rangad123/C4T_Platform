@@ -118,7 +118,7 @@ export function kitLockfile(kitPackage, root = ROOT) {
 }
 
 /**
- * `platformVersion` replaces package.json's version and is stamped into the programs (tests build two versions; docs/features/runner-updates.md).
+ * `platformVersion` replaces package.json's version and is stamped into the programs (tests build two versions; docs/features/runners/runner-updates.md).
  * `updateKeys` replaces the update keys built into the runner (src/agent/update-keys.ts): tests only, to trust a test key. Never set it for a
  * download people use.
  */
@@ -208,7 +208,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const log = (l) => console.log(l);
     (async () => {
         await buildRunner({ ...(outDir ? { outDir } : {}), log });
-        // --complete: also the downloads that carry their own Node.js and packages (docs/features/runner-complete-kit.md).
+        // --complete: also the downloads that carry their own Node.js and packages (docs/features/runners/runner-complete-kit.md).
         if (!process.argv.includes("--complete")) return;
         const { buildComplete, parseTargets } = await import("./build-runner-complete.mjs");
         const targets = parseTargets(arg("--targets"));

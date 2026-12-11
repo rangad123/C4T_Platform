@@ -1,7 +1,7 @@
 /**
  * The route-to-permission table: the `ai_studio.*` code each API route needs (auth/permissions.ts). One table for the whole platform,
- * checked by the access hook (auth/access.ts) and tested exhaustively (tests/users-unit.test.ts fails when a registered route is
- * missing here, tests/permissions-unit.test.ts when a rule is not a known code).
+ * checked by the access hook (auth/access.ts) and tested exhaustively (tests/platform/access/users-unit.test.ts fails when a registered route is
+ * missing here, tests/platform/access/permissions-unit.test.ts when a rule is not a known code).
  *
  *   read                         only ai_studio.access (and the project in reach): viewing projects, tests, runs, reports, and the
  *                                POSTs that store nothing (step-text conversions, script checks, previews, live-update tickets)
@@ -25,7 +25,7 @@
  *                                deploy-trigger tokens, device-farm credentials
  *   ai_studio.usage.view         reading AI usage, prices and budgets
  *   ai_studio.security.use       the Security Assessment module: applications, assessments, findings, scanners, sign-ins
- *   ai_studio.project.members    a project's people and its Project Admins (routes/members.ts)
+ *   ai_studio.project.members    a project's people and its Project Admins (auth/members-routes.ts)
  *   ai_studio.platform.settings  people, activity and single sign-on of the whole platform, AI settings, prices and budgets,
  *                                retention, evaluation runs, whole-project backups and restores, removing a security application
  *   public                       no sign-in needed (signing in itself, the auth state)
@@ -55,7 +55,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/triggers/:token/run": "own",
     "GET /api/triggers/:token/status/:jobId": "own",
     "POST /api/code-host/github/:token": "own",
-    "POST /api/internal/c4t/triage-ai": "own", // Crowd4Test's service token, checked by routes/c4t-triage-ai.ts
+    "POST /api/internal/c4t/triage-ai": "own", // Crowd4Test's service token, checked by triage/c4t-ai-routes.ts
     "POST /api/internal/c4t/ai-keys": "own", // the same token: the keys a person may use, and choosing one
     "POST /api/agent/hello": "own",
     "POST /api/agent/poll": "own",
@@ -79,7 +79,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/agent/enroll": "own",
     "POST /api/agent/rotate": "own",
 
-    // ── signing in, and a person's own account (routes/auth.ts) ──
+    // ── signing in, and a person's own account (auth/routes.ts) ──
     "GET /api/auth/state": "public",
     "POST /api/auth/sign-in": "public",
     "POST /api/auth/sign-out": "public",
@@ -94,14 +94,14 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/me/tokens": "read",
     "DELETE /api/me/tokens/:tokenId": "read",
 
-    // ── people, activity, single sign-on (routes/users.ts) ──
+    // ── people, activity, single sign-on (auth/users-routes.ts) ──
     "GET /api/users": "ai_studio.platform.settings",
     "POST /api/users": "ai_studio.platform.settings",
     "PATCH /api/users/:userId": "ai_studio.platform.settings",
     "DELETE /api/users/:userId": "ai_studio.platform.settings",
     "POST /api/users/:userId/reset-link": "ai_studio.platform.settings",
     "POST /api/users/:userId/sign-out": "ai_studio.platform.settings",
-    // Per-project access (routes/project-access.ts): all projects, or only some with a role in each.
+    // Per-project access (auth/project-access-routes.ts): all projects, or only some with a role in each.
     "PUT /api/users/:userId/projects": "ai_studio.platform.settings",
     "GET /api/activity": "ai_studio.platform.settings",
     "GET /api/sso-settings": "ai_studio.platform.settings",
@@ -112,7 +112,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/config": "read",
     "GET /api/mobile/emulator-setup": "read",
     "GET /api/dashboard": "read",
-    // One project's quality card and its pull requests' chosen tests (routes/dashboard.ts): reads only.
+    // One project's quality card and its pull requests' chosen tests (quality/dashboard-routes.ts): reads only.
     "GET /api/projects/:id/quality": "read",
     "GET /api/projects/:id/pull-requests": "read",
     "GET /api/storage": "read",
@@ -139,10 +139,10 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id": "read",
     "POST /api/projects/:id/test-generation": "ai_studio.tests.generate",
     "GET /api/projects/:id/tests": "read",
-    // Ordering the project's scripts (routes/test-manage.ts): the list, review and "run all" follow it.
+    // Ordering the project's scripts (authoring/test-manage-routes.ts): the list, review and "run all" follow it.
     "PUT /api/projects/:id/tests/order": "ai_studio.tests.write",
     "GET /api/projects/:id/suites": "read",
-    // Test suites a person builds (routes/suites.ts): reading is access, changing is tests.write, running is tests.run.
+    // Test suites a person builds (runs/suites-routes.ts): reading is access, changing is tests.write, running is tests.run.
     "GET /api/projects/:id/agent-runs": "read",
     "POST /api/projects/:id/agent-runs": "ai_studio.agent.run",
     "GET /api/projects/:id/agent-runs/:rid": "read",
@@ -176,9 +176,9 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/flaky": "read",
     "GET /api/projects/:id/jobs": "read",
     "GET /api/projects/:id/jobs/:jobId/frame": "read",
-    // What the explorer knows (routes/knowledge.ts): its cost and cache figures are left out without ai_studio.usage.view.
+    // What the explorer knows (knowledge/routes.ts): its cost and cache figures are left out without ai_studio.usage.view.
     "GET /api/projects/:id/jobs/:jobId/knowledge": "read",
-    // The project's shared knowledge, the same for every member (routes/project-knowledge.ts); asking for pages to be looked at again changes what the next run does.
+    // The project's shared knowledge, the same for every member (knowledge/project-routes.ts); asking for pages to be looked at again changes what the next run does.
     "GET /api/projects/:id/knowledge": "read",
     "POST /api/projects/:id/knowledge/refresh": "ai_studio.tests.generate",
     "GET /api/projects/:id/stream": "read",
@@ -186,7 +186,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/performance": "read",
     "GET /api/projects/:id/api-changes": "read",
     "POST /api/projects/:id/api-diff": "ai_studio.tests.write",
-    // Test-selection preview (routes/selection.ts): reads only, so anyone on the project may ask.
+    // Test-selection preview (selection/routes.ts): reads only, so anyone on the project may ask.
     "GET /api/projects/:id/test-coverage": "read",
     "POST /api/projects/:id/selection-preview": "read",
     "GET /api/projects/:id/selection-preview/detected-changes": "read",
@@ -194,21 +194,21 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/projects/:id/selection-run": "ai_studio.tests.run",
     "PUT /api/projects/:id/mobile-app": "ai_studio.project.settings",
     "PUT /api/projects/:id/explore-level": "ai_studio.project.settings",
-    // A project's AI model (routes/project-ai-model.ts): the choices are the asking person's own; changing it is a project setting.
+    // A project's AI model (ai/project-model-routes.ts): the choices are the asking person's own; changing it is a project setting.
     "GET /api/projects/:id/ai-model": "read",
     "PUT /api/projects/:id/ai-model": "ai_studio.project.settings",
-    // A project's database checks (routes/db-probe.ts): the token is never returned; setting it holds another system's secret, so it
+    // A project's database checks (environments/db-probe-routes.ts): the token is never returned; setting it holds another system's secret, so it
     // needs the same permission as every other connection.
     "GET /api/projects/:id/db-probe": "read",
     "PUT /api/projects/:id/db-probe": "ai_studio.ai_keys.manage",
     "POST /api/projects/:id/mobile-app/apk": "ai_studio.project.settings",
-    // The app by platform (round 37, routes/project-app.ts): the web address, the Google Play link and the iOS bundle id.
+    // The app by platform (round 37, projects/app-routes.ts): the web address, the Google Play link and the iOS bundle id.
     "GET /api/projects/:id/app-details": "read",
     "PUT /api/projects/:id/app-details": "ai_studio.project.settings",
     "GET /api/projects/:id/memory": "read",
     "GET /api/projects/:id/outcome": "read",
     "GET /api/projects/:id/outcome/workbook": "ai_studio.reports.export",
-    // The Agent Workspace (routes/agent-workspace.ts): each agent's status, outcome and runs, read like the project.
+    // The Agent Workspace (testing-agents/workspace-routes.ts): each agent's status, outcome and runs, read like the project.
     "GET /api/projects/:id/workspace": "read",
     "GET /api/projects/:id/workspace/:agentId/outcome": "read",
     "GET /api/projects/:id/workspace/:agentId/runs": "read",
@@ -217,17 +217,17 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/workspace/:agentId/report": "read",
     // Each agent's own saved defaults (its Settings tab): changing them is a project setting.
     "PUT /api/projects/:id/workspace/:agentId/settings": "ai_studio.project.settings",
-    // A dry run of the checks a Run makes first (routes/preflight.ts): a GET that changes nothing, but no looser than starting the run (POST …/test-generation).
+    // A dry run of the checks a Run makes first (preflight/routes.ts): a GET that changes nothing, but no looser than starting the run (POST …/test-generation).
     "GET /api/projects/:id/workspace/:agentId/preflight": "ai_studio.tests.generate",
     "GET /api/projects/:id/workspace/:agentId/runs/:jobId/retry": "read",
     "POST /api/projects/:id/workspace/:agentId/runs/:jobId/retry": "ai_studio.tests.generate",
     "GET /api/projects/:id/workspace/api/report": "ai_studio.reports.export",
-    // Notes for the AI (routes/notes.ts, round 53): anyone on the project reads them; changing them is a project setting.
+    // Notes for the AI (knowledge/notes-routes.ts, round 53): anyone on the project reads them; changing them is a project setting.
     "GET /api/projects/:id/notes": "read",
     "POST /api/projects/:id/notes": "ai_studio.project.settings",
     "PATCH /api/projects/:id/notes/:noteId": "ai_studio.project.settings",
     "DELETE /api/projects/:id/notes/:noteId": "ai_studio.project.settings",
-    // Application intelligence (routes/app-intel.ts, testing-engine Phase 1): anyone on the project reads it; a person who writes tests confirms or rejects a rule.
+    // Application intelligence (knowledge/app-intel-routes.ts, testing-engine Phase 1): anyone on the project reads it; a person who writes tests confirms or rejects a rule.
     "GET /api/projects/:id/intel/models": "read",
     "GET /api/projects/:id/intel/models/:version": "read",
     "GET /api/projects/:id/intel/rules": "read",
@@ -267,7 +267,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/test-data/:name": "read",
     "PUT /api/projects/:id/test-data/:name": "ai_studio.tests.write",
     "DELETE /api/projects/:id/test-data/:name": "ai_studio.tests.delete",
-    // test files for upload steps and the test data reset before a run (routes/web-pages.ts)
+    // test files for upload steps and the test data reset before a run (environments/web-pages-routes.ts)
     "GET /api/projects/:id/test-files": "read",
     "POST /api/projects/:id/test-files": "ai_studio.tests.write",
     "DELETE /api/projects/:id/test-files/:name": "ai_studio.tests.delete",
@@ -285,7 +285,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/environments/:name/results": "read",
     "GET /api/projects/:id/roles": "read",
     "PUT /api/projects/:id/roles": "ai_studio.project.settings",
-    // hard sign-ins (routes/hard-signin.ts): saved sessions follow the test accounts; the mailbox reaches another system
+    // hard sign-ins (environments/hard-signin-routes.ts): saved sessions follow the test accounts; the mailbox reaches another system
     "GET /api/projects/:id/hard-sign-in": "read",
     "POST /api/projects/:id/sessions/:account/capture": "ai_studio.project.settings",
     "GET /api/projects/:id/sessions/capture": "read",
@@ -331,8 +331,8 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/projects/:id/runbooks/:rid/runs/:runId/cancel": "ai_studio.tests.run",
     "GET /api/projects/:id/runbook-runs/:runId": "read",
 
-    // ── runners (round 45: one runner per person, set up in Settings; routes/runners.ts and routes/runner-kits.ts) ──
-    // A project's view of where its tests run: the caller's own runner only (routes/agents.ts).
+    // ── runners (round 45: one runner per person, set up in Settings; runners/routes.ts and runner-kit/routes.ts) ──
+    // A project's view of where its tests run: the caller's own runner only (runners/agents-routes.ts).
     "GET /api/projects/:id/agents": "read",
     "GET /api/projects/:id/runner": "read",
     "PUT /api/projects/:id/runner": "ai_studio.project.settings",
@@ -360,7 +360,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "PUT /api/projects/:id/code-host": "ai_studio.ai_keys.manage",
     "DELETE /api/projects/:id/code-host": "ai_studio.ai_keys.manage",
     "POST /api/projects/:id/code-host/test": "ai_studio.ai_keys.manage",
-    // Integrations set up once for an organisation (routes/shared-integrations.ts): setting one up is managing connections to other systems,
+    // Integrations set up once for an organisation (issues/shared-integrations-routes.ts): setting one up is managing connections to other systems,
     // the code that guards the same connections inside a project (the handler keeps a customer to their organisation); which projects use
     // it is a project setting. Reading is narrowed by the handler.
     "GET /api/shared-integrations": "read",
@@ -381,7 +381,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "PUT /api/projects/:id/usage-budget": "ai_studio.platform.settings",
 
     // ── manual cases and releases ──
-    // Bug Triage projects (routes/triage.ts); approver steps also need ai_studio.tests.approve, checked in the route.
+    // Bug Triage projects (triage/routes.ts); approver steps also need ai_studio.tests.approve, checked in the route.
     "GET /api/projects/:id/triage/summary": "read",
     "GET /api/projects/:id/triage/bugs": "read",
     "GET /api/projects/:id/triage/bugs/:bugId": "read",
@@ -394,25 +394,25 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/manual-cases": "read",
     "POST /api/projects/:id/manual-cases": "ai_studio.tests.write",
     "POST /api/projects/:id/manual-cases/import": "ai_studio.tests.write",
-    // The AI writes a test script for each chosen written case (routes/generate-scripts.ts): using the AI to write tests, like every AI
+    // The AI writes a test script for each chosen written case (cases/generate-scripts-routes.ts): using the AI to write tests, like every AI
     // route; it saves them too, so the handler also asks for ai_studio.tests.write (this table takes one permission).
     "POST /api/projects/:id/manual-cases/generate-scripts": "ai_studio.tests.generate",
     "GET /api/projects/:id/manual-cases/export": "ai_studio.reports.export",
     "GET /api/projects/:id/manual-cases/:cid": "read",
     "PUT /api/projects/:id/manual-cases/:cid": "ai_studio.tests.write",
     "DELETE /api/projects/:id/manual-cases/:cid": "ai_studio.tests.delete",
-    // Requirements as records and the tests that cover them (routes/requirements.ts). Refining an import with the AI spends tokens.
-    // Candidate findings from exploration (routes/explore-findings.ts): read only.
+    // Requirements as records and the tests that cover them (cases/requirements-routes.ts). Refining an import with the AI spends tokens.
+    // Candidate findings from exploration (findings/explore-routes.ts): read only.
     "GET /api/projects/:id/candidate-findings": "read",
     "GET /api/projects/:id/objectives": "read",
     "GET /api/projects/:id/jobs/:jobId/coverage": "read",
-    // One findings list (routes/findings.ts, Phase 5): reading is access, a person's verdict (confirm, not a bug, split, reopen) is tests.write.
+    // One findings list (findings/routes.ts, Phase 5): reading is access, a person's verdict (confirm, not a bug, split, reopen) is tests.write.
     "GET /api/projects/:id/findings": "read",
     "GET /api/projects/:id/findings/:fid": "read",
     "POST /api/projects/:id/findings/:fid/transition": "ai_studio.tests.write",
-    // "Not a bug" on a layout finding of the Responsive UI agent (routes/layout-dismiss.ts): the same verdict as on the findings list.
+    // "Not a bug" on a layout finding of the Responsive UI agent (findings/layout-dismiss-routes.ts): the same verdict as on the findings list.
     "POST /api/projects/:id/layout-findings/:fid/not-a-bug": "ai_studio.tests.write",
-    // An issue filed from a finding group (routes/integrations.ts, Phase 5 C3): the same as filing one from a test.
+    // An issue filed from a finding group (issues/routes.ts, Phase 5 C3): the same as filing one from a test.
     "POST /api/projects/:id/findings/:fid/issue": "ai_studio.tests.write",
     "GET /api/projects/:id/requirements": "read",
     "POST /api/projects/:id/requirements": "ai_studio.tests.write",
@@ -421,7 +421,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/projects/:id/requirements/import/preview": "ai_studio.tests.write",
     "POST /api/projects/:id/requirements/import/refine": "ai_studio.tests.generate",
     "POST /api/projects/:id/requirements/import": "ai_studio.tests.write",
-    // Written test cases from chosen requirements, by the AI model (routes/requirements.ts): the AI's permission, as import/refine; the
+    // Written test cases from chosen requirements, by the AI model (cases/requirements-routes.ts): the AI's permission, as import/refine; the
     // handler also asks for ai_studio.tests.write, since the cases are saved.
     "POST /api/projects/:id/requirements/generate-cases": "ai_studio.tests.generate",
     "GET /api/projects/:id/requirements/:rid": "read",
@@ -547,7 +547,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /readyz": "own",
     "GET /metrics": "own",
     // AI model reliability (LLM): a check is one small paid call; the fallback models are a platform-wide setting.
-    // AI keys (routes/ai-config.ts, round 57): a person's own keys and chosen key (the handlers decide: a signed-in person who may use AI);
+    // AI keys (ai/config-routes.ts, round 57): a person's own keys and chosen key (the handlers decide: a signed-in person who may use AI);
     // organisational keys and who they are assigned to: Crowd4Test admins only (the handlers also check the Crowd4Test role).
     "GET /api/me/ai": "read",
     "PUT /api/me/ai/chosen": "read",
@@ -592,7 +592,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "PUT /api/projects/:id/device-farm-choice": "ai_studio.project.settings",
     // Phone reliability (PR): the app's runtime permissions, read from the device.
     "GET /api/projects/:id/mobile-app/permissions": "read",
-    // Phones (round 24, DEVICE: routes/phone-device.ts): reading settings and the ready check is reading; changing a setting, a phone's
+    // Phones (round 24, DEVICE: mobile/phone-device-routes.ts): reading settings and the ready check is reading; changing a setting, a phone's
     // animations or stay-awake (reversible) is a project setting; answering an exploration that waits for a one-time code is generating, like starting one.
     "GET /api/projects/:id/phone-settings": "read",
     "PUT /api/projects/:id/phone-settings": "ai_studio.project.settings",
@@ -663,24 +663,24 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/v1/security/assessments/:aid/scans": "read",
     "GET /api/v1/security/scanners": "read",
 
-    // ── a project's people and Project Admins (routes/members.ts, round 25) ──
+    // ── a project's people and Project Admins (auth/members-routes.ts, round 25) ──
     "GET /api/projects/:id/members": "ai_studio.project.members",
     "GET /api/projects/:id/members/candidates": "ai_studio.project.members",
     "POST /api/projects/:id/members": "ai_studio.project.members",
     "PATCH /api/projects/:id/members/:personId": "ai_studio.project.members",
     "DELETE /api/projects/:id/members/:personId": "ai_studio.project.members",
 
-    // ── a project's general settings and the organisations (routes/project-settings.ts, round 26) ──
+    // ── a project's general settings and the organisations (projects/routes.ts, round 26) ──
     "PATCH /api/projects/:id": "ai_studio.project.settings",
-    // Testing agents: the catalogue and the agents a project uses (routes/testing-agents.ts, round 37).
+    // Testing agents: the catalogue and the agents a project uses (testing-agents/routes.ts, round 37).
     "GET /api/testing-agents": "read",
     "GET /api/testing-agents/:agentId": "read",
     "GET /api/projects/:id/testing-agents": "read",
     "PUT /api/projects/:id/testing-agents": "ai_studio.project.settings",
-    // What the agents need (routes/agent-inputs.ts, round 38): reading the sign-in name is like reading the test accounts; saving is a setting.
+    // What the agents need (testing-agents/inputs-routes.ts, round 38): reading the sign-in name is like reading the test accounts; saving is a setting.
     "GET /api/projects/:id/agent-inputs": "read",
     "PUT /api/projects/:id/agent-inputs": "ai_studio.project.settings",
-    // The project's sign-in (routes/project-sign-in.ts): reading the user name is like reading the test accounts; saving is a setting.
+    // The project's sign-in (environments/project-sign-in-routes.ts): reading the user name is like reading the test accounts; saving is a setting.
     "GET /api/projects/:id/sign-in": "read",
     "PUT /api/projects/:id/sign-in": "ai_studio.project.settings",
     "GET /api/projects/:id/setup-check": "read",
@@ -689,7 +689,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     // Narrowed by the handler: a customer's own organisation, all for staff, none for testers.
     "GET /api/organizations": "read",
 
-    // ── review and approval of test versions, the scripts list and the review queue (routes/reviews.ts, round 34) ──
+    // ── review and approval of test versions, the scripts list and the review queue (reviews/routes.ts, round 34) ──
     "GET /api/projects/:id/scripts": "read",
     "GET /api/projects/:id/review-policy": "read",
     // Turning review off is an approver's call: it also needs Project Admin of the project (canApprove, checked in the route).
@@ -707,7 +707,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/reviews": "read",
     "GET /api/jobs/:id/test-versions": "read",
 
-    // ── project folders, archiving and deleting a project, a person's preferences (routes/project-folders.ts, round 34) ──
+    // ── project folders, archiving and deleting a project, a person's preferences (projects/folders-routes.ts, round 34) ──
     // Folders: reading is narrowed by the handler; changing them is for people who create projects, in their own organisation (checked there).
     "GET /api/folders": "read",
     "POST /api/folders": "ai_studio.project.create",
@@ -721,19 +721,19 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "DELETE /api/projects/:id": "ai_studio.project.settings",
     "GET /api/me/preferences": "read",
     "PUT /api/me/preferences": "read",
-    // A person's own in-app notifications (routes/notifications.ts): every query is keyed by the person.
+    // A person's own in-app notifications (alerts/notifications-routes.ts): every query is keyed by the person.
     "GET /api/notifications": "read",
     "POST /api/notifications/read": "read",
-    // Bug Triage: Jira for a bug, and the report workbook (routes/triage-jira.ts).
+    // Bug Triage: Jira for a bug, and the report workbook (triage/jira-routes.ts).
     "POST /api/projects/:id/triage/bugs/:bugId/jira": "ai_studio.tests.write",
     "POST /api/projects/:id/triage/bugs/:bugId/jira/link": "ai_studio.tests.write",
     "POST /api/projects/:id/triage/bugs/:bugId/jira/refresh": "ai_studio.tests.write",
     "GET /api/projects/:id/triage/report.xlsx": "ai_studio.reports.export",
-    // Bug Triage: the AI run (routes/triage-runs.ts).
+    // Bug Triage: the AI run (triage/run-routes.ts).
     "POST /api/projects/:id/triage/runs": "ai_studio.tests.generate",
     "POST /api/projects/:id/triage/runs/:runId/stop": "ai_studio.tests.generate",
     "GET /api/projects/:id/triage/runs/latest": "read",
-    // Bug Triage: Azure DevOps connections (routes/azure-devops.ts); the service hook's credential is its Basic auth hook secret, checked by the route.
+    // Bug Triage: Azure DevOps connections (azure-devops/routes.ts); the service hook's credential is its Basic auth hook secret, checked by the route.
     // Re-triage and retry spend the connection owner's AI key, like starting a triage run.
     "POST /api/hooks/azure-devops/:connectionId": "public",
     "GET /api/projects/:id/azure-devops": "read",
@@ -743,7 +743,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/azure-devops/:cid/items": "read",
     "POST /api/projects/:id/azure-devops/:cid/work-items/:wid/retriage": "ai_studio.tests.generate",
     "POST /api/projects/:id/azure-devops/:cid/items/:itemId/retry": "ai_studio.tests.generate",
-    // ── reusable libraries of an organisation (routes/libraries.ts, round 37) ──
+    // ── reusable libraries of an organisation (authoring/libraries-routes.ts, round 37) ──
     // Reading is narrowed by the handler to the organisations the person works in. Changing a library also needs a place in the whole
     // organisation (checked there): a person of that organisation, a Crowd4Test administrator, or a local account with every project.
     "GET /api/libraries": "read",

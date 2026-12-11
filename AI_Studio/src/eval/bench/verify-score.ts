@@ -10,7 +10,7 @@
  */
 import type { FindingConfidence } from "../../engine/explore/finding.js";
 import type { FindingState } from "../../engine/findings/lifecycle.js";
-import type { CandidateFindingStore } from "../../platform/candidate-finding-store.js";
+import type { CandidateFindingStore } from "../../platform/findings/candidate-finding-store.js";
 import type { BenchAppResult, BenchFinding } from "./schema.js";
 
 /** The 13 report fields (spec §5.1 item 7). Only `likelyCause` may be "unknown", and then with a reason. */

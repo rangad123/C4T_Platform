@@ -1,5 +1,5 @@
 {
-  "_note": "Planted secrets for tests/evidence-canary.test.ts (Phase 5 E1). Fake values: none of them is real. One value per kind and channel, so a hit names both.",
+  "_note": "Planted secrets for tests/platform/secrets/evidence-canary.test.ts (Phase 5 E1). Fake values: none of them is real. One value per kind and channel, so a hit names both.",
   "channels": {
     "field": {
       "password": "CnryFdPw!1x9",

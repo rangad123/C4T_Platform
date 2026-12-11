@@ -1,5 +1,5 @@
-import { guardedFetch } from "../guarded-fetch.js";
-import { assertAllowedTarget } from "../net-guard.js";
+import { guardedFetch } from "../http/guarded-fetch.js";
+import { assertAllowedTarget } from "../http/net-guard.js";
 
 /** Why an outbound call to an issue tracker (or GitHub) failed, in terms a user can act on. */
 export type TrackerErrorCode = "unauthorized" | "forbidden" | "not_found" | "rate_limited" | "rejected" | "unreachable" | "blocked";

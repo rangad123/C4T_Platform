@@ -1,4 +1,4 @@
-// Stand-in for the Taqwright CLI, used only by tests/mobile.test.ts so the platform's mobile plumbing
+// Stand-in for the Taqwright CLI, used only by tests/engine/devices/mobile.test.ts so the platform's mobile plumbing
 // (config, environment, report parsing, persistence) can be tested without an emulator.
 // It "runs" each *.spec.ts in the working directory: steps whose title contains "[fail]" fail; a script with "[hang]" never finishes.
 import fs from "node:fs";

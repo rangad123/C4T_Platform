@@ -28,7 +28,7 @@
  * One thing to know before writing a caller: `start()` is EAGER. It runs the whole scan before it returns a handle, so `results()` is
  * already computed by the time you have it, and a cancellation surfaces as `start()` rejecting rather than as `results()` rejecting.
  * Anything that wants to cancel mid-scan has to arm its signal BEFORE awaiting `start()`; awaiting it first lets the scan finish and
- * then cancels nothing. Verified against a real 2.17.0 daemon (tests/security-zap-daemon-live.test.ts).
+ * then cancels nothing. Verified against a real 2.17.0 daemon (tests/security/security-zap-daemon-live.test.ts).
  *
  * What a ZAP run does NOT prove: a scan finds what its rules look for. Missing headers, cookie flags and disclosure are found well by
  * ZAP's passive rules; broken access control, business logic and anything needing a real person's judgement are not. The coverage the

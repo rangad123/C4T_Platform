@@ -18,7 +18,7 @@
 # Everything is per user: no sudo, no system changes. POSIX sh only (a Mac's /bin/sh is bash 3.2 in POSIX mode): no arrays, no [[ ]],
 # no `local`, no GNU-only options. Every path is quoted, so a folder name with spaces, brackets or an ampersand is fine.
 #
-# Test-only environment variables (documented in docs/features/runner-installer-mac.md; nobody needs them):
+# Test-only environment variables (documented in docs/features/runners/runner-installer-mac.md; nobody needs them):
 #   AITP_NODE_DIST_URL                 download Node.js from here instead of https://nodejs.org/dist (the checksum comes from the same
 #                                      place, so this is NOT a security setting)
 #   AITP_INSTALLER_SKIP_NPM=1          do not run npm install
@@ -997,13 +997,13 @@ step_platform() {
         esac
         step 5 "Platform connection" "failed: $PLATFORM_URL could not be reached ($sp_why)"
         say "     The runner keeps trying. Check the address in runner.json and that this Mac is on the right network or VPN."
-        say "     On a company network a proxy may be the reason: the runner uses HTTPS_PROXY, or add \"proxy\" (and \"caFile\" for a company certificate) to runner.json. See docs/features/company-networks.md."
+        say "     On a company network a proxy may be the reason: the runner uses HTTPS_PROXY, or add \"proxy\" (and \"caFile\" for a company certificate) to runner.json. See docs/features/runners/company-networks.md."
     fi
 }
 
 # ---------------------------------------------------------------- "Check this computer"
 
-# The runner's own check (node runner.mjs --check, the same as check-computer.sh; docs/features/runner-check.md), each line shown and logged.
+# The runner's own check (node runner.mjs --check, the same as check-computer.sh; docs/features/runners/runner-check.md), each line shown and logged.
 # Only a runner program that knows the check is asked (its text holds the marker), so an older one is never started by accident. It
 # changes nothing, never prints the token, and never stops the setup.
 run_computer_check() {
@@ -1239,7 +1239,7 @@ run_loop() {
         case "$rl_code" in
             0) STOP=1 ;;
             75)
-                # The runner switched to a new version of itself (docs/features/runner-updates.md): start it again at once.
+                # The runner switched to a new version of itself (docs/features/runners/runner-updates.md): start it again at once.
                 say "The runner updated itself. Starting the new version."
                 ;;
             2 | 3 | 4 | 5)

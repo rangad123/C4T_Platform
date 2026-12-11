@@ -3,8 +3,8 @@
  * it was reopened, whether it is a fixed bug come back, a frequently affected area, an environment that keeps failing, earlier bugs
  * with a similar root cause. Plus who fixed which kind of bug, for the assignee suggestion (analyse.ts).
  */
-import type { Row } from "../db.js";
-import type { Sql } from "../sql.js";
+import type { Row } from "../db/db.js";
+import type { Sql } from "../db/sql.js";
 import type { MemberHistory } from "./analyse.js";
 import { extractErrorSignature, parseEnvironment } from "./extract.js";
 import { CONTEXT_MAX, HOT_AREA_MIN, REPEAT_ENV_MIN, SAME_EVENT_MS, SIMILAR_MAX, WINDOW_DAYS } from "./history-constants.js";

@@ -104,7 +104,7 @@ export function renderMarkdown(r: CiReport, opts: { comment?: boolean } = {}): s
 
 // ── JSON ─────────────────────────────────────────────────────────────────────
 
-/** The documented, versioned JSON report (docs/features/ci.md). Evidence bytes are never included. */
+/** The documented, versioned JSON report (docs/features/integrations/ci.md). Evidence bytes are never included. */
 export function renderJson(r: CiReport): string {
     return JSON.stringify({ ...r, tests: r.tests.map((t) => ({ ...t, evidence: t.evidence.map(({ kind, file }) => ({ kind, ...(file ? { file } : {}) })) })) }, null, 2) + "\n";
 }

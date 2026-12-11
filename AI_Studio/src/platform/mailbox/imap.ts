@@ -7,8 +7,8 @@
 import net from "node:net";
 import tls from "node:tls";
 import { isAddressedTo, parseRawMail, type MailMessage, type MailSource } from "../../engine/auth/mail.js";
-import { isPrivateHost } from "../net-guard.js";
-import type { ImapConfig } from "../session-store.js";
+import { isPrivateHost } from "../http/net-guard.js";
+import type { ImapConfig } from "../environments/session-store.js";
 
 export const IMAP_TIMEOUT_MS = 20_000;
 const MAX_LITERAL = 1_000_000;

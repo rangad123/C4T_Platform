@@ -1,5 +1,5 @@
 /**
- * Run by tests/page-scripts-under-tsx.test.ts through tsx, the way the platform (`npm start`) and the runner's task process load the
+ * Run by tests/ci/page-scripts-under-tsx.test.ts through tsx, the way the platform (`npm start`) and the runner's task process load the
  * engine. tsx keeps function names, so a helper declared inside a function that runs in the page is wrapped in a `__name(...)` call the
  * page does not have. This prints, as one JSON line, whether each page-side script still works when loaded that way.
  */

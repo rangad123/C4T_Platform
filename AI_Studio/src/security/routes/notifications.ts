@@ -9,7 +9,7 @@
  * by owners, under Schedule, Alerts). `recent` = the last 20 deliveries of assessment messages from the alert log
  * [{ at, channelName, channelKind, status, reasons, error, summary }]. A change is recorded in the security trail and Activity.
  */
-import { HttpError } from "../../platform/http-error.js";
+import { HttpError } from "../../platform/http/http-error.js";
 import { NOTIFY_DEFAULTS, NotificationSettingsPatch, notificationSettings, saveNotificationSettings, type SecurityNotificationSettings } from "../notify.js";
 import { SECURITY_API, type SecurityRouteCtx } from "./context.js";
 

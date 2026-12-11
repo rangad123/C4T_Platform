@@ -8,8 +8,8 @@
  * A schedule only ever starts a passive assessment. Switching one on needs a current authorization (the same rule as starting one by hand).
  */
 import { z } from "zod";
-import { OPEN_OWNER_ID, ownerIdOfActor } from "../../platform/agent-store.js";
-import { HttpError } from "../../platform/http-error.js";
+import { OPEN_OWNER_ID, ownerIdOfActor } from "../../platform/runners/agent-store.js";
+import { HttpError } from "../../platform/http/http-error.js";
 import { describeSecurityCadence, KEY_CANNOT_SCHEDULE, SecurityCadenceSchema, SecurityScheduleStore, type SecuritySchedule } from "../schedules.js";
 import { SECURITY_API, type SecurityRouteCtx } from "./context.js";
 

@@ -13,9 +13,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { parseStorageState, StorageStateError } from "../../engine/auth/storage-state.js";
-import { HttpError } from "../../platform/http-error.js";
-import { SecretBox } from "../../platform/secrets.js";
-import { ACCOUNT_NAME, SessionStore } from "../../platform/session-store.js";
+import { HttpError } from "../../platform/http/http-error.js";
+import { SecretBox } from "../../platform/secrets/secrets.js";
+import { ACCOUNT_NAME, SessionStore } from "../../platform/environments/session-store.js";
 import { API_DOCUMENT_MAX_BYTES, ApiDocumentError, planOperations, readApiDocument, type PlannedOperation } from "../api-document.js";
 import type { SecurityApplication } from "../contract.js";
 import { apiDocumentSummary, apiDocumentText, deleteApiDocument, EXTRAS_LIMITS, saveApiDocument } from "../extras.js";

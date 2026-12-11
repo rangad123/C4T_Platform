@@ -1,6 +1,6 @@
 /**
  * Which browser a runner uses for web tests: the Chromium that Playwright downloads for itself, or the Google Chrome or Microsoft
- * Edge the computer already has (see docs/features/runner-browsers.md).
+ * Edge the computer already has (see docs/features/runners/runner-browsers.md).
  *
  * Everything here is found by looking at files, never at running programs:
  *  - an installed Chrome or Edge is found at the usual install paths of each system (the same places Playwright's own `channel`

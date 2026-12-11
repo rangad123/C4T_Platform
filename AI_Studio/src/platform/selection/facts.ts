@@ -12,11 +12,11 @@
  */
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { parseEvidence, type Evidence } from "../../engine/evidence/model.js";
-import { blockView } from "../block-store.js";
-import { apiChanges } from "../drift-store.js";
-import { latestMemory } from "../memory-store.js";
+import { blockView } from "../authoring/block-store.js";
+import { apiChanges } from "../quality/drift-store.js";
+import { latestMemory } from "../knowledge/memory-store.js";
 import type { Repo } from "../repo.js";
-import type { ArtifactStore } from "../storage.js";
+import type { ArtifactStore } from "../storage/storage.js";
 import { changedAfterRun, sharedPartChanges } from "./held.js";
 import { extractCoverage, freshDaysFrom, freshnessOf, type AppFacts, type CurrentVersion, type LatestRun, type ObservedRun, type TestCoverage, type TestFacts } from "./coverage.js";
 

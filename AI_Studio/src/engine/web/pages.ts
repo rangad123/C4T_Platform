@@ -1,6 +1,6 @@
 /**
  * Frames, test files and popups: the small shared pieces the generator, the live interpreter, the recorder and the platform use, so
- * they agree on how a frame is found, where a test file is placed and how a popup is followed. See docs/features/frames-uploads-popups.md.
+ * they agree on how a frame is found, where a test file is placed and how a popup is followed. See docs/features/authoring/frames-uploads-popups.md.
  */
 import { TEST_FILE_NAME, type FrameRef, type Step, type TestSpec } from "../spec/schema.js";
 import { isGeneratedSample, SAMPLES_SOURCE } from "./interruptions.js";

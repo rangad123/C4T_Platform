@@ -173,7 +173,7 @@ export const PRIORITIES: Priority[] = ["critical", "high", "medium", "low"];
 export const RESULTS: Result[] = ["not_run", "passed", "failed", "blocked", "skipped"];
 export const RESULT_LABEL: Record<Result, string> = { not_run: "Not run", passed: "Passed", failed: "Failed", blocked: "Blocked", skipped: "Skipped" };
 
-/** `help`: what the decision means (src/platform/manual-releases.ts: a signed release is frozen until it is reopened). */
+/** `help`: what the decision means (src/platform/cases/manual-releases.ts: a signed release is frozen until it is reopened). */
 export const DECISION_BADGE: Record<ReleaseSummary["status"], { label: string; tone: Tone; help: string }> = {
     open: { label: "Open", tone: "info", help: "Nobody has signed it yet: new results and manual checks still count until someone approves or rejects it." },
     approved: { label: "Approved", tone: "success", help: "Someone approved this release. What it showed then is kept, and it cannot change unless it is reopened." },

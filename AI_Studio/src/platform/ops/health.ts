@@ -7,8 +7,8 @@
  *   names (`database`, `migrations`, `worker`, `disk`, `shutdown`): no paths, versions, numbers or secrets, because it needs no key.
  */
 import fs from "node:fs";
-import type { Db } from "../db.js";
-import { knownSchemaVersion } from "../db.js";
+import type { Db } from "../db/db.js";
+import { knownSchemaVersion } from "../db/db.js";
 import { readHeartbeat } from "./heartbeat.js";
 
 export type CheckName = "database" | "migrations" | "worker" | "disk" | "shutdown";

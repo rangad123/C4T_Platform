@@ -15,13 +15,13 @@
  * A Crowd4Test account becomes a person here the first time it arrives, linked by its Crowd4Test id. What it may do comes from
  * the `ai_studio.*` permissions Crowd4Test granted it (auth/permissions.ts; ADMIN holds them all), never from a role here: without
  * `ai_studio.access` it is refused. Which projects it reaches is given per project (D-27): ADMIN reaches every project, everyone
- * else only the projects they were added to (routes/members.ts), so nobody sees another customer's work until someone adds them.
+ * else only the projects they were added to (auth/members-routes.ts), so nobody sees another customer's work until someone adds them.
  * The role kept here (ROLE_CEILING) is only shown; the permissions decide.
  */
 import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
-import type { ProjectAccessStore } from "../project-access-store.js";
-import { C4T_SUBJECT_PREFIX, MAX_PEOPLE, normEmail, type Person, type UserStore } from "../user-store.js";
+import type { ProjectAccessStore } from "./project-access-store.js";
+import { C4T_SUBJECT_PREFIX, MAX_PEOPLE, normEmail, type Person, type UserStore } from "./user-store.js";
 import { lowerRole, ROLE_WORDS, type Role, type Side } from "./actor.js";
 import { permissionsForC4t, type Permission } from "./permissions.js";
 import { readCookie } from "./cookies.js";

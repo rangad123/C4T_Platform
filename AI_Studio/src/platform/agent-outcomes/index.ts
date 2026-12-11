@@ -1,4 +1,4 @@
-import type { AgentId } from "../testing-agents.js";
+import type { AgentId } from "../testing-agents/agents.js";
 import { outcome as accessibility } from "./accessibility.js";
 import { outcome as api } from "./api.js";
 import { outcome as performance } from "./performance.js";

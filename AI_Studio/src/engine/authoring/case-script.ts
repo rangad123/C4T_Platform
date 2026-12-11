@@ -1,7 +1,7 @@
 /**
  * A written test case as the AI script writers read it: its title as a test's title, and what it says as a data block for a model
  * (case-phone-script.ts for Android). A web case is not written here: it is built in a real browser against the application, as
- * Test scripts, Describe it builds a test (platform/case-scripts.ts), so its checks are what the application shows.
+ * Test scripts, Describe it builds a test (platform/cases/scripts.ts), so its checks are what the application shows.
  *
  * The case is untrusted text (a person or the AI wrote it): it goes to the model as data between markers.
  */

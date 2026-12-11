@@ -1,6 +1,6 @@
 import { DetailShell } from '@/components/admin/DetailShell'
 import { Panel } from '@/components/admin/Panel'
-import { TemplatePicker } from '@/components/admin/TemplatePicker'
+import { TemplatePicker } from '@/components/admin/communication/TemplatePicker'
 import { Button } from '@/components/ds/core/Button'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Icon } from '@/components/ds/core/Icon'

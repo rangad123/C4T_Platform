@@ -3,7 +3,7 @@ import { PLATFORM_WORDS, type Platform } from "../../api";
 import "./testing-agents.css";
 
 /**
- * Testing agents as the server describes them (GET /api/testing-agents, platform/testing-agents.ts). Each agent is a name over checks
+ * Testing agents as the server describes them (GET /api/testing-agents, platform/testing-agents/agents.ts). Each agent is a name over checks
  * AI Studio already has; the avatar is a lucide icon on a token colour (no pictures, no emoji).
  */
 export type AgentId = "api" | "accessibility" | "security" | "chatbot" | "responsive-ui" | "ux" | "performance" | "test-generation";
@@ -28,7 +28,7 @@ export interface AgentProjectRef {
     name: string;
     /** "matched": the project has no saved choice; the agent matches its latest exploration settings. */
     source: "chosen" | "matched";
-    /** A Test Case Generation project (src/platform/case-agent.ts isCaseAgentProject). */
+    /** A Test Case Generation project (src/platform/cases/agent.ts isCaseAgentProject). */
     caseAgent?: boolean;
 }
 
@@ -63,7 +63,7 @@ export interface ProjectAgents {
     chosenAt: string | null;
     switches: Record<AgentSwitch, SwitchState>;
     platforms: Platform[];
-    /** A Test Case Generation project, by the server's rule (src/platform/case-agent.ts). */
+    /** A Test Case Generation project, by the server's rule (src/platform/cases/agent.ts). */
     caseAgent: boolean;
 }
 

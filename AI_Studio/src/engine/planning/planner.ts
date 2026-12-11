@@ -788,7 +788,7 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
             kind: "scenario_planned",
             message: `${s.scenarioId} [${s.category}/${s.priority}] ${s.title}`,
             // The progress tree on the exploration's page lists the ideas by these (web/src/features/explore/explore-tree.ts).
-            // A plan-only run stopped before its plan was saved keeps its written cases from these (platform/case-outcome.ts readCaseRun).
+            // A plan-only run stopped before its plan was saved keeps its written cases from these (platform/cases/outcome.ts readCaseRun).
             data: { scenarioId: s.scenarioId, title: s.title, ...(opts.writtenCases ? { steps: s.caseSteps ?? [], testData: s.caseData ?? [], requirement: s.requirements.join(", ") } : {}) },
         });
     }

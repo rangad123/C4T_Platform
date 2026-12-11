@@ -1,4 +1,4 @@
-// Signs the runner update the platform will offer (docs/features/runner-updates.md, "Signed updates").
+// Signs the runner update the platform will offer (docs/features/runners/runner-updates.md, "Signed updates").
 //
 //   RUNNER_UPDATE_SIGNING_KEY=<PEM> node scripts/sign-runner-update.mjs --kit dist/runner [--complete dist/runner-complete]
 //       writes update-manifest.json (the version, every bundle file and every complete part with its size and sha256) and

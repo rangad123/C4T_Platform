@@ -26,7 +26,7 @@ import "./runs.css";
  */
 export function CaseRuns({ id, jobsPath }: { id: string; /** Whose runs to count: the agent's own in the Agent Workspace (W3 review M2); default every run of the project. */ jobsPath?: string }) {
     const project = useFetch<ProjectDetail>(`/projects/${id}`);
-    // An agent's runs list adds what each run reused in one line (routes/agent-workspace.ts reuseLine).
+    // An agent's runs list adds what each run reused in one line (testing-agents/workspace-routes.ts reuseLine).
     const jobs = useFetch<Array<Job & { reuseLine?: string | null }>>(jobsPath ?? `/projects/${id}/jobs`, (d) => (d?.some((j) => isActive(j.status)) ? 3000 : null));
     const anyActive = Boolean(jobs.data?.some((j) => isActive(j.status)));
     const outcome = useCaseOutcome(id, null, (o) => anyActive || Boolean(o?.runs.some((r) => r.status === "running")));

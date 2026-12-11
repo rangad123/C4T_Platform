@@ -11,7 +11,7 @@ import { clearStopRequest, watchStopFile } from "./stop-file.js";
 // The token must not show up in the process list: replace the title (on Linux and macOS this overwrites the command line).
 process.title = "ai-test-agent";
 
-// `--check`: "Check this computer" (computer-check.ts, docs/features/runner-check.md). Before anything else, so a broken runner.json or network
+// `--check`: "Check this computer" (computer-check.ts, docs/features/runners/runner-check.md). Before anything else, so a broken runner.json or network
 // line becomes one of its plain lines; it changes nothing and never prints the token. Output is flushed before the exit.
 if (process.argv.slice(2).includes("--check")) {
     const code = await runCheckProgram({ argv: process.argv.slice(2), env: process.env, kitDir: path.dirname(fileURLToPath(import.meta.url)), out: (t) => process.stdout.write(t) });
@@ -35,7 +35,7 @@ if (!kitNet.ok) {
     process.exit(2);
 }
 
-// A runner from a download keeps itself up to date (updater.ts, docs/features/runner-updates.md): first finish what an earlier run left
+// A runner from a download keeps itself up to date (updater.ts, docs/features/runners/runner-updates.md): first finish what an earlier run left
 // (an interrupted switch, a new version that keeps failing to connect), and `--rollback` goes back to the version kept by the last update.
 const updater = kit.kit === true && kit.file.kitVersion && process.env.AITP_UPDATES !== "0" ? new RunnerUpdater({ kitDir: path.dirname(fileURLToPath(import.meta.url)), version: kit.file.kitVersion, env: kitNet.env }) : undefined;
 const argv = process.argv.slice(2);

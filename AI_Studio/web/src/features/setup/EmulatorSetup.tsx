@@ -10,7 +10,7 @@ function guessOs(): "windows" | "unix" {
 
 /**
  * Settings → Platform, Mobile tooling on this computer, when no emulator is set up: download a small setup script for the computer that runs the platform, and the
- * steps to run it. The script downloads the Android tools and creates an emulator (platform/emulator-setup.ts).
+ * steps to run it. The script downloads the Android tools and creates an emulator (platform/mobile/emulator-setup.ts).
  */
 export function EmulatorSetup() {
     const [busy, setBusy] = useState<"windows" | "unix" | null>(null);

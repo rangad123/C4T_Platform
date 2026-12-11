@@ -1,6 +1,6 @@
 /**
  * A small application shaped like a real one whose signed-in landing page is called "Account", never "Dashboard" (for
- * tests/case-scripts-account.test.ts):
+ * tests/platform/cases/case-scripts-account.test.ts):
  *   /            a home page with a "Sign in" link
  *   /login       Email + Password + "Sign in" -> /account          account: tester@account.test / Account-Pass-7
  *   /account     heading "Account" and "Signed in as tester@account.test" (signed in only; else back to /login)

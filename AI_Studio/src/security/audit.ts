@@ -10,9 +10,9 @@
  *
  * Summaries are one plain sentence and never carry secrets (no cookie values, tokens, passwords, approver emails).
  */
-import type { Db } from "../platform/db.js";
+import type { Db } from "../platform/db/db.js";
 import { currentActor, type Actor } from "../platform/auth/actor.js";
-import { UserStore } from "../platform/user-store.js";
+import { UserStore } from "../platform/auth/user-store.js";
 import { securityStoreFor, type SecurityAuditEvent } from "./store.js";
 
 export const SECURITY_ACTIVITY_PREFIX = "security:";

@@ -1,5 +1,5 @@
 /**
- * Shared page knowledge (Knowledge & Caching Phase 1): the freshness policy of a stored page row (platform/knowledge-store.ts) and the
+ * Shared page knowledge (Knowledge & Caching Phase 1): the freshness policy of a stored page row (platform/knowledge/store.ts) and the
  * small pure helpers its identity needs. Pure: no clock of its own, no database.
  *
  * Freshness per knowledge type (code constants, no settings):

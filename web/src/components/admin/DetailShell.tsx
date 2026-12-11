@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Topbar, type RootCrumb } from '@/components/admin/Topbar'
+import { Topbar, type RootCrumb } from '@/components/admin/shell/Topbar'
 
 export interface DetailShellProps {
   /** Breadcrumb trail after the portal root. Last entry is the current record. */

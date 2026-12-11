@@ -2,17 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { Config } from "../../config.js";
 import { ENGINE_CHECKS } from "../../engine/preflight/run.js";
 import type { CheckAdapter, CheckOutcome } from "../../engine/preflight/types.js";
-import { agentServiceOf } from "../agent-services.js";
-import { jobOwnerId } from "../agent-store.js";
+import { agentServiceOf } from "../runners/agent-services.js";
+import { jobOwnerId } from "../runners/agent-store.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
-import { secretBoxOf, type WorkAi } from "../ai-config.js";
-import { IdentityStore } from "../identity-store.js";
-import { assertAllowedTarget } from "../net-guard.js";
+import { secretBoxOf, type WorkAi } from "../ai/config.js";
+import { IdentityStore } from "../environments/identity-store.js";
+import { assertAllowedTarget } from "../http/net-guard.js";
 import type { JobRow, Repo } from "../repo.js";
-import { capturedApisFor, missingInputs } from "../routes/agent-inputs.js";
-import { RUNNER_NOT_SET_UP, RUNNER_OFFLINE, runnersOnly } from "../runner-only.js";
-import type { ArtifactStore } from "../storage.js";
-import { agentById, type AgentId } from "../testing-agents.js";
+import { capturedApisFor, missingInputs } from "../testing-agents/inputs-routes.js";
+import { RUNNER_NOT_SET_UP, RUNNER_OFFLINE, runnersOnly } from "../runners/runner-only.js";
+import type { ArtifactStore } from "../storage/storage.js";
+import { agentById, type AgentId } from "../testing-agents/agents.js";
 
 /** What the server-site checks read: the job and the platform state around it. */
 export interface ServerCheckContext {
@@ -98,7 +98,7 @@ export function serverChecks(ctx: ServerCheckContext): Record<string, CheckAdapt
             const c = repo.getApplication(job.applicationId)?.credentials;
             return (c?.username && c.password) || c?.apiToken || c?.apiAuthHeader ? { status: "pass" } : { ...missing, reason: "This application has no sign-in saved." };
         },
-        // The same rule as the 409 at creation (routes/agent-inputs.ts), so a run can never start past it.
+        // The same rule as the 409 at creation (testing-agents/inputs-routes.ts), so a run can never start past it.
         "input.present": async (_req, input) => {
             const agentId = input.agentId && agentById(input.agentId as AgentId) ? (input.agentId as AgentId) : undefined;
             if (!agentId) return { status: "pass", detected: "No agent inputs needed" };

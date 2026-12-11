@@ -6,7 +6,7 @@
  * Until round 26 it was a file, `<DATA_DIR>/ops/worker-heartbeat.json`. That file is not read: a note older than a minute and a half means
  * "not ready" anyway, and the worker writes a fresh row as it starts.
  */
-import type { Db } from "../db.js";
+import type { Db } from "../db/db.js";
 
 export const HEARTBEAT_EVERY_MS = 15_000;
 

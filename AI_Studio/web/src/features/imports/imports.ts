@@ -1,4 +1,4 @@
-/** Shapes of the Maestro import answer (see src/platform/routes/imports.ts). */
+/** Shapes of the Maestro import answer (see src/platform/authoring/imports-routes.ts). */
 export interface MaestroFlowReport {
     file: string;
     status: "converted" | "skipped";

@@ -59,7 +59,7 @@ export async function readFrameElements(page: Page): Promise<FrameComponent[]> {
                     if (!name || seen.has(name)) continue;
                     seen.add(name);
                     // The role, worked out here: no helper function in code that runs in the page. tsx (npm start, the runner) keeps
-                    // function names by wrapping a helper in __name(...), which the page does not have (tests/page-scripts-under-tsx.test.ts).
+                    // function names by wrapping a helper in __name(...), which the page does not have (tests/ci/page-scripts-under-tsx.test.ts).
                     const t = el.tagName.toLowerCase();
                     const ty = (el.getAttribute("type") || "text").toLowerCase();
                     const r = el.getAttribute("role");

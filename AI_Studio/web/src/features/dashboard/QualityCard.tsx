@@ -5,7 +5,7 @@ import { useFetch } from "../../lib/hooks";
 import { routes } from "../../lib/router";
 import "./dashboard.css";
 
-/** GET /api/projects/:id/quality: the card part (src/platform/dashboard.ts QualityCard). */
+/** GET /api/projects/:id/quality: the card part (src/platform/quality/dashboard.ts QualityCard). */
 interface Quality {
     card: {
         numbers: { confirmed: number; reopened: number; passRate: number | null; workflowSteps: { total: number; exercised: number } | null; hoursToConfirm: number | null; pullRequests: number };

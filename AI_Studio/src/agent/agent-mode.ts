@@ -1,6 +1,6 @@
 /**
- * Round 52: an AI agent run on this runner (an explore task of mode "agent"; docs/features/explore-on-runner.md). Runs in the task's own process
- * (explore-child.ts), so a cancel kills it and its browser. The engine's pursueObjective runs here as it does on a server worker (platform/agent-run.ts):
+ * Round 52: an AI agent run on this runner (an explore task of mode "agent"; docs/features/runners/explore-on-runner.md). Runs in the task's own process
+ * (explore-child.ts), so a cancel kills it and its browser. The engine's pursueObjective runs here as it does on a server worker (platform/testing-agents/run.ts):
  * the browser is this computer's, the AI is the platform's (remote-llm.ts), and what the run records goes to the job's agent run on the platform
  * through the explore sink route (agentStep, agentTokens, agentApproval / approvalState, agentOutcome). The platform knows which run it is from
  * its own job: no run id travels from here.

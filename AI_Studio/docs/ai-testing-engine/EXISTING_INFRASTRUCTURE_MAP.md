@@ -33,7 +33,7 @@ unless stated.
   `engine/snapshots/compact.ts` (bounded snapshots for prompts), `engine/frames/*` (secret-covered small screenshots), `engine/browsers/*`
   (bundled Chromium vs installed Chrome/Edge).
 - **Offers:** isolated contexts per task, aria-tree page representation, form discovery, sign-in, saved signed-in sessions
-  (`platform/hard-signin-service.ts`), test mailbox for email steps (`platform/mailbox/*`), a screen map of transitions
+  (`platform/environments/hard-signin-service.ts`), test mailbox for email steps (`platform/mailbox/*`), a screen map of transitions
   (`engine/screenmap/map.ts`, no LLM), per-role crawls (`identity/role-differences.ts`).
 - **Reuse:** an application-intelligence or exploratory engine should start from `crawl()` and `buildScreenMap()` output rather than a new
   crawler. The step interpreter `web/interpreter.ts` (`executeStep`, `locate`) is already the single way an AI action touches a page
@@ -64,7 +64,7 @@ unless stated.
 - **Where:** `engine/api/openapi.ts` (OpenAPI 3 / Swagger 2), `api/test-specs.ts` (scenario matrix), `api/workflows.ts` (chains with id
   extraction), `api/oauth.ts`, `engine/contracts/check.ts` (JSON-Schema subset validator embedded in scripts), `contracts/diff.ts`,
   `contracts/drift.ts`, `identity/access.ts` (`surveyApiAccess` per role), `performance/load.ts`, `engine/cleanup/*` (delete what tests
-  created), `platform/guarded-fetch.ts` (server-side outbound guard).
+  created), `platform/http/guarded-fetch.ts` (server-side outbound guard).
 - **Reuse:** API contract, stateful API and authorization testing can be built on the existing endpoint model (`ApiEndpointModel` in
   `understanding/app-model.ts`) and the `request`/`assertResponse` steps; deterministic generation is already the pattern here (no LLM).
 
@@ -72,7 +72,7 @@ unless stated.
 
 - **Where:** `engine/frameworks/types.ts` (`FrameworkAdapter { render, execute, needs, traits }`, `ScriptExecutor`, `ExecutionEnv`),
   `registry.ts`, `builtin.ts` (`playwright`, `playwright-api`, `taqwright`), `ios.ts`, `windows.ts`, `plugin-loader.ts` (off by default),
-  `executor.ts` (`executorFor(scope)`, resolver installed by `platform/agent-services.ts:1780` for runner routing), `settings-executor.ts`
+  `executor.ts` (`executorFor(scope)`, resolver installed by `platform/runners/agent-services.ts:1780` for runner routing), `settings-executor.ts`
   (per-project time limits, workers), `mobile/cloud/farm-executor.ts` (device choice wrapper).
 - **Reuse:** a new engine never chooses where scripts run; it calls `ctx.executor.execute(adapterId, batch, env, opts)` and gets
   `ScriptRun[]`. Runner routing, farms, framework switches and refusal in hosted mode then apply automatically.
@@ -81,8 +81,8 @@ unless stated.
 
 - **Where:** `engine/llm/provider.ts` (`LlmClient`: `object<T>(system, prompt, schema)`, `text`, `imageObject`), `routing.ts` (fast / main /
   strong by purpose, escalation), `resilience.ts` (fallback chain), `metered.ts` + `usage.ts` (per-purpose metering, budgets checked before
-  each call), `prompt-cache.ts`, `without-ai.ts`. Server job wiring: `platform/job-runner.ts:jobLlm`. Runner proxy:
-  `agent/remote-llm.ts` + `agent-protocol/explore-llm.ts` + `platform/explore-llm.ts`.
+  each call), `prompt-cache.ts`, `without-ai.ts`. Server job wiring: `platform/runs/job-runner.ts:jobLlm`. Runner proxy:
+  `agent/remote-llm.ts` + `agent-protocol/explore-llm.ts` + `platform/explore/llm.ts`.
 - **Reuse:** a new engine receives `ctx.llm` and must not create its own provider client; it then gets metering, budgets, routing,
   fallback, caching and the runner proxy for free. Add a new `LlmPurpose` only if usage must be reported separately (the enum is in
   `usage.ts`; `STRONG_TASKS` in `routing.ts` decides which purposes get the strong model). Key selection is being changed (organisational
@@ -99,15 +99,15 @@ unless stated.
 
 ### 2.8 Database models
 
-- **Where:** `platform/db.ts` (61 ordered migration slots; each feature owns its SQL in its store file), `platform/sql.ts` (async `Sql`),
-  `platform/repo.ts` (core tables), store files `platform/*-store.ts`, `security/store.ts`, `platform/pg/baseline.sql` (PostgreSQL schema, not
+- **Where:** `platform/db/db.ts` (61 ordered migration slots; each feature owns its SQL in its store file), `platform/db/sql.ts` (async `Sql`),
+  `platform/repo.ts` (core tables), store files `platform/*-store.ts`, `security/store.ts`, `platform/db/pg-baseline.sql` (PostgreSQL schema, not
   used at runtime).
 - **Relevant models:** `applications.app_model_json` (latest `AppModel`), `site_memory` (distilled knowledge, diffed between runs),
   `project_notes`, `project_agent_inputs`, `requirements` + `requirement_links`, `test_cases.spec_json` (canonical spec), `test_executions` +
   steps + `variant`, `api_snapshots` (drift), `run_summaries`, `quarantine_*`, `healing_proposals`, `issue_links`, `security_findings` (+
   history, sightings: fingerprint-unique per application).
 - **Reuse:** new tables go in a new migration slot owned by a new store file, written in the portable subset (`sql-dialect.ts`) so the planned
-  PostgreSQL move stays possible; new stores should use the async `Sql` (the direction of stage M2-M3), and `baseline.sql` must be updated in
+  PostgreSQL move stays possible; new stores should use the async `Sql` (the direction of stage M2-M3), and `pg-baseline.sql` must be updated in
   step (a unit test compares it with SQLite).
 
 ### 2.9 Job queue
@@ -122,8 +122,8 @@ unless stated.
 
 - **Where:** `agent-protocol/schema.ts` (protocol 2), `agent/agent.ts`, `task-runner.ts`, `task-process.ts`, `explore-child.ts` (modes
   `generate`, `plain`, `agent`, `mobile`, `assessment`), `remote-sink.ts`, `remote-llm.ts`, `remote-frames.ts`, `outbox.ts`, `device-task.ts`,
-  `record-task.ts`, `address-guard.ts`, `browser-setup.ts`, `updater.ts`; platform side `platform/agent-services.ts`, `agent-store.ts`,
-  `explore-dispatch.ts`, `explore-sink.ts`, `explore-llm.ts`.
+  `record-task.ts`, `address-guard.ts`, `browser-setup.ts`, `updater.ts`; platform side `platform/runners/agent-services.ts`, `agent-store.ts`,
+  `explore/dispatch.ts`, `explore-sink.ts`, `explore-llm.ts`.
 - **Offers:** outbound-only HTTPS, per-person runner, a child process per task with whole-tree kill, attempt ids and durable results, secret
   scrubbing of logs, private-address rule, platform-side AI, ordered remote sink, chunked evidence upload (8 MB per file, 256 MB per attempt),
   restart-safe explorations (`explore_task_state`).
@@ -133,15 +133,15 @@ unless stated.
 
 ### 2.11 Artifact storage
 
-- **Where:** `platform/object-store.ts` (`ObjectStore` interface, `LocalDiskStore`; key = relative path stored in the database;
-  `withLocalCopy` for child processes; signed links planned for S3), `platform/storage.ts`, `artifacts` table, `GenerationSink.saveTextArtifact`,
-  `saveBaselines`, `platform/retention-*.ts`, `platform/storage-usage.ts`.
+- **Where:** `platform/storage/object-store.ts` (`ObjectStore` interface, `LocalDiskStore`; key = relative path stored in the database;
+  `withLocalCopy` for child processes; signed links planned for S3), `platform/storage/storage.ts`, `artifacts` table, `GenerationSink.saveTextArtifact`,
+  `saveBaselines`, `platform/retention-*.ts`, `platform/retention/storage-usage.ts`.
 - **Reuse:** store new evidence (HAR-like logs, state snapshots, reproduction bundles) through the store with keys under
   `<projectId>/_artifacts/<jobId>/...`; do not write paths outside it. S3 is planned but not built.
 
 ### 2.12 Reporting components
 
-- **Where:** `platform/reports/junit.ts`, `project-report.ts` (HTML/PDF via `platform/pdf.ts`), `release-report.ts`, `platform/trends.ts`
+- **Where:** `platform/reports/junit.ts`, `project-report.ts` (HTML/PDF via `platform/reports/pdf.ts`), `release-report.ts`, `platform/quality/trends.ts`
   (flaky vs broken, deltas), `dashboard.ts`, `failure-view.ts`, `run-view.ts`, `cancel-summary.ts`, `engine/evidence/summary.ts`
   (deterministic one-sentence evidence summary), `engine/validation/severity.ts`, `platform/issues/content.ts` (neutral issue document
   rendered for GitHub, Jira, Notion), `security/findings/report.ts`, `xlsx.ts`.
@@ -150,7 +150,7 @@ unless stated.
 
 ### 2.13 Logging and tracing
 
-- **Where:** `EngineEvent` (`engine/context.ts`) -> `agent_events` -> SSE (`platform/stream-core.ts`, `routes/stream.ts`, `event-bus.ts`);
+- **Where:** `EngineEvent` (`engine/context.ts`) -> `agent_events` -> SSE (`platform/stream/core.ts`, `stream/routes.ts`, `event-bus.ts`);
   `platform/ops/logger.ts` (JSON logs with secret scrubbing), `ops/metrics.ts` (Prometheus), Playwright traces per failed test with
   `engine/evidence/trace-scrub.ts`, `frame-hub.ts` (in-memory live pictures).
 - **Gaps:** no distributed tracing or correlation id across UI action, API call and backend; the application's own server logs are only

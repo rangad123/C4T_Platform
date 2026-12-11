@@ -11,7 +11,7 @@ import { wantList } from "./wants.js";
 
 /**
  * The written content of the in-app guide: topics (one per feature of docs/USER_GUIDE.md, grouped the same way), the glossary and the
- * "I want to..." list. Plain language, the product's own words; `tests/guide-content.test.ts` guards the shapes, ids, on-screen names and style.
+ * "I want to..." list. Plain language, the product's own words; `tests/web/guide-content.test.ts` guards the shapes, ids, on-screen names and style.
  */
 export const topics: Topic[] = [...making, ...oneTest, ...running, ...checks, ...bigPicture, ...connect, ...platform];
 

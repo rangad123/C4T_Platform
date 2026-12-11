@@ -1,5 +1,5 @@
 /**
- * Results that must reach the platform (docs/features/runner-protocol-2.md, "durable results").
+ * Results that must reach the platform (docs/features/runners/runner-protocol-2.md, "durable results").
  *
  * A finished task's result is written to `<work folder>/outbox/<task>.json` (only this user can read it) BEFORE it is posted, and the file
  * is removed only when the platform answered: 2xx (kept, or it had it already), or 404, 409 or 410 (it no longer wants it). Network

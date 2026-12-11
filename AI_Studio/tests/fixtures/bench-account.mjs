@@ -1,4 +1,4 @@
-// A stand-in benchmark app with one account, for tests/bench-harness-limits-unit.test.ts: a test can spend from it (POST /spend), which
+// A stand-in benchmark app with one account, for tests/eval/bench-harness-limits-unit.test.ts: a test can spend from it (POST /spend), which
 // leaves the account changed until the app starts again. GET /account says whether it was changed and which behaviours are on.
 //   node tests/fixtures/bench-account.mjs <port>
 import http from "node:http";

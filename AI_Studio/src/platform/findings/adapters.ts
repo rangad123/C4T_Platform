@@ -14,7 +14,7 @@ import { testAccountLane } from "../../engine/validation/lanes.js";
 import { namesASecret } from "../../engine/evidence/secret-policy.js";
 import type { ScriptRun } from "../../engine/validation/runner.js";
 import type { SecurityFinding, ValidationState } from "../../security/contract.js";
-import type { CandidateFindingRecord } from "../candidate-finding-store.js";
+import type { CandidateFindingRecord } from "./candidate-finding-store.js";
 import type { Evidence } from "../../engine/evidence/model.js";
 
 /** The security module's states in lifecycle words (plan S2). */

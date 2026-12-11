@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 import { notFound } from 'next/navigation'
 import { DetailShell } from '@/components/admin/DetailShell'
-import { BuildSwitcher } from '@/components/admin/BuildSwitcher'
-import { InboxList } from '@/components/admin/InboxList'
-import { MarkReadOnView } from '@/components/admin/MarkReadOnView'
+import { BuildSwitcher } from '@/components/projects/BuildSwitcher'
+import { InboxList } from '@/components/admin/communication/InboxList'
+import { MarkReadOnView } from '@/components/admin/communication/MarkReadOnView'
 import { buildAnnouncementItems, loadBroadcastReads } from '@/lib/communication/inbox'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
 import { Panel } from '@/components/admin/Panel'
@@ -33,7 +33,7 @@ import {
   projectBugsFiltered,
   setProjectBugParams,
   lastEditedColumn,
-} from '@/components/admin/ProjectBugFilters'
+} from '@/components/bug-tracker/ProjectBugFilters'
 import { DownloadLink } from '@/components/admin/DownloadLink'
 import { reportTestResult, respondToInvitation } from './actions'
 import type {

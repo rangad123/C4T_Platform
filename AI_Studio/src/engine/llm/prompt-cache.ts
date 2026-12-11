@@ -1,5 +1,5 @@
 /**
- * Prompt caching (docs/features/prompt-caching.md): the part of a request that is the same from one call to the next (instructions,
+ * Prompt caching (docs/features/ai/prompt-caching.md): the part of a request that is the same from one call to the next (instructions,
  * tool definitions, and in an agent loop the conversation so far) is marked so the provider can serve it from its cache instead of
  * reading it again at the full price. Nothing about what is asked changes: the same text, in the same order, reaches the model.
  *

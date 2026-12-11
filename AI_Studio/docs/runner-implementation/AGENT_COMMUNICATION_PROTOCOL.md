@@ -7,9 +7,9 @@ Labels used below:
 - **Built**: in the code. Sections 1 and 3 describe protocol 1 as it was at `e344261` (line references point at that commit) and as it still is. Sections 4 and later describe protocol 2 and enrollment, built in this round; they name files and functions in the current tree.
 - **Not built**: not in the code, with the reason.
 
-`docs/features/runner-protocol-2.md` and `docs/features/runner-enrollment.md` are the feature pages for the same messages.
+`docs/features/runners/runner-protocol-2.md` and `docs/features/runners/runner-enrollment.md` are the feature pages for the same messages.
 
-The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`src/platform/agent-*.ts`, `src/platform/routes/agents.ts`) and the agent (`src/agent/*`) both import it, so they cannot drift apart.
+The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`src/platform/runners/agent-*.ts`, `src/platform/runners/agents-routes.ts`) and the agent (`src/agent/*`) both import it, so they cannot drift apart.
 
 ## 1. Transport and authentication (built)
 
@@ -17,9 +17,9 @@ The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`s
 - The agent always connects out. The backend never connects to the agent. Anything the backend wants to tell the agent rides on the answer to one of the agent's requests (see section 7).
 - The agent refuses plain `http://` to a public address unless started with `--allow-insecure`. Loopback and private addresses are allowed with a warning (`src/agent/config.ts:159-173`). It never follows a redirect (`redirect: "error"`, `src/agent/client.ts:125`). In production TLS ends at nginx.
 - Every agent request carries `Authorization: Bearer aitg_<token>`. Enrollment is the one exception (section 4.1).
-- The agent routes are an exact, anchored allow-list (`src/platform/agent-routing.ts:33-51`). They are the only routes that skip the API key, and the API key never works on them. One hook checks the token for the whole scope (`src/platform/routes/agents.ts:204-206`).
-- Missing or malformed token: 401. Unknown or retired token: 404. The two refusals look the same on purpose (`src/platform/agent-services.ts:155-162`).
-- Both sides validate every body with the shared zod schemas. The backend parses each body with a size cap (`routes/agents.ts:82-111`). The agent validates every answer (`client.ts:160-172`). An offer that does not match is reported by its id instead of crashing the agent.
+- The agent routes are an exact, anchored allow-list (`src/platform/runners/agent-routing.ts:33-51`). They are the only routes that skip the API key, and the API key never works on them. One hook checks the token for the whole scope (`src/platform/runners/agents-routes.ts:204-206`).
+- Missing or malformed token: 401. Unknown or retired token: 404. The two refusals look the same on purpose (`src/platform/runners/agent-services.ts:155-162`).
+- Both sides validate every body with the shared zod schemas. The backend parses each body with a size cap (`runners/agents-routes.ts:82-111`). The agent validates every answer (`client.ts:160-172`). An offer that does not match is reported by its id instead of crashing the agent.
 - zod objects drop fields they do not know. A new optional field is therefore ignored by an older reader in either direction. This is what makes additive changes safe.
 
 ## 2. Versions and negotiation
@@ -35,7 +35,7 @@ The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`s
 ### Built in this round: protocol 2
 
 - `PROTOCOL_VERSION` is 2 and `SUPPORTED_PROTOCOLS` is `[1, 2]` (`src/agent-protocol/schema.ts`).
-- The agent's hello carries `protocol: 1` (the oldest version it speaks, so a protocol-1 platform accepts it) and `protocols: [1, 2]`. The backend answers `protocol` with the highest version both speak (`negotiateProtocol`, `src/platform/agent-routing.ts`) and keeps it on the machine row (`agents.protocol`).
+- The agent's hello carries `protocol: 1` (the oldest version it speaks, so a protocol-1 platform accepts it) and `protocols: [1, 2]`. The backend answers `protocol` with the highest version both speak (`negotiateProtocol`, `src/platform/runners/agent-routing.ts`) and keeps it on the machine row (`agents.protocol`).
 - A protocol-1 agent (no `protocols` list) is answered `protocol: 1` and gets exactly the behaviour of `e344261`. Every server change is additive: new routes, new optional fields.
 - If an older platform still refuses the hello because of the version, the agent says hello once more with protocol 1 only and runs as a protocol-1 agent.
 - Where protocol 2 adds a signal, a protocol-1 agent gets the protocol-1 equivalent: the server's deadline arrives as `cancel: true`, and a retired runner sees its token refused.
@@ -63,8 +63,8 @@ The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`s
 | Sent by | The agent, in a loop while it has a free slot. It is also the idle heartbeat and refreshes the capabilities. |
 | Request | `PollRequest` (`schema.ts:276-282`): `agentId`, `capabilities` (optional), `freeSlots` (0-8) |
 | Answer | 200 with a `TaskOffer`, or 204 when nothing came within the wait. Either may carry the header `x-runner-update: <auto\|requested> <version>`. |
-| Backend behaviour | Holds the request open up to `pollSeconds` (25 s), looking for a task every 250 ms (`routes/agents.ts:247-262`). A newer poll from the same agent ends the older one (`agent-services.ts:255`). The token is checked again on every turn, so a retired runner gets nothing more (`routes/agents.ts:253`). Last seen is refreshed every 5 s. |
-| Claim | One conditional `UPDATE … WHERE status = 'queued' AND project_id IN (runner_access of a live token)`, in one transaction with the device reservation (`src/platform/agent-store.ts:541-554`). Exactly one agent can win. |
+| Backend behaviour | Holds the request open up to `pollSeconds` (25 s), looking for a task every 250 ms (`runners/agents-routes.ts:247-262`). A newer poll from the same agent ends the older one (`agent-services.ts:255`). The token is checked again on every turn, so a retired runner gets nothing more (`runners/agents-routes.ts:253`). Last seen is refreshed every 5 s. |
+| Claim | One conditional `UPDATE … WHERE status = 'queued' AND project_id IN (runner_access of a live token)`, in one transaction with the device reservation (`src/platform/runners/agent-store.ts:541-554`). Exactly one agent can win. |
 | Agent timeout | `pollSeconds` + 20 s (`client.ts:197`) |
 | Acknowledgement | None. The task is claimed when the answer is made. If the answer is lost, the task stays "running" until its lease runs out, and that uses one of its 2 offers. Fixed by accept/reject in protocol 2. |
 
@@ -117,7 +117,7 @@ Only files registered for this task, only while it runs, only for the agent that
 | Request | `ResultRequest` (`schema.ts:715-724`): `ok`, `error` (at most 500 characters), `runs` (`WireRun`, at most 500), `browser` |
 | `WireRun` (`:696-712`) | `testId`, `status` (`passed`, `failed`, `timedOut`, `skipped`, `error`), `durationMs`, `error` (2000), `failedStepIndex`, `steps` (title, status, error 800), `artifacts` (kind and uploaded name), `vision`, `notes`, `newBaselines`, `responses`, `metrics`, `variant`, `created` (cleanup ledger) |
 | Meaning of `ok: false` | The agent could not run the task (tools missing, cancelled, crashed). It is a problem with the run, never a test verdict. |
-| Backend | Only the claiming agent. A cancelled task answers `{ ok: true }`. A task no longer running answers 409 "already received". The result is masked against the run's secrets and stored encrypted (`agent-services.ts:335-350`). Cap 8 MB (`routes/agents.ts:31`). |
+| Backend | Only the claiming agent. A cancelled task answers `{ ok: true }`. A task no longer running answers 409 "already received". The result is masked against the run's secrets and stored encrypted (`agent-services.ts:335-350`). Cap 8 MB (`runners/agents-routes.ts:31`). |
 | Agent | 6 attempts, waiting 1, 2, 4, 8 and 8 s, about 23 s in all (`task-runner.ts:614-628`). It stops early when the backend refuses. Timeout 60 s (`client.ts:292`). |
 | Idempotent | Protocol 1: no. A second result gets 409, even when the first one arrived and only its answer was lost. Protocol 2: yes, per attempt (section 4.9). |
 
@@ -133,18 +133,18 @@ Files named in a result but never uploaded were dropped without an event at `e34
 ### 3.9 Updates
 
 - `POST /api/agent/update` with `{ agentId }` answers `{ update?: RunnerUpdateOffer }`.
-- `GET /api/agent/update/files/:name` streams one file with `x-content-sha256` (`src/platform/routes/runner-updates.ts:45-64`).
+- `GET /api/agent/update/files/:name` streams one file with `x-content-sha256` (`src/platform/runners/updates-routes.ts:45-64`).
 - `RunnerUpdateOffer` (`schema.ts:244-253`): `version`, `reason` (`auto` or `requested`), `files` (name, size, SHA-256), `complete` (parts of a complete download).
 - The runner reports its state in `capabilities.update` (`:219-234`).
 - Exit code 75 asks the host to start the runner again at once (`:214`).
 
 ### 3.10 Computer check: `POST /api/agent/check`
 
-Says whether the token is accepted and names the project, if any (`routes/agents.ts:223-233`). Changes nothing.
+Says whether the token is accepted and names the project, if any (`runners/agents-routes.ts:223-233`). Changes nothing.
 
 ## 4. Protocol 2 and enrollment (built in this round)
 
-The schemas are in `src/agent-protocol/schema.ts` (sections "enrollment" and "protocol 2"); the handlers in `src/platform/routes/agents.ts` and `src/platform/agent-services.ts`; the agent side in `src/agent/client.ts`, `agent.ts`, `task-runner.ts`, `live-events.ts` and `outbox.ts`. Every new agent route is in the anchored allow-list (`ROUTES`, `agent-routing.ts`).
+The schemas are in `src/agent-protocol/schema.ts` (sections "enrollment" and "protocol 2"); the handlers in `src/platform/runners/agents-routes.ts` and `src/platform/runners/agent-services.ts`; the agent side in `src/agent/client.ts`, `agent.ts`, `task-runner.ts`, `live-events.ts` and `outbox.ts`. Every new agent route is in the anchored allow-list (`ROUTES`, `agent-routing.ts`).
 
 ### 4.1 Enroll: `POST /api/agent/enroll`
 
@@ -266,7 +266,7 @@ The website side (`POST /api/runners/enroll`, `GET /api/runners/enrollments/:id`
 | Hello rate | 60 a minute per token | `agent-services.ts:150` | Built |
 | Other requests | 9,000 a minute per token | `agent-services.ts:151` | Built |
 | Polls | One open poll per computer; a newer one ends the older | `beginPoll` | Built |
-| JSON body | 2 MB; result 8 MB; pushes 1 MB | `routes/agents.ts:30-31` | Built |
+| JSON body | 2 MB; result 8 MB; pushes 1 MB | `runners/agents-routes.ts:30-31` | Built |
 | Agent request timeouts | hello 20 s, poll wait + 20 s, heartbeat 15 s, push 15 s, update 20 s, file 30 min, result 60 s | `client.ts` | Built |
 | Reconnect back-off | 1 s doubling to 30 s, ±25%, `Retry-After` up to 120 s | `backoff.ts` | Built |
 | Accept window | 30 s (1-300) | `AGENT_ACCEPT_SECONDS` | Built |
@@ -341,7 +341,7 @@ The event names from the requirements (R7 in `archive/CURRENT_STATE_AUDIT.md`), 
 - It sends no live events. Its heartbeat lines still become progress events on the run (`agent_progress`), now scrubbed before they are stored. The run page shows the phases it can know (queued, running) and says that steps and screenshots appear with the results.
 - It gets no task whose code scripts depend on the runner's switches, and no recording or phone session on a personal runner (both need `runnerSwitches`).
 - The backend's rules still apply to it, because they are checked before an offer is made: personal-runner eligibility, the per-run runner choice, code scripts and capabilities.
-- `tests/runner-protocol2.test.ts` proves that an unchanged protocol-1 agent still runs a job; an upgrade check on a production-shaped copy, with the agent program of `e344261`, is part of integration.
+- `tests/platform/runner/runner-protocol2.test.ts` proves that an unchanged protocol-1 agent still runs a job; an upgrade check on a production-shaped copy, with the agent program of `e344261`, is part of integration.
 
 ## Round 45 (2026-11-11): one runner per person
 

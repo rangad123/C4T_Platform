@@ -1,5 +1,5 @@
 /**
- * Test suites made from a project's test scripts, two ways (the routes are in platform/routes/suites.ts):
+ * Test suites made from a project's test scripts, two ways (the routes are in platform/runs/suites-routes.ts):
  *
  *   by requirement (no AI)  one suite per requirement, holding the scripts linked to it: through its written test cases (the case's
  *                           requirement, the scripts the case points at) or linked to it directly. Requirements without scripts get none.

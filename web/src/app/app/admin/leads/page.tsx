@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Topbar } from '@/components/admin/Topbar'
+import { Topbar } from '@/components/admin/shell/Topbar'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { Pagination } from '@/components/ds/admin/Pagination'
 import { EmptyState } from '@/components/ds/admin/EmptyState'

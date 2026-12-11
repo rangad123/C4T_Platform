@@ -1,5 +1,5 @@
 /**
- * The runner keeps itself up to date (docs/features/runner-updates.md).
+ * The runner keeps itself up to date (docs/features/runners/runner-updates.md).
  *
  * Only a runner started from a download (a runner.json next to runner.mjs, with a kit version) can update itself; a checkout-based runner
  * never does. When the platform runs a newer runner version it says so (the hello answer, or the x-runner-update header of a poll answer).

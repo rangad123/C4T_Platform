@@ -10,7 +10,7 @@
  * comments) is redacted again here; the approver's e-mail address is never printed; CSV cells that a spreadsheet would run as a formula
  * are prefixed so they stay text.
  */
-import type { Db } from "../../platform/db.js";
+import type { Db } from "../../platform/db/db.js";
 import type { Evidence, FindingCategory, SecurityApplication, SecurityAssessment, SecurityFinding, Severity, ValidationState } from "../contract.js";
 import { CATEGORIES, SEVERITIES } from "../contract.js";
 import { securityStoreFor, type FindingHistoryEntry, type StoredAuthorization } from "../store.js";

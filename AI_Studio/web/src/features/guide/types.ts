@@ -42,7 +42,7 @@ export interface Topic {
     related?: string[];
     /** Words a person might type to find it ("nightly", "cron", "schedule", "broken button"). */
     keywords?: string[];
-    /** A deeper technical document in the repository, for example "docs/features/schedules.md". */
+    /** A deeper technical document in the repository, for example "docs/features/runs/schedules.md". */
     moreDoc?: string;
 }
 

@@ -15,9 +15,9 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { actorOf } from "../../platform/auth/access.js";
 import { runAs, SYSTEM_ACTOR } from "../../platform/auth/actor.js";
-import { HttpError } from "../../platform/http-error.js";
+import { HttpError } from "../../platform/http/http-error.js";
 import type { RouteCtx } from "../../platform/routes/types.js";
-import { UserStore } from "../../platform/user-store.js";
+import { UserStore } from "../../platform/auth/user-store.js";
 import { auditedThisRequest, recordSecurityEvent } from "../audit.js";
 import { securitySettings } from "../settings.js";
 import { securityStoreFor, type SecurityStore } from "../store.js";

@@ -6,7 +6,7 @@ import { describeApiError } from "../../lib/labels";
 
 /**
  * "Run it on your computer": one test as a zip that runs on its own (GET /api/tests/:id/download): the script, the exact package
- * versions it runs with, a lockfile and a README with the three steps. See docs/features/portable-code-tests.md.
+ * versions it runs with, a lockfile and a README with the three steps. See docs/features/authoring/portable-code-tests.md.
  */
 export function RunnableDownload({ testId, testKey, phone = false }: { testId: string; testKey: string; /** A phone test: it runs with Taqwright and needs an emulator or phone, so the steps differ. */ phone?: boolean }) {
     const [busy, setBusy] = useState(false);

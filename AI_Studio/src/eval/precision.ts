@@ -5,8 +5,8 @@
  * A finding counts once, by the latest move a person made on it: a person who reopened a finding took their verdict back. The engine's own
  * moves (verification) are not verdicts. The agent is the one of the run that first found it; the model is the one that run called most.
  */
-import type { Sql } from "../platform/sql.js";
-import { TESTING_AGENTS } from "../platform/testing-agents.js";
+import type { Sql } from "../platform/db/sql.js";
+import { TESTING_AGENTS } from "../platform/testing-agents/agents.js";
 
 const KEPT = ["confirmed", "accepted_risk"] as const;
 const VERDICTS = [...KEPT, "not_a_bug"] as const;

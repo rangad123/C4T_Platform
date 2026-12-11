@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { DetailShell } from '@/components/admin/DetailShell'
-import { AttachmentIdentity } from '@/components/admin/AttachmentIdentity'
+import { AttachmentIdentity } from '@/components/bug-tracker/AttachmentIdentity'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
 import { Panel } from '@/components/admin/Panel'
 import { DescriptionList, type DescriptionItem } from '@/components/admin/DescriptionList'
@@ -24,7 +24,7 @@ import { JiraIssuePanel, type BugExport } from '@/components/bug-tracker/BugTrac
 import { ApiError } from '@/lib/api/types'
 import { titleCase, formatDate, personName } from '@/lib/admin/format'
 import { bugBack, bugHref } from '@/lib/admin/bug-back'
-import { RecordingLink } from '@/components/admin/RecordingLink'
+import { RecordingLink } from '@/components/bug-tracker/RecordingLink'
 import { addBugComment, moveBugStatus } from './actions'
 
 /**

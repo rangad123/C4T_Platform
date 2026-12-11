@@ -23,7 +23,7 @@ const FIELD_LABELS: Record<keyof RevealedFinancialDetails, string> = {
 
 /**
  * HRMS's own step-up reveal for PAN/bank details — structural copy of
- * `components/admin/RevealPaymentDetails.tsx`. Nothing here persists
+ * `components/finance/RevealPaymentDetails.tsx`. Nothing here persists
  * anywhere: the decrypted fields live only in this component's state,
  * cleared by Hide, unmount, or navigation.
  */

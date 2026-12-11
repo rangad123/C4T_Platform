@@ -1,5 +1,5 @@
 /**
- * Round 51: one exploration on this runner (an `explore` task; docs/features/explore-on-runner.md). Round 52: the same task also builds a test
+ * Round 51: one exploration on this runner (an `explore` task; docs/features/runners/explore-on-runner.md). Round 52: the same task also builds a test
  * from a description (mode "plain", runPlainAuthoring) or does an AI agent run (mode "agent", agent-mode.ts), with the same AI and saving, explores
  * a phone app on this computer's phone (mode "mobile") or runs a security assessment's steps (mode "assessment"). Runs inside the task's own process
  * (task-child.ts hands an `explore` message here), so a cancel kills it and everything it started, as for a run.
@@ -22,7 +22,7 @@ import { runGeneration, type GenerationRequest, type GenerationSummary } from ".
 import { runPlainAuthoring, type PlainRequest } from "../engine/authoring/plain.js";
 import { openLocalDeviceSession } from "../engine/mobile/device/session.js";
 import { runAssessmentOnRunner, type AssessmentOnRunnerRequest } from "../security/assessment/probe.js";
-import { requestSecrets } from "../platform/explore-task.js";
+import { requestSecrets } from "../platform/explore/task.js";
 import { runAgentObjective, type AgentOnRunnerRequest } from "./agent-mode.js";
 import { addressProblem } from "./address-guard.js";
 import type { ChildExplore, ExploreAnswer, FromChild } from "./child-protocol.js";

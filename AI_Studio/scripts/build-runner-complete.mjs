@@ -1,5 +1,5 @@
 // The COMPLETE runner download: one folder per system and processor that already holds its own Node.js and every pinned package, so
-// the first start downloads nothing (see docs/features/runner-complete-kit.md).
+// the first start downloads nothing (see docs/features/runners/runner-complete-kit.md).
 //
 //   npm run build:runner -- --complete                      every target
 //   npm run build:runner -- --complete --targets win-x64,mac-arm64
@@ -16,7 +16,7 @@
 //      target cannot use is left out with a plain note when it is optional, and stops the build when it is not.
 //   3. dist/runner-complete/<target>/: `pack.bin` (every file, already compressed, one after another) and `manifest.json` (each file's path,
 //      Unix mode, size, CRC-32, SHA-256 and place in the pack, plus the SHA-256 of the whole pack). The platform streams a zip from these
-//      without compressing anything per download (src/platform/runner-kit-complete.ts).
+//      without compressing anything per download (src/platform/runner-kit/complete.ts).
 //
 // Archives are unpacked with Node's own zlib: a small reader for the .zip (Windows) and a small streaming tar reader for the .tar.gz
 // (Mac, Linux). The executable bit of `node` is kept (and recorded in the zip the platform serves).

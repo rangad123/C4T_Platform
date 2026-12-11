@@ -1,6 +1,6 @@
 /**
  * D-c (spec 4.4): the customer's database probe (examples/db-probe) as a `DatabaseProbe`. The project keeps only the probe's address and
- * its token (platform/db-probe-store.ts); the database credentials never leave the customer. The token lives in this probe's closure: it
+ * its token (platform/environments/db-probe-store.ts); the database credentials never leave the customer. The token lives in this probe's closure: it
  * reaches no prompt, log, test or stored result, and no error message names it.
  *
  * What the probe answers is checked as untrusted: the schema through cleanSchema, a result field by field (a count, fingerprints as hex,

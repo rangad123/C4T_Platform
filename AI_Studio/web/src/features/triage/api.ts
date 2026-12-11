@@ -31,7 +31,7 @@ export const triageApi = {
     report: (pid: string, days = 90) => downloadFrom(`${triagePath(pid)}/report.xlsx?days=${days}`, "bug-triage-report.xlsx"),
 };
 
-/** Azure DevOps connections of a Bug Triage project (routes/azure-devops.ts). The PAT and hook secret never come back after creation. */
+/** Azure DevOps connections of a Bug Triage project (azure-devops/routes.ts). The PAT and hook secret never come back after creation. */
 export interface AdoConnection {
     id: string;
     orgUrl: string;

@@ -11,7 +11,7 @@ import { EVENT_LABEL, EVENT_ORDER, type AlertChannel, type AlertEvent, type Aler
 import { BadgeKey } from "../../components/Tooltip";
 import "./schedules.css";
 
-// What the channel and delivery badges mean (platform/alerts.ts: a delivery is retried before it counts as not delivered).
+// What the channel and delivery badges mean (platform/alerts/channels.ts: a delivery is retried before it counts as not delivered).
 const CHANNEL_ON = "Alerts go to this channel when one of its events happens.";
 const CHANNEL_OFF = "Switched off: nothing is sent to this channel until it is turned on again.";
 const DELIVERED = "The channel accepted the message.";

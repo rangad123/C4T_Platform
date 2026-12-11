@@ -1,5 +1,5 @@
 /**
- * The runner gets Google's Android phone tools (adb) itself when a phone needs them (see docs/features/phone-setup-simple.md and
+ * The runner gets Google's Android phone tools (adb) itself when a phone needs them (see docs/features/phone/phone-setup-simple.md and
  * ../engine/mobile/platform-tools.ts).
  *
  * The setting (AITP_PHONE_TOOLS, or `phoneTools` in the kit's runner.json; the environment beats the file):

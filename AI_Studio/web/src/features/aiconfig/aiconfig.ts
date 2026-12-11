@@ -3,7 +3,7 @@ import { api } from "../../api";
 import type { Tone } from "../../lib/labels";
 
 /**
- * AI keys (docs/features/ai-keys.md): two kinds only. A personal key belongs to one person, who alone sees and uses it. An organisational
+ * AI keys (docs/features/ai/ai-keys.md): two kinds only. A personal key belongs to one person, who alone sees and uses it. An organisational
  * key is Crowd4Test's: admins add it and assign it to particular admins or sub-admins, who may then use it. Each person chooses ONE key, and
  * all the AI work they start, in any project, uses it. Projects have no AI setting. No answer ever carries a key, only its last four characters.
  */

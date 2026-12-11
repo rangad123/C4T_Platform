@@ -1,4 +1,4 @@
-/** Requirements as records (routes/requirements.ts): the shapes the API answers with, and their words. */
+/** Requirements as records (cases/requirements-routes.ts): the shapes the API answers with, and their words. */
 export type RequirementStatus = "draft" | "active" | "retired";
 export type RequirementPriority = "critical" | "high" | "medium" | "low";
 export type RequirementSource = "typed" | "imported" | "ai";

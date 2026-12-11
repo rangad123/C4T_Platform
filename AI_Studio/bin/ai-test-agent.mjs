@@ -14,7 +14,7 @@ for (const [pkg, hint] of [
     } catch {
         console.error(`ai-test-agent cannot start: ${pkg} was not found.`);
         console.error(`The agent runs from a checkout of the AI Testing Platform with ${hint} installed.`);
-        console.error("Run `npm install` in the platform folder first, then start the agent again (see docs/features/runner-agent-setup.md).");
+        console.error("Run `npm install` in the platform folder first, then start the agent again (see docs/features/runners/runner-agent-setup.md).");
         process.exit(1);
     }
 }

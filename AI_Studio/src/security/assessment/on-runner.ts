@@ -1,5 +1,5 @@
 /**
- * Round 52, EXECUTION_MODE=runners: a security assessment runs on the runner of the person who started it (docs/features/explore-on-runner.md).
+ * Round 52, EXECUTION_MODE=runners: a security assessment runs on the runner of the person who started it (docs/features/runners/explore-on-runner.md).
  *
  * The assessment loop (runner.ts) still runs on the platform and keeps everything it always did there: the lease, the authorization check
  * every few seconds, cancel and the emergency stop, the time limit, judging, storing the findings and the report. Only the steps that touch
@@ -13,12 +13,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { getAdapter } from "../../engine/frameworks/index.js";
-import { capabilityProblem } from "../../platform/agent-routing.js";
-import { cannotRunSentence, getAgentServices, looksPrivateAddress, RunnerAgentError } from "../../platform/agent-services.js";
+import { capabilityProblem } from "../../platform/runners/agent-routing.js";
+import { cannotRunSentence, getAgentServices, looksPrivateAddress, RunnerAgentError } from "../../platform/runners/agent-services.js";
 import type { Platform } from "../../platform/bootstrap.js";
-import { waitForExplore } from "../../platform/explore-dispatch.js";
-import { EXPLORE_ADAPTER_ID, exploreOffer, exploreProblem } from "../../platform/explore-task.js";
-import { KEY_HAS_NO_RUNNER, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, runnerRefusal } from "../../platform/runner-only.js";
+import { waitForExplore } from "../../platform/explore/dispatch.js";
+import { EXPLORE_ADAPTER_ID, exploreOffer, exploreProblem } from "../../platform/explore/task.js";
+import { KEY_HAS_NO_RUNNER, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, runnerRefusal } from "../../platform/runners/runner-only.js";
 import type { SecuritySettings } from "../settings.js";
 import { progressOfLog, type AssessmentOnRunnerOutcome, type AssessmentOnRunnerRequest, type ProbeWork } from "./probe.js";
 import type { RunnerDeps } from "./runner.js";

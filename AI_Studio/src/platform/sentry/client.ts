@@ -4,7 +4,7 @@ import { MAX_FETCHED, parseIssues, sentryTime, type Candidate, type SearchWindow
 
 const slug = /^[A-Za-z0-9_-]+$/;
 
-/** What a user enters to connect Sentry. The token only needs to read issues (see docs/features/notion-and-sentry.md). */
+/** What a user enters to connect Sentry. The token only needs to read issues (see docs/features/integrations/notion-and-sentry.md). */
 export const SentrySettings = z.object({
     baseUrl: z
         .string()

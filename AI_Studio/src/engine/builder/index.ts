@@ -3,7 +3,7 @@
  * checked the same way for a save, a preview and a new test. The canonical spec (../spec/schema.ts) stays the one source of truth;
  * this file only adds the plain-language checks around it (caps, which actions fit which kind of test, secrets, shared elements).
  *
- * The platform part (address guard, storing, re-rendering, validation job) is src/platform/spec-edit-service.ts.
+ * The platform part (address guard, storing, re-rendering, validation job) is src/platform/authoring/spec-edit-service.ts.
  */
 import { ASSERT_CHECKS, LOCATOR_STRATEGIES, RESPONSE_CHECKS, TestSpecSchema, isLocatorRef, type Step, type TestSpec } from "../spec/schema.js";
 import { fillStep, hasBlocks, tryExpandBlocks } from "../blocks/expand.js";

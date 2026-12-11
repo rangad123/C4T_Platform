@@ -36,7 +36,7 @@ export interface PersonQuestion {
 /** continue: the person did it on the phone; skip: go on without signing in; timeout: nobody answered in time; stopped: the job was stopped. */
 export type PersonAnswer = "continue" | "skip" | "timeout" | "stopped";
 
-/** Pauses a job until a person answers on the job page (platform/phone-person-gate.ts). Absent: nobody can be asked (the explorer goes on). */
+/** Pauses a job until a person answers on the job page (platform/mobile/phone-person-gate.ts). Absent: nobody can be asked (the explorer goes on). */
 export interface PersonGate {
     ask(q: PersonQuestion, signal?: AbortSignal): Promise<PersonAnswer>;
 }

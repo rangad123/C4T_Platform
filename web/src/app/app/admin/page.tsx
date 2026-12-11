@@ -1,6 +1,6 @@
 import { requireRole } from '@/lib/auth/session'
 import { serverFetchOrNull, serverFetchPage } from '@/lib/api/server'
-import { Topbar } from '@/components/admin/Topbar'
+import { Topbar } from '@/components/admin/shell/Topbar'
 import { KpiCard } from '@/components/admin/KpiCard'
 import { BarChart, type BarSegment } from '@/components/admin/charts/BarChart'
 import { DonutChart } from '@/components/admin/charts/DonutChart'

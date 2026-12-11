@@ -16,7 +16,7 @@ export interface RunTest {
     reason?: string;
     durationMs?: number;
     flaky?: true;
-    /** The screenshots and recording this run kept of the test (src/platform/run-view.ts). */
+    /** The screenshots and recording this run kept of the test (src/platform/runs/run-view.ts). */
     proof?: RunProof[];
 }
 
@@ -203,7 +203,7 @@ export function runCountsLine(job: Pick<Job, "mode" | "counters" | "environment"
 // A run of such a project explores the application, adds to its one tree of pages and writes test cases. Nothing is run, so these
 // sentences never speak of tests passing, scripts or plans.
 
-/** What a run of a Test Case Generation project found, as the outcome counts it (src/platform/case-outcome-types.ts CaseOutcomeRun). */
+/** What a run of a Test Case Generation project found, as the outcome counts it (src/platform/cases/outcome-types.ts CaseOutcomeRun). */
 export interface CaseRunFacts {
     status: "running" | "completed" | "stopped" | "failed";
     addedPages: number;

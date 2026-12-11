@@ -1,6 +1,6 @@
 import type { Tone } from "../../lib/labels";
 
-/** Shapes the usage routes answer with (see src/platform/routes/usage.ts). Only counts and labels. */
+/** Shapes the usage routes answer with (see src/platform/ai/usage-routes.ts). Only counts and labels. */
 export interface UsageTotals {
     calls: number;
     failedCalls: number;

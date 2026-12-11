@@ -1,5 +1,5 @@
 {
-    "//": "The apps the AI tester is measured on. Add your own websites and Android apps here (see corpus.example.json and docs/features/evaluation.md). Sign-in details are names of environment variables, never the values.",
+    "//": "The apps the AI tester is measured on. Add your own websites and Android apps here (see corpus.example.json and docs/features/ai/evaluation.md). Sign-in details are names of environment variables, never the values.",
     "name": "default",
     "entries": [
         {

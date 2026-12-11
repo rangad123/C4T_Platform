@@ -30,7 +30,7 @@ export interface EngineContext {
     frames?: FrameSink;
     /** Opens a phone or emulator for the AI to explore an Android app (this computer's adb or a runner). Unset: phone exploration is not available. */
     openDevice?: import("./mobile/explore/types.js").DeviceOpener;
-    /** This job's Android tests run on a device farm (platform/device-farm-run.ts), so no phone of this computer is needed. Unset: as always. */
+    /** This job's Android tests run on a device farm (platform/mobile/device-farm-run.ts), so no phone of this computer is needed. Unset: as always. */
     deviceFarm?: { label: string };
     /** The project's shared elements, by name: a repair without AI may try an element's other locators (healing/deterministic.ts). Unset: none. */
     sharedElements?: import("./locators/refs.js").ObjectIndex;
@@ -42,7 +42,7 @@ export interface EngineContext {
      * or undefined (no evidence, or no security application at this origin). Unset: no hand-over (a runner, tests).
      */
     handOverCrossAccount?: (input: { origin: string; rows: readonly import("./identity/access.js").ApiListRow[]; findings: string[] }) => { applicationName: string } | undefined;
-    /** C10: the project's read-only database access (its database probe, platform/db-probe-store.ts). Unset: none set up, or a benchmark's own. */
+    /** C10: the project's read-only database access (its database probe, platform/environments/db-probe-store.ts). Unset: none set up, or a benchmark's own. */
     dbProbe?: import("./database/probe.js").DatabaseProbe;
 }
 

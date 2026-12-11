@@ -50,13 +50,13 @@ zap.bat -daemon -config api.enabled=true -host 127.0.0.1 -port 8090
 The poisoned element was repaired once (`<regex>false</regex>`; the original is kept beside the file as
 `config.xml.corrupt-backup`). With `-host`/`-port` no repair is needed on any later start.
 
-`.env.example`, `docs/ADMIN_GUIDE.md` and `docs/features/security-scanners.md` all carried the wrong command and have been corrected,
+`.env.example`, `docs/ADMIN_GUIDE.md` and `docs/features/security/security-scanners.md` all carried the wrong command and have been corrected,
 with the failure mode written down so the next operator does not repeat it.
 
 ### What is now verified, against the real daemon
 
-`tests/security-zap-daemon-live.test.ts` (new, 7 tests, all passing against ZAP 2.17.0) and
-`tests/security-scanner-e2e.test.ts` (5 tests, all passing) cover:
+`tests/security/security-zap-daemon-live.test.ts` (new, 7 tests, all passing against ZAP 2.17.0) and
+`tests/security/security-scanner-e2e.test.ts` (5 tests, all passing) cover:
 
 | Behaviour | Result |
 | --- | --- |
@@ -93,17 +93,17 @@ adapter header and demonstrated in the live test.
 | Command | Result |
 | --- | --- |
 | `npx tsc --noEmit` | **Clean for the security module.** The whole tree now reports 2 errors, both in `src/engine/mobile/explore/spec-builder.ts`, from work in the mobile engine that was being edited in this repository **at the same time** as this audit (see the note below). No error is in `src/security`. |
-| `npx vitest run tests/security-*.test.ts tests/security-zap-daemon-live.test.ts` (with the live fixture and the live ZAP daemon) | **391 passed, 0 failed, 0 skipped**, 31 files, 556 s |
-| `npx vitest run tests/security-scanner-integration.test.ts` (with `SECURITY_TEST_FIXTURE_URL`) | **4 passed**, 184 s |
-| `npx vitest run tests/security-scanner-e2e.test.ts` (live ZAP) | **5 passed**, 45 s |
-| `npx vitest run tests/security-zap-daemon-live.test.ts` (live ZAP) | **7 passed**, 6 s |
-| `npx vitest run tests/security-findings-unit.test.ts` | **19 passed**, 10 s |
-| `npx vitest run tests/guide-content.test.ts` | **17 passed**, 10 s |
+| `npx vitest run tests/security/ tests/engine/checks/security-*.test.ts` (with the live fixture and the live ZAP daemon) | **391 passed, 0 failed, 0 skipped**, 31 files, 556 s |
+| `npx vitest run tests/security/security-scanner-integration.test.ts` (with `SECURITY_TEST_FIXTURE_URL`) | **4 passed**, 184 s |
+| `npx vitest run tests/security/security-scanner-e2e.test.ts` (live ZAP) | **5 passed**, 45 s |
+| `npx vitest run tests/security/security-zap-daemon-live.test.ts` (live ZAP) | **7 passed**, 6 s |
+| `npx vitest run tests/security/security-findings-unit.test.ts` | **19 passed**, 10 s |
+| `npx vitest run tests/web/guide-content.test.ts` | **17 passed**, 10 s |
 | `npm test` (whole suite) | **5458 passed, 17 failed, 63 skipped** (5538 tests; 306 files), 9207 s - see "The whole suite" below |
 
 ### Tests that could not run, and why
 
-`tests/security-scanner-integration.test.ts` skips per tool rather than failing when the binary is absent:
+`tests/security/security-scanner-integration.test.ts` skips per tool rather than failing when the binary is absent:
 
 - **nuclei - not installed on this machine.** No `nuclei` executable on PATH, and **no real nuclei output is captured anywhere in the
   repository**. Its adapter is covered by unit tests only, including hand-written JSONL for the parser.
@@ -121,14 +121,14 @@ therefore re-examined rather than assumed. Running the failing files again, one 
 
 | Failure | Cause | Re-run |
 | --- | --- | --- |
-| `tests/vision.test.ts` - whole file, 44 skipped, `EADDRINUSE 127.0.0.1:5471` | **This audit's own fault**: the security fixture was running on port 5471, which `tests/vision.test.ts` uses for its scripted model endpoint. | **44 passed** once the fixture moved to port 5310. The fixture now documents that 5470/5471 belong to the vision test. |
-| `tests/security-findings-unit.test.ts` - the 2 tests added by this audit | The suite had already loaded the **old** `findings/ingest.ts` and `findings/normalize.ts` before the fix was written. The failure itself shows the old behaviour (`source: "built-in"`). | **391 passed** in the clean security run above. |
-| `tests/ios.test.ts` (5), `tests/custom-agent.test.ts` (5), `tests/stream.test.ts` (1), `tests/ops.test.ts` (1), `tests/tooltips-ui.test.ts` (1) | Load-induced flakes: this audit was running heavy browser suites concurrently with the whole suite. | **All pass** when re-run unloaded (`ios`, `custom-agent`, `stream`, `ops`, `runner-check`: 71 passed, 1 failed; `tooltips-ui`: 45 passed). |
-| `tests/runner-check.test.ts` - `check-computer.sh under Git Bash does the same` | **Reproducible.** Git Bash in this environment has no `dirname` and no `sh` on its PATH (`dirname: command not found`, `exec: sh: not found`). Environmental, not a code defect. | Fails again in isolation. |
-| `tests/installer-mac-unit.test.ts` - `a pid file that is stale, or points at some other program, is ignored and that program is never killed` | **Reproducible.** The test writes a pid taken from Git Bash's own numbering and then checks it with `kill -0`; on Windows the two pid spaces do not agree. It is a macOS-installer test running under Git Bash on Windows. | Fails again in isolation. |
+| `tests/engine/checks/vision.test.ts` - whole file, 44 skipped, `EADDRINUSE 127.0.0.1:5471` | **This audit's own fault**: the security fixture was running on port 5471, which `tests/engine/checks/vision.test.ts` uses for its scripted model endpoint. | **44 passed** once the fixture moved to port 5310. The fixture now documents that 5470/5471 belong to the vision test. |
+| `tests/security/security-findings-unit.test.ts` - the 2 tests added by this audit | The suite had already loaded the **old** `findings/ingest.ts` and `findings/normalize.ts` before the fix was written. The failure itself shows the old behaviour (`source: "built-in"`). | **391 passed** in the clean security run above. |
+| `tests/engine/devices/ios.test.ts` (5), `tests/engine/frameworks/custom-agent.test.ts` (5), `tests/platform/runs/stream.test.ts` (1), `tests/platform/ops/ops.test.ts` (1), `tests/web/tooltips-ui.test.ts` (1) | Load-induced flakes: this audit was running heavy browser suites concurrently with the whole suite. | **All pass** when re-run unloaded (`ios`, `custom-agent`, `stream`, `ops`, `runner-check`: 71 passed, 1 failed; `tooltips-ui`: 45 passed). |
+| `tests/platform/runner-install/runner-check.test.ts` - `check-computer.sh under Git Bash does the same` | **Reproducible.** Git Bash in this environment has no `dirname` and no `sh` on its PATH (`dirname: command not found`, `exec: sh: not found`). Environmental, not a code defect. | Fails again in isolation. |
+| `tests/platform/runner-install/installer-mac-unit.test.ts` - `a pid file that is stale, or points at some other program, is ignored and that program is never killed` | **Reproducible.** The test writes a pid taken from Git Bash's own numbering and then checks it with `kill -0`; on Windows the two pid spaces do not agree. It is a macOS-installer test running under Git Bash on Windows. | Fails again in isolation. |
 
 The two reproducible failures are in the desktop runner kit and share no code with the security module
-(`tests/installer-mac-unit.test.ts` imports only Node built-ins and `scripts/build-installer-mac.mjs`). They are reported, not fixed:
+(`tests/platform/runner-install/installer-mac-unit.test.ts` imports only Node built-ins and `scripts/build-installer-mac.mjs`). They are reported, not fixed:
 fixing them without evidence of what they should do would be guesswork, and the instruction was not to change unrelated behaviour
 without such evidence.
 
@@ -149,7 +149,7 @@ This has two consequences worth stating plainly:
 
 ## P3 - End-to-end verification
 
-`tests/security-scanner-e2e.test.ts` drives the **real** platform in-process against the deliberately vulnerable
+`tests/security/security-scanner-e2e.test.ts` drives the **real** platform in-process against the deliberately vulnerable
 `examples/security-fixture`, with a **real ZAP 2.17.0 daemon**. No port is opened for the platform itself.
 
 Nothing in the test drives the assessment. The embedded assessment loop - the same one production uses - must claim and run it, which
@@ -262,7 +262,7 @@ None for a passive + ZAP pilot.
 
 ## Recommended next actions
 
-1. Install `nuclei` and `promptfoo`, point the platform at them, and re-run `tests/security-scanner-integration.test.ts` to move both out
+1. Install `nuclei` and `promptfoo`, point the platform at them, and re-run `tests/security/security-scanner-integration.test.ts` to move both out
    of "not tested in the current environment".
 2. Add storage, a route and a field for the AI interface on the application record, or remove Promptfoo from the offered list. Do not
    leave it selectable and permanently unable to run.

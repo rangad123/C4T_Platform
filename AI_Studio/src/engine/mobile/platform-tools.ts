@@ -1,6 +1,6 @@
 /**
  * Google's Android "platform-tools" (adb and a few companions, about 7 to 15 MB): everything a real phone on USB needs for the AI phone explorer, without
- * the Android SDK. See docs/features/phone-setup-simple.md.
+ * the Android SDK. See docs/features/phone/phone-setup-simple.md.
  *
  * Where it comes from: Google's own SDK repository, the same list Android Studio's SDK manager reads (`repository2-3.xml` under
  * https://dl.google.com/android/repository/). That list names, for each system, the archive, its exact size and its SHA-1. Google publishes no

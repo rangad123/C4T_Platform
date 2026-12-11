@@ -28,7 +28,7 @@ export function useExecutionMode(): ExecutionMode {
 export const NO_RUN_PERMISSION = "Running tests needs permission to run tests in this project. Ask a Project Admin.";
 
 /**
- * Round 51: in runners mode an exploration runs on the runner of the person who starts it (docs/features/explore-on-runner.md): the
+ * Round 51: in runners mode an exploration runs on the runner of the person who starts it (docs/features/runners/explore-on-runner.md): the
  * browser opens there, the AI stays on the platform. Said before the click, and on the job while it explores.
  */
 export const exploresOnRunner = (name: string): string => `Explores on your runner, ${name}. The browser opens on that computer; the AI works from the platform.`;

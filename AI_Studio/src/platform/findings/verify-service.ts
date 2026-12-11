@@ -32,7 +32,7 @@ import { SECURITY_FAILURE_PREFIX } from "../../engine/security/checks.js";
 import { applyVisionJudgement } from "../../engine/vision/judge.js";
 import { VISION_UNAVAILABLE_PREFIX } from "../../engine/vision/verdict.js";
 import { areaOf } from "../agent-outcomes/security.js";
-import { localPathOf } from "../object-store.js";
+import { localPathOf } from "../storage/object-store.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import type { CodeSource } from "../../engine/findings/code-source.js";
 import { projectCodeSource, rootCauseWith } from "../code-host/source.js";
@@ -47,23 +47,23 @@ import { testStepFault } from "../../engine/validation/test-fault.js";
 import { startingIdsOf } from "../../engine/web/leftovers.js";
 import { clip, HIDDEN, redactText } from "../../shared/redact-text.js";
 import { namesASecret, runSecretValues } from "../../engine/evidence/secret-policy.js";
-import { maskText, maskValue } from "../redact-text.js";
+import { maskText, maskValue } from "../secrets/redact-text.js";
 import { tryExpandBlocks } from "../../engine/blocks/expand.js";
 import { localExecutor } from "../../engine/frameworks/index.js";
 import { tryResolveSpecRefs } from "../../engine/locators/refs.js";
-import { getAgentServices } from "../agent-services.js";
-import { blocksFor } from "../block-store.js";
+import { getAgentServices } from "../runners/agent-services.js";
+import { blocksFor } from "../authoring/block-store.js";
 import type { Platform } from "../bootstrap.js";
-import { CANDIDATE_FINDINGS_LIST_MAX, CandidateFindingStore, type CandidateFindingRecord } from "../candidate-finding-store.js";
-import { IdentityStore } from "../identity-store.js";
-import { LocatorStore } from "../locator-store.js";
+import { CANDIDATE_FINDINGS_LIST_MAX, CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
+import { IdentityStore } from "../environments/identity-store.js";
+import { LocatorStore } from "../authoring/locator-store.js";
 import { DEFAULT_JOB_OPTIONS, type JobRow } from "../repo.js";
-import { SecretBox } from "../secrets.js";
-import { ResetHookStore, sendResetRequest, testFilesFor } from "../test-data-reset-store.js";
-import { ReviewStore } from "../review-store.js";
+import { SecretBox } from "../secrets/secrets.js";
+import { ResetHookStore, sendResetRequest, testFilesFor } from "../environments/test-data-reset-store.js";
+import { ReviewStore } from "../reviews/store.js";
 import { attemptOf, executionFinding, fromCandidate, withStepRequests, type TestOf } from "./adapters.js";
 import { citedRequirements, cutByMaxlength, fieldLimits, judgePageCheck, judgeRepeatRefusal, ownCheckFault, writtenExpectation } from "../../engine/findings/expectation.js";
-import { AppIntelStore } from "../app-intel-store.js";
+import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import { ANALYSIS_BLAMES_TEST } from "../../engine/validation/repair.js";
 
 /** A test the verification can run: its key, steps and framework. */
@@ -243,7 +243,7 @@ export async function groupDuplicates(d: Pick<VerifyDeps, "store" | "projectId" 
     try {
         const all = await d.store.list(d.projectId);
         if (all.every((r) => r.groupId)) return;
-        // A person's split (routes/findings.ts: the finding's new group names the one it left) keeps those findings apart from then on.
+        // A person's split (findings/routes.ts: the finding's new group names the one it left) keeps those findings apart from then on.
         const stored = await d.store.groups(d.projectId);
         const members = new Map(stored.map((g) => [g.id, g.findingIds]));
         const apart: Array<[string, string]> = [];

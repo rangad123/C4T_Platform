@@ -40,7 +40,7 @@ export const bigPicture: Topic[] = [
         words: ["flaky", "finding"],
         related: ["overview", "findings", "trends"],
         keywords: ["quality", "bugs confirmed", "came back", "regression", "pass rate", "failing areas", "unreliable", "weeks"],
-        moreDoc: "docs/features/change-aware-testing.md",
+        moreDoc: "docs/features/runs/change-aware-testing.md",
     },
     {
         id: "tests-list",
@@ -61,7 +61,7 @@ export const bigPicture: Topic[] = [
         words: ["weak-checks", "passing", "failing"],
         related: ["test-page", "run-panel", "quarantine"],
         keywords: ["search", "filter", "list", "find test", "all tests", "weak checks", "select", "status"],
-        moreDoc: "docs/features/test-quality.md",
+        moreDoc: "docs/features/authoring/test-quality.md",
     },
     {
         id: "fleet-dashboard",
@@ -79,7 +79,7 @@ export const bigPicture: Topic[] = [
         words: ["finding", "severity"],
         related: ["overview", "trends", "release-signoff"],
         keywords: ["all projects", "fleet", "portfolio", "readiness", "which app", "blocked", "overview of apps", "manager view"],
-        moreDoc: "docs/features/dashboard.md",
+        moreDoc: "docs/features/runs/dashboard.md",
     },
     {
         id: "trends",
@@ -97,7 +97,7 @@ export const bigPicture: Topic[] = [
         words: ["flaky", "quarantine"],
         related: ["quarantine", "runs-page", "overview"],
         keywords: ["trend", "pass rate", "over time", "graph", "chart", "history", "getting worse", "flaky list"],
-        moreDoc: "docs/features/schedules.md",
+        moreDoc: "docs/features/runs/schedules.md",
     },
     {
         id: "reports",
@@ -120,7 +120,7 @@ export const bigPicture: Topic[] = [
         words: ["finding", "build-pipeline"],
         related: ["release-signoff", "pipeline", "import-tests"],
         keywords: ["pdf", "export", "report", "share", "manager", "auditor", "junit", "download", "send results"],
-        moreDoc: "docs/features/reports.md",
+        moreDoc: "docs/features/runs/reports.md",
     },
     {
         id: "release-signoff",
@@ -142,6 +142,6 @@ export const bigPicture: Topic[] = [
         words: ["release-sign-off", "manual-check"],
         related: ["compliance", "reports", "quarantine"],
         keywords: ["release", "sign off", "approve", "go no go", "ship", "manual test", "checklist", "qa approval", "can we ship"],
-        moreDoc: "docs/features/manual-cases-and-signoff.md",
+        moreDoc: "docs/features/authoring/manual-cases-and-signoff.md",
     },
 ];

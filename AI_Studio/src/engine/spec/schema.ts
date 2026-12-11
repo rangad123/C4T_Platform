@@ -344,7 +344,7 @@ function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
         ...popupBase,
         ...base,
     }),
-    // ── web: files and drag and drop (see docs/features/frames-uploads-popups.md) ──
+    // ── web: files and drag and drop (see docs/features/authoring/frames-uploads-popups.md) ──
     z.object({
         action: z.literal("upload"),
         /** The file field (an <input type="file">, or the element whose click opens the file chooser). */
@@ -479,7 +479,7 @@ function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
         args: z.record(z.string(), z.string().max(500)).optional(),
         ...base,
     }),
-    // ── web: emailed codes and magic links (see ../auth/email-step.ts, docs/features/hard-sign-ins.md) ──
+    // ── web: emailed codes and magic links (see ../auth/email-step.ts, docs/features/authoring/hard-sign-ins.md) ──
     z.object({
         action: z.literal("email"),
         /** The address the email is sent to (one of the test mailbox's addresses); may contain {{placeholders}} such as {{unique}}. */

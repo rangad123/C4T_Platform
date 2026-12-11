@@ -1,4 +1,4 @@
-/** Types and wording for reusable steps (the API lives in src/platform/routes/blocks.ts). */
+/** Types and wording for reusable steps (the API lives in src/platform/authoring/blocks-routes.ts). */
 import { ApiError } from "../../api";
 import { plural } from "../../lib/format";
 import { describeApiError } from "../../lib/labels";

@@ -3,16 +3,16 @@
  * metrics and tooltips read their definition from here (`help(group, key)`), so a word means the same thing on every page.
  *
  * Every sentence is written from the code that decides the value (named next to each group); change the sentence when that code
- * changes. Writing rules (docs/features/tooltips.md): say what it means, why, or what happens; one short sentence, two at most;
+ * changes. Writing rules (docs/features/ux/tooltips.md): say what it means, why, or what happens; one short sentence, two at most;
  * decided vocabulary (Passing, Failing, Needs a look, Not run yet, Exploration, Run, Runner, Shared elements, Reusable steps,
  * Code test, Repair, Auto-fix, Run sequence); never repeat the visible label; never "Click here".
  *
  * Words a tester may not know (finding, repair, runner ...) stay in GLOSSARY in labels.ts and are shown with `<Term>`.
  * Adding a definition: add the key to the right group below (or a new group, then add it to HELP). For an enum the group is typed
- * `Record<TheEnum, string>`, so a new enum value fails the typecheck until it has a sentence; tests/tooltips-unit.test.ts checks the
+ * `Record<TheEnum, string>`, so a new enum value fails the typecheck until it has a sentence; tests/web/tooltips-unit.test.ts checks the
  * enums the UI shows against these groups.
  */
-// Type-only imports with .js endings: the Node tests import this file too (tests/tooltips-unit.test.ts).
+// Type-only imports with .js endings: the Node tests import this file too (tests/web/tooltips-unit.test.ts).
 import type { JobStatus, PhaseState, Severity, ValidationStatus } from "../api.js";
 import type { AssessmentState, Confidence, FindingCategory, Severity as SecuritySeverity, ValidationState } from "../../../src/security/contract.js";
 
@@ -35,7 +35,7 @@ export const SEVERITY_HELP: Record<Severity, string> = {
     low: "Minor. The check rated the problem low, or it broke a low-priority journey.",
 };
 
-/** How a test did in one run (src/platform/run-view.ts, run-text.ts STATE_WORD). */
+/** How a test did in one run (src/platform/runs/run-view.ts, run-text.ts STATE_WORD). */
 export const RUN_TEST_STATE: Record<"waiting" | "running" | "passed" | "failed" | "finding" | "not_run", string> = {
     waiting: "The run has not reached this test yet.",
     running: "This test is part of the run in progress; its result is saved when it finishes.",
@@ -126,7 +126,7 @@ export const PHASE_STATE: Record<PhaseState, string> = {
     failed: "This step stopped with a problem.",
 };
 
-// ── Schedules and deploy triggers (src/platform/scheduler.ts, routes/triggers.ts) ──
+// ── Schedules and deploy triggers (src/platform/automation/scheduler.ts, automation/triggers-routes.ts) ──
 
 export const SCHEDULE_HELP = {
     on: "The schedule starts a run at its next time.",
@@ -144,7 +144,7 @@ export const TRIGGER_HELP = {
     allowUrl: "A pipeline may send another address, such as a preview deploy, and the run then tests that address instead of the project's own.",
 } as const;
 
-// ── Runners and phones (src/platform/agent-store.ts ONLINE_MS) ──
+// ── Runners and phones (src/platform/runners/agent-store.ts ONLINE_MS) ──
 
 export const RUNNER_HELP = {
     online: "The runner was heard from in the last 45 seconds and can take tests.",
@@ -253,7 +253,7 @@ export const AUTHORIZATION_STATE: Record<"current" | "stale" | "expired" | "none
 
 /**
  * The saved sign-in a signed-in assessment loads (src/security/signin.ts statusOf; "ready" and "not-checked" from
- * platform/session-store.ts toPublic: known end date not passed or last check signed in, versus never checked and no end date).
+ * platform/environments/session-store.ts toPublic: known end date not passed or last check signed in, versus never checked and no end date).
  */
 export const SIGN_IN_STATE: Record<"ready" | "not-checked" | "expired" | "missing" | "other-site" | "unreadable", string> = {
     ready: "Saved, its cookies have not run out, and its last check, if any, found it signed in. The assessment loads it.",
@@ -282,7 +282,7 @@ export const API_OPERATION: Record<"request" | "not-get" | "needs-values" | "sig
     refused: "Its address is outside the authorized scope, or under an excluded path or a sensitive workflow, so it is never called.",
 };
 
-// ── People: per-project access (src/platform/project-access-store.ts, auth/project-scope.ts, the route rules in auth/roles.ts) ──
+// ── People: per-project access (src/platform/auth/project-access-store.ts, auth/project-scope.ts, the route rules in auth/roles.ts) ──
 
 /** "All projects" or "Only these projects" on the People screen. */
 export const PROJECT_ACCESS: Record<"all" | "only", string> = {
@@ -297,7 +297,7 @@ export const PROJECT_ROLE: Record<"viewer" | "editor" | "owner", string> = {
     owner: "Also manages this project's alert and tracker connections, device farms, storage, backups and security authorizations.",
 };
 
-// ── Numbers (src/engine/summary/pass-rate.ts, src/platform/trends.ts, security overview counts, compliance map) ──
+// ── Numbers (src/engine/summary/pass-rate.ts, src/platform/quality/trends.ts, security overview counts, compliance map) ──
 
 export const METRIC_HELP = {
     passRate: "Tests that passed, out of the tests that produced a result in that run. Tests not in the run and tests in quarantine are left out.",

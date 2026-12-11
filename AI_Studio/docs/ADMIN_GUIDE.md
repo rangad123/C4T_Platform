@@ -62,11 +62,11 @@ npm start                   # → http://127.0.0.1:4000
 
 `LLM_MODEL` overrides the model for any provider. Restart the server after you change the key. The **Settings** page in the web app shows whether a model is set up and which one.
 
-Reliability ([ai-model-reliability.md](features/ai-model-reliability.md)): failed AI requests are retried with backoff (honouring the provider's Retry-After), a provider failing 5 times in a row is paused for a minute, and fallback models are asked when the main one is unavailable or out of credit. `LLM_FALLBACK_MODELS` (for example `claude-haiku-4-5, openai:gpt-5.4`; a list saved in Settings wins), `LLM_RETRY_ATTEMPTS` (6), `LLM_TIMEOUT_MS` (120000, one request), `LLM_CALL_DEADLINE_MS` (600000, one call with retries and fallbacks). A fallback on another provider needs that provider's own key variable.
+Reliability ([ai-model-reliability.md](features/ai/ai-model-reliability.md)): failed AI requests are retried with backoff (honouring the provider's Retry-After), a provider failing 5 times in a row is paused for a minute, and fallback models are asked when the main one is unavailable or out of credit. `LLM_FALLBACK_MODELS` (for example `claude-haiku-4-5, openai:gpt-5.4`; a list saved in Settings wins), `LLM_RETRY_ATTEMPTS` (6), `LLM_TIMEOUT_MS` (120000, one request), `LLM_CALL_DEADLINE_MS` (600000, one call with retries and fallbacks). A fallback on another provider needs that provider's own key variable.
 
-Prompt caching ([prompt-caching.md](features/prompt-caching.md)): on by default. Repeated instructions, tool descriptions and an agent's conversation are marked for the provider's prompt cache (Anthropic directly, and Anthropic models on OpenRouter; OpenAI and Google cache on their own). `LLM_PROMPT_CACHE=off` turns it off; the switch in Settings, AI model wins. Cached tokens are listed in AI usage and count at 0.1 (reads) and 1.25 (writes) toward the token limits.
+Prompt caching ([prompt-caching.md](features/ai/prompt-caching.md)): on by default. Repeated instructions, tool descriptions and an agent's conversation are marked for the provider's prompt cache (Anthropic directly, and Anthropic models on OpenRouter; OpenAI and Google cache on their own). `LLM_PROMPT_CACHE=off` turns it off; the switch in Settings, AI model wins. Cached tokens are listed in AI usage and count at 0.1 (reads) and 1.25 (writes) toward the token limits.
 
-Fast model for routine steps ([model-routing.md](features/model-routing.md)): `LLM_MODEL_FAST` (`[provider:]model`, empty by default = the main model does everything) takes the web agent's steps, the phone exploration's turns and plain-English API choices; understanding, planning, repairs and images stay on the main model (`LLM_MODEL_FAST_IMAGES=true` lets images go to the fast one). A fumbled step (unusable answer, the same action failing twice, repeating itself, no progress) hands the rest of that test to the main model; hand-overs are in the job's activity and counted in AI usage. A value saved in Settings, AI model wins. A fast model on another provider needs that provider's key variable.
+Fast model for routine steps ([model-routing.md](features/ai/model-routing.md)): `LLM_MODEL_FAST` (`[provider:]model`, empty by default = the main model does everything) takes the web agent's steps, the phone exploration's turns and plain-English API choices; understanding, planning, repairs and images stay on the main model (`LLM_MODEL_FAST_IMAGES=true` lets images go to the fast one). A fumbled step (unusable answer, the same action failing twice, repeating itself, no progress) hands the rest of that test to the main model; hand-overs are in the job's activity and counted in AI usage. A value saved in Settings, AI model wins. A fast model on another provider needs that provider's key variable.
 
 ### Other settings
 
@@ -86,7 +86,7 @@ Fast model for routine steps ([model-routing.md](features/model-routing.md)): `L
 | `PUBLIC_URL` | request host | Address of this platform as people reach it. Alert and issue messages link back to it, and the runner kit tells its runner to connect here. Set it to the https address when the platform is behind a tunnel or proxy |
 | `ALERT_MIN_SEVERITY` | `low` | Lowest finding severity that triggers alerts (a channel can override it) |
 | `MOBILE_AVD` | first emulator found | Emulator for mobile tests |
-| `PHONE_EXPLORER` | `map` | How a phone exploration chooses its actions: `map` maps the app screen by screen and asks the AI only where it pays (forms, when stuck, naming screens); `ai` lets the AI choose every action (the earlier explorer: slower, many more AI calls). See docs/features/phone-ai-tests.md |
+| `PHONE_EXPLORER` | `map` | How a phone exploration chooses its actions: `map` maps the app screen by screen and asks the AI only where it pays (forms, when stuck, naming screens); `ai` lets the AI choose every action (the earlier explorer: slower, many more AI calls). See docs/features/phone/phone-ai-tests.md |
 | `MOBILE_KEEP_EMULATOR` | `false` | Leave the emulator running after a job (faster next run, holds about 2 GB) |
 | `DESKTOP_ALLOWED_APPS` | none | Programs Windows desktop tests may start on this computer (see section 5) |
 | `ALLOW_CUSTOM_SCRIPTS` | `false` | Allow code tests to run on this computer (see section 3) |
@@ -97,9 +97,9 @@ Fast model for routine steps ([model-routing.md](features/model-routing.md)): `L
 | `RETENTION_MAX_FAILED_MEDIA_DAYS` | 730 | The longest any project may keep traces, recordings and screenshots of failed runs (7-730) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | none | Mail server for email alerts (see section 10) |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | none | Company proxy for the server's own outbound calls (AI model, webhooks and notifications, issue trackers). Its own addresses are always reached directly. Email does not use it. A password in the address is never printed (`http://user:***@host:port`) |
-| `AITP_SYSTEM_CA` | on | The server trusts its computer's certificate store as well as Node.js's own list, so a company security tool's root certificate installed there works. `0` turns it off. `NODE_EXTRA_CA_CERTS` keeps working. See [company-networks.md](features/company-networks.md) |
+| `AITP_SYSTEM_CA` | on | The server trusts its computer's certificate store as well as Node.js's own list, so a company security tool's root certificate installed there works. `0` turns it off. `NODE_EXTRA_CA_CERTS` keeps working. See [company-networks.md](features/runners/company-networks.md) |
 
-Live-update tuning variables (`STREAM_*`) exist for tests and rarely need a change. They are listed in [live-stream.md](features/live-stream.md).
+Live-update tuning variables (`STREAM_*`) exist for tests and rarely need a change. They are listed in [live-stream.md](features/runs/live-stream.md).
 
 ## 3. Safety switches
 
@@ -117,11 +117,11 @@ Also set in the platform, not in `.env`:
 - A production environment is read-only and needs a confirmation on every run.
 - A runner agent allows Windows programs only from its own list (`--allow-app`), and code tests only with `--allow-custom-scripts`.
 
-More: [custom-scripts.md](features/custom-scripts.md), [adapter-plugins.md](features/adapter-plugins.md).
+More: [custom-scripts.md](features/authoring/custom-scripts.md), [adapter-plugins.md](features/integrations/adapter-plugins.md).
 
-**People and accounts.** With `API_KEY` set, the key holder creates the first owner under **Settings → People**; from then on people sign in with their own email and password (or single sign-on) and have a role (Owner, Editor, Viewer). The key stays an owner-level key for scripts, the MCP server, `ai-test` and runner kits; runner and deploy-trigger tokens are unchanged. Set `PUBLIC_URL` to the https address people use (invite links and the single sign-on redirect use it, and the session cookie becomes Secure); behind a TLS proxy without `PUBLIC_URL`, set `COOKIE_SECURE=true`. Without `API_KEY` and without accounts the platform stays open to anyone who reaches the port, including creating the first owner, so set `API_KEY` before exposing it. More: [people-and-access.md](features/people-and-access.md).
+**People and accounts.** With `API_KEY` set, the key holder creates the first owner under **Settings → People**; from then on people sign in with their own email and password (or single sign-on) and have a role (Owner, Editor, Viewer). The key stays an owner-level key for scripts, the MCP server, `ai-test` and runner kits; runner and deploy-trigger tokens are unchanged. Set `PUBLIC_URL` to the https address people use (invite links and the single sign-on redirect use it, and the session cookie becomes Secure); behind a TLS proxy without `PUBLIC_URL`, set `COOKIE_SECURE=true`. Without `API_KEY` and without accounts the platform stays open to anyone who reaches the port, including creating the first owner, so set `API_KEY` before exposing it. More: [people-and-access.md](features/administration/people-and-access.md).
 
-**Client logins limited to their projects.** Under **Settings → People** an owner can set a person to **Only these projects** with a role in each (never above their own role). The server then answers 404 for anything of another project (projects, tests, runs, screenshots, recordings, security applications, assessments and findings) and lists only their projects; their API tokens are limited the same way. Platform-wide settings (people, Activity, single sign-on, storage, AI usage and budgets, evaluation, new projects, restoring backups) need access to all projects. Every existing person keeps access to all projects after the upgrade (migration 32). The last active owner with access to all projects cannot be limited or demoted. More: [people-and-access.md](features/people-and-access.md#per-project-access-projects-a-person-may-see).
+**Client logins limited to their projects.** Under **Settings → People** an owner can set a person to **Only these projects** with a role in each (never above their own role). The server then answers 404 for anything of another project (projects, tests, runs, screenshots, recordings, security applications, assessments and findings) and lists only their projects; their API tokens are limited the same way. Platform-wide settings (people, Activity, single sign-on, storage, AI usage and budgets, evaluation, new projects, restoring backups) need access to all projects. Every existing person keeps access to all projects after the upgrade (migration 32). The last active owner with access to all projects cannot be limited or demoted. More: [people-and-access.md](features/administration/people-and-access.md#per-project-access-projects-a-person-may-see).
 
 ## 4. Check a new machine (doctor)
 
@@ -135,7 +135,7 @@ It checks the computer it runs on and says, in plain sentences, what is ready (*
 - It never prints secret values (only "set" or "not set") and never starts a browser, emulator or server.
 - On a computer that only runs a runner agent, the lines about the AI key, the port and the web build do not matter.
 
-More: [doctor.md](features/doctor.md).
+More: [doctor.md](features/administration/doctor.md).
 
 ## 5. Mobile, desktop and iOS tests
 
@@ -167,31 +167,31 @@ Desktop tests drive a Windows program through the built-in Windows UI Automation
 - A program not on the list is refused with a plain message and is never reported as a failing test.
 - Shells and script hosts (cmd, PowerShell, wscript and similar) can never be started, whatever the list says.
 
-More: [windows-desktop-tests.md](features/windows-desktop-tests.md).
+More: [windows-desktop-tests.md](features/authoring/windows-desktop-tests.md).
 
 ### iOS
 
-A mobile test with `platform: "ios"` runs through Taqwright on a runner agent on a Mac with Xcode, an iOS simulator and the XCUITest driver. The platform computer never runs iOS tests. Without a capable agent a run is refused up front with the reason. The app (its bundle id) must already be installed on the simulator. This path has been tested only with stand-ins for Xcode and Taqwright, not on a real Mac. Read the first section of [ios-tests.md](features/ios-tests.md) before you rely on it.
+A mobile test with `platform: "ios"` runs through Taqwright on a runner agent on a Mac with Xcode, an iOS simulator and the XCUITest driver. The platform computer never runs iOS tests. Without a capable agent a run is refused up front with the reason. The app (its bundle id) must already be installed on the simulator. This path has been tested only with stand-ins for Xcode and Taqwright, not on a real Mac. Read the first section of [ios-tests.md](features/phone/ios-tests.md) before you rely on it.
 
 ## 6. Runner agents (tests on another computer)
 
 By default tests run on the server that hosts the platform. A **runner agent** is a small program you start on another computer so tests run there: next to an application that is reachable only from your network, on a machine with real browsers, or with a phone plugged in by USB. In the web app this computer is called a *runner*.
 
-**The easy way: the runner kit.** In the project, open **Setup → Runners → Add a runner**, type a name, choose Windows or macOS/Linux and download the zip. The person unzips it on the other computer and starts it with one of the three files that are in every kit (`start-runner.cmd` on Windows; on a Mac or Linux `sh start-runner.sh` from Terminal, or `start-runner.command` by right-click, Open). The scripts look for Node.js 24 or newer on the PATH, in the usual install folders, in nvm, fnm and Volta, and in the login shell, use the first one that is new enough, and say which; see `docs/features/runner-kit.md`. No checkout of the platform, no typing of the address or the token. With the plain files the computer needs Node.js 24 or newer, and the first start installs the test tools (it needs the internet); the **complete download** below needs neither. No start script or installer downloads a browser any more: the runner uses Chrome or Edge from the computer, or downloads a browser once. The zip contains a new project token, so it is a secret: it should be deleted once the runner is online, and the token can be revoked under **Runners**.
+**The easy way: the runner kit.** In the project, open **Setup → Runners → Add a runner**, type a name, choose Windows or macOS/Linux and download the zip. The person unzips it on the other computer and starts it with one of the three files that are in every kit (`start-runner.cmd` on Windows; on a Mac or Linux `sh start-runner.sh` from Terminal, or `start-runner.command` by right-click, Open). The scripts look for Node.js 24 or newer on the PATH, in the usual install folders, in nvm, fnm and Volta, and in the login shell, use the first one that is new enough, and say which; see `docs/features/runners/runner-kit.md`. No checkout of the platform, no typing of the address or the token. With the plain files the computer needs Node.js 24 or newer, and the first start installs the test tools (it needs the internet); the **complete download** below needs neither. No start script or installer downloads a browser any more: the runner uses Chrome or Edge from the computer, or downloads a browser once. The zip contains a new project token, so it is a secret: it should be deleted once the runner is online, and the token can be revoked under **Runners**.
 
 Two things to do on the server for this to work:
 
 - Build the runner once: `npm run build:runner` (writes `dist/runner/`, git-ignored; the Docker image does it for you). `npm start` does not build it. Without it the download answers 503 with "The runner kit has not been built on this server. Run `npm run build:runner`." Build it again after you update the platform, so runners and platform stay on the same version.
-- **Runners update themselves from that build.** A runner downloaded from this version on sees the new build at its next poll, finishes its running tests, downloads the five program files (and, for a complete download, the changed test tools from the complete build, so run `--complete` too when the test tools changed), checks every file and restarts. A project owner can switch it off per runner (Setup, Runners, **Update automatically**) and use **Update this runner** instead. The per-runner setting is kept in `runner-updates.json` in the data folder (include it in backups of the data folder). Details: [runner-updates.md](features/runner-updates.md).
+- **Runners update themselves from that build.** A runner downloaded from this version on sees the new build at its next poll, finishes its running tests, downloads the five program files (and, for a complete download, the changed test tools from the complete build, so run `--complete` too when the test tools changed), checks every file and restarts. A project owner can switch it off per runner (Setup, Runners, **Update automatically**) and use **Update this runner** instead. The per-runner setting is kept in `runner-updates.json` in the data folder (include it in backups of the data folder). Details: [runner-updates.md](features/runners/runner-updates.md).
 - Set `PUBLIC_URL` to the https address people use. A runner refuses plain `http://` for anything that is not on the same computer or a private network, and without `PUBLIC_URL` the platform can only guess the address from the page request (the page warns when the guess will not work).
 
-**The installer (build and host it).** The download also offers an **Installer**: a Windows setup program (`AITestingRunnerSetup.exe`) and a Mac app that check what the computer already has and only download what is missing (Node.js, the test tools, the browser). Build it with `npm run build:installer`. The Windows program is compiled with `csc.exe`, the C# compiler that comes with Windows, so it can only be built on a Windows computer; the Mac app is plain files and builds anywhere. The result is `dist/installer/` (git-ignored; do not commit it). The platform loads it for each download and checks every file against `manifest.json`; a missing or damaged part makes that download fall back to the plain files kit, and the panel says so. To serve the Windows installer from a Linux server or the Docker image, either build on Windows and copy `dist/installer/` to the server and set `RUNNER_INSTALLER_DIR` to it, or put the exe at `installer/prebuilt/AITestingRunnerSetup.exe` before `docker build`. The program is **not signed**: Windows SmartScreen shows "unknown publisher" the first time. Signing needs a code-signing certificate you buy; see [runner-installer.md](features/runner-installer.md) for what to run. People who prefer a script can choose **Plain files** in the panel.
+**The installer (build and host it).** The download also offers an **Installer**: a Windows setup program (`AITestingRunnerSetup.exe`) and a Mac app that check what the computer already has and only download what is missing (Node.js, the test tools, the browser). Build it with `npm run build:installer`. The Windows program is compiled with `csc.exe`, the C# compiler that comes with Windows, so it can only be built on a Windows computer; the Mac app is plain files and builds anywhere. The result is `dist/installer/` (git-ignored; do not commit it). The platform loads it for each download and checks every file against `manifest.json`; a missing or damaged part makes that download fall back to the plain files kit, and the panel says so. To serve the Windows installer from a Linux server or the Docker image, either build on Windows and copy `dist/installer/` to the server and set `RUNNER_INSTALLER_DIR` to it, or put the exe at `installer/prebuilt/AITestingRunnerSetup.exe` before `docker build`. The program is **not signed**: Windows SmartScreen shows "unknown publisher" the first time. Signing needs a code-signing certificate you buy; see [runner-installer.md](features/runners/runner-installer.md) for what to run. People who prefer a script can choose **Plain files** in the panel.
 
-**The complete download (build it once).** `npm run build:runner -- --complete` (or `--complete --targets win-x64,mac-arm64` for fewer) also builds, for each of `win-x64`, `win-arm64`, `mac-arm64`, `mac-x64`, `linux-x64` and `linux-arm64`, a download that holds its own Node.js (one pinned version) and every test tool, so the tester installs nothing. It needs the internet once: it fetches each Node.js from `https://nodejs.org/dist/`, checks it against the published `SHASUMS256.txt`, keeps it in `dist/runner-cache/`, and writes `dist/runner-complete/` (both git-ignored). Each download is about 56 to 70 MB; all six take about 400 MB of disk. The Docker image builds all six (`--build-arg RUNNER_COMPLETE_TARGETS=none` or a shorter list to save space). A target that was not built is offered as "not prepared on this server" and its download answers 503 with the command to run. Build it again when the pinned test tools change (after `npm ci` with a new Playwright, for example): until then those downloads say they were built for other versions. `RUNNER_COMPLETE_DIR` points the server at a build made elsewhere. Details: [runner-complete-kit.md](features/runner-complete-kit.md).
+**The complete download (build it once).** `npm run build:runner -- --complete` (or `--complete --targets win-x64,mac-arm64` for fewer) also builds, for each of `win-x64`, `win-arm64`, `mac-arm64`, `mac-x64`, `linux-x64` and `linux-arm64`, a download that holds its own Node.js (one pinned version) and every test tool, so the tester installs nothing. It needs the internet once: it fetches each Node.js from `https://nodejs.org/dist/`, checks it against the published `SHASUMS256.txt`, keeps it in `dist/runner-cache/`, and writes `dist/runner-complete/` (both git-ignored). Each download is about 56 to 70 MB; all six take about 400 MB of disk. The Docker image builds all six (`--build-arg RUNNER_COMPLETE_TARGETS=none` or a shorter list to save space). A target that was not built is offered as "not prepared on this server" and its download answers 503 with the command to run. Build it again when the pinned test tools change (after `npm ci` with a new Playwright, for example): until then those downloads say they were built for other versions. `RUNNER_COMPLETE_DIR` points the server at a build made elsewhere. Details: [runner-complete-kit.md](features/runners/runner-complete-kit.md).
 
-The full description (what is inside, security, limits) is in [runner-kit.md](features/runner-kit.md).
+The full description (what is inside, security, limits) is in [runner-kit.md](features/runners/runner-kit.md).
 
-**Check a runner download on a computer.** `node scripts/smoke-runner.mjs` does what a tester does, on the computer it runs on: it starts the platform on a temporary data folder and the sample app, downloads a runner through the platform's own route (`--kit files`, `installer` or `complete`), unpacks it, starts it the way the README says, runs one web test and one API test on it, revokes it and checks the runner ends with the plain message. It prints a short report and exits 0 (passed, or skipped with the reason, for example when the complete download was not built) or 1. It stops only the programs it started. GitHub runs it on Windows, macOS and Linux, on Intel/AMD and ARM, on every push to main (`.github/workflows/runner-matrix.yml`). What each check proves and what it cannot: [real-machine-checks.md](features/real-machine-checks.md).
+**Check a runner download on a computer.** `node scripts/smoke-runner.mjs` does what a tester does, on the computer it runs on: it starts the platform on a temporary data folder and the sample app, downloads a runner through the platform's own route (`--kit files`, `installer` or `complete`), unpacks it, starts it the way the README says, runs one web test and one API test on it, revokes it and checks the runner ends with the plain message. It prints a short report and exits 0 (passed, or skipped with the reason, for example when the complete download was not built) or 1. It stops only the programs it started. GitHub runs it on Windows, macOS and Linux, on Intel/AMD and ARM, on every push to main (`.github/workflows/runner-matrix.yml`). What each check proves and what it cannot: [real-machine-checks.md](features/runners/real-machine-checks.md).
 
 **By hand, from a checkout.** This is what developers and servers that already have the repository use.
 
@@ -235,7 +235,7 @@ Main options (every one can also be set by an environment variable; the flag win
 | `--proxy-tests` | `AITP_PROXY_TESTS=1` | Send the browser and the tests' API calls through the proxy too (default: directly) |
 | `--ca-file <file>` | `AITP_CA_FILE` | A company certificate file to trust, besides the computer's certificate store |
 
-Other options (`--work-dir`, `--cache-mb`, `--allow-insecure`, `--allow-apps-file`), exit codes, firewalls and proxies, running the agent as a service on Linux, macOS and Windows, and troubleshooting are in [runner-agent-setup.md](features/runner-agent-setup.md). The platform side and its security are in [runner-agent.md](features/runner-agent.md).
+Other options (`--work-dir`, `--cache-mb`, `--allow-insecure`, `--allow-apps-file`), exit codes, firewalls and proxies, running the agent as a service on Linux, macOS and Windows, and troubleshooting are in [runner-agent-setup.md](features/runners/runner-agent-setup.md). The platform side and its security are in [runner-agent.md](features/runners/runner-agent.md).
 
 Notes:
 
@@ -244,7 +244,7 @@ Notes:
 - Prefer the environment variable or `--token-file`. A token on the command line is visible to other users of the computer.
 - Plain `http://` platform addresses are accepted only on private networks. Use https otherwise.
 - The agent needs the outbound https port only. Proxies must allow idle requests of at least 60 seconds.
-- On a company network the runner finds the proxy by itself (the variables, runner.json, or the Windows proxy setting) and trusts the computer's certificate store; when the network is the problem (a proxy that wants a password, a blocked address, a security tool's certificate) its window and its row under **Runners** say which and what to do. Automatic proxy scripts (PAC) and Windows-only proxy sign-in (NTLM) are not supported. See [company-networks.md](features/company-networks.md).
+- On a company network the runner finds the proxy by itself (the variables, runner.json, or the Windows proxy setting) and trusts the computer's certificate store; when the network is the problem (a proxy that wants a password, a blocked address, a security tool's certificate) its window and its row under **Runners** say which and what to do. Automatic proxy scripts (PAC) and Windows-only proxy sign-in (NTLM) are not supported. See [company-networks.md](features/runners/company-networks.md).
 
 ## 7. Pipelines and the command line (`ai-test`)
 
@@ -267,14 +267,14 @@ Export your project's tests once (**Tests → More actions → Export… → Exp
   npm run ai-test -- api-diff old.json new.json --fail-on breaking
   ```
 
-  Exit code 1 when the gate fails. The same is available as `POST /api/projects/:id/api-diff`. It compares descriptions, not live behaviour. More: [contracts.md](features/contracts.md).
-- **Examples** for a GitHub workflow, GitLab and Jenkins are in [ci.md](features/ci.md). The pipeline files have not been run on real CI services. They are tested against mock servers.
+  Exit code 1 when the gate fails. The same is available as `POST /api/projects/:id/api-diff`. It compares descriptions, not live behaviour. More: [contracts.md](features/checks/contracts.md).
+- **Examples** for a GitHub workflow, GitLab and Jenkins are in [ci.md](features/integrations/ci.md). The pipeline files have not been run on real CI services. They are tested against mock servers.
 
 `ai-test --help`, `ai-test run --help` and `ai-test export --help` list every flag.
 
 ## 8. Deploy trigger
 
-On **Runs → After a deploy**, create a **trigger token** (shown once, revocable). Your pipeline calls `POST /api/triggers/<token>/run` with optional `{ environment, commit }` and polls `GET /api/triggers/<token>/status/<jobId>`. The token is the only credential for those two calls (no `x-api-key`). The limit is one run per 30 seconds per token. A busy project answers 409. A token can also start a run sequence instead of a plain re-run. In an AI agent project a token runs one testing agent, chosen when it is made (`agentId`), and the run answer names it (`agentId` instead of `testCount`); `selection: "focused"` is refused there (400). More: [healing-and-triggers.md](features/healing-and-triggers.md).
+On **Runs → After a deploy**, create a **trigger token** (shown once, revocable). Your pipeline calls `POST /api/triggers/<token>/run` with optional `{ environment, commit }` and polls `GET /api/triggers/<token>/status/<jobId>`. The token is the only credential for those two calls (no `x-api-key`). The limit is one run per 30 seconds per token. A busy project answers 409. A token can also start a run sequence instead of a plain re-run. In an AI agent project a token runs one testing agent, chosen when it is made (`agentId`), and the run answer names it (`agentId` instead of `testCount`); `selection: "focused"` is refused there (400). More: [healing-and-triggers.md](features/runs/healing-and-triggers.md).
 
 ## 9. Use the platform from an AI tool (MCP)
 
@@ -284,7 +284,7 @@ Start `node bin/ai-test-mcp.mjs` from Claude, Cursor or another MCP client. Set 
 claude mcp add ai-testing --env AITP_URL=http://127.0.0.1:4000 --env AITP_API_KEY=your-key -- node C:/path/to/automation-testing/bin/ai-test-mcp.mjs
 ```
 
-Config snippets for Claude Desktop and Cursor are in [mcp-server.md](features/mcp-server.md).
+Config snippets for Claude Desktop and Cursor are in [mcp-server.md](features/integrations/mcp-server.md).
 
 The tools can list projects, start an exploration, wait for it, read failures, re-run tests, write a test from a description, show readiness and drive a live browser step by step (`open_live_session`, `live_snapshot`, `live_act`, `live_save_as_test`, `close_live_session`). Rules that stay on:
 
@@ -295,7 +295,7 @@ The tools can list projects, start an exploration, wait for it, read failures, r
 - The tools take no passwords or tokens. In the live browser, only the sign-in placeholders are accepted, and only on the project's own site.
 - Stdio only. It needs a running platform and the repository.
 
-More: [mcp-server.md](features/mcp-server.md) and [live-session.md](features/live-session.md).
+More: [mcp-server.md](features/integrations/mcp-server.md) and [live-session.md](features/integrations/live-session.md).
 
 ## 10. Alerts: mail server and addresses
 
@@ -306,7 +306,7 @@ More: [mcp-server.md](features/mcp-server.md) and [live-session.md](features/liv
 - Alert addresses on private networks are refused when `BLOCK_PRIVATE_TARGETS=true`. The channel's **Send test** button and the recent-alerts log show the real result.
 - Schedules do not run if `SCHEDULER_ENABLED=false`.
 
-More: [notifications-and-import.md](features/notifications-and-import.md), [schedules.md](features/schedules.md).
+More: [notifications-and-import.md](features/integrations/notifications-and-import.md), [schedules.md](features/runs/schedules.md).
 
 ## 11. Storage, retention and backup
 
@@ -318,22 +318,22 @@ More: [notifications-and-import.md](features/notifications-and-import.md), [sche
     3. Verify: `npx tsx src/platform/ops/backup-cli.ts --verify <backup file>` (or `sqlite3 <copy> "PRAGMA integrity_check;"`, which must print `ok`), and compare the file count of the copy with the source (`find DATA_DIR/generated-tests -type f | wc -l` against the same command on the copy; `aws s3 ls --recursive s3://<bucket> | wc -l` for S3) and with `sqlite3 <copy> "SELECT COUNT(*) FROM artifacts WHERE pruned_at IS NULL;"` (about the same or fewer; files never stored on this disk are not counted).
   - **To pause retention**, set `RETENTION_DEFAULT_DAYS=off` before deploying (projects without a policy of their own then keep everything; a project with a saved policy keeps it, so switch those off under **Setup → Storage and backup** if needed), then remove the setting when ready.
 - **Retention** is on by default: every file of a failed run (traces, recordings, screenshots, evidence) is removed after **7 days**, and the records of passed runs after **30 days**; a passed run keeps no trace or recording at all (any that slips through, for example from a retry, goes at the next pass). It runs once a day and never while a run is going, and covers every kind of file a run stores. Nothing else keeps a run's files longer: not the latest runs of a test, a failing test, an issue, a release or a pending visual change. A project can change both periods or turn retention off (**Setup → Storage and backup**), but never above the server's limits (`RETENTION_MAX_METADATA_DAYS`, `RETENTION_MAX_FAILED_MEDIA_DAYS`; a longer setting is refused); a policy saved before a limit was lowered is held to it. A preview shows what would go before a manual run. `RETENTION_DEFAULT_DAYS` sets the passed-run period for projects with no policy of their own, or `off` keeps everything; a project restored from a backup always has retention on (a policy in the backup keeps its periods but comes back on). The files themselves are deleted from storage; their rows stay, marked removed, and so do the run rows, so run history and trends do not change, but a run past its period loses its failure messages (and old run summaries their reasons) in the same pass. The same pass, with the same ages, replaces the failure text other records hold with "Details expired." and keeps the rows: warning and error job events of a finished job (and their error and address fields), the job's error, a test's validation reason (cut to the step and its code where it can be, not for a test waiting for review), the detail of an agent run's steps (its address cut to origin and path), an authoring agent's summary and an agent run's reasoning and stop reason (its objective, verdict and approvals stay); the preview counts these records before a manual run. A job's fixed error ("Cancelled", "Nothing ran: ...") and a skipped variant or environment's reason are kept, and a file or run whose time cannot be read is kept and counted in the preview. Tests, their results, run history, findings with their status and history, issues, releases and approved baselines are never removed: a finding whose evidence expired keeps every detail and says that its evidence expired.
-- **Masking on write.** Machine-written free text is masked before it is stored: job events and errors, test validation reasons, agent run summaries and agent run steps. First the run's own secrets (passwords, authenticator secrets, API tokens) become `[hidden]`, then the shared pattern filter (`src/shared/redact-text.ts`, the same one the security module uses) hides e-mail addresses, bearer and basic credentials, tokens, secret query parameters, `key=value` secrets and long hex or base64 values (`src/platform/redact-text.ts`). Record ids (UUIDs) stay unless they are the value of a secret-named parameter. It is a pattern filter, not a guarantee. The individual tool calls of the AI agents are not stored at all.
+- **Masking on write.** Machine-written free text is masked before it is stored: job events and errors, test validation reasons, agent run summaries and agent run steps. First the run's own secrets (passwords, authenticator secrets, API tokens) become `[hidden]`, then the shared pattern filter (`src/shared/redact-text.ts`, the same one the security module uses) hides e-mail addresses, bearer and basic credentials, tokens, secret query parameters, `key=value` secrets and long hex or base64 values (`src/platform/secrets/redact-text.ts`). Record ids (UUIDs) stay unless they are the value of a secret-named parameter. It is a pattern filter, not a guarantee. The individual tool calls of the AI agents are not stored at all.
 - **Download backup** saves a project as a zip (tests, scripts, manual cases, releases, run sequences, environments, test data, schedules), without any secrets. **Restore from a backup** creates a new project from it, with tests waiting to be run and a list of secrets to enter again.
 - **Settings → Storage** shows the disk the whole platform uses.
 - Always capture and compare visual baselines on the same operating system (for example always in Docker), because fonts render differently.
 
-More: [storage-and-backup.md](features/storage-and-backup.md).
+More: [storage-and-backup.md](features/administration/storage-and-backup.md).
 
 ## 12. AI usage limits
 
-**Settings → AI keys** ([ai-keys.md](features/ai-keys.md)): every person uses one chosen key for all their AI work, in any project. Crowd4Test admins add organisational keys there and assign each to particular admins and sub-admins; anyone who uses AI can add a personal key of their own. A signed-in person with no key gets no AI: the server's own key in `.env` is used only on a server without accounts and for the shared access key.
+**Settings → AI keys** ([ai-keys.md](features/ai/ai-keys.md)): every person uses one chosen key for all their AI work, in any project. Crowd4Test admins add organisational keys there and assign each to particular admins and sub-admins; anyone who uses AI can add a personal key of their own. A signed-in person with no key gets no AI: the server's own key in `.env` is used only on a server without accounts and for the shared access key.
 
-**Settings → AI usage** shows tokens (the units the AI service bills in) used this month by day, project, purpose and model. Set a monthly limit for the whole platform, a monthly limit per project and a limit per job in the page, or use `AI_MONTHLY_TOKEN_LIMIT` and `AI_JOB_TOKEN_LIMIT` as defaults (limits set in the page take precedence). When a limit is reached the job stops cleanly with a plain message, keeps the tests it already made and still runs them. A scheduled exploration is skipped. Enter a price per model to see a cost (no prices are built in). Only counts are stored, never prompts or answers. More: [ai-usage-budgets.md](features/ai-usage-budgets.md).
+**Settings → AI usage** shows tokens (the units the AI service bills in) used this month by day, project, purpose and model. Set a monthly limit for the whole platform, a monthly limit per project and a limit per job in the page, or use `AI_MONTHLY_TOKEN_LIMIT` and `AI_JOB_TOKEN_LIMIT` as defaults (limits set in the page take precedence). When a limit is reached the job stops cleanly with a plain message, keeps the tests it already made and still runs them. A scheduled exploration is skipped. Enter a price per model to see a cost (no prices are built in). Only counts are stored, never prompts or answers. More: [ai-usage-budgets.md](features/ai/ai-usage-budgets.md).
 
 ## 13. Plug-in frameworks
 
-An owner can add a testing framework as a plug-in module without changing the platform: list its absolute path in `ADAPTER_PLUGINS` (separated by semicolons) and turn it on with `ALLOW_ADAPTER_PLUGINS=true`. It is ignored unless `API_KEY` is also set. A plug-in runs with the full power of the platform process, so load only plug-ins you wrote or reviewed. A broken plug-in is reported without stopping the platform, and tests whose plug-in is missing keep their data and say what is missing. Plug-ins run on the platform computer only, not on runner agents. A working example is in `examples/adapter-plugin/`. More: [adapter-plugins.md](features/adapter-plugins.md) and [framework-adapters.md](features/framework-adapters.md) (how the built-in frameworks plug in).
+An owner can add a testing framework as a plug-in module without changing the platform: list its absolute path in `ADAPTER_PLUGINS` (separated by semicolons) and turn it on with `ALLOW_ADAPTER_PLUGINS=true`. It is ignored unless `API_KEY` is also set. A plug-in runs with the full power of the platform process, so load only plug-ins you wrote or reviewed. A broken plug-in is reported without stopping the platform, and tests whose plug-in is missing keep their data and say what is missing. Plug-ins run on the platform computer only, not on runner agents. A working example is in `examples/adapter-plugin/`. More: [adapter-plugins.md](features/integrations/adapter-plugins.md) and [framework-adapters.md](features/integrations/framework-adapters.md) (how the built-in frameworks plug in).
 
 ## 14. Test file format (JSON import)
 
@@ -406,7 +406,7 @@ Results are written to `results/junit.xml` for your pipeline. Credentials are ne
 | A code test will not run | Code tests run only on a runner started with `--allow-custom-scripts`, or on the platform computer with `ALLOW_CUSTOM_SCRIPTS=true` and an `API_KEY` set. |
 | A Windows desktop test is refused | Add the program to `DESKTOP_ALLOWED_APPS` (platform) or `--allow-app` (runner). |
 | A runner shows offline | It was not seen for 45 seconds. It stopped, lost the network, or a proxy cuts idle requests shorter than about 60 seconds. |
-| A runner will not start | Run `npm install` in its checkout. For a wrong or revoked token, create a new one. See [runner-agent-setup.md](features/runner-agent-setup.md) for every message. |
+| A runner will not start | Run `npm install` in its checkout. For a wrong or revoked token, create a new one. See [runner-agent-setup.md](features/runners/runner-agent-setup.md) for every message. |
 | The runner kit download says it has not been built | Run `npm run build:runner` on the server (the Docker image does this at build time). |
 | The complete download for a computer is "not prepared on this server", or says it was built for other versions | Run `npm run build:runner -- --complete --targets <target>` on the server (it fetches Node.js from nodejs.org once). |
 | A runner kit says "Runners need an https address" | Set `PUBLIC_URL` to the https address people use, then download the kit again. |
@@ -430,22 +430,22 @@ Every feature has a technical document in `docs/features/`. The ones an admin re
 
 | Topic | Document |
 |---|---|
-| Pipelines and the command line | [ci.md](features/ci.md) |
-| Runner agents | [runner-agent-setup.md](features/runner-agent-setup.md), [runner-agent.md](features/runner-agent.md) |
-| MCP server | [mcp-server.md](features/mcp-server.md) |
-| Doctor | [doctor.md](features/doctor.md) |
-| Code tests | [custom-scripts.md](features/custom-scripts.md) |
-| Plug-in frameworks | [adapter-plugins.md](features/adapter-plugins.md), [framework-adapters.md](features/framework-adapters.md) |
-| Storage, retention, backup | [storage-and-backup.md](features/storage-and-backup.md) |
-| Production hosting, probes, metrics, scheduled backups | [production-hosting.md](features/production-hosting.md), [deploy/README.md](../deploy/README.md) |
-| AI usage limits | [ai-usage-budgets.md](features/ai-usage-budgets.md) |
-| Alerts and import | [notifications-and-import.md](features/notifications-and-import.md) |
-| Windows desktop and iOS | [windows-desktop-tests.md](features/windows-desktop-tests.md), [ios-tests.md](features/ios-tests.md) |
+| Pipelines and the command line | [ci.md](features/integrations/ci.md) |
+| Runner agents | [runner-agent-setup.md](features/runners/runner-agent-setup.md), [runner-agent.md](features/runners/runner-agent.md) |
+| MCP server | [mcp-server.md](features/integrations/mcp-server.md) |
+| Doctor | [doctor.md](features/administration/doctor.md) |
+| Code tests | [custom-scripts.md](features/authoring/custom-scripts.md) |
+| Plug-in frameworks | [adapter-plugins.md](features/integrations/adapter-plugins.md), [framework-adapters.md](features/integrations/framework-adapters.md) |
+| Storage, retention, backup | [storage-and-backup.md](features/administration/storage-and-backup.md) |
+| Production hosting, probes, metrics, scheduled backups | [production-hosting.md](features/administration/production-hosting.md), [deploy/README.md](../deploy/README.md) |
+| AI usage limits | [ai-usage-budgets.md](features/ai/ai-usage-budgets.md) |
+| Alerts and import | [notifications-and-import.md](features/integrations/notifications-and-import.md) |
+| Windows desktop and iOS | [windows-desktop-tests.md](features/authoring/windows-desktop-tests.md), [ios-tests.md](features/phone/ios-tests.md) |
 | How the platform is built | [AI_TESTING_ARCHITECTURE.md](AI_TESTING_ARCHITECTURE.md) |
 
 ## 19. Page addresses (for links)
 
-The web app uses addresses after `#`. A test opens at `#/tests/:id/steps`, `/text`, `/code` or `/history` (the bare `#/tests/:id` opens Steps, and the old `/builder` address opens Steps). A run opens at `#/projects/:id/runs/:jobId` and a release at `#/projects/:id/release/:releaseId`. A place's open section is kept in the address as `?section=`. Old addresses of earlier pages open the place that now holds them: `/schedule` opens Runs (Schedules), `/runners` opens Setup, `/objects`, `/blocks` and `/helpers` open Library, `/releases`, `/manual-cases` and `/compliance` open Release. On the Tests page `?quarantine=1`, `?quality=weak`, `?status=` and `?git=1` filter or open the Git import. More: [ux-navigation.md](features/ux-navigation.md), [ux-workbench.md](features/ux-workbench.md).
+The web app uses addresses after `#`. A test opens at `#/tests/:id/steps`, `/text`, `/code` or `/history` (the bare `#/tests/:id` opens Steps, and the old `/builder` address opens Steps). A run opens at `#/projects/:id/runs/:jobId` and a release at `#/projects/:id/release/:releaseId`. A place's open section is kept in the address as `?section=`. Old addresses of earlier pages open the place that now holds them: `/schedule` opens Runs (Schedules), `/runners` opens Setup, `/objects`, `/blocks` and `/helpers` open Library, `/releases`, `/manual-cases` and `/compliance` open Release. On the Tests page `?quarantine=1`, `?quality=weak`, `?status=` and `?git=1` filter or open the Git import. More: [ux-navigation.md](features/ux/ux-navigation.md), [ux-workbench.md](features/authoring/ux-workbench.md).
 
 ## 20. Production hosting (deployment)
 
@@ -473,13 +473,13 @@ For a server on the internet use the deploy kit in `deploy/`: [deploy/README.md]
 | `BACKUP_KEEP` | `7` | How many verified backups to keep |
 | `BACKUP_UPLOAD_COMMAND` | none | A command run after each backup with the file in `$BACKUP_FILE` (for example `rclone copy "$BACKUP_FILE" remote:aitp`) |
 
-**Stopping:** SIGTERM (Docker stop, systemd stop, Ctrl+C) stops taking new jobs, gives the running job `SHUTDOWN_GRACE_SECONDS`, then stops it the way Stop does and records it as "Interrupted: the platform was shut down…" so nobody mistakes it for a run in progress; it is not restarted on its own. A job whose tests run on a runner is not stopped: it is handed over, the runner keeps going, and the platform picks it up again when it starts (`docs/features/runner-restarts.md`).
+**Stopping:** SIGTERM (Docker stop, systemd stop, Ctrl+C) stops taking new jobs, gives the running job `SHUTDOWN_GRACE_SECONDS`, then stops it the way Stop does and records it as "Interrupted: the platform was shut down…" so nobody mistakes it for a run in progress; it is not restarted on its own. A job whose tests run on a runner is not stopped: it is handed over, the runner keeps going, and the platform picks it up again when it starts (`docs/features/runners/runner-restarts.md`).
 
 **Scheduled backups** are a full copy of the database (every project, history and the encrypted secrets), made while the platform runs and checked by opening the copy before it counts. Without `SECRET_KEY` the encryption key file is copied next to each backup; with `SECRET_KEY`, keep that value safe yourself. Screenshots, recordings and traces are not included. One backup now: `npx tsx src/platform/ops/backup-cli.ts`. Restore: stop the platform, copy the backup to `<DATA_DIR>/platform.db` (delete `platform.db-wal` and `platform.db-shm`), put the key back, start.
 
 **Database:** SQLite on the same machine as the platform and its worker. One server only; never on a network drive. Comfortable for a team running a few jobs at a time.
 
-More: [production-hosting.md](features/production-hosting.md).
+More: [production-hosting.md](features/administration/production-hosting.md).
 
 ## 21. Security assessment
 
@@ -513,7 +513,7 @@ statement of their authority. An authorization lasts 90 days from when it was re
 passive lasts 30 days. An authorization recorded before the role and authority were required covers passive only and stops counting 90
 days after the release constant `LEGACY_AUTHORIZATION_RELEASE_AT` in `src/security/release.ts`. **Release checklist step:** set that
 constant to the deploy day before deploying (earlier is stricter, never later); the release test
-`tests/security-profile-gate-expiry-legacy.test.ts` fails when it is unset, unreadable, in the future or too early.
+`tests/security/security-profile-gate-expiry-legacy.test.ts` fails when it is unset, unreadable, in the future or too early.
 
 **Restoring on an older platform.** A platform version from before the security data was part of a project backup (round 20) refuses a
 backup that holds it, with: *"The file is not a backup this platform made: it holds “security.json”, which a backup never contains."*
@@ -548,7 +548,7 @@ and withdrawing a Crowd4Test admin approval stops a running assessment at that p
 `setpriv` (util-linux) and `ip` (iproute2), unprivileged user namespaces allowed, and an AppArmor policy that lets `unshare` create them. Ubuntu 24.04 restricts
 unprivileged user namespaces through AppArmor by default, so add a policy that allows them. Without all of these every assessment above
 passive is refused at start, with a sentence naming what is missing; passive is unaffected. More:
-[security-scanners.md](features/security-scanners.md).
+[security-scanners.md](features/security/security-scanners.md).
 
 **Starting the ZAP daemon.** It is a separate service and it has to be started by hand:
 
@@ -562,4 +562,4 @@ the daemon then logs `'regex' doesn't map to a Boolean object` on every start, i
 API hangs up on every request with no answer. `-host` and `-port` are the documented flags and need no repair afterwards. If a daemon is
 already running and was started that way, repair `<regex>false</regex>` in `%USERPROFILE%\ZAP\config.xml` once, then restart it.
 
-More: [security-assessment.md](features/security-assessment.md).
+More: [security-assessment.md](features/security/security-assessment.md).

@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { requireCrmAccess } from '@/lib/hrms/hr-session'
 import { hasCrmCapability } from '@/lib/hrms/hr-crm-capabilities'
 import { HrSidebar, type HrSidebarSection } from '@/components/hrms/HrSidebar'
-import { AppShell } from '@/components/admin/AppShell'
+import { AppShell } from '@/components/admin/shell/AppShell'
 import { HR_ROLE_HOME } from '@/lib/hrms/hr-types'
 
 /** No `title` here — see the identical note in `app/hrms/admin/layout.tsx`. */

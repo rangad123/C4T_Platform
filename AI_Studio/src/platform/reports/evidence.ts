@@ -6,8 +6,8 @@
  */
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
-import { CandidateFindingStore, type CandidateFindingRecord } from "../candidate-finding-store.js";
-import type { AgentId } from "../testing-agents.js";
+import { CandidateFindingStore, type CandidateFindingRecord } from "../findings/candidate-finding-store.js";
+import type { AgentId } from "../testing-agents/agents.js";
 import type { AgentReport, Claim, EvidenceKind, EvidenceRef } from "./agent-report.js";
 
 export interface ArtifactOfRun {

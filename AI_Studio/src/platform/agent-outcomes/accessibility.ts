@@ -13,7 +13,7 @@
  * Stopped runs count with what they checked.
  */
 import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_REVIEW_PREFIX, readA11yLine, type A11yImpact } from "../../engine/a11y/audit.js";
-import { CandidateFindingStore } from "../candidate-finding-store.js";
+import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { JobRow, TestRow } from "../repo.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
 

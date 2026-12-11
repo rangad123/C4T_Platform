@@ -315,7 +315,7 @@ export function ProjectStorage({ projectId }: { projectId: string }) {
                 <p className="t-secondary">Restoring always creates a new project. Nothing in your existing projects changes, and nothing is run: restored tests wait for you to run them.</p>
                 <FilePicker id="st-restore" accept=".zip,application/zip" file={file} onChange={(f) => { setFile(f); setRestored(null); }} label="Choose backup file" />
                 <div className="st-actions">
-                    {/* src/platform/backup.ts restoreBackup and src/security/backup.ts importSecurityData: what a restore brings back. */}
+                    {/* src/platform/retention/backup.ts restoreBackup and src/security/backup.ts importSecurityData: what a restore brings back. */}
                     <Button
                         icon={Upload}
                         onClick={() => void restore()}

@@ -63,7 +63,7 @@ export function TestHeader({
                 title={renaming ? <RenameScript testId={t.id} title={t.title} onCancel={() => setRenaming(false)} onDone={() => (setRenaming(false), onRenamed?.())} /> : t.title}
                 subtitle={
                     <>
-                        {/* The one status of this page: a tab stop, so the keyboard can read what it means (docs/features/tooltips.md). */}
+                        {/* The one status of this page: a tab stop, so the keyboard can read what it means (docs/features/ux/tooltips.md). */}
                         <StatusBadge status={t.validationStatus} tipFocusable />
                         {t.severity && <SeverityBadge severity={t.severity.severity} basis={t.severity.basis} tipFocusable />}
                         {pluginName && (

@@ -1,12 +1,12 @@
 /**
- * The parts of the bug page worked out when it is read (BugDetail history, seenElsewhere, plan, suggestedAssignee); routes/triage.ts
+ * The parts of the bug page worked out when it is read (BugDetail history, seenElsewhere, plan, suggestedAssignee); triage/routes.ts
  * bugDetailFor adds them to the stored parts.
  */
 import type { FastifyRequest } from "fastify";
 import { actorOf } from "../auth/access.js";
 import { visibleProjectsOf } from "../auth/project-scope.js";
-import type { Row } from "../db.js";
-import type { Sql } from "../sql.js";
+import type { Row } from "../db/db.js";
+import type { Sql } from "../db/sql.js";
 import { seenElsewhere } from "./crossproject.js";
 import { extractFacts, type ReportFacts } from "./extract.js";
 import { historySignals } from "./history.js";

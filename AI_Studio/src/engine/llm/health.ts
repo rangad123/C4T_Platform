@@ -3,7 +3,7 @@
  * when, which model, worked or not, how long, and the error class in words. Settings shows a summary (success rate, last error,
  * average time to answer).
  *
- * Samples live in memory per process; the platform installs a sink (platform/llm-health.ts) that also writes them to the database
+ * Samples live in memory per process; the platform installs a sink (platform/ai/llm-health.ts) that also writes them to the database
  * so the API process sees what a separate worker process saw. Only counts, times and error classes are kept: never a prompt or an answer.
  */
 import { CLASS_RULES, type LlmErrorClass } from "./errors.js";

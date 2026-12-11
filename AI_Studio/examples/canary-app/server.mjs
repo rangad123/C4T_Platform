@@ -1,5 +1,5 @@
 // CanaryShop: a dependency-free fixture app that plants fake secrets everywhere an application can put them, for the evidence audit
-// (tests/evidence-canary.test.ts, .scratch/ai-testing-engine/P5-EVIDENCE-AUDIT.md). Not part of the platform itself.
+// (tests/platform/secrets/evidence-canary.test.ts, .scratch/ai-testing-engine/P5-EVIDENCE-AUDIT.md). Not part of the platform itself.
 //   node examples/canary-app/server.mjs <port>
 //
 // Seven kinds (password, bearer token, session cookie, API key, personal data = e-mail + phone + address, card number, database

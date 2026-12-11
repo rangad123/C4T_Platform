@@ -1,7 +1,7 @@
 /**
  * Scheduled backups of the whole platform database (BACKUP_DIR, BACKUP_SCHEDULE, BACKUP_KEEP, BACKUP_UPLOAD_COMMAND).
  *
- * The per-project backup (platform/backup.ts, a zip without secrets or history) is for moving a project. This is the disaster-recovery copy:
+ * The per-project backup (platform/retention/backup.ts, a zip without secrets or history) is for moving a project. This is the disaster-recovery copy:
  * every project, history, and the encrypted secrets, as one SQLite file.
  * - The copy is made with SQLite's online backup (node:sqlite `backup`, page by page, so the server keeps answering) into `<name>.partial`.
  * - It is then **verified by opening it**: switched to a single-file journal, `PRAGMA quick_check` must say ok, and its schema version must be the
@@ -19,7 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { Db } from "../db.js";
+import type { Db } from "../db/db.js";
 import type { BackupCadence } from "./settings.js";
 
 const sqlite = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");

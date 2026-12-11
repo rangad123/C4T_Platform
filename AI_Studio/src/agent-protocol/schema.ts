@@ -1,7 +1,7 @@
 /**
  * The wire contract between the platform and a runner agent (protocol version 1, plus the additive protocol 2 near the end).
  *
- * One file, written once by the lead: the platform side (src/platform/agent-*.ts, routes/agents.ts) and the agent program
+ * One file, written once by the lead: the platform side (src/platform/runners/agent-*.ts, runners/agents-routes.ts) and the agent program
  * (src/agent/*) both import it, so they cannot drift apart. Change it only together with PROTOCOL_VERSION.
  *
  * Transport: HTTPS, JSON bodies except file transfer (raw bytes). The agent always connects OUT to the platform; the
@@ -50,7 +50,7 @@ export const AndroidDevice = z.object({
 });
 
 /**
- * The Chromium-family browser web tests used or will use on a runner (additive, optional; see docs/features/runner-browsers.md): Playwright's own
+ * The Chromium-family browser web tests used or will use on a runner (additive, optional; see docs/features/runners/runner-browsers.md): Playwright's own
  * Chromium ("bundled" when it was already on the computer, "downloaded" when the runner fetched it) or the computer's Google Chrome or Microsoft Edge
  * ("installed"). Never a path.
  */
@@ -117,7 +117,7 @@ export const Capabilities = z.object({
     explorerFrames: z.boolean().optional(),
     /**
      * Additive, optional: this agent's engine reads a project's requirements in the stored form (requirements/parse.ts storedRequirements).
-     * An older one gets them in the one-line form it read before (explore-task.ts requirementsForRunner).
+     * An older one gets them in the one-line form it read before (explore/task.ts requirementsForRunner).
      */
     storedRequirements: z.boolean().optional(),
     /**
@@ -126,7 +126,7 @@ export const Capabilities = z.object({
      */
     validationSteps: z.number().int().min(0).max(100).optional(),
     /**
-     * The runner's own Android phone tools (additive, optional; see docs/features/phone-setup-simple.md): "can-fetch" means this computer has no adb
+     * The runner's own Android phone tools (additive, optional; see docs/features/phone/phone-setup-simple.md): "can-fetch" means this computer has no adb
      * yet and the runner gets Google's platform-tools itself when a phone session arrives; "ready" means it uses the ones it fetched. Reported only
      * when the runner's setting allows it and no other adb is found. Never a path.
      */
@@ -151,7 +151,7 @@ export const Capabilities = z.object({
     installedBrowsers: z.array(z.object({ name: z.enum(["chrome", "msedge"]), version: z.string().max(40).optional(), usable: z.boolean(), reason: z.string().max(200).optional() })).max(4).optional(),
     browserNote: z.string().max(300).optional(),
     /**
-     * The runner's network (additive, optional; see docs/features/company-networks.md). `proxy`: the proxy its own connections use, as host:port only
+     * The runner's network (additive, optional; see docs/features/runners/company-networks.md). `proxy`: the proxy its own connections use, as host:port only
      * (never a user name or password; anything else is refused). `proxySource`: where that setting came from. `proxyTests`: tests go through it too.
      * `certificates`: what it trusts besides Node's own list. `problem` / `problemAt`: its last network problem, a plain sentence at most an hour old.
      * Informational only; the platform decides nothing by it. An older runner reports none of it.
@@ -167,13 +167,13 @@ export const Capabilities = z.object({
         })
         .optional(),
     /**
-     * The runner keeps itself up to date (additive, optional; docs/features/runner-updates.md). Present only on a runner started from a download
+     * The runner keeps itself up to date (additive, optional; docs/features/runners/runner-updates.md). Present only on a runner started from a download
      * that can replace its own files. The platform offers an update (HelloResponse.update, POST /api/agent/update) only to a runner reporting
      * `can: true`; an older runner never sees one.
      */
     update: z.lazy(() => RunnerUpdateState).optional(),
     /**
-     * "Check this computer" (additive, optional; docs/features/runner-check.md): what the runner found when it started, one plain line per item
+     * "Check this computer" (additive, optional; docs/features/runners/runner-check.md): what the runner found when it started, one plain line per item
      * (Node.js, its files, the test tools, the browser, the network, free disk space, the clock, phone tools, on a Mac the chip and the quarantine
      * flag), each ok, missing or optional, with how to fix it. Never a token, a password or a path. Informational only; an older runner reports none.
      */
@@ -223,7 +223,7 @@ export const Capabilities = z.object({
 });
 export type Capabilities = z.infer<typeof Capabilities>;
 
-/** One line of the runner's "Check this computer" (docs/features/runner-check.md): `title` says what was found, `fix` what to do when it is not ok. */
+/** One line of the runner's "Check this computer" (docs/features/runners/runner-check.md): `title` says what was found, `fix` what to do when it is not ok. */
 export const RunnerCheckItem = z.object({
     id: z.string().regex(/^[a-z][a-z-]{0,23}$/),
     status: z.enum(["ok", "missing", "optional"]),
@@ -281,7 +281,7 @@ export const HelloResponse = z.object({
 });
 export type HelloResponse = z.infer<typeof HelloResponse>;
 
-// ── enrollment and credentials (additive; docs/features/runner-enrollment.md) ──
+// ── enrollment and credentials (additive; docs/features/runners/runner-enrollment.md) ──
 //
 //   POST /api/agent/enroll   EnrollRequest  -> EnrollResponse   no Authorization header: the single-use code is the credential, once
 //   POST /api/agent/rotate   {}             -> RotateResponse   with the current credential; the old one works until the new one is used (24 h at most)
@@ -306,7 +306,7 @@ export type EnrollResponse = z.infer<typeof EnrollResponse>;
 export const RotateResponse = z.object({ token: z.string().regex(/^aitg_[A-Za-z0-9_-]{20,200}$/), previousValidUntil: z.string().max(40) });
 export type RotateResponse = z.infer<typeof RotateResponse>;
 
-// ── runner updates (additive, optional; docs/features/runner-updates.md) ─────
+// ── runner updates (additive, optional; docs/features/runners/runner-updates.md) ─────
 //
 //   POST /api/agent/update                 { agentId }   -> { update?: RunnerUpdateOffer }   what to update to, when the platform wants it
 //   GET  /api/agent/update/files/:name     (raw bytes)  one file of that offer, with x-content-sha256
@@ -745,7 +745,7 @@ export const DevicePush = z.object({
 export type DevicePush = z.infer<typeof DevicePush>;
 
 /**
- * Round 51: an exploration on the runner (docs/features/explore-on-runner.md). The child calls the engine's runGeneration with `request`; the AI
+ * Round 51: an exploration on the runner (docs/features/runners/explore-on-runner.md). The child calls the engine's runGeneration with `request`; the AI
  * stays on the platform (POST .../explore/llm) and what the job saves goes there too (POST .../explore/sink). `request` holds the job's test
  * account secrets: the agent registers `secrets` with its log scrubber and never writes the offer to disk.
  */

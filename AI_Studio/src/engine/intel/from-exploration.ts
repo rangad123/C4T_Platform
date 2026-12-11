@@ -255,7 +255,7 @@ export function fragmentFromExploration(src: ExplorationSource): ModelFragment {
         const evidence: Evidence[] = j.pages.length ? j.pages.slice(0, 20).map((p) => ({ kind: "page", ref: cut(p, 500) })) : [{ kind: "page", ref: cut(m.url, 500) }];
         const where = stepLinks(j.steps.slice(0, 100), j.pages, pages, m.apis, idOfPattern, j.stepLinks);
         return {
-            // Made from the name after secret hiding: the id is kept as it is when the fragment is redacted (platform/app-analysis.ts).
+            // Made from the name after secret hiding: the id is kept as it is when the fragment is redacted (platform/knowledge/app-analysis.ts).
             id: cut(`journey-${n + 1}-${hideSecrets(j.name, { max: 200 }).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, 100),
             name: cut(j.name, 200),
             steps: j.steps.slice(0, 100).map((action, order) => ({ order, action: cut(action, 500), ...where[order] })),

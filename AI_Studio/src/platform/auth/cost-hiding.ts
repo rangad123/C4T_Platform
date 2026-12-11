@@ -35,7 +35,7 @@ export const COST_FIELDS: ReadonlySet<string> = new Set([
     "baselineTokens",
     "sentTokens",
     "snapshotSavings",
-    // what the prompt cache and the response cache saved in one exploration (routes/knowledge.ts)
+    // what the prompt cache and the response cache saved in one exploration (knowledge/routes.ts)
     "cacheSavings",
     "aiCallsSaved",
     "cacheReadPercent",

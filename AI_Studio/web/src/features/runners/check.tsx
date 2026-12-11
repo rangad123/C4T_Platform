@@ -1,5 +1,5 @@
 /**
- * "Check this computer" on the runner's row (docs/features/runner-check.md): what the runner found when it started. The row says how many
+ * "Check this computer" on the runner's row (docs/features/runners/runner-check.md): what the runner found when it started. The row says how many
  * things need a look and lists them with how to fix each; Show details lists every line.
  */
 import { relativeTime } from "../../lib/format";

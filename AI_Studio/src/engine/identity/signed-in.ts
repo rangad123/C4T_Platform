@@ -3,7 +3,7 @@
  *
  * Page-speed and visual-baseline tests used to cover anonymous pages only: a page reached while logged in would send a fresh
  * browser to the sign-in page, so it would test the wrong page. This module lets those two check families work as a signed-in
- * account — the project's default credentials, or a named test account (see ../../../docs/features/identity.md).
+ * account — the project's default credentials, or a named test account (see ../../../docs/features/checks/identity.md).
  *
  *  1. PLAN (generation time, one visitor-only browser context): find out which candidate pages really need a login (a visitor is
  *     sent to a sign-in page, refused, or shown a sign-in form) and read the shape of the sign-in form at the address discovery

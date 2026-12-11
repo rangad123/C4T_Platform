@@ -1,7 +1,7 @@
 /**
- * The AI triage run of one Bug Triage project: started on request (routes/triage-runs.ts) on the starting person's own key, it analyses
+ * The AI triage run of one Bug Triage project: started on request (triage/run-routes.ts) on the starting person's own key, it analyses
  * the open bugs that are new or changed since their last analysis, oldest first, CONCURRENCY at a time, and stores what analyse.ts found.
- * One run per project; a run with no progress for 10 minutes is taken over by the next, and a person may stop it (routes/triage-runs.ts):
+ * One run per project; a run with no progress for 10 minutes is taken over by the next, and a person may stop it (triage/run-routes.ts):
  * a bug whose analysis ends after that is not stored. One bug failing is counted and the run goes on; the key being refused stops it.
  */
 import { randomUUID } from "node:crypto";
@@ -9,11 +9,11 @@ import { classifyLlmError, CLASS_RULES, type LlmErrorClass } from "../../engine/
 import { JobMeter } from "../../engine/llm/metered.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import type { UsageBilling } from "../../engine/llm/usage.js";
-import { keyFailureWords } from "../ai-config.js";
-import type { Row } from "../db.js";
-import { HttpError } from "../http-error.js";
-import type { Sql, SqlParam } from "../sql.js";
-import type { UsageStore } from "../usage-store.js";
+import { keyFailureWords } from "../ai/config.js";
+import type { Row } from "../db/db.js";
+import { HttpError } from "../http/http-error.js";
+import type { Sql, SqlParam } from "../db/sql.js";
+import type { UsageStore } from "../ai/usage-store.js";
 import { TriageAiAnswerError } from "./ai.js";
 import { analyseBug, type AnalysedMatch, type AnalyseResult, type TriageBugInput } from "./analyse.js";
 import { memberHistory, reopenCount } from "./history.js";

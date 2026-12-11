@@ -7,19 +7,19 @@
  *   - its maker may still use the project (a person who was removed, switched off or lost the project stops the schedule, with a sentence).
  * The kind is always passive: a schedule never starts anything else. A retest is never scheduled.
  *
- * The due schedules are looked at by the platform scheduler's tick (platform/schedule-services.ts, `onTick`), so no timer of its own runs.
+ * The due schedules are looked at by the platform scheduler's tick (platform/automation/schedule-services.ts, `onTick`), so no timer of its own runs.
  * A due schedule is taken with a compare-and-swap on `next_run_at`, so two processes never start it twice. Missed slots after downtime are
  * not replayed: the next run is worked out from now.
  */
 import { z } from "zod";
 import type { Platform } from "../platform/bootstrap.js";
-import type { Db } from "../platform/db.js";
-import { HttpError } from "../platform/http-error.js";
-import { getAgentServices } from "../platform/agent-services.js";
-import { OPEN_OWNER_ID } from "../platform/agent-store.js";
-import { assertC4tOwnerMayRun } from "../platform/c4t-service.js";
+import type { Db } from "../platform/db/db.js";
+import { HttpError } from "../platform/http/http-error.js";
+import { getAgentServices } from "../platform/runners/agent-services.js";
+import { OPEN_OWNER_ID } from "../platform/runners/agent-store.js";
+import { assertC4tOwnerMayRun } from "../platform/auth/c4t-service.js";
 import { runAs } from "../platform/auth/actor.js";
-import { runnersOnly } from "../platform/runner-only.js";
+import { runnersOnly } from "../platform/runners/runner-only.js";
 import { assertAssessmentRunner } from "./assessment/on-runner.js";
 import { recordSecurityEvent } from "./audit.js";
 import { securitySettings } from "./settings.js";

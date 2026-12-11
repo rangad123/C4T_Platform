@@ -189,7 +189,7 @@ The gate:
                                                   (default: fail; --fail-on-failed-validation is the default)
 
 Outputs (all optional):
-  --junit <file>       JUnit XML           --json <file>      machine-readable report (schema in docs/features/ci.md)
+  --junit <file>       JUnit XML           --json <file>      machine-readable report (schema in docs/features/integrations/ci.md)
   --sarif <file>       SARIF 2.1.0         --html <file>      one self-contained, readable report
   --markdown <file>    summary text        --evidence-dir <dir>  screenshots and traces of failing tests
   The summary is also appended to $GITHUB_STEP_SUMMARY when that variable is set.

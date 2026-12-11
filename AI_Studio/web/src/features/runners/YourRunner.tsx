@@ -47,7 +47,7 @@ const nodeOs = (os: string | null | undefined): RunnerOs | null => {
 };
 
 /**
- * "Your runner" in Settings (`#/settings#runner`; docs/features/runner-settings.md). A runner is the program on your computer that runs
+ * "Your runner" in Settings (`#/settings#runner`; docs/features/runners/runner-settings.md). A runner is the program on your computer that runs
  * your tests: the person sets it up once here and every run they start, and their schedules, then go to it. States: not set up, waiting
  * for the computer, connected, offline, needs an update. Each person sees and sets up only their own runner, admins included.
  */

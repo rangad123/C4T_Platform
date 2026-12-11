@@ -5,7 +5,7 @@ import { HelpTip } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 
-/** One switch of GET /api/llm/without-ai (src/platform/without-ai-settings.ts). */
+/** One switch of GET /api/llm/without-ai (src/platform/ai/without-ai-settings.ts). */
 interface SwitchAnswer {
     enabled: boolean;
     source: "app" | "environment" | "default";

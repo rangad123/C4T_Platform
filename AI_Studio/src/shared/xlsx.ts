@@ -1,11 +1,11 @@
 /**
  * An Excel workbook (.xlsx) from plain rows, written without a spreadsheet library. Shared by the security report export
- * (src/security/findings/xlsx.ts) and the platform's test case workbook (src/platform/case-workbook.ts); moved here from
+ * (src/security/findings/xlsx.ts) and the platform's test case workbook (src/platform/cases/workbook.ts); moved here from
  * src/security/findings/xlsx.ts so the platform does not import the security module. The writer is unchanged.
  *
  * An .xlsx file is a zip of a few XML parts (Office Open XML, ECMA-376): the package's content types and relationships, a workbook that
  * lists its sheets, one XML file per sheet and a style sheet. The zip is made with fflate, the same zip code the runner kit uses
- * (src/platform/runner-kit.ts), so this needs no new dependency.
+ * (src/platform/runner-kit/kit.ts), so this needs no new dependency.
  *
  * Safety: every cell is an inline string (or a plain number), never a formula: a value that starts with = + - @ is shown as typed and a
  * spreadsheet cannot run it. Text is XML-escaped, characters XML cannot carry are removed, Excel's own `_xHHHH_` escape is escaped, and a

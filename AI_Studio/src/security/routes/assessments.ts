@@ -19,17 +19,17 @@
  * it (not set up, offline, too old, a private address it does not open); every other rule of a start is the same.
  */
 import { z } from "zod";
-import { runnersOnly, SCANNERS_NOT_ON_RUNNER } from "../../platform/runner-only.js";
-import { ownerIdOfActor } from "../../platform/agent-store.js";
+import { runnersOnly, SCANNERS_NOT_ON_RUNNER } from "../../platform/runners/runner-only.js";
+import { ownerIdOfActor } from "../../platform/runners/agent-store.js";
 import { assertAssessmentRunner, assessOnRunner } from "../assessment/on-runner.js";
 import { currentActor, runAs, SYSTEM_ACTOR } from "../../platform/auth/actor.js";
-import type { Db } from "../../platform/db.js";
-import { HttpError } from "../../platform/http-error.js";
+import type { Db } from "../../platform/db/db.js";
+import { HttpError } from "../../platform/http/http-error.js";
 import { recordSecurityEvent } from "../audit.js";
 import { ASSESSMENT_KINDS, ASSESSMENT_STATES, FINISHED_STATES, type SecurityApplication, type SecurityAssessment } from "../contract.js";
 import { scanApprovalOf } from "../profile-gate.js";
 import { egressIsolationProblem, isolationReady, warmIsolation } from "../egress/isolation.js";
-import { crowd4testOn } from "../../platform/ai-config.js";
+import { crowd4testOn } from "../../platform/ai/config.js";
 import { SCAN_PROFILES } from "../scanners/profiles.js";
 import { guardFor } from "../assessment/guard.js";
 import { AssessmentLoop, type RunnerDeps } from "../assessment/runner.js";

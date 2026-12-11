@@ -1,4 +1,4 @@
-/** The test-selection preview's answers (src/platform/routes/selection.ts). The preview recommends; it never runs or skips a test. */
+/** The test-selection preview's answers (src/platform/selection/routes.ts). The preview recommends; it never runs or skips a test. */
 
 export type CoverageSource = "declared" | "observed";
 export type Completeness = "declared-complete" | "observed-complete" | "partial" | "unknown";
@@ -65,7 +65,7 @@ export const SOURCE_WORDS: Record<CoverageSource, { label: string; tip: string }
     observed: { label: "Observed", tip: "A recorded run of the test's current version opened this page or called this endpoint." },
 };
 
-/** GET /api/projects/:id/pull-requests (src/platform/trends.ts PrChange): a pull request's proposed tests and the run of its head commit. */
+/** GET /api/projects/:id/pull-requests (src/platform/quality/trends.ts PrChange): a pull request's proposed tests and the run of its head commit. */
 export interface PullRequestSelection {
     pr: number;
     headSha: string;

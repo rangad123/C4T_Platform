@@ -17,7 +17,7 @@ export { A11Y_ALL_RULES_TAG } from "./audit.js";
 /**
  * The rule version an audit runs (axe-core release and the WCAG tags), stamped on every generated spec's tags so results of different
  * rule versions are never compared as one. Written out, not read from axe-core: the runner program loads axe-core only when it audits.
- * Short enough to be a test-as-text tag (DSL_LIMITS.tag). tests/a11y-ruleset-unit.test.ts fails when the installed axe-core is another version.
+ * Short enough to be a test-as-text tag (DSL_LIMITS.tag). tests/engine/checks/a11y-ruleset-unit.test.ts fails when the installed axe-core is another version.
  */
 export const A11Y_RULESET = `axe-core@4.13.0 wcag ${WCAG_TAGS.map((t) => t.replace(/^wcag/, "")).join(",")}`;
 

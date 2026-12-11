@@ -73,7 +73,7 @@ export async function installOverlayHandlers(page: Page, rules: readonly Overlay
     }
 }
 
-/** The same handlers in a rendered script (kept in step with installOverlayHandlers; tests/finish-flows.test.ts runs both). */
+/** The same handlers in a rendered script (kept in step with installOverlayHandlers; tests/engine/discovery/finish-flows.test.ts runs both). */
 export function overlayHelperSource(rules: readonly OverlayRule[]): string {
     return String.raw`/** Cookie / consent banners (declined where the banner allows it) and the overlays the project's notes name are closed before each action. */
 const CONSENT_DECLINE: string[] = ${JSON.stringify(CONSENT_REJECT)};

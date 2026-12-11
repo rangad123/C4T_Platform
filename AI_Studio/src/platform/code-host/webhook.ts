@@ -9,7 +9,7 @@
  * check lets exactly this route through (isTriggerTokenRoute in trigger-store.ts); nothing GitHub sent is answered back.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { HttpError } from "../http-error.js";
+import { HttpError } from "../http/http-error.js";
 import type { RouteCtx } from "../routes/types.js";
 import { processPrEvent } from "./pr-impact.js";
 import { checkFixesOfDeployment } from "../findings/regression-service.js";

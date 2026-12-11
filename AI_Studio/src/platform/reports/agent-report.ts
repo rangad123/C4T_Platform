@@ -6,7 +6,7 @@
  * Rules every producer keeps: a fact or observation cites at least one EvidenceRef; every EvidenceRef is this agent's (agentId) and from
  * one of scope.runs (jobId) or project-level (null); an AI-written sentence says so (author "ai").
  */
-import type { AgentId } from "../testing-agents.js";
+import type { AgentId } from "../testing-agents/agents.js";
 
 export const AGENT_REPORT_VERSION = 1 as const;
 

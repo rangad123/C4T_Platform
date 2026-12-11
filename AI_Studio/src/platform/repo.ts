@@ -5,22 +5,22 @@ import type { Framework } from "../engine/generators/types.js";
 import { collapseBlocks } from "../engine/blocks/expand.js";
 import { collapseRefs, refNames } from "../engine/locators/refs.js";
 import type { TestSpec } from "../engine/spec/schema.js";
-import { syncLocatorUsage } from "./locator-store.js";
-import { readStoredSpec } from "./stored-spec.js";
+import { syncLocatorUsage } from "./authoring/locator-store.js";
+import { readStoredSpec } from "./authoring/stored-spec.js";
 import type { AppModel } from "../engine/understanding/app-model.js";
-import { Db, type Row } from "./db.js";
-import { SecretBox } from "./secrets.js";
-import { AgentInputsStore, sameSite, withSignIn } from "./agent-inputs-store.js";
-import { retryOnUniqueViolation } from "./sql-dialect.js";
-import { eventBus } from "./event-bus.js";
-import { codeEnginesFor, DEFAULT_PLATFORMS, DEFAULT_TESTING_MODES, type ProjectPlatform, type TestingMode } from "./project-setup.js";
-import { HttpError } from "./http-error.js";
-import { trackTestVersion, type VersionSource } from "./review-store.js";
+import { Db, type Row } from "./db/db.js";
+import { SecretBox } from "./secrets/secrets.js";
+import { AgentInputsStore, sameSite, withSignIn } from "./testing-agents/inputs-store.js";
+import { retryOnUniqueViolation } from "./db/sql-dialect.js";
+import { eventBus } from "./stream/event-bus.js";
+import { codeEnginesFor, DEFAULT_PLATFORMS, DEFAULT_TESTING_MODES, type ProjectPlatform, type TestingMode } from "./projects/setup.js";
+import { HttpError } from "./http/http-error.js";
+import { trackTestVersion, type VersionSource } from "./reviews/store.js";
 import { currentActor } from "./auth/actor.js";
-import { isArchived, PROJECT_ARCHIVED } from "./project-folders.js";
-import type { AgentId } from "./testing-agents.js";
-import { HANDED_OVER } from "./runner-handover.js";
-import { maskText, maskValue } from "./redact-text.js";
+import { isArchived, PROJECT_ARCHIVED } from "./projects/folders.js";
+import type { AgentId } from "./testing-agents/agents.js";
+import { HANDED_OVER } from "./runners/runner-handover.js";
+import { maskText, maskValue } from "./secrets/redact-text.js";
 
 export const JOB_STATES = [
     "QUEUED",
@@ -167,7 +167,7 @@ export interface JobOptions {
     rewriteTestId?: string;
     /** Set when the project's scripts run on a runner agent (stamped by the job gate in agent-services.ts). */
     runOn?: "platform" | "agent";
-    /** generate mode: explore and plan only. The plan is kept for the person to look at; nothing is created or run (see routes/plans.ts). */
+    /** generate mode: explore and plan only. The plan is kept for the person to look at; nothing is created or run (see explore/plans-routes.ts). */
     planOnly?: boolean;
     /** planOnly in a Test Case Generation project: write the test cases from the project's requirements alone, with no address (case-agent.ts writeCasesFromRequirements). */
     requirementsOnly?: boolean;
@@ -566,18 +566,18 @@ export class Repo {
     /** Checked first: refuses a job whose tests are all of frameworks the project switched off, and drops switched-off kinds from an analysis (framework-settings-store.ts). */
     frameworkGate?: (projectId: string, options: JobOptions) => Promise<void>;
 
-    /** Refuses (HTTP 409) a job that includes tests of an adapter plug-in framework that is not loaded or cannot run here (platform/plugin-gate.ts). */
+    /** Refuses (HTTP 409) a job that includes tests of an adapter plug-in framework that is not loaded or cannot run here (platform/custom-scripts/plugin-gate.ts). */
     pluginGate?: (projectId: string, options: JobOptions) => Promise<void>;
 
-    /** Why tests of an adapter plug-in framework can't be part of an automated run of this shape right now (undefined = they can). Automated runs leave them out (platform/plugin-policy.ts). */
+    /** Why tests of an adapter plug-in framework can't be part of an automated run of this shape right now (undefined = they can). Automated runs leave them out (platform/custom-scripts/plugin-policy.ts). */
     pluginPolicy?: (projectId: string, framework: string, shape: "validate" | "environment") => Promise<string | undefined>;
 
-    /** Refuses (HTTP 409) a job that would run hand-written tests where they may not run (platform/custom-policy.ts). */
+    /** Refuses (HTTP 409) a job that would run hand-written tests where they may not run (platform/custom-scripts/policy.ts). */
     customGate?: (projectId: string, options: JobOptions) => Promise<void>;
-    /** May hand-written tests run for this project right now? Schedules and runbooks leave them out when not (platform/custom-policy.ts). */
+    /** May hand-written tests run for this project right now? Schedules and runbooks leave them out when not (platform/custom-scripts/policy.ts). */
     customPolicy?: (projectId: string, ownerId?: string | null) => Promise<{ allowed: true } | { allowed: false; message: string }>;
 
-    /** Refuses (HTTP 409) a job that cannot be handed to a runner when the platform runs tests only on runners (platform/runner-only.ts). */
+    /** Refuses (HTTP 409) a job that cannot be handed to a runner when the platform runs tests only on runners (platform/runners/runner-only.ts). */
     executionGate?: (projectId: string, options: JobOptions) => Promise<void>;
 
     /**
@@ -606,7 +606,7 @@ export class Repo {
             projectId,
             applicationId,
             "QUEUED",
-            // Who started it: the AI's drafts of this job are that person's change for review (routes/reviews.ts).
+            // Who started it: the AI's drafts of this job are that person's change for review (reviews/routes.ts).
             JSON.stringify(options.startedBy || !startedByOf() ? options : { ...options, startedBy: startedByOf() }),
             JSON.stringify(emptyProgress()),
             JSON.stringify(emptyCounters()),

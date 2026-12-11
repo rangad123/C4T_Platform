@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Topbar, type RootCrumb } from '@/components/admin/Topbar'
+import { Topbar, type RootCrumb } from '@/components/admin/shell/Topbar'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { Pagination } from '@/components/ds/admin/Pagination'
 import { EmptyState } from '@/components/ds/admin/EmptyState'

@@ -1,5 +1,5 @@
 import dns from "node:dns/promises";
-import { withProjectNotes } from "./render-context.js";
+import { withProjectNotes } from "./knowledge/render-context.js";
 import { effectiveLimits, isLevel, LEVEL_SETTINGS, LEVELS } from "../engine/levels.js";
 import fs from "node:fs";
 import net from "node:net";
@@ -28,68 +28,68 @@ import { DESKTOP_APP_URL, isAppUri } from "../engine/desktop/target.js";
 import { desktopSpecIssues } from "../engine/desktop/spec.js";
 import { complianceReport, FRAMEWORKS, mapControls, type Framework as ComplianceFramework } from "../engine/compliance/map.js";
 import { hasScreenshotStep } from "../engine/visual/baseline.js";
-import { storeScript } from "./repo-sink.js";
-import { ReviewStore } from "./review-store.js";
-import { quarantineGate } from "./quarantine-store.js";
+import { storeScript } from "./runs/repo-sink.js";
+import { ReviewStore } from "./reviews/store.js";
+import { quarantineGate } from "./quality/quarantine-store.js";
 import type { QuarantineGate } from "../engine/quarantine/rules.js";
 import { DEFAULT_JOB_OPTIONS, unreadableTestSentence, type JobRow, type JobOptions } from "./repo.js";
-import { cancelSummary, wasCancelled } from "./cancel-summary.js";
-import { asExecutions, failureSummary, withFailureFacts } from "./failure-view.js";
+import { cancelSummary, wasCancelled } from "./runs/cancel-summary.js";
+import { asExecutions, failureSummary, withFailureFacts } from "./runs/failure-view.js";
 import { assessProjectQuality } from "../engine/quality/rules.js";
-import { HttpError } from "./http-error.js";
-import { assertFrameworkLoaded, frameworkForImport, pluginStatusFor } from "./plugin-gate.js";
-import { CustomScriptStore, customInfo, type CustomState } from "./custom-script-store.js";
+import { HttpError } from "./http/http-error.js";
+import { assertFrameworkLoaded, frameworkForImport, pluginStatusFor } from "./custom-scripts/plugin-gate.js";
+import { CustomScriptStore, customInfo, type CustomState } from "./custom-scripts/store.js";
 import { GUARD_RULES } from "../engine/custom/guard.js";
 import { MAX_SCRIPT_BYTES } from "../engine/custom/guard.js";
 import { placeholderCanMoveAddress } from "../engine/spec/run-address.js";
-import { assertAllowedTarget } from "./net-guard.js";
-import { loadTargetProblem } from "./load-guard.js";
+import { assertAllowedTarget } from "./http/net-guard.js";
+import { loadTargetProblem } from "./http/load-guard.js";
 import { isLoadSpec, LOAD_MAX_ENDPOINTS, LOAD_MAX_REQUESTS } from "../engine/performance/load.js";
 import { registerFeatureRoutes } from "./routes/index.js";
-import { checkedAgentChoice, testingAgentsOf, withAgentChoice } from "./routes/testing-agents.js";
-import { agentRunOptions, caseRunOptions, runAgentOf } from "./testing-agents.js";
-import { CASE_AGENT_PLAN_REFUSED, caseAgentOptions, refuseTestsInCaseAgentProject, requirementsOnlyRun } from "./case-agent.js";
-import { capturedApisFor, missingForExploration, missingInputsMessage, projectRequirementsDocument, savedInputsForExploration } from "./routes/agent-inputs.js";
-import { adoptSignIn, assertMaySaveSignIn } from "./routes/project-sign-in.js";
-import { JobVariantsSchema, projectCompat, SIZES_ARE_RESPONSIVE_UI, testCompatibility, variantsConfig } from "./routes/variants.js";
+import { checkedAgentChoice, testingAgentsOf, withAgentChoice } from "./testing-agents/routes.js";
+import { agentRunOptions, caseRunOptions, runAgentOf } from "./testing-agents/agents.js";
+import { CASE_AGENT_PLAN_REFUSED, caseAgentOptions, refuseTestsInCaseAgentProject, requirementsOnlyRun } from "./cases/agent.js";
+import { capturedApisFor, missingForExploration, missingInputsMessage, projectRequirementsDocument, savedInputsForExploration } from "./testing-agents/inputs-routes.js";
+import { adoptSignIn, assertMaySaveSignIn } from "./environments/project-sign-in-routes.js";
+import { JobVariantsSchema, projectCompat, SIZES_ARE_RESPONSIVE_UI, testCompatibility, variantsConfig } from "./runs/variants-routes.js";
 import { isSizeVariant } from "../engine/validation/variants.js";
-import { dataDrivenSpecIssues, dataSetsFor, EnvironmentChoice, startEnvironmentRun, testEnvironmentInfo } from "./routes/environments.js";
-import { exportObjectsUsedBy, importObjectsFor, objectsFor } from "./routes/locators.js";
+import { dataDrivenSpecIssues, dataSetsFor, EnvironmentChoice, startEnvironmentRun, testEnvironmentInfo } from "./environments/routes.js";
+import { exportObjectsUsedBy, importObjectsFor, objectsFor } from "./authoring/locators-routes.js";
 import { tryResolveSpecRefs } from "../engine/locators/refs.js";
 import { tryExpandBlocks } from "../engine/blocks/expand.js";
 import { MAX_BLOCKS } from "../engine/blocks/model.js";
-import { blocksFor, exportBlocksUsedBy, runStepsOf, withExpandedSpecs } from "./block-store.js";
-import { qualityOfTest } from "./test-quality.js";
-import { BlockService } from "./block-service.js";
+import { blocksFor, exportBlocksUsedBy, runStepsOf, withExpandedSpecs } from "./authoring/block-store.js";
+import { qualityOfTest } from "./quality/test-quality.js";
+import { BlockService } from "./authoring/block-service.js";
 import type { RouteCtx } from "./routes/types.js";
 import { buildJunit } from "./reports/junit.js";
-import { CleanupStore } from "./cleanup-store.js";
-import { slugify } from "./storage.js";
-import { localPathOf, putText } from "./object-store.js";
+import { CleanupStore } from "./environments/cleanup-store.js";
+import { slugify } from "./storage/storage.js";
+import { localPathOf, putText } from "./storage/object-store.js";
 import { prunedMessage } from "../engine/retention/format.js";
-import { redactTriggerUrl } from "./trigger-store.js";
-import { redactStreamUrl } from "./stream-core.js";
-import { EXPLORING_OFF_MESSAGE, IMPORTED_NOT_RUN, refuseUnlessRunsStart, runsCanStartHere } from "./suite-run.js";
-import { aiOwnerOfActor, personAiView } from "./ai-config.js";
-import { agentCanRunIos, agentCanRunMobile, assertRunTarget, IOS_NEEDS_AGENT_MESSAGE, jobRanOn } from "./agent-services.js";
-import { farmChosen } from "./device-farm-store.js";
-import { assertPhoneExploration } from "./phone-explore.js";
-import { localDeviceProblem } from "./agent-device.js";
-import { watchState } from "./frame-hub.js";
-import { FrameworkSettingsStore, turnedOffForSpecs } from "./framework-settings-store.js";
+import { redactTriggerUrl } from "./automation/trigger-store.js";
+import { redactStreamUrl } from "./stream/core.js";
+import { EXPLORING_OFF_MESSAGE, IMPORTED_NOT_RUN, refuseUnlessRunsStart, runsCanStartHere } from "./runs/suite-run.js";
+import { aiOwnerOfActor, personAiView } from "./ai/config.js";
+import { agentCanRunIos, agentCanRunMobile, assertRunTarget, IOS_NEEDS_AGENT_MESSAGE, jobRanOn } from "./runners/agent-services.js";
+import { farmChosen } from "./mobile/device-farm-store.js";
+import { assertPhoneExploration } from "./mobile/phone-explore.js";
+import { localDeviceProblem } from "./mobile/agent-device.js";
+import { watchState } from "./explore/frame-hub.js";
+import { FrameworkSettingsStore, turnedOffForSpecs } from "./projects/framework-settings-store.js";
 import { PROTOCOL_VERSION } from "../agent-protocol/schema.js";
 import { actorOf, installAccessControl } from "./auth/access.js";
-import { installRunnerChoice } from "./run-request.js";
+import { installRunnerChoice } from "./http/run-request.js";
 import { actorLabel, currentActor, isCrowd4TestActor, sideOf } from "./auth/actor.js";
 import { sortedPermissions } from "./auth/permissions.js";
 import { visibleProjectsOf } from "./auth/project-scope.js";
-import { exportPath, portableFiles, type ExportScript } from "./portable-export.js";
-import { c4tServiceOf, clientIpOf } from "./c4t-service.js";
-import { assertTestingProject, mergeTriageSettings, NEW_PROJECT_TESTING_MODES, PlatformsSchema, TestingModesSchema, TriageSettingsSchema } from "./project-setup.js";
+import { exportPath, portableFiles, type ExportScript } from "./custom-scripts/portable-export.js";
+import { c4tServiceOf, clientIpOf } from "./auth/c4t-service.js";
+import { assertTestingProject, mergeTriageSettings, NEW_PROJECT_TESTING_MODES, PlatformsSchema, TestingModesSchema, TriageSettingsSchema } from "./projects/setup.js";
 import { DEFAULT_TRIAGE_SETTINGS, PROJECT_TYPES } from "./triage/types.js";
-import { AppDetailsBody, checkedAppDetails, registerProjectAppRoutes } from "./routes/project-app.js";
-import { linkedC4tProject, parsePlain, withSetup } from "./routes/project-settings.js";
-import { isProjectNameTaken, projectNameTaken } from "./project-folders.js";
+import { AppDetailsBody, checkedAppDetails, registerProjectAppRoutes } from "./projects/app-routes.js";
+import { linkedC4tProject, parsePlain, withSetup } from "./projects/routes.js";
+import { isProjectNameTaken, projectNameTaken } from "./projects/folders.js";
 
 const CredentialsSchema = z
     .object({
@@ -245,14 +245,14 @@ const publicJob = (j: JobRow) => ({
     ...(j.options.fixCheck ? { fixCheck: true } : {}),
     // The written test case this job builds the script of (case-scripts.ts): the Generate test scripts card follows them.
     ...(j.options.plainCaseId ? { caseId: j.options.plainCaseId, casesLeft: j.options.plainCaseQueue?.length ?? 0 } : {}),
-    // Only for an exploration that stops at a plan, and for creation that starts from one (see routes/plans.ts).
+    // Only for an exploration that stops at a plan, and for creation that starts from one (see explore/plans-routes.ts).
     ...(j.options.planOnly ? { planOnly: true } : {}),
     ...(j.options.fromPlan ? { fromPlan: j.options.fromPlan } : {}),
-    // A stopped exploration or creation from a plan can carry on from where it stopped (routes/plans.ts, explore-resume.ts); a job that did is marked.
+    // A stopped exploration or creation from a plan can carry on from where it stopped (explore/plans-routes.ts, explore-resume.ts); a job that did is marked.
     ...((j.options.mode ?? "generate") === "generate" && (j.options.planOnly || j.options.fromPlan) && wasCancelled(j) ? { canContinue: true } : {}),
     ...(j.options.resumeFrom || j.options.carryFrom?.length ? { continues: j.options.resumeFrom ?? j.options.carryFrom!.at(-1)! } : {}),
     ranOn: jobRanOn(j),
-    // Whether a person can watch the browser of this job right now (the Explorer view, see routes/explorer.ts).
+    // Whether a person can watch the browser of this job right now (the Explorer view, see explore/explorer-routes.ts).
     canWatch: watchState(j).canWatch,
     deploy: j.options.trigger === "deploy" ? (j.options.deploy ?? {}) : null,
     progress: j.progress,
@@ -325,9 +325,9 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         phoneExploration: { thisServer: localDeviceProblem() ? { canExplore: false, reason: localDeviceProblem()! } : { canExplore: true, reason: null } },
         agentProtocol: PROTOCOL_VERSION,
         ...variantsConfig(),
-        // Hand-written tests: whether this server runs them, and the rules the editor shows (platform/custom-policy.ts, engine/custom/guard.ts).
+        // Hand-written tests: whether this server runs them, and the rules the editor shows (platform/custom-scripts/policy.ts, engine/custom/guard.ts).
         // `platform` is the effective value; `reason` says why a requested switch is not in force (no API_KEY), see config.ts.
-        // Adapter plug-ins (platform/plugin-gate.ts, engine/frameworks/plugin-loader.ts): the switch as asked for and as in force, what loaded, and what did not and why (plug-in names, never server paths).
+        // Adapter plug-ins (platform/custom-scripts/plugin-gate.ts, engine/frameworks/plugin-loader.ts): the switch as asked for and as in force, what loaded, and what did not and why (plug-in names, never server paths).
         adapterPlugins: pluginStatusFor(p.config),
         customScripts: { platform: p.config.ALLOW_CUSTOM_SCRIPTS === true, ...(p.config.customScriptsReason ? { reason: p.config.customScriptsReason } : {}), maxBytes: MAX_SCRIPT_BYTES, guard: GUARD_RULES },
     }));
@@ -364,9 +364,9 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         } else if (kind.triageSettings) throw new HttpError(400, "Triage settings belong to a Bug Triage project only.");
         // Platforms and testing modes (US-010): one of each (round 37). Left out, web and agent mode, so older clients (CLI, MCP) keep working.
         const setup = parsePlain(z.object({ platforms: PlatformsSchema.optional(), testingModes: TestingModesSchema.optional() }), req.body);
-        // The app by platform (routes/project-app.ts): checked before anything is created, saved right after.
+        // The app by platform (projects/app-routes.ts): checked before anything is created, saved right after.
         const appDetails = await checkedAppDetails(parsePlain(AppDetailsBody, req.body));
-        // The testing agents (routes/testing-agents.ts): checked before anything is created, saved right after. Left out: none saved.
+        // The testing agents (testing-agents/routes.ts): checked before anything is created, saved right after. Left out: none saved.
         const agentChoice = checkedAgentChoice(req.body, setup.platforms, setup.testingModes ?? NEW_PROJECT_TESTING_MODES);
         const actor = actorOf(req);
         let organizationId = body.organizationId ?? null;
@@ -479,7 +479,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             const job = await repo.createJob(id, appId, { ...(await caseAgentOptions(repo, id, { ...DEFAULT_JOB_OPTIONS, requirementsOnly: true })), ...aiModel });
             return reply.code(202).send({ jobId: job.id, status: job.status, plan: true });
         }
-        // What the request leaves out comes from the inputs saved on the Requirements tab (routes/agent-inputs.ts), on the same site only;
+        // What the request leaves out comes from the inputs saved on the Requirements tab (testing-agents/inputs-routes.ts), on the same site only;
         // saved credentials never go to an API address or OpenAPI document nobody saved them for (409). A sign-in the request brings
         // becomes the project's saved sign-in below (Settings wins); nothing else saved changes.
         const saved = savedInputsForExploration(p, id, (body0.url ?? phoneUrl)!, body0);
@@ -502,10 +502,10 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             ...effectiveLimits(body),
             ...Object.fromEntries(Object.entries({ scope: body.scope, includePaths: body.includePaths, targets: body.targets, allowMutatingApiTests: body.allowMutatingApiTests, openApiUrl: body.openApiUrl, apiBaseUrl: body.apiBaseUrl, accessibility: body.accessibility, healthChecks: body.healthChecks, securityChecks: body.securityChecks, performanceChecks: body.performanceChecks, loadChecks: body.loadChecks, loadBudgets: body.loadBudgets, inputChecks: body.inputChecks, visionChecks: body.visionChecks,contractChecks: body.contractChecks, accessChecks: body.accessChecks, useMemory: body.useMemory, fullExploration: body.fullExploration, responseCache: body.responseCache, understandingBaseline: body.understandingBaseline, cleanupAfter: body.cleanupAfter, performanceBudgets: body.performanceBudgets, visual: body.visual, variants: body.variants?.length ? body.variants : undefined }).filter(([, v]) => v !== undefined)),
         } as JobOptions;
-        // The project's chosen testing agents decide which checks run (routes/testing-agents.ts); a project with none saved runs as asked.
+        // The project's chosen testing agents decide which checks run (testing-agents/routes.ts); a project with none saved runs as asked.
         // A run of one agent turns on that agent's switches only (testing-agents.ts agentRunOptions).
         let options = agentId ? { ...agentRunOptions(agentId, asked, body), ...aiModel } : await withAgentChoice(p, project(id), asked, body);
-        // The chosen agents' mandatory inputs (routes/agent-inputs.ts): refused in the words the Explore page's pop-up uses. No saved choice, no refusal.
+        // The chosen agents' mandatory inputs (testing-agents/inputs-routes.ts): refused in the words the Explore page's pop-up uses. No saved choice, no refusal.
         const missing = await missingForExploration(p, project(id), { openApiUrl: body.openApiUrl, capturedApis: options.targets.includes("api") && capturedApisFor(repo, id, body.url) }, options.targets, agentId);
         if (missing.length) throw new HttpError(409, missingInputsMessage(missing));
         if (body.requirements) {
@@ -536,7 +536,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         const keptMobile = latestMobile(id);
         adoptSignIn(p, id, body.url, body0.credentials);
         const appId = repo.createApplication(id, body.url, keptMobile ? { ...appConfig, mobile: keptMobile } : appConfig, body.credentials);
-        // The choice made when generating also becomes the project's switch for every later run (see routes/cleanup.ts).
+        // The choice made when generating also becomes the project's switch for every later run (see environments/cleanup-routes.ts).
         if (body.cleanupAfter !== undefined) new CleanupStore(repo.db).setEnabled(id, body.cleanupAfter);
         const job = await repo.createJob(id, appId, options);
         return reply.code(202).send({ jobId: job.id, status: job.status, ...(options.planOnly ? { plan: true } : {}) });
@@ -824,7 +824,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             iosBundleId: body.iosBundleId === undefined ? cur?.iosBundleId : (body.iosBundleId ?? undefined),
             simulator: body.simulator === undefined ? cur?.simulator : (body.simulator ?? undefined),
             ...keptStartState(cur, body),
-            // Where phone tests run, how thorough, already signed in (phone-settings.ts): kept as they are; routes/phone-device.ts changes them.
+            // Where phone tests run, how thorough, already signed in (phone-settings.ts): kept as they are; mobile/phone-device-routes.ts changes them.
             ...keptPhoneSettings(cur),
             // The screen that opens the app, as a run resolved it on the phone (mobile/device/launcher.ts): kept while the app stays the same one.
             ...(cur?.appActivity && (body.appPackage === undefined || body.appPackage === cur.appPackage) ? { appActivity: cur.appActivity } : {}),
@@ -884,7 +884,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         return saveMobile(id, { appPackage: cur?.appPackage, avd: cur?.avd, apkPath: full, iosBundleId: cur?.iosBundleId, simulator: cur?.simulator, ...keptStartState(cur, {}), ...(cur?.startupBudgetMs !== undefined ? { startupBudgetMs: cur.startupBudgetMs } : {}), ...keptPhoneSettings(cur), ...(cur?.appActivity ? { appActivity: cur.appActivity } : {}) });
     });
 
-    // The app by platform (round 37): the web address, the Google Play link and the iOS bundle id (routes/project-app.ts). Create project uses `apply` too.
+    // The app by platform (round 37): the web address, the Google Play link and the iOS bundle id (projects/app-routes.ts). Create project uses `apply` too.
     const projectApp = registerProjectAppRoutes({
         app,
         p,

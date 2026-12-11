@@ -1,4 +1,4 @@
-/** Types and wording for the object repository (the API lives in src/platform/routes/locators.ts). */
+/** Types and wording for the object repository (the API lives in src/platform/authoring/locators-routes.ts). */
 export type ElementKind = "web" | "mobile" | "desktop";
 export type Strategy = "role" | "label" | "text" | "placeholder" | "testId" | "css";
 

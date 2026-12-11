@@ -1,6 +1,6 @@
 /**
  * The database probe (reference, Phase 4 D-c): a small service a customer runs next to their own database, with their own read-only
- * database user, so that AI Studio can check stored data without ever holding database credentials. Guide: docs/features/database-checks.md.
+ * database user, so that AI Studio can check stored data without ever holding database credentials. Guide: docs/features/checks/database-checks.md.
  *
  *   GET  /schema  → { tables: [{ name, columns, primaryKey, uniqueKeys, foreignKeys, rowCount }] }   allow-listed names and counts only
  *   POST /check   { template, params } → { kind, table, count, ids, examples }                       counts, fingerprints, masked keys

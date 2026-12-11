@@ -12,7 +12,7 @@
  *    data attribute that axe then includes (axe only understands CSS selectors).
  */
 // @axe-core/playwright is loaded when an audit runs, not when this file is: the runner program (which bundles this file) must start without
-// its test tools installed, so "node runner.mjs --check" can still say what is missing (docs/features/runner-check.md).
+// its test tools installed, so "node runner.mjs --check" can still say what is missing (docs/features/runners/runner-check.md).
 import type { Locator as PwLocator, Page } from "@playwright/test";
 
 export const A11Y_IMPACTS = ["minor", "moderate", "serious", "critical"] as const;

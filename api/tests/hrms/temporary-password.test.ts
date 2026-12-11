@@ -17,8 +17,8 @@ vi.mock('../../src/lib/prisma.js', () => ({
   },
 }))
 
-import { setTemporaryPassword } from '../../src/modules/hrms/hr-employees.service.js'
-import { setTemporaryPasswordSchema } from '../../src/modules/hrms/hr-employees.schema.js'
+import { setTemporaryPassword } from '../../src/modules/hrms/employees/hr-employees.service.js'
+import { setTemporaryPasswordSchema } from '../../src/modules/hrms/employees/hr-employees.schema.js'
 import { generateTemporaryPassword } from '../../src/lib/hrms/hr-temporary-password.js'
 import { BadRequestError, NotFoundError } from '../../src/lib/errors.js'
 

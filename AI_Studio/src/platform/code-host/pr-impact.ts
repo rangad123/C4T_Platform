@@ -7,16 +7,16 @@
  *   behind the project's switch) and the pr_selection_ready notice (alerts.ts, channels that chose it).
  *
  * Automatic selection stays off: the row's mode is "full", and the run that follows is a full run unless a person or the API asks for a
- * focused one (routes/selection.ts). The same head commit is analysed once: a second delivery for it changes nothing.
+ * focused one (selection/routes.ts). The same head commit is analysed once: a second delivery for it changes nothing.
  */
 import { analyzeImpact, BROWSER_DIR } from "../../engine/impact/analyze.js";
 import { isJsLike } from "../../engine/impact/diff.js";
 import { routesOf } from "../../engine/impact/routes.js";
 import { redactText } from "../../shared/redact-text.js";
-import { AppIntelStore } from "../app-intel-store.js";
+import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import type { Platform } from "../bootstrap.js";
 import { pastFindings } from "../findings/past.js";
-import { getScheduleServices } from "../schedule-services.js";
+import { getScheduleServices } from "../automation/schedule-services.js";
 import { projectCoverage } from "../selection/facts.js";
 import { heldWhy } from "../selection/held.js";
 import { previewSelection, readChanges, type PreviewTest } from "../selection/preview.js";

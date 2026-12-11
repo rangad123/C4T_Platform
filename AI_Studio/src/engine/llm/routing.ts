@@ -1,5 +1,5 @@
 /**
- * The right model for each job, with escalation (docs/features/model-routing.md).
+ * The right model for each job, with escalation (docs/features/ai/model-routing.md).
  *
  * A server can name a second, cheaper "fast" model next to the main one (LLM_MODEL_FAST, or Settings, AI model). Routine work goes to
  * the fast model; understanding the application, planning, repairs and anything with images stay on the main model. Empty = no fast
@@ -506,13 +506,13 @@ export interface FastModelSetting {
     images: boolean;
 }
 
-/** Where the Settings value comes from (installed by platform/llm-routing.ts); undefined from it = nobody saved one in the app. */
+/** Where the Settings value comes from (installed by platform/ai/llm-routing.ts); undefined from it = nobody saved one in the app. */
 let fastSource: (() => FastModelSetting | undefined) | undefined;
 export function setFastModelSource(fn: (() => FastModelSetting | undefined) | undefined): void {
     fastSource = fn;
 }
 
-/** Where the saved planning and review model comes from (platform/llm-routing.ts); undefined or "" = none (the main model does that work). */
+/** Where the saved planning and review model comes from (platform/ai/llm-routing.ts); undefined or "" = none (the main model does that work). */
 let planningSource: (() => string | undefined) | undefined;
 export function setPlanningModelSource(fn: (() => string | undefined) | undefined): void {
     planningSource = fn;

@@ -58,7 +58,7 @@ under "excluded" with the reason.
 |---|---|---|---|
 | 1 | How is form submission detected? | It is not. The engine clicks the first visible submit button, or the first button matching `SEND_FORM`, or presses Enter in the password field. A failed click is swallowed (`.catch(() => undefined)`). No request, navigation or DOM change is tied to the click. | `auth.ts:121-126` |
 | 2 | How is navigation awaited? | `settle(page, 8_000)` = `waitForLoadState("domcontentloaded")`, then `waitForLoadState("networkidle", {timeout})`. Playwright returns at once from both when the *current* document already fired them ("not waiting, … event already fired", `playwright-core/lib/coreBundle.js:62391-62393`). The engine's own comment says the same (`browser.ts:137-140`: "once a page reached it, waiting for it returns at once"). The click itself waits only for navigations requested while the click runs (`waitForSignalsCreatedBy`, `coreBundle.js:24827-24840`). A `location.href` set after an awaited `fetch` falls outside that window. | `auth.ts:127`, `browser.ts:280-283` |
-| 3 | Does it assume full-page navigation? | Yes, in effect. The only case that works is a navigation started synchronously by the click: an HTML POST, which is why `BENCH_LOGIN=html` passes (`tests/bench-apps.test.ts` "the engine's own sign-in … succeeds"). | `auth.ts:125-127` |
+| 3 | Does it assume full-page navigation? | Yes, in effect. The only case that works is a navigation started synchronously by the click: an HTML POST, which is why `BENCH_LOGIN=html` passes (`tests/eval/bench-apps.test.ts` "the engine's own sign-in … succeeds"). | `auth.ts:125-127` |
 | 4 | Are SPA transitions supported? | Only by luck. `signedIn()` accepts any URL change (`page.url() !== before`), so a `pushState` counts if it has already happened when the check runs. Nothing waits for it. | `auth.ts:145` |
 | 5 | Asynchronous JS submission? | Not handled. The one-time-code step has the same flaw: after the code is submitted it calls `settle(page, 8_000)` and checks at once (`auth.ts:62-66`). The first check, `hasPasswordField`, also runs too early when the code step appears only after an async request, so the code step is never seen (`auth.ts:48`). | `auth.ts:46-68`, `:129` |
 | 6 | Are network requests observed? | Not by `login()`. The session counts in-flight requests (`browser.ts:136-145`, `179-180`, `189`) and has `quiet()`, but `login()` never calls it. `NetworkInterceptor` (`network.ts`) only records API shapes for discovery. | `browser.ts:141-145` |
@@ -125,7 +125,7 @@ The fix reuses these approaches. No new mechanism is needed.
 | B5 | In-flight counter | One counter for every page of the session (tabs included). A streaming or long-poll response holds `quiet()` to its full limit. Requests of a closed or crashed page are never subtracted. | Verified code; impact Suspected | `browser.ts:136-145`, `179-180`, `189` |
 | B6 | Dynamic content | The crawler relies on networkidle ≤ 4 s. Pages that poll or hold a WebSocket never reach it and always pay the 4 s. That costs time, not correctness. | Verified | `browser.ts:280-283` |
 | B7 | Dialogs | Session: every dialog is dismissed unless a `dialog` step armed an answer; each one is recorded in `SessionEvents.dialogs`. Script: Playwright's default dismissal. The two agree. | Verified (no gap) | `browser.ts:45-67`, `173-178`; `interpreter.ts:112-123`, `175-180` |
-| B8 | Overlays / consent | `addLocatorHandler` for consent banners and overlays named in the notes, the same in session and script (`tests/finish-flows.test.ts`). | Verified (no gap) | `web/interruptions.ts:50-64`, `67+` |
+| B8 | Overlays / consent | `addLocatorHandler` for consent banners and overlays named in the notes, the same in session and script (`tests/engine/discovery/finish-flows.test.ts`). | Verified (no gap) | `web/interruptions.ts:50-64`, `67+` |
 | B9 | Form validation | The crawler never submits forms (`UNSAFE_NAME`, Phase 0). Browser-native validation bubbles (`required`) have no DOM text, so only `accessibleErrorMessage`/attribute checks can see them. No failure seen in logs. | Partial / Suspected | `crawler.ts:310`; `interpreter.ts:349-350` |
 | B10 | Dropdowns / autocomplete | `select` handles native `<select>` only (`selectOption`). Custom comboboxes need click steps. Conditional-field probing tries native selects only. No logged failure. | Partial | `interpreter.ts:194-196`; `crawler.ts:278` |
 | B11 | Failed requests | The session records own-origin HTTP ≥ 400 and network failures, minus aborted ones, as `problems` that feed the authoring evidence. The health collector does the same for scripts. | Verified (no gap) | `browser.ts:183-193`; `health/checks.ts:70-81` |
@@ -255,7 +255,7 @@ Record these and revisit them.
 ### 7.2 Regression test scenarios (Proposed)
 
 Put them in new browser-tier test files, for example `tests/signin-async.test.ts` and `tests/crawl-late-navigation.test.ts`. Do not use the
-Phase 1 files `tests/bench-apps.test.ts` and `tests/bench-clean.test.ts`. They use `startBenchApp(app, port, "none", token, "js")`
+Phase 1 files `tests/eval/bench-apps.test.ts` and `tests/eval/bench-clean.test.ts`. They use `startBenchApp(app, port, "none", token, "js")`
 from `src/eval/bench/verify/app.ts:34` (read-only use) on ports outside the benchmark's 5291+ range, plus small local fixtures for cases
 the bench apps lack. Use no AI provider.
 
@@ -266,7 +266,7 @@ the bench apps lack. Use no AI provider.
 | R3 | Same, `BENCH_LOGIN=html` | Same results as today's `bench-apps` test, and not more than 1 s slower |
 | R4 | `login()` then `crawl()` (no AI, fake `EngineContext` as in the crawler tests), JS variant | At least the pages the HTML variant reaches, no `page_failed` for the start URL, the seed is the landing URL |
 | R5 | `surveyAccess` with the bench-rbac accounts, JS variant | Every account has a reach. No `access_survey_skipped`. |
-| R6 | Local fixture variants: (a) `fetch` answered after 1.5 s, then `location.href`; (b) `pushState` and in-place render, no document load; (c) token in `localStorage`, no cookie; (d) one-time-code step shown after an async request (pattern of `tests/totp-login.test.ts`); (e) a signed-out page that says "Welcome" and keeps the form after a failed submit | (a)-(d) `ok:true` (with the code step passed in d). (e) `ok:false`. |
+| R6 | Local fixture variants: (a) `fetch` answered after 1.5 s, then `location.href`; (b) `pushState` and in-place render, no document load; (c) token in `localStorage`, no cookie; (d) one-time-code step shown after an async request (pattern of `tests/engine/identity/totp-login.test.ts`); (e) a signed-out page that says "Welcome" and keeps the form after a failed submit | (a)-(d) `ok:true` (with the code step passed in d). (e) `ok:false`. |
 | R7 | Fixture page that sets `location.href` 500 ms after load; crawl it, then a second page | Both visited, no `page_failed` (C2) |
 | R8 | Strict `style-src 'self'` fixture with no inline style; one generated health spec run through `runScripts` under (a) the current config, (b) video off, (c) `show.actions` only. Control page with a real inline `style` attribute. | Before C3: (a) fails with the CSP line, (b) passes. After C3: the clean page passes, **the control page still fails** `noConsoleErrors` (proves nothing was suppressed). |
 | R9 | Crash during a crawl (`page.goto("chrome://crash")` in a test-only fixture route) | One crash event and the crawl ends. Not N `page_failed`. |
@@ -318,7 +318,7 @@ Columns:
 | `src/security/assessment/discover.ts` (`open`) | WS1 | Low if the helper is only moved after agreement |
 | `src/engine/identity/access.ts` | WS1 | Low (WS2 does not edit it; it benefits from C1) |
 | `src/eval/bench/apps.ts`, `cli.ts`, `record.ts` | Phase 1 | C5 belongs to Phase 1 |
-| `tests/bench-apps.test.ts`, `tests/bench-clean.test.ts`, `vitest.fast.config.ts` | Phase 1 (uncommitted) | Do not edit; new test files only |
+| `tests/eval/bench-apps.test.ts`, `tests/eval/bench-clean.test.ts`, `vitest.fast.config.ts` | Phase 1 (uncommitted) | Do not edit; new test files only |
 
 ### 8.3 Order
 

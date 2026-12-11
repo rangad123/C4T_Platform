@@ -4,7 +4,7 @@
  *
  *   GET /api/projects/:id/candidate-findings?job=  → FindingsAnswer: the findings this run found first or last, newest seen first.
  *
- * Phase 5 (U1): each finding also carries its lifecycle state and the server's `review` (src/platform/routes/explore-findings.ts): the
+ * Phase 5 (U1): each finding also carries its lifecycle state and the server's `review` (src/platform/findings/explore-routes.ts): the
  * status label (findings/score.ts `label`, never "Confirmed" below high confidence), severity and confidence apart, reproduction, steps
  * and the likely cause with its label. The page only orders and shows them: Confirmed first by severity, then the ones a person must
  * review, then the rest folded by state.
@@ -34,7 +34,7 @@ export type Severity = "critical" | "high" | "medium" | "low";
 /** A lifecycle state (src/engine/findings/lifecycle.ts FINDING_STATES). */
 export type FindingState = string;
 
-/** What the results card shows of a finding, worked out on the server (routes/explore-findings.ts reviewOf). */
+/** What the results card shows of a finding, worked out on the server (findings/explore-routes.ts reviewOf). */
 export interface FindingReview {
     label: string;
     severity: Severity;
@@ -69,7 +69,7 @@ export interface FindingReview {
     fixCheckJobId?: string | null;
 }
 
-/** One stored finding (src/platform/candidate-finding-store.ts CandidateFindingRecord). */
+/** One stored finding (src/platform/findings/candidate-finding-store.ts CandidateFindingRecord). */
 export interface FindingRecord {
     id: string;
     testId: string | null;
@@ -161,7 +161,7 @@ export function findingSections(list: readonly FindingRecord[]): { confirmed: Fi
     };
 }
 
-/** States a finding can be filed as an issue from (routes/integrations.ts FILABLE). */
+/** States a finding can be filed as an issue from (issues/routes.ts FILABLE). */
 const FILABLE: readonly FindingState[] = ["confirmed", "classified", "needs_manual_review"];
 
 /** States a fix is checked from (findings/regression-service.ts FIX_STATES): a bug a person or the engine stands behind. */

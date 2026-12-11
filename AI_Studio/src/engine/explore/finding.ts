@@ -1,6 +1,6 @@
 /**
  * The candidate finding (testing-engine Phase 3, spec §3, plan Decisions 4 and 9): what a captured defect carries in its test's
- * `meta.finding`, and what the platform stores in `candidate_findings` (platform/candidate-finding-store.ts). Built by the engine
+ * `meta.finding`, and what the platform stores in `candidate_findings` (platform/findings/candidate-finding-store.ts). Built by the engine
  * (orchestrator defect branch), parsed again by the platform before it is stored, so the parse here is the boundary: strict objects,
  * capped lists, and every free text redacted (shared/redact-text.ts) and cut.
  *

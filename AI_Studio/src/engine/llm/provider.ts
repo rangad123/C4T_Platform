@@ -329,7 +329,7 @@ export function describeFallbacks(cfg: Config, entries: ReadonlyArray<{ provider
 }
 
 /**
- * Where the fallback list comes from. The platform installs the Settings value (platform/llm-health.ts); `undefined` from it means
+ * Where the fallback list comes from. The platform installs the Settings value (platform/ai/llm-health.ts); `undefined` from it means
  * "nobody set one in the app", and LLM_FALLBACK_MODELS from the environment is used.
  */
 let fallbackSource: (() => string[] | undefined) | undefined;
@@ -376,13 +376,13 @@ export interface CreateClientOptions {
     /** Address for every provider (tests point it at a local fake provider). Default: LLM_BASE_URL for custom endpoints only. */
     baseURLFor?: (provider: LlmProviderId) => string | undefined;
     /**
-     * A key that is not the server's (a person's or an organisational AI key, platform/ai-config.ts): `id` keeps its failures from pausing the
+     * A key that is not the server's (a person's or an organisational AI key, platform/ai/config.ts): `id` keeps its failures from pausing the
      * provider for everyone else, and resilience.ts says the rest. Such a client is built with `fallbacks: []`.
      */
     ownKey?: OwnKeyHandling & { id: string };
     /** After this client's own models, the chain of these settings: a managed project's configuration, then the server's key. */
     thenServer?: Config;
-    /** The `fetch` of this client's own models (an AI configuration's: no redirects, address checked at connection; platform/guarded-fetch.ts). */
+    /** The `fetch` of this client's own models (an AI configuration's: no redirects, address checked at connection; platform/http/guarded-fetch.ts). */
     fetch?: typeof fetch;
 }
 

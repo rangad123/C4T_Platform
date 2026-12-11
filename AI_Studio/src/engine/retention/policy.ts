@@ -1,6 +1,6 @@
 /**
  * Retention policy: how long a project keeps the files a run leaves behind (screenshots, recordings, traces, recorded
- * network calls). Pure: no I/O, no clock. The platform applies it (platform/retention-runner.ts).
+ * network calls). Pure: no I/O, no clock. The platform applies it (platform/retention/runner.ts).
  *
  * The two periods: `keepFailedDays` is how long the files of runs that did not pass are kept (traces,
  * recordings, screenshots, evidence), 7 days by default; `keepDays` is how long the files of passed runs are kept (their evidence

@@ -25,7 +25,7 @@ import { REPO_ROOT, type Config } from "../../../config.js";
 import { unavailableLlmClient, type LlmClient } from "../../../engine/llm/provider.js";
 import { KNOWN_BUG_FIXED } from "../../../engine/validation/runner.js";
 import { REGRESSION_SUITE, STILL_REPRODUCES } from "../../../platform/findings/regression-service.js";
-import { SuiteStore } from "../../../platform/suite-store.js";
+import { SuiteStore } from "../../../platform/runs/suite-store.js";
 import { ok, type PlatformClient } from "../../client.js";
 import { BenchAppHost, benchApp } from "../apps.js";
 import { startFakeGithub } from "../../../../tests/fixtures/fake-github.js";

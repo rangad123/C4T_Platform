@@ -188,7 +188,7 @@ type StepMember<A extends string> = Extract<(typeof StepSchema.options)[number],
 const stepOf = <A extends "request" | "assertResponse">(action: A) => StepSchema.options.find((o) => o.shape.action.value === action)! as StepMember<A>;
 /**
  * An API test's steps (requests and response checks), defined and validated by StepSchema's own members. The repair answer asks for these
- * only: with every step kind the schema had 437 optional parameters and Anthropic refuses more than 24 (tests/llm-schema-limits-unit.test.ts).
+ * only: with every step kind the schema had 437 optional parameters and Anthropic refuses more than 24 (tests/engine/llm/llm-schema-limits-unit.test.ts).
  */
 const ApiStepSchema = z.discriminatedUnion("action", [stepOf("request"), stepOf("assertResponse")]);
 /**

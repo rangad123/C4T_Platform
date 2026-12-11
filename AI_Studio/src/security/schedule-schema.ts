@@ -1,5 +1,5 @@
 /** The table of scheduled passive assessments (schedules.ts). No imports, so store.ts can create it without an import cycle. */
-import type { Db } from "../platform/db.js";
+import type { Db } from "../platform/db/db.js";
 
 export const SECURITY_SCHEDULE_MIGRATION = `
 CREATE TABLE IF NOT EXISTS security_schedules (

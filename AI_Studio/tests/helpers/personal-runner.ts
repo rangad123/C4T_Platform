@@ -4,12 +4,12 @@
  * started there is that runner's). Private addresses are switched on (the stand-in applications of the tests listen on 127.0.0.1), and
  * code scripts on.
  */
-import { getAgentServices } from "../../src/platform/agent-services.js";
-import { OPEN_OWNER_ID } from "../../src/platform/agent-store.js";
+import { getAgentServices } from "../../src/platform/runners/agent-services.js";
+import { OPEN_OWNER_ID } from "../../src/platform/runners/agent-store.js";
 import type { Platform } from "../../src/platform/bootstrap.js";
 import { randomUUID } from "node:crypto";
-import { secretBoxOf } from "../../src/platform/ai-config.js";
-import { UserStore } from "../../src/platform/user-store.js";
+import { secretBoxOf } from "../../src/platform/ai/config.js";
+import { UserStore } from "../../src/platform/auth/user-store.js";
 
 let defaultOwner: string | undefined;
 

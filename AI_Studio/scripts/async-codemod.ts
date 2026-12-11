@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const KEEP_SYNC_FILES = new Set(["src/platform/db.ts", "src/platform/sql.ts", "src/platform/sql-dialect.ts"]);
+const KEEP_SYNC_FILES = new Set(["src/platform/db/db.ts", "src/platform/db/sql.ts", "src/platform/db/sql-dialect.ts"]);
 /** Run while a database opens: schema helpers. */
 const KEEP_SYNC_FUNCTIONS = /^(ensure|add\w*Columns$|repair|migrate|open|applyMigrations|createSchema)/;
 const SYNC_ARRAY_METHODS = new Set(["filter", "some", "every", "find", "findIndex", "findLast", "flatMap", "forEach", "sort", "reduce", "reduceRight", "toSorted"]);

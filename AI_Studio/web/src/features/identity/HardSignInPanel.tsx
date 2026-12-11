@@ -261,7 +261,7 @@ function MailboxCard({ projectId, mailbox, reload }: { projectId: string; mailbo
     const [password, setPassword] = useState("");
     const [address, setAddress] = useState("");
     const [busy, setBusy] = useState(false);
-    // The saved password is only sent to the server it was entered for (routes/hard-signin.ts): another host or port, or TLS turned
+    // The saved password is only sent to the server it was entered for (environments/hard-signin-routes.ts): another host or port, or TLS turned
     // off, needs it again, so the form says so by the field instead of offering to keep it.
     const saved = mailbox?.kind === "imap" ? mailbox.imap : undefined;
     const keepsPassword = Boolean(saved?.hasPassword) && saved!.host.toLowerCase() === host.trim().replace(/^\[|\]$/g, "").toLowerCase() && saved!.port === (Number(port) || 993) && (tls || !saved!.tls);

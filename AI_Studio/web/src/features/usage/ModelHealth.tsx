@@ -4,7 +4,7 @@ import { Badge, Button, Callout, Skeleton } from "../../components/ui";
 import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 
-/** GET /api/llm/health (platform/llm-health.ts). */
+/** GET /api/llm/health (platform/ai/llm-health.ts). */
 interface FallbackModel {
     provider: string;
     model: string;

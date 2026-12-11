@@ -1,5 +1,5 @@
 import { env } from '@/lib/env'
-import type { SidebarSection } from '@/components/admin/Sidebar'
+import type { SidebarSection } from '@/components/admin/shell/Sidebar'
 import { ROLE_HOME, type SessionUser } from '@/lib/api/types'
 
 /**

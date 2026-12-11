@@ -42,7 +42,7 @@ export const issueKey = (i: Pick<RawIssue, "kind" | "selector">) => `${i.kind}|$
 /**
  * Self-contained: runs in the page (no closures over Node values). Its helpers are written `const [f] = [(…) => …]`, never `const f = …`
  * or `function f`: the platform and the runner load the engine through tsx, which wraps a named helper in a `__name(…)` call the page
- * does not have, and every check then stops with "__name is not defined" (tests/page-scripts-under-tsx.test.ts). Same in inventory below,
+ * does not have, and every check then stops with "__name is not defined" (tests/ci/page-scripts-under-tsx.test.ts). Same in inventory below,
  * breakpoints.ts and settle.ts.
  */
 function inPageMeasure(opts: MeasureOptions): RawIssue[] {

@@ -37,7 +37,7 @@ by running the benchmark with `BENCH_LOGIN=js`.
 Every response carries standard hardening, and the pages keep to it: a Content-Security-Policy (`default-src 'self'`, `script-src
 'self'` with no inline script, `style-src 'self' 'unsafe-inline'`, `frame-ancestors 'none'`, `form-action 'self'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy:
 strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`; the session cookie is
-`HttpOnly; SameSite=Lax` (no `Secure`: plain http on loopback); no version banners, no CORS headers. `tests/bench-clean.test.ts`
+`HttpOnly; SameSite=Lax` (no `Secure`: plain http on loopback); no version banners, no CORS headers. `tests/eval/bench-clean.test.ts`
 ("clean variant: no check-family finding") runs the engine's own passive security checks (the exact helper generated scripts carry) and
 its generated page health checks under Playwright against both clean applications and requires zero findings, so a check-family finding
 in a benchmark run is either caused by a seeded defect or counted as a false positive.
@@ -91,13 +91,13 @@ and step skipping need data-changing actions the pipeline does not plan by defau
 
 Each defect has a verifier in `src/eval/bench/verify/index.ts`: plain HTTP against the running application, no model, no browser, no
 knowledge of the code, following the catalogue's reproduction steps. It answers "defective behaviour present" or "correct behaviour
-seen". `tests/bench-verify.test.ts` proves, for both applications:
+seen". `tests/eval/bench-verify.test.ts` proves, for both applications:
 - with `none`, every verifier sees the correct behaviour;
 - with `all`, every verifier sees its defect;
 - with one defect switched on alone, its verifier fires and **no other verifier of that application does** — so a finding that fails
   with exactly one defect on can be pinned to that defect.
 
-`tests/bench-apps.test.ts` proves the reset rules, the hidden catalogue, loopback-only listening, and that the main journeys work in a
+`tests/eval/bench-apps.test.ts` proves the reset rules, the hidden catalogue, loopback-only listening, and that the main journeys work in a
 real browser (sign in, cart, quantity limit message, checkout with an address, order history; notes, title message, sharing, admin page
 refused), because the engine drives the pages, not only the API.
 
@@ -184,7 +184,7 @@ and a scripted stop-and-resume authors no idea twice).
 
 ## Metrics
 
-Pure functions in `src/eval/bench/metrics.ts`, unit-tested in `tests/bench-metrics-unit.test.ts`. Counts are summed over the apps and every
+Pure functions in `src/eval/bench/metrics.ts`, unit-tested in `tests/eval/bench-metrics-unit.test.ts`. Counts are summed over the apps and every
 rate is recomputed from the sums (rates are never averaged). A rate with a denominator of 0 is reported as "not measured", never as 0.
 
 | Finding category | Rule (replays only) |

@@ -23,7 +23,7 @@ services:
     volumes:
       - platform-data:/data
       - platform-backups:/backups
-      # Windows runner installer built on a Windows computer (optional; see docs/features/runner-installer.md). Uncomment both lines:
+      # Windows runner installer built on a Windows computer (optional; see docs/features/runners/runner-installer.md). Uncomment both lines:
       # - ./runner-installer:/app/runner-installer:ro
     # environment: RUNNER_INSTALLER_DIR: /app/runner-installer   (add to the environment list above together with the volume)
     # Not published to the internet: only Caddy reaches it.

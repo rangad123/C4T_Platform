@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import { EVIDENCE_MAX_CONSOLE, EVIDENCE_MAX_REQUESTS, EVIDENCE_MAX_TEXT, loadEvidenceRuntime } from "./capture.js";
-import { maskText } from "../../platform/redact-text.js";
+import { maskText } from "../../platform/secrets/redact-text.js";
 import { runSecretValues, type RunSecretsEnv } from "./secret-policy.js";
 
 /** The stored file may not be larger than this (it is far below it unless every console line is huge). */

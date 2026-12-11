@@ -6,7 +6,7 @@ import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 import { useHere } from "../auth/project-access";
 
-/** GET /api/projects/:id/db-probe (routes/db-probe.ts): the token itself is never sent back. */
+/** GET /api/projects/:id/db-probe (environments/db-probe-routes.ts): the token itself is never sent back. */
 export interface DbProbeSetting {
     enabled: boolean;
     url: string;
@@ -14,7 +14,7 @@ export interface DbProbeSetting {
 }
 
 /**
- * Settings, Test data: database checks through the customer's own database probe (docs/features/database-checks.md). Off by default.
+ * Settings, Test data: database checks through the customer's own database probe (docs/features/checks/database-checks.md). Off by default.
  * Three fields: the switch, the probe's address and its token. The token is write-only: once saved, the field stays empty and says so.
  */
 export function DbProbeCard({ projectId }: { projectId: string }) {

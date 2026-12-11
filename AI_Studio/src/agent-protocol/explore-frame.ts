@@ -1,5 +1,5 @@
 /**
- * "Watch live" for an exploration on a runner (POST /api/agent/tasks/:id/explore/frame; docs/features/ux-explorer-view.md).
+ * "Watch live" for an exploration on a runner (POST /api/agent/tasks/:id/explore/frame; docs/features/exploration/ux-explorer-view.md).
  *
  * The runner asks every couple of seconds whether anyone is watching (a body without `frame`, no picture taken), and only while the answer is
  * `watched: true` does it take pictures and send them here, at most one a second. The platform keeps the latest one in memory (frame-hub.ts).

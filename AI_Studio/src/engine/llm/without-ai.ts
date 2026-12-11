@@ -1,5 +1,5 @@
 /**
- * The two "no AI where it is not needed" savings (docs/features/repair-and-reuse-without-ai.md) and their switches:
+ * The two "no AI where it is not needed" savings (docs/features/ai/repair-and-reuse-without-ai.md) and their switches:
  *   - repair without AI first (`LLM_DETERMINISTIC_REPAIR`): a test that could not find its element is tried with fixes worked out by plain
  *     comparison (the shared element's other locators, the same role and name, the same text, the element's own attributes); the model is
  *     asked only when none of them makes the test pass;
@@ -43,6 +43,6 @@ export function withoutAiSetting(cfg: Partial<Pick<Config, "LLM_DETERMINISTIC_RE
 export const deterministicRepairOn = (cfg: Partial<Config> | undefined): boolean => withoutAiSetting(cfg ?? {}, "deterministicRepair").enabled;
 export const explorationReuseOn = (cfg: Partial<Config> | undefined): boolean => withoutAiSetting(cfg ?? {}, "explorationReuse").enabled;
 
-/** Job event kinds the savings write; the usage answer counts them (platform/routes/usage.ts). */
+/** Job event kinds the savings write; the usage answer counts them (platform/ai/usage-routes.ts). */
 export const EVENT_REPAIRED_WITHOUT_AI = "repaired_without_ai";
 export const EVENT_PAGES_REUSED = "understanding_reused";

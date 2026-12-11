@@ -9,7 +9,7 @@ import { draftNameProblem, moveScript, requirementPlanLine, type RequirementSuit
 import { NO_AI_KEY } from "../aiconfig/aiconfig";
 
 /**
- * "Generate suites" on the Test suites page (src/platform/routes/suites.ts): by requirement (no AI; it says what it will make before it
+ * "Generate suites" on the Test suites page (src/platform/runs/suites-routes.ts): by requirement (no AI; it says what it will make before it
  * makes anything) and using AI (the AI proposes suites, the person edits and approves them, and only then are they saved).
  */
 

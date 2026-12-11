@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import { requireRole } from '@/lib/auth/session'
 import { serverFetchOrNull, serverFetchPage } from '@/lib/api/server'
-import { Topbar } from '@/components/admin/Topbar'
+import { Topbar } from '@/components/admin/shell/Topbar'
 import { Avatar } from '@/components/admin/Avatar'
 import { Card, CardGrid } from '@/components/admin/Card'
 import { ActivityFeed, type ActivityItem } from '@/components/admin/ActivityFeed'

@@ -31,7 +31,7 @@ repository has no LICENSE file and names no copyright holder, those parts were w
 callers and types, without its source, and nothing of it is redistributed.
 
 Ideas it was read for, which carry no licence obligation, are acknowledged here: a per-site knowledge base that later
-runs start from (`src/engine/memory/*`, `src/platform/memory-store.ts`), framing the site analysis and the test plan
+runs start from (`src/engine/memory/*`, `src/platform/knowledge/memory-store.ts`), framing the site analysis and the test plan
 around a QA engineer's view of the whole site (`src/engine/understanding/analyzer.ts`, `src/engine/planning/planner.ts`),
 an application model of pages, elements, APIs and flows (`src/engine/understanding/app-model.ts`), and reading the
 test-case and API pages some practice sites publish (`src/engine/discovery/docs.ts`).
@@ -47,8 +47,8 @@ test-case and API pages some practice sites publish (`src/engine/discovery/docs.
 
 | `src/engine/compliance/controls.ts` | **Ported** the control library from `compliance.py` (21 controls: NIST 800-53, HIPAA, ISO 27001, their keywords and method filters) | Generated from the upstream definitions into TypeScript data |
 | `src/engine/compliance/map.ts` | The mapping rule (method filter + path/tag keywords) of `ControlMapper` | Whole-word matching instead of substring, path parameters ignored, web tests supported, coverage statuses derived from validation results |
-| `src/engine/environments/*`, `src/platform/environments-store.ts`, `src/platform/environment-run.ts` | **Ported** the idea of `env_manager.py`: named environments (dev / staging / production) with variables and a read-only "production" mode that blocks destructive tests | Stored per project in SQLite (not YAML files); secrets encrypted and write-only; production needs an explicit confirmation per run; results kept per environment next to (never instead of) a test's main result |
-| `src/engine/testdata/dataset.ts`, `src/platform/environments-store.ts` (data sets) | **Ported** the idea of `data_manager.py`: test data loaded from files (YAML / JSON) with validation and warnings | CSV, JSON and YAML (Excel not supported); validated tables with limits; rows rendered as one test each with the data embedded in the script |
+| `src/engine/environments/*`, `src/platform/environments/store.ts`, `src/platform/environments/run.ts` | **Ported** the idea of `env_manager.py`: named environments (dev / staging / production) with variables and a read-only "production" mode that blocks destructive tests | Stored per project in SQLite (not YAML files); secrets encrypted and write-only; production needs an explicit confirmation per run; results kept per environment next to (never instead of) a test's main result |
+| `src/engine/testdata/dataset.ts`, `src/platform/environments/store.ts` (data sets) | **Ported** the idea of `data_manager.py`: test data loaded from files (YAML / JSON) with validation and warnings | CSV, JSON and YAML (Excel not supported); validated tables with limits; rows rendered as one test each with the data embedded in the script |
 
 The tool's pytest generation, mock-AI fallback and CLI are **not** used.
 
@@ -109,7 +109,7 @@ Copyright notices to retain:
 
 `src/security/scanners/` can run four external security tools as separate processes or services. **No code from any of them is copied,
 vendored, linked or bundled here**, and none of them is installed by this project or distributed with it: the platform only starts a tool
-an administrator has installed and named in `SECURITY_SCANNERS` (see [docs/features/security-scanners.md](docs/features/security-scanners.md)).
+an administrator has installed and named in `SECURITY_SCANNERS` (see [docs/features/security/security-scanners.md](docs/features/security/security-scanners.md)).
 Each keeps its own licence and its own copyright holders, and is governed by its own terms as installed by whoever installed it:
 
 | Tool | Licence | How it is used |
@@ -120,9 +120,9 @@ Each keeps its own licence and its own copyright holders, and is governed by its
 | [Promptfoo](https://www.promptfoo.dev/) | MIT (some optional packages Apache-2.0) | The command is started as a process against a configured AI interface |
 
 What was reused is their **public interfaces** - command-line flags, output formats and API endpoints - which is interoperability, not reuse of
-code. `docs/features/security-scanners.md` records which of them were actually run against the fixture application while this feature was
+code. `docs/features/security/security-scanners.md` records which of them were actually run against the fixture application while this feature was
 built (Nuclei, Schemathesis and Promptfoo were; ZAP was not, and its adapter is untested against a live daemon).
 
 Frameworks that were considered and **not** used - Strix, PyRIT and garak - are not installed, required, called, or integrated in any
 form, so no licence obligation arises from them. The reason for each is recorded in
-[docs/features/security-scanners.md](docs/features/security-scanners.md#other-ai-frameworks-considered-and-not-used).
+[docs/features/security/security-scanners.md](docs/features/security/security-scanners.md#other-ai-frameworks-considered-and-not-used).

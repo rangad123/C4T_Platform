@@ -1,6 +1,6 @@
 /**
  * Company networks: proxies and company certificates. Shared by the runner (src/agent/net.ts) and the platform server
- * (src/platform/outbound-network.ts).
+ * (src/platform/http/outbound-network.ts).
  *
  * Built only on what Node.js itself offers, no proxy library: `http.setGlobalProxyFromEnv` (Node 24.14+) sends `fetch` and
  * `http(s).request` through the proxy, `tls.getCACertificates` / `tls.setDefaultCACertificates` (Node 24.5+) add the computer's own
