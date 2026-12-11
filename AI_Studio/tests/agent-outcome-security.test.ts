@@ -286,6 +286,56 @@ describe("the Security Testing Agent's outcome", () => {
         expect(ws.body.agents.find((a: any) => a.id === "security").headline).toBe("2 critical, 1 high, 1 medium, 1 access problem not verified yet, 2 of 9 checks passed");
     });
 
+    // The functional checks the Security agent now makes itself (a sign-in secret in an API answer, a stated sign-in limit): behaviour
+    // results depend on the data, so they count only once verified, as access results do.
+    it("counts its behaviour problems only once verified", async () => {
+        const repo = platform.repo;
+        const hp = repo.createProject({ name: "Behaviour shop", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(hp, ["security"] as never, "test");
+        const appId = repo.createApplication(hp, "http://127.0.0.1:6536", { ...DEFAULT_JOB_OPTIONS });
+        const suite = repo.getOrCreateSuite(hp, "General", "general");
+        const j = (await repo.createJob(hp, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "security" } as never)).id;
+        const secret = spec("API-001", "GET /api/profile returns no password or other sign-in secret", [
+            { action: "request", method: "GET", path: "/api/profile", auth: "default", description: "Read /api/profile signed in" },
+            { action: "assertResponse", check: "jsonType", path: "password", expected: "undefined", description: "The answer holds no “password”" },
+        ]);
+        const limit = spec("API-002", "Sign-in is limited after 5 failed attempts", [
+            { action: "request", method: "POST", path: "/api/login", auth: "none", description: "Sign-in attempt 6" },
+            { action: "assertResponse", check: "status", expected: 429, description: "After 5 failed sign-ins the next one is refused" },
+        ]);
+        const add = (s: typeof secret, reason: string) => {
+            const id = repo.insertTest({ projectId: hp, suiteId: suite, jobId: j, spec: s, framework: "playwright-api", validationStatus: "NEEDS_REVIEW", meta: { security: "functional" } });
+            repo.updateTest(id, { reason });
+            return id;
+        };
+        const secretId = add(secret, "The answer holds “password”.");
+        const limitId = add(limit, "Expected status 429, got 401.");
+        repo.setJobStatus(j, "COMPLETED");
+        const store = new CandidateFindingStore(platform.sql);
+        const open = async (testId: string, s: typeof secret, error: string) => {
+            const f = (await store.upsert({ projectId: hp, jobId: j, testId, finding: executionFinding({ id: testId, title: s.title, spec: s }, failed(error)) })).finding;
+            await store.transition(hp, f.id, { to: "verification_pending", by: "engine" });
+            return f.id;
+        };
+        const secretFinding = await open(secretId, secret, "The answer holds “password”.");
+        await open(limitId, limit, "Expected status 429, got 401.");
+
+        const before = (await call(`/api/projects/${hp}/workspace/security/outcome`)).body;
+        expect(before.checks.map((c: any) => [c.testKey, c.area, c.layer, c.result])).toEqual([
+            ["API-001", "behaviour", "api", "problem"],
+            ["API-002", "behaviour", "api", "problem"],
+        ]);
+        expect(before.counts).toEqual({ critical: 0, high: 0, medium: 0, low: 0, notVerified: 2 });
+        expect(before.findings).toEqual([]);
+
+        const attempt = { outcome: "failed", failedStep: 1, check: "jsonType", error: "The answer holds “password”." };
+        await store.transition(hp, secretFinding, { to: "reproduced", by: "engine", set: { severity: "critical", attempts: [attempt, attempt, attempt] } });
+        await store.transition(hp, secretFinding, { to: "confirmed", by: "person", reason: "Seen it myself." });
+        const after = (await call(`/api/projects/${hp}/workspace/security/outcome`)).body;
+        expect(after.counts).toEqual({ critical: 1, high: 0, medium: 0, low: 0, notVerified: 1 });
+        expect(after.findings.map((f: any) => [f.testKey, f.area, f.severity])).toEqual([["API-001", "behaviour", "critical"]]);
+    });
+
     // Owner 2026-11-26: the Security agent also tests the API. Its API access checks sit beside the page ones, each saying which it is.
     it("tells its API access checks from its page ones", async () => {
         const repo = platform.repo;

@@ -5,15 +5,20 @@
 import type { Row } from "../db.js";
 import type { Sql } from "../sql.js";
 import { matchFactsOf } from "./analyse.js";
-
-import { compareVerdicts, scoreDeterministic, type Verdict } from "./score.js";
-import { bugInputOf, type BugDetail } from "./store.js";
+import { NORMALISER_VERSION, type ReportFacts } from "./extract.js";
+import { compareVerdicts, scoreDeterministic, type MatchFacts, type Verdict } from "./score.js";
+import { bugInputOf, parseJson, type BugDetail } from "./store.js";
 import { bugRef, type BugStatus } from "./types.js";
 
 export const SEEN_ELSEWHERE_MAX = 10;
 /** The newest bugs of the other projects that are compared; a page view stays quick in a large organisation. */
-// shortcut: facts are re-read from up to 5000 other bugs on every bug-page view (about 1 s in a large organisation); read the stored profile_json instead once organisations reach thousands of triage bugs.
 const CANDIDATES_MAX = 5000;
+
+/** The facts the last analysis stored (profile_json) while the text is unchanged since; read from the text only for a bug not analysed as it is. */
+function factsOf(r: Row): MatchFacts {
+    const stored = r.analysed_hash != null && r.analysed_hash === r.content_hash ? parseJson<ReportFacts | null>(r.profile_json, null) : null;
+    return matchFactsOf(bugInputOf(r), stored?.version === NORMALISER_VERSION ? stored : undefined);
+}
 
 /** `visible`: the projects the person may see (null: all of them, as the project list reads it). */
 export async function seenElsewhere(sql: Sql, projectId: string, bug: Row, visible: { has(id: string): boolean } | null): Promise<BugDetail["seenElsewhere"]> {
@@ -34,7 +39,7 @@ export async function seenElsewhere(sql: Sql, projectId: string, bug: Row, visib
     const hits: Verdict[] = [];
     for (const r of rows) {
         // A duplicate link never crosses projects; only the technical facts count here.
-        const v = scoreDeterministic({ ...mine, duplicateOfId: null }, { ...matchFactsOf(bugInputOf(r)), duplicateOfId: null });
+        const v = scoreDeterministic({ ...mine, duplicateOfId: null }, { ...factsOf(r), duplicateOfId: null });
         if (v && (v.kind === "exact" || v.kind === "likely" || v.signals.some((s) => s.signal === "errorSignature"))) hits.push(v);
     }
     return hits

@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { parseRequirementsDeterministic } from "../src/engine/requirements/parse.js";
 import { accessControlOf } from "../src/platform/auth/access.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
@@ -212,8 +213,11 @@ describe("saving what the agents need", () => {
         expect((await as("t-cora", "POST", `/api/projects/${rid}/test-generation`, { url: SITE, plan: true })).status).toBe(202);
         const o = latestJob(rid).options;
         expect(o.requirementsName).toBe("The project's requirements");
-        expect(o.requirementsText).toContain("REQ-1: Visitors can search the catalogue Acceptance criteria: Results show within two seconds");
-        expect(o.requirementsText).toContain("REQ-2: Visitors can pay by card Visa and Mastercard.");
+        // In the stored form: read back as they are, the references as ids (requirements/parse.ts storedRequirements).
+        expect(parseRequirementsDeterministic(o.requirementsText!).map((r) => [r.id, r.text])).toEqual([
+            ["REQ-1", "Visitors can search the catalogue Acceptance criteria: Results show within two seconds"],
+            ["REQ-2", "Visitors can pay by card: Visa and Mastercard."],
+        ]);
         expect(o.requirementsText).not.toContain("A draft idea");
         // The application row keeps the settings, not the (possibly large) text.
         expect(JSON.stringify(applicationOf(rid).config)).not.toContain("Visitors can search");

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { RATE_LIMIT_MAX_ATTEMPTS, rateLimitSpec, sensitiveFieldSpecs, sensitiveFields, statedSignInLimit, storedInjectionSpec } from "../src/engine/security/functional.js";
+import { RATE_LIMIT_MAX_ATTEMPTS, SENSITIVE_READS_MAX, rateLimitSpec, readAnswers, sensitiveFieldSpecs, sensitiveFields, statedSignInLimit, storedInjectionSpec } from "../src/engine/security/functional.js";
 import type { Step } from "../src/engine/spec/schema.js";
 import type { CapturedCall } from "../src/engine/web/correlation.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
@@ -54,6 +54,22 @@ describe("sensitive fields in captured answers", () => {
         expect(specs[0]!.steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "jsonType", path: "password", expected: "undefined", source: "8.6" }));
         expect(sensitiveFieldSpecs([{ method: "GET", path: "/api/me", fields: ["password"], status: 200, shape: "object" }])[0]!.source).toEqual({ origin: "security-check" });
     });
+    it("the Security agent reads the answers itself: GET only, never a sign-out, people first, at most the cap, JSON answers only", async () => {
+        const sent: string[] = [];
+        const answers: Record<string, unknown> = { "/api/profile": { name: "Alice", password: "Password1!" }, "/api/notes": [{ id: 1 }] };
+        const http = { send: async (method: string, path: string) => (sent.push(`${method} ${path}`), { status: 200, json: answers[path] }) };
+        const many = Array.from({ length: SENSITIVE_READS_MAX + 5 }, (_, i) => `/api/items/${i}`);
+        const calls = await readAnswers(http, ["/api/notes", "/api/logout", "/auth/sign-out", ...many, "/api/profile", "/api/profile"]);
+        expect(sent).toHaveLength(SENSITIVE_READS_MAX);
+        expect(sent.every((s) => s.startsWith("GET "))).toBe(true);
+        expect(sent.some((s) => /logout|sign-out/.test(s))).toBe(false);
+        expect(sent[0]).toBe("GET /api/profile");
+        // Only answers that are JSON are kept; the hit then becomes the same saved test as one captured while writing.
+        expect(calls.map((c) => c.path)).toEqual(["/api/profile", "/api/notes"]);
+        expect(sensitiveFields(calls)).toEqual([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200, shape: "object" }]);
+        // An answer that cannot be read is no verdict.
+        expect(await readAnswers({ send: async () => Promise.reject(new Error("refused")) }, ["/api/me"])).toEqual([]);
+    });
 });
 
 const signInApis = [
@@ -87,6 +103,16 @@ describe("rate limit: only from a stated limit, bounded, on a throwaway account"
         expect(signIns.slice(0, 5).every((s) => s.body!.password !== steps[0]!.body!.password)).toBe(true);
         expect(steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "status", expected: 429, source: "2.14" }));
         expect(JSON.stringify(spec)).not.toMatch(/credentials\.|"auth":"default"/);
+    });
+    it("in the Security agent's run, only a sign-in the application itself called is tried, never one the document merely lists", () => {
+        expect(rateLimitSpec({ apis: signInApis, requirements: [R_214], gate: true, calledOnly: true })).toEqual({ skipped: expect.stringMatching(/not seen calling a sign-in endpoint/) });
+        const named = signInApis.map((a) => (a.path === "/api/login" ? { ...a, source: "documentation" as const, usedIn: ["/docs/api"] } : a));
+        expect(rateLimitSpec({ apis: named, requirements: [R_214], gate: true, calledOnly: true }).spec).toBeUndefined();
+        const called = signInApis.map((a) => (a.path === "/api/login" ? { ...a, source: "openapi" as const, usedIn: ["/login"] } : a));
+        const { spec } = rateLimitSpec({ apis: called, requirements: [R_214], gate: true, calledOnly: true });
+        expect((spec!.steps as Array<Step & { path?: string }>).filter((s) => s.action === "request" && s.path === "/api/login")).toHaveLength(6);
+        // The gate still holds there.
+        expect(rateLimitSpec({ apis: called, requirements: [R_214], gate: false, calledOnly: true }).spec).toBeUndefined();
     });
     it("sends sign-in attempts only to the application's own paths: a documented path written //host is never used", () => {
         const offHost = signInApis.map((a) => (a.path === "/api/login" ? { ...a, path: "//other-host.example/login" } : a.path === "/api/register" ? { ...a, path: "//other-host.example/register" } : a));

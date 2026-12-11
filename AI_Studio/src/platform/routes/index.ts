@@ -18,6 +18,7 @@ import { registerKnowledgeRoutes } from "./knowledge.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge.js";
 import { registerExploreFindingRoutes } from "./explore-findings.js";
 import { registerFindingRoutes } from "./findings.js";
+import { registerLayoutDismissRoutes } from "./layout-dismiss.js";
 import { registerCaseOutcomeRoutes } from "./case-outcome.js";
 import { registerAgentWorkspaceRoutes } from "./agent-workspace.js";
 import { registerPreflightRoutes } from "./preflight.js";
@@ -88,6 +89,7 @@ import { registerTriageRoutes } from "./triage.js";
 import { registerNotificationRoutes } from "./notifications.js";
 import { registerTriageJiraRoutes } from "./triage-jira.js";
 import { registerTriageRunRoutes } from "./triage-runs.js";
+import { registerAzureDevOpsRoutes } from "./azure-devops.js";
 import { registerSecurityRoutes } from "../../security/routes/index.js";
 
 export type { RouteCtx } from "./types.js";
@@ -126,6 +128,7 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerExploreFindingRoutes(ctx);
     // One findings list with the lifecycle, security findings read only (routes/findings.ts, testing-engine Phase 5).
     registerFindingRoutes(ctx);
+    registerLayoutDismissRoutes(ctx);
     registerSentryRoutes(ctx);
     // A project's code repository on GitHub, for change-aware testing (routes/code-host.ts, Phase 6).
     registerCodeHostRoutes(ctx);
@@ -211,6 +214,8 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerTriageJiraRoutes(ctx);
     // Bug Triage: the AI run (routes/triage-runs.ts).
     registerTriageRunRoutes(ctx);
+    // Azure DevOps bug triage: connections and the service hook (routes/azure-devops.ts).
+    registerAzureDevOpsRoutes(ctx);
     // Repair without AI first and exploration reuse, Settings, AI model (platform/without-ai-settings.ts, docs/features/repair-and-reuse-without-ai.md).
     registerWithoutAiRoutes(ctx);
     // Downloadable "set up the Android emulator" script, Settings, Mobile testing (platform/emulator-setup.ts, docs/features/emulator-setup.md).

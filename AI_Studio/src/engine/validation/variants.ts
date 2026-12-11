@@ -21,6 +21,7 @@ import type { RenderContext } from "../generators/index.js";
 import { localExecutor, renderWithAdapter, type ScriptExecutor } from "../frameworks/index.js";
 import type { GenerationSink, GenerationSummary, TestHandle } from "../orchestrator.js";
 import type { TestSpec } from "../spec/schema.js";
+import { isTimingSpec } from "../performance/specs.js";
 import { hasScreenshotStep } from "../visual/baseline.js";
 import type { RunEnv, RunnerProject, ScriptRun } from "./runner.js";
 import { laneRounds, sharedLaneCount, testAccountLane } from "./lanes.js";
@@ -183,6 +184,8 @@ export function variantEligibility(spec: TestSpec, validationStatus: string, opt
     if (validationStatus !== "VALIDATED") return { eligible: false, reason: "It hasn't passed in the main run yet, so there is nothing to compare." };
     if (spec.type === "accessibility" || spec.steps.some((s) => s.action === "assert" && s.check === "a11y")) return { eligible: false, reason: "Accessibility audits are checked once, in the main run." };
     if (isVisualCheck(spec)) return { eligible: false, reason: VISUAL_NOT_REPEATED };
+    // Timed alone in the main run; re-runs beside other variants would only measure the crowd.
+    if (isTimingSpec(spec)) return { eligible: false, reason: "Speed checks are measured once, in the main run." };
     if (spec.type === "security" || spec.tags.some((t) => /^(health|security)$/i.test(t))) return { eligible: false, reason: "Security and health checks don't depend on the browser." };
     return { eligible: true };
 }

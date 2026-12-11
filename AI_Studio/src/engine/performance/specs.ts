@@ -102,8 +102,30 @@ export function performanceFinding(spec: TestSpec, run: ScriptRun): string | und
         if (st.status === "failed" && isStep(spec.steps[st.index])) message = ownMessage(st.error ?? "") ?? message;
     }
     if (!message && run.steps.length === 0 && spec.steps.some(isStep)) message = ownMessage(run.error ?? "");
-    return message ? `${message}\nHow to fix: ${PERFORMANCE_ADVICE}`.slice(0, 2500) : undefined;
+    return message ? `${message}\nHow to fix: ${adviceFor(message)}`.slice(0, 2500) : undefined;
 }
+
+/** The first words of each metric's line in the check's message (checks.ts WORDS). */
+const LINE_OF: Array<[RegExp, keyof typeof PERFORMANCE_ADVICE]> = [
+    [/^- \[\w+\] The server takes /, "ttfb"],
+    [/^- \[\w+\] Nothing is shown /, "fcp"],
+    [/^- \[\w+\] Main content appears /, "lcp"],
+    [/^- \[\w+\] Scripts keep the page /, "tbt"],
+    [/^- \[\w+\] The layout shifts /, "cls"],
+    [/^- \[\w+\] The page downloads /, "weight"],
+    [/^- \[\w+\] The page makes /, "requests"],
+];
+
+/** Advice for the metrics the message names as over budget; all of it when none is recognised. */
+function adviceFor(message: string): string {
+    const lines = message.split("\n");
+    const failed = LINE_OF.filter(([re]) => lines.some((l) => re.test(l))).map(([, m]) => PERFORMANCE_ADVICE[m]);
+    return (failed.length ? failed : Object.values(PERFORMANCE_ADVICE)).join(" ");
+}
+
+/** A test that measures time (page speed, API latency, load): it runs alone, so other tests do not slow its numbers. */
+export const isTimingSpec = (spec: Pick<TestSpec, "steps">): boolean =>
+    spec.steps.some((s) => (s.action === "assert" && s.check === "pageSpeed") || (s.action === "assertResponse" && (s.check === "latency" || s.check === "load")));
 
 /** Worst severity of a page-speed finding reason (undefined if it is not one). */
 export function parsePerformanceReason(reason: string): "high" | "medium" | "low" | undefined {

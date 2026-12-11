@@ -286,6 +286,7 @@ describe("what a run did not test, and a failed test's own answer", () => {
         // The events orchestrator.ts 4b writes, worded as the live run's.
         platform.repo.addEvent(run, { stage: "generation", kind: "api_mutating_skipped", message: "Skipped 24 state-changing endpoints (enable allowMutatingApiTests to include them)" } as never);
         platform.repo.addEvent(run, { stage: "generation", kind: "api_endpoint_skipped", message: "GET /api/live/events is not tested: an event stream that never ends: a request test would only time out, so it is not tested here", data: { endpoint: "GET /api/live/events" } } as never);
+        platform.repo.addEvent(run, { stage: "generation", kind: "api_cases_capped", message: "POST /api/cart: 2 more checks not generated (limit of 6 per call): handles boundary values for \"note\" without a server error; rejects a body missing required field \"qty\"", data: { endpoint: "POST /api/cart" } } as never);
         platform.repo.addEvent(run, { stage: "generation", kind: "api_workflows_generated", message: "3 API workflow tests generated; 6 state-changing workflows skipped" } as never);
         platform.repo.setJobStatus(run, "COMPLETED");
         const spec = TestSpecSchema.parse({
@@ -310,6 +311,7 @@ describe("what a run did not test, and a failed test's own answer", () => {
         expect(o.notTested.map((n: any) => n.text)).toEqual([
             "24 API calls and 6 workflows that change data were not tested: “Include API tests that change data” is off in What the agents need.",
             "GET /api/live/events is not tested: an event stream that never ends: a request test would only time out, so it is not tested here.",
+            'POST /api/cart: 2 more checks not generated (limit of 6 per call): handles boundary values for "note" without a server error; rejects a body missing required field "qty".',
         ]);
         const html = (await app.inject({ method: "GET", url: `/api/projects/${project}/workspace/api/report?run=${run}&format=html`, headers: { "x-api-key": KEY } })).body;
         expect(html).toContain("24 API calls and 6 workflows that change data were not tested");

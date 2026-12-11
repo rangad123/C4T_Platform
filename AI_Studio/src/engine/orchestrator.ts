@@ -42,7 +42,7 @@ import { fetchClient, probeInvariant, requesterClient, type ProbeEnv, type Probe
 import { MAX_SEQUENCES, runSequences, stateCheckSpecs, stateModels } from "./api/stateful.js";
 import { maskSecrets } from "./frameworks/plugin.js";
 import { concurrencyAllowed, generateConcurrencySpecs, riskyGateFor, type ConcurrencyGate } from "./api/concurrency.js";
-import { handOverLine, rateLimitSpec, sensitiveFields, sensitiveFieldSpecs, storedInjectionSpec } from "./security/functional.js";
+import { handOverLine, rateLimitSpec, readAnswers, sensitiveFields, sensitiveFieldSpecs, storedInjectionSpec } from "./security/functional.js";
 import { planScenarios, requirementsCoverage, rulesForScenario } from "./planning/planner.js";
 import type { StoredPlan } from "./planning/preview.js";
 import { openMemory, secretValues, type MemoryStorage } from "./memory/session.js";
@@ -69,7 +69,7 @@ import { authorWebSpec, statedSource, toSpec, WRITER_STOPPED, type ActionGate, t
 import { findLeftoverUse, leftoverReason, scenarioWords, startingIdsOf } from "./web/leftovers.js";
 import { checkStrength } from "./mutation/strength.js";
 import { plannedObjective } from "./explore/finding-objective.js";
-import { CANDIDATE_FINDING_LIMITS, CandidateFindingSchema, confidenceOf, findingFingerprint, type CandidateFinding, type CaptureState, type FindingConfidence } from "./explore/finding.js";
+import { CANDIDATE_FINDING_LIMITS, CandidateFindingSchema, checkOf, confidenceOf, explorationFingerprint, findingFingerprint, type CandidateFinding, type CaptureState, type FindingConfidence } from "./explore/finding.js";
 import { checkIndependence, replayOwnSteps, type IndependenceCheck, type IndependenceReplay } from "./explore/independence.js";
 import { cleanAuthoringPlan, cleanReplayPlan, freshAccountScenario, registerFreshAccount, replayAccountPreparer, signupPathOf, type ReplayCredentials } from "./explore/clean-account.js";
 import type { KnowledgeRule } from "./planning/planner.js";
@@ -141,7 +141,10 @@ export interface GenerationRequest {
     accessChecks?: boolean;
     /** Plan and write functional test cases for the journeys (web target). Default true; false: only the checks are generated. */
     functionalTests?: boolean;
-    /** A rule-based agent's run: a failed AI reading of the application reduces its coverage, and its rule-based checks still run (MM-LIVE B13). */
+    /**
+     * A rule-based agent's run: its web pages are not read by the AI at all (the crawl's page types pick the pages to check). A runner from
+     * before that still reads them, and its failed reading only reduces coverage (MM-LIVE B13).
+     */
     aiReadingOptional?: boolean;
     /**
      * true (evaluation only): also run the journeys' test cases (web and phone) once they are written, with repair and flakiness checks.
@@ -797,6 +800,16 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             await sink.counters({ journeysIdentified: model.journeys.length, scenariosPlanned: scenarios.length });
             await sink.phase("ANALYZING", "understanding", analysed ? "done" : "skipped");
             await sink.phase("PLANNING", "planning", analysed ? "done" : "skipped");
+        } else if (wantWeb && pages.length > 0 && req.aiReadingOptional) {
+            // A rule-based agent's checks use only each page's type, to pick the pages (a11y/specs.ts selectKeyPages): the crawl gives one
+            // (discovery/crawler.ts classifyPage), and a page unchanged since an earlier AI reading keeps that reading's type, at no cost.
+            // So no understanding call: no AI key needed, no tokens spent. Journeys are not asked for; no check uses them.
+            const reuse = explorationReuseOn(ctx.config) && !req.fullExploration ? memory.reusable(model) : undefined;
+            if (reuse?.pages.size) model = { ...model, pages: model.pages.map((p) => ({ ...p, ...reuse.pages.get(p.path) })) };
+            summary.model = model;
+            ctx.emit({ stage: "analysis", kind: "understanding_skipped", message: "The pages were not sent to the AI: these checks are rules, and the pages to check are chosen from what the crawl found." });
+            await sink.phase("ANALYZING", "understanding", "skipped");
+            await sink.phase("PLANNING", "planning", "skipped");
         } else if (wantWeb && pages.length > 0) {
             try {
                 await sink.phase("ANALYZING", "understanding", "running");
@@ -809,7 +822,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     const reuse = explorationReuseOn(ctx.config) && !req.fullExploration ? memory.reusable(model) : undefined;
                     if (req.fullExploration && memory.hasPrevious) ctx.emit({ stage: "analysis", kind: "full_exploration", message: "Exploring every page again, as asked: nothing is reused from the last exploration." });
                     if (reuse?.pages.size) ctx.emit({ stage: "analysis", kind: EVENT_PAGES_REUSED, message: reuseMessage(reuse, model.pages.length), data: { pages: reuse.pages.size, of: model.pages.length } });
-                    model = await analyzeApplication(ctx, base, { memory: memory.context("understanding"), notes: req.siteNotes, digestElementsPerPage: levelSettings(req).digestElementsPerPage, ...(reuse?.pages.size ? { reuse } : {}), ...(req.pageUnderstanding === false ? { linkSteps: false } : {}) });
+                    model = await analyzeApplication(ctx, base, { memory: memory.context("understanding", model.pages.map((p) => p.path)), notes: req.siteNotes, digestElementsPerPage: levelSettings(req).digestElementsPerPage, ...(reuse?.pages.size ? { reuse } : {}), ...(req.pageUnderstanding === false ? { linkSteps: false } : {}) });
                 }
                 memory.analysed(model);
                 analysed = true;
@@ -839,7 +852,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                               hasCredentials: Boolean(creds && authState.loggedIn),
                               scope: req.scope,
                               requirements,
-                              memory: memory.context("planning"),
+                              memory: memory.context("planning", model.pages.map((p) => p.path)),
                               notes: req.siteNotes,
                               ...(req.appKnowledge ? { knowledge: req.appKnowledge } : {}),
                               digestElementsPerPage: levelSettings(req).digestElementsPerPage,
@@ -1433,11 +1446,12 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         if (wantApi && apis.length) {
             // Agent Workspace: a Performance agent run keeps the API target for its speed and load checks (4b2, 4b3), not the API tests.
             const ownApiTests = req.apiTests !== false;
-            const { specs, skippedMutating, skipped } = generateApiSpecs(ownApiTests ? apis : [], { allowMutating: req.allowMutatingApiTests, maxPerEndpoint: 6, contractChecks: req.contractChecks !== false, ...(req.requirements ? { requirementsText: req.requirements.text } : {}) });
+            const { specs, skippedMutating, skipped, capped } = generateApiSpecs(ownApiTests ? apis : [], { allowMutating: req.allowMutatingApiTests, maxPerEndpoint: 6, contractChecks: req.contractChecks !== false, ...(req.requirements ? { requirementsText: req.requirements.text } : {}) });
             if (skippedMutating) {
                 ctx.emit({ stage: "generation", kind: "api_mutating_skipped", message: `Skipped ${skippedMutating} state-changing endpoints (enable allowMutatingApiTests to include them)` });
             }
             for (const k of skipped) ctx.emit({ stage: "generation", kind: "api_endpoint_skipped", message: `${k.endpoint} is not tested: ${k.reason}`, data: { endpoint: k.endpoint } });
+            for (const c of capped) ctx.emit({ stage: "generation", kind: "api_cases_capped", message: `${c.endpoint}: ${c.titles.length} more checks not generated (limit of 6 per call): ${c.titles.join("; ")}`, data: { endpoint: c.endpoint } });
             // 4b0c. C10 database checks: from the schema's declared keys, plus one AI proposal of rules over rows (names only). Data changes only:
             // every check follows a write.
             if (ownApiTests && dbProbe && dataChanges) {
@@ -1621,16 +1635,47 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             if (cc.specs.length) ctx.emit({ stage: "generation", kind: "concurrency_tests_generated", message: `${cc.specs.length} concurrency checks generated` });
             else if (cc.refused) ctx.emit({ stage: "generation", kind: "concurrency_tests_skipped", message: `Concurrency checks ${cc.refused}` });
 
-            // 4c2. C11 sign-in limit (T25): once a run, only from a stated limit, behind the same gate as the concurrency checks, and only in a run that owns the API tests.
-            // Not in a check agent's run (Security, Performance): it sends a burst of failed sign-ins, which the Security agent's "never attacks, floods" promise rules out.
-            // Not asked at all there, so no reason for a check that was never on offer lands in the run's log either.
-            const limit: ReturnType<typeof rateLimitSpec> = ownApiTests ? rateLimitSpec({ apis, requirements: requirementList, gate: concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl) }).allowed }) : {};
+            // The Security agent's run: its security checks on, the API tests (and so the test writing that feeds T25) off.
+            const securityRun = !ownApiTests && req.securityChecks !== false;
+            // 4c2. C11 sign-in limit (T25): once a run, only from a stated limit, behind the same gate as the concurrency checks, in a run that
+            // owns the API tests or the Security agent's. There it tries only the sign-in the application itself called (the project's sign-in).
+            // Not in another check agent's run (Performance): not asked at all there, so no reason for a check never on offer lands in its log.
+            const limit: ReturnType<typeof rateLimitSpec> =
+                ownApiTests || securityRun ? rateLimitSpec({ apis, requirements: requirementList, gate: concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl) }).allowed, calledOnly: securityRun }) : {};
             if (limit.spec && !(await carried(limit.spec))) {
                 const spec = TestSpecSchema.parse({ ...limit.spec, testId: await sink.nextTestKey("API") });
                 await persistNew(spec, "playwright-api", "PENDING", undefined, { security: "functional" });
                 pending.push({ spec, framework: "playwright-api" });
                 ctx.emit({ stage: "generation", kind: "rate_limit_test_generated", message: `${spec.testId} ${spec.title}` });
             } else if (limit.skipped && requirementList.length) ctx.emit({ stage: "generation", kind: "rate_limit_test_skipped", message: limit.skipped });
+
+            // 4c3. T25 sensitive fields in the Security agent's run: it writes no test, so it reads the safe GET answers itself (read-only),
+            // signed in as the project's account by its API credential, else through the sign-in form, as the stateful stage does.
+            if (securityRun && (creds || req.credentials?.apiToken || req.credentials?.apiAuthHeader || req.credentials?.oauth2)) {
+                const headers = cleanupHeaders({ apiToken: req.credentials?.apiToken || req.credentials?.oauth2 ? await resolveApiToken(ctx, req.credentials) : undefined, apiAuthHeader: req.credentials?.apiAuthHeader });
+                const signed = !Object.keys(headers).length && creds ? await signedInRequests(ctx, browser, req.url, [{ name: "project", ...creds }]).catch(() => undefined) : undefined;
+                try {
+                    const viaBrowser = signed?.sessions.get("project");
+                    const reader = Object.keys(headers).length ? fetchClient(renderCtx.apiBaseUrl, headers, req.cleanup?.fetch) : viaBrowser ? requesterClient(viaBrowser, renderCtx.apiBaseUrl) : undefined;
+                    const paths = apis.flatMap((a) => {
+                        const called = a.method === "GET" ? (a.source === "openapi" ? fillApiPath(a.path, a) : (a.examplePath ?? a.path)) : undefined;
+                        return called && called.startsWith("/") && !called.includes("{") ? [called] : [];
+                    });
+                    const calls = reader ? await readAnswers(reader, paths) : [];
+                    const drafts = sensitiveFieldSpecs(sensitiveFields(calls), requirementList);
+                    for (const d of drafts) {
+                        if (securityMade.has(d.title)) continue;
+                        securityMade.add(d.title);
+                        if (await carried(d)) continue;
+                        const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("API") });
+                        await persistNew(spec, "playwright-api", "PENDING", undefined, { security: "functional" });
+                        pending.push({ spec, framework: "playwright-api" });
+                    }
+                    ctx.emit({ stage: "generation", kind: "sensitive_fields_read", message: reader ? `${calls.length} API answers read signed in for passwords and other sign-in secrets; ${drafts.length} held one` : "The project's account could not sign in, so API answers were not read for passwords and other sign-in secrets." });
+                } finally {
+                    await signed?.close();
+                }
+            }
         }
 
         // 4d3a. Pages behind a login (only when speed, visual or the Accessibility agent's checks are on and someone can sign in): which pages need a
@@ -2011,6 +2056,7 @@ export function defectFinding(p: {
     const last = Math.max(-1, ...calls.map((c) => c.step ?? -1));
     const sent = calls.filter((c) => c.step === last).map((c) => `${c.method} ${c.path} answered ${c.status}${c.body ? `: ${c.body}` : ""}`);
     const o = p.scenario.objective;
+    const checked = source ? checkOf((p.outcome.steps.findLast((s) => s.action === "assert" && s.source === source) ?? {}) as Parameters<typeof checkOf>[0]) : undefined;
     const input = {
         objective: o ? { id: o.id, kind: o.kind, source: cut(o.source, L.refMax), ...(o.operator ? { operator: o.operator } : {}) } : plannedObjective(p.scenario, p.knowledge, source),
         actions: { stepCount: Math.min(p.stepCount, L.stepsMax) },
@@ -2020,11 +2066,15 @@ export function defectFinding(p: {
         capture,
         independence: p.independence.independence,
         confidence,
-        fingerprint: findingFingerprint({ source, expected, scenario: p.scenario.title }),
+        // Set below from the parsed (redacted, cut) finding, so slot 83 and a later run compute it from the same stored facts.
+        fingerprint: "0".repeat(64),
+        page: cut(p.scenario.startPath, L.refMax),
+        ...(checked ? { check: checked } : {}),
         modelVersion: p.modelVersion,
         replays: p.independence.replays.slice(0, L.replaysMax),
     };
     const parsed = CandidateFindingSchema.safeParse(input);
+    if (parsed.success) parsed.data.fingerprint = explorationFingerprint(parsed.data) ?? findingFingerprint({ source, expected, scenario: p.scenario.title });
     const problem = parsed.success ? undefined : parsed.error.issues.map((i) => `${i.path.join(".") || "finding"}: ${i.message}`).join("; ");
     return { ...(parsed.success ? { finding: parsed.data } : { problem }), basis, confidence, source };
 }

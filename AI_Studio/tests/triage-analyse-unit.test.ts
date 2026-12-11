@@ -3,8 +3,15 @@
  * asked of the AI nor returned, the AI never makes an exact duplicate, a value a person set wins, and the assignee suggestion is the
  * member who fixed most bugs of the same category, nobody without history.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LlmClient } from "../src/engine/llm/provider.js";
+
+// The embedding model loads but fails on every text (used only where a test turns TRIAGE_EMBEDDINGS on; the tests run with it off).
+vi.mock("@huggingface/transformers", () => ({
+    pipeline: async () => async () => {
+        throw new Error("embedding failed");
+    },
+}));
 import { analyseBug, type AnalyseInput, type TriageBugInput } from "../src/platform/triage/analyse.js";
 import { DEFAULT_TRIAGE_SETTINGS, type TriageOption, type TriageSettings } from "../src/platform/triage/types.js";
 
@@ -129,6 +136,69 @@ describe("analyseBug", () => {
         expect(r.matches).toHaveLength(1);
         expect(r.matches[0]).toMatchObject({ candidateId: "b2", kind: "likely", method: "ai" });
         expect(r.matches[0]!.confidence).toBeLessThan(90);
+    });
+
+    it("the AI is shown the older bug about the same thing, not only the newest ones", async () => {
+        const unrelated = Array.from({ length: 12 }, (_, i) => bug({ id: `u${i}`, number: i + 3, title: "Avatar upload rejected", description: "A png is refused.", actual: "Unsupported format.", steps: null, environment: null, area: null, createdAt: "2026-12-05T10:00:00Z" }));
+        const old = bug({ id: "b2", number: 2, title: "Cannot pay", description: "The Pay button is dead.", environment: null, area: null, steps: null, createdAt: "2026-01-01T10:00:00Z" });
+        const { llm, calls } = scripted();
+        await analyseBug(input({ llm, others: [...unrelated, old] }));
+        expect(calls.find((c) => c.system.includes('"verdicts"'))!.prompt).toContain("Cannot pay");
+    });
+
+    it("an embedding model that loads but then fails ranks by keywords: the bug is still analysed and the older bug still offered", async () => {
+        const unrelated = Array.from({ length: 12 }, (_, i) => bug({ id: `u${i}`, number: i + 3, title: "Avatar upload rejected", description: "A png is refused.", actual: "Unsupported format.", steps: null, environment: null, area: null, createdAt: "2026-12-05T10:00:00Z" }));
+        const old = bug({ id: "b2", number: 2, title: "Cannot pay", description: "The Pay button is dead.", environment: null, area: null, steps: null, createdAt: "2026-01-01T10:00:00Z" });
+        const { llm, calls } = scripted();
+        const was = process.env.TRIAGE_EMBEDDINGS;
+        process.env.TRIAGE_EMBEDDINGS = "on";
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            await analyseBug(input({ llm, others: [...unrelated, old] }));
+        } finally {
+            process.env.TRIAGE_EMBEDDINGS = was;
+            warn.mockRestore();
+        }
+        expect(calls.find((c) => c.system.includes('"verdicts"'))!.prompt).toContain("Cannot pay");
+    });
+
+    it("never offers again a bug a person said is not this one's duplicate, and never returns it as a match", async () => {
+        const rejected = bug({ id: "b2", number: 2, actual: "TypeError: x is not a function" });
+        const plain = (id: string, n: number) => bug({ id, number: n, title: "Cannot pay", description: "The Pay button is dead.", environment: null, area: null, steps: null });
+        const { llm, calls } = scripted();
+        const r = await analyseBug(input({ llm, bug: bug({ id: "b1", number: 1, actual: "TypeError: x is not a function" }), others: [rejected, plain("b3", 3), plain("b4", 4)], rejected: new Set(["b2", "b4"]) }));
+        expect(r.matches).toEqual([]);
+        const compare = calls.find((c) => c.system.includes('"verdicts"'))!.prompt;
+        expect(compare).toContain("b3");
+        expect(compare).not.toContain("b2");
+        expect(compare).not.toContain("b4");
+    });
+
+    it("sends each duplicate candidate as a short digest, and the bug itself in full", async () => {
+        const long = (tag: string) => `${tag} ${"word ".repeat(500)}${tag}-END`;
+        const other = bug({ id: "b2", number: 2, title: "Cannot pay", description: long("cand-desc"), actual: long("cand-actual"), steps: "1. a\n2. b\n3. c\n4. d\n5. e\n6. step-six" });
+        const { llm, calls } = scripted();
+        await analyseBug(input({ llm, bug: bug({ id: "b1", number: 1, description: long("own-desc") }), others: [other] }));
+        const compare = calls.find((c) => c.system.includes('"verdicts"'))!.prompt;
+        expect(compare).toContain("own-desc-END");
+        expect(compare).toContain("Cannot pay");
+        for (const cut of ["cand-desc-END", "cand-actual-END", "step-six"]) expect(compare).not.toContain(cut);
+    });
+
+    it("tells the matches before the AI analysis, so a failed analysis does not lose them", async () => {
+        const other = bug({ id: "b2", number: 2, actual: "TypeError: x is not a function" });
+        const { llm } = scripted([], "not json");
+        let told: unknown;
+        await expect(analyseBug(input({ llm, bug: bug({ id: "b1", number: 1, actual: "TypeError: x is not a function" }), others: [other], onMatches: (m) => (told = m) }))).rejects.toThrow();
+        expect(told).toEqual([expect.objectContaining({ candidateId: "b2", kind: "likely", method: "system" })]);
+    });
+
+    it("gives the AI the newest earlier fixed bugs of the same area as history, not the first ones found", async () => {
+        const fixed = (i: number, day: string) => bug({ id: `f${i}`, number: 10 + i, status: "fixed", rootCause: `cause-${i}`, createdAt: `2026-${day}T10:00:00Z` });
+        const others = [...Array.from({ length: 12 }, (_, i) => fixed(i, "01-01")), fixed(99, "11-30")];
+        const { llm, calls } = scripted();
+        await analyseBug(input({ llm, others, settings: settings(["duplicates"]) }));
+        expect(calls[0]!.prompt).toContain("cause-99");
     });
 
     it("a severity, priority or category a person set wins over the AI and the model", async () => {

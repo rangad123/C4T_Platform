@@ -4,7 +4,7 @@
  * would otherwise still create tests and end with them.
  *   - an AI model is set up and the reading call fails: the job is FAILED with one sentence naming the cause, and no test is created;
  *   - no AI model is set up (or no key): the job ends as before, with its checks;
- *   - a rule-based agent (Accessibility) whose reading call fails still runs its checks, and says the AI understanding was unavailable.
+ *   - a rule-based agent (Accessibility) asks for no reading at all and runs its checks, also when its starter's AI key cannot be used.
  * Fixture site: port 9831 (tests/fixtures/memory-site.ts). Run under the browser lock:
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/reading-fails.test.ts
  */
@@ -93,7 +93,17 @@ async function explore(name: string, agent = "ux") {
         await new Promise((r) => setTimeout(r, 400));
     }
     const events = (await call("GET", `/api/test-generation/${queued.body.jobId}/events`)).body as Array<{ kind: string; message: string }>;
-    return { job: job!, tests: platform.repo.listTests(made.body.id).length, events };
+    return { job: job!, tests: platform.repo.listTests(made.body.id).length, events, projectId: made.body.id as string, jobId: queued.body.jobId as string };
+}
+
+/** Waits for a job the test created itself. */
+async function settled(jobId: string) {
+    for (let i = 0; i < 480; i++) {
+        const job = platform.repo.getJob(jobId)!;
+        if (["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(job.status)) return job;
+        await new Promise((r) => setTimeout(r, 400));
+    }
+    throw new Error("the job did not end");
 }
 
 describe("a failed AI reading of the application", () => {
@@ -109,13 +119,25 @@ describe("a failed AI reading of the application", () => {
         expect(r.job.counters?.llmInputTokens).toBeGreaterThan(0);
     }, 300_000);
 
-    it("a rule-based agent's run keeps its checks and says its coverage is reduced, not failed (MM-LIVE B13)", async () => {
+    it("a rule-based agent's run asks the AI nothing about the pages and makes its checks (P#9)", async () => {
         client = failing;
         const r = await explore("Reading fails, accessibility", "accessibility");
-        expect(readingCalls).toBeGreaterThan(0);
-        expect(r.job.status).toBe("PARTIALLY_COMPLETED");
-        expect(r.job.error).toContain(`AI understanding unavailable: ${CAUSE}`);
+        expect(readingCalls).toBe(0);
+        expect(r.job.status).toBe("COMPLETED");
+        expect(r.events.some((e) => e.kind === "understanding_skipped")).toBe(true);
         expect(r.tests).toBeGreaterThan(0);
+
+        // The same run started by someone whose AI key cannot be used (here: no longer an active person) still runs its checks.
+        const first = platform.repo.getJob(r.jobId)!;
+        // An earlier AI reading of the application (a Test Case Generation run's): kept on the model after this run, never wiped by it.
+        const journey = { name: "Browse the shop", description: "Open the home page", steps: ["Open /"], priority: "high" as const, pages: ["/"], requiresAuth: false };
+        platform.repo.setAppModel(first.applicationId, { ...platform.repo.getLatestAppModel(r.projectId)!, siteType: "shop", purpose: "Sells things", journeys: [journey] });
+        const again = await platform.repo.createJob(r.projectId, first.applicationId, { ...first.options, startedBy: { kind: "user", id: "no-longer-here" } } as never);
+        const done = await settled(again.id);
+        expect(done.status, String(done.error)).toBe("COMPLETED");
+        expect(done.error ?? null).toBeNull();
+        const kept = platform.repo.getLatestAppModel(r.projectId)!;
+        expect([kept.siteType, kept.journeys.map((j) => j.name)]).toEqual(["shop", ["Browse the shop"]]);
     }, 300_000);
 
     it("with no AI model set up, ends as before with its checks", async () => {

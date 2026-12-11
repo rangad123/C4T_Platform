@@ -14,7 +14,7 @@
  * comparing, so no fixed waits are needed.
  */
 import { pinToday } from "../web/conditions.js";
-import { selectKeyPages } from "../a11y/specs.js";
+import { selectKeyPages, stayedStep } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import { signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import type { Step, TestSpec } from "../spec/schema.js";
@@ -45,6 +45,8 @@ export function generateVisualSpecs(model: AppModel, opts: { maxPages: number; /
         const path = page.path || "/";
         const steps: Step[] = [
             { action: "navigate", url: path, description: `Open ${path}` },
+            // A redirect (to a sign-in page) would be baselined under this page's name: it ends "not checked" instead.
+            ...stayedStep(path),
             screenshotStep(),
         ];
         return {
@@ -80,7 +82,7 @@ export function generateSignedInVisualSpecs(plan: SignedInPlan): DraftSpec[] {
             type: "visual",
             priority: p.priority,
             preconditions: signedInPreconditions(account),
-            steps: signedInPageSteps(account, plan.form, p.path, [screenshotStep()]),
+            steps: signedInPageSteps(account, plan.form, p.path, [...stayedStep(p.path), screenshotStep()]),
             expectedResults: ["The page renders identically to its approved baseline screenshot"],
             testData: {},
             tags: ["visual", "signed-in"],

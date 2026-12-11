@@ -169,15 +169,15 @@ describe('environment', () => {
 })
 
 describe('error signature', () => {
-  it('normalises a JS exception so ids and quoted values do not split duplicates', () => {
+  it('normalises a JS exception so ids and numbers do not split duplicates; the property read stays', () => {
     const a = extractErrorSignature(
       "Console shows: Uncaught TypeError: Cannot read properties of undefined (reading 'total') at cart.js:120",
     )
     const b = extractErrorSignature(
       "TypeError: Cannot read properties of undefined (reading 'items')",
     )
-    expect(a).toBe('typeerror: cannot read properties of undefined (reading <str>) at cart.js:#')
-    expect(b).toBe('typeerror: cannot read properties of undefined (reading <str>)')
+    expect(a).toBe("typeerror: cannot read properties of undefined (reading 'total') at cart.js:#")
+    expect(b).toBe("typeerror: cannot read properties of undefined (reading 'items')")
   })
 
   it('collapses order ids and numbers in a Java exception message', () => {
@@ -290,7 +290,7 @@ describe('steps', () => {
   it('drops numbering and bullets, collapses values', () => {
     expect(
       normaliseSteps('1. Log in as user 4412\n2) Add item SKU-88 to cart\n- Press "Apply"'),
-    ).toEqual(['log in as user #', 'add item sku-# to cart', 'press <str>'])
+    ).toEqual(['log in as user #', 'add item sku-# to cart', "press 'apply'"])
   })
 
   it('splits steps written on one line', () => {

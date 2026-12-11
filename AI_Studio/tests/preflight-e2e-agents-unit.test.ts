@@ -93,6 +93,20 @@ describe("every registered agent declares its requirements", () => {
         expect(kinds("responsive-ui")).toEqual(expect.arrayContaining(["storage", "app-reachable"]));
         for (const id of RUNNABLE) expect(kinds(id), id).toContain("ai-provider");
     });
+
+    it("a rule-based agent's web run needs no usable AI key; exploring a phone app still does, and the UX agent always does", async () => {
+        for (const id of ["accessibility", "security", "responsive-ui", "performance"]) {
+            const { adapters, calls } = world(reqsOf(id), { "ai.provider": fail("Your AI key cannot be used.") });
+            const r = await run(reqsOf(id), input(id), adapters);
+            expect(r.readiness, id).toBe("ready");
+            expect(item(r, "ai.provider").result, id).toBe("not-needed");
+            expect(calls["ai.provider"] ?? 0, id).toBe(0);
+        }
+        const phone = await run(reqsOf("accessibility"), { ...input("accessibility"), targets: ["mobile"], platforms: ["android"] }, world(reqsOf("accessibility"), { "ai.provider": fail("Your AI key cannot be used.") }).adapters);
+        expect(phone.readiness).toBe("blocked");
+        const ux = await run(reqsOf("ux"), input("ux"), world(reqsOf("ux"), { "ai.provider": fail("Your AI key cannot be used.") }).adapters);
+        expect(ux.readiness).toBe("blocked");
+    });
 });
 
 describe.each(RUNNABLE)("preflight for the %s agent", (agentId) => {

@@ -1,6 +1,6 @@
 /**
- * Little thinking for short answers (provider.ts `text({ effort: "low" })`, used by Bug Triage): a thinking model asked to classify a bug
- * report otherwise spends most of its answer limit thinking. The call is tagged; each model of a client's chain turns the tag into what
+ * Little thinking for short answers (provider.ts `text({ effort: "low" })`, used by Bug Triage, and every call whose answer limit is at most
+ * SHORT_ANSWER_TOKENS): a thinking model asked to classify a bug report otherwise spends most of its answer limit thinking. The call is tagged; each model of a client's chain turns the tag into what
  * its provider accepts, and sends nothing where that is unknown:
  *   - OpenAI direct: `reasoningEffort: "low"`, which the SDK sends to reasoning models only.
  *   - OpenRouter (an OpenAI-compatible address on openrouter.ai), by what its public model list says of the model: one that may think or

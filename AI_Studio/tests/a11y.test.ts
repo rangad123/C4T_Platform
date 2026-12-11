@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../src/config.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations } from "../src/engine/a11y/audit.js";
 import { A11Y_ALL_RULES_TAG, A11Y_RULESET, a11yFinding, generateA11ySpecs } from "../src/engine/a11y/specs.js";
+import { A11Y_KEYBOARD_TAG } from "../src/engine/a11y/keyboard.js";
 import { launchChromium } from "../src/engine/discovery/browser.js";
 import { renderScript } from "../src/engine/generators/index.js";
 import { TestSpecSchema, type Locator, type TestSpec } from "../src/engine/spec/schema.js";
@@ -88,7 +89,7 @@ describe("generateA11ySpecs", () => {
             ["/", "/login", "/join", "/contact", "/products", "/products/1", "/account", "/about"].map((url) => expect.objectContaining({ action: "navigate", url })),
         );
         const home = specs[0]!;
-        expect(home).toMatchObject({ kind: "web", type: "accessibility", category: "Accessibility", priority: "high", tags: ["a11y", "wcag", A11Y_RULESET], source: { origin: "a11y-audit" } });
+        expect(home).toMatchObject({ kind: "web", type: "accessibility", category: "Accessibility", priority: "high", tags: ["a11y", "wcag", A11Y_RULESET, A11Y_KEYBOARD_TAG], source: { origin: "a11y-audit" } });
         expect(home.steps[1]).toMatchObject({ action: "assert", check: "a11y", expected: "serious" });
         expect(specs.find((s) => (s.steps[0] as { url: string }).url === "/about")!.priority).toBe("low");
         // Every draft is a valid canonical spec.
@@ -143,6 +144,12 @@ describe("a11y audit execution", () => {
         levelsPlain: a11ySpec("WEB-012", "/levels"),
         badAll: a11ySpec("WEB-013", "/bad", {}, ["a11y", A11Y_ALL_RULES_TAG]),
         reviewAll: a11ySpec("WEB-014", "/review", {}, ["a11y", A11Y_ALL_RULES_TAG]),
+        // Generated audits also tab through the page for keyboard traps (a11y/keyboard.ts).
+        cleanKeys: a11ySpec("WEB-015", "/clean", {}, ["a11y", A11Y_KEYBOARD_TAG]),
+        trapKeys: a11ySpec("WEB-016", "/trap", {}, ["a11y", A11Y_KEYBOARD_TAG]),
+        loopKeys: a11ySpec("WEB-017", "/trap-loop", {}, ["a11y", A11Y_KEYBOARD_TAG]),
+        modalKeys: a11ySpec("WEB-018", "/modal", {}, ["a11y", A11Y_KEYBOARD_TAG]),
+        trapPlain: a11ySpec("WEB-019", "/trap"),
         missingPage: TestSpecSchema.parse({
             testId: "WEB-010", title: "page never loads", kind: "web", type: "accessibility",
             steps: [{ action: "navigate", url: "/" }, { action: "assert", check: "visible", expected: "Text that is not there" }, { action: "assert", check: "a11y" }],
@@ -217,6 +224,19 @@ describe("a11y audit execution", () => {
     it("notes what axe could not decide (needs review) apart from the rules broken, and it never fails the audit", () => {
         expect(runs.reviewAll.status, runs.reviewAll.error).toBe("passed");
         expect(runs.reviewAll.notes).toEqual([A11Y_ALL_RULES_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, expect.stringMatching(/^- server-side-image-map \[minor\]: .+ \(1 node: img\)$/)]);
+    });
+
+    it("finds keyboard traps by tabbing through the page, never in a modal dialog, and only for audits that ask", () => {
+        expect(runs.cleanKeys.status, runs.cleanKeys.error).toBe("passed");
+        expect(runs.modalKeys.status, runs.modalKeys.error).toBe("passed");
+        expect(runs.trapPlain.status, runs.trapPlain.error).toBe("passed");
+        const rule = (r: ScriptRun) => r.steps[1]?.error?.split("\n").find((l) => l.startsWith("- keyboard-trap"));
+        expect(runs.trapKeys.status).toBe("failed");
+        expect(rule(runs.trapKeys)).toBe("- keyboard-trap [serious]: Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2) (1 node: #code)");
+        expect(runs.loopKeys.status).toBe("failed");
+        expect(rule(runs.loopKeys)).toMatch(/\(2 nodes: #w1, #w2\)$/);
+        // A trap is a finding like any rule axe reports.
+        expect(a11yFinding(cases.trapKeys, runs.trapKeys)).toContain("- keyboard-trap [serious]");
     });
 
     it("a11yFinding reports violations but not other failures", () => {

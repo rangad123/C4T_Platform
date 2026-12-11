@@ -212,7 +212,67 @@ export function parseRequirementsDeterministic(text: string): Requirement[] {
     return deterministicPass(text).requirements;
 }
 
+// ── Stored requirements ─────────────────────────────────────────────────────
+// A project's own requirement records are already one requirement each, with a reference: they travel as text (job options carry
+// text) in a fixed form, one field per line, and are read back exactly, so their ids stay their references and no AI splits them.
+
+const STORED_HEADING = "Requirements stored in the project";
+
+export interface StoredRequirement {
+    ref: string;
+    title: string;
+    description: string;
+    acceptanceCriteria: string;
+    priority?: string;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** The records in the stored form: a block per requirement (its reference, then its fields), every value on one line. */
+export function storedRequirementsText(records: readonly StoredRequirement[]): string {
+    const blocks = records.map((r) => {
+        const criteria = r.acceptanceCriteria.split("\n").map((l) => oneLine(l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ""))).filter(Boolean);
+        return [oneLine(r.ref), `Title: ${oneLine(r.title)}`, r.priority && `Priority: ${r.priority}`, oneLine(r.description) && `Description: ${oneLine(r.description)}`, criteria.length && "Acceptance criteria:", ...criteria.map((c) => `- ${c}`)].filter(Boolean).join("\n");
+    });
+    return `${STORED_HEADING}\n\n${blocks.join("\n\n")}`;
+}
+
+/** Text in the stored form, read back; undefined for any other document. */
+export function storedRequirements(text: string): Requirement[] | undefined {
+    const [head, ...blocks] = text.replace(/\r\n?/g, "\n").split(/\n\s*\n/);
+    if (head?.trim() !== STORED_HEADING) return undefined;
+    return blocks.flatMap((block): Requirement[] => {
+        const [ref, ...lines] = block.split("\n").map((l) => l.trim());
+        if (!ref) return [];
+        const field = (name: string) => lines.find((l) => l.startsWith(`${name}: `))?.slice(name.length + 2) ?? "";
+        const title = field("Title");
+        const description = field("Description");
+        const priority = field("Priority");
+        const criteria = lines.filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
+        const text = `${[title, description].filter(Boolean).join(": ")}${criteria.length ? ` Acceptance criteria: ${criteria.join("; ")}` : ""}`;
+        const r: Requirement = { id: ref, text, kind: classifyRequirement(text) };
+        if (title) r.title = title;
+        if (description) r.description = description;
+        if ((REQUIREMENT_PRIORITY_WORDS as readonly string[]).includes(priority)) r.priority = priority as Requirement["priority"];
+        if (criteria.length) r.acceptanceCriteria = criteria;
+        return [r];
+    });
+}
+
+/** Stored-form text in the one-line form an engine from before the stored form reads (each line its reference, then its text); other text as it is. */
+export function legacyRequirementsText(text: string): string {
+    const stored = storedRequirements(text);
+    if (!stored) return text;
+    const lines = stored.map((r) => {
+        const parts = [r.title, r.description, r.acceptanceCriteria?.length ? `Acceptance criteria: ${r.acceptanceCriteria.join(" ")}` : ""].filter(Boolean);
+        return `${r.id}: ${parts.join(" ")}`;
+    });
+    return `Requirements\n\n${lines.join("\n")}`;
+}
+
 function deterministicPass(text: string): { requirements: Requirement[]; documentIds: Set<string> } {
+    const stored = storedRequirements(text);
+    if (stored) return { requirements: stored, documentIds: new Set(stored.map((r) => r.id)) };
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
     // A specification that writes each requirement as a block with fields is read block by block (structuredPass).
     const structured = structuredPass(lines);
@@ -781,6 +841,10 @@ function formatCandidates(reqs: Requirement[]): string {
 export async function parseRequirements(ctx: EngineContext, text: string): Promise<Requirement[]> {
     const det = deterministicPass(text);
     if (!text.trim()) return [];
+    if (storedRequirements(text)) {
+        ctx.emit({ stage: "planning", kind: "requirements_parsed", message: `Requirements: ${det.requirements.length} read from the project's requirements` });
+        return det.requirements;
+    }
 
     const batches: Requirement[][] = [];
     for (let i = 0; i < det.requirements.length; i += LLM_CANDIDATES_PER_CALL) {

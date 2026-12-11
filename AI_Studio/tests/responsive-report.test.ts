@@ -19,6 +19,8 @@ import { loadConfig } from "../src/config.js";
 import { outcome as responsiveModule, type ResponsiveOutcome } from "../src/platform/agent-outcomes/responsive-ui.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import type { AgentReport } from "../src/platform/reports/agent-report.js";
+import { putText } from "../src/platform/object-store.js";
+import { DEFAULT_JOB_OPTIONS } from "../src/platform/repo.js";
 import { buildServer } from "../src/platform/server.js";
 import { seedResponsive, type Seeded } from "./responsive-report-fixture.js";
 
@@ -174,5 +176,45 @@ describe("the responsive report", () => {
         expect(r.limitations.map((c) => c.text).join("\n")).toContain("A run did not start");
         const sizes = r.sections.find((x) => x.id === "responsive-sizes")!;
         expect(sizes.claims[0]!.text).toContain("2 pages tested on 4 screen sizes");
+    });
+});
+
+describe("Not a bug on a layout finding", () => {
+    const post = async (url: string, body: unknown) => {
+        const r = await app.inject({ method: "POST", url, headers: { "x-api-key": KEY, "content-type": "application/json" }, payload: JSON.stringify(body) });
+        return { status: r.statusCode, body: JSON.parse(r.body) } as { status: number; body: any };
+    };
+
+    it("needs a reason and a finding of this project", async () => {
+        expect((await post(`/api/projects/${s.pid}/layout-findings/${encodeURIComponent(`${s.run}:rf-1`)}/not-a-bug`, {})).status).toBe(400);
+        expect((await post(`/api/projects/${s.pid}/layout-findings/${encodeURIComponent(`${s.run}:rf-missing`)}/not-a-bug`, { reason: "x" })).status).toBe(404);
+        const other = platform.repo.createProject({ name: "Other shop", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        expect((await post(`/api/projects/${other}/layout-findings/${encodeURIComponent(`${s.run}:rf-1`)}/not-a-bug`, { reason: "x" })).status).toBe(404);
+    });
+
+    it("is listed, never counted, holds for a later run that finds the same problem, and shows on the Findings list", async () => {
+        expect((await post(`/api/projects/${s.pid}/layout-findings/${encodeURIComponent(`${s.run}:rf-1`)}/not-a-bug`, { reason: "The table scrolls inside its own box by design." })).status).toBe(200);
+        const o: ResponsiveOutcome = (await call(`/api/projects/${s.pid}/workspace/responsive-ui/outcome?run=${s.run}`)).body;
+        const cart = o.findings.find((f) => f.path === "/cart")!;
+        expect(cart.dismissed).toContain("The table scrolls inside its own box by design.");
+        expect(o.findings.find((f) => f.path === "/")!.dismissed).toBeNull();
+        expect(o.pages.find((p) => p.path === "/cart")!.cells["mobile-s"]!.status).toBe("checked");
+        expect(responsiveModule.headline(o)).toMatch(/^1 layout issue \(1 dismissed\)/);
+        const r: AgentReport = (await call(`/api/projects/${s.pid}/workspace/responsive-ui/report?format=json&run=${s.run}`)).body;
+        expect(r.findings.map((f) => f.title)).toEqual(["The menu button is too small to tap"]);
+
+        // A later run finds the same problem on the same page and element: it is dismissed there too.
+        const repo = platform.repo;
+        const later = (await repo.createJob(s.pid, repo.getJob(s.run)!.applicationId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui" } as never)).id as string;
+        const rel = `${s.pid}/_artifacts/${later}/responsive-1.json`;
+        const report = { version: 1, viewports: [{ id: "mobile-s", label: "Small mobile", width: 320, height: 568 }], pages: [{ path: "/cart", tested: ["mobile-s"], notTested: [] }], findings: [{ id: "RSP-001", title: "The cart scrolls sideways on small phones", path: "/cart", viewport: { id: "mobile-s", width: 320, height: 568 }, kind: "overflow-x", observed: "o", expected: "e", actual: "a", steps: [], evidence: [], severity: "high", impact: "i", confidence: "high", remediation: "r", selector: "table.order-summary" }] };
+        const saved = await putText(platform.store, rel, JSON.stringify(report));
+        repo.addArtifact({ projectId: s.pid, jobId: later, kind: "responsive-report", path: rel, size: saved.size });
+        repo.setJobStatus(later, "COMPLETED");
+        const again: ResponsiveOutcome = (await call(`/api/projects/${s.pid}/workspace/responsive-ui/outcome?run=${later}`)).body;
+        expect(again.findings[0]!.dismissed).toContain("by design");
+
+        const board = (await call(`/api/projects/${s.pid}/findings?state=not_a_bug`)).body;
+        expect(board.findings).toHaveLength(1);
     });
 });

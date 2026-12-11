@@ -13,13 +13,8 @@
  * Nothing is linked by a similar name: a file called `cart-routes.mjs` that registers no route reaches nothing. A changed file with no
  * evidence-backed route is listed as unmapped, with why. A change in code that runs outside every route handler (a session check before
  * routing) is "shared": it reaches every request, which no footprint can narrow.
- *
- * Optional, off by default: one AI call per PR to link changed hunks to requirement ids. Every id it cites must be one it was given and
- * every file one of the PR's; anything else is dropped and counted. Its links are marked as AI suggestions, never as evidence.
  */
-import { z } from "zod";
 import type { AppModel, Rule } from "../intel/model.js";
-import type { LlmClient } from "../llm/provider.js";
 import type { CoverageItem, TestCoverage } from "../../platform/selection/coverage.js";
 import { matchesChange, readChanges, type ChangeItem } from "../../platform/selection/preview.js";
 import { analyzeFile, isJsLike, type FileChangeInput } from "./diff.js";
@@ -50,8 +45,6 @@ export interface ImpactInput {
     /** The project's requirements: a changed document line that carries one is a changed requirement. */
     requirements?: Array<{ ref: string; text: string }>;
     findings?: PastFinding[];
-    /** Off unless given: one AI call to link hunks to these requirements. */
-    ai?: { client: Pick<LlmClient, "object">; requirements: Array<{ ref: string; text: string }> };
 }
 
 export interface Link {
@@ -88,8 +81,6 @@ export interface ImpactAnalysis {
     shared: string[];
     /** The reached routes as a change set for the preview (selection/preview.ts readChanges). */
     changes: { pages: string[]; endpoints: string[] };
-    /** The optional AI requirement links: what it suggested, and how many citations were dropped. Absent when the call was off. */
-    ai?: { links: Link[]; dropped: number };
 }
 
 /** The change set a route stands for: its endpoint, and for GET or any-method routes the page at that path (a page load requests it). */
@@ -111,39 +102,6 @@ export function workflowSteps(model: Pick<AppModel, "pages" | "workflows">): Arr
         }
     }
     return out;
-}
-
-export const AiLinks = z.object({ links: z.array(z.object({ requirement: z.string(), file: z.string(), line: z.number().int().optional(), why: z.string().max(500) })).max(50) });
-/** Long key-like string literals are not sent (tokens, keys); shortcut: a pattern, not a secret scanner, upgrade if real repositories need one. */
-const maskLine = (l: string) => l.replace(/(["'`])[A-Za-z0-9_+/=-]{20,}\1/g, "$1[hidden]$1");
-
-async function aiRequirementLinks(ai: NonNullable<ImpactInput["ai"]>, files: FileChangeInput[]): Promise<{ links: Link[]; dropped: number }> {
-    const hunks = files
-        .filter((f) => f.patch)
-        .map((f) => `File ${f.path}\n${f.patch!.split("\n").slice(0, 200).map(maskLine).join("\n")}`)
-        .join("\n\n")
-        .slice(0, 20_000);
-    const out = await ai.client.object({
-        system: "You link changed code to the requirements it affects. Cite only requirement ids from the list and files from the diff. Say why in one sentence. No link when unsure.",
-        prompt: `Requirements:\n${ai.requirements.map((r) => `${r.ref}: ${r.text.slice(0, 300)}`).join("\n")}\n\nDiff:\n${hunks}`,
-        schema: AiLinks,
-        purpose: "analysis",
-    });
-    const refs = new Map(ai.requirements.map((r) => [r.ref.trim().toUpperCase(), r.ref]));
-    const paths = new Set(files.map((f) => f.path));
-    const links = new Map<string, Link>();
-    let dropped = 0;
-    for (const l of out.links) {
-        const ref = refs.get(l.requirement.trim().toUpperCase());
-        if (!ref || !paths.has(l.file)) {
-            dropped++;
-            continue;
-        }
-        const link = links.get(ref) ?? { id: ref, name: ref, evidence: [] };
-        link.evidence.push(`AI suggestion, not verified: ${l.file}${l.line ? `:${l.line}` : ""}: ${l.why}`);
-        links.set(ref, link);
-    }
-    return { links: [...links.values()], dropped };
 }
 
 /** shortcut: by folder name, not by reading how the server serves files; upgrade if a repository serves its browser code from elsewhere. */
@@ -381,6 +339,5 @@ export async function analyzeImpact(input: ImpactInput): Promise<ImpactAnalysis>
         notApp,
         shared,
         changes,
-        ...(input.ai ? { ai: await aiRequirementLinks(input.ai, input.files) } : {}),
     };
 }

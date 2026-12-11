@@ -1,0 +1,20 @@
+{
+    "rules.accessibility.detectionRate": 1,
+    "rules.accessibility.precision": 1,
+    "rules.security.detectionRate": 1,
+    "rules.security.precision": 1,
+    "rules.responsive-ui.detectionRate": 1,
+    "rules.responsive-ui.precision": 1,
+    "rules.ux.detectionRate": 1,
+    "rules.ux.precision": 1,
+    "rules.performance.detectionRate": 1,
+    "rules.performance.precision": 1,
+    "triage.exact.precision": 1,
+    "triage.exact.recall": 0.071,
+    "triage.exactOrLikely.precision": 0.667,
+    "triage.exactOrLikely.recall": 0.143,
+    "triage.candidates.closest": 0.857,
+    "cases.coverage": 0.8,
+    "cases.wellFormed": 0.667,
+    "cases.onlyGivenRequirements": 1
+}

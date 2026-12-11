@@ -9,6 +9,8 @@
  *   - other pages, one run (a shared header search, discount or sign-in): the pairs score 0.46-0.61, and the closest that is not
  *     one scores 0.42 (sign-in with a return address against a plain sign-in).
  */
+import { wordsOf } from "../requirements/index.js";
+
 export interface CaseText {
     title: string;
     steps: ReadonlyArray<{ action: string; expected: string }>;
@@ -19,18 +21,15 @@ export interface CaseText {
 export const SAME_PAGE_MATCH = 0.3;
 export const OTHER_PAGE_MATCH = 0.45;
 
-const STOP = new Set("the a an and or of to in on with for is are be as at by it its from this that then into page click open type enter shows show see check verify".split(" "));
+// Words of a case's actions that every case has; stemmed as wordsOf stems ("shows" is "show"). wordsOf drops the common English ones.
+const STOP = new Set(wordsOf("page click open type enter show see check verify"));
 const NEGATIVE = /\b(reject|rejects|rejected|fail|fails|failed|invalid|wrong|incorrect|error|empty|mismatch\w*|block\w*|refus\w*|cannot|not|no|missing|malformed|unknown|denied|disabled)\b/;
 const OPENS = /^\s*(open|go to|navigate|visit)\b/i;
 
+/** The words that tell cases apart, split and stemmed as the requirement index does (requirements/index.ts wordsOf). */
 function words(text: string, page: string): Set<string> {
-    const own = new Set(page.toLowerCase().match(/[a-z0-9]+/g) ?? []);
-    const out = new Set<string>();
-    for (const w of text.toLowerCase().replace(/\{\{[^}]*\}\}/g, " ").match(/[a-z0-9]+/g) ?? []) {
-        if (w.length < 3 || STOP.has(w) || own.has(w)) continue;
-        out.add(w.length > 4 ? w.replace(/(ing|ed|es|s)$/, "") : w);
-    }
-    return out;
+    const own = new Set(wordsOf(page));
+    return new Set(wordsOf(text.replace(/\{\{[^}]*\}\}/g, " ")).filter((w) => w.length > 2 && !STOP.has(w) && !own.has(w)));
 }
 
 const jaccard = (a: Set<string>, b: Set<string>) => {

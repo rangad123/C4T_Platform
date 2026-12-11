@@ -193,7 +193,8 @@ install_packages() {
     return 0
   fi
   # --include=dev: tsx runs the app and vite builds it (see the project's Dockerfile).
-  gentle npm ci --include=dev --no-audit --no-fund
+  # ONNXRUNTIME_NODE_INSTALL=skip: the triage embedding model runs on the CPU; no GPU files of several hundred MB.
+  gentle env ONNXRUNTIME_NODE_INSTALL=skip npm ci --include=dev --no-audit --no-fund
   printf '%s\n' "$want" >"$LOCK_STAMP"
 }
 

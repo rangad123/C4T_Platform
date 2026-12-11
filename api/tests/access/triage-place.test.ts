@@ -325,6 +325,25 @@ describe('placeReport', () => {
   })
 })
 
+describe('findCandidates', () => {
+  it('finds a report that shares only the reproduction steps (numbered and punctuated differently)', async () => {
+    const a = await report('Cart total wrong', STEPS, {})
+    await placeReport(a)
+    const b = await report(
+      'Totals off',
+      '1) Log in; 2) Add two items to the cart; 3) Click Pay now!',
+      {},
+    )
+    expect(await findCandidates(b)).toEqual([
+      expect.objectContaining({
+        candidateBugId: a,
+        kind: 'RELATED',
+        signals: [expect.objectContaining({ signal: 'steps' })],
+      }),
+    ])
+  })
+})
+
 describe('recordMatches', () => {
   it('drops other-project candidates and keeps one row per pair', async () => {
     const a = await report('A', STEPS, {})
@@ -366,6 +385,27 @@ describe('recordMatches', () => {
       { ...exact, kind: 'LIKELY_DUPLICATE', method: 'AI', confidence: 70, explanation: 'ai' },
     ])
     expect(await pair(a, b)).toMatchObject({ kind: 'EXACT_DUPLICATE', method: 'SYSTEM' })
+  })
+})
+
+describe('recordMatches on re-analysis', () => {
+  it('a rule verdict does not replace an AI proposal it does not raise, but a stronger one does', async () => {
+    const a = await report('A', STEPS, {})
+    const b = await report('B', STEPS, {})
+    const v = { candidateBugId: a, signals: [], explanation: 'x' }
+    await recordMatches(b, [{ ...v, kind: 'LIKELY_DUPLICATE', method: 'AI', confidence: 80 }])
+    await recordMatches(b, [{ ...v, kind: 'RELATED', method: 'SYSTEM', confidence: 45 }])
+    expect(await pair(a, b)).toMatchObject({
+      kind: 'LIKELY_DUPLICATE',
+      method: 'AI',
+      confidence: 80,
+    })
+    await recordMatches(b, [{ ...v, kind: 'EXACT_DUPLICATE', method: 'SYSTEM', confidence: 97 }])
+    expect(await pair(a, b)).toMatchObject({
+      kind: 'EXACT_DUPLICATE',
+      method: 'SYSTEM',
+      state: 'PROPOSED',
+    })
   })
 })
 
@@ -456,7 +496,7 @@ describe('classifyWithAi', () => {
   it('never shows the model other projects, rejected pairs or its own issue, and drops invented ids', async () => {
     const a = await report('A', STEPS, {})
     await placeReport(a)
-    const rejected = await report('R', STEPS, {})
+    const rejected = await report('R', 'Open the settings page and press Save', {})
     await placeReport(rejected)
     const other = await report('O', STEPS, {}, { project: 'B' })
     await placeReport(other)
@@ -538,7 +578,7 @@ describe('classifyWithAi', () => {
             kind: 'LIKELY_DUPLICATE',
             confidence: 80,
             explanation: 'Both hang on Pay.',
-            evidence: [{ type: 'bug', id: a }],
+            evidence: [{ type: 'bug', id: a, field: 'title', quote: 'Checkout hangs' }],
           },
         ]
         return Promise.resolve(
@@ -561,6 +601,55 @@ describe('classifyWithAi', () => {
       expect.objectContaining({ candidateBugId: a, kind: 'LIKELY_DUPLICATE', method: 'AI' }),
     ])
   }, 60_000)
+
+  it('the AI agreeing with a rule "likely" keeps one AI verdict with the AI\'s own confidence; disagreeing changes nothing', async () => {
+    const top: Profile = {
+      stackFrames: ['at pay (cart.ts:10)', 'at click (ui.ts:3)', 'at run (app.ts:1)'],
+    }
+    const a = await report('Pay crashes', STEPS, top)
+    await placeReport(a)
+    const b = await report('Crash on pay', 'open the cart and press pay', top)
+    await placeReport(b)
+    const rule = (await findCandidates(b)).find((v) => v.candidateBugId === a)!
+    expect(rule).toMatchObject({ kind: 'LIKELY_DUPLICATE', method: 'SYSTEM' })
+    const says = (kind: 'LIKELY_DUPLICATE' | 'RELATED', confidence: number) =>
+      scripted([
+        {
+          candidateBugId: a,
+          kind,
+          confidence,
+          explanation: 'Both crash in pay().',
+          evidence: ev(a),
+        },
+      ])
+
+    const low = await classifyWithAi(
+      b,
+      [rule],
+      says('LIKELY_DUPLICATE', 50),
+      world.admin.id,
+      buildInput,
+    )
+    expect(low).toEqual([
+      expect.objectContaining({
+        candidateBugId: a,
+        kind: 'LIKELY_DUPLICATE',
+        method: 'AI',
+        confidence: 50,
+      }),
+    ])
+    const high = await classifyWithAi(
+      b,
+      [rule],
+      says('LIKELY_DUPLICATE', 87),
+      world.admin.id,
+      buildInput,
+    )
+    expect(high[0]).toMatchObject({ method: 'AI', confidence: 87 })
+    expect(
+      await classifyWithAi(b, [rule], says('RELATED', 90), world.admin.id, buildInput),
+    ).toEqual([])
+  })
 
   it('a blocked AI returns nothing', async () => {
     const a = await report('A', STEPS, {})

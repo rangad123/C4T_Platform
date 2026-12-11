@@ -2,7 +2,8 @@
  * Functional security checks (testing-engine Phase 4 C11), deterministic (no AI), each a saved test the platform runs like any other:
  *
  *  - Sensitive fields: credential-like field names (password, its hash, a secret) or values (a password hash, a private key) in the API
- *    answers captured while a test was written (web/correlation.ts CapturedCall). A GET that showed one becomes a test that reads it again.
+ *    answers captured while a test was written (web/correlation.ts CapturedCall), or, in the Security agent's run, which writes no test,
+ *    in answers it reads itself (readAnswers, GET only). A GET that showed one becomes a test that reads it again.
  *  - Rate limit: only from a stated limit ("after 5 failed sign-ins ... refused", with a number), at most 7 sign-in attempts, at most once
  *    a run, only with the gate (bench or fixture app, or a current client authorization, plus data changes on) and only where the app has a
  *    documented sign-up: the attempts go to a fresh account made for the check, so no shared test account is ever locked.
@@ -15,6 +16,7 @@
  * The scanners (ZAP, nuclei, Schemathesis) and the passive checks (./checks.ts) are not repeated here: these are the checks they cannot
  * make, because each needs a stated expectation or a workflow the engine wrote.
  */
+import type { ProbeHttp } from "../api/probes.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import type { Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
@@ -26,6 +28,8 @@ export const RATE_LIMIT_MAX_ATTEMPTS = 7;
 export const INJECTION_MARKER = "data-c4t-probe";
 const INJECTION_FIELDS_MAX = 3;
 const SENSITIVE_SPECS_MAX = 4;
+/** At most this many answers the Security agent reads for the sensitive-field check. */
+export const SENSITIVE_READS_MAX = 12;
 
 export interface StatedRequirement {
     id: string;
@@ -88,6 +92,24 @@ export function sensitiveFields(calls: readonly CapturedCall[]): SensitiveHit[] 
     return [...hits.values()];
 }
 
+const SIGN_OUT = /(^|\/)(log-?out|sign-?out|log-?off)(\/|$)/i;
+const PEOPLE = /user|account|profile|member|people|person|customer|staff|admin|(^|\/)me(\/|$)/i;
+
+/**
+ * The Security agent writes no test, so nothing was captured: it reads the answers itself, signed in as the project's account. GET only,
+ * one at a time, at most `max` paths, those about people first (where a password field turns up); never a sign-out address, which would
+ * end the session. The bodies stay in memory: only the names of the fields that held a secret go into a test.
+ */
+export async function readAnswers(http: Pick<ProbeHttp, "send">, paths: readonly string[], max = SENSITIVE_READS_MAX): Promise<CapturedCall[]> {
+    const safe = [...new Set(paths)].filter((p) => !SIGN_OUT.test(p.split(/[?#]/)[0]!));
+    const out: CapturedCall[] = [];
+    for (const path of [...safe.filter((p) => PEOPLE.test(p)), ...safe.filter((p) => !PEOPLE.test(p))].slice(0, max)) {
+        const a = await http.send("GET", path).catch(() => undefined);
+        if (a && a.json !== undefined) out.push({ method: "GET", path, status: a.status, body: JSON.stringify(a.json) });
+    }
+    return out;
+}
+
 /** The stated requirement that credentials are never returned, if the document has one. */
 export function credentialRequirement(reqs: readonly StatedRequirement[]): StatedRequirement | undefined {
     return reqs.find((r) => /\b(password|credential|sign-in secret)s?\b/i.test(r.text) && /\b(never|not|no)\b/i.test(r.text) && /\b(respon[sc]e|returned|answer)s?\b/i.test(r.text));
@@ -148,8 +170,15 @@ const required = (schema: Record<string, unknown> | undefined) => (Array.isArray
 /**
  * At most one bounded rate-limit check a run. Without a stated limit, the gate, a documented sign-in and sign-up, or within the attempt
  * cap, there is none, and `skipped` says why. The account is made by the check itself ({{unique}} address), never a test account.
+ * `calledOnly` (the Security agent's run): the sign-in must be one the application itself called in this run, as the project's sign-in
+ * did, never one the API document merely lists.
  */
-export function rateLimitSpec(input: { apis: readonly Pick<ApiEndpointModel, "method" | "path" | "statuses" | "requestSchema" | "spec">[]; requirements: readonly StatedRequirement[]; gate: boolean }): { spec?: DraftSpec; skipped?: string } {
+export function rateLimitSpec(input: {
+    apis: readonly (Pick<ApiEndpointModel, "method" | "path" | "statuses" | "requestSchema" | "spec"> & { usedIn?: readonly string[]; source?: ApiEndpointModel["source"] })[];
+    requirements: readonly StatedRequirement[];
+    gate: boolean;
+    calledOnly?: boolean;
+}): { spec?: DraftSpec; skipped?: string } {
     const stated = statedSignInLimit(input.requirements);
     if (!stated) return { skipped: "No requirement states a sign-in limit, so no rate-limit check was made." };
     const attempts = stated.fails + 1;
@@ -157,10 +186,12 @@ export function rateLimitSpec(input: { apis: readonly Pick<ApiEndpointModel, "me
     if (!input.gate) return { skipped: "The rate-limit check needs a benchmark or fixture app, or the client's current authorization, with data changes on." };
     // The application's own paths only: a documented path written //host would send the attempts to another site.
     const posts = input.apis.filter((a) => a.method.toUpperCase() === "POST" && !a.path.includes("{") && a.path.startsWith("/") && !a.path.startsWith("//"));
-    const signIn = posts.find((a) => SIGN_IN_PATH.test(a.path) && a.statuses.includes(401)) ?? posts.find((a) => SIGN_IN_PATH.test(a.path));
+    // Seen on the wire: a page called it (a documentation page only names one).
+    const signIns = input.calledOnly ? posts.filter((a) => a.usedIn?.length && a.source !== "documentation") : posts;
+    const signIn = signIns.find((a) => SIGN_IN_PATH.test(a.path) && a.statuses.includes(401)) ?? signIns.find((a) => SIGN_IN_PATH.test(a.path));
     const withPassword = posts.filter((a) => !/\/admin\//i.test(a.path) && Object.keys(props(bodyOf(a))).some((k) => /pass/i.test(k)));
     const signUp = withPassword.find((a) => SIGN_UP.test(a.path)) ?? withPassword.find((a) => NEW_ACCOUNT.test(a.path));
-    if (!signIn) return { skipped: "No documented sign-in endpoint, so no rate-limit check was made." };
+    if (!signIn) return { skipped: input.calledOnly ? "The application was not seen calling a sign-in endpoint of its API in this run, so no rate-limit check was made." : "No documented sign-in endpoint, so no rate-limit check was made." };
     if (!signUp) return { skipped: "The app has no documented sign-up, so a rate-limit check would lock a shared test account; none was made." };
     const up = props(bodyOf(signUp));
     const idField = Object.keys(up).find((k) => up[k]!.format === "email" || /e-?mail/i.test(k)) ?? Object.keys(up).find((k) => /^(user(name)?|login)$/i.test(k));

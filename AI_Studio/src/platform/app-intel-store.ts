@@ -4,7 +4,8 @@
  * A model version is one analysis: its pages, workflows, entities, relationships and scenarios as JSON (the shape is engine/intel/model.ts),
  * numbered per project, never changed afterwards. Rules are rows of their own, because people confirm or reject them and later work asks for
  * them by status and source. A rule is always added "unverified"; only `decide`, called for a person, makes it confirmed or rejected, so a
- * guess never becomes a verified rule by itself. Nothing in test generation reads this yet.
+ * guess never becomes a verified rule by itself. Runs read the latest version, its usable rules and workflows through
+ * job-runner.ts appKnowledgeOf, for test generation and exploration objectives.
  */
 import { randomUUID } from "node:crypto";
 import { AppModelSchema, AppVersionSchema, diffModels, RuleSchema, ruleFingerprint, workflowFingerprint, SourceRecordSchema, type AppModel, type AppVersion, type ModelDiff, type Rule, type RuleStatus, type SourceKind, type SourceStatus } from "../engine/intel/model.js";

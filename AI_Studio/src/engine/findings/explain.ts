@@ -132,6 +132,15 @@ function unsupportedPick(f: FindingView, cls: FindingClass, rules: Classificatio
 }
 
 /**
+ * A group's explanation reused for another member of the group, with no second call. The AI's class is kept only where this member's
+ * own rules left it open and its own facts support it (unsupportedPick); else the member keeps its rules' class.
+ */
+export function forMember(ex: Explanation, member: FindingView, rules: Classification): Explanation {
+    const keep = ex.aiClass && ex.class !== "open" && rules.class === "open" && rules.candidates.includes(ex.class) && !unsupportedPick(member, ex.class, rules);
+    return { ...ex, class: keep ? ex.class : rules.class, aiClass: keep, confidence: confidenceScore(member, { aiClass: keep }), warnings: [] };
+}
+
+/**
  * One AI call for the group (`members`, the first is the one shown as the group); without a model, the rules' result alone. `verdict` is
  * the verdict's classification when verification has one (its expectation check can leave open what the view alone decides).
  */

@@ -27,8 +27,8 @@ export interface MemorySession {
     readonly loginPath?: { path: string; since: string };
     /** Compare the fresh crawl with memory (pages and endpoints only) so the prompts can say what looks new. */
     noteCrawl(model: AppModel): void;
-    /** The "previously known" section for a prompt, or undefined when there is nothing (or memory is off). */
-    context(stage: "understanding" | "planning"): string | undefined;
+    /** The "previously known" section for a prompt, or undefined when there is nothing (or memory is off); `relevant`: the step's page paths. */
+    context(stage: "understanding" | "planning", relevant?: readonly string[]): string | undefined;
     /** Exploration reuse (reuse.ts): the crawled pages that did not change since the remembered exploration. Undefined without memory. */
     reusable(model: AppModel): ReusePlan | undefined;
     /** The model after understanding succeeded: the only point from which memory may be updated. */
@@ -103,8 +103,8 @@ export async function openMemory(ctx: EngineContext, storage: MemoryStorage, opt
                 early = undefined;
             }
         },
-        context(stage) {
-            return previous ? memoryContext(previous, stage, early) : undefined;
+        context(stage, relevant) {
+            return previous ? memoryContext(previous, stage, early, relevant) : undefined;
         },
         reusable(m) {
             if (!previous) return undefined;

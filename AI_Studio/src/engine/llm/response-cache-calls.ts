@@ -4,7 +4,7 @@
  * business rules read from a source, the documentation pages read during discovery and the requirements read from a document.
  *
  * Never here, whatever their inputs: test plans and suite proposals (planning), test authoring and the agents' tool loops (tied to the live
- * browser), vision, review and oracle verdicts, repairs, and anything that judges a result. A call site opts in by passing `cacheAs`; the
+ * browser), review and oracle verdicts (a screenshot verdict is kept only for the identical picture: `vision`), repairs, and anything that judges a result. A call site opts in by passing `cacheAs`; the
  * platform refuses any other id.
  *
  * `version` is part of the stored answer's key. Raise it when the meaning of an answer changes without the prompt or the schema changing
@@ -15,6 +15,8 @@ export const RESPONSE_CACHE_CALLS = {
     rules: { version: 1, label: "the rules read from a source" },
     docs: { version: 1, label: "a documentation page" },
     requirements: { version: 1, label: "the requirements read from a document" },
+    // The same screenshot (by its hash) with the same question: a temperature-0 verdict, so asking again would only cost.
+    vision: { version: 1, label: "a screenshot" },
 } as const;
 
 export type ResponseCacheCall = keyof typeof RESPONSE_CACHE_CALLS;

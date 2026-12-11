@@ -28,7 +28,7 @@ import path from "node:path";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { CandidateFindingSchema, findingFingerprint } from "../src/engine/explore/finding.js";
+import { CandidateFindingSchema, explorationFingerprint } from "../src/engine/explore/finding.js";
 import { SKIP_REASONS } from "../src/engine/explore/perturb.js";
 import type { LlmClient } from "../src/engine/llm/provider.js";
 import { ScenarioSchema } from "../src/engine/spec/schema.js";
@@ -245,7 +245,7 @@ describe("a defect test carries its candidate finding", () => {
             confidence: "high",
             modelVersion: version,
         });
-        expect(finding.fingerprint).toBe(findingFingerprint({ source: "expected:2", expected: TIED, scenario: "Cart total" }));
+        expect(finding.fingerprint).toBe(explorationFingerprint(finding));
         expect(finding.replays).toHaveLength(2);
         for (const r of finding.replays) expect(r).toMatchObject({ outcome: "failed", failedStep: test.spec.steps.length });
         expect(finding).not.toHaveProperty("testId");
@@ -281,7 +281,7 @@ describe("a defect test carries its candidate finding", () => {
             confidence: "high",
             modelVersion: version.id,
         });
-        expect(finding.fingerprint).toBe(findingFingerprint({ source: "R-TOTAL", expected: "The total equals the sum of the lines", scenario: "Cart total" }));
+        expect(finding.fingerprint).toBe(explorationFingerprint(finding));
         expect(test.validationReason).toContain("rule R-TOTAL");
         expect(defectEvent(events).data).toMatchObject({ capture: "captured", confidence: "high", source: "R-TOTAL" });
     }, 300_000);

@@ -343,8 +343,13 @@ export function clientOfConfiguration(d: AiDeps, ai: WorkAi, o: { makeLlm?: Make
     const build = (settings: Config) => (o.makeLlm ? o.makeLlm(settings) : createLlmClient(settings, options));
     try {
         const main = build(cfg);
-        if (!c.fastModel || c.fastModel === c.model) return main;
-        return routedClient(main, { fast: build({ ...cfg, LLM_MODEL: c.fastModel }), fastImages: false, onEscalation: o.onEscalation });
+        // The key's own fast and planning models, on the same key and address: never another key (a planning model that fails hands the
+        // call to this key's main model).
+        const own = (m: string | null) => (m && m !== c.model ? build({ ...cfg, LLM_MODEL: m }) : undefined);
+        const fast = own(c.fastModel);
+        const strong = own(c.planningModel);
+        if (!fast && !strong) return main;
+        return routedClient(main, { ...(fast ? { fast } : {}), ...(strong ? { strong } : {}), fastImages: false, onEscalation: o.onEscalation });
     } catch (e) {
         if (e instanceof LlmNotConfiguredError) return unavailableLlmClient(AI_NOT_AVAILABLE);
         throw e;

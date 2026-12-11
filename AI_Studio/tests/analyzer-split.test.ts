@@ -64,6 +64,8 @@ describe("split understanding", () => {
         expect(prompts.filter((p) => p.includes("Describe the application and these pages only"))).toHaveLength(3);
         expect(prompts.filter((p) => p.includes("Give the journeys only"))).toHaveLength(1);
         expect(prompts).toHaveLength(6);
+        // The journey count is said once: the linked rules' 20 replaces the 4-12 of the base rules (P2-#12).
+        expect(prompts[0]).toContain("This replaces the 4-12 above: up to 20 journeys.");
         // Every page was described by exactly one part.
         expect(out.pages.every((p) => p.purpose === `About ${p.path}`)).toBe(true);
         expect(out.siteType).toBe("ecommerce");

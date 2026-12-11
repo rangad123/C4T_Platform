@@ -92,6 +92,9 @@ export interface TestingAgent {
 }
 
 const EXPLORE_NEEDS = "An AI model, set up in Settings, to explore the application.";
+/** A rule-based agent (RULE_BASED_AGENTS) reads no web page with AI: only exploring an Android app needs a model (mobile/explore/pipeline.ts). */
+const RULES_NEEDS = "No AI model for web pages: the crawl finds the pages and rules check them.";
+const PHONE_NEEDS = "Exploring an Android app needs an AI model, set up in Settings.";
 
 export const TESTING_AGENTS: readonly TestingAgent[] = [
     {
@@ -110,10 +113,10 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         id: "accessibility",
         name: "Accessibility Testing Agent",
         summary: "Checks key pages and phone screens for problems that stop people using assistive technology.",
-        description: "Runs the axe-core accessibility rules on the key pages the AI finds: missing labels, low contrast, images without text, keyboard traps. On an Android app it checks each screen it explores for labels and touch target sizes.",
-        checks: ["Labels, names and roles of controls", "Colour contrast", "Text for images", "Phone screens: content labels and touch target sizes"],
+        description: "Runs the axe-core accessibility rules on the key pages it finds: missing labels, low contrast, images without text. It also moves through each page with the Tab key to find keyboard traps. On an Android app it checks each screen it explores for labels and touch target sizes; contrast and text size are not checked on phones.",
+        checks: ["Labels, names and roles of controls", "Colour contrast (web pages)", "Text for images", "Keyboard traps (web pages)", "Phone screens: content labels and touch target sizes"],
         platforms: ["web", "android"],
-        needs: [EXPLORE_NEEDS, "The checks themselves are rules, not AI judgement."],
+        needs: [RULES_NEEDS, PHONE_NEEDS, "The checks themselves are rules, not AI judgement."],
         available: true,
         turnsOn: ["accessibility"],
         allows: [],
@@ -121,11 +124,18 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
     {
         id: "security",
         name: "Security Testing Agent",
-        summary: "A read-only look at security headers, cookies, exposed files and the HTTPS certificate, and that restricted pages stay closed.",
-        description: "Passive checks only: it reads what the application already sends and never attacks, floods or changes anything. With test accounts, it also checks that pages and API calls meant for one account stay closed to lesser accounts and visitors. A full security assessment is a separate, authorised activity.",
-        checks: ["Security headers and cookie settings", "Files that should not be public", "The HTTPS certificate", "Restricted pages stay closed to lesser accounts (needs test accounts)"],
+        summary: "A mostly read-only look at security headers, cookies, exposed files and the HTTPS certificate, and that restricted pages stay closed.",
+        description: "Mostly reads: it looks at what the application already sends and never attacks or floods it. With test accounts, it also checks that pages and API calls meant for one account stay closed to lesser accounts and visitors. Signed in as the project's account, it checks that the API's answers hold no password. When your requirements state a sign-in limit and data changes are allowed in an authorised environment, it tries that limit once on a new account it makes, with at most 7 sign-ins. A full security assessment is a separate, authorised activity.",
+        checks: [
+            "Security headers and cookie settings",
+            "Files that should not be public",
+            "The HTTPS certificate",
+            "Restricted pages stay closed to lesser accounts (needs test accounts)",
+            "API answers hold no password or other sign-in secret (needs the project's sign-in account or API token)",
+            "A stated sign-in limit, on a new account (needs data changes in an authorised environment)",
+        ],
         platforms: ["web"],
-        needs: [EXPLORE_NEEDS, "Test accounts in the project's settings for the access checks."],
+        needs: [RULES_NEEDS, "Test accounts in the project's settings for the access checks."],
         available: true,
         turnsOn: ["securityChecks", "accessChecks"],
         allows: [],
@@ -150,7 +160,7 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         description: "Opens each key page at eight screen sizes, from a small phone to a wide desktop, and at the widths where the application's own layout changes. It measures what a visitor would meet: a page that scrolls sideways, content cut off, covered buttons, menus that do not open, dialogs that do not fit. At a phone and a tablet size it presses the menu, dropdowns, dialogs, tabs and form fields. A picture that only looks different is shown as a change to look at, never as a defect.",
         checks: ["Sideways scrolling, cut-off content and overlapping controls at each size", "Menus, dropdowns, dialogs, tabs and forms at phone and tablet sizes", "The application's own layout breakpoints", "Visual changes against a saved picture of each key page"],
         platforms: ["web"],
-        needs: [EXPLORE_NEEDS, "The browsers you pick, on this server or on a runner."],
+        needs: [RULES_NEEDS, "The browsers you pick, on this server or on a runner."],
         available: true,
         turnsOn: ["visual"],
         allows: ["variants"],
@@ -174,7 +184,7 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         description: "Loads key pages three times and compares the timings with budgets, and times a few safe API calls. For a run you can also ask for a basic load check: up to ten users at once on up to three safe calls, never against a production environment. On an Android app, it measures how long the app takes to start.",
         checks: ["Page load timings against budgets", "Timings of safe API calls", "A basic load check, when you turn it on for a run", "Android: the app's start time"],
         platforms: ["web", "android"],
-        needs: [EXPLORE_NEEDS, "A steady test environment: timings depend on it. Load checks are refused for production environments."],
+        needs: [RULES_NEEDS, PHONE_NEEDS, "A steady test environment: timings depend on it. Load checks are refused for production environments."],
         available: true,
         turnsOn: ["performanceChecks"],
         allows: ["loadChecks"],
@@ -521,7 +531,10 @@ export function caseRunOptions(options: JobOptions): JobOptions {
  * (the Workspace shows no plan): it makes and runs its checks. Everything else (the level, the limits, site memory, so the shared tree
  * is reused and grows) is as asked.
  */
-/** The agents whose checks are rule-based: their run goes on, with less coverage, when the AI cannot read the application (MM-LIVE B13). */
+/**
+ * The agents whose checks are rule-based: their web run asks the AI nothing about the pages (the crawl's own page types pick the pages,
+ * orchestrator.ts aiReadingOptional) and needs no usable AI key unless it explores a phone app (job-runner.ts, preflight/requirements.ts).
+ */
 export const RULE_BASED_AGENTS: ReadonlySet<string> = new Set<AgentId>(["accessibility", "security", "responsive-ui", "performance"]);
 
 export function agentRunOptions(agentId: AgentId, options: JobOptions, asked: AskedSwitches): JobOptions {

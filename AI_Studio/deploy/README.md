@@ -135,7 +135,7 @@ Runner kits and the Mac installer are built into the image. The Windows installe
 sudo useradd --system --create-home --home-dir /opt/ai-testing-platform aitp
 sudo -u aitp git clone <your repository address> /opt/ai-testing-platform
 cd /opt/ai-testing-platform
-sudo -u aitp npm ci
+sudo -u aitp env ONNXRUNTIME_NODE_INSTALL=skip npm ci    # skip: no GPU files for the triage embedding model, it runs on the CPU
 sudo PLAYWRIGHT_BROWSERS_PATH=/opt/ai-testing-platform/.browsers npx playwright install --with-deps chromium
 sudo chown -R aitp /opt/ai-testing-platform/.browsers
 sudo -u aitp npm run build:web && sudo -u aitp npm run build:runner
@@ -147,7 +147,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now ai-testing-platform
 journalctl -u ai-testing-platform -f
 ```
 
-Put a reverse proxy with HTTPS in front (Caddy installed from its apt repository with the same `deploy/Caddyfile`, replacing `platform:4000` with `127.0.0.1:4000`). Update: `git pull && npm ci && npm run build:web && npm run build:runner && sudo systemctl restart ai-testing-platform`.
+Put a reverse proxy with HTTPS in front (Caddy installed from its apt repository with the same `deploy/Caddyfile`, replacing `platform:4000` with `127.0.0.1:4000`). Update: `git pull && ONNXRUNTIME_NODE_INSTALL=skip npm ci && npm run build:web && npm run build:runner && sudo systemctl restart ai-testing-platform`.
 
 ## Limits
 

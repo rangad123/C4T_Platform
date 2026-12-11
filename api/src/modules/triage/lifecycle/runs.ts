@@ -294,6 +294,13 @@ async function runAnalyse(run: TriageRun) {
     select: { bugId: true, bug: { select: { createdAt: true } } },
   })
   for (const m of members) await normaliseReport(m.bugId)
+  // The report this run is about, else the issue's newest one.
+  const subject =
+    run.bugId ??
+    members.sort((a, b) => b.bug.createdAt.getTime() - a.bug.createdAt.getTime())[0]?.bugId
+  // The rules again: an edited report may now match others, and ingest saw only its first version. Saved as proposals; nothing attaches here.
+  const ruled = subject ? await findCandidates(subject) : []
+  if (subject) await recordMatches(subject, ruled, run.id)
   await touch(run.id)
 
   const input = await buildAnalysisInput(run.issueId)
@@ -323,14 +330,10 @@ async function runAnalyse(run: TriageRun) {
   await storeRecommendations(run.id, input, result.output, meta)
   await touch(run.id)
 
-  // The report this run is about, else the issue's newest one.
-  const subject =
-    run.bugId ??
-    members.sort((a, b) => b.bug.createdAt.getTime() - a.bug.createdAt.getTime())[0]?.bugId
   let message: string | null = null
   if (subject) {
     try {
-      const candidates = (await findCandidates(subject))
+      const candidates = ruled
         .filter((c) => c.kind !== TriageMatchKind.EXACT_DUPLICATE)
         .slice(0, AI_COMPARE_LIMIT)
       {

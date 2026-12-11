@@ -56,6 +56,13 @@ export const LLM_MAX_RETRIES = 5;
  * or fewer max_tokens" as soon as the balance could not pay for that much, although a step really costs a small part of it.
  */
 export const AGENT_STEP_MAX_OUTPUT_TOKENS = 4096;
+/**
+ * A call whose answer limit is this or less is routine (a verdict, a failure triage, a field label, a plain-English API test, a connection
+ * check): it is sent at low effort (effort.ts). A thinking model would otherwise spend a short limit thinking and leave no answer.
+ */
+export const SHORT_ANSWER_TOKENS = 1500;
+/** Structured calls of these purposes ask for temperature 0 (the same input, the same reading), retried without it where a model refuses it. */
+const STEADY_PURPOSES: ReadonlySet<string> = new Set(["planning", "analysis"]);
 
 export interface Usage {
     /** All input tokens, cache reads and writes included (as every provider reports them). */
@@ -135,8 +142,10 @@ export interface LlmClient {
         prompt: string;
         maxOutputTokens?: number;
         purpose?: LlmPurpose;
-        /** "low": a short answer that needs little thinking; thinking models are asked to think little where the provider allows (effort.ts). */
+        /** "low": a short answer that needs little thinking; thinking models are asked to think little where the provider allows (effort.ts). A limit up to SHORT_ANSWER_TOKENS is low already. */
         effort?: "low";
+        /** As `object`'s. */
+        cacheKeyHint?: string;
         /** An answer cut off at `maxOutputTokens` throws a bad_output LlmCallError (CUT_OFF_DETAIL, the text so far as `partial`) instead of returning it. */
         cutOffFails?: boolean;
     }): Promise<string>;
@@ -153,6 +162,10 @@ export interface LlmClient {
         temperature?: number;
         maxOutputTokens?: number;
         purpose?: LlmPurpose;
+        /** As `object`'s. */
+        cacheKeyHint?: string;
+        /** "vision": the platform's response cache may answer an identical picture and question (llm-response-cache.ts). */
+        cacheAs?: ResponseCacheCall;
     }): Promise<z.infer<T>>;
     /**
      * Where the client tells the job about retries, fallbacks, paused providers and which model answered (ai-model-reliability.md).
@@ -482,6 +495,15 @@ export function promptWithPrefix(prompt: string, cachePrefix: string | undefined
     };
 }
 
+/** The provider options of one call: the usual ones, its prompt-cache key and the low-effort tag, both under the `aitp` key no provider reads. */
+export function callOptions(o: { cacheKeyHint?: string; lowEffort?: boolean }) {
+    const aitp = { ...(o.cacheKeyHint ? cacheKeyTag(o.cacheKeyHint).aitp : {}), ...(o.lowEffort ? LOW_EFFORT_TAG.aitp : {}) };
+    return Object.keys(aitp).length ? { ...PROVIDER_OPTIONS, aitp } : PROVIDER_OPTIONS;
+}
+
+const isShort = (maxOutputTokens: number | undefined) => maxOutputTokens !== undefined && maxOutputTokens <= SHORT_ANSWER_TOKENS;
+const refusedTemperature = (err: unknown) => /temperature/i.test(err instanceof Error ? err.message : String(err));
+
 /** The client around an already-built model (also how tests wrap a scripted model double). */
 export function llmClientFromModel(model: LanguageModel, modelName: string): LlmClient {
     const usage: Usage = { inputTokens: 0, outputTokens: 0 };
@@ -492,6 +514,20 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
     const retry = <T>(fn: () => Promise<T>) => (resilient ? fn() : withRetry(fn));
     const maxRetries = resilient ? 0 : LLM_MAX_RETRIES;
     let sink: ((e: EngineEvent) => void) | undefined;
+    // Set once the model refused a temperature: later calls leave it out instead of being refused first each time.
+    let noTemperature = false;
+    /** One call with `temperature` where it is given and the model takes it; a refusal of it is asked again without. */
+    async function withTemperature<T>(temperature: number | undefined, call: (t: number | undefined) => Promise<T>): Promise<T> {
+        if (temperature === undefined || noTemperature) return call(undefined);
+        try {
+            return await call(temperature);
+        } catch (err) {
+            // Some newer models refuse a temperature setting: "where possible" means one retry without it.
+            if (!refusedTemperature(err)) throw err;
+            noTemperature = true;
+            return call(undefined);
+        }
+    }
 
     /**
      * Structured output, made robust (task R): an answer that is not valid JSON or does not match the schema is first read with
@@ -554,24 +590,27 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
         model,
         usage,
         async object({ system, prompt, cachePrefix, schema, maxOutputTokens, items, purpose, cacheKeyHint }) {
-            const providerOptions = cacheKeyHint ? { ...PROVIDER_OPTIONS, ...cacheKeyTag(cacheKeyHint) } : PROVIDER_OPTIONS;
-            const output = await structured(schema, items, purpose, (note) =>
-                retry(() =>
-                    generateText({
-                        model,
-                        system,
-                        ...promptWithPrefix(note ? `${prompt}\n\n${note}` : prompt, cachePrefix),
-                        maxOutputTokens,
-                        providerOptions,
-                        maxRetries,
-                        output: Output.object({ schema: requestSchema(schema) }),
-                    }),
+            const providerOptions = callOptions({ cacheKeyHint, lowEffort: isShort(maxOutputTokens) });
+            const output = await withTemperature(purpose && STEADY_PURPOSES.has(purpose) ? 0 : undefined, (temperature) =>
+                structured(schema, items, purpose, (note) =>
+                    retry(() =>
+                        generateText({
+                            model,
+                            system,
+                            ...promptWithPrefix(note ? `${prompt}\n\n${note}` : prompt, cachePrefix),
+                            maxOutputTokens,
+                            ...(temperature !== undefined ? { temperature } : {}),
+                            providerOptions,
+                            maxRetries,
+                            output: Output.object({ schema: requestSchema(schema) }),
+                        }),
+                    ),
                 ),
             );
             return output as z.infer<typeof schema>;
         },
-        async text({ system, prompt, maxOutputTokens, effort, cutOffFails }) {
-            const providerOptions = effort ? { ...PROVIDER_OPTIONS, ...LOW_EFFORT_TAG } : PROVIDER_OPTIONS;
+        async text({ system, prompt, maxOutputTokens, effort, cutOffFails, cacheKeyHint }) {
+            const providerOptions = callOptions({ cacheKeyHint, lowEffort: effort === "low" || isShort(maxOutputTokens) });
             const res = await retry(() => generateText({ model, system, prompt, maxOutputTokens, providerOptions, maxRetries }));
             track(res.usage);
             // A filtered answer is not an empty answer: say so instead of handing on "".
@@ -579,7 +618,7 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
             if (cutOffFails && res.finishReason === "length") throw new LlmCallError({ cls: "bad_output", detail: CUT_OFF_DETAIL }, { modelName, partial: res.text });
             return res.text;
         },
-        async imageObject({ system, prompt, images, schema, temperature, maxOutputTokens, purpose }) {
+        async imageObject({ system, prompt, images, schema, temperature, maxOutputTokens, purpose, cacheKeyHint }) {
             const messages = (note?: string) => [
                 {
                     role: "user" as const,
@@ -590,7 +629,8 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
                     ],
                 },
             ];
-            const call = (withTemperature: boolean) =>
+            const providerOptions = callOptions({ cacheKeyHint });
+            const output = await withTemperature(temperature, (t) =>
                 structured(schema, undefined, purpose ?? "vision", (note) =>
                     retry(() =>
                         generateText({
@@ -598,21 +638,14 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
                             system,
                             messages: messages(note),
                             maxOutputTokens,
-                            ...(withTemperature && temperature !== undefined ? { temperature } : {}),
-                            providerOptions: PROVIDER_OPTIONS,
+                            ...(t !== undefined ? { temperature: t } : {}),
+                            providerOptions,
                             maxRetries,
                             output: Output.object({ schema: requestSchema(schema) }),
                         }),
                     ),
-                );
-            let output;
-            try {
-                output = await call(true);
-            } catch (err) {
-                // Some newer models refuse a temperature setting: "where possible" means one retry without it.
-                if (temperature === undefined || !/temperature/i.test(err instanceof Error ? err.message : String(err))) throw err;
-                output = await call(false);
-            }
+                ),
+            );
             return output as z.infer<typeof schema>;
         },
     };
@@ -633,7 +666,7 @@ export async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<
         } catch (err) {
             lastErr = err;
             const msg = err instanceof Error ? err.message : String(err);
-            const transient = /429|rate|overload|timeout|ECONN|ETIMEDOUT|5\d\d|fetch failed/i.test(msg);
+            const transient = /429|rate.?limit|overload|timeout|ECONN|ETIMEDOUT|5\d\d|fetch failed/i.test(msg);
             if (!transient || i === attempts - 1) throw err;
             await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
         }

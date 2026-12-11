@@ -40,7 +40,7 @@ export interface CaseRunPart {
      * The run's test cases; `page` is the start path as planned ("" when unknown). A case written from the requirements alone (SPEC R16)
      * has an `area` (its requirement): its tree node is that area and its page stays empty.
      */
-    cases: Array<Omit<CaseOutcomeCase, "id"> & { area?: string }>;
+    cases: Array<Omit<CaseOutcomeCase, "id"> & { area?: string; unchecked?: boolean }>;
     /** Paths of the addresses that failed to load. */
     failed: string[];
 }
@@ -54,7 +54,8 @@ export interface MergedRuns {
     runs: CaseOutcomeRun[];
     pages: CaseOutcomePage[];
     tree: CaseOutcomeTreeNode[];
-    cases: CaseOutcomeCase[];
+    /** `unchecked`: written from its requirement alone, which matched no screen (planner.ts writeUnmappedRequirements). */
+    cases: Array<CaseOutcomeCase & { unchecked?: boolean }>;
     notOpened: number;
     /** By job id: how many distinct test cases the run wrote (new or already known). */
     written: Map<string, number>;
@@ -151,7 +152,7 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[]): MergedRuns {
     }
 
     // ── test cases: one per normalised title and start page; TC numbers by first appearance ──
-    const cases = new Map<string, CaseOutcomeCase>();
+    const cases = new Map<string, CaseOutcomeCase & { unchecked?: boolean }>();
     /** By case key: the requirement area a case written from the requirements alone hangs on. */
     const areaOf = new Map<string, string>();
     const runs: CaseOutcomeRun[] = [];
@@ -311,11 +312,20 @@ export async function readCaseRun(p: Platformish, job: JobRow): Promise<CaseRunP
     }
     const edges = (model?.navigation ?? []).flatMap((n) => (typeof n.from === "string" && typeof n.to === "string" ? [{ from: n.from, to: n.to }] : []));
 
+    const eventCase = (e: EventRow): CaseRunPart["cases"][number] => {
+        const m = /^\S+ \[[^/\]]*\/([a-z]+)\] (.*)$/.exec(e.message);
+        const d = dataOf(e);
+        // A case written from the requirements alone (case-agent.ts writeCasesFromRequirements) also says its type, steps and area.
+        // So does a plan-only exploration (planner.ts writtenCases): steps, test data and requirement. One of its requirements that
+        // matched no screen (planner.ts writeUnmappedRequirements) is `unchecked`.
+        return { title: str(d.title) || m?.[2] || "", type: d.type === "manual" ? ("manual" as const) : ("automated" as const), priority: priorityOf(m?.[1]), page: "", preconditions: [], steps: stepsOf(d.steps), testData: caseDataOf(d.testData), expected: [], requirement: str(d.requirement), ...(str(d.area) ? { area: str(d.area) } : {}), ...(d.unchecked === true ? { unchecked: true } : {}) };
+    };
     let cases: CaseRunPart["cases"];
     if (plan.ok) {
         cases = plan.plan.scenarios.map((s) => ({
             title: s.title,
-            // Exploration test cases are Automated (SPEC D1): a title, a page, preconditions, numbered steps, test data and expected results.
+            // Exploration test cases are Automated (SPEC D1): a tool can do every step and check every result, as a planned case is a UI
+            // test built from the screens the exploration saw. A title, a page, preconditions, numbered steps, test data and expected results.
             type: "automated" as const,
             priority: priorityOf(s.priority),
             page: s.startPath || "/",
@@ -325,17 +335,11 @@ export async function readCaseRun(p: Platformish, job: JobRow): Promise<CaseRunP
             expected: strings(s.expectedResults),
             requirement: strings(s.requirements).join(", "),
         }));
+        // Cases of requirements that matched no screen are not in the plan: only in the run's events.
+        cases.push(...events.filter((e) => e.kind === "scenario_planned" && dataOf(e).unchecked === true).map(eventCase));
     } else {
         // A run stopped before its plan was saved keeps the test cases its planner had announced (planner.ts scenario_planned).
-        cases = events
-            .filter((e) => e.kind === "scenario_planned")
-            .map((e) => {
-                const m = /^\S+ \[[^/\]]*\/([a-z]+)\] (.*)$/.exec(e.message);
-                const d = dataOf(e);
-                // A case written from the requirements alone (case-agent.ts writeCasesFromRequirements) also says its type, steps and area.
-                // So does a plan-only exploration (planner.ts writtenCases): steps, test data and requirement.
-                return { title: str(d.title) || m?.[2] || "", type: d.type === "manual" ? ("manual" as const) : ("automated" as const), priority: priorityOf(m?.[1]), page: "", preconditions: [], steps: stepsOf(d.steps), testData: caseDataOf(d.testData), expected: [], requirement: str(d.requirement), ...(str(d.area) ? { area: str(d.area) } : {}) };
-            });
+        cases = events.filter((e) => e.kind === "scenario_planned").map(eventCase);
     }
     // An address that could not be loaded (crawler.ts page_failed "Could not load <url>: ..."); "Could not try ... again" kept its page.
     const failed = events.flatMap((e) => {
@@ -388,6 +392,7 @@ export const CASE_FLAGS = {
     noRequirement: "Not linked to a requirement",
     unmarked: (field: string) => `Test data “${field}” has no value and is not marked missing`,
     filledMissing: (field: string) => `Test data “${field}” is marked missing but has a value: check it is real`,
+    unchecked: "Written from its requirement alone: no screen the exploration found matches it, so it is not checked against the application",
 };
 
 /** A requirement reference as cases cite it, for matching ("req-1" is REQ-1). */
@@ -423,7 +428,7 @@ export async function mergedOf(p: Platformish, projectId: string): Promise<Merge
     const merged = mergeCaseRuns(inputs);
     const active = (await new RequirementStore(p.db.sql).list(projectId)).filter((r) => r.status === "active").map((r) => ({ ref: r.ref, title: r.title }));
     const refs = new Set(active.map((r) => refKey(r.ref)));
-    const cases = merged.cases.map((c) => ({ ...c, flags: caseFlags(c, refs) }));
+    const cases = merged.cases.map(({ unchecked, ...c }) => ({ ...c, flags: [...(unchecked ? [CASE_FLAGS.unchecked] : []), ...caseFlags(c, refs)] }));
     return { ...merged, cases, uncovered: uncoveredRequirements(active, cases) };
 }
 
@@ -447,7 +452,7 @@ export const CASES_WRITTEN = (written: number, added: number) => `Test cases wri
 const some = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** The check after generation, said once at the end of a run: what needs a look before the cases are used. */
 export const CASE_CHECK = (flagged: number, uncovered: number) =>
-    [flagged && `${some(flagged, "test case needs", "test cases need")} a look (no steps, no requirement, or test data not marked missing)`, uncovered && `${some(uncovered, "requirement has", "requirements have")} no test case`].filter(Boolean).join("; ") + ".";
+    [flagged && `${some(flagged, "test case needs", "test cases need")} a look (no steps, no requirement, test data not marked missing, or not checked against the application)`, uncovered && `${some(uncovered, "requirement has", "requirements have")} no test case`].filter(Boolean).join("; ") + ".";
 
 /**
  * A run of a Test Case Generation project ends by saying what it wrote (founder 2026-11-19, R1): "Test cases written: N (M new)" as

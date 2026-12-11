@@ -22,6 +22,8 @@ const RUNNER_SCHEMAS: Record<ResponseCacheCall, readonly z.ZodTypeAny[]> = {
     rules: [ExtractionAnswerSchema],
     docs: [PageDocumentation],
     requirements: [NormalisedSchema],
+    // A screenshot review sends an image, which a runner's call is never cached with (runnerCacheable): no schema reads it here.
+    vision: [],
 };
 
 /** The options of one runner model call (the AI SDK's call options, without the abort signal and headers). */

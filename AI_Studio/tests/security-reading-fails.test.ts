@@ -7,7 +7,7 @@
  *   - access: bob can open alice's order /orders/1 (IDOR) and any signed-in account can open /admin/users (role check); /orders/2 and
  *     /admin are protected and pass;
  *   - scope: only GET and HEAD reach the shop, apart from the three sign-ins;
- *   - the outcome and the report say so, with the AI gap named.
+ *   - the AI is not asked about the pages at all (P#9), so no AI gap is said; the outcome and the report keep the findings.
  * Fixture site: port 9853. Run under the browser lock:
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/security-reading-fails.test.ts
  */
@@ -81,10 +81,8 @@ const app = http.createServer(async (req, res) => {
 });
 
 /** The real provider client over a model whose every structured answer is empty (MiniMax M2.7: finishReason stop, no text). */
-let calls = 0;
 const empty = new MockLanguageModelV3({
     doGenerate: async () => {
-        calls++;
         return { content: [{ type: "text" as const, text: "" }], finishReason: { unified: "stop" as const, raw: "stop" }, usage: { inputTokens: { total: 900, noCache: 900, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 0, text: 0, reasoning: 0 } }, warnings: [] };
     },
 });
@@ -122,7 +120,7 @@ const call = async (method: "GET" | "POST" | "PUT", url: string, payload?: unkno
 type Check = { title: string; area: string; result: string; reason: string | null; severity: string | null; problems: Array<{ severity: string; text: string }>; requested: string[] };
 
 describe("Security when the AI understanding answer is empty (MM-LIVE B13)", () => {
-    it("keeps its passive and access checks, finds the planted problems only, stays in scope and says the AI gap", async () => {
+    it("keeps its passive and access checks, finds the planted problems only and stays in scope", async () => {
         const made = await call("POST", "/api/projects", { name: "Shop security", platforms: ["web"], testingModes: ["agent"], agents: ["security"] });
         expect(made.status, JSON.stringify(made.body)).toBe(201);
         const pid = made.body.id as string;
@@ -137,9 +135,9 @@ describe("Security when the AI understanding answer is empty (MM-LIVE B13)", () 
             if (["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(job!.status)) break;
             await new Promise((r) => setTimeout(r, 500));
         }
-        expect(calls).toBeGreaterThan(0);
+        // Partly done because its findings need a person's review; a rule-based agent sends no page to the AI (P#9), so no AI gap is said.
         expect(job!.status, job!.error ?? "").toBe("PARTIALLY_COMPLETED");
-        expect(job!.error).toContain("AI understanding unavailable");
+        expect(job!.error).not.toContain("AI understanding unavailable");
 
         const outcome = (await call("GET", `/api/projects/${pid}/workspace/security/outcome`)).body as { checks: Check[] };
         const checks = outcome.checks;
@@ -171,10 +169,9 @@ describe("Security when the AI understanding answer is empty (MM-LIVE B13)", () 
         // Scope: read-only apart from the sign-ins.
         expect(requests.filter((r) => !/^(GET|HEAD) /.test(r) && r !== "POST /login"), requests.join("\n")).toEqual([]);
 
-        // The report names the gap and keeps the findings.
+        // The report keeps the findings.
         const report = (await call("GET", `/api/projects/${pid}/workspace/security/report`)).body as Record<string, unknown>;
         const text = JSON.stringify(report);
-        expect(text).toContain("AI understanding unavailable");
         expect(text).toContain("/.env can be downloaded");
         expect(text).not.toContain("made-up-value");
     }, 600_000);

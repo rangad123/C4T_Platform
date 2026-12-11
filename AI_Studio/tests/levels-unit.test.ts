@@ -67,7 +67,8 @@ describe("the plan's check counts scale with the level", () => {
             expect(count("everything", id)).toBe(100);
         }
         expect(count("deep", "vision")).toBe(10);
-        expect(count("everything", "vision")).toBe(100);
+        // Never more than the job's image budget (vision/verdict.ts VISION_MAX_IMAGES_PER_JOB).
+        expect(count("everything", "vision")).toBe(40);
         expect(count("deep", "performance")).toBe(16);
         expect(count("everything", "performance")).toBe(100);
     });

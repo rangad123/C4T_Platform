@@ -8,11 +8,11 @@ import { MockLanguageModelV3 } from "ai/test";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import type { EngineContext } from "../src/engine/context.js";
+import type { EngineContext, EngineEvent } from "../src/engine/context.js";
 import { unavailableLlmClient, type LlmClient } from "../src/engine/llm/provider.js";
-import { planScenarios, requirementsCoverage } from "../src/engine/planning/planner.js";
+import { PlanSchema, planScenarios, requirementsCoverage } from "../src/engine/planning/planner.js";
 import { extractDocumentText, MAX_READERS, READERS_BUSY, RequirementsDocumentError } from "../src/engine/requirements/extract.js";
-import { parseRequirements, parseRequirementsDeterministic, type Requirement } from "../src/engine/requirements/parse.js";
+import { parseRequirements, parseRequirementsDeterministic, storedRequirementsText, type Requirement } from "../src/engine/requirements/parse.js";
 import type { AppModel } from "../src/engine/understanding/app-model.js";
 
 const MD = `# DemoShop requirements
@@ -127,6 +127,22 @@ describe("requirement parsing", () => {
         expect(parseRequirementsDeterministic("The invoice document must show the total.").map((r) => r.text)).toEqual(["The invoice document must show the total."]);
     });
 
+    it("reads the project's stored requirements as they are: their references are the ids, and no AI reads them again (P2-#9)", async () => {
+        const text = storedRequirementsText([
+            { ref: "1.2", title: "Pay by card", description: "Visa and\nMastercard.", acceptanceCriteria: "- Declined cards say why\n2. A receipt is emailed", priority: "high" },
+            { ref: "REQ-7", title: "Sign out", description: "", acceptanceCriteria: "" },
+        ]);
+        let asked = 0;
+        const llm = { modelName: "scripted", object: async () => void asked++ } as unknown as LlmClient;
+        const reqs = await parseRequirements(ctxWith(llm), text);
+        expect(asked).toBe(0);
+        expect(reqs).toEqual([
+            { id: "1.2", title: "Pay by card", description: "Visa and Mastercard.", priority: "high", acceptanceCriteria: ["Declined cards say why", "A receipt is emailed"], text: "Pay by card: Visa and Mastercard. Acceptance criteria: Declined cards say why; A receipt is emailed", kind: expect.any(String) },
+            { id: "REQ-7", title: "Sign out", text: "Sign out", kind: expect.any(String) },
+        ]);
+        expect(parseRequirementsDeterministic(text)).toEqual(reqs);
+    });
+
     it("falls back to the deterministic result when no model is configured", async () => {
         const reqs = await parseRequirements(ctxWith(unavailableLlmClient("no key")), MD);
         expect(reqs.map((r) => r.id)).toEqual(["REQ-1", "REQ-2", "REQ-3", "REQ-4"]);
@@ -177,5 +193,32 @@ describe("requirement-aware planning", () => {
         const coverage = requirementsCoverage(reqs, scenarios);
         expect(coverage.covered).toEqual(["REQ-1", "REQ-2", "REQ-3"]);
         expect(coverage.uncovered.map((u) => u.id)).toEqual(["REQ-4"]);
+    });
+
+    it("written cases: a requirement no planned case covers gets cases from the requirements writer, marked unchecked (P2-#7)", async () => {
+        const scenario = (title: string, requirements: string[]) => ({ title, description: title, category: "Auth", startPath: "/login", expectedResults: ["The account page shows"], requirements });
+        const asked: string[] = [];
+        const llm = {
+            modelName: "scripted",
+            usage: { inputTokens: 0, outputTokens: 0 },
+            text: async () => "",
+            object: async ({ system, prompt }: { system: string; prompt: string }) => {
+                if (!system.startsWith("You write test cases")) return PlanSchema.parse({ scenarios: [scenario("Login succeeds", ["REQ-1"]), scenario("Wrong password shows an error", ["REQ-2"]), scenario("Search by name", ["REQ-3"])] });
+                const refs = [...prompt.matchAll(/^Reference: (\S+)$/gm)].map((m) => m[1]!);
+                asked.push(...refs);
+                return { cases: refs.map((ref) => ({ requirement: ref, title: `Check ${ref}`, priority: "low", type: "manual", steps: [{ action: "Time the home page", expected: "It shows within 200 ms" }] })) };
+            },
+        } as unknown as LlmClient;
+        const events: EngineEvent[] = [];
+        const ctx: EngineContext = { config: loadConfig({}), llm, emit: (e) => void events.push(e) };
+        const scenarios = await planScenarios(ctx, model, { maxScenarios: 10, hasCredentials: true, requirements: reqs, writtenCases: true });
+        expect(asked).toEqual(["REQ-4"]);
+        // The plan stays what the screens support; the written case is an event of its own.
+        expect(scenarios.flatMap((s) => s.requirements)).not.toContain("REQ-4");
+        expect(events.filter((e) => e.kind === "scenario_planned").at(-1)).toMatchObject({ message: "S-004 [requirement/low] Check REQ-4", data: { requirement: "REQ-4", type: "manual", unchecked: true } });
+
+        asked.length = 0;
+        await planScenarios(ctx, model, { maxScenarios: 10, hasCredentials: true, requirements: reqs });
+        expect(asked).toEqual([]);
     });
 });

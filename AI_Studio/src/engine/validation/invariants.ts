@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { EngineContext } from "../context.js";
 import { maskSecrets } from "../frameworks/plugin.js";
 import { pairs, recordOf } from "../llm/free-keys.js";
+import { RequirementIndex } from "../requirements/index.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import { parseRelation, RELATION_MAX_CHARS } from "./relation.js";
 
@@ -235,11 +236,35 @@ const SYSTEM = [
     'The expression is a relation over the checked answer\'s fields (paths like total, items[*].price), with $name for a field the write sends, numbers, "text", ==, !=, <, <=, >, >=, + - * /, and, or, implies, round(x[, digits]), sum(list), count(list), contains(list, value). For example: total == round(sum(items[*].amount), 2). At most 300 characters.',
 ].join("\n");
 
+/** The words of a name or path, with camelCase split, so "unitPrice" matches "unit price". */
+const spoken = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+
+/**
+ * At most `limit` of `items`, kept in their own order: those sharing words with `queries` first, each query's best in turn, so one busy
+ * area cannot crowd out the rest. A list within the limit is returned as it is.
+ */
+function relevant<T>(items: readonly T[], text: (t: T) => string, queries: string[], limit: number): readonly T[] {
+    if (items.length <= limit) return items;
+    const index = new RequirementIndex(items.map((t, i) => ({ id: String(i), text: spoken(text(t)) })));
+    const ranked = queries.map((q) => index.search(spoken(q), items.length));
+    const picked = new Set<number>();
+    for (let rank = 0; rank < items.length && picked.size < limit; rank++)
+        for (const hits of ranked) {
+            const hit = hits[rank];
+            if (hit && picked.size < limit) picked.add(Number(hit.id));
+        }
+    for (let i = 0; picked.size < limit; i++) picked.add(i);
+    return items.filter((_, i) => picked.has(i));
+}
+
+const endpointText = (a: ApiEndpointModel) => `${a.path} ${a.summary ?? ""} ${[...sentNames(a)].join(" ")} ${[...fieldPaths(answerSchema(a)).keys()].join(" ")}`;
+
 /** The proposal prompt: requirement lines and endpoint names with field names and types, fenced; never a value. */
 export function invariantPrompt(input: InvariantInput): string {
     // Masked before the cut, so a secret across the cut leaves no prefix.
-    const reqs = input.requirements.slice(0, 80).map((r) => `${line(r.id, 80)}: ${line(maskSecrets(r.text, input.secrets))}`);
-    const eps = input.apis.slice(0, 60).map((a) => {
+    const asked = relevant(input.requirements, (r) => r.text, input.apis.map(endpointText), 80);
+    const reqs = asked.map((r) => `${line(r.id, 80)}: ${line(maskSecrets(r.text, input.secrets))}`);
+    const eps = relevant(input.apis, endpointText, asked.map((r) => r.text), 60).map((a) => {
         const fields = [...fieldPaths(answerSchema(a))].slice(0, 40).map(([k, t]) => `${k}: ${t}`);
         const sent = [...sentNames(a)].slice(0, 20);
         return [`${a.method.toUpperCase()} ${line(a.path, 200)}${a.summary ? ` - ${line(a.summary, 200)}` : ""}`, ...(sent.length ? [`  sends: ${line(sent.join(", "))}`] : []), ...(fields.length ? [`  answer fields: ${line(fields.join(", "), 1200)}`] : [])].join("\n");

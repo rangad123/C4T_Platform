@@ -56,3 +56,15 @@ export function mergeAiVerdicts(offered: Verdict[], items: AiCompareItem[]): Ver
   }
   return out
 }
+
+/**
+ * mergeAiVerdicts over rule verdicts. A rule "likely" is offered as "related", so the AI agreeing still gives an AI row
+ * instead of being dropped as no higher. That row keeps the AI's own confidence: an automatic merge
+ * (AUTO_MERGE_CONFIDENCE) must rest on how sure the AI is, never on the rule's score.
+ */
+export function mergeAiOverRules(shown: Verdict[], items: AiCompareItem[]): Verdict[] {
+  const asked = shown.map((v) =>
+    v.kind === 'LIKELY_DUPLICATE' ? { ...v, kind: 'RELATED' as const } : v,
+  )
+  return mergeAiVerdicts(asked, items)
+}

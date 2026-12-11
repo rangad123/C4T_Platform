@@ -155,15 +155,30 @@ interface SeverityResult {
 
 function severityOf(f: PriorityFacts): SeverityResult {
   const reasons: string[] = []
-  const securityBugs = f.members.filter((m) => m.type === 'SECURITY')
+  // A report filed without a type reads as the AI's confident classification.
+  const aiType = confidentAiCategory(f)
+  const typeOf = (m: MemberFacts) => m.type ?? aiType
+  const securityBugs = f.members.filter((m) => typeOf(m) === 'SECURITY')
   const securityFlag = flagOf(f, 'SECURITY')
   const dataLossFlag = flagOf(f, 'DATA_LOSS')
   const blockFlag = flagOf(f, 'BLOCKS_WORKFLOW')
   const blockedRuns = f.executions.blocked
-  const crashBugs = f.members.filter((m) => m.type === 'CRASH' || m.type === 'APP_FREEZE')
+  const crashBugs = f.members.filter((m) => typeOf(m) === 'CRASH' || typeOf(m) === 'APP_FREEZE')
   const security = securityBugs.length > 0 || securityFlag !== null
   const dataLoss = dataLossFlag !== null
   const blocks = blockFlag !== null || blockedRuns > 0
+
+  // The severity most reporters gave (a tie takes the higher); Medium when no report states one.
+  const counts = new Map<BugSeverity, number>()
+  for (const m of f.members) counts.set(m.severity, (counts.get(m.severity) ?? 0) + 1)
+  let reported: BugSeverity = BugSeverity.MEDIUM
+  let bestCount = -1
+  for (const [sev, n] of counts) {
+    if (n > bestCount || (n === bestCount && SEVERITY_RANK[sev] > SEVERITY_RANK[reported])) {
+      reported = sev
+      bestCount = n
+    }
+  }
 
   let rule: BugSeverity
   let ruleEvidence: EvidenceRef[] = []
@@ -182,7 +197,8 @@ function severityOf(f: PriorityFacts): SeverityResult {
       reasons.push('Critical: the app crashes or freezes and this blocks the workflow.')
       ruleEvidence = crashBugs.map((m) => bugRef(m.bugId, 'type'))
     }
-  } else if (blocks || crashBugs.length > 0) {
+  } else if ((blocks || crashBugs.length > 0) && reported !== BugSeverity.CRITICAL) {
+    // Raises to High; reports rated Critical keep that severity below.
     rule = BugSeverity.HIGH
     if (blockFlag) {
       reasons.push(`High: the report says it blocks the workflow.`)
@@ -196,7 +212,7 @@ function severityOf(f: PriorityFacts): SeverityResult {
     }
   } else if (
     f.members.length > 0 &&
-    f.members.every((m) => m.type === 'UI' || m.type === 'UX') &&
+    f.members.every((m) => typeOf(m) === 'UI' || typeOf(m) === 'UX') &&
     !f.members.some((m) => m.severity === 'HIGH' || m.severity === 'CRITICAL')
   ) {
     rule = BugSeverity.LOW
@@ -205,16 +221,7 @@ function severityOf(f: PriorityFacts): SeverityResult {
     )
     ruleEvidence = f.members.map((m) => bugRef(m.bugId, 'type'))
   } else {
-    const counts = new Map<BugSeverity, number>()
-    for (const m of f.members) counts.set(m.severity, (counts.get(m.severity) ?? 0) + 1)
-    rule = BugSeverity.MEDIUM
-    let bestCount = -1
-    for (const [sev, n] of counts) {
-      if (n > bestCount || (n === bestCount && SEVERITY_RANK[sev] > SEVERITY_RANK[rule])) {
-        rule = sev
-        bestCount = n
-      }
-    }
+    rule = reported
     if (f.members.length === 0) reasons.push('Medium: no live report states a severity.')
     else
       reasons.push(
@@ -422,10 +429,15 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
   }
 }
 
+function confidentAiCategory(f: PriorityFacts): BugType | null {
+  const ai = f.aiCategory
+  return ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.category !== 'OTHER' ? ai.category : null
+}
+
 /** The AI's classification when it is confident, else the type most reporters gave. */
 function categoryOf(f: PriorityFacts): BugType | null {
-  const ai = f.aiCategory
-  if (ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.category !== 'OTHER') return ai.category
+  const ai = confidentAiCategory(f)
+  if (ai) return ai
   const counts = new Map<BugType, number>()
   for (const m of f.members) if (m.type) counts.set(m.type, (counts.get(m.type) ?? 0) + 1)
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null

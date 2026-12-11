@@ -13,6 +13,7 @@ export function ConfigurationForm({ idPrefix, providers, current, path, onSaved,
     const chosen = providers.find((p) => p.id === provider);
     const [model, setModel] = useState(current?.model ?? providers[0]?.defaultModel ?? "");
     const [fastModel, setFastModel] = useState(current?.fastModel ?? "");
+    const [planningModel, setPlanningModel] = useState(current?.planningModel ?? "");
     const [baseUrl, setBaseUrl] = useState(current?.baseUrl ?? "");
     const [apiKey, setApiKey] = useState("");
     const [busy, setBusy] = useState(false);
@@ -28,7 +29,7 @@ export function ConfigurationForm({ idPrefix, providers, current, path, onSaved,
         setBusy(true);
         setError("");
         try {
-            const fields = { label: label.trim(), provider, model: model.trim(), fastModel: fastModel.trim() || null, baseUrl: baseUrl.trim() || null, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) };
+            const fields = { label: label.trim(), provider, model: model.trim(), fastModel: fastModel.trim() || null, planningModel: planningModel.trim() || null, baseUrl: baseUrl.trim() || null, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) };
             const answer = await api<{ key?: KeyView } | undefined>(path, { method: current ? "PATCH" : "POST", body: fields });
             setApiKey("");
             await onSaved(answer?.key);
@@ -81,6 +82,13 @@ export function ConfigurationForm({ idPrefix, providers, current, path, onSaved,
                 <input id={`${idPrefix}-fast`} className="input mono" autoComplete="off" aria-describedby={`${idPrefix}-fast-hint`} value={fastModel} onChange={(e) => setFastModel(e.target.value)} />
                 <span className="hint" id={`${idPrefix}-fast-hint`}>
                     Routine steps go to it, and hard ones to the main model. Both use this key.
+                </span>
+            </div>
+            <div className="field">
+                <label htmlFor={`${idPrefix}-planning`}>Planning model (optional)</label>
+                <input id={`${idPrefix}-planning`} className="input mono" autoComplete="off" aria-describedby={`${idPrefix}-planning-hint`} value={planningModel} onChange={(e) => setPlanningModel(e.target.value)} />
+                <span className="hint" id={`${idPrefix}-planning-hint`}>
+                    Understanding the app, planning tests and reviewing them go to it. If it fails, the main model answers. Both use this key.
                 </span>
             </div>
             <div className="field">

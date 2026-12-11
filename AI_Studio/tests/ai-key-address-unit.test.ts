@@ -61,6 +61,7 @@ const configuration = (baseUrl: string | null): AiConfiguration => ({
     provider: "anthropic",
     model: "claude-stand-in",
     fastModel: null,
+    planningModel: null,
     baseUrl,
     keyHint: "4321",
     status: "working",

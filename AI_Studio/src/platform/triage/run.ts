@@ -15,7 +15,7 @@ import { HttpError } from "../http-error.js";
 import type { Sql, SqlParam } from "../sql.js";
 import type { UsageStore } from "../usage-store.js";
 import { TriageAiAnswerError } from "./ai.js";
-import { analyseBug, type AnalyseResult, type TriageBugInput } from "./analyse.js";
+import { analyseBug, type AnalysedMatch, type AnalyseResult, type TriageBugInput } from "./analyse.js";
 import { memberHistory, reopenCount } from "./history.js";
 import { liveEnd, liveStart, liveWorking, type LiveRun } from "./live.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
@@ -114,14 +114,22 @@ export async function runTriage(d: RunDeps): Promise<void> {
     try {
         const members = await new TriageStore(sql).assignees(projectId);
         const history = await memberHistory(sql, projectId);
-        const others = new Map((await sql.all<Row>("SELECT * FROM triage_bugs WHERE project_id = ? AND status <> 'duplicate'", projectId)).map((r) => [r.id as string, bugInputOf(r)]));
+        const acceptedCause = new Set(
+            (await sql.all<{ bug_id: string }>("SELECT bug_id FROM triage_decisions WHERE project_id = ? AND action = 'ACCEPT_RECOMMENDATION' AND from_value = 'root_cause'", projectId)).map((r) => r.bug_id),
+        );
+        // A root cause the run wrote and no person accepted is a guess: it is not shown to the AI as an earlier bug's cause.
+        const contextOf = (r: Row): TriageBugInput => {
+            const b = bugInputOf(r);
+            return writtenByRun(r, acceptedCause.has(b.id) ? [{ action: "ACCEPT_RECOMMENDATION", from_value: "root_cause" }] : []).rootCause ? { ...b, rootCause: null } : b;
+        };
+        const others = new Map((await sql.all<Row>("SELECT * FROM triage_bugs WHERE project_id = ? AND status <> 'duplicate'", projectId)).map((r) => [r.id as string, contextOf(r)]));
         const queue = [...d.bugIds];
         const worker = async () => {
             // Ends when the bugs run out, the key is refused, or the run was stopped or taken over (it is no longer running).
             for (let bugId = queue.shift(); bugId && !stop; bugId = queue.shift()) {
                 if (!(await sql.get("SELECT 1 FROM triage_runs WHERE id = ? AND status = 'running'", runId))) return;
                 try {
-                    const s = await analyseOne(d, llm, live, bugId, others, members, history);
+                    const s = await analyseOne(d, llm, live, bugId, others, contextOf, members, history, notices);
                     if (s?.becameCritical) notices.push({ projectId, bugId, event: "critical", actorId: null });
                     if (s?.newDuplicates) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
                     anyAnalysed ||= Boolean(s?.toAnalysed);
@@ -156,7 +164,17 @@ export async function runTriage(d: RunDeps): Promise<void> {
     for (const n of notices) await notifyTriage(sql, n);
 }
 
-async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: string, others: Map<string, TriageBugInput>, members: Person[], history: Awaited<ReturnType<typeof memberHistory>>): Promise<Stored | null> {
+async function analyseOne(
+    d: RunDeps,
+    llm: LlmClient,
+    live: LiveRun,
+    bugId: string,
+    others: Map<string, TriageBugInput>,
+    contextOf: (r: Row) => TriageBugInput,
+    members: Person[],
+    history: Awaited<ReturnType<typeof memberHistory>>,
+    notices: TriageNotice[],
+): Promise<Stored | null> {
     const { sql, projectId, settings } = d;
     const row = await new TriageStore(sql).bug(projectId, bugId);
     if (!row) {
@@ -172,8 +190,13 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
     const wrote = writtenByRun(row, decided);
     const personSet = Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && !wrote[f.key]])) as Record<RunField, boolean>;
 
+    const rejected = new Set(
+        (await sql.all<{ other: string }>("SELECT CASE WHEN bug_id = ? THEN candidate_id ELSE bug_id END AS other FROM triage_matches WHERE (bug_id = ? OR candidate_id = ?) AND state = 'rejected'", bugId, bugId, bugId)).map((r) => r.other),
+    );
+
     const shown = { bugId, ref: bugRef(Number(row.number)), title: String(row.title ?? "") };
     liveWorking(live, shown, "analysing");
+    let matched: AnalysedMatch[] | undefined;
     try {
         const result = await analyseBug({
             // What the AI wrote last time is not what the bug was filed with.
@@ -185,15 +208,26 @@ async function analyseOne(d: RunDeps, llm: LlmClient, live: LiveRun, bugId: stri
             llm,
             personSet,
             recurrenceCount: await reopenCount(sql, bugId),
+            rejected,
+            onMatches: (m) => (matched = m),
             onStep: (step) => liveWorking(live, shown, step),
             onCompareFailed: (e) => (live.problem = `${shown.ref}, duplicate check: ${problemOf(e)}; the system's matches stand.`),
         });
 
         const stored = await sql.tx((t) => store(t, d, row, result, personSet, aiSet));
-        if (stored) others.set(bugId, bugInputOf(stored.row));
+        if (stored) others.set(bugId, contextOf(stored.row));
         return stored?.s ?? null;
     } catch (e) {
         live.problem = `${shown.ref}: ${problemOf(e)}`;
+        // The duplicate check was paid for: its matches are kept though the analysis after it failed (the bug stays new or changed).
+        // A new pair is told now: the next analysis finds it already proposed and would not tell it.
+        if (matched)
+            await sql
+                .tx(async (t) => {
+                    if ((await t.get("SELECT 1 FROM triage_runs WHERE id = ? AND status = 'running'", d.runId)) && (await new TriageStore(t).bug(projectId, bugId)))
+                        if (await storeMatches(t, d, row, matched!)) notices.push({ projectId, bugId, event: "duplicates", actorId: null });
+                })
+                .catch(() => undefined);
         throw e;
     } finally {
         liveWorking(live, shown, null);
@@ -218,41 +252,7 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
         );
     }
 
-    let newDuplicates = false;
-    if (d.settings.options.duplicates) {
-        const kept: string[] = [];
-        for (const m of result.matches) {
-            const was = await t.get<{ id: string; state: string; kind: string }>(
-                "SELECT id, state, kind FROM triage_matches WHERE (bug_id = ? AND candidate_id = ?) OR (bug_id = ? AND candidate_id = ?)",
-                bugId, m.candidateId, m.candidateId, bugId,
-            );
-            const strong = STRONG.includes(m.kind);
-            if (was && (was.state === "accepted" || was.state === "rejected")) {
-                kept.push(was.id); // a person decided this pair
-                continue;
-            }
-            if (was) {
-                await t.run("UPDATE triage_matches SET kind = ?, method = ?, confidence = ?, signals_json = ?, explanation = ?, state = 'proposed' WHERE id = ?", m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, was.id);
-                kept.push(was.id);
-                if (strong && (was.state !== "proposed" || !STRONG.includes(was.kind))) newDuplicates = true;
-            } else {
-                const id = randomUUID();
-                await t.run(
-                    "INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, signals_json, explanation, state, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?)",
-                    id, projectId, bugId, m.candidateId, m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, now,
-                );
-                kept.push(id);
-                if (strong) newDuplicates = true;
-            }
-        }
-        // This bug's earlier proposals that the new analysis no longer makes. Pairs another bug proposed are dropped only when this bug changed
-        // since its last analysis: on a first analysis it may simply not have compared with that bug (pool and match limits).
-        const changed = analysed.analysed_hash != null;
-        await t.run(
-            `UPDATE triage_matches SET state = 'superseded' WHERE (bug_id = ?${changed ? " OR candidate_id = ?" : ""}) AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`,
-            ...(changed ? [bugId, bugId] : [bugId]), ...kept,
-        );
-    }
+    const newDuplicates = d.settings.options.duplicates && (await storeMatches(t, d, analysed, result.matches));
 
     const set: Record<string, SqlParam> = { profile_json: "", analysed_hash: analysed.content_hash as string, updated_at: now };
     const nextAiSet = { ...aiSet };
@@ -271,4 +271,43 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
     await t.run(`UPDATE triage_bugs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...cols.map((c) => set[c]!), bugId);
     const row = { ...current, ...set };
     return { row, s: { becameCritical: !isCritical(current) && isCritical(row), newDuplicates, toAnalysed } };
+}
+
+/** The pairs this analysis found, stored; a pair a person decided stays as decided. True when a new exact or likely pair was raised. */
+async function storeMatches(t: Sql, d: RunDeps, analysed: Row, matches: AnalysedMatch[]): Promise<boolean> {
+    const bugId = analysed.id as string;
+    let newDuplicates = false;
+    const kept: string[] = [];
+    for (const m of matches) {
+        const was = await t.get<{ id: string; state: string; kind: string }>(
+            "SELECT id, state, kind FROM triage_matches WHERE (bug_id = ? AND candidate_id = ?) OR (bug_id = ? AND candidate_id = ?)",
+            bugId, m.candidateId, m.candidateId, bugId,
+        );
+        const strong = STRONG.includes(m.kind);
+        if (was && (was.state === "accepted" || was.state === "rejected")) {
+            kept.push(was.id); // a person decided this pair
+            continue;
+        }
+        if (was) {
+            await t.run("UPDATE triage_matches SET kind = ?, method = ?, confidence = ?, signals_json = ?, explanation = ?, state = 'proposed' WHERE id = ?", m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, was.id);
+            kept.push(was.id);
+            if (strong && (was.state !== "proposed" || !STRONG.includes(was.kind))) newDuplicates = true;
+        } else {
+            const id = randomUUID();
+            await t.run(
+                "INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, signals_json, explanation, state, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?)",
+                id, d.projectId, bugId, m.candidateId, m.kind, m.method, m.confidence, JSON.stringify(m.signals), m.explanation, nowIso(),
+            );
+            kept.push(id);
+            if (strong) newDuplicates = true;
+        }
+    }
+    // This bug's earlier proposals that the new analysis no longer makes. Pairs another bug proposed are dropped only when this bug changed
+    // since its last analysis: on a first analysis it may simply not have compared with that bug (pool and match limits).
+    const changed = analysed.analysed_hash != null;
+    await t.run(
+        `UPDATE triage_matches SET state = 'superseded' WHERE (bug_id = ?${changed ? " OR candidate_id = ?" : ""}) AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`,
+        ...(changed ? [bugId, bugId] : [bugId]), ...kept,
+    );
+    return newDuplicates;
 }

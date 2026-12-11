@@ -116,6 +116,11 @@ export const Capabilities = z.object({
     /** Additive, optional: while someone watches, an exploration on this agent sends pictures of its browser (explore-frame.ts). An older agent sends none. */
     explorerFrames: z.boolean().optional(),
     /**
+     * Additive, optional: this agent's engine reads a project's requirements in the stored form (requirements/parse.ts storedRequirements).
+     * An older one gets them in the one-line form it read before (explore-task.ts requirementsForRunner).
+     */
+    storedRequirements: z.boolean().optional(),
+    /**
      * Phase 4 (additive, optional): the version of the checks across layers this agent's scripts run: 1 = relation, kept-response and
      * database steps (engine/validation/layers.ts). The platform sends an agent without it its tests without those steps, and says so.
      */

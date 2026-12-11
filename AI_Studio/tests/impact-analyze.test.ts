@@ -1,5 +1,5 @@
 /**
- * Impact analysis of a PR (src/engine/impact/analyze.ts). Pure, no AI: the optional AI link is tested with a scripted client.
+ * Impact analysis of a PR (src/engine/impact/analyze.ts). Pure, no AI.
  *
  * Seed PRs (tests/fixtures/seed-prs.ts) each turn one seeded defect on in examples/bench-shop or examples/bench-rbac. The routes each one
  * must reach were written by reading the sources by hand (the same truth as tests/impact-routes-unit.test.ts). The test suite here has one
@@ -11,7 +11,7 @@ import { localCodeSource } from "../src/engine/findings/code-source.js";
 import { rootCause } from "../src/engine/findings/root-cause.js";
 import { FindingViewSchema } from "../src/engine/findings/view.js";
 import { routesOf } from "../src/engine/impact/routes.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { analyzeImpact, type ImpactInput } from "../src/engine/impact/analyze.js";
 import type { CoverageItem, TestCoverage } from "../src/platform/selection/coverage.js";
 import { seedIds, seedPr, type BenchApp } from "./fixtures/seed-prs.js";
@@ -186,34 +186,6 @@ describe("from endpoints to workflows, rules, entities, requirements and past fi
         const r = await seed("bench-shop", "BS-10", { model, findings });
         expect(r.workflows[0]!.evidence.map((e) => e.split(",")[0])).toEqual(["step 1 happens on /checkout/review", "step 2 sends POST /api/orders"]);
         expect(r.findings.map((x) => x.id).sort()).toEqual(["F-1", "F-2"]);
-    });
-});
-
-describe("the optional AI link to requirements", () => {
-    const requirements = [{ ref: "REQ-1", text: "Orders need a delivery address." }];
-
-    it("is off by default: no call", async () => {
-        const r = await seed("bench-shop", "BS-07");
-        expect(r.ai).toBeUndefined();
-    });
-
-    it("makes one call, keeps only cited ids and files it was given, and marks its links as suggestions", async () => {
-        const object = vi.fn(async () => ({
-            links: [
-                { requirement: "req-1", file: "examples/bench-shop/server.mjs", line: 200, why: "The order check changed." },
-                { requirement: "REQ-9", file: "examples/bench-shop/server.mjs", why: "invented id" },
-                { requirement: "REQ-1", file: "src/invented.ts", why: "invented file" },
-            ],
-        }));
-        const pr = seedPr("bench-shop", "BS-07");
-        const secret = "sk_" + "live_0123456789abcdefghijKLMN";
-        const files = [{ ...pr.files[0]!, patch: `${pr.files[0]!.patch}\n@@ -1,0 +1,1 @@\n+const KEY = "${secret}";` }];
-        const r = await analyzeImpact({ files, sources: pr.sources, ai: { client: { object } as never, requirements } });
-        expect(object).toHaveBeenCalledTimes(1);
-        expect(JSON.stringify(object.mock.calls[0])).not.toContain(secret);
-        expect(r.ai).toEqual({ links: [{ id: "REQ-1", name: "REQ-1", evidence: ["AI suggestion, not verified: examples/bench-shop/server.mjs:200: The order check changed."] }], dropped: 2 });
-        // never mixed into the evidence-backed links
-        expect(r.requirements).toEqual([]);
     });
 });
 

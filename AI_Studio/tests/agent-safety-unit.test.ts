@@ -51,7 +51,8 @@ describe("a run of approved tests", () => {
 
     it("while building a test, a repair is still tried with a run (drafts being made)", async () => {
         const r = await run(false);
-        expect(r.runs).toBe(2);
+        // The first run, its one plain re-run before the AI is asked, and the repaired test's run.
+        expect(r.runs).toBe(3);
     });
 });
 

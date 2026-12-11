@@ -26,6 +26,7 @@ export interface KeyView {
     providerWords: string;
     model: string;
     fastModel: string | null;
+    planningModel: string | null;
     baseUrl: string | null;
     keyHint: string;
     status: KeyStatusWord;

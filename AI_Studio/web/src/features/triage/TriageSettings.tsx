@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api, type ProjectDetail } from "../../api";
 import { Button, Callout, Skeleton } from "../../components/ui";
 import { announceProjectChanged, useFetch } from "../../lib/hooks";
+import { AzureDevOpsPanel } from "./AzureDevOpsPanel";
 import { TriageSetupPanel, setupProblem } from "./TriageSetupPanel";
 import { DEFAULT_TRIAGE_SETTINGS, type TriageSettings as Settings } from "./types";
 
@@ -17,6 +18,7 @@ export function TriageSettings({ id }: { id: string }) {
     useEffect(() => setValue(saved), [p]); // eslint-disable-line react-hooks/exhaustive-deps
     if (!p) return <Skeleton h={220} />;
     const canEdit = (!p.access || p.access.permissions.includes("ai_studio.project.settings")) && !p.archived_at;
+    const canTriage = (!p.access || p.access.permissions.includes("ai_studio.tests.generate")) && !p.archived_at;
     const changed = JSON.stringify(value) !== JSON.stringify(saved);
 
     const save = async () => {
@@ -52,6 +54,7 @@ export function TriageSettings({ id }: { id: string }) {
             ) : (
                 <p className="t-meta">Changing these needs “Change project settings”. Ask your Crowd4Test administrator.</p>
             )}
+            <AzureDevOpsPanel id={id} canEdit={canEdit} canTriage={canTriage} />
         </section>
     );
 }

@@ -184,7 +184,7 @@ describe("PostgreSQL baseline", () => {
         // As if the last table and one column of an earlier table were new: both come back where the file has them.
         const last = [...file.matchAll(/^CREATE TABLE (\w+) /gm)].at(-1)![1]!;
         const withoutLast = file.slice(0, file.indexOf(`CREATE TABLE ${last} `));
-        const withoutColumn = withoutLast.replace(/,\n    owner_person_id TEXT\n\);/, "\n);");
+        const withoutColumn = withoutLast.replace(/,\n    planning_model TEXT\n\);/, "\n);");
         expect(withoutColumn).not.toBe(withoutLast);
         expect(renderBaseline(withoutColumn)).toBe(file);
     });

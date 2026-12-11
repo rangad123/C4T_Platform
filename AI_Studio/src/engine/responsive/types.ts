@@ -36,6 +36,8 @@ export interface ResponsiveFinding {
     viewport: ViewportRef;
     /** The other viewports where the same defect (path, kind, selector) was seen. */
     alsoAt?: ViewportRef[];
+    /** Other pages where the same element shows the same defect (a shared header or footer), with the viewport ids it shows at there. */
+    alsoOn?: Array<{ path: string; viewports: string[] }>;
     kind: ResponsiveKind;
     observed: string;
     expected: string;

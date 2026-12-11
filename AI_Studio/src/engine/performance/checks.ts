@@ -196,9 +196,16 @@ export async function runPageSpeed(page: Page, spec: string | undefined): Promis
     await loadPerfRuntime().pageSpeedAssert(page, spec);
 }
 
-/** How to fix, in plain words (appended to a finding's reason). */
-export const PERFORMANCE_ADVICE =
-    "Slow server response: cache or speed up the page's backend. Slow first/main content: reduce render-blocking scripts and styles, compress and size images, and defer what is not needed first. A page busy with scripts (TBT): split long scripts, defer third-party code, and do less work at start-up. Layout shifts: give images and embeds fixed sizes and avoid inserting content above what is already shown. Heavy pages: compress, lazy-load and remove unused code.";
+/** How to fix each metric that went over budget, in plain words (appended to a finding's reason, only for the metrics that failed). */
+export const PERFORMANCE_ADVICE = {
+    ttfb: "Slow server response: cache or speed up the page's backend.",
+    fcp: "Nothing shown at first: reduce render-blocking scripts and styles, and defer what is not needed first.",
+    lcp: "Slow main content: compress and size images, load the main image or text early, and reduce render-blocking scripts and styles.",
+    tbt: "Busy with scripts: split long scripts, defer third-party code, and do less work at start-up.",
+    cls: "Layout shifts: give images and embeds fixed sizes and avoid inserting content above what is already shown.",
+    weight: "Heavy page: compress, lazy-load and remove unused code and images.",
+    requests: "Many requests: bundle small files, lazy-load what is below the fold, and drop unused third-party tags.",
+} as const satisfies Partial<Record<PerfMetric, string>>;
 
 export const PERFORMANCE_BASIS = "page loads slowly";
 

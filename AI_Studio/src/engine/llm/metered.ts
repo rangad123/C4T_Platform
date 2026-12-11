@@ -17,11 +17,13 @@
  * by about one call per running process. Accounting errors never break a job: if the store cannot be read, calls go ahead.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { wrapLanguageModel, type LanguageModel } from "ai";
+import { wrapLanguageModel, zodSchema, type LanguageModel } from "ai";
+import type { z } from "zod";
 import type { EngineEvent } from "../context.js";
 import type { LlmClient, StructuredCounts, Usage } from "./provider.js";
 import { summariseCalls, type CallSample } from "./health.js";
-import { answeredSlot } from "./resilience.js";
+import { cacheKeyTag } from "./prompt-cache.js";
+import { answeredSlot, type ModelV3 } from "./resilience.js";
 import { BudgetExceeded, SpendLimitExceeded, budgetTokens, capDetail, capMessage, decideBudget, estimateTokens, monthOf, normalisePurpose, warningMessage, type CapHit, type Caps, type LlmPurpose, type Used, type UsageBilling } from "./usage.js";
 
 /** What the meter needs from the store (implemented by `platform/usage-store.ts`, replaced by plain objects in unit tests). */
@@ -135,14 +137,20 @@ export class JobMeter {
                 return wrappedModel;
             },
             object: (async (args: Parameters<LlmClient["object"]>[0]) =>
-                meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt), 0, () => inner.object(Object.assign({}, args, { cacheKeyHint: `${meter.opts.projectId}\u0000${args.cacheKeyHint ?? normalisePurpose(args.purpose)}` })), (r) => estimateTokens(JSON.stringify(r) ?? ""))) as LlmClient["object"],
-            text: async (args) => meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt), 0, () => inner.text(args), (r) => estimateTokens(r)),
+                meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt) + schemaTokens(args.schema), 0, () => inner.object(Object.assign({}, args, { cacheKeyHint: meter.cacheKeyHint(args) })), (r) => estimateTokens(JSON.stringify(r) ?? ""))) as LlmClient["object"],
+            text: async (args) => meter.call(normalisePurpose(args.purpose), estimateTokens(args.system + args.prompt), 0, () => inner.text({ ...args, cacheKeyHint: meter.cacheKeyHint(args) }), (r) => estimateTokens(r)),
         };
         if (typeof inner.setEventSink === "function") wrapped.setEventSink = (fn) => inner.setEventSink!(fn);
         // "Can this client look at images" must stay true or false exactly as the inner client says.
         if (typeof inner.imageObject === "function") {
             wrapped.imageObject = (async (args: Parameters<NonNullable<LlmClient["imageObject"]>>[0]) =>
-                meter.call(normalisePurpose(args.purpose ?? "vision"), estimateTokens(args.system + args.prompt), args.images.length, () => inner.imageObject!(args), (r) => estimateTokens(JSON.stringify(r) ?? ""))) as NonNullable<LlmClient["imageObject"]>;
+                meter.call(
+                    normalisePurpose(args.purpose ?? "vision"),
+                    estimateTokens(args.system + args.prompt) + schemaTokens(args.schema) + args.images.length * IMAGE_TOKENS,
+                    args.images.length,
+                    () => inner.imageObject!(Object.assign({}, args, { cacheKeyHint: meter.cacheKeyHint({ purpose: args.purpose ?? "vision" }) })),
+                    (r) => estimateTokens(JSON.stringify(r) ?? ""),
+                )) as NonNullable<LlmClient["imageObject"]>;
         }
         return wrapped;
     }
@@ -172,21 +180,35 @@ export class JobMeter {
         this.finish();
     }
 
+    /** OpenAI's prompt-cache shard of a call (prompt-cache.ts): the project and the call family (its own hint, else its purpose). */
+    private cacheKeyHint(args: { purpose?: unknown; cacheKeyHint?: string }): string {
+        return `${this.opts.projectId}\u0000${args.cacheKeyHint ?? normalisePurpose(args.purpose)}`;
+    }
+
     // ── the middleware for the authoring agent's direct model use ────────────
 
     private middleware() {
         return {
             specificationVersion: "v3" as const,
-            wrapGenerate: async ({ doGenerate }: { doGenerate: () => PromiseLike<any> }) => {
+            // Tool loops and a runner's calls get the project's prompt-cache key too, unless the call has one.
+            transformParams: async ({ params }: { params: CallOptions }) => {
+                const aitp = (params.providerOptions?.aitp ?? {}) as Record<string, unknown>;
+                if (aitp.cacheKey) return params;
+                const key = cacheKeyTag(this.cacheKeyHint({ purpose: modelCallPurpose.getStore() ?? "authoring" })).aitp;
+                return { ...params, providerOptions: { ...params.providerOptions, aitp: { ...aitp, ...key } } };
+            },
+            wrapGenerate: async ({ doGenerate, params }: { doGenerate: () => PromiseLike<any>; params: CallOptions }) => {
                 const purpose = modelCallPurpose.getStore() ?? "authoring";
-                const token = this.enter(purpose, 0);
+                const token = this.enter(purpose, safe(() => requestTokens(params)));
                 const t0 = this.now().getTime();
                 const slot: { model?: string } = {};
                 try {
                     const out = await answeredSlot.run(slot, () => doGenerate());
                     this.answered(slot);
-                    // Tokens arrive through the client's `usage` (the agent adds each step's numbers); the call and its time are counted here.
-                    this.leave(token, purpose, { ok: true, images: 0, count: true, estimate: false, ms: this.now().getTime() - t0 });
+                    // Tokens arrive through the client's `usage` (the agent adds each step's numbers, after this returns); the call, its time and
+                    // its answer's size (for the call summary) are counted here.
+                    const answerTokens = Number(out?.usage?.outputTokens?.total ?? 0);
+                    this.leave(token, purpose, { ok: true, images: 0, count: true, estimate: false, ms: this.now().getTime() - t0, sampleOutputTokens: Number.isFinite(answerTokens) ? answerTokens : 0 });
                     return out;
                 } catch (e) {
                     this.answered(slot);
@@ -244,7 +266,7 @@ export class JobMeter {
     private leave(
         token: { overlapped: boolean; startNo: number },
         purpose: LlmPurpose,
-        r: { ok: boolean; images: number; count: boolean; estimate: boolean; incoming?: number; outputEstimate?: number; ms?: number },
+        r: { ok: boolean; images: number; count: boolean; estimate: boolean; incoming?: number; outputEstimate?: number; ms?: number; sampleOutputTokens?: number },
     ): void {
         this.inflight--;
         this.guard(() => {
@@ -259,7 +281,7 @@ export class JobMeter {
             this.seen = snapshot(this.client!.usage);
             this.record(purpose, { calls: r.count ? 1 : 0, failedCalls: r.ok ? 0 : 1, inputTokens, outputTokens, images: r.images, estimatedCalls: estimated ? 1 : 0, ...cacheOf(delta), ...repair });
             // Every call is sampled, the authoring agent's direct model steps included (the middleware times them).
-            if (r.ms !== undefined) this.samples.push({ purpose, ms: r.ms, outputTokens, ok: r.ok, ...repair });
+            if (r.ms !== undefined) this.samples.push({ purpose, ms: r.ms, outputTokens: r.sampleOutputTokens ?? outputTokens, ok: r.ok, ...repair });
             this.callsSinceRefresh++;
             // A cap can be reached by this very call: say so now rather than at the next one.
             const d = decideBudget(this.used, this.caps, { warnPercent: this.warnPercent });
@@ -359,6 +381,35 @@ export class JobMeter {
 /** The prompt-cache counts of a delta, only when there are any (so rows of a client that never caches look exactly as before). */
 function cacheOf(d: Usage): { cacheReadTokens?: number; cacheWriteTokens?: number } {
     return { ...(d.cacheReadTokens ? { cacheReadTokens: d.cacheReadTokens } : {}), ...(d.cacheWriteTokens ? { cacheWriteTokens: d.cacheWriteTokens } : {}) };
+}
+
+type CallOptions = Parameters<ModelV3["doGenerate"]>[0];
+
+/** What one image counts as before a call (about a screenshot at the providers' usual scaling); the real number comes after. */
+export const IMAGE_TOKENS = 1500;
+
+/** The structured-answer schema as the provider reads it, in estimated tokens (part of the request, though not of the prompt text). */
+const schemaSizes = new WeakMap<z.ZodTypeAny, number>();
+function schemaTokens(schema: z.ZodTypeAny): number {
+    let n = schemaSizes.get(schema);
+    if (n === undefined) schemaSizes.set(schema, (n = safe(() => estimateTokens(JSON.stringify(zodSchema(schema).jsonSchema) ?? ""))));
+    return n;
+}
+
+/**
+ * A direct model call's request (a tool-loop step, a runner's call), estimated: its text, tool definitions and images. An image inside a
+ * tool's answer (a screenshot as base64) counts as an image, not as its characters.
+ */
+export function requestTokens(params: Pick<CallOptions, "prompt" | "tools">): number {
+    let images = 0;
+    const text = JSON.stringify([params.tools ?? [], params.prompt], (_k, v: unknown) => {
+        if (v instanceof Uint8Array || (typeof v === "string" && v.length > 10_000 && /^[A-Za-z0-9+/=\s]+$/.test(v.slice(0, 2000)))) {
+            images++;
+            return "";
+        }
+        return v;
+    });
+    return estimateTokens(text) + images * IMAGE_TOKENS;
 }
 
 function safe(fn: () => number): number {

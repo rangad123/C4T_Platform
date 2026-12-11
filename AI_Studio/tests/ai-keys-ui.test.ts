@@ -110,6 +110,7 @@ const key = (o: Partial<Record<string, unknown>> & { id: string; kind: "personal
     providerWords: "Custom endpoint",
     model: "stand-in-model",
     fastModel: null,
+    planningModel: null,
     baseUrl: "https://llm.example/v1",
     keyHint: "1234",
     status: "working",

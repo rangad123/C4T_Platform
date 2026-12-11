@@ -8,6 +8,9 @@
 //   /contrast     only low-contrast text (lets tests check the impact threshold)
 //   /levels       only a moderate violation (html lang / xml:lang mismatch): passes at "serious"
 //   /review       no violation, one item axe cannot decide (a server-side image map): "needs review"
+//   /trap         a text area that keeps keyboard focus (Tab and Shift+Tab do nothing): a keyboard trap
+//   /trap-loop    two buttons that send focus to each other: a keyboard trap
+//   /modal        the same two buttons inside a modal dialog: keeping focus there is right, no trap
 import http from "node:http";
 
 const PORT = Number(process.argv[2] ?? process.env.PORT ?? 5111);
@@ -22,6 +25,12 @@ const layout = (title, body) => `<!doctype html>
 header,main{padding:16px 24px}a{color:#0b3d91}.faint{color:#d4d4d4}</style></head>
 <body><header><nav aria-label="Main"><a href="/">Home</a> <a href="/clean">Contact</a></nav></header>
 <main>${body}</main></body></html>`;
+
+const BUTTONS = '<button id="w1" type="button">One</button> <button id="w2" type="button">Two</button>';
+const looping = (inner) => `<p><a href="/">Before</a></p>${inner}<p><a href="/clean">After</a></p>
+<script>const a = document.getElementById("w1"), b = document.getElementById("w2");
+b.addEventListener("keydown", (e) => { if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); a.focus(); } });
+a.addEventListener("keydown", (e) => { if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); b.focus(); } });</script>`;
 
 const PAGES = {
     "/": layout(
@@ -58,6 +67,13 @@ const PAGES = {
         "Floor plan",
         `<h1>Floor plan</h1><p><a href="/"><img src="${PIXEL}" alt="Floor plan of the store" ismap></a></p>`,
     ),
+    "/trap": layout(
+        "Code box",
+        `<h1>Code</h1><p><a href="/">Back</a></p><p><label for="code">Code</label> <textarea id="code"></textarea></p><p><a href="/clean">After</a></p>
+<script>document.getElementById("code").addEventListener("keydown", (e) => { if (e.key === "Tab") e.preventDefault(); });</script>`,
+    ),
+    "/trap-loop": layout("Widget", `<h1>Widget</h1>${looping(`<div id="widget">${BUTTONS}</div>`)}`),
+    "/modal": layout("Dialog", `<h1>Dialog</h1>${looping(`<div role="dialog" aria-modal="true" aria-label="Choose">${BUTTONS}</div>`)}`),
 };
 
 http.createServer((req, res) => {

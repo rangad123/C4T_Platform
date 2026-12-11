@@ -11,7 +11,7 @@ import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../src/config.js";
 import { launchChromium } from "../src/engine/discovery/browser.js";
-import { runResponsiveChecks, shotName, type ResponsiveDeps, type ResponsiveReport } from "../src/engine/responsive/index.js";
+import { MAX_PROBE_PAGES, runResponsiveChecks, shotName, type ResponsiveDeps, type ResponsiveReport } from "../src/engine/responsive/index.js";
 import { RESPONSIVE_VIEWPORT_IDS } from "../src/engine/validation/variants.js";
 
 const DIR = path.join(REPO_ROOT, "tests/fixtures/responsive");
@@ -185,8 +185,8 @@ describe("responsive engine: no false alarms, honest coverage", () => {
         const report = await runResponsiveChecks(ctx(), { baseUrl: base, paths: ["/clean.html"], sink: s.sink, browser, viewports: ["mobile-m"], signedIn: { paths: ["/account.html"], storageState: session } });
         expect(report.pages.find((p) => p.path === "/account.html")).toMatchObject({ signedIn: true, tested: ["mobile-m"], notTested: [] });
         expect(report.findings.find((f) => f.path === "/account.html")).toMatchObject({ kind: "overflow-x", selector: "#orders-strip" });
-        // Measured, so no "not measured" note; the only note is that breakpoint probes skip signed-in pages.
-        expect(report.coverageNotes).toEqual([expect.stringMatching(/probed on 1 of the 2 measured page\(s\) only \(signed-in pages are not probed\)/)]);
+        // Measured and probed at the breakpoint edges like the visitor's pages, so there is nothing to say about coverage.
+        expect(report.coverageNotes).toBeUndefined();
     });
 
     it("without a saved sign-in the signed-in pages are named as not measured, never a silent gap", async () => {
@@ -199,11 +199,12 @@ describe("responsive engine: no false alarms, honest coverage", () => {
         expect(report.coverageNotes![0]).not.toMatch(/no saved sign-in/);
     });
 
-    it("says breakpoint edges were probed on the first three pages only", async () => {
+    it(`says breakpoint edges were probed on the first ${MAX_PROBE_PAGES} pages only`, async () => {
         const s = sinkFor();
-        const report = await runResponsiveChecks(ctx(), { baseUrl: base, paths: ["/clean.html", "/clean.html?2", "/clean.html?3", "/clean.html?4"], sink: s.sink, browser, viewports: ["laptop"] });
+        const paths = Array.from({ length: MAX_PROBE_PAGES + 1 }, (_, i) => (i ? `/clean.html?${i + 1}` : "/clean.html"));
+        const report = await runResponsiveChecks(ctx(), { baseUrl: base, paths, sink: s.sink, browser, viewports: ["laptop"] });
         expect(report.breakpoints!.probed.length).toBeGreaterThan(0);
-        expect(report.coverageNotes).toEqual([expect.stringMatching(/probed on 3 of the 4 measured page\(s\) only\.$/)]);
+        expect(report.coverageNotes).toEqual([`Breakpoint edges (${report.breakpoints!.probed.join(", ")}px) were probed on ${MAX_PROBE_PAGES} of the ${MAX_PROBE_PAGES + 1} measured page(s) only.`]);
         expect(report.findings).toEqual([]);
     });
 

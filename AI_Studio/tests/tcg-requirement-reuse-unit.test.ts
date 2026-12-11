@@ -13,7 +13,7 @@ import type { EngineEvent } from "../src/engine/context.js";
 import type { LlmClient } from "../src/engine/llm/provider.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { writeCasesFromRequirements, type CaseReuse } from "../src/platform/case-agent.js";
-import { forgetCaseOutcome, readCaseRun } from "../src/platform/case-outcome.js";
+import { CASE_FLAGS, forgetCaseOutcome, mergedOf, readCaseRun } from "../src/platform/case-outcome.js";
 import { RequirementStore } from "../src/platform/requirement-store.js";
 
 let p: Platform;
@@ -143,5 +143,63 @@ describe("TCG reuse of cases for unchanged requirements", () => {
         const llm = scripted();
         await run(pid, llm, reuse);
         expect(llm.asked.flat()).toHaveLength(7);
+    });
+});
+
+describe("requirements-only run: failed calls and parallel batches (P2-#1, P2-#11)", () => {
+    /** Two cases per requirement; a call fails when `fails` says so for its references. Counts the calls in flight at once. */
+    function flaky(fails: (refs: string[]) => boolean): LlmClient & { asked: string[][]; most: number } {
+        const llm = { modelName: "scripted", asked: [] as string[][], most: 0 } as unknown as LlmClient & { asked: string[][]; most: number };
+        let now = 0;
+        llm.object = (async ({ prompt }: { prompt: string }) => {
+            const refs = [...prompt.matchAll(/^Reference: (\S+)$/gm)].map((m) => m[1]!);
+            llm.asked.push(refs);
+            llm.most = Math.max(llm.most, ++now);
+            await new Promise((r) => setTimeout(r, 5));
+            now--;
+            if (fails(refs)) throw new Error("The AI answer was cut off");
+            return { cases: refs.flatMap((ref) => [1, 2].map((i) => ({ requirement: ref, title: `Verify ${ref} case ${i}`, priority: "high", type: "manual", steps: [{ action: "Open it", expected: "It opens" }] }))) };
+        }) as LlmClient["object"];
+        return llm;
+    }
+
+    it("a failed batch is asked again one requirement at a time; what still fails is named and the rest is kept", async () => {
+        const { pid } = await newProject(5);
+        const llm = flaky((refs) => (refs.length > 1 && refs.includes("REQ-1")) || refs.includes("REQ-4"));
+        const events: EngineEvent[] = [];
+        const n = await writeCasesFromRequirements(p.repo, pid, llm, (e) => void events.push(e), new AbortController().signal);
+        expect(n).toBe(12);
+        expect(llm.asked.filter((a) => a.length === 1).flat().sort()).toEqual(["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"]);
+        // Both batches were asked at once.
+        expect(llm.most).toBeGreaterThan(1);
+        const warn = events.find((e) => e.kind === "requirements_without_cases");
+        expect(warn).toMatchObject({ level: "warn", data: { refs: ["REQ-4"] } });
+        expect(warn!.message).toContain("1 requirement got no test case, also when asked again: REQ-4.");
+    });
+
+    it("nothing written at all: the run fails with the AI's own error", async () => {
+        const { pid } = await newProject(6);
+        await expect(writeCasesFromRequirements(p.repo, pid, flaky(() => true), () => {}, new AbortController().signal)).rejects.toThrow("The AI answer was cut off");
+    });
+});
+
+describe("outcome: a case written for a requirement that matched no screen (P2-#7)", () => {
+    it("is read from the run's events beside its plan, and flagged as not checked against the application", async () => {
+        const { pid } = await newProject(7);
+        const job = await p.repo.createJob(pid, appId, { planOnly: true, agentId: "test-generation" } as never);
+        const plan = { version: 1, scenarios: [{ scenarioId: "S-001", title: "Search by name", description: "", category: "Search", startPath: "/", expectedResults: ["Results show"], requirements: ["REQ-1"], caseSteps: [{ action: "Search", expected: "Results show" }] }], accessReach: [], apiAccess: [], model: { pages: [{ path: "/", url: "https://shop.test/", title: "Home" }], apis: [] } };
+        const key = `${pid}/plan-${job.id}.json`;
+        const body = JSON.stringify(plan);
+        await p.store.put(key, body);
+        p.repo.addArtifact({ projectId: pid, jobId: job.id, kind: "plan", path: key, size: body.length });
+        p.repo.addEvent(job.id, { stage: "planning", kind: "scenario_planned", message: "S-001 [Search/high] Search by name", data: { scenarioId: "S-001", title: "Search by name" } });
+        p.repo.addEvent(job.id, { stage: "planning", kind: "scenario_planned", message: "S-002 [requirement/low] Pages load fast", data: { scenarioId: "S-002", title: "Pages load fast", type: "manual", steps: [{ action: "Time the home page", expected: "Under 2 s" }], area: "REQ-2 Requirement 2", requirement: "REQ-2", unchecked: true } });
+        p.repo.setJobStatus(job.id, "COMPLETED");
+        const cases = (await mergedOf(p, pid)).cases;
+        expect(cases.map((c) => [c.title, c.type, c.flags?.includes(CASE_FLAGS.unchecked)])).toEqual([
+            ["Search by name", "automated", false],
+            ["Pages load fast", "manual", true],
+        ]);
+        expect(cases.some((c) => "unchecked" in c)).toBe(false);
     });
 });

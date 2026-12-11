@@ -34,7 +34,7 @@ import { signInFailure } from "../identity/signed-in.js";
 import { inputFinding } from "../inputs/specs.js";
 import { latencyFinding } from "../performance/latency.js";
 import { isLoadSpec, loadFinding } from "../performance/load.js";
-import { performanceFinding } from "../performance/specs.js";
+import { isTimingSpec, performanceFinding } from "../performance/specs.js";
 import { securityFinding } from "../security/specs.js";
 import { applyVisionJudgement } from "../vision/judge.js";
 import { isVisionFailure, visionFinding, visionUnavailable } from "../vision/specs.js";
@@ -245,6 +245,16 @@ export async function validateBatch(
     tests: TestUnderValidation[],
     hooks: ValidationHooks,
 ): Promise<ValidationOutcome[]> {
+    // Timing tests (page speed, API latency, load) run alone, one at a time after the rest: browsers and requests beside them would
+    // slow their numbers. Their re-runs stay inside that pass too.
+    const timed = tests.filter((t) => isTimingSpec(t.spec));
+    if (timed.length && (timed.length < tests.length || deps.workers > 1)) {
+        const rest = tests.filter((t) => !isTimingSpec(t.spec));
+        const others = rest.length ? await validateBatch(ctx, deps, rest, hooks) : [];
+        ctx.emit({ stage: "validation", kind: "timing_alone", message: `${timed.length} speed test${timed.length === 1 ? "" : "s"} run one at a time, with no other test running, so their timings are not slowed` });
+        const alone = await validateBatch(ctx, { ...deps, workers: 1 }, timed, hooks);
+        return tests.map((t) => (isTimingSpec(t.spec) ? alone.shift()! : others.shift()!));
+    }
     const current = tests.map((t) => ({ ...t }));
     // An older runner: the tests go without the steps it does not understand (the spec is kept as it is), and the run says so once.
     const older = (deps.executor ?? ctx.executor)?.validationSteps === false;
@@ -293,6 +303,8 @@ export async function validateBatch(
         let run = firstRuns[i]!;
         let attempt = 1;
         let repairs = 0;
+        // A scheduled run's retries above already ran the test again; a run of approved tests re-runs only as its schedule says.
+        let apiRerun = Boolean(deps.retryFailures || deps.repairsAreDrafts);
         // Cancelled before this test finished: nothing is recorded for it and nothing about it changes.
         if (run.notRun) return await notRun(t, script, run);
         await hooks.onAttempt(t, attempt, script, run);
@@ -426,6 +438,22 @@ export async function validateBatch(
                 run = again;
                 await hooks.onAttempt(t, attempt, script, run);
                 logRun(ctx, t.spec, run, attempt);
+                continue;
+            }
+            // One plain re-run before an API failure goes to the AI: a flaky answer then passes (flagged) instead of being repaired into the test.
+            if (t.spec.kind === "api" && !apiRerun && !riskyKindOf(t.spec)) {
+                apiRerun = true;
+                ctx.emit({ stage: "validation", kind: "validation_retry", level: "warn", message: `${t.spec.testId} failed; running it again to tell a flaky test from a real failure` });
+                attempt++;
+                const again = await runAgain(t, script);
+                if (!again) {
+                    outcome = cancelledOutcome(t, script, run, attempt);
+                    break;
+                }
+                run = again;
+                await hooks.onAttempt(t, attempt, script, run);
+                logRun(ctx, t.spec, run, attempt);
+                if (run.status === "passed") ctx.emit({ stage: "validation", kind: "flaky_pass", level: "warn", message: `${t.spec.testId} passed on the re-run after failing: flagged as flaky` });
                 continue;
             }
             let repair;

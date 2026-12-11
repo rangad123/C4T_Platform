@@ -27,6 +27,7 @@
  */
 import { z } from "zod";
 import { REQUIREMENTS_MAX_CHARS } from "../../engine/requirements/extract.js";
+import { storedRequirementsText } from "../../engine/requirements/parse.js";
 import { AgentInputsStore, sameSite, type SavedAgentInputs } from "../agent-inputs-store.js";
 export { sameSite };
 import { secretBoxOf } from "../ai-config.js";
@@ -184,16 +185,15 @@ export function savedInputsForExploration(p: Pick<Platform, "db" | "config">, pr
     return saved;
 }
 
-/** The project's active requirements as a document's text (one per line, its reference first), or undefined when it has none. */
+/**
+ * The project's active requirements as a document's text, or undefined when it has none. Written in the stored-requirements form
+ * (requirements/parse.ts storedRequirements), so the exploration reads them as they are, with their references as ids, and no AI
+ * reads them again.
+ */
 export async function projectRequirementsDocument(p: Platform, projectId: string): Promise<{ name: string; text: string } | undefined> {
     const active = (await new RequirementStore(p.db.sql).list(projectId)).filter((r) => r.status === "active");
     if (!active.length) return undefined;
-    const one = (s: string) => s.replace(/\s+/g, " ").trim();
-    const lines = active.map((r) => {
-        const parts = [one(r.title), one(r.description), r.acceptanceCriteria.trim() ? `Acceptance criteria: ${one(r.acceptanceCriteria)}` : ""].filter(Boolean);
-        return `${r.ref}: ${parts.join(" ")}`;
-    });
-    return { name: "The project's requirements", text: `Requirements\n\n${lines.join("\n")}`.slice(0, REQUIREMENTS_MAX_CHARS) };
+    return { name: "The project's requirements", text: storedRequirementsText(active).slice(0, REQUIREMENTS_MAX_CHARS) };
 }
 
 const SECRETS = ["password", "totpSecret", "apiToken", "oauth2"] as const;

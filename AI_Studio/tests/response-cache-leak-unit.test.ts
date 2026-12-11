@@ -1,8 +1,9 @@
 /**
- * No AI answer crosses projects it must not (PHASE_2_DESIGN.md §2.3), and within a project every key and model shares answers, whoever
- * runs it (owner decision 2026-12-07, replacing the 2026-11-28 split by provider, endpoint, model and key):
- *  - person A's key (OpenAI-compatible on one endpoint, model M1) keeps an answer in project P; person B's key on another endpoint and
- *    model M2, another provider, and the server's own key all get it with no model call; another project with the same key misses;
+ * No AI answer crosses projects it must not (PHASE_2_DESIGN.md §2.3), and within a project every key shares answers of the same models,
+ * whoever runs it (owner decision 2026-12-07, replacing the 2026-11-28 split by provider, endpoint, model and key; models split again, P1-#10):
+ *  - person A's key (OpenAI-compatible on one endpoint, model M1) keeps an answer in project P; person B's key on another endpoint, same
+ *    model, gets it with no model call; another model misses, and its answer is shared by another provider and the server's own key on it;
+ *    another project with the same key misses;
  *  - an answer holding A's run password or an e-mail address is not kept;
  *  - a runner question in project P2 cannot read P's row;
  *  - no column of any stored row holds a planted key, password or e-mail.
@@ -62,7 +63,7 @@ let platform: Platform;
 let n = 0;
 const project = () => (platform.repo.createProject({ name: `leak${++n}` }) as { id: string }).id;
 const key = (id: string, o: Record<string, unknown> = {}): WorkAi =>
-    ({ source: "configuration", billing: { owner: "personal" }, key: PLANTED_KEY, configuration: { id, provider: "anthropic", model: "claude-x", fastModel: null, baseUrl: null, updatedAt: "2026-11-01T00:00:00Z", ...o } }) as never;
+    ({ source: "configuration", billing: { owner: "personal" }, key: PLANTED_KEY, configuration: { id, provider: "anthropic", model: "claude-x", fastModel: null, planningModel: null, baseUrl: null, updatedAt: "2026-11-01T00:00:00Z", ...o } }) as never;
 const serverAi = { source: "server" as const, billing: { owner: "crowd4test" } } as never as WorkAi;
 
 function cacheOf(projectId: string, ai: WorkAi, secrets: string[] = [], modelName = "claude-x") {
@@ -82,26 +83,26 @@ afterAll(() => {
 });
 
 describe("across people, keys and projects", () => {
-    it("person B's key on another endpoint and model gets person A's answer in the same project, with no model call; another project misses", async () => {
+    it("person B's key on another endpoint and provider, same model, gets person A's answer in the same project; another model or project misses", async () => {
         const p = project();
         const personA = key("KA", { provider: "openai-compatible", baseUrl: "https://router.example/api/v1", model: "model-m1" });
-        const personB = key("KB", { provider: "openai-compatible", baseUrl: "https://gateway.example/v1", model: "model-m2", updatedAt: "2026-12-07T00:00:00Z" });
+        const personB = key("KB", { provider: "openai-compatible", baseUrl: "https://gateway.example/v1", model: "model-m1", updatedAt: "2026-12-07T00:00:00Z" });
         calls = 0;
         answeredBy = "model-m1";
         await ask1(p, personA, undefined, [], "model-m1");
         expect(calls).toBe(1);
-        answeredBy = "model-m2";
-        const answer = await ask1(p, personB, undefined, [], "model-m2");
+        const answer = await ask1(p, personB, undefined, [], "model-m1");
         answeredBy = undefined;
         expect(calls).toBe(1);
         expect(answer).toEqual({ pages: [{ path: "/cart", purpose: "Shows the basket" }] });
-        // Another provider on its own endpoint, and the server's own key, get it too.
+        // Another model is asked itself (P1-#10); then another provider's key on that model, and the server's own key on it, share its answer.
         await ask1(p, key("KC", { provider: "openai" }));
+        expect(calls).toBe(2);
         await ask1(p, serverAi);
-        expect(calls).toBe(1);
+        expect(calls).toBe(2);
         // Project P2 with the very same key misses.
         await ask1(project(), personA, undefined, [], "model-m1");
-        expect(calls).toBe(2);
+        expect(calls).toBe(3);
     });
 
     it("an answer holding the run's password or an e-mail address is not kept", async () => {

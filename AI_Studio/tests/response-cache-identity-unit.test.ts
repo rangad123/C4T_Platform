@@ -1,7 +1,8 @@
 /**
  * Phase 2 (P2-1) of the AI response cache (platform/llm-response-cache.ts): what the key holds, and what is not kept.
- *  - the AI is not in the key (owner decision 2026-12-07): the server's own key shares answers with the project's key configurations,
- *    whatever its planning model or fallback chain (response-cache-leak-unit.test.ts has people, keys and projects); another answer size misses;
+ *  - the key is not in it (owner decision 2026-12-07): the server's own key shares answers with the project's key configurations of the
+ *    same models, whatever its fallback chain (response-cache-leak-unit.test.ts has people, keys and projects); the models are (P1-#10), so
+ *    another planning or main model misses; another answer size misses;
  *  - an answer a fallback model gave, or one json-tolerance salvaged or cut to a part, is not kept (G1, G2); a merely unwrapped one is;
  *  - the split understanding calls are cached (G3); the requirements reading through a person's route is cached (G4);
  *  - the job's summary counts lookups, hits, misses and the reasons answers were not kept.
@@ -57,7 +58,7 @@ function scripted(o: { name?: string; answeredBy?: () => string | undefined; ans
 
 const cfg = (extra: Record<string, string> = {}): Config => loadConfig({ LLM_PROVIDER: "anthropic", LLM_API_KEY: "sk-test-not-real-0123456789", LLM_MODEL: "main-model", ...extra } as never);
 const server = { source: "server" as const };
-const conf = (o: Record<string, unknown> = {}) => ({ source: "configuration" as const, configuration: { id: "k1", provider: "anthropic", model: "main-model", fastModel: null, baseUrl: null, updatedAt: "2026-11-01T00:00:00Z", ...o } as never });
+const conf = (o: Record<string, unknown> = {}) => ({ source: "configuration" as const, configuration: { id: "k1", provider: "anthropic", model: "main-model", fastModel: null, planningModel: null, baseUrl: null, updatedAt: "2026-11-01T00:00:00Z", ...o } as never });
 
 function cacheWith(store: ResponseCacheStore, config: Config, ai: Parameters<typeof answerersOf>[1], events: EngineEvent[] = [], modelName = "main-model") {
     const answerers = answerersOf(config, ai, modelName, true);
@@ -69,18 +70,21 @@ afterEach(() => {
     setFallbackModelSource(undefined);
 });
 
-describe("the key holds the project and the question, not the AI", () => {
-    it("the server's key, whatever its planning model or fallback chain, shares with the project's key configurations", async () => {
+describe("the key holds the project, the question and the AI's models, not the key", () => {
+    it("the same models share answers through any key; a fallback chain is not in it; another planning or main model misses (P1-#10)", async () => {
         const { store } = memStore();
         const { client, state } = scripted();
         await cacheWith(store, cfg(), server).wrap(client).object(ask());
-        setPlanningModelSource(() => "anthropic:strong-model");
-        await cacheWith(store, cfg(), server).wrap(client).object(ask());
-        setPlanningModelSource(undefined);
         setFallbackModelSource(() => ["openai:gpt-other"]);
         await cacheWith(store, cfg({ LLM_FALLBACK_MODELS: "openai:gpt-backup" }), server).wrap(client).object(ask());
-        await cacheWith(store, cfg(), conf({ model: "other-model", baseUrl: "https://gateway.example/v1" })).wrap(client).object(ask());
+        await cacheWith(store, cfg(), conf({ id: "k2", baseUrl: "https://gateway.example/v1" })).wrap(client).object(ask());
         expect(state.calls).toBe(1);
+        // A better model is never served the weaker one's answer.
+        setPlanningModelSource(() => "anthropic:strong-model");
+        await cacheWith(store, cfg(), server).wrap(client).object(ask());
+        await cacheWith(store, cfg(), conf({ planningModel: "strong-model" })).wrap(client).object(ask());
+        await cacheWith(store, cfg(), conf({ model: "other-model" })).wrap(client).object(ask());
+        expect(state.calls).toBe(3);
     });
 
     it("misses for a different answer size", async () => {

@@ -5,7 +5,7 @@ import { Badge, Button, Callout, Disclosure, EmptyState, Skeleton } from "../../
 import { BadgeKey, HelpTip, Tooltip, keyEntries } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
-import { duration, FAILURE_WORD, HEADLINE, OUTCOME_WORD, pct, STATUS_WORD, when, type Change, type MetricChange, type RunDetail, type RunSummary } from "./eval";
+import { duration, FAILURE_WORD, HEADLINE, OUTCOME_WORD, pct, STATUS_WORD, when, type Change, type MetricChange, type PrecisionRow, type RunDetail, type RunSummary, type VerdictPrecision } from "./eval";
 import { BenchmarkScores, BenchmarkView } from "./Benchmark";
 import "./eval.css";
 
@@ -13,7 +13,7 @@ const COMMAND = "node scripts/eval.mjs";
 
 /** Settings, "Quality of the AI tester": the evaluation runs the harness kept, newest first, each compared with the run before it. */
 export function QualityPanel() {
-    const runs = useFetch<{ runs: RunSummary[] }>("/eval/runs");
+    const runs = useFetch<{ runs: RunSummary[]; precision: VerdictPrecision }>("/eval/runs");
     return (
         <section className="card card-pad stack" data-testid="quality-panel" aria-labelledby="quality-heading">
             <div className="stack-sm">
@@ -32,11 +32,15 @@ export function QualityPanel() {
                     {describeApiError(runs.error)} This does not affect your tests.
                 </Callout>
             ) : runs.data.runs.length === 0 ? (
-                <EmptyState icon={Gauge} title="No evaluation runs yet" actions={<CopyCommand />}>
-                    Run the evaluation on the computer that has this platform to measure the AI tester on the apps listed in eval/corpus.json. It uses your AI model, so it costs money.
-                </EmptyState>
+                <>
+                    <VerdictPrecisionView p={runs.data.precision} />
+                    <EmptyState icon={Gauge} title="No evaluation runs yet" actions={<CopyCommand />}>
+                        Run the evaluation on the computer that has this platform to measure the AI tester on the apps listed in eval/corpus.json. It uses your AI model, so it costs money.
+                    </EmptyState>
+                </>
             ) : (
                 <>
+                    <VerdictPrecisionView p={runs.data.precision} />
                     <ul className="eval-runs" aria-label="Evaluation runs">
                         {runs.data.runs.map((r) => (
                             <RunRow key={r.id} run={r} onRemoved={() => void runs.reload()} />
@@ -48,6 +52,47 @@ export function QualityPanel() {
                 </>
             )}
         </section>
+    );
+}
+
+/** Of the findings people judged, the share they kept: one table per agent, one per AI model. */
+function VerdictPrecisionView({ p }: { p: VerdictPrecision }) {
+    if (p.byAgent.length === 0) return <p className="t-secondary">No finding has a person’s verdict yet, so the precision of the agents is not known.</p>;
+    return (
+        <div className="stack-sm" data-testid="verdict-precision">
+            <h3 className="t-card">Precision from people’s verdicts</h3>
+            <p className="t-secondary">Of the findings a person confirmed, accepted as a risk or marked Not a bug, the share that were real problems. Each finding counts once, by the latest verdict.</p>
+            <PrecisionTable caption="By agent" head="Agent" rows={p.byAgent} />
+            <PrecisionTable caption="By AI model" head="AI model" rows={p.byModel} />
+        </div>
+    );
+}
+
+function PrecisionTable({ caption, head, rows }: { caption: string; head: string; rows: PrecisionRow[] }) {
+    return (
+        <div className="eval-table-wrap">
+            <table className="eval-table">
+                <caption>{caption}</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">{head}</th>
+                        <th scope="col" className="num">Real problems</th>
+                        <th scope="col" className="num">Not a bug</th>
+                        <th scope="col" className="num">Precision</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((r) => (
+                        <tr key={r.key}>
+                            <th scope="row">{r.label}</th>
+                            <td className="num">{r.kept}</td>
+                            <td className="num">{r.notABug}</td>
+                            <td className="num">{pct(r.precision)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     );
 }
 

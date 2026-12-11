@@ -47,6 +47,8 @@ export interface MatchFacts {
 }
 
 const MIN_STEPS_CHARS = 15
+/** An error signature that is only an HTTP status, as extract.ts writes it. */
+const BARE_STATUS = /^http [45]\d\d\b/i
 
 /**
  * The reproduction pattern with wording noise removed: numbering, bullets,
@@ -106,7 +108,7 @@ const LABEL: Record<MatchKind, string> = {
  * Compare report `a` (the one being placed) with candidate `b`.
  * Returns null when nothing technical connects them (independent).
  *
- * EXACT_DUPLICATE needs the same error signature AND one of: a shared
+ * EXACT_DUPLICATE needs the same error signature (more than a bare HTTP status) AND one of: a shared
  * endpoint, the same top of the stack, or a shared URL with the same steps.
  * Two different error signatures never make a duplicate, only "related".
  */
@@ -175,7 +177,9 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
   const extra = (used: number) => Math.max(0, signals.length - used) * 2
   let kind: MatchKind
   let confidence: number
-  if (sigEq && (endpoints.length > 0 || stackEq || (urls.length > 0 && stepsEq))) {
+  // A bare HTTP status ("http 500") is shared by many causes: it never makes an exact duplicate on its own.
+  const sigNamesCause = sigEq && !BARE_STATUS.test(sigA)
+  if (sigNamesCause && (endpoints.length > 0 || stackEq || (urls.length > 0 && stepsEq))) {
     kind = 'EXACT_DUPLICATE'
     confidence = Math.min(99, 95 + extra(2))
   } else if (!sigConflict && markedDuplicate) {

@@ -410,6 +410,8 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "GET /api/projects/:id/findings": "read",
     "GET /api/projects/:id/findings/:fid": "read",
     "POST /api/projects/:id/findings/:fid/transition": "ai_studio.tests.write",
+    // "Not a bug" on a layout finding of the Responsive UI agent (routes/layout-dismiss.ts): the same verdict as on the findings list.
+    "POST /api/projects/:id/layout-findings/:fid/not-a-bug": "ai_studio.tests.write",
     // An issue filed from a finding group (routes/integrations.ts, Phase 5 C3): the same as filing one from a test.
     "POST /api/projects/:id/findings/:fid/issue": "ai_studio.tests.write",
     "GET /api/projects/:id/requirements": "read",
@@ -731,6 +733,16 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/projects/:id/triage/runs": "ai_studio.tests.generate",
     "POST /api/projects/:id/triage/runs/:runId/stop": "ai_studio.tests.generate",
     "GET /api/projects/:id/triage/runs/latest": "read",
+    // Bug Triage: Azure DevOps connections (routes/azure-devops.ts); the service hook's credential is its Basic auth hook secret, checked by the route.
+    // Re-triage and retry spend the connection owner's AI key, like starting a triage run.
+    "POST /api/hooks/azure-devops/:connectionId": "public",
+    "GET /api/projects/:id/azure-devops": "read",
+    "POST /api/projects/:id/azure-devops": "ai_studio.project.settings",
+    "DELETE /api/projects/:id/azure-devops/:cid": "ai_studio.project.settings",
+    "POST /api/projects/:id/azure-devops/:cid/setup": "ai_studio.project.settings",
+    "GET /api/projects/:id/azure-devops/:cid/items": "read",
+    "POST /api/projects/:id/azure-devops/:cid/work-items/:wid/retriage": "ai_studio.tests.generate",
+    "POST /api/projects/:id/azure-devops/:cid/items/:itemId/retry": "ai_studio.tests.generate",
     // ── reusable libraries of an organisation (routes/libraries.ts, round 37) ──
     // Reading is narrowed by the handler to the organisations the person works in. Changing a library also needs a place in the whole
     // organisation (checked there): a person of that organisation, a Crowd4Test administrator, or a local account with every project.

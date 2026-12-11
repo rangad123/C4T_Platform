@@ -37,6 +37,23 @@ export interface ApiGenResult {
     skippedMutating: number;
     /** Calls given no request test, and why (a WebSocket upgrade, an event stream). */
     skipped: Array<{ endpoint: string; reason: string }>;
+    /** Cases the per-endpoint limit left out, by title, so the outcome can say what was not generated. */
+    capped: Array<{ endpoint: string; titles: string[] }>;
+}
+
+type CaseKind = "happy" | "auth" | "injection" | "notFound" | "missing" | "wrongType" | "boundary" | "nonNumeric";
+const CASE_ORDER: CaseKind[] = ["happy", "auth", "injection", "notFound", "missing", "wrongType", "boundary", "nonNumeric"];
+/** One case of each kind first (in CASE_ORDER), then the second of each, so the per-endpoint limit cuts repeats before whole kinds. */
+function byValue(cases: Array<{ kind: CaseKind; spec: DraftSpec }>): DraftSpec[] {
+    const nth = new Map<CaseKind, number>();
+    return cases
+        .map(({ kind, spec }) => {
+            const n = nth.get(kind) ?? 0;
+            nth.set(kind, n + 1);
+            return { spec, key: n * CASE_ORDER.length + CASE_ORDER.indexOf(kind) };
+        })
+        .sort((a, b) => a.key - b.key)
+        .map((x) => x.spec);
 }
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -275,6 +292,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
     const specs: DraftSpec[] = [];
     let skippedMutating = 0;
     const skipped: ApiGenResult["skipped"] = [];
+    const capped: ApiGenResult["capped"] = [];
     // Documented cases run on an account of their own where the application has a sign-up, so leftovers of other tests cannot hide a defect.
     const signUp = signUpOf(endpoints);
     const freshSteps = freshAccountSteps(endpoints);
@@ -314,7 +332,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             tags: ["api", ...tags],
             source: { origin },
         });
-        const local: DraftSpec[] = [];
+        const local: Array<{ kind: CaseKind; spec: DraftSpec }> = [];
+        const add = (kind: CaseKind, spec: DraftSpec) => local.push({ kind, spec });
 
         // Real ids instead of made-up ones: reference fields of the body, and a record path's id, from documented list endpoints.
         const references = hasBody ? referenceIds(props, endpoints) : [];
@@ -353,7 +372,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                 steps.push(resp("jsonType", (ep.responseSchema as Schema).type, undefined, "Response keeps its observed JSON shape"));
             }
             const h = happyStatus(ep);
-            local.push(
+            add(
+                "happy",
                 h.check === "status"
                     ? make(`answers its documented ${h.expected}`, "functional", "high", steps, [`Answers HTTP ${h.expected}, the only answer the API document lists`], ["happy-path"])
                     : make("succeeds with a valid request", "functional", "high", steps, ["Returns a successful response matching the documented contract"], ["happy-path"]),
@@ -362,7 +382,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
 
         // 2 ── Unauthenticated access
         if (ep.requiresAuth && filledPath) {
-            local.push(
+            add(
+                "auth",
                 make(
                     "rejects requests without credentials",
                     "security",
@@ -382,7 +403,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             for (const field of required.slice(0, 2)) {
                 const partial = { ...(validBody as Record<string, unknown>) };
                 delete partial[field];
-                local.push(
+                add(
+                    "missing",
                     make(
                         `rejects a body missing required field "${field}"`,
                         "negative",
@@ -399,7 +421,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         if (hasBody && filledPath && typeof validBody === "object" && validBody) {
             const typed = Object.entries(props).filter(([, s]) => s.type).slice(0, 2);
             for (const [field, schema] of typed) {
-                local.push(
+                add(
+                    "wrongType",
                     make(
                         `rejects an invalid type for "${field}"`,
                         "negative",
@@ -424,7 +447,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     ? { query: queryObj, body: { ...(validBody as object), [strField[0]]: value } }
                     : { query: { ...(queryObj ?? {}), [strQuery!.name]: value } };
             const name = strField?.[0] ?? strQuery!.name;
-            local.push(
+            add(
+                "boundary",
                 make(
                     `handles boundary values for "${name}" without a server error`,
                     "boundary",
@@ -438,6 +462,9 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     ["Server rejects or accepts boundary input gracefully (never 5xx)"],
                     ["boundary"],
                 ),
+            );
+            add(
+                "injection",
                 make(
                     `handles injection payloads in "${name}" safely`,
                     "security",
@@ -463,7 +490,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             const pSpec = ep.spec?.parameters.find((p) => p.name === target);
             const missing = fillPath(ep.path, ep, (n) => (n === target ? (pSpec?.type === "string" ? "does-not-exist-000" : "999999999") : undefined));
             if (missing) {
-                local.push(
+                add(
+                    "notFound",
                     make(
                         `returns 4xx for an unknown "${target}"`,
                         "negative",
@@ -477,7 +505,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             if (pSpec && (pSpec.type === "integer" || pSpec.type === "number")) {
                 const bad = fillPath(ep.path, ep, (n) => (n === target ? "abc" : undefined));
                 if (bad) {
-                    local.push(
+                    add(
+                        "nonNumeric",
                         make(
                             `rejects a non-numeric "${target}"`,
                             "negative",
@@ -491,7 +520,9 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             }
         }
 
-        specs.push(...onOwnAccount(local.slice(0, opts.maxPerEndpoint), freshSteps));
+        const ranked = byValue(local);
+        specs.push(...onOwnAccount(ranked.slice(0, opts.maxPerEndpoint), freshSteps));
+        if (ranked.length > opts.maxPerEndpoint) capped.push({ endpoint: label, titles: ranked.slice(opts.maxPerEndpoint).map((s) => s.title.slice(label.length + 2)) });
 
         // 7 ── Documented cases (C2): each request breaks one documented rule and expects the status the API document gives for it.
         // Only on endpoints that change data (they all send a body), so none runs with data changes off.
@@ -533,5 +564,5 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         }
         specs.push(...onOwnAccount(documentedCases.slice(0, MAX_DOCUMENTED), freshSteps));
     }
-    return { specs, skippedMutating, skipped };
+    return { specs, skippedMutating, skipped, capped };
 }

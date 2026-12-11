@@ -76,8 +76,11 @@ export const CandidateFindingSchema = z
         capture: z.enum(CAPTURE_STATES),
         independence: z.enum(INDEPENDENCE_RESULTS),
         confidence: z.enum(FINDING_CONFIDENCE),
-        /** findingFingerprint: one finding per project and fingerprint. */
+        /** explorationFingerprint (findingFingerprint for a failed run of an ordinary test): one finding per project and fingerprint. */
         fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+        /** The page the scenario started on and the captured check (its kind and target): facts of explorationFingerprint; absent before slot 83. */
+        page: ref.optional(),
+        check: ref.optional(),
         /** The application model version the objective came from; null without a model. */
         modelVersion: ref.nullable(),
         replays: z
@@ -111,8 +114,50 @@ const normalise = (s: string | null | undefined) => (s ?? "").normalize("NFKC").
 
 /**
  * Same source, same expected result and same scenario = the same finding across runs (sha256, hex). Spacing and case do not matter.
- * The scenario keeps observed-only findings (no source, no expected text) of different scenarios apart.
+ * Used for a failed run of an ordinary test (platform/findings/adapters.ts executionFingerprint: the scenario is the saved test's key, its
+ * expected text the saved test's own); exploration findings use explorationFingerprint, as do stored ones that slot 83 could recompute.
  */
 export function findingFingerprint(p: { source: string | null; expected: string; scenario: string }): string {
     return createHash("sha256").update([normalise(p.source), normalise(p.expected), normalise(p.scenario)].join("\n")).digest("hex");
+}
+
+const EXPECTED_N = /^expected:\d+$/i;
+/** A path without its query, every segment that looks like an id (digits, an address, a long token) as ":id". */
+const pathShape = (path: string) =>
+    path
+        .split(/[?#]/)[0]!
+        .split("/")
+        .map((seg) => (/\d|@/.test(seg) || seg.length > 32 ? ":id" : seg))
+        .join("/");
+/** "METHOD /path" of each request line that failed (4xx, 5xx or no answer), and each console line with its numbers blanked. */
+function signals(evidence: { requests: readonly string[]; console: readonly string[] }): string[] {
+    const failed = evidence.requests.flatMap((line) => {
+        const m = /^([A-Z]+) (\S+) (?:answered (\d{3})|-> (\d{3})|-> no answer|failed)/.exec(line);
+        const status = Number(m?.[3] ?? m?.[4] ?? 0);
+        return m && (status === 0 || status >= 400) ? [`${m[1]} ${pathShape(m[2]!)}`] : [];
+    });
+    return [...new Set([...failed, ...evidence.console.map((c) => normalise(c).replace(/\d+/g, "#").slice(0, 200))])].sort();
+}
+
+/**
+ * The same finding across runs (P1-#1), from facts a re-plan does not reword: where (the objective and operator, else the start page),
+ * the stated source, and what was checked. Never the scenario title or expected-result text, which the planner's model rewrites. A rule
+ * or requirement source names the expectation itself; an `expected:<n>` source (its number is the planner's order) or none adds the
+ * captured check, or, observed only, the failed requests and console errors. Undefined when the finding lacks those facts (stored
+ * before slot 83 kept `page` and `check`).
+ */
+export function explorationFingerprint(f: Pick<CandidateFinding, "objective" | "expected" | "capture" | "evidence" | "page" | "check">): string | undefined {
+    const where = f.objective ? `objective ${f.objective.id} ${f.objective.operator ?? ""}` : f.page ? `page ${pathShape(normalise(f.page))}` : undefined;
+    const source = f.expected.source === null ? "" : EXPECTED_N.test(f.expected.source.trim()) ? "expected" : normalise(f.expected.source);
+    const what = source && source !== "expected" ? [] : f.capture === "captured" ? (f.check ? [normalise(f.check)] : undefined) : signals(f.evidence);
+    if (where === undefined || what === undefined) return undefined;
+    return createHash("sha256").update(JSON.stringify(["exploration", where, source, ...what])).digest("hex");
+}
+
+/** A check step's kind and target, as explorationFingerprint reads it ("exactText role:status Total"). */
+export function checkOf(step: { check?: unknown; locator?: { by?: unknown; role?: unknown; value?: unknown } }): string | undefined {
+    if (typeof step.check !== "string") return undefined;
+    const l = step.locator;
+    const target = l ? `${String(l.by ?? "")}${l.role ? `:${String(l.role)}` : ""} ${String(l.value ?? "")}` : "";
+    return `${step.check} ${target}`.trim().slice(0, L.refMax);
 }

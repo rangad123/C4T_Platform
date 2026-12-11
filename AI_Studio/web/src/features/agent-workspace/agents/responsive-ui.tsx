@@ -1,10 +1,13 @@
 import { ArrowLeft, MonitorSmartphone, Sparkles } from "lucide-react";
-import { artifactUrl, type Job } from "../../../api";
+import { useState, type FormEvent } from "react";
+import { api, artifactUrl, type Job } from "../../../api";
+import { Modal } from "../../../components/Modal";
 import { RunProgress } from "../RunStatus";
 import { BadgeKey } from "../../../components/Tooltip";
-import { Badge, Callout, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
+import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
+import { useHere } from "../../auth/project-access";
 import type { Tone } from "../../../lib/labels";
-import { isActive } from "../../../lib/labels";
+import { describeApiError, isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
@@ -32,6 +35,8 @@ interface LayoutFinding {
     path: string;
     viewport: { id: string; width: number; height: number };
     alsoAt: Array<{ id: string; width: number; height: number }>;
+    /** Other pages where the same element shows the same problem. */
+    alsoOn?: Array<{ path: string; viewports: string[] }>;
     kind: string;
     observed: string;
     expected: string;
@@ -44,6 +49,8 @@ interface LayoutFinding {
     selector: string | null;
     shots: Array<{ artifactId: string; viewport: string; step: number | null }>;
     missingShots: number;
+    /** A person marked it not a bug (this or an earlier run): the note; null otherwise. */
+    dismissed?: string | null;
 }
 interface NotStarted {
     jobId: string;
@@ -119,21 +126,82 @@ function NotStartedNotice({ items }: { items: NotStarted[] }) {
     );
 }
 
+/** "Not a bug" with a reason: kept for this page, problem and element, so later runs show it dismissed too (routes/layout-dismiss.ts). */
+function NotABug({ f, projectId, onDone }: { f: LayoutFinding; projectId: string; onDone: () => void }) {
+    const [asking, setAsking] = useState(false);
+    const [reason, setReason] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    async function submit(e: FormEvent) {
+        e.preventDefault();
+        if (!reason.trim()) return setError("Say why this is not a bug.");
+        setBusy(true);
+        setError("");
+        try {
+            await api(`/projects/${projectId}/layout-findings/${encodeURIComponent(f.id)}/not-a-bug`, { method: "POST", body: { reason: reason.trim() } });
+            setAsking(false);
+            onDone();
+        } catch (err) {
+            setError(describeApiError(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+    return (
+        <>
+            <div>
+                <Button size="sm" onClick={() => { setError(""); setAsking(true); }}>
+                    Not a bug
+                </Button>
+            </div>
+            {asking && (
+                <Modal title="Not a bug" titleId={`rui-nab-${f.id}`} onClose={() => setAsking(false)} onSubmit={submit}>
+                    <p className="t-secondary">
+                        {f.title} on {f.path}. Later runs that find the same problem on this page show it as not a bug.
+                    </p>
+                    <div className="field">
+                        <label htmlFor={`rui-reason-${f.id}`}>Why is this not a bug?</label>
+                        <textarea id={`rui-reason-${f.id}`} data-autofocus className="input" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
+                    </div>
+                    {error && <Callout tone="danger">{error}</Callout>}
+                    <div className="foot">
+                        <Button type="button" onClick={() => setAsking(false)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" variant="primary" loading={busy}>
+                            Not a bug
+                        </Button>
+                    </div>
+                </Modal>
+            )}
+        </>
+    );
+}
+
 /** One layout problem: page, exact size, what was seen against what was expected, how to see it again, its pictures and the fix. */
-function FindingItem({ f, label }: { f: LayoutFinding; label: (id: string) => string }) {
+function FindingItem({ f, label, dismiss }: { f: LayoutFinding; label: (id: string) => string; dismiss?: { projectId: string; onDone: () => void } }) {
     const at = (v: { id: string; width: number; height: number }) => `${label(v.id)} ${size(v)}`;
     return (
         <li className="stack-sm" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }} data-testid="responsive-finding">
             <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
                 <strong style={{ overflowWrap: "anywhere" }}>{f.title}</strong>
-                <Badge tone={SEV_TONE[f.severity]}>{cap(f.severity)}</Badge>
+                {f.dismissed ? <Badge tone="neutral">Not a bug</Badge> : <Badge tone={SEV_TONE[f.severity]}>{cap(f.severity)}</Badge>}
                 <span className="t-meta">{cap(f.confidence)} confidence</span>
             </div>
+            {f.dismissed && <span className="t-meta" data-testid="finding-dismissed">{f.dismissed}</span>}
             <dl className="ws-inputs">
                 <dt>Page</dt>
                 <dd className="mono" style={{ overflowWrap: "anywhere" }}>
                     {f.path}
                 </dd>
+                {(f.alsoOn?.length ?? 0) > 0 && (
+                    <>
+                        <dt>Also on</dt>
+                        <dd className="mono" style={{ overflowWrap: "anywhere" }} data-testid="finding-also-on">
+                            {f.alsoOn!.map((o) => o.path).join(", ")}
+                        </dd>
+                    </>
+                )}
                 <dt>Screen size</dt>
                 <dd data-testid="finding-size">
                     {[f.viewport, ...f.alsoAt].map(at).join(", ")}
@@ -180,6 +248,7 @@ function FindingItem({ f, label }: { f: LayoutFinding; label: (id: string) => st
                 </div>
             )}
             {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
+            {dismiss && !f.dismissed && <NotABug f={f} projectId={dismiss.projectId} onDone={dismiss.onDone} />}
         </li>
     );
 }
@@ -199,6 +268,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     const job = run ? runs.data?.find((j) => j.jobId === run) : runs.data?.[0];
     const active = isActive(job?.status);
     const outcome = useFetch<Outcome>(`/projects/${projectId}/workspace/${ID}/outcome${run ? `?run=${encodeURIComponent(run)}` : ""}`, () => (active ? 3000 : null));
+    const write = !useHere(projectId).why("ai_studio.tests.write");
     useOnFinish(active, () => void outcome.reload());
     if (!outcome.data && !outcome.error) return <ListSkeleton rows={4} />;
     if (!outcome.data) return <ErrorState error={{ title: "What the Responsive UI agent found could not be loaded", body: outcome.error?.message ?? "" }} onRetry={() => void outcome.reload()} />;
@@ -250,11 +320,11 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
             {findings.length > 0 && (
                 <section className="card card-pad stack-sm" aria-labelledby="rui-findings" data-testid="responsive-findings">
                     <h3 className="t-card" id="rui-findings">
-                        Layout problems ({findings.length})
+                        Layout problems ({findings.filter((f) => !f.dismissed).length})
                     </h3>
                     <ul className="stack-sm" style={{ listStyle: "none", margin: 0, padding: 0 }}>
                         {findings.map((f) => (
-                            <FindingItem key={f.id} f={f} label={label} />
+                            <FindingItem key={f.id} f={f} label={label} {...(write ? { dismiss: { projectId, onDone: () => void outcome.reload() } } : {})} />
                         ))}
                     </ul>
                 </section>

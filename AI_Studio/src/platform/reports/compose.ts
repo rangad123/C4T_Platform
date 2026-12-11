@@ -2,19 +2,16 @@
  * The agent report composer (report-quality CONTRACT.md §4, RQ-C): one testing agent's report, from that agent's own outcome and runs.
  *
  *   outcome module (agent-outcomes/<agent>.ts) → section builder (reports/sections/<agent>.ts) over the evidence index (reports/evidence.ts)
- *   → analysis (reports/analysis.ts) → the optional AI summary (reports/narrative.ts), validated again here → writing guards (writing.ts)
+ *   → analysis (reports/analysis.ts) → writing guards (writing.ts)
  *   → traceability (evidence.ts assertTraceable, plus this file's own check) → AgentReport.
  *
  * The parts come in through `ComposeParts` (reports/compose-parts.ts wires the real ones), so each lane's module plugs in without this
  * file importing it, and tests pass scripted parts. The composer owns what every report has whatever the agent: the title, the scope,
  * the rules' executive summary, the run-level limitations, the ordering, the dedupe and the glossary.
  *
- * Honesty: a fact or observation without evidence is dropped and listed under missingEvidence, never kept bare; the AI summary is
- * used only when every sentence cites evidence the report holds, states no number the stored data lacks, keeps the rules' verdict and
- * holds no stock filler; otherwise the rules' summary stands. Verification, severity and confidence are read, never raised.
+ * Honesty: a fact or observation without evidence is dropped and listed under missingEvidence, never kept bare. Verification, severity
+ * and confidence are read, never raised.
  */
-import type { LlmClient } from "../../engine/llm/provider.js";
-import { isBudgetExceeded } from "../../engine/llm/usage.js";
 import { isPreflightBlocked, preflightWhy as notStartedWhy, type PreflightResult } from "../../engine/preflight/types.js";
 import type { JobRow } from "../repo.js";
 import { agentById, type AgentId } from "../testing-agents.js";
@@ -22,7 +19,7 @@ import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "../agent-outcomes/types.js";
 import { AGENT_REPORT_VERSION, claim, evidenceIds, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity, type Verdict } from "./agent-report.js";
 import { checkedItems, fallbackFindings } from "./fallback.js";
-import { counted, dedupeAcross, plainWords, dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, listWords, normalise, unsupportedNumbers } from "./writing.js";
+import { counted, dedupeAcross, plainWords, dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, listWords, normalise } from "./writing.js";
 
 /** What the composer needs from the evidence index (RQ-B's EvidenceIndex has these and more). */
 export interface EvidenceSource {
@@ -52,7 +49,6 @@ export interface ComposeParts<I extends EvidenceSource = EvidenceSource> {
     /** The outcome modules; AGENT_OUTCOMES when left out (tests pass scripted ones). */
     outcomes?: Partial<Record<AgentId, AgentOutcomeModule<any> | null>>;
     analyse?(r: AgentReport): Analysis;
-    narrate?(llm: LlmClient, r: AgentReport): Promise<AgentReport["summary"] | undefined>;
     /** Problems ("<id>: <reason>"), empty when clean. */
     assertTraceable?(r: AgentReport): string[];
 }
@@ -60,7 +56,6 @@ export interface ComposeParts<I extends EvidenceSource = EvidenceSource> {
 export interface ComposeOptions {
     /** One run's report (`?run=`); the agent's whole outcome when left out. */
     jobId?: string;
-    llm?: LlmClient;
     now?: Date;
     /** Tests: throw on a traceability or filler problem instead of dropping the claim. */
     strict?: boolean;
@@ -189,14 +184,6 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
 
     draft.limitations.push(...emptyRunLimitation(draft, covered, runRefs));
     draft.summary = rulesSummary(draft, headlineLine, runIds, checked);
-    if (opts.llm && parts.narrate) {
-        // A failed or malformed AI call leaves the rules' summary; an exhausted AI budget is the caller's to report.
-        const ai = await parts.narrate(opts.llm, draft).catch((e: unknown) => {
-            if (isBudgetExceeded(e)) throw e;
-            return undefined;
-        });
-        if (ai && summaryProblems(ai, draft).length === 0) draft.summary = { ...ai, verdict: draft.summary.verdict, author: "ai" };
-    }
 
     tidy(draft);
     const problems = [...traceProblems(draft), ...(parts.assertTraceable?.(draft) ?? [])];
@@ -506,28 +493,6 @@ const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCa
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ── guards ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Why an AI summary cannot be used (empty: it can). */
-export function summaryProblems(ai: AgentReport["summary"], r: AgentReport): string[] {
-    const out: string[] = [];
-    const have = new Set(r.evidence.map((e) => e.id));
-    const known = [...Object.values(r.metrics), ...textsOf(r), ...r.scope.runs.map((x) => `${x.number} ${x.startedAt}`)];
-    const texts = [ai.headline, ...ai.claims.map((c) => c.text)];
-    if (!ai.headline.trim() || ai.headline.length > 280) out.push("headline: empty or too long");
-    if (ai.claims.length < 1 || ai.claims.length > 5) out.push("claims: 1 to 5 expected");
-    if (ai.verdict && ai.verdict !== r.summary.verdict) out.push(`verdict: ${ai.verdict} is not the rules' ${r.summary.verdict}`);
-    for (const t of texts) {
-        const f = fillerProblems(t);
-        if (f.length) out.push(`filler: ${f.join(", ")}`);
-        const n = unsupportedNumbers(t, known);
-        if (n.length) out.push(`numbers not in the data: ${n.join(", ")}`);
-    }
-    for (const c of ai.claims) {
-        if ((c.kind === "fact" || c.kind === "observation") && !c.evidence.length) out.push(`${c.id}: a ${c.kind} without evidence`);
-        for (const e of c.evidence) if (!have.has(e)) out.push(`${c.id}: cites ${e}, which the report does not hold`);
-    }
-    return out;
-}
 
 /** The composer's own traceability check (RQ-B's assertTraceable adds its own): ids exist, refs are this agent's and these runs'. */
 export function traceProblems(r: AgentReport): string[] {

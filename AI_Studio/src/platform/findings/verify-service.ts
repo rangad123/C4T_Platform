@@ -8,7 +8,8 @@
  *
  * A run of saved tests (mode validate) also writes its failed tests into candidate_findings first: a failure that is not the test's own
  * step is an execution (or, with test meta `layer`, a layer) finding. Budget: at most 30 findings per run, 10 minutes each; the rest wait.
- * AI: only with a model given (`llm`), one explanation (findings/explain.ts) per verified finding whose class the rules left open, and
+ * Facts and measurements (notReplayed) are not replayed; a screen review's screenshots are judged again by the model.
+ * AI: only with a model given (`llm`), one explanation (findings/explain.ts) per duplicate group whose class the rules left open, and
  * one root cause hypothesis call per verified group whose run reached code in the project's connected repository (kept on the finding).
  */
 import fs from "node:fs/promises";
@@ -19,7 +20,19 @@ import { attemptIndependence, attemptsSetting, carriedOver, resetHookProblem, ve
 import { confidenceScore, severityOf } from "../../engine/findings/score.js";
 import { concurrencyAllowed, riskyGateFor } from "../../engine/api/concurrency.js";
 import { hasCurrentAuthorization } from "../../security/authorization-gate.js";
-import { explainGroup } from "../../engine/findings/explain.js";
+import { explainGroup, forMember, type Explanation } from "../../engine/findings/explain.js";
+import type { Browser } from "playwright";
+import type { EngineContext } from "../../engine/context.js";
+import { A11Y_FAILURE_PREFIX } from "../../engine/a11y/audit.js";
+import { launchChromium } from "../../engine/discovery/browser.js";
+import { PERFORMANCE_FAILURE_PREFIX } from "../../engine/performance/checks.js";
+import { LATENCY_FAILURE_PREFIX } from "../../engine/performance/latency.js";
+import { LOAD_FAILURE_PREFIX } from "../../engine/performance/load.js";
+import { SECURITY_FAILURE_PREFIX } from "../../engine/security/checks.js";
+import { applyVisionJudgement } from "../../engine/vision/judge.js";
+import { VISION_UNAVAILABLE_PREFIX } from "../../engine/vision/verdict.js";
+import { areaOf } from "../agent-outcomes/security.js";
+import { localPathOf } from "../object-store.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import type { CodeSource } from "../../engine/findings/code-source.js";
 import { projectCodeSource, rootCauseWith } from "../code-host/source.js";
@@ -46,7 +59,7 @@ import { IdentityStore } from "../identity-store.js";
 import { LocatorStore } from "../locator-store.js";
 import { DEFAULT_JOB_OPTIONS, type JobRow } from "../repo.js";
 import { SecretBox } from "../secrets.js";
-import { ResetHookStore, sendResetRequest } from "../test-data-reset-store.js";
+import { ResetHookStore, sendResetRequest, testFilesFor } from "../test-data-reset-store.js";
 import { ReviewStore } from "../review-store.js";
 import { attemptOf, executionFinding, fromCandidate, withStepRequests, type TestOf } from "./adapters.js";
 import { citedRequirements, cutByMaxlength, fieldLimits, judgePageCheck, judgeRepeatRefusal, ownCheckFault, writtenExpectation } from "../../engine/findings/expectation.js";
@@ -121,6 +134,10 @@ export interface VerifyDeps {
     requirements?: () => Promise<ReadonlyMap<string, string>>;
     /** The project's code source for root cause (code-host/source.ts); without it, root cause says none is connected. */
     code?: () => Promise<{ code?: CodeSource; why?: string }>;
+    /** A test's approved baseline screenshots and upload files, sent with each attempt as a run sends them (repo-sink.ts baselinesOf). */
+    baselines?: (test: VerifyTest) => Array<{ name: string; path: string }>;
+    /** A browser to shrink a screen review's screenshots before the model judges them again (vision/image.ts); unset: none. */
+    browser?: () => Promise<Browser>;
 }
 
 export interface VerifyResult {
@@ -151,8 +168,10 @@ export async function verifyFindings(d: VerifyDeps): Promise<VerifyResult> {
     const resetWhy = d.reset ? resetHookProblem(d.reset.hook, d.appUrl) : undefined;
     if (resetWhy) d.emit(`Verification does not reset the application: ${resetWhy}`, "warn");
     let run: BudgetRun<Ready, { to: string; reason: string }>;
+    // P1-#12: one AI explanation per duplicate group in this verification; the group's other members reuse it.
+    const explained = new Map<string, Explanation>();
     try {
-        run = await withinBudget(ready, (r, signal) => verifyOne(d, r, attempts, resetWhy ? undefined : d.reset, signal), d.budget ?? VERIFY_BUDGET, d.signal);
+        run = await withinBudget(ready, (r, signal) => verifyOne(d, r, attempts, resetWhy ? undefined : d.reset, signal, explained), d.budget ?? VERIFY_BUDGET, d.signal);
     } catch (e) {
         // Stopped part way (the run was stopped, the platform shuts down): the finding cut short says so instead of waiting silently.
         for (const { f } of ready) if ((await d.store.get(d.projectId, f.id).catch(() => undefined))?.state === "verification_pending") await settle(d, f, "unconfirmed", "Verification was stopped before its attempts finished (the run was stopped or the platform shut down).");
@@ -213,6 +232,14 @@ async function confirmAndGroup(d: VerifyDeps, out: VerifyResult): Promise<void> 
         const severity = r.severity ?? severityOf(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta } : undefined)).severity;
         await d.store.transition(d.projectId, v.id, { to: "confirmed", by: "engine", reason: `Confirmed at high confidence. ${v.reason}`, set: { severity } });
     }
+    await groupDuplicates(d);
+}
+
+/**
+ * Each finding of the project in no group yet joins its duplicates. Runs after a job whether or not its findings are verified (P1-#2:
+ * findings over the budget, not replayed, or with VERIFY_FINDINGS off), and again after verification, whose attempts add signals.
+ */
+export async function groupDuplicates(d: Pick<VerifyDeps, "store" | "projectId" | "testOf" | "emit">): Promise<void> {
     try {
         const all = await d.store.list(d.projectId);
         if (all.every((r) => r.groupId)) return;
@@ -266,8 +293,10 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
     const roleAccount = spec.tags.some((t) => t.startsWith("role:") && !(own && d.env.roles?.some((r) => roleLane(r.name) === roleLane(t.slice(5)) && r.username === own)));
     const plan = cleanReplayPlan({ steps: spec.steps, roleAccount, dataChanges: d.dataChanges, ...(d.signupPath ? { signupPath: d.signupPath } : {}), ...(d.startingIds ? { startingIds: d.startingIds } : {}) });
     const script = renderWithAdapter(spec, adapterId, d.render);
+    // A visual check compares against its approved baseline: without it the replay fails on a missing snapshot, not on the page.
+    const baselines = d.baselines?.(test) ?? [];
     const run = (n: number) =>
-        d.execute(adapterId, { scratchDir: d.scratchDir, scripts: [{ testId: spec.testId, filename: script.filename, content: script.content }] }, { run: d.env }, {
+        d.execute(adapterId, { scratchDir: d.scratchDir, scripts: [{ testId: spec.testId, filename: script.filename, content: script.content, ...(baselines.length ? { baselines } : {}) }] }, { run: d.env }, {
             workers: 1,
             signal,
             attempts: n,
@@ -286,6 +315,7 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
         }
     } else runs = await run(attempts);
     if (signal.aborted) throw signal.reason ?? new Error("stopped");
+    await judgeScreensAgain(d, runs, signal);
     const notes = runs.map((x) => parseAttemptNote(x.notes?.[0]));
     const account: AttemptAccount = plan.register
         ? { clean: notes.every((n) => n?.clean === true), note: notes.find((n) => n?.clean === false)?.note ?? "on a newly registered account each time" }
@@ -307,6 +337,52 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
     if (cut) tried.splice(0, tried.length, ...tried.map((a) => (a.outcome === "failed" ? { ...a, stepFault: cut } : a)));
     const judged = judgeAttempts(f, test, tried, account, await d.requirements?.().catch(() => undefined), cut);
     return { runs, notes, account, tried: judged.tried, view: judged.view, verdict: judged.verdict };
+}
+
+/** A screen review the model could not do again: the finding goes to a person instead of being judged on unjudged screenshots. */
+export class ScreenReviewNotRepeated extends Error {}
+
+/**
+ * P#1: a screen review's replay only takes the screenshots (vision/capture.ts), so it always passes; the model judges each attempt's
+ * screenshots again, as validation does (vision/judge.ts), and the vote counts its verdicts. Throws ScreenReviewNotRepeated when it cannot.
+ */
+async function judgeScreensAgain(d: Omit<VerifyDeps, "findings">, runs: ScriptRun[], signal: AbortSignal): Promise<void> {
+    if (!runs.some((r) => r.vision?.length)) return;
+    const no = (why: string) => new ScreenReviewNotRepeated(`the screen review could not be done again: ${why}`);
+    if (!d.llm) throw no("no AI model is available to this verification");
+    const browser = await d.browser?.().catch(() => undefined);
+    // Owner's rule: each attempt is judged by the model again, never by the verdict the response cache kept for the same picture
+    // (llm-response-cache.ts): without `cacheAs` the cache neither reads nor writes, and the call is still metered like any other.
+    const ask = d.llm.imageObject;
+    const llm: LlmClient = Object.create(d.llm);
+    if (ask) llm.imageObject = ((args: { cacheAs?: unknown }) => ask.call(d.llm, { ...args, cacheAs: undefined } as never)) as typeof ask;
+    // Judging reads only the model (and its image budget, kept per context: here per finding) and the events.
+    const ctx = { llm, signal, emit: () => undefined } as unknown as EngineContext;
+    try {
+        for (const r of runs) {
+            await applyVisionJudgement(ctx, browser, r);
+            if (r.visionJudged === "unavailable") throw no(clip((r.error ?? "").split("\n")[0]!.replace(VISION_UNAVAILABLE_PREFIX, "").trim(), 300));
+        }
+    } finally {
+        await browser?.close().catch(() => undefined);
+    }
+}
+
+/**
+ * P#1: why a finding is not replayed, or undefined when it is. An axe rule result, and a security header, cookie, CORS, certificate or
+ * exposed-file result, is a fixed rule over what the page or server answered: a fact, which the outcomes and reports count at once
+ * (agent-outcomes/accessibility.ts; security.ts isStateful: only access and behaviour wait for a replay). A timing result is a
+ * measurement, already the median of several loads (a load check sends up to 300 requests a round, and validation never repeats it); one
+ * replay cannot reproduce it (two alike are needed), three re-send the load, and the Performance outcome reads the run's metrics, not the
+ * finding. Each stays a candidate and is still grouped with its duplicates.
+ */
+export function notReplayed(f: Pick<CandidateFindingRecord, "finding">, test: VerifyTest | undefined): string | undefined {
+    const seen = f.finding.observed ?? "";
+    if (seen.includes(A11Y_FAILURE_PREFIX)) return "an accessibility rule result is a fact";
+    const area = test && seen.includes(SECURITY_FAILURE_PREFIX) ? areaOf({ generationMeta: test.meta ?? null, spec: test.spec }) : undefined;
+    if (area === "headers" || area === "exposure") return "a security rule result is a fact";
+    if ([PERFORMANCE_FAILURE_PREFIX, LATENCY_FAILURE_PREFIX, LOAD_FAILURE_PREFIX].some((p) => seen.includes(p))) return "a timing result is a measurement";
+    return undefined;
 }
 
 /**
@@ -343,20 +419,22 @@ function judgedView(view: ReturnType<typeof fromCandidate>, f: CandidateFindingR
 }
 
 /** The class and confidence verification stores: the rules' class, or the AI's pick among the classes they left open. Pure but for the AI call. */
-export async function classOf(llm: LlmClient | undefined, view: ReturnType<typeof fromCandidate>, tried: Attempt[], account: AttemptAccount, c: Verdict["classification"]) {
+export async function classOf(llm: LlmClient | undefined, view: ReturnType<typeof fromCandidate>, tried: Attempt[], account: AttemptAccount, c: Verdict["classification"], group?: { key: string; explained: Map<string, Explanation> }) {
     const seen = { ...view, attempts: tried, independence: account.clean ? ("independent" as const) : ("not_on_clean_state" as const) };
     // The AI's pick is guarded against the same replays the rules saw (explain.ts unsupportedPick); the confidence keeps the attempts' account.
     const shown = { ...seen, independence: attemptIndependence(account, view.independence) };
     // Spec §5.1 item 3: the AI explains a class the rules left open and may pick only among its candidates; it never moves the state.
-    // shortcut: one call per verified finding (the budget's 30 per run at most), not per duplicate group; group first if that costs too much.
-    const ex = c.class === "open" && llm ? await explainGroup(llm, [shown], c).catch(() => undefined) : undefined;
+    // One call per duplicate group: a member after the first reuses the group's explanation, its pick checked against its own facts.
+    const prior = c.class === "open" && group ? group.explained.get(group.key) : undefined;
+    const ex = prior ? forMember(prior, shown, c) : c.class === "open" && llm ? await explainGroup(llm, [shown], c).catch(() => undefined) : undefined;
+    if (group && !prior && ex?.explanation) group.explained.set(group.key, ex);
     const confidence = ex?.aiClass ? ex.confidence : confidenceScore(seen);
     // An open class is stored as open: null is left for a finding verification never classed (V4 counts open as not an app defect).
     const findingClass = ex?.aiClass ? ex.class : c.class;
-    return { ex, confidence, findingClass };
+    return { ex, confidence, findingClass, shared: Boolean(prior) };
 }
 
-async function verifyOne(d: VerifyDeps, r: { f: CandidateFindingRecord; test: VerifyTest; adapterId: string }, attempts: number, reset: VerifyDeps["reset"], signal: AbortSignal): Promise<{ to: string; reason: string }> {
+async function verifyOne(d: VerifyDeps, r: { f: CandidateFindingRecord; test: VerifyTest; adapterId: string }, attempts: number, reset: VerifyDeps["reset"], signal: AbortSignal, explained: Map<string, Explanation>): Promise<{ to: string; reason: string }> {
     const { f, test } = r;
     if (f.state === "candidate") await d.store.transition(d.projectId, f.id, { to: "verification_pending", by: "engine" });
     try {
@@ -365,11 +443,11 @@ async function verifyOne(d: VerifyDeps, r: { f: CandidateFindingRecord; test: Ve
         const appVersion = (await d.appVersion?.().catch(() => null)) ?? null;
         for (const [i, x] of runs.entries()) await keepEvidence(d, f, test, x, tried[i]!, i + 1, runs.length, account, notes[i]?.note, appVersion);
         const c = verdict.classification;
-        const { ex, confidence, findingClass } = await classOf(d.llm, view, tried, account, c);
+        const { ex, confidence, findingClass, shared } = await classOf(d.llm, view, tried, account, c, f.groupId ? { key: f.groupId, explained } : undefined);
         await d.store.transition(d.projectId, f.id, { to: verdict.to, by: "engine", reason: verdict.reason, set: { attempts: tried, findingClass, confidence, appVersion } });
         if (ex?.explanation) {
             const picked = ex.aiClass ? ` It reads this as ${ex.class.replace(/_/g, " ")} (the rules left ${c.candidates.join(", ")} open).` : "";
-            await d.store.note(d.projectId, f.id, { by: "engine", reason: `AI explanation: ${ex.explanation}${picked} Next: ${ex.next ?? ""}` }).catch(() => undefined);
+            await d.store.note(d.projectId, f.id, { by: "engine", reason: `AI explanation${shared ? " of its duplicate group" : ""}: ${ex.explanation}${picked} Next: ${ex.next ?? ""}` }).catch(() => undefined);
         }
         d.emit(`${test.testKey}: ${verdict.to === "reproduced" ? "reproduced" : verdict.to.replace(/_/g, " ")}. ${verdict.reason}`, verdict.to === "reproduced" ? "warn" : "info");
         return { to: verdict.to, reason: verdict.reason };
@@ -377,6 +455,11 @@ async function verifyOne(d: VerifyDeps, r: { f: CandidateFindingRecord; test: Ve
         if (signal.aborted) throw e;
         // An older runner, a runner that is off, a script that cannot be made: the finding says why it is not verified.
         const why = clip(maskText(e instanceof Error ? e.message.split("\n")[0]! : String(e), runSecretValues(d.env)), 600);
+        if (e instanceof ScreenReviewNotRepeated) {
+            const reason = `It could not be verified: ${why}. A person looks at its screenshots.`;
+            await d.store.transition(d.projectId, f.id, { to: "needs_manual_review", by: "engine", reason }).catch(() => undefined);
+            return { to: "needs_manual_review", reason };
+        }
         return await settle(d, f, "unconfirmed", `It could not be verified: ${why}`);
     }
 }
@@ -496,6 +579,10 @@ export async function verifyAfterJob(p: Platform, job: JobRow, o: VerifyAfterOpt
 
 const verifying = new Map<string, Promise<void>>();
 
+/** With VERIFY_FINDINGS off nothing is verified, but the project's findings are still grouped as duplicates (P1-#2). */
+export const groupAfterJob = (p: Platform, job: JobRow): Promise<void> =>
+    groupDuplicates({ store: new CandidateFindingStore(p.sql), projectId: job.projectId, testOf: testsOf(p, job.projectId), emit: jobEmitter(p, job.id) });
+
 type VerifyAfterOptions = {
     budget?: VerifyBudget;
     signal?: AbortSignal;
@@ -524,10 +611,13 @@ async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions
     const isFinding = (id: string) => (o.findingTests ? o.findingTests.has(id) : p.repo.getTest(id)?.validationStatus === "NEEDS_REVIEW");
     const failed = o.harvested ? [] : (await failedRunsOf(p, job, testOf)).filter((x) => mode === "validate" || isFinding(x.test.id));
     if (failed.length) await harvestExecutionFindings(store, { projectId: job.projectId, jobId: job.id, failed });
+    // Grouped before the attempts too, so a group gets one AI explanation, and findings left unverified are grouped all the same.
+    await groupDuplicates({ store, projectId: job.projectId, testOf, emit });
     // This run's new findings first, then older ones still waiting, oldest first. withinBudget caps the whole list; findings it cannot
-    // verify (another kind of test) cost no budget, so the older ones are read past them.
-    const own = (await store.list(job.projectId, { jobId: job.id })).filter((f) => isVerifiable(f.state) && f.testId);
-    const older = (await store.waiting(job.projectId, CANDIDATE_FINDINGS_LIST_MAX)).filter((f) => !own.some((x) => x.id === f.id));
+    // verify (another kind of test) cost no budget, so the older ones are read past them. Facts and measurements are not replayed.
+    const replayed = (f: CandidateFindingRecord) => isVerifiable(f.state) && f.testId && !notReplayed(f, testOf(f.testId));
+    const own = (await store.list(job.projectId, { jobId: job.id })).filter(replayed);
+    const older = (await store.waiting(job.projectId, CANDIDATE_FINDINGS_LIST_MAX)).filter((f) => replayed(f) && !own.some((x) => x.id === f.id));
     const findings = [...own, ...older];
     if (findings.length === 0) return undefined;
     if (!o.execute && getAgentServices(p).routesToAgent(job.projectId)) {
@@ -661,6 +751,16 @@ export function verifyDepsOf(p: Platform, job: JobRow, o: { execute?: VerifyDeps
             }
         },
         emit: o.emit ?? jobEmitter(p, job.id),
+        // As repo-sink.ts baselinesOf: the stored baselines on this machine's disk, then the upload steps' files.
+        baselines: (test) => [
+            ...p.repo.listArtifacts({ testId: test.id }).filter((a) => a.kind === "baseline").flatMap((a) => {
+                const file = localPathOf(p.store, a.path as string);
+                return file ? [{ name: path.posix.basename(a.path as string), path: file }] : [];
+            }),
+            ...testFilesFor(p.repo, p.store, job.projectId, test.id),
+        ],
+        // EXECUTION_MODE=runners: the platform opens no browser (runner-only.ts); a large screenshot then cannot be judged again.
+        ...(p.config.EXECUTION_MODE === "runners" ? {} : { browser: () => launchChromium(true) }),
         code: () => projectCodeSource(p, job.projectId),
         requirements: async () =>
             new Map(

@@ -10,6 +10,8 @@ import { buildServer } from "./platform/server.js";
 import { Worker } from "./platform/worker.js";
 import { getAgentServices } from "./platform/agent-services.js";
 import { runnersOnly } from "./platform/runner-only.js";
+import { adoDepsOf } from "./platform/azure-devops/process.js";
+import { createAdoWorker } from "./platform/azure-devops/worker.js";
 
 installCrashGuard();
 // LOG_FORMAT=json and the error-line count for /metrics: before anything writes a line (platform/ops/process.ts).
@@ -73,6 +75,10 @@ if (runnersOnly(platform.config)) {
     }
 }
 
+// Azure DevOps bug triage: queued work items are triaged in this process (azure-devops/worker.ts); rows live in the database.
+const adoWorker = createAdoWorker(adoDepsOf(platform));
+adoWorker.start();
+
 await app.listen({ port: platform.config.PORT, host: platform.config.HOST });
 console.log(`AI Testing Platform listening on http://${platform.config.HOST}:${platform.config.PORT}`);
 
@@ -87,7 +93,7 @@ const shutdown = startProcessOps({
     drainRunners: () => agents.drain(),
     runsSchedules: platform.config.SCHEDULER_ENABLED,
     stopScheduler: () => schedules.scheduler.stop(),
-    stopRunbooks: () => runbooks.stop(),
+    stopRunbooks: () => Promise.all([runbooks.stop(), adoWorker.stop()]).then(() => undefined),
     flush: () => schedules.flush(),
 });
 process.on("SIGINT", (s) => void shutdown(s));

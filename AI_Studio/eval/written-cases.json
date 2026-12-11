@@ -1,0 +1,21 @@
+{
+    "//": "A model answer for the Test Case Generation agent's requirements-only writer, with planted problems: a case naming a requirement that was not sent (REQ-9), a case with no steps, a step with no expected result, a reference in another case, and a requirement with no case (REQ-4). `node scripts/eval.mjs offline` sends it through the writer's own cleaning (engine/manual/generate.ts) with a scripted model and checks what is kept (src/eval/offline/cases.ts).",
+    "requirements": [
+        { "id": "r1", "ref": "REQ-1", "title": "Sign in", "description": "A registered customer signs in with email and password.", "acceptanceCriteria": "A wrong password shows an error. Five wrong tries lock the account for 15 minutes." },
+        { "id": "r2", "ref": "REQ-2", "title": "Add to cart", "description": "A customer adds a product to the cart from its page.", "acceptanceCriteria": "Quantity is 1 to 10. The cart badge shows the number of items." },
+        { "id": "r3", "ref": "REQ-3", "title": "Apply a coupon", "description": "A customer applies a coupon code at checkout.", "acceptanceCriteria": "An expired code is refused with a message." },
+        { "id": "r4", "ref": "REQ-4", "title": "Order history", "description": "A signed-in customer sees their past orders, newest first.", "acceptanceCriteria": "" },
+        { "id": "r5", "ref": "REQ-5", "title": "Sign out", "description": "A signed-in customer signs out from the account menu.", "acceptanceCriteria": "After signing out, the account pages ask to sign in again." }
+    ],
+    "answer": {
+        "cases": [
+            { "requirement": "REQ-1", "title": "Verify sign in with a valid password", "priority": "critical", "type": "automated", "steps": [{ "action": "Open the sign-in page", "expected": "The form is shown" }, { "action": "Enter a registered email and its password and press Sign in", "expected": "The account page is shown" }], "testData": [] },
+            { "requirement": "REQ-1", "title": "Verify five wrong passwords lock the account", "priority": "high", "type": "automated", "steps": [{ "action": "Sign in with a wrong password five times", "expected": "The account is locked for 15 minutes" }], "testData": [] },
+            { "requirement": "REQ-2", "title": "Verify a product can be added to the cart", "priority": "high", "type": "automated", "steps": [{ "action": "Open a product page and press Add to cart", "expected": "The cart badge shows 1" }], "testData": [] },
+            { "requirement": "REQ-2", "title": "Verify the quantity cannot exceed 10", "priority": "medium", "type": "automated", "steps": [{ "action": "Set the quantity to 11", "expected": "" }], "testData": [] },
+            { "requirement": "REQ-3", "title": "Verify an expired coupon is refused", "priority": "medium", "type": "automated", "steps": [], "testData": [] },
+            { "requirement": " req-5 ", "title": "Verify signing out ends the session", "priority": "medium", "type": "automated", "steps": [{ "action": "Choose Sign out in the account menu", "expected": "The home page is shown" }, { "action": "Open the account page", "expected": "The sign-in page is shown" }], "testData": [] },
+            { "requirement": "REQ-9", "title": "Verify the wishlist can be shared", "priority": "low", "type": "manual", "steps": [{ "action": "Share the wishlist", "expected": "A link is copied" }], "testData": [] }
+        ]
+    }
+}

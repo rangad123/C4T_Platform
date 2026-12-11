@@ -76,7 +76,7 @@ export interface ApiOutcome {
     summary: { tests: number; passed: number; failed: number; notRun: number };
     tests: ApiTestRow[];
     findings: ApiFinding[];
-    /** What the newest run left untested, and why, in words (its generation events): calls that change data, event streams. */
+    /** What the newest run left untested, and why, in words (its generation events): calls that change data, event streams, checks past the per-call limit. */
     notTested?: Array<{ jobId: string; text: string }>;
 }
 
@@ -214,7 +214,7 @@ function notTestedOf(ctx: AgentOutcomeCtx, job: JobRow | undefined): NonNullable
     for (const e of ctx.p.repo.listEvents(job.id, 0, 5000) as Array<{ kind: string; message: string }>) {
         if (e.kind === "api_mutating_skipped") calls = Number(/^Skipped (\d+) /.exec(e.message)?.[1] ?? 0);
         else if (e.kind === "api_workflows_generated") flows = Number(/; (\d+) state-changing workflows skipped/.exec(e.message)?.[1] ?? 0);
-        else if (e.kind === "api_endpoint_skipped") out.push({ jobId: job.id, text: `${e.message.replace(/\.$/, "")}.` });
+        else if (e.kind === "api_endpoint_skipped" || e.kind === "api_cases_capped") out.push({ jobId: job.id, text: `${e.message.replace(/\.$/, "")}.` });
     }
     const parts = [calls ? counted(calls, "API call") : null, flows ? counted(flows, "workflow") : null].filter(Boolean);
     if (parts.length) out.unshift({ jobId: job.id, text: `${parts.join(" and ")} that change data ${calls + flows === 1 ? "was" : "were"} not tested: ${CHANGES_DATA_OFF}.` });

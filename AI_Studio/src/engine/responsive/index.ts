@@ -45,11 +45,12 @@ export interface ResponsiveDeps {
 }
 
 type Vp = ViewportRef & { label: string; isMobile: boolean; hasTouch: boolean; deviceScaleFactor: number; userAgent?: string };
-type Occurrence = { path: string; vp: ViewportRef; issue: RawIssue; steps: string[]; evidence: string[]; url: string };
+export type Occurrence = { path: string; vp: ViewportRef; issue: RawIssue; steps: string[]; evidence: string[]; url: string };
 
 /** A layout defect must be readable in its picture: a 1920 px page at the Explorer view's 640 px leaves its text unreadable. */
 export const RESPONSIVE_SHOT_LIMITS: ShotLimits = { maxWidth: 1280, maxBytes: 300 * 1024, qualities: [75, 60, 45] };
-const MAX_PROBE_PAGES = 3; // shortcut: breakpoint probes on the first three anonymous pages only; widen if apps show page-specific edges
+/** Pages probed either side of each breakpoint edge (each costs two measurements per edge): the first measured ones, signed-in ones too. */
+export const MAX_PROBE_PAGES = 8;
 /** Signed-in key pages measured at most (each costs a load per size). */
 export const MAX_SIGNED_IN_PAGES = 5;
 type StorageState = BrowserContextOptions["storageState"];
@@ -167,9 +168,8 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                         }
                         // Sent to a sign-in page instead (a visitor, or a session that has expired): measuring it would report the
                         // sign-in page's layout as this page's, a false clean result.
-                        const landed = new URL(page.url());
-                        if (landed.pathname.replace(/\/+$/, "") !== new URL(url).pathname.replace(/\/+$/, "") && (await page.locator("input[type=password]:visible").count().catch(() => 0)) > 0) {
-                            notTested(path, vp.id, `Opening it led to the sign-in page ${landed.pathname} instead, so its own layout was not checked.`);
+                        if (await ledToSignIn(page, url)) {
+                            notTested(path, vp.id, `Opening it led to the sign-in page ${new URL(page.url()).pathname} instead, so its own layout was not checked.`);
                             continue;
                         }
                         if (!vp.isMobile && !reference.has(path)) reference.set(path, await inventory(page));
@@ -219,19 +219,34 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
         if (breakpoints) {
             const probed = probeEdges(breakpoints.edges, vps.map((v) => v.width));
             report.breakpoints = { ...breakpoints, probed };
-            const tested = deps.paths.filter((p) => pageOf(p).tested.length);
-            const paths = tested.slice(0, MAX_PROBE_PAGES);
-            if (probed.length && (tested.length > paths.length || signedPaths.length)) report.coverageNotes!.push(`Breakpoint edges (${probed.join(", ")}px) were probed on ${paths.length} of the ${tested.length + signedPaths.length} measured page(s) only${signedPaths.length ? " (signed-in pages are not probed)" : ""}.`);
-            for (const b of probed) {
-                throwIfAborted(ctx.signal);
-                await probeEdge(browser, b, paths, urlOf, occurrences).catch(() => undefined);
-            }
+            // Anonymous pages first, then the signed-in ones (with the run's saved sign-in), as many as MAX_PROBE_PAGES allows.
+            const tested = sets.map((set) => ({ ...set, paths: set.paths.filter((p) => pageOf(p).tested.length) }));
+            let room = MAX_PROBE_PAGES;
+            const picked = tested.map((set) => {
+                const paths = set.paths.slice(0, room);
+                room -= paths.length;
+                return { ...set, paths };
+            });
+            const all = tested.reduce((n, set) => n + set.paths.length, 0);
+            const probedPages = MAX_PROBE_PAGES - room;
+            if (probed.length && all > probedPages) report.coverageNotes!.push(`Breakpoint edges (${probed.join(", ")}px) were probed on ${probedPages} of the ${all} measured page(s) only.`);
+            for (const b of probed)
+                for (const set of picked) {
+                    throwIfAborted(ctx.signal);
+                    if (set.paths.length) await probeEdge(browser, b, set.paths, urlOf, occurrences, set.storageState).catch(() => undefined);
+                }
         }
     } finally {
         if (own) await browser.close().catch(() => undefined);
     }
     if (plainSkipped) report.coverageNotes!.push("Dialogs behind plain buttons were not tried, because data changes are off for this project.");
     return finish(ctx, deps, report, occurrences);
+}
+
+/** The page left the address it was opened at for one with a password field: a sign-in page. */
+async function ledToSignIn(page: Page, url: string): Promise<boolean> {
+    const at = (u: string) => new URL(u).pathname.replace(/\/+$/, "");
+    return at(page.url()) !== at(url) && (await page.locator("input[type=password]:visible").count().catch(() => 0)) > 0;
 }
 
 /** Run `fn` in a fresh context of this size; answers true, or the reason the context could not be made. */
@@ -263,14 +278,16 @@ async function hiddenContent(page: Page, ref: Inventory | undefined): Promise<Ra
 }
 
 /** Detector 17: the static detectors at B−1 and at B; a defect on one side only is a breakpoint transition defect. */
-async function probeEdge(browser: Browser, b: number, paths: readonly string[], urlOf: (p: string) => string, out: Occurrence[]): Promise<void> {
+async function probeEdge(browser: Browser, b: number, paths: readonly string[], urlOf: (p: string) => string, out: Occurrence[], storageState?: StorageState): Promise<void> {
     const mobile = b - 1 < 1024;
     const vp: Vp = { id: `edge-${b}`, label: `Around ${b}px`, width: b - 1, height: mobile ? 1024 : 800, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1, ...(mobile ? { userAgent: devices["Galaxy Tab S4"]?.userAgent } : {}) };
-    await withContext(browser, vp, undefined, async (context) => {
+    await withContext(browser, vp, storageState, async (context) => {
         for (const path of paths) {
             const page = await context.newPage();
             try {
                 await openSettled(page, urlOf(path));
+                // A session that expired since: the sign-in page's layout is not this page's.
+                if (await ledToSignIn(page, urlOf(path))) continue;
                 const below = await measureStable(page, { touch: mobile });
                 await page.setViewportSize({ width: b, height: vp.height });
                 await stabilise(page);
@@ -322,29 +339,36 @@ const TEXT: Record<ResponsiveKind, { title: (n: string) => string; expected: str
 };
 const cap = (s: string) => (s.startsWith('"') ? s : s.charAt(0).toUpperCase() + s.slice(1));
 
-async function finish(ctx: EngineContext, deps: ResponsiveDeps, report: ResponsiveReport, occ: Occurrence[]): Promise<ResponsiveReport> {
+/** Each defect once, smallest size first, worst first; the ids RSP-001… follow that order. */
+export function layoutFindings(occ: readonly Occurrence[]): ResponsiveFinding[] {
+    // The same element with the same defect on several pages (a shared header or footer) is one finding that lists the pages. Without
+    // a selector there is no element to match, so each page keeps its own.
     const groups = new Map<string, Occurrence[]>();
     for (const o of occ) {
-        const k = `${o.path}|${groupKey(o.issue)}`;
+        const k = o.issue.selector ? `${groupKey(o.issue)}|${o.issue.name}` : `${o.path}|${groupKey(o.issue)}`;
         groups.set(k, [...(groups.get(k) ?? []), o]);
     }
-    const findings: Omit<ResponsiveFinding, "id">[] = [...groups.values()].map((list) => {
-        list.sort((a, b) => a.vp.width - b.vp.width);
-        const o = list[0]!;
+    const findings: Omit<ResponsiveFinding, "id">[] = [...groups.values()].map((all) => {
+        all.sort((a, b) => a.vp.width - b.vp.width || a.path.localeCompare(b.path));
+        const o = all[0]!;
+        const list = all.filter((x) => x.path === o.path);
+        const pagesElse = [...new Set(all.map((x) => x.path))].filter((p) => p !== o.path).sort();
+        const alsoOn = pagesElse.map((p) => ({ path: p, viewports: [...new Set(all.filter((x) => x.path === p).map((x) => x.vp.id))] }));
         const t = TEXT[o.issue.kind];
-        const worst = list.reduce((w, x) => (RANK[x.issue.severity] < RANK[w] ? x.issue.severity : w), o.issue.severity);
+        const worst = all.reduce((w, x) => (RANK[x.issue.severity] < RANK[w] ? x.issue.severity : w), o.issue.severity);
         const others = list.slice(1).map((x) => x.vp).filter((v, i, a) => a.findIndex((y) => y.id === v.id) === i && v.id !== o.vp.id);
         return {
             title: t.title(o.issue.name),
             path: o.path,
             viewport: o.vp,
             ...(others.length ? { alsoAt: others } : {}),
+            ...(alsoOn.length ? { alsoOn } : {}),
             kind: o.issue.kind,
-            observed: `${o.issue.detail}${others.length ? ` Also seen at ${others.map((v) => `${v.width}×${v.height}`).join(", ")}.` : ""}`,
+            observed: `${o.issue.detail}${others.length ? ` Also seen at ${others.map((v) => `${v.width}×${v.height}`).join(", ")}.` : ""}${alsoOn.length ? ` The same element shows this on ${alsoOn.length === 1 ? "another page" : `${alsoOn.length} other pages`} too: ${pagesElse.slice(0, 10).join(", ")}${pagesElse.length > 10 ? "…" : ""}.` : ""}`,
             expected: t.expected,
             actual: o.issue.detail,
             steps: o.steps,
-            evidence: list.flatMap((x) => x.evidence).slice(0, 3),
+            evidence: [...list, ...all.filter((x) => x.path !== o.path)].flatMap((x) => x.evidence).slice(0, 3),
             severity: worst,
             impact: t.impact,
             confidence: o.issue.confidence,
@@ -353,7 +377,11 @@ async function finish(ctx: EngineContext, deps: ResponsiveDeps, report: Responsi
         };
     });
     findings.sort((a, b) => RANK[a.severity] - RANK[b.severity] || a.path.localeCompare(b.path) || a.viewport.width - b.viewport.width);
-    report.findings = findings.map((f, i) => ({ id: `RSP-${String(i + 1).padStart(3, "0")}`, ...f }));
+    return findings.map((f, i) => ({ id: `RSP-${String(i + 1).padStart(3, "0")}`, ...f }));
+}
+
+async function finish(ctx: EngineContext, deps: ResponsiveDeps, report: ResponsiveReport, occ: Occurrence[]): Promise<ResponsiveReport> {
+    report.findings = layoutFindings(occ);
     if (!report.coverageNotes?.length) delete report.coverageNotes;
     await deps.sink.saveTextArtifact(RESPONSIVE_REPORT_KIND, "responsive-1.json", JSON.stringify(report)).catch((e) => ctx.emit({ stage: "validation", kind: "responsive_report_not_saved", level: "warn", message: `The responsive report was not kept: ${firstLine(e)}` }));
     const ran = report.pages.reduce((n, p) => n + p.tested.length, 0);

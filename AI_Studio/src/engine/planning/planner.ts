@@ -22,6 +22,7 @@ import { countStructured } from "../llm/provider.js";
 import { isBudgetExceeded } from "../llm/usage.js";
 import { ScenarioSchema, type Scenario } from "../spec/schema.js";
 import { caseSimilarity, OTHER_PAGE_MATCH } from "../manual/case-similarity.js";
+import { writeCasesFor } from "../manual/generate.js";
 import { RequirementIndex } from "../requirements/index.js";
 import type { Requirement } from "../requirements/parse.js";
 import { testDataPlanningRule } from "../testdata/generate.js";
@@ -791,5 +792,38 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
             data: { scenarioId: s.scenarioId, title: s.title, ...(opts.writtenCases ? { steps: s.caseSteps ?? [], testData: s.caseData ?? [], requirement: s.requirements.join(", ") } : {}) },
         });
     }
+    if (opts.writtenCases && !stopped) await writeUnmappedRequirements(ctx, model, requirementsCoverage(reqs, scenarios).uncovered.map((u) => byId.get(u.id)!), scenarios.length, opts.warnings);
     return scenarios;
+}
+
+/**
+ * Written test cases (P2-#7): a requirement no planned case covers (it maps to no screen the exploration found) still gets cases, from
+ * the requirements writer (manual/generate.ts). They are announced as `scenario_planned` events marked `unchecked` (not part of the
+ * plan, which stays what the screens support): the outcome flags them as not checked against the application's screens.
+ */
+async function writeUnmappedRequirements(ctx: EngineContext, model: AppModel, open: Requirement[], planned: number, warnings?: string[]): Promise<void> {
+    if (!open.length) return;
+    let n = planned;
+    const { cases, missed, error } = await writeCasesFor(
+        ctx.llm,
+        open.map((r) => ({ id: r.id, ref: r.id, title: r.title ?? r.text, description: r.title ? (r.description ?? "") : "", acceptanceCriteria: (r.acceptanceCriteria ?? []).join("\n") })),
+        { address: model.origin, platform: "web" },
+        {
+            concurrency: ctx.config.CONCURRENCY,
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            onCases: (got) => {
+                for (const { requirementId, input, testData } of got) {
+                    const scenarioId = `S-${String(++n).padStart(3, "0")}`;
+                    ctx.emit({ stage: "planning", kind: "scenario_planned", message: `${scenarioId} [requirement/${input.priority}] ${input.title}`, data: { scenarioId, title: input.title, type: input.automation ?? "manual", steps: input.steps, testData, area: input.area, requirement: requirementId, unchecked: true } });
+                }
+            },
+        },
+    );
+    const written = new Set(cases.map((c) => c.requirementId)).size;
+    if (written) ctx.emit({ stage: "planning", kind: "requirements_written_unchecked", message: `${written} requirement(s) match no screen the exploration found: their test cases were written from the requirement alone and are not checked against the application's screens.`, data: { requirements: written } });
+    if (missed.length) {
+        const msg = `${missed.length} requirement(s) that match no screen got no test case either: ${missed.map((r) => r.ref).join(", ")}${error instanceof Error ? ` (${error.message})` : ""}.`;
+        warnings?.push(msg);
+        ctx.emit({ stage: "planning", kind: "requirements_without_cases", level: "warn", message: msg, data: { refs: missed.map((r) => r.ref) } });
+    }
 }

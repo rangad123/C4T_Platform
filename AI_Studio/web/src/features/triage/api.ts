@@ -31,3 +31,40 @@ export const triageApi = {
     report: (pid: string, days = 90) => downloadFrom(`${triagePath(pid)}/report.xlsx?days=${days}`, "bug-triage-report.xlsx"),
 };
 
+/** Azure DevOps connections of a Bug Triage project (routes/azure-devops.ts). The PAT and hook secret never come back after creation. */
+export interface AdoConnection {
+    id: string;
+    orgUrl: string;
+    adoProject: string;
+    /** "Custom.AITriageStatus" once setup made the field; null means the status is kept as a tag. */
+    statusField: string | null;
+    createdAt: string;
+    createdBy: string | null;
+}
+export type AdoItemStatus = "Pending" | "Processing" | "Triaged" | "Needs Information" | "Failed";
+export interface AdoItem {
+    id: string;
+    workItemId: number;
+    status: AdoItemStatus;
+    attempts: number;
+    lastError: string | null;
+    updatedAt: string;
+    webUrl: string;
+}
+export interface AdoSetupResult {
+    statusField: string | null;
+    queries: Array<{ name: string; result: "created" | "existed" | "manual" }>;
+    manualSteps: string[];
+}
+
+export const adoPath = (pid: string, cid?: string) => `/projects/${encodeURIComponent(pid)}/azure-devops${cid ? `/${encodeURIComponent(cid)}` : ""}`;
+
+export const adoApi = {
+    connect: (pid: string, body: { orgUrl: string; project: string; pat: string }) =>
+        api<{ connection: AdoConnection; webhookUrl: string; hookSecret: string }>(adoPath(pid), { method: "POST", body }),
+    remove: (pid: string, cid: string) => api(adoPath(pid, cid), { method: "DELETE" }),
+    setup: (pid: string, cid: string) => api<AdoSetupResult>(`${adoPath(pid, cid)}/setup`, { method: "POST" }),
+    retriage: (pid: string, cid: string, workItemId: number) => api(`${adoPath(pid, cid)}/work-items/${workItemId}/retriage`, { method: "POST" }),
+    retry: (pid: string, cid: string, itemId: string) => api(`${adoPath(pid, cid)}/items/${encodeURIComponent(itemId)}/retry`, { method: "POST" }),
+};
+

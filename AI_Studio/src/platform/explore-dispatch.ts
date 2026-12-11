@@ -13,7 +13,7 @@ import { refusalsOf } from "./agent-store.js";
 import { parkForHandover } from "./runner-handover.js";
 import { forgetExploreLlm } from "./explore-llm.js";
 import { dropExplorePresets, exploreRepoSink, forgetExploreSink, presetExploreHandle } from "./explore-sink.js";
-import { EXPLORE_ADAPTER_ID, EXPLORE_NO_SUMMARY, EXPLORE_RUNNER_GONE, exploreModeOfRequest, exploreOffer, objectivesProblem, requestSecrets, withoutObjectives, type ExploreMode, type ExploreRequest } from "./explore-task.js";
+import { EXPLORE_ADAPTER_ID, EXPLORE_NO_SUMMARY, EXPLORE_RUNNER_GONE, exploreModeOfRequest, exploreOffer, objectivesProblem, requestSecrets, requirementsForRunner, withoutObjectives, type ExploreMode, type ExploreRequest } from "./explore-task.js";
 import type { JobLlmDeps } from "./job-runner.js";
 import type { JobRow } from "./repo.js";
 
@@ -82,6 +82,7 @@ export async function exploreOnRunner(
             request = withoutObjectives(request);
             o.emit({ stage: "orchestration", kind: "objectives_need_runner", level: "warn", message: tooOld });
         }
+        request = requirementsForRunner(request, runner);
         // A visible browser window only when the starter's own runner has "Show the browser while exploring" on (Settings, Your runner).
         const showBrowser = svc.ownRunner(svc.jobStarter(job.id).ownerId, job.projectId)?.token.showBrowser === true;
         let offer: TaskOffer;

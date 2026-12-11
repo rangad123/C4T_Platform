@@ -31,6 +31,9 @@ const fakes = vi.hoisted(() => ({
   maxActiveAnalyses: 0,
   stored: [] as string[],
   aiReply: 'ok',
+  /** What the rule matcher finds, and what was saved as matches. */
+  candidates: [] as { candidateBugId: string; kind: string }[],
+  recorded: [] as { bugId: string; kinds: string[] }[],
 }))
 
 vi.mock('../../src/modules/triage/ingest/index.js', async () => {
@@ -84,9 +87,12 @@ vi.mock('../../src/modules/triage/match/index.js', async () => {
           return { issueId: issue.id, created }
         },
       ),
-    findCandidates: () => Promise.resolve([]),
+    findCandidates: () => Promise.resolve(fakes.candidates),
     classifyWithAi: () => Promise.resolve([]),
-    recordMatches: () => Promise.resolve(undefined),
+    recordMatches: (bugId: string, verdicts: { kind: string }[]) => {
+      if (verdicts.length) fakes.recorded.push({ bugId, kinds: verdicts.map((v) => v.kind) })
+      return Promise.resolve(new Map())
+    },
     mergeConfidentDuplicates: () => Promise.resolve(null),
   }
 })
@@ -157,6 +163,8 @@ beforeEach(() => {
   fakes.analyseCalls.length = 0
   fakes.stored.length = 0
   fakes.maxActiveAnalyses = 0
+  fakes.candidates = []
+  fakes.recorded.length = 0
 })
 
 async function waitFor<T>(
@@ -228,6 +236,18 @@ describe('a started triage', () => {
     expect(fakes.stored).toEqual([analyse.id])
     const member = await prisma.triageIssueReport.findUnique({ where: { bugId } })
     expect(member?.issueId).toBe(analyse.issueId)
+  })
+
+  it('runs the rules again on analysis and saves what they find, exact matches too, even when the AI is blocked', async () => {
+    fakes.aiReply = 'NO_KEY'
+    fakes.candidates = [
+      { candidateBugId: 'cexact', kind: 'EXACT_DUPLICATE' },
+      { candidateBugId: 'crelated', kind: 'RELATED' },
+    ]
+    const bugId = await submit('Edited until it matches')
+    const runs = await settledRuns(bugId, [TriageRunKind.INGEST, TriageRunKind.ANALYSE])
+    expect(runs.find((r) => r.kind === TriageRunKind.ANALYSE)!.status).toBe(TriageRunStatus.BLOCKED)
+    expect(fakes.recorded).toEqual([{ bugId, kinds: ['EXACT_DUPLICATE', 'RELATED'] }])
   })
 
   it('an AI Studio refusal (no key) ends the analysis BLOCKED with its own sentence', async () => {

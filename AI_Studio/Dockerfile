@@ -11,7 +11,8 @@ COPY package.json package-lock.json ./
 # Dev dependencies are kept on purpose: tsx runs the TypeScript sources and Vite builds the UI.
 # Chromium and its system libraries come together, from the pinned Playwright's own installer (--with-deps runs apt as root, here at build
 # time only), into PLAYWRIGHT_BROWSERS_PATH above: the same folder and the same browser the platform and its agents launch at run time.
-RUN npm ci --no-audit --no-fund \
+# ONNXRUNTIME_NODE_INSTALL=skip: the embedding model (bug triage) runs on the CPU, so the several hundred MB of GPU files are not fetched.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund \
     && npx playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 # A real headless start, not only the files: launch, open a page, read it back, close. The image does not build when the browser or one

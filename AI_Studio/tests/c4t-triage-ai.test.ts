@@ -14,7 +14,7 @@ import { personFor, type C4tUser } from "../src/platform/auth/crowd4test.js";
 import { PERMISSIONS } from "../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../src/platform/bootstrap.js";
 import { ProjectAccessStore } from "../src/platform/project-access-store.js";
-import { AI_KEYS_PATH, TRIAGE_AI_PATH, TRIAGE_CALLS_PER_MINUTE, TRIAGE_USAGE_PROJECT } from "../src/platform/routes/c4t-triage-ai.js";
+import { AI_KEYS_PATH, TRIAGE_AI_PATH, TRIAGE_CALL_DEADLINE_MS, TRIAGE_CALLS_PER_MINUTE, TRIAGE_USAGE_PROJECT, triageConfig } from "../src/platform/routes/c4t-triage-ai.js";
 import { buildServer } from "../src/platform/server.js";
 import { UserStore } from "../src/platform/user-store.js";
 import { startFakeProvider, type FakeProvider } from "./fixtures/fake-llm-provider.js";
@@ -148,6 +148,40 @@ describe("the person's own key", () => {
         const r = await post(body());
         expect(r.body).toMatchObject({ ok: false, reason: "KEY_UNUSABLE" });
         expect(r.text).not.toContain(PERSONAL_KEY);
+    });
+});
+
+describe("what the model reads and answers", () => {
+    const userText = () => JSON.stringify((fake.seen.at(-1)!.body.messages as { role: string; content: unknown }[]).find((m) => m.role === "user"));
+
+    it("hides secrets and e-mails in the reports before the model reads them, and keeps the record ids it cites", async () => {
+        fake.queue("pm-model", { text: "{}" });
+        const id = "0b6f3c1e-2d4a-4f8b-9c7d-1a2b3c4d5e6f";
+        const input = JSON.stringify({ reports: [{ bugId: id, description: "Signed in as dana@shop.example with password: Hunter2secret, then Authorization: Bearer abcDEF123456789xyz" }] });
+        const r = await post(body({ input }));
+        expect(r.body).toMatchObject({ ok: true });
+        const seen = userText();
+        for (const secret of ["dana@shop.example", "Hunter2secret", "abcDEF123456789xyz"]) expect(seen).not.toContain(secret);
+        expect(seen).toContain("[email hidden]");
+        expect(seen).toContain(id);
+    });
+
+    it("marks an answer cut off at its length limit, and asks for a shorter one when told the last was cut off", async () => {
+        fake.queue("pm-model", { text: '{"SUMMARY": {"value": {"text": "Pay', finish: "length" });
+        const cut = await post(body());
+        expect(cut.body).toEqual({ ok: true, model: "openai-compatible/pm-model", promptVersion: "triage-analyse/2", text: '{"SUMMARY": {"value": {"text": "Pay', cutOff: true });
+        expect(userText()).not.toContain("shorter answer");
+        fake.queue("pm-model", { text: "{}" });
+        expect((await post(body({ shorter: true }))).body).toMatchObject({ ok: true, text: "{}" });
+        expect(userText()).toContain("Give a shorter answer");
+    });
+
+    it("ends the model call before Crowd4Test stops waiting (120 s), keeping a shorter deadline the server sets", () => {
+        expect(TRIAGE_CALL_DEADLINE_MS).toBeLessThan(120_000);
+        const config = loadConfig({ DATA_DIR: "unused", LLM_CALL_DEADLINE_MS: "600000" });
+        expect(triageConfig(config).LLM_CALL_DEADLINE_MS).toBe(String(TRIAGE_CALL_DEADLINE_MS));
+        expect(triageConfig(loadConfig({ DATA_DIR: "unused" })).LLM_CALL_DEADLINE_MS).toBe(String(TRIAGE_CALL_DEADLINE_MS));
+        expect(triageConfig(loadConfig({ DATA_DIR: "unused", LLM_CALL_DEADLINE_MS: "30000" })).LLM_CALL_DEADLINE_MS).toBe("30000");
     });
 });
 

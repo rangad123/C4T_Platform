@@ -41,7 +41,7 @@ The downloads are not code-signed: the Runners page tells people what SmartScree
 
 ### Memory
 
-`npm ci` peaks at about 650 MB and the web build at about 1 GB. `npm ci` runs only when `package-lock.json` changes. Both run at `nice` 15 and are the first thing the OOM killer takes. A deploy stops before it starts if memory plus swap has less than 1,500 MB free, or the disk has less than 2,500 MB free. To make room, enlarge the EBS volume in AWS; the next deploy grows the root partition and filesystem to match (`growpart`, then `resize2fs` or `xfs_growfs`).
+`npm ci` runs with `ONNXRUNTIME_NODE_INSTALL=skip` (the triage embedding model runs on the CPU, so its GPU files of several hundred MB are not fetched). It peaks at about 650 MB and the web build at about 1 GB. `npm ci` runs only when `package-lock.json` changes. Both run at `nice` 15 and are the first thing the OOM killer takes. A deploy stops before it starts if memory plus swap has less than 1,500 MB free, or the disk has less than 2,500 MB free. To make room, enlarge the EBS volume in AWS; the next deploy grows the root partition and filesystem to match (`growpart`, then `resize2fs` or `xfs_growfs`).
 
 ## Tests run only on runners
 

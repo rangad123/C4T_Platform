@@ -57,7 +57,11 @@ const goodOutput = {
   SUMMARY: item({ text: 'Paying fails with a missing cart.' }, [
     { type: 'bug', id: 'bug-1', field: 'actualResult', quote: 'Error 500: cart not found' },
   ]),
-  SEVERITY: item({ severity: 'CRITICAL' }, [{ type: 'bug', id: 'bug-1' }], 40),
+  SEVERITY: item(
+    { severity: 'CRITICAL' },
+    [{ type: 'bug', id: 'bug-1', field: 'severity', quote: 'HIGH' }],
+    40,
+  ),
 }
 
 let server: http.Server
@@ -190,6 +194,55 @@ describe('analyse through AI Studio', () => {
     expect(seen).toHaveLength(2)
   })
 
+  it('asks for a shorter answer when AI Studio says the last one was cut off', async () => {
+    const cut = {
+      ...okText('{"SUMMARY": {"value'),
+      body: { ...okText('').body, text: '{"SUMMARY": {"value', cutOff: true },
+    }
+    queue = [cut, okText(JSON.stringify(goodOutput))]
+    expect(await ai().analyse(inputOf(), { userId: 'pm-1' })).toMatchObject({ ok: true })
+    expect(seen.map((s) => s.body.shorter)).toEqual([undefined, true])
+    // A cut-off answer that already holds the whole object is used as it is.
+    seen = []
+    queue = [{ ...cut, body: { ...cut.body, text: JSON.stringify(goodOutput) + '{"SUMM' } }]
+    expect(await ai().analyse(inputOf(), { userId: 'pm-1' })).toMatchObject({ ok: true })
+    expect(seen).toHaveLength(1)
+  })
+
+  it("a quote with what AI Studio hid still passes the evidence check, as the report's own words", async () => {
+    const input = inputOf()
+    input.reports[0]!.description = 'Signed in as dana@shop.example, then Pay shows the error.'
+    const masked = {
+      type: 'bug',
+      id: 'bug-1',
+      field: 'description',
+      quote: 'Signed in as [email hidden], then Pay',
+    }
+    const edge = {
+      type: 'bug',
+      id: 'bug-1',
+      field: 'description',
+      quote: '[email hidden], then Pay shows',
+    }
+    const invented = {
+      type: 'bug',
+      id: 'bug-1',
+      field: 'description',
+      quote: 'Logged out as [hidden] twice',
+    }
+    reply = okText(
+      JSON.stringify({ SUMMARY: item({ text: 'Pay fails.' }, [masked, edge, invented]) }),
+    )
+    const r = await ai().analyse(input, { userId: 'pm-1' })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const kept = verifiedItems(input, r.output).find((i) => i.kind === 'SUMMARY')!.evidence
+    expect(kept.map((e) => e.quote)).toEqual([
+      'Signed in as dana@shop.example, then Pay',
+      ', then Pay shows',
+    ])
+  })
+
   it("passes AI Studio's plain refusal through (no key: no other key is tried)", async () => {
     reply = {
       status: 200,
@@ -318,20 +371,23 @@ describe('evidence check', () => {
         field: 'actualResult',
         quote: 'error 500:  CART not found',
       },
-      { type: 'comment' as const, id: 'com-1', quote: 'Safari only' },
-      { type: 'attachment' as const, id: 'att-1' },
+      { type: 'comment' as const, id: 'com-1', field: 'body', quote: 'Safari only' },
+      { type: 'attachment' as const, id: 'att-1', field: 'name', quote: 'pay.png' },
     ]
     expect(verifiedEvidence(input, refs)).toEqual(refs)
   })
 
-  it('drops refs to rows that were not shown, to fields they do not have, and quotes that are not in them', () => {
+  it('drops refs to rows that were not shown, to fields they do not have, without a quote in the named field', () => {
     expect(
       verifiedEvidence(input, [
         { type: 'bug', id: 'bug-other' },
         { type: 'comment', id: 'att-1' },
         { type: 'bug', id: 'bug-1', field: 'password' },
         { type: 'bug', id: 'bug-1', field: 'title', quote: 'cart not found' },
-        { type: 'comment', id: 'com-1', quote: 'Chrome only' },
+        { type: 'comment', id: 'com-1', field: 'body', quote: 'Chrome only' },
+        // Naming a field, or quoting without one, proves nothing.
+        { type: 'bug', id: 'bug-1', field: 'actualResult' },
+        { type: 'bug', id: 'bug-1', quote: 'cart not found' },
       ]),
     ).toEqual([])
   })

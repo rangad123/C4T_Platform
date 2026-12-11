@@ -107,6 +107,8 @@ jobs:
           cache: npm
           cache-dependency-path: AI_Studio/package-lock.json
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       # Not fatal: GitHub's Ubuntu image already has these libraries, and Ubuntu's package mirrors were unreachable from GitHub's
       # machines for hours on 2026-11-11. A library that is really missing still fails the runs below, with the reason.
       - name: System libraries for the browser (Linux)

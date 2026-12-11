@@ -22,12 +22,13 @@ import {
 import { isFixedSide, type AnalysisInput, type CompareOutput } from '../triage.types.js'
 import {
   compareVerdicts,
+  kindRank,
   scoreDeterministic,
   stepsFingerprint,
   type MatchFacts,
   type Verdict,
 } from './score.js'
-import { mergeAiVerdicts } from './ai-merge.js'
+import { mergeAiOverRules } from './ai-merge.js'
 import { buildAnalysisInput } from '../ingest/index.js'
 import { MAX_INPUT_CHARS } from '../ai/client.js'
 
@@ -144,6 +145,22 @@ export async function findCandidates(
     select: { id: true },
   })
   if (linked.length) or.push({ bugId: { in: linked.map((l) => l.id) } })
+  // The same steps: the fingerprint is not stored, so it is worked out for the project's recent reports here.
+  if (facts.stepsKey) {
+    const recent = await db.bug.findMany({
+      where: {
+        projectId: bug.projectId,
+        deletedAt: null,
+        id: { notIn: [...excluded, ...rejected] },
+        triageProfile: { isNot: null },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: SCAN_LIMIT,
+      select: { id: true, stepsToReproduce: true },
+    })
+    const same = recent.filter((r) => stepsFingerprint(r.stepsToReproduce) === facts.stepsKey)
+    if (same.length) or.push({ bugId: { in: same.map((r) => r.id) } })
+  }
   if (or.length === 0) return []
 
   const profiles = await db.triageReportProfile.findMany({
@@ -193,7 +210,8 @@ function orient(a: BugRow, b: BugRow): [string, string] {
 /**
  * Upsert match rows for one report. Skips INDEPENDENT verdicts, other
  * projects' and deleted bugs, and every pair a person already decided.
- * An AI verdict never replaces a deterministic exact match.
+ * An AI verdict never replaces a deterministic exact match, and a rule
+ * verdict replaces an AI one only when it is a stronger kind.
  * Returns the row id per candidate written (or already decided).
  */
 export async function recordMatches(
@@ -248,6 +266,13 @@ export async function recordMatches(
     ids.set(v.candidateBugId, existing.id)
     if (existing.state === 'ACCEPTED' || existing.state === 'REJECTED') continue
     if (existing.kind === 'EXACT_DUPLICATE' && existing.method === 'SYSTEM' && v.method === 'AI')
+      continue
+    // Nor does a rule verdict replace an AI proposal it does not raise (re-analysis runs the rules again).
+    if (
+      existing.method === 'AI' &&
+      v.method === 'SYSTEM' &&
+      kindRank(v.kind) <= kindRank(existing.kind)
+    )
       continue
     await db.triageMatch.update({
       where: { id: existing.id },
@@ -461,12 +486,12 @@ export async function classifyWithAi(
   const issueOf = new Map(members.map((m) => [m.bugId, m.issueId]))
   const placed = offered.filter((o) => issueOf.has(o.candidateBugId)) // unplaced reports have no input yet
   if (placed.length === 0) return []
-  const report = forCompare(await buildInput(own.issueId))
+  const report = await buildInput(own.issueId)
   // Strongest candidates first; the rest are left out once the AI route's input limit is reached.
   const inputs: AnalysisInput[] = []
   let size = JSON.stringify({ report, candidates: [] }).length
   for (const issueId of new Set(placed.map((o) => issueOf.get(o.candidateBugId)!))) {
-    const input = forCompare(await buildInput(issueId))
+    const input = await buildInput(issueId)
     const next = JSON.stringify(input).length + 1
     if (size + next > MAX_INPUT_CHARS) break
     size += next
@@ -478,17 +503,9 @@ export async function classifyWithAi(
 
   const res = await ai.compare(report, inputs, { userId })
   if (!res.ok) return []
-  return mergeAiVerdicts(shown, res.output.verdicts)
+  return mergeAiOverRules(shown, res.output.verdicts)
 }
 
-/** The compare prompt cites only report rows, so the analysis-only blocks stay out of its input. */
-function forCompare({
-  history: _history,
-  testCases: _testCases,
-  ...input
-}: AnalysisInput): AnalysisInput {
-  return input
-}
-
-/** BT2's builder. */
-const defaultBuildInput: BuildAnalysisInput = buildAnalysisInput
+/** BT2's builder, without the history and test cases the compare prompt never cites. */
+const defaultBuildInput: BuildAnalysisInput = (issueId) =>
+  buildAnalysisInput(issueId, prisma, { compare: true })

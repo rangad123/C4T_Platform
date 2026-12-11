@@ -2,10 +2,11 @@
  * Phase 4 integration wiring (CP2): the C11 checks the orchestrator makes itself, through runGeneration on the real bench-rbac app (API
  * only, data changes on, no real model):
  *   - the sign-in limit check (T25 rateLimitSpec): made once from requirement 2.14 behind the bench gate; red on BR-09, green clean; not
- *     made without the gate, and not made in a check agent's run (the API tests off);
+ *     made without the gate, and not made in another check agent's run (the API tests off); in the Security agent's run it is made
+ *     against the sign-in the app itself called, and that run reads the API answers for sign-in secrets;
  *   - the cross-account hand-over (T25): the access stage's two-account list evidence goes to the security module's hook with the list
  *     checks that found a problem (BR-01), and those findings carry the hand-over line.
- * Ports 9621-9624. Run under the browser lock: node scripts/with-lock.mjs browser -- npx vitest run tests/p4-wiring.test.ts
+ * Ports 9621-9625. Run under the browser lock: node scripts/with-lock.mjs browser -- npx vitest run tests/p4-wiring.test.ts
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
@@ -25,8 +26,8 @@ const ROLES = ["ana", "ben"].map((n) => ({ name: n, username: `${n}@example.test
 type Saved = { testId: string; title: string; validation?: string; reason?: string | null };
 type HandOver = { origin: string; rows: readonly ApiListRow[]; findings: string[] };
 
-async function generate(port: number, defects: string, o: { gate: boolean; access: boolean; apiTests?: boolean }) {
-    const app = await startBenchApp("bench-rbac", port, defects);
+async function generate(port: number, defects: string, o: { gate: boolean; access: boolean; apiTests?: boolean; security?: boolean; login?: "js" }) {
+    const app = await startBenchApp("bench-rbac", port, defects, "bench-reset", o.login ?? "html");
     const tests: Saved[] = [];
     const handedOver: HandOver[] = [];
     const said: string[] = [];
@@ -70,7 +71,7 @@ async function generate(port: number, defects: string, o: { gate: boolean; acces
                 ...(o.gate ? { riskyChecksGate: "bench" } : {}),
                 ...(o.apiTests === false ? { apiTests: false } : {}),
                 requirements: { name: "requirements.md", text: LIMIT },
-                functionalTests: false, accessibility: false, healthChecks: false, securityChecks: false, inputChecks: false, contractChecks: false, accessChecks: o.access, visionChecks: false,
+                functionalTests: false, accessibility: false, healthChecks: false, securityChecks: o.security === true, inputChecks: false, contractChecks: false, accessChecks: o.access, visionChecks: false,
             } as never,
             sink,
         );
@@ -113,7 +114,14 @@ describe("C11 wiring through the engine on bench-rbac", () => {
         expect(tests.length).toBeGreaterThan(0);
     }, 1_500_000);
 
-    it("a check agent's run (the API tests off) makes no sign-in limit check even with the gate open", async () => {
+    it("the Security agent's run (the API tests off) makes the sign-in limit check against the sign-in the app called, and reads answers for secrets", async () => {
+        const { tests, said } = await generate(9625, "BR-09", { gate: true, access: false, apiTests: false, security: true, login: "js" });
+        expect(limited(tests)).toHaveLength(1);
+        expect(limited(tests)[0]!.validation).toBe("NEEDS_REVIEW");
+        expect(said).toContain("sensitive_fields_read");
+    }, 1_500_000);
+
+    it("another check agent's run (the API tests off, no security checks) makes no sign-in limit check even with the gate open", async () => {
         const { tests, said } = await generate(9624, "BR-09", { gate: true, access: true, apiTests: false });
         expect(tests.length).toBeGreaterThan(0); // the access checks still run, so an empty answer is not an empty run
         expect(limited(tests)).toEqual([]);

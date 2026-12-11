@@ -65,7 +65,12 @@ const input: AnalysisInput = {
   testCases: [{ id: 'tc1', title: 'Save a draft', feature: 'Editor' }],
 }
 
-const ref = (quote: string) => ({ type: 'bug' as const, id: 'b1', quote })
+const ref = (quote: string, field = 'description') => ({
+  type: 'bug' as const,
+  id: 'b1',
+  field,
+  quote,
+})
 const impact = (value: NonNullable<AnalysisOutput['IMPACT']>['value']): AnalysisOutput => ({
   IMPACT: {
     value,
@@ -88,15 +93,20 @@ describe('IMPACT v2 roles and flags', () => {
           { role: 'guest', evidence: ref('lose the saved draft') },
         ],
         flags: [
-          { flag: 'DATA_LOSS', evidence: ref('The draft is gone.') },
+          { flag: 'DATA_LOSS', evidence: ref('The draft is gone.', 'actualResult') },
           {
             flag: 'WORKAROUND',
-            evidence: { ...ref('Copying the text first works around it'), field: 'actualResult' },
+            evidence: ref('Copying the text first works around it', 'actualResult'),
           },
           { flag: 'SECURITY', evidence: ref('the session token leaks') },
           {
             flag: 'BLOCKS_WORKFLOW',
-            evidence: { type: 'bug', id: 'other-bug', quote: 'The draft is gone.' },
+            evidence: {
+              type: 'bug',
+              id: 'other-bug',
+              field: 'actualResult',
+              quote: 'The draft is gone.',
+            },
           },
         ],
       }),
@@ -133,10 +143,10 @@ describe('refs to history and test cases', () => {
   it('are kept when they name a row that was sent and quote it, dropped otherwise', () => {
     const kept = verifiedEvidence(input, [
       { type: 'issue', id: 'i0', field: 'rootCause', quote: 'evicts drafts' },
-      { type: 'decision', id: 'd0', quote: 'Works as designed' },
+      { type: 'decision', id: 'd0', field: 'note', quote: 'Works as designed' },
       { type: 'testCase', id: 'tc1', field: 'title', quote: 'Save a draft' },
       { type: 'issue', id: 'i-unknown' },
-      { type: 'decision', id: 'd0', quote: 'invented reason' },
+      { type: 'decision', id: 'd0', field: 'note', quote: 'invented reason' },
       { type: 'testCase', id: 'tc-other' },
       // An id that exists, but as another kind of row.
       { type: 'testCase', id: 'i0' },

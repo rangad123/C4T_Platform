@@ -6,7 +6,8 @@
  *
  * Server to server only: the token is the credential, never a session. The person is the Crowd4Test account linked here
  * (sso_subject crowd4test:<id>); their chosen key runs the call (resolveAiFor), and nothing else ever does: no server key, no
- * fallback. Only the triage prompts below run; Crowd4Test sends the reports as data, fenced, and validates the answer itself.
+ * fallback. Only the triage prompts below run; Crowd4Test sends the reports as data, fenced, and validates the answer itself. Secrets,
+ * e-mails and other personal data in the reports are hidden before the model reads them (every platform triage call comes through here).
  * Usage is counted on the person like any other AI Studio call. Nothing of the reports, the answer or the key is logged.
  *
  *   POST /api/internal/c4t/ai-keys     Bearer C4T_SERVICE_TOKEN, { c4tUserId, keyId? }  →  { chosenId, keys: [{ id, label, kind, model, status }] }
@@ -18,9 +19,12 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { JobMeter } from "../../engine/llm/metered.js";
 import { isLlmCallError } from "../../engine/llm/errors.js";
+import { CUT_OFF_DETAIL, repairNote } from "../../engine/llm/provider.js";
+import type { Config } from "../../config.js";
 import { AI_NO_ANSWER, AI_NOT_AVAILABLE, AI_REFUSED, aiConfigStore, clientOfConfiguration, jobSentenceOf, NO_AI_KEY, resolveAiFor, usableKeysOf } from "../ai-config.js";
 import { subjectOf } from "../auth/crowd4test.js";
 import { HttpError } from "../http-error.js";
+import { maskText, maskValue } from "../redact-text.js";
 import { TRIAGE_PROMPTS as PROMPTS } from "../triage/prompts.js";
 import { aiSkipReason, usageStoreFor } from "../usage-store.js";
 import type { RouteCtx } from "./types.js";
@@ -32,12 +36,31 @@ export const TRIAGE_USAGE_PROJECT = "c4t-triage";
 /** Calls one person's key may make per minute. */
 export const TRIAGE_CALLS_PER_MINUTE = 30;
 const MIN_TOKEN_LENGTH = 32;
+/** Crowd4Test gives up on a triage call after 120 s (api …/triage/ai/client.ts): the model call ends before that, so no paid answer is thrown away. */
+export const TRIAGE_CALL_DEADLINE_MS = 100_000;
+
+/** The server's settings with the model call's deadline cut to TRIAGE_CALL_DEADLINE_MS (a shorter one set by the operator stays). */
+export function triageConfig(config: Config): Config {
+    const set = Number(config.LLM_CALL_DEADLINE_MS);
+    return { ...config, LLM_CALL_DEADLINE_MS: String(set > 0 ? Math.min(set, TRIAGE_CALL_DEADLINE_MS) : TRIAGE_CALL_DEADLINE_MS) };
+}
+
+/** The reports with secrets and personal data hidden; each string of the JSON on its own, so the JSON stays whole and record ids stay. */
+function masked(input: string): string {
+    try {
+        return JSON.stringify(maskValue(JSON.parse(input) as unknown));
+    } catch {
+        return maskText(input);
+    }
+}
 
 const Body = z.object({
     c4tUserId: z.string().min(1).max(64),
     task: z.enum(["analyse", "compare"]),
     promptVersion: z.string().min(1).max(40),
     input: z.string().min(1).max(60_000),
+    /** The last answer was cut off at its length limit: ask for a shorter one. */
+    shorter: z.boolean().optional(),
 });
 
 const KeysBody = z.object({ c4tUserId: z.string().min(1).max(64), keyId: z.string().min(1).max(64).optional() });
@@ -107,18 +130,24 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
         const skip = aiSkipReason(usage, TRIAGE_USAGE_PROJECT);
         if (skip) return refuse("PROVIDER_FAILED", skip);
         const meter = new JobMeter({ backend: usage, jobId: `c4t-triage-${randomUUID()}`, projectId: TRIAGE_USAGE_PROJECT, billing: ai.billing });
-        const llm = meter.wrap(clientOfConfiguration(p, ai));
+        const llm = meter.wrap(clientOfConfiguration({ sql: p.sql, config: triageConfig(p.config) }, ai));
         // The fence cannot be closed from inside the data; repeated, so a nested "</rep</reports>orts>" cannot rebuild a tag.
-        let data = body.input;
+        let data = masked(body.input);
         for (let before = ""; before !== data; ) {
             before = data;
             data = data.replace(/<\s*\/?\s*reports\b[^>]*>/gi, "");
         }
+        const model = `${ai.configuration!.provider}/${llm.modelName}`;
         try {
             // Little thinking, as AI Studio's own triage asks (engine/llm/effort.ts); the limit stays, as Crowd4Test's prompt versions may be longer.
-            const text = await llm.text({ system, prompt: `<reports>\n${data}\n</reports>\nAnswer with the JSON object now.`, maxOutputTokens: 4_000, purpose: "analysis", effort: "low" });
-            return { ok: true, model: `${ai.configuration!.provider}/${llm.modelName}`, promptVersion: body.promptVersion, text };
+            const shorter = body.shorter ? `\n${repairNote("it was cut off at its length limit", true)}` : "";
+            const prompt = `<reports>\n${data}\n</reports>\nAnswer with the JSON object now.${shorter}`;
+            const text = await llm.text({ system, prompt, maxOutputTokens: 4_000, purpose: "analysis", effort: "low", cutOffFails: true });
+            return { ok: true, model, promptVersion: body.promptVersion, text };
         } catch (e) {
+            // Cut off: what came may already hold the whole object (a model that then repeats it); Crowd4Test reads it, and asks for a shorter answer if not.
+            if (isLlmCallError(e) && e.cls === "bad_output" && e.info.detail === CUT_OFF_DETAIL)
+                return { ok: true, model, promptVersion: body.promptVersion, text: e.partial ?? "", cutOff: true };
             // Only the class of failure: the provider's own text could carry anything.
             const refused = isLlmCallError(e) && (e.cls === "auth" || e.cls === "credit" || e.cls === "model");
             return refuse(refused ? "KEY_UNUSABLE" : "PROVIDER_FAILED", refused ? AI_REFUSED : AI_NO_ANSWER);

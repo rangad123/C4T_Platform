@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Db } from "../src/platform/db.js";
 import { seenElsewhere } from "../src/platform/triage/crossproject.js";
+import { extractFacts } from "../src/platform/triage/extract.js";
 import { TriageStore } from "../src/platform/triage/store.js";
 
 const T0 = new Date().toISOString();
@@ -40,6 +41,15 @@ describe("seen elsewhere", () => {
         const all = await seenElsewhere(db.sql, "mine", row(ids.mine!), null);
         expect(all.map((s) => s.projectId).sort()).toEqual(["hidden", "sister"]);
         expect(await seenElsewhere(db.sql, "mine", row(ids.mine!), new Set(["mine"]))).toEqual([]);
+    });
+
+    it("reads the facts an analysis stored while the text is unchanged since, and the text again once it changed", async () => {
+        const id = await store.create("sister", { title: "Pay page broken", actual: "It does not work." }, "manual", null);
+        db.run("UPDATE triage_bugs SET profile_json = ?, analysed_hash = content_hash WHERE id = ?", JSON.stringify(extractFacts({ id, description: null, expected: null, environment: null, area: null, ...CRASH })), id);
+        expect((await seenElsewhere(db.sql, "mine", row(ids.mine!), null)).map((s) => s.bugId)).toContain(id);
+        db.run("UPDATE triage_bugs SET analysed_hash = 'older-text' WHERE id = ?", id);
+        expect((await seenElsewhere(db.sql, "mine", row(ids.mine!), null)).map((s) => s.bugId)).not.toContain(id);
+        db.run("DELETE FROM triage_bugs WHERE id = ?", id);
     });
 
     it("never compares a project without an organisation", async () => {

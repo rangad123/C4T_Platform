@@ -5,7 +5,7 @@
  * code. The bug is only read; the result (stored as profile_json) is a derived view.
  */
 
-export const NORMALISER_VERSION = 1;
+export const NORMALISER_VERSION = 2;
 
 /** The text fields of a triage_bugs row that extraction and matching read. */
 export interface TriageBugText {
@@ -120,10 +120,15 @@ export function extractEndpoints(text: string): string[] {
 
 // ─── error signature ────────────────────────────────────────────────────────
 
-/** Numbers, ids, hex and quoted values removed, so two runs of the same failure compare equal. */
+// A quote not glued to a word, so the apostrophes of "can't" and "user's" are not read as quotes.
+const QUOTED = /(?<![\w])(["'`])((?:(?!\1).){0,200})\1(?![\w])/g;
+/** A short identifier (a property or field name) says which error it is and is kept; any other quoted value is data and is masked. */
+const quotedValue = (_: string, _q: string, value: string) => (/^[A-Za-z_$][\w$]{0,39}$/.test(value) ? `'${value}'` : "<str>");
+
+/** Numbers, ids, hex, quoted data and a closing full stop removed, so two runs of the same failure compare equal. */
 export function normaliseMessage(message: string): string {
     return message
-        .replace(/(["'`])(?:(?!\1).){0,200}\1/g, "<str>")
+        .replace(QUOTED, quotedValue)
         .replace(URL_RE, "<url>")
         .replace(UUID, "<id>")
         .replace(/\b0x[0-9a-f]+\b/gi, "<hex>")
@@ -131,6 +136,7 @@ export function normaliseMessage(message: string): string {
         .replace(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{10,}\b/gi, "<id>")
         .replace(/\d+(?:\.\d+)*/g, "#")
         .replace(/\s+/g, " ")
+        .replace(/[\s.]+$/, "")
         .trim()
         .toLowerCase();
 }
@@ -139,7 +145,7 @@ const EXCEPTION_RE = /(?:^|[\s(:])((?:Uncaught\s+(?:\(in promise\)\s+)?)?(?:[A-Z
 /** Error codes a bug quotes verbatim: Chrome/Node ERR_*, Node system errors, Oracle ORA-#####. */
 const ERROR_CODE_RE = /\b(ERR_[A-Z0-9_]{3,}|ORA-\d{5}|E(?:NOENT|CONNREFUSED|CONNRESET|TIMEDOUT|ACCES|PERM|ADDRINUSE|PIPE|NOTFOUND|HOSTUNREACH))\b/;
 const HTTP_STATUS_RE =
-    /\b(?:HTTP(?:\/[\d.]+)?\s*|status(?:\s*code)?\s*[:=]?\s*|error\s+|returns?\s+(?:an?\s+)?|got\s+(?:an?\s+)?)?([45]\d\d)\s*(Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Conflict|Gone|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)?\b/i;
+    /\b(?:HTTP(?:\/[\d.]+)?\s*|status(?:\s*code)?\s*[:=]?\s*|error\s+|return(?:s|ed)?\s+(?:an?\s+)?|got\s+(?:an?\s+)?)?([45]\d\d)\s*(Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Conflict|Gone|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)?\b/gi;
 
 function statusFromMatch(m: RegExpMatchArray): string | null {
     const prefix = m[0].slice(0, m[0].indexOf(m[1]!)).trim();
@@ -156,8 +162,8 @@ export function extractErrorSignature(...texts: (string | null)[]): string | nul
         if (ex) return normaliseMessage(ex[1]!.replace(/^Uncaught\s+(?:\(in promise\)\s+)?/i, ""));
         const code = ERROR_CODE_RE.exec(text);
         if (code) return code[1]!.toLowerCase();
-        const status = HTTP_STATUS_RE.exec(text);
-        if (status) {
+        // Every 3-digit number, not only the first: in "POST /api/cart/456 returns 500" the id comes before the status.
+        for (const status of text.matchAll(HTTP_STATUS_RE)) {
             const s = statusFromMatch(status);
             if (s) return s;
         }

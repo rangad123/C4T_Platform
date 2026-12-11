@@ -1,6 +1,6 @@
 /**
  * The agent report composer and its writing rules (report-quality RQ-C: reports/compose.ts, reports/writing.ts). Pure: scripted outcome
- * module, section builder, evidence index and AI summary; no database, no browser, no paid AI.
+ * module, section builder and evidence index; no database, no browser, no AI.
  *
  *   node scripts/with-lock.mjs tsc -- npx vitest run tests/report-compose-unit.test.ts
  */
@@ -9,7 +9,7 @@ import type { AgentOutcomeCtx, AgentOutcomeModule } from "../src/platform/agent-
 import type { JobRow } from "../src/platform/repo.js";
 import { claim, type AgentReport, type EvidenceRef, type ReportFinding } from "../src/platform/reports/agent-report.js";
 import { composeAgentReport, type ComposeParts, type EvidenceSource, type SectionBuilder } from "../src/platform/reports/compose.js";
-import { dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, plainWords, unsupportedNumbers } from "../src/platform/reports/writing.js";
+import { dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, plainWords } from "../src/platform/reports/writing.js";
 
 // ── writing rules ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -33,11 +33,6 @@ describe("writing rules", () => {
     it("finds stock filler, and only whole phrases", () => {
         expect(fillerProblems("It is important to note that the checkout is robust.")).toEqual(["it is important to note", "robust"]);
         expect(fillerProblems("The robustness check of GET /api/cart answered 200.")).toEqual([]);
-    });
-
-    it("names a number an AI sentence states that the data does not hold", () => {
-        expect(unsupportedNumbers("7 of 12 API tests failed on /api/v2/orders.", ["12 API tests: 10 passed, 2 failed", 2])).toEqual(["7"]);
-        expect(unsupportedNumbers("2 of 12 API tests failed.", ["12 API tests: 10 passed, 2 failed"])).toEqual([]);
     });
 
     it("explains only the terms the report uses, once each", () => {
@@ -175,29 +170,6 @@ describe("composeAgentReport", () => {
         const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ evidenceIndex: async () => index(leaky, ["j1", "j2"]), sections: { api: b } })))!;
         expect(r.evidence.map((e) => e.id)).not.toContain("req:x:1");
         expect(r.missingEvidence.map((m) => m.what)).toContain("The security check saw a 200.");
-    });
-
-    it("uses a valid AI summary, marked as the AI's", async () => {
-        const narrate = async (_l: unknown, d: AgentReport): Promise<AgentReport["summary"]> => ({
-            headline: "Two serious API problems need fixing before release: the profile leaks a password field and orders fail.",
-            verdict: d.summary.verdict,
-            author: "ai",
-            claims: [claim("observation", "The profile answer includes a password field, so any signed-in page can read it.", ["req:t2:1"], "ai")],
-        });
-        const r = (await composeAgentReport(ctx(), { now: NOW, llm: {} as never }, parts({ narrate })))!;
-        expect(r.summary.author).toBe("ai");
-        expect(r.summary.headline).toMatch(/^Two serious API problems/);
-    });
-
-    it.each([
-        ["states a number the data lacks", "7 API problems need fixing.", ["req:t2:1"]],
-        ["holds stock filler", "It is important to note that the API has problems.", ["req:t2:1"]],
-        ["cites evidence the report does not hold", "The profile leaks a password.", ["art:invented"]],
-    ])("falls back to the rules' summary when the AI's %s", async (_why, text, evidence) => {
-        const narrate = async (_l: unknown, d: AgentReport): Promise<AgentReport["summary"]> => ({ headline: text, verdict: d.summary.verdict, author: "ai", claims: [claim("observation", text, evidence, "ai")] });
-        const r = (await composeAgentReport(ctx(), { now: NOW, llm: {} as never }, parts({ narrate })))!;
-        expect(r.summary.author).toBe("rules");
-        expect(r.summary.headline).toMatch(/^2 problems need attention/);
     });
 
     it("says what is not done when the agent has not run, and answers undefined for a run that is not its own", async () => {

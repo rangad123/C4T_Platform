@@ -1,7 +1,6 @@
 /**
  * Writing rules for agent reports (report-quality CONTRACT.md §4, RQ-C), enforced in code where code can: one copy of each claim and
- * finding, no stock filler, raw engine text turned into plain words, technical terms the report uses explained once, and a check that
- * an AI-written sentence states no number the stored data does not hold. Pure, no I/O.
+ * finding, no stock filler, raw engine text turned into plain words, and technical terms the report uses explained once. Pure, no I/O.
  */
 import type { Claim, ReportFinding } from "./agent-report.js";
 
@@ -141,18 +140,6 @@ export const BANNED_FILLER: readonly string[] = [
 export function fillerProblems(text: string): string[] {
     const t = ` ${text.toLowerCase().replace(/[’]/g, "'").replace(SPACE, " ")} `;
     return BANNED_FILLER.filter((p) => new RegExp(`(?<![a-z])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`).test(t));
-}
-
-/**
- * Numbers an AI-written sentence states that the report's own data does not hold: a count or percentage the model made up. `known` is
- * every number the rules wrote (metrics, table cells, finding texts). Years, list ordinals ("1."), HTTP statuses and sizes the known
- * texts contain all count as known; only a bare number absent from them is reported.
- */
-export function unsupportedNumbers(text: string, known: Iterable<string | number>): string[] {
-    const have = new Set<string>();
-    for (const k of known) for (const n of String(k).match(/\d+(?:\.\d+)?/g) ?? []) have.add(String(Number(n)));
-    const said = text.match(/(?<![\w.])\d+(?:\.\d+)?(?![\w.]*\d)/g) ?? [];
-    return [...new Set(said.filter((n) => !have.has(String(Number(n)))))];
 }
 
 /** Terms a non-technical reader may not know, each with when it counts as used and what it means here. */

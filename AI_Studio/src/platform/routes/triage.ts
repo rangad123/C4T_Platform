@@ -24,7 +24,7 @@ import { detailExtras } from "../triage/detail.js";
 import { commitImport, IMPORT_FIELDS, IMPORT_MAX_BYTES, previewImport, type Mapping } from "../triage/import.js";
 import { allowedActions, approveMissing, needsApprove, nextStatus, type Can, type MachineBug } from "../triage/machine.js";
 import { notifyTriage, type TriageNotice } from "../triage/notify.js";
-import { MAX_TITLE, parseJson, SORTS, TABS, TriageStore, VIEWS, type BugDetail } from "../triage/store.js";
+import { MAX_TITLE, parseJson, RUN_FIELDS, SORTS, TABS, TriageStore, VIEWS, writtenByRun, type BugDetail } from "../triage/store.js";
 import { BUG_STATUSES, bugRef, CATEGORIES, DECISION_ACTIONS, PRIORITIES, SEVERITIES, type TriageSettings } from "../triage/types.js";
 import { parsePlain } from "./project-settings.js";
 import type { RouteCtx } from "./types.js";
@@ -254,6 +254,12 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                     // The decision history names the value that was turned down.
                     const turnedDown = rec.kind === "severity" ? Severity.safeParse(v.severity) : rec.kind === "priority" ? Priority.safeParse(v.priority) : rec.kind === "classification" ? Category.safeParse(v.category) : null;
                     if (turnedDown?.success) toValue = turnedDown.data;
+                    // A value the run wrote and no person set or accepted goes back to what it was before the AI: as filed (no root cause is filed).
+                    const f = RUN_FIELDS.find((x) => x.rec === rec.kind);
+                    if (f) {
+                        const decided = await t.all<{ action: string; from_value: string | null }>("SELECT action, from_value FROM triage_decisions WHERE bug_id = ?", bugId);
+                        if (writtenByRun(bug, decided)[f.key]) set[f.col] = f.col === "root_cause" ? null : ((bug[`filed_${f.col}`] as string | null) ?? null);
+                    }
                 } else {
                     const apply = (col: string, value: unknown, ok: boolean) => {
                         if (!ok) throw new HttpError(409, "This recommendation's value is not one this project can take. Set it by hand.");

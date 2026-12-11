@@ -7,7 +7,8 @@ import os from "node:os";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { isLlmCallError } from "../src/engine/llm/errors.js";
-import { createLlmClient, CUT_OFF_DETAIL, type LlmProviderId } from "../src/engine/llm/provider.js";
+import { z } from "zod";
+import { createLlmClient, CUT_OFF_DETAIL, SHORT_ANSWER_TOKENS, type LlmProviderId } from "../src/engine/llm/provider.js";
 import { resetBreakers } from "../src/engine/llm/resilience.js";
 import { startFakeProvider, type FakeProvider } from "./fixtures/fake-llm-provider.js";
 
@@ -143,7 +144,7 @@ describe("text({ effort: 'low' })", () => {
             if (c.provider === "openai") fake.queue(c.model, responsesAnswer, responsesAnswer);
             const llm = client(c.provider, c.model, c.base());
             await llm.text({ system: "s", prompt: "p", maxOutputTokens: 100, effort: "low" });
-            await llm.text({ system: "s", prompt: "p", maxOutputTokens: 100 });
+            await llm.text({ system: "s", prompt: "p", maxOutputTokens: 4000 });
             expect(fake.seen).toHaveLength(2);
             c.low(fake.seen[0]!.body);
             // Without the hint the request is as it always was.
@@ -194,5 +195,33 @@ describe("text({ cutOffFails })", () => {
         const err = await llm.text({ system: "s", prompt: "p", cutOffFails: true }).catch((e: unknown) => e);
         expect(isLlmCallError(err) && err.cls === "bad_output" && err.info.detail === CUT_OFF_DETAIL && err.partial === '{"verdicts": [').toBe(true);
         expect(await llm.text({ system: "s", prompt: "p" })).toBe('{"verdicts": [');
+    });
+});
+
+describe("a short answer limit", () => {
+    it("is a low-effort call by itself, text and structured; a longer limit is sent as before", async () => {
+        const llm = client("openai-compatible", "example/must-think", OPENROUTER);
+        const schema = z.object({ ok: z.boolean() });
+        const ok = { text: '{"ok":true}' };
+        fake.queue("example/must-think", ok, ok, ok, ok);
+        await llm.text({ system: "s", prompt: "p", maxOutputTokens: SHORT_ANSWER_TOKENS });
+        await llm.text({ system: "s", prompt: "p", maxOutputTokens: SHORT_ANSWER_TOKENS + 1 });
+        await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 300, purpose: "repair" });
+        await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 8000, purpose: "repair" });
+        expect(fake.seen.map((r) => r.body.reasoning)).toEqual([{ effort: "low" }, undefined, { effort: "low" }, undefined]);
+    });
+});
+
+describe("temperature 0 for planning and analysis", () => {
+    it("is sent on structured planning calls; a model that refuses it is asked again without, and not sent it again", async () => {
+        const llm = client("openai-compatible", "local-model", `${fake.url}/openai/v1`);
+        const schema = z.object({ ok: z.boolean() });
+        const ok = { text: '{"ok":true}' };
+        fake.queue("local-model", ok, ok, { status: 400, body: { error: { message: "Unsupported parameter: 'temperature' is not supported with this model." } } }, ok, ok);
+        await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 4000, purpose: "planning" });
+        await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 4000, purpose: "authoring" });
+        expect(await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 4000, purpose: "analysis" })).toEqual({ ok: true });
+        await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 4000, purpose: "planning" });
+        expect(fake.seen.map((r) => r.body.temperature)).toEqual([0, undefined, 0, undefined, undefined]);
     });
 });

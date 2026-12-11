@@ -60,6 +60,8 @@ const PERMISSION: Requirement = { id: "permission", label: "Allowed to run tests
 
 /** Every agent run: the runner, the AI, the starter's permission, somewhere to keep what it finds, the browser and the addresses. */
 const COMMON: Requirement[] = [...RUNNER, AI, PERMISSION, STORAGE, ...EXECUTOR_REQUIREMENTS];
+/** A rule-based agent (testing-agents.ts RULE_BASED_AGENTS) asks the AI nothing about web pages: only a phone app's exploration needs it. */
+const RULES: Requirement[] = COMMON.map((r) => (r === AI ? { ...AI, level: "conditional" as const, condition: { when: "the run explores a phone app", applies: (o: PreflightInput) => o.targets.includes("mobile") } } : r));
 
 /** Runs of existing tests, described tests and agent runs without an agent of the Workspace: the runner and, when they explore, the browser. */
 export const BASELINE_REQUIREMENTS: Requirement[] = [...RUNNER, ...EXECUTOR_REQUIREMENTS];
@@ -68,19 +70,19 @@ export const AGENT_REQUIREMENTS: Record<AgentId, Requirement[]> = {
     "test-generation": COMMON,
     // The OpenAPI document or the calls earlier explorations captured (routes/agent-inputs.ts missingInputs, the creation route's 409 rule).
     api: [...COMMON, { id: "input.openapi", label: "API documentation or captured API calls", kind: "input", level: "required", check: "input.present", site: "server" }],
-    accessibility: [...COMMON, { id: "package.@axe-core/playwright", label: "Accessibility rules (axe-core)", kind: "package", level: "required", check: "package.resolve", site: "server" }],
+    accessibility: [...RULES, { id: "package.@axe-core/playwright", label: "Accessibility rules (axe-core)", kind: "package", level: "required", check: "package.resolve", site: "server" }],
     security: [
-        ...COMMON,
+        ...RULES,
         // Access checks compare test accounts: without them the passive checks still run, and the report says the access checks did not.
         { id: "credentials.accounts", label: "Test accounts", kind: "credentials", level: "optional", condition: { when: "access checks are on", applies: (o) => o.options.accessChecks === true }, coverage: "Access checks: whether restricted pages and API calls stay closed to lesser accounts", check: "credentials.present", site: "server" },
     ],
     // Screenshot storage is in COMMON (baselines and size pictures); the sizes' and engines' browsers are the browser items above.
-    "responsive-ui": COMMON,
+    "responsive-ui": RULES,
     ux: [
         ...COMMON,
         { id: "ai.vision", label: "AI model that can read images", kind: "ai-provider", level: "optional", condition: { when: "AI screen review is on", applies: (o) => o.options.visionChecks === true }, coverage: "AI screen review: whether each key page looks right", check: "ai.vision", site: "server" },
     ],
-    performance: COMMON,
+    performance: RULES,
     // Not available: never runs, so nothing to check.
     chatbot: [],
 };

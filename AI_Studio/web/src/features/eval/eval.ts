@@ -140,6 +140,18 @@ export interface RunSummary {
     overall: Overall;
     comparison: Comparison | null;
 }
+/** People's verdicts on findings, per agent and per model (src/eval/precision.ts). */
+export interface PrecisionRow {
+    key: string;
+    label: string;
+    kept: number;
+    notABug: number;
+    precision: number;
+}
+export interface VerdictPrecision {
+    byAgent: PrecisionRow[];
+    byModel: PrecisionRow[];
+}
 export interface EntryResult {
     id: string;
     kind: "web" | "android";

@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { generateText, stepCountIs, tool } from "ai";
+import { generateText, stepCountIs, tool, zodSchema } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -228,6 +228,8 @@ function scripted(opts: { report?: { i: number; o: number } | null; images?: boo
 }
 
 const schema = z.object({ answer: z.string() });
+/** The answer's schema as sent with each call: the budget check counts it too (P1-#11). */
+const SCHEMA_TOKENS = estimateTokens(JSON.stringify(zodSchema(schema).jsonSchema));
 const call = (c: LlmClient, purpose?: "analysis" | "repair", prompt = "p") => c.object({ system: "s", prompt, schema, purpose });
 
 function setup(clockStart = "2026-10-15T12:00:00Z") {
@@ -270,9 +272,9 @@ describe("the meter records every call", () => {
         const { store, meterFor } = setup();
         const s = scripted({ report: null });
         const llm = meterFor("job-est").wrap(s.client);
-        await llm.object({ system: "a".repeat(40), prompt: "b".repeat(360), schema }); // 400 chars in = 100 tokens
+        await llm.object({ system: "a".repeat(40), prompt: "b".repeat(360), schema }); // 400 chars in = 100 tokens, plus the schema sent with them
         const [r] = store.jobRows("job-est");
-        expect(r).toMatchObject({ calls: 1, inputTokens: 100, estimatedCalls: 1 });
+        expect(r).toMatchObject({ calls: 1, inputTokens: 100 + SCHEMA_TOKENS, estimatedCalls: 1 });
         expect(r!.outputTokens).toBe(estimateTokens(JSON.stringify({ answer: "ok" })));
         expect(totalsOf(store.jobRows("job-est")).estimated).toBe(true);
     });
@@ -355,19 +357,19 @@ describe("the meter enforces budgets before each call", () => {
 
     it("checks the call's own estimated input against the room left", async () => {
         const { store, meterFor } = setup();
-        store.setPlatformBudget({ jobTokens: 150 });
+        store.setPlatformBudget({ jobTokens: 120 + SCHEMA_TOKENS + 10 });
         const s = scripted();
         const llm = meterFor("job-big").wrap(s.client);
-        await call(llm); // 120 used, 30 left
-        const big = await call(llm, undefined, "x".repeat(400)).catch((e) => e); // ~100 tokens would not fit
+        await call(llm); // 120 used
+        const big = await call(llm, undefined, "x".repeat(400)).catch((e) => e); // ~100 tokens and the schema would not fit
         expect(big).toBeInstanceOf(BudgetExceeded);
         expect(s.seen.object).toBe(1);
-        expect(await call(llm, undefined, "short")).toBeTruthy(); // 30 tokens left, ~2 needed
+        expect(await call(llm, undefined, "short")).toBeTruthy(); // ~2 tokens and the schema fit
     });
 
     it("the project cap and the month cap count across jobs; another project is not affected", async () => {
         const { store, meterFor } = setup();
-        store.setPlatformBudget({ monthlyTokens: 1000 });
+        store.setPlatformBudget({ monthlyTokens: 1100 });
         store.setProjectBudget("p1", { monthlyTokens: 240 });
         const a = meterFor("job-a", "p1").wrap(scripted().client);
         await call(a);
@@ -381,10 +383,10 @@ describe("the meter enforces budgets before each call", () => {
         // project 2 has no project cap of its own and is fine until the platform month cap
         const other = meterFor("job-c", "p2");
         const c = other.wrap(scripted().client);
-        for (let i = 0; i < 6; i++) await call(c); // 6 x 120 = 720; with p1's 240 = 960 < 1000
-        await call(c); // 960 < 1000 allowed, now 1080
+        for (let i = 0; i < 6; i++) await call(c); // 6 x 120 = 720; with p1's 240 = 960
+        await call(c); // 960 and this call's input (with its schema) fit under 1100, now 1080
         const err2 = await call(c).catch((e) => e);
-        expect(err2.hit).toMatchObject({ cap: "month", limit: 1000 });
+        expect(err2.hit).toMatchObject({ cap: "month", limit: 1100 });
         expect(err2.message).toBe("The AI token limit for this month was reached");
     });
 
@@ -482,12 +484,13 @@ describe("the authoring agent's direct use of the model is metered too", () => {
             },
         });
         await expect(run).rejects.toBeInstanceOf(BudgetExceeded);
-        // step 1 (60) and step 2 (120 >= 100 after it) -> the third step is refused before the model is asked
-        expect(doGenerates).toBe(2);
+        // step 1 (60) is made; step 2's own request (the prompt so far and the tool, P1-#11) would not fit in the 40 left, so it is refused
+        // before the model is asked
+        expect(doGenerates).toBe(1);
         meter.finish();
         const rows = store.jobRows("job-agent");
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({ purpose: "authoring", calls: 2, inputTokens: 100, outputTokens: 20 });
+        expect(rows[0]).toMatchObject({ purpose: "authoring", calls: 1, inputTokens: 50, outputTokens: 10 });
         expect(events.some((e) => e.kind === "ai_budget_stop")).toBe(true);
     });
 });

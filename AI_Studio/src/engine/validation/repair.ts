@@ -232,7 +232,10 @@ export async function repairApi(ctx: EngineContext, spec: TestSpec, run: ScriptR
         message: `${spec.testId} failed (${t.category}): ${t.reason}`,
         data: { testId: spec.testId, category: t.category, fixable: t.fixable },
     });
-    if (t.category === "environment") return { verdict: "unfixable", reason: t.reason };
+    // As repairWeb: once triage blames the application or calls the test unfixable, a repair call would only re-judge it.
+    if (t.category === "app_defect" || t.category === "environment" || !t.fixable) {
+        return { verdict: t.category === "app_defect" ? "app_defect" : "unfixable", reason: t.reason };
+    }
 
     const out = await ctx.llm.object({
         system: `You correct a failing API test. The test was generated from an API description and executed against the real service.

@@ -10,7 +10,7 @@ export const evidenceRefSchema = z.object({
     id: z.string().min(1),
     /** e.g. "stepsToReproduce", "actualResult" for a bug ref. */
     field: z.string().max(60).optional(),
-    /** Verbatim text from that row; a ref whose quote is not in the input is dropped. */
+    /** Verbatim text from that field; a ref without one, or whose quote is not in that field, is dropped. */
     quote: z.string().max(300).optional(),
 });
 export type EvidenceRef = z.infer<typeof evidenceRefSchema>;
@@ -67,18 +67,16 @@ export function rowsOf(...inputs: AiInput[]): Rows {
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
- * The refs that point at a row of this input (and at one of its fields, when named) and whose quote, when given, really is in that
- * field. A model may not cite what it was not shown.
+ * The refs that point at a row of this input, name one of its fields and quote text really in that field. A model may not cite what it
+ * was not shown, and naming a field without a quote proves nothing.
  */
 export function verifiedEvidence(rows: Rows, refs: EvidenceRef[]): EvidenceRef[] {
     return refs.filter((ref) => {
         const row = rows.get(`${ref.type}:${ref.id}`);
         if (!row) return false;
-        if (ref.field !== undefined && !(ref.field in row)) return false;
-        if (!ref.quote) return true;
-        const quote = norm(ref.quote);
-        const texts = ref.field !== undefined ? [row[ref.field]!] : Object.values(row);
-        return texts.some((t) => norm(t).includes(quote));
+        if (ref.field === undefined || !Object.hasOwn(row, ref.field)) return false;
+        const quote = norm(ref.quote ?? "");
+        return quote.length > 0 && norm(row[ref.field]!).includes(quote);
     });
 }
 
@@ -90,7 +88,7 @@ export function checkedImpact<V extends { roles?: { role: string; evidence: Quot
     rows: Rows,
     v: V,
 ): V {
-    const quoted = (ref: EvidenceRef) => !!ref.quote && verifiedEvidence(rows, [ref]).length === 1;
+    const quoted = (ref: EvidenceRef) => verifiedEvidence(rows, [ref]).length === 1;
     const roles = v.roles?.filter((r) => quoted(r.evidence) && norm(r.evidence.quote).includes(norm(r.role)));
     const flags = v.flags?.filter((f) => quoted(f.evidence));
     return { ...v, ...(roles && { roles }), ...(flags && { flags }) };

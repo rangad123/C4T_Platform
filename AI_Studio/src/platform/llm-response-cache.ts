@@ -8,10 +8,12 @@
  * another project.
  *
  * The rules:
- *  - only the allowed calls (response-cache-calls.ts), and on a runner only a structured call without tools and without images;
+ *  - only the allowed calls (response-cache-calls.ts), and on a runner only a structured call without tools and without images; a
+ *    screenshot review (`imageObject` with cacheAs "vision") is keyed by the sha256 of its picture, never the picture itself;
  *  - the key is a sha256 over the project, the call and its version, the system text, the prompt, the answer's schema and the answer
- *    size; any byte different misses. Not the AI: every key and model of a project shares its answers, whoever runs it (owner decision
- *    2026-12-07, replacing the 2026-11-28 rule that split them by provider, endpoint, model and, off a provider's own endpoint, key);
+ *    size, and the AI's own models (answerersOf); any byte different misses. Not the key: every key of a project shares its answers, whoever
+ *    runs it (owner decision 2026-12-07, replacing the 2026-11-28 rule that split them by provider, endpoint, model and key), but an answer
+ *    is given only to the same models, so choosing a better model is never served a weaker one's answer;
  *  - rows are read and written by project id: one project never reads another's, even for the same bytes;
  *  - only an answer that passed its schema is kept, never a failed, refused, cut or empty one; and only when the run's secrets and the
  *    shared redaction patterns (redact-text.ts) find nothing in it: an answer that would need masking is not kept at all, so a stored
@@ -101,6 +103,7 @@ export function canonicalJson(v: unknown): string {
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+const sha256Bytes = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 interface Row {
     answer_json: string;
@@ -181,11 +184,11 @@ export class ResponseCacheStore {
 /**
  * The models whose answers may be kept: a key configuration's model and fast model; the server's key its main model and, for a job
  * (`routed`, llm-routing.ts), its fast and planning models. An answer that came from any other model (a fallback answered) is not kept.
- * Which AI asked is not in the key (every key and model of the project shares answers); this only keeps a fallback's answer out.
+ * They are part of the answer's key (the same models through any key share answers), and keep a fallback's answer out.
  */
 export function answerersOf(config: Config, ai: Pick<WorkAi, "source" | "configuration">, modelName: string, routed: boolean): string[] {
     const c = ai.configuration;
-    const models = ai.source === "configuration" && c ? [c.model, c.fastModel] : [modelName, routed ? configuredFastModel(config).model : null, routed ? configuredPlanningModel(config).model : null];
+    const models = ai.source === "configuration" && c ? [c.model, c.fastModel, c.planningModel] : [modelName, routed ? configuredFastModel(config).model : null, routed ? configuredPlanningModel(config).model : null];
     return models.filter((m): m is string => typeof m === "string" && m.length > 0);
 }
 
@@ -212,6 +215,7 @@ export interface JobResponseCacheOptions {
 }
 
 type ObjectArgs = Parameters<LlmClient["object"]>[0];
+type ImageArgs = Parameters<NonNullable<LlmClient["imageObject"]>>[0];
 
 /** Which model answered the call the cache is making: written by `observeAnswers`, inside the usage meter, read by the cache outside it. */
 const answeredBy = new AsyncLocalStorage<{ model?: string }>();
@@ -255,7 +259,7 @@ function observeAnswers(inner: LlmClient): LlmClient {
         text: (args) => inner.text(args),
         object: ((args: ObjectArgs) => observe(() => inner.object(args))) as LlmClient["object"],
     };
-    if (typeof inner.imageObject === "function") out.imageObject = (args) => inner.imageObject!(args);
+    if (typeof inner.imageObject === "function") out.imageObject = ((args: ImageArgs) => observe(() => inner.imageObject!(args))) as LlmClient["imageObject"];
     if (typeof inner.setEventSink === "function") out.setEventSink = (fn) => inner.setEventSink!(fn);
     return out;
 }
@@ -272,7 +276,9 @@ export class JobResponseCache {
     constructor(private readonly o: JobResponseCacheOptions) {}
 
     key(call: ResponseCacheCall, kind: "client" | "runner", question: unknown): string {
-        return sha256(canonicalJson({ format: KEY_FORMAT, project: this.o.projectId, call, version: RESPONSE_CACHE_CALLS[call].version, kind, question }));
+        // The models, in no particular order: the same models through another key share the answer.
+        const models = this.o.answerers ? [...new Set(this.o.answerers)].sort() : undefined;
+        return sha256(canonicalJson({ format: KEY_FORMAT, project: this.o.projectId, call, version: RESPONSE_CACHE_CALLS[call].version, kind, question, ...(models ? { models } : {}) }));
     }
 
     /** Kept only when nothing in it needs masking: a stored answer is always exactly what the model said. */
@@ -431,7 +437,33 @@ export class JobResponseCache {
                 });
             }) as LlmClient["object"],
         };
-        if (typeof inner.imageObject === "function") wrapped.imageObject = (args) => inner.imageObject!(args);
+        // A screenshot review: the same picture (by its sha256) with the same question in the same project gets the kept verdict.
+        if (typeof inner.imageObject === "function")
+            wrapped.imageObject = (async (args: ImageArgs) => {
+                if (args.cacheAs !== "vision") return inner.imageObject!(args);
+                let key: string;
+                try {
+                    key = cache.key("vision", "client", { system: args.system, prompt: args.prompt, images: args.images.map((i) => sha256Bytes(i.data)), schema: z.toJSONSchema(args.schema, { unrepresentable: "any", io: "output" }), maxOutputTokens: args.maxOutputTokens ?? null });
+                } catch {
+                    return inner.imageObject!(args);
+                }
+                const hit = async () => {
+                    const found = await cache.lookup(key);
+                    const read = found ? args.schema.safeParse(found.answer) : undefined;
+                    if (!found || !read?.success) return undefined;
+                    cache.used("vision", args.purpose ?? "vision", found);
+                    return { value: read.data };
+                };
+                return cache.once(key, hit, async (answered) => {
+                    const before = { input: inner.usage.inputTokens, output: inner.usage.outputTokens };
+                    const answer = await inner.imageObject!(args);
+                    if (!cache.answeredByOwnModel(answered.model)) cache.skip("fallback");
+                    else if (!args.schema.safeParse(answer).success) cache.skip("unreadable");
+                    else if (!cache.clean(answer)) cache.skip("masking");
+                    else await cache.keep(key, "vision", answer, { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output });
+                    return answer;
+                });
+            }) as LlmClient["imageObject"];
         if (typeof inner.setEventSink === "function") wrapped.setEventSink = (fn) => inner.setEventSink!(fn);
         return wrapped;
     }

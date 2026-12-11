@@ -33,8 +33,13 @@ function capOrNull(text: string | null, max: number): string | null {
  * its live member reports with their normalised profiles, finished attachment
  * metadata (never file bytes), linked executions, non-internal comments and
  * the matches between members. Every item carries the id an EvidenceRef uses.
+ * `compare`: for the duplicate comparison, which cites report rows only, so history and test cases are not read.
  */
-export async function buildAnalysisInput(issueId: string, db: Db = prisma): Promise<AnalysisInput> {
+export async function buildAnalysisInput(
+  issueId: string,
+  db: Db = prisma,
+  o: { compare?: boolean } = {},
+): Promise<AnalysisInput> {
   const issue = await db.triageIssue.findUnique({
     where: { id: issueId },
     select: { id: true, projectId: true },
@@ -133,25 +138,29 @@ export async function buildAnalysisInput(issueId: string, db: Db = prisma): Prom
       notes: capOrNull(t.notes, ANALYSIS_LIMITS.text),
     })),
     matches: matches.map((m) => ({ ...m, explanation: cap(m.explanation, ANALYSIS_LIMITS.text) })),
-    history: await historyContextFor(issueId),
-    // The cases these reports came from (linked execution or profile), live and in this project only.
-    testCases: await db.testCase.findMany({
-      where: {
-        id: {
-          in: [
-            ...new Set([
-              ...testReports.map((t) => t.testCaseId),
-              ...reports.flatMap((r) => r.profile?.testCaseId ?? []),
-            ]),
-          ],
-        },
-        deletedAt: null,
-        build: { projectId, deletedAt: null },
-      },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: ANALYSIS_LIMITS.testCases,
-      select: { id: true, title: true, feature: true },
-    }),
+    ...(o.compare
+      ? {}
+      : {
+          history: await historyContextFor(issueId),
+          // The cases these reports came from (linked execution or profile), live and in this project only.
+          testCases: await db.testCase.findMany({
+            where: {
+              id: {
+                in: [
+                  ...new Set([
+                    ...testReports.map((t) => t.testCaseId),
+                    ...reports.flatMap((r) => r.profile?.testCaseId ?? []),
+                  ]),
+                ],
+              },
+              deletedAt: null,
+              build: { projectId, deletedAt: null },
+            },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: ANALYSIS_LIMITS.testCases,
+            select: { id: true, title: true, feature: true },
+          }),
+        }),
   }
   return fitBudget(input)
 }

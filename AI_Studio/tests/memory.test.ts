@@ -241,6 +241,21 @@ describe("prompt section", () => {
         }
         expect(memoryContext(huge, "understanding")).toMatch(/and \d+ more/);
     });
+
+    it("keeps the remembered entries about the step's pages when the rest must be left out", () => {
+        const k = distillKnowledge(
+            model({
+                pages: [...Array.from({ length: 250 }, (_, i) => page(`/area-${i}/listing`, { title: "A fairly long title for the page" })), page("/billing/invoices", { title: "Invoices" })],
+                apis: [...Array.from({ length: 150 }, (_, i) => api("GET", `/api/area/${i}`)), api("GET", "/api/billing/invoices")],
+            }),
+        );
+        expect(memoryContext(k, "planning")).not.toContain("/billing/invoices");
+        const text = memoryContext(k, "planning", undefined, ["/billing/invoices"]);
+        expect(text).toContain("/billing/invoices [");
+        expect(text).toContain("GET /api/billing/invoices");
+        expect(text.length).toBeLessThanOrEqual(MAX_CONTEXT_CHARS);
+        expect(text).toMatch(/Do NOT plan/);
+    });
 });
 
 // ── persistence, versions, corruption, isolation, API ────────────────────────

@@ -115,7 +115,7 @@ jobs:
           cache-dependency-path: AI_Studio/package-lock.json
       # The complete downloads copy these packages, so they are exactly the lock file's versions.
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund
       - name: Fetch the Windows installer
         if: ${{ needs.installer-windows.result == 'success' }}
         uses: actions/download-artifact@v4

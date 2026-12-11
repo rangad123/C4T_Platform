@@ -187,3 +187,16 @@ describe("invariant proposal: the prompt gets names, never values", () => {
         expect(LayerReportSchema.safeParse({ ...layerReport({}, { web: true, api: true, apiEndpoints: 1, dataChanges: true }), invariants: r.report }).success).toBe(true);
     });
 });
+
+describe("invariant proposal: a project too large for one prompt", () => {
+    it("sends the requirements and endpoints that belong together, not just the first ones", () => {
+        const filler = Array.from({ length: 100 }, (_, i) => ({ id: `F-${i}`, text: `Screen number ${i} shows a heading.` }));
+        const others = Array.from({ length: 70 }, (_, i) => op("GET", `/api/reports/${i}`));
+        const coupon = op("POST", "/api/coupons", { responseSchema: { type: "object", properties: { freeShipping: { type: "boolean" } } } });
+        const prompt = invariantPrompt({ ...base, requirements: [...filler, { id: "REQ-COUPON", text: "A coupon gives free shipping." }], apis: [...others, coupon] });
+        expect(prompt).toContain("REQ-COUPON: A coupon gives free shipping.");
+        expect(prompt).toContain("POST /api/coupons");
+        expect(prompt.match(/^F-\d+: /gm)).toHaveLength(79);
+        expect(prompt.match(/^GET \/api\/reports\//gm)).toHaveLength(59);
+    });
+});

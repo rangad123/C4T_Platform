@@ -147,7 +147,7 @@ export interface AgentReport {
         verdict: Verdict;
         /** 2–5 claims: the executive summary. */
         claims: Claim[];
-        /** "ai" only when narrate() passed validation, else "rules". */
+        /** Always "rules" today. */
         author: Author;
     };
     /** Key numbers (also the old headline's counts), for the scorer and the card. */

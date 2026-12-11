@@ -51,7 +51,7 @@ describe("percentile", () => {
 });
 
 describe("the job's AI call summary", () => {
-    it("times the authoring agent's direct model steps (P7-1: authoring latency was not recorded)", async () => {
+    it("times the authoring agent's direct model steps and counts their answers (P7-1: authoring latency was not recorded)", async () => {
         const clock = { t: 1_000_000 };
         const steps = [400, 100, 250];
         const inner: LlmClient = {
@@ -64,7 +64,7 @@ describe("the job's AI call summary", () => {
                 supportedUrls: {},
                 doGenerate: async () => {
                     clock.t += steps.shift()!;
-                    return { content: [], finishReason: "stop", usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [] };
+                    return { content: [], finishReason: "stop", usage: { inputTokens: { total: 1 }, outputTokens: { total: 7 } }, warnings: [] };
                 },
                 doStream: async () => {
                     throw new Error("no streaming here");
@@ -79,7 +79,8 @@ describe("the job's AI call summary", () => {
         for (let i = 0; i < 3; i++) await model.doGenerate({ prompt: [] });
         meter.finish();
         const purposes = (events.find((e) => e.kind === "ai_call_summary")!.data as { purposes: Record<string, { calls: number; latencyMs: { p50: number; p95: number } }> }).purposes;
-        expect(purposes.authoring).toMatchObject({ calls: 3, latencyMs: { p50: 250, p95: 400 } });
+        // The answer's tokens too, although the agent adds them to the counters only after the step (P1-#6: they were recorded as 0).
+        expect(purposes.authoring).toMatchObject({ calls: 3, latencyMs: { p50: 250, p95: 400 }, outputTokens: { total: 21 } });
     });
 
     it("gives back the scripted latency, output tokens and repairs per purpose", async () => {

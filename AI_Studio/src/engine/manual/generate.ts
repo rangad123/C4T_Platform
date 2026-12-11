@@ -8,7 +8,9 @@
  * the same schema as a case a person types (cases.ts). A case naming a requirement that was not sent is dropped.
  */
 import { z } from "zod";
+import { mapLimit } from "../context.js";
 import type { LlmClient } from "../llm/provider.js";
+import { isBudgetExceeded } from "../llm/usage.js";
 import { CaseDataSchema, caseDataOf, type CaseData } from "../spec/schema.js";
 import { CASE_AUTOMATION, ManualCaseInputSchema, MAX_AREA, MAX_STEP_TEXT, MAX_STEPS, MAX_TITLE, PRIORITIES, type ManualCaseInput } from "./cases.js";
 
@@ -138,6 +140,48 @@ export function casesFromAnswer(answer: z.input<typeof AnswerSchema>, batch: rea
 export async function generateCasesForBatch(llm: LlmClient, batch: readonly RequirementForCases[], app: AppForCases): Promise<GeneratedCase[]> {
     const answer = await llm.object({ system: SYSTEM, prompt: casesPrompt(batch, app), cachePrefix: appBlock(app), schema: AnswerSchema, maxOutputTokens: 16_000, purpose: "planning" });
     return casesFromAnswer(answer, batch);
+}
+
+export interface WrittenCases {
+    cases: GeneratedCase[];
+    /** Requirements that got no case, also when asked again on their own. */
+    missed: RequirementForCases[];
+    /** The last error of a failed call, when one failed. */
+    error?: unknown;
+}
+
+/**
+ * Cases for many requirements, as the "write cases" button does it (routes/requirements.ts): one call per batch, `concurrency` at once.
+ * A requirement its batch left without a case (the call failed, or the answer left it out) is asked once more on its own. A failed call
+ * never throws: what got no case is in `missed`. A reached AI limit stops further calls. Throws only when `signal` is aborted.
+ * `onCases` hears each call's cases as they come, so a run shows them before the last call ends.
+ */
+export async function writeCasesFor(llm: LlmClient, reqs: readonly RequirementForCases[], app: AppForCases, opts: { concurrency: number; signal?: AbortSignal; onCases?: (got: GeneratedCase[]) => void }): Promise<WrittenCases> {
+    const cases: GeneratedCase[] = [];
+    const missed: RequirementForCases[] = [];
+    let error: unknown;
+    let stop = false;
+    const ask = async (batch: RequirementForCases[]): Promise<GeneratedCase[] | null> => {
+        opts.signal?.throwIfAborted();
+        if (stop) return null;
+        try {
+            const got = await generateCasesForBatch(llm, batch, app);
+            cases.push(...got);
+            if (got.length) opts.onCases?.(got);
+            return got;
+        } catch (e) {
+            if (opts.signal?.aborted) throw e;
+            error = e;
+            if (isBudgetExceeded(e)) stop = true;
+            return null;
+        }
+    };
+    await mapLimit(batchesOf(reqs), opts.concurrency, async (batch) => {
+        const got = await ask(batch);
+        for (const r of batch.filter((r) => !got?.some((c) => c.requirementId === r.id))) if (!(await ask([r]))?.length) missed.push(r);
+    });
+    opts.signal?.throwIfAborted();
+    return { cases, missed, ...(error !== undefined ? { error } : {}) };
 }
 
 /** The requirements in batches of GENERATE_BATCH, in the order given. */

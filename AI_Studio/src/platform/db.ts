@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { AGENTS_MIGRATION, PERSONAL_RUNNERS_MIGRATION, RUNNER_LIFECYCLE_MIGRATION, RUNNER_RESET_MIGRATION, RUNNER_SHARING_MIGRATION, RUNNER_SHOW_BROWSER_MIGRATION } from "./agent-store.js";
 import { BLOCKS_MIGRATION } from "./block-store.js";
-import { CANDIDATE_FINDINGS_MIGRATION, FINDING_LIFECYCLE_MIGRATION, FINDING_ROOT_CAUSE_MIGRATION } from "./candidate-finding-store.js";
+import { CANDIDATE_FINDINGS_MIGRATION, FINDING_LIFECYCLE_MIGRATION, FINDING_ROOT_CAUSE_MIGRATION, refingerprintFindings } from "./candidate-finding-store.js";
 import { CLEANUP_MIGRATION } from "./cleanup-store.js";
 import { codeHostMigration } from "./code-host/store.js";
 import { CUSTOM_MIGRATION } from "./custom-script-store.js";
@@ -50,6 +50,7 @@ import { RESPONSE_CACHE_MIGRATION } from "./llm-response-cache.js";
 import { DB_PROBE_MIGRATION } from "./db-probe-store.js";
 import { KNOWLEDGE_MIGRATION } from "./knowledge-store.js";
 import { backfillFiledValues, TRIAGE_FILED_MIGRATION, TRIAGE_MIGRATION } from "./triage/store.js";
+import { ADO_MIGRATION } from "./azure-devops/store.js";
 import { sqliteDialect, type Dialect } from "./sql-dialect.js";
 import { sqliteSql, type Sql } from "./sql.js";
 
@@ -342,12 +343,16 @@ CREATE INDEX idx_artifacts_execution ON artifacts(execution_id);
 CREATE INDEX idx_artifacts_job ON artifacts(job_id);`,
     /* 80: Bug Triage projects: the project type and its triage settings, the bugs, the AI's recommendations and duplicate matches, people's decisions, AI runs and in-app notifications (schema lives in triage/store.ts; existing projects become 'testing' and have no bugs) */ TRIAGE_MIGRATION,
     /* 81: each bug's category, severity and priority as filed (the import or the manual form), which triage never changes (triage/store.ts; existing bugs get their current values, then backfillFiledValues corrects the ones the AI filled or a person set) */ TRIAGE_FILED_MIGRATION,
+    /* 82: Azure DevOps bug triage: a Bug Triage project's connections to Azure DevOps projects (PAT and hook secret SecretBox-encrypted) and the queue of work items to triage, one row per work item, no bug text (schema lives in azure-devops/store.ts; existing projects have none) */ ADO_MIGRATION,
+    /* 83: candidate findings are the same finding by stable facts, never the model's wording (no schema change; refingerprintFindings in candidate-finding-store.ts recomputes each fingerprint the stored facts allow and merges findings that now share one, keeping the strongest verdict) */ `-- data only`,
+    /* 84: an AI key's own planning and review model, like its fast model (ai-config-store.ts; existing keys have none: the main model plans and reviews, as before) */ `ALTER TABLE ai_configurations ADD COLUMN planning_model TEXT;`,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */
 const SLOT_STEPS: ReadonlyMap<number, (raw: DatabaseSync) => void> = new Map([
     [61, backfillChosenKeys],
     [81, backfillFiledValues],
+    [83, refingerprintFindings],
 ]);
 
 /**

@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { A11Y_ALL_RULES_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations } from "../src/engine/a11y/audit.js";
+import { A11Y_ALL_RULES_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations, readA11yLine } from "../src/engine/a11y/audit.js";
 import { a11yFinding } from "../src/engine/a11y/specs.js";
 import type { ScriptRun } from "../src/engine/validation/runner.js";
 import { CandidateFindingStore } from "../src/platform/candidate-finding-store.js";
@@ -264,5 +264,23 @@ describe("items that need a person's check", () => {
         expect(body.counts).toEqual({ issues: 1, clean: 1, notChecked: 0, dismissed: 0, needsCheck: 2 });
         expect(body.rules.map((r: any) => r.rule)).toEqual(["label"]);
         expect(accessibility!.headline(body)).toBe("1 page with issues, 1 clean, 2 needing a person's check");
+    });
+});
+
+describe("a saved audit line read back", () => {
+    it("gives back every rule the audit wrote, whatever its help text or targets hold, and the count of rules left out", () => {
+        const v = (id: string, impact: string, help: string, targets: unknown[][]) => ({ id, impact, help, nodes: targets.map((target) => ({ target })) });
+        const written = [
+            v("label", "critical", "Form elements must have labels (see: 4.1.2) [WCAG]", [["#a"], ["form > input:nth-of-type(2)"], [["iframe", "#inner"]], ["#d"]]),
+            v("keyboard-trap", "serious", "Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2)", [["#w1"], ["#w2"]]),
+            ...["a", "b", "c", "d", "e"].map((x) => v(`rule-${x}`, "serious", `Help ${x}`, [["p"]])),
+        ];
+        const lines = formatA11yViolations(written, "serious")!.split("\n").slice(1);
+        const read = lines.map(readA11yLine);
+        expect(read[0]).toEqual({ rule: "label", impact: "critical", help: "Form elements must have labels (see: 4.1.2) [WCAG]", elements: 4, where: "#a, form > input:nth-of-type(2), iframe >> #inner, ..." });
+        expect(read[1]).toMatchObject({ rule: "keyboard-trap", impact: "serious", elements: 2, where: "#w1, #w2" });
+        expect(read.slice(2, 5).map((r) => r && "rule" in r && r.rule)).toEqual(["rule-a", "rule-b", "rule-c"]);
+        expect(read.at(-1)).toEqual({ moreRules: 2 });
+        expect(readA11yLine(A11Y_NEEDS_REVIEW_PREFIX)).toBeUndefined();
     });
 });

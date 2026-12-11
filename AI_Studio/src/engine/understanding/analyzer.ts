@@ -37,7 +37,7 @@ Rules:
 
 /** The page understanding additions: single-goal journeys whose steps name their page and request (an older runner's analysis asks SYSTEM alone). */
 export const LINKED_RULES = `
-- Each journey is one feature of the application. Give separate actions separate journeys (for example changing a quantity and applying a code are two journeys), but keep an action together with its reverse or alternative on the same thing in one journey (log in and log out, follow and unfollow, add and remove an item, approve or reject a request). Journeys may share pages. Up to 20 journeys.
+- Each journey is one feature of the application. Give separate actions separate journeys (for example changing a quantity and applying a code are two journeys), but keep an action together with its reverse or alternative on the same thing in one journey (log in and log out, follow and unfollow, add and remove an item, approve or reject a request). Journeys may share pages. This replaces the 4-12 above: up to 20 journeys.
 - Cover every action that changes data: each form and each button that saves, adds, removes, pays or cancels belongs to a journey.
 - Viewing a list or the records a page shows is a journey of its own, and so is checking figures a page works out (totals, charges, limits).
 - For every step give "page", the exact crawl path it happens on, and "endpoint", the request from the listed API calls that the step sends (the data a page loads when opened, or the write a form or button sends), copied exactly as listed ("METHOD /path"). Leave endpoint empty when no listed request fits; never invent one.`;

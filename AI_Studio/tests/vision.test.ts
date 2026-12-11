@@ -29,6 +29,7 @@ import { generateVisionSpecs, parseVisionReason, visionFinding } from "../src/en
 import {
     CONFIDENCES,
     JUDGE_SYSTEM,
+    splitPageFacts,
     VerdictSchema,
     VISION_FAILURE_PREFIX,
     VISION_MAX_EDGE,
@@ -67,7 +68,8 @@ const page = (block = "") => `<!doctype html><html lang="en"><head><meta charset
 const fixture = http.createServer((req, res) => {
     const p = new URL(req.url ?? "/", FIX).pathname.replace(/^\//, "");
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(page(COLOURS[p] ? `<div style="position:absolute;left:0;top:0;width:100%;height:100%;background:${COLOURS[p]}"></div>` : ""));
+    // "tall": a page four screens high, of which the judge sees the top two.
+    res.end(page(COLOURS[p] ? `<div style="position:absolute;left:0;top:0;width:100%;height:100%;background:${COLOURS[p]}"></div>` : p === "tall" ? `<div style="height:3000px"></div>` : ""));
 });
 
 // ── in-process model double: judges from the pixels it receives ────────────────────────────────────────────────────────────
@@ -295,8 +297,8 @@ describe("spec, wording, severity and CLI category", () => {
         for (const s of specs) {
             expect(s.type).toBe("vision");
             expect(s.source.origin).toBe("vision-check");
-            expect(s.steps.map((x) => x.action)).toEqual(["navigate", "assert"]);
-            expect(s.steps[1]).toMatchObject({ check: "looksRight" });
+            // A page other than "/" first proves it was not left for a sign-in page.
+            expect(s.steps.map((x) => (x.action === "assert" ? x.check : x.action))).toEqual((s.steps[0] as { url: string }).url === "/" ? ["navigate", "looksRight"] : ["navigate", "url", "looksRight"]);
             expect(() => TestSpecSchema.parse({ ...s, testId: "WEB-001" })).not.toThrow();
         }
     });
@@ -506,6 +508,7 @@ describe("looksRight in validation (real Playwright, pixel-judging double)", () 
             looksSpec("WEB-106", "Only the cart element is judged", lookAt("/overlap", "cart", { by: "css", value: "#cart" })),
             looksSpec("WEB-107", "Many screenshots in one test", six),
             looksSpec("WEB-108", "Fails before judging", [...lookAt("/overlap"), { action: "assert", check: "visible", expected: "Text that is not on the page" }]),
+            looksSpec("WEB-109", "A tall page", lookAt("/tall", "tall page")),
         ]);
     }, 280_000);
 
@@ -572,6 +575,14 @@ describe("looksRight in validation (real Playwright, pixel-judging double)", () 
         expect(calls.filter((c) => c.prompt.includes("general look"))).toHaveLength(VISION_MAX_IMAGES_PER_TEST);
     });
 
+    it("judges the visible area and the screen below it of a tall page, and tells the judge the page's path, title and script errors", () => {
+        const height = (id: string) => imageInfo(fs.readFileSync(by(id).lastRun.artifacts.find((a) => a.kind === "vision-shot")!.path))!.height;
+        expect(height("WEB-109")).toBe(2 * height("WEB-101"));
+        const asked = calls.find((c) => c.prompt.includes("tall page"))!.prompt;
+        expect(asked).toContain('address path /tall; title "Shop"; 0 script error(s) logged while it loaded');
+        expect(asked).not.toContain("Page facts:");
+    });
+
     it("sends nothing to the model for a run that already failed", () => {
         const o = by("WEB-108");
         expect(o.status).toBe("FAILED_VALIDATION");
@@ -617,7 +628,9 @@ describe("the downloaded script", () => {
         const [run] = await runScripts(config.scratchDir, [{ testId: spec.testId, filename: script.filename, content: script.content }], { baseUrl: FIX, headless: true });
         expect(run!.status, run!.error).toBe("passed");
         expect(run!.vision).toHaveLength(1);
-        expect(run!.vision![0]).toMatchObject({ step: 1, expected: "the cart total is visible" });
+        expect(run!.vision![0]).toMatchObject({ step: 1 });
+        // What to check, then the page facts the platform's judge is told (verdict.ts splitPageFacts).
+        expect(splitPageFacts(run!.vision![0]!.expected)).toEqual({ expected: "the cart total is visible", facts: 'address path /overlap; title "Shop"; 0 script error(s) logged while it loaded' });
         expect(run!.visionJudged).toBeUndefined();
         expect(script.content).toContain("The model that judges it runs inside the platform");
         expect(script.content).toContain("this script does not judge it");

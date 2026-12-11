@@ -69,6 +69,7 @@ export async function judgeImage(ctx: EngineContext, browser: Browser | undefine
             temperature: 0,
             maxOutputTokens: VISION_MAX_OUTPUT_TOKENS,
             purpose: "vision",
+            cacheAs: "vision",
         });
     } catch (err) {
         return { state: "unavailable", reason: describeModelFailure(err) };

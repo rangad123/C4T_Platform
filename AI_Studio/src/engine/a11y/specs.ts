@@ -10,6 +10,7 @@ import type { AppModel, PageModel, PageType } from "../understanding/app-model.j
 import type { ScriptRun } from "../validation/runner.js";
 import { signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, WCAG_TAGS, type A11yImpact } from "./audit.js";
+import { A11Y_KEYBOARD_TAG } from "./keyboard.js";
 
 export { A11Y_ALL_RULES_TAG } from "./audit.js";
 
@@ -233,7 +234,7 @@ function a11ySpec(page: PageModel, type: PageType, threshold: string, allRules: 
     ];
     return {
         title: `${label} has no ${threshold}+ accessibility violations (${page.path || "/"})`,
-        description: `Automated axe-core audit of "${name}" against WCAG 2.0/2.1 levels A and AA.`,
+        description: `Automated axe-core audit of "${name}" against WCAG 2.0/2.1 levels A and AA, and a walk through the page with the Tab key for keyboard traps.`,
         kind: "web",
         category: "Accessibility",
         type: "accessibility",
@@ -242,7 +243,7 @@ function a11ySpec(page: PageModel, type: PageType, threshold: string, allRules: 
         steps,
         expectedResults: [`No WCAG 2.0/2.1 A or AA violations with "${threshold}" impact or above`],
         testData: {},
-        tags: ["a11y", "wcag", A11Y_RULESET, ...(allRules ? [A11Y_ALL_RULES_TAG] : [])],
+        tags: ["a11y", "wcag", A11Y_RULESET, A11Y_KEYBOARD_TAG, ...(allRules ? [A11Y_ALL_RULES_TAG] : [])],
         source: { origin: "a11y-audit" },
     };
 }

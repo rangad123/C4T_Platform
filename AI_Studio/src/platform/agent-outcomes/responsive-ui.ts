@@ -19,6 +19,7 @@
  *
  * Nothing of another agent: only visual checks, the tests its runs repeated on other sizes, and its own responsive reports are read.
  */
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import { STATE_LABEL } from "../../engine/findings/lifecycle.js";
@@ -29,6 +30,7 @@ import { CONDITION_VARIANT_IDS, isSizeVariant, VARIANT_IDS, VARIANTS, type Varia
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
+import { CandidateFindingStore } from "../candidate-finding-store.js";
 import type { Row } from "../db.js";
 import type { JobRow, TestRow } from "../repo.js";
 import { findingsOfTests, testsOfRuns, VERIFIED_STATES } from "./security.js";
@@ -70,6 +72,8 @@ export interface ResponsiveFindingRow {
     viewport: { id: string; width: number; height: number };
     /** The other sizes the same defect shows at (same page, kind and element). */
     alsoAt: Array<{ id: string; width: number; height: number }>;
+    /** Other pages where the same element shows the same defect (a shared header), with the size ids there. */
+    alsoOn: Array<{ path: string; viewports: string[] }>;
     kind: ResponsiveKind;
     observed: string;
     expected: string;
@@ -83,6 +87,8 @@ export interface ResponsiveFindingRow {
     /** The screenshots that exist; a named file that was not kept is counted in `missingShots`, never invented. */
     shots: FindingShot[];
     missingShots: number;
+    /** A person marked it "not a bug" (on this or an earlier run): the note saying so; listed, never counted. Null otherwise. */
+    dismissed: string | null;
 }
 
 /** A run that did not start: a check before the run found something missing. Nothing was tested and no AI was used. */
@@ -184,6 +190,7 @@ const FindingSchema = z.object({
     viewport: z.object({ id: z.string(), width: z.number().int().positive(), height: z.number().int().positive() }),
     /** The other sizes where the same defect (page, kind, element) shows; `viewport` is the smallest. */
     alsoAt: z.array(z.object({ id: z.string(), width: z.number().int().positive(), height: z.number().int().positive() })).max(40).optional(),
+    alsoOn: z.array(z.object({ path: z.string().min(1).max(500), viewports: z.array(z.string().max(60)).max(40) })).max(500).optional(),
     kind: z.enum(RESPONSIVE_KINDS),
     observed: short(800),
     expected: short(600),
@@ -219,6 +226,35 @@ async function reportsOf(p: Platform, jobId: string): Promise<EngineReport | und
         out = out ? { ...out, viewports: [...out.viewports, ...parsed.viewports], pages: [...out.pages, ...parsed.pages], findings: [...out.findings, ...findings], coverageNotes: [...(out.coverageNotes ?? []), ...(parsed.coverageNotes ?? [])] } : { ...parsed, findings };
     }
     return out;
+}
+
+/**
+ * "Not a bug" for a layout finding is kept as a candidate finding in state not_a_bug (no test), so it holds across runs: one per page, kind
+ * and element (the title when there is no element). Its source marks it as a layout dismissal.
+ */
+export const LAYOUT_SOURCE = "responsive-layout";
+export const layoutFingerprint = (f: { path: string; kind: string; selector?: string | null; title: string }): string =>
+    createHash("sha256").update(`responsive|${f.path}|${f.kind}|${f.selector ?? f.title}`).digest("hex");
+
+/** The project's layout dismissals: fingerprint → the note shown with the finding. */
+async function layoutDismissals(p: Platform, projectId: string): Promise<Map<string, string>> {
+    const store = new CandidateFindingStore(p.sql);
+    const out = new Map<string, string>();
+    for (const f of await store.inStates(projectId, ["not_a_bug"])) {
+        if (f.testId || f.finding.expected.source !== LAYOUT_SOURCE) continue;
+        const why = (await store.history(projectId, f.id)).filter((e) => e.to === "not_a_bug").at(-1)?.reason;
+        out.set(f.fingerprint, `A person marked this not a bug${why ? `: ${why}` : "."}`);
+    }
+    return out;
+}
+
+/** One layout finding as its run's report holds it (`<jobId>:<RSP id>`, the outcome row's id); undefined when the project has no such run or finding. */
+export async function layoutFindingOf(p: Platform, projectId: string, rowId: string): Promise<z.infer<typeof FindingSchema> | undefined> {
+    const at = rowId.lastIndexOf(":");
+    if (at <= 0) return undefined;
+    const job = p.repo.getJob(rowId.slice(0, at));
+    if (!job || job.projectId !== projectId) return undefined;
+    return (await reportsOf(p, job.id))?.findings.find((f) => f.id === rowId.slice(at + 1));
 }
 
 /** A screenshot named by the engine (its artifact id, or its file name in the run's folder) → the kept file; undefined when not kept. */
@@ -338,6 +374,10 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
     // The responsive engine's results, newest run first: a page × size keeps the newest run that tested it (or said why it could not).
     const extra = new Map<string, Viewport>();
     const findings: ResponsiveFindingRow[] = [];
+    const dismissals = runIds.length ? await layoutDismissals(p, projectId) : new Map<string, string>();
+    // Dismissed on any of the pages it shows on.
+    const dismissedNote = (f: { path: string; kind: string; selector?: string; title: string; alsoOn?: Array<{ path: string }> }) =>
+        [f.path, ...(f.alsoOn ?? []).map((o) => o.path)].map((path) => dismissals.get(layoutFingerprint({ ...f, path }))).find(Boolean) ?? null;
     const coverageNotes: Array<{ jobId: string; text: string }> = [];
     const decided = new Set<string>();
     for (const jobId of runIds) {
@@ -359,7 +399,10 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
             const k = `${f.path}|${keyOf(f.viewport.id)}`;
             return !decided.has(k);
         });
-        const problemAt = new Set(mine.flatMap((f) => [f.viewport, ...(f.alsoAt ?? [])].map((v) => `${f.path}|${keyOf(v.id)}`)));
+        // A dismissed finding makes no cell "problems".
+        const problemAt = new Set(
+            mine.filter((f) => !dismissedNote(f)).flatMap((f) => [...[f.viewport, ...(f.alsoAt ?? [])].map((v) => `${f.path}|${keyOf(v.id)}`), ...(f.alsoOn ?? []).flatMap((o) => o.viewports.map((v) => `${o.path}|${keyOf(v)}`))]),
+        );
         const now = new Set<string>();
         for (const pg of rep.pages) {
             if (pg.signedIn && (pg.tested.length || pg.notTested.length)) {
@@ -400,6 +443,7 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
                 path: f.path,
                 viewport: { ...f.viewport, id: keyOf(f.viewport.id) },
                 alsoAt: (f.alsoAt ?? []).map((v) => ({ ...v, id: keyOf(v.id) })),
+                alsoOn: (f.alsoOn ?? []).map((o) => ({ path: o.path, viewports: o.viewports.map(keyOf) })),
                 kind: f.kind,
                 observed: f.observed,
                 expected: f.expected,
@@ -412,6 +456,7 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
                 selector: f.selector ?? null,
                 shots,
                 missingShots: missing,
+                dismissed: dismissedNote(f),
             });
         }
         for (const k of now) decided.add(k);
@@ -458,12 +503,14 @@ export const outcome: AgentOutcomeModule<ResponsiveOutcome> = {
     headline: (o) => {
         const pages = testedPages(o).length;
         if (!pages) return null;
-        const problems = o.issues.length + o.findings.length;
+        const open = o.findings.filter((f) => !f.dismissed).length;
+        const problems = o.issues.length + open;
+        const dismissed = o.findings.length - open;
         const untested = o.pages.length - pages;
         const judged = judgedSizes(o).length;
         const pictured = testedSizes(o).length - judged;
         const failed = o.pages.reduce((n, p) => n + Object.entries(p.cells).filter(([v, c]) => c.status === "failed" && !o.issues.some((i) => i.path === p.path && i.viewport === v)).length, 0);
         const sizes = judged ? `${counted(judged, "screen size")}${pictured ? ` plus ${counted(pictured, "size")} only pictured` : ""}` : `${counted(pictured, "screen size")}, only pictured`;
-        return `${problems ? counted(problems, "layout issue") : "No layout issues"}${failed ? `, ${counted(failed, "failed check")}` : ""}, ${counted(pages, "page")} on ${sizes}${untested ? ` (${counted(untested, "page")} not tested)` : ""}`;
+        return `${problems ? counted(problems, "layout issue") : "No layout issues"}${dismissed ? ` (${dismissed} dismissed)` : ""}${failed ? `, ${counted(failed, "failed check")}` : ""}, ${counted(pages, "page")} on ${sizes}${untested ? ` (${counted(untested, "page")} not tested)` : ""}`;
     },
 };

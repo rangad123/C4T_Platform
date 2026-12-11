@@ -256,10 +256,19 @@ function engineFinding(f: ResponsiveFindingRow, o: ResponsiveOutcome, ev: Eviden
     };
 }
 
+/** A layout finding a person marked "not a bug" is left out of the report, as it is left out of the headline. */
+const open = (o: ResponsiveOutcome): ResponsiveOutcome => ({ ...o, findings: o.findings.filter((f) => !f.dismissed) });
+
 export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
     objective: (o) => `Open each page at ${o.viewports.length ? listed(o.viewports.map((v) => `${v.label.toLowerCase()} (${dims(v)})`), 10) : "several screen sizes"}, check its layout at each size, compare pictures with the approved ones, and find layout that breaks at one size only.`,
-    sections: (o, ev) => [sizes(o, ev), coverage(o, ev), layoutFindings(o, ev), defects(o, ev)].filter((s): s is ReportSection => s !== null),
-    findings: (o, ev) => [...o.findings.map((f) => engineFinding(f, o, ev)), ...o.issues.map((i) => findingOf(i, o, ev))],
+    sections: (all, ev) => {
+        const o = open(all);
+        return [sizes(o, ev), coverage(o, ev), layoutFindings(o, ev), defects(o, ev)].filter((s): s is ReportSection => s !== null);
+    },
+    findings: (all, ev) => {
+        const o = open(all);
+        return [...o.findings.map((f) => engineFinding(f, o, ev)), ...o.issues.map((i) => findingOf(i, o, ev))];
+    },
     limitations: (o, ev) => {
         const out: Claim[] = [];
         // A run that did not start tested nothing: an environment or settings problem with its remedy, never an app result.
@@ -343,7 +352,7 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
             picturedOnly: cells.filter((c) => c.status === "pictured").length,
             couldNotRun: cells.filter((c) => c.status === "could-not-run").length,
             screenshots: cells.filter((c) => c.shot).length,
-            layoutProblems: o.findings.length,
+            layoutProblems: open(o).findings.length,
             testedSizes: testedSizes(o).length,
             testedPages: testedPages(o).length,
             notStarted: o.notStarted.length,
@@ -351,7 +360,7 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
     },
     verdict: (o) => {
         if (!o.runs) return "not-run";
-        if (o.issues.length || o.findings.length) return "problems-found";
+        if (o.issues.length || open(o).findings.length) return "problems-found";
         // A run that did not start, or nothing that ran: never a clean result.
         if (o.notStarted.length && !testedPages(o).length) return "not-run";
         if (o.notStarted.length) return "incomplete";

@@ -66,9 +66,9 @@ const ApiKey = z
     .regex(/^[^\s\u0000-\u001f]*$/, "An AI key has no spaces or line breaks.");
 const BaseUrl = z.string().trim().max(500, "An address is at most 500 characters.").nullable();
 
-const Fields = { label: Label, provider: Provider, model: Model, fastModel: FastModel.optional(), baseUrl: BaseUrl.optional(), apiKey: ApiKey };
+const Fields = { label: Label, provider: Provider, model: Model, fastModel: FastModel.optional(), planningModel: FastModel.optional(), baseUrl: BaseUrl.optional(), apiKey: ApiKey };
 const NewKeyBody = z.object(Fields).strict();
-const ChangeBody = z.object({ label: Label.optional(), model: Model.optional(), fastModel: FastModel.optional(), provider: Provider.optional(), baseUrl: BaseUrl.optional(), apiKey: ApiKey.optional() }).strict();
+const ChangeBody = z.object({ label: Label.optional(), model: Model.optional(), fastModel: FastModel.optional(), planningModel: FastModel.optional(), provider: Provider.optional(), baseUrl: BaseUrl.optional(), apiKey: ApiKey.optional() }).strict();
 const ChosenBody = z.object({ keyId: z.string().min(1).max(100) }).strict();
 const AssigneesBody = z.object({ personIds: z.array(z.string().min(1).max(100)).max(200) }).strict();
 
@@ -150,6 +150,7 @@ export function registerAiConfigRoutes(ctx: RouteCtx): void {
         providerWords: PROVIDER_WORDS[c.provider] ?? c.provider,
         model: c.model,
         fastModel: c.fastModel,
+        planningModel: c.planningModel,
         baseUrl: c.baseUrl,
         keyHint: c.keyHint,
         status: c.status,
@@ -233,8 +234,8 @@ export function registerAiConfigRoutes(ctx: RouteCtx): void {
         const provider = body.provider ?? cur.provider;
         const baseUrl = await checkedAddress(provider, body.baseUrl === undefined ? cur.baseUrl : body.baseUrl);
         if ((provider !== cur.provider || baseUrl !== cur.baseUrl) && !body.apiKey) throw new HttpError(400, NEW_KEY_NEEDED);
-        const { fastModel, ...rest } = body;
-        const next = await store.update(cur.id, { ...rest, baseUrl, ...(fastModel === undefined ? {} : { fastModel: fastModel || null }) });
+        const { fastModel, planningModel, ...rest } = body;
+        const next = await store.update(cur.id, { ...rest, baseUrl, ...(fastModel === undefined ? {} : { fastModel: fastModel || null }), ...(planningModel === undefined ? {} : { planningModel: planningModel || null }) });
         if (!next) throw new HttpError(404, KEY_NOT_FOUND);
         note(who(req), "ai-key-changed", `${next.kind === "organisational" ? `Organisational AI key “${next.label}”` : "Their own AI key"} was changed${body.apiKey ? ", with a new key" : ""}.`);
         return next;
@@ -258,7 +259,7 @@ export function registerAiConfigRoutes(ctx: RouteCtx): void {
         const body = parsePlain(NewKeyBody, req.body);
         const baseUrl = await checkedAddress(body.provider, body.baseUrl);
         if ((await store.countPersonal(person)) >= MAX_PERSONAL_KEYS) throw new HttpError(409, `You can have at most ${MAX_PERSONAL_KEYS} AI keys. Remove one first.`);
-        const created = await store.create({ ...body, kind: "personal", ownerPersonId: person, baseUrl, fastModel: body.fastModel || null, createdBy: actorLabel(who(req)) });
+        const created = await store.create({ ...body, kind: "personal", ownerPersonId: person, baseUrl, fastModel: body.fastModel || null, planningModel: body.planningModel || null, createdBy: actorLabel(who(req)) });
         // The first key a person adds is the one their work uses, so adding a key is enough to start.
         if (!(await store.chosenOf(person))) await store.setChosen(person, created.id);
         note(who(req), "ai-key-added", "Their own AI key was added.");
@@ -308,7 +309,7 @@ export function registerAiConfigRoutes(ctx: RouteCtx): void {
         const body = parsePlain(NewKeyBody, req.body);
         const baseUrl = await checkedAddress(body.provider, body.baseUrl);
         if ((await store.countOrganisational()) >= MAX_ORGANISATIONAL_KEYS) throw new HttpError(409, `There can be at most ${MAX_ORGANISATIONAL_KEYS} organisational AI keys. Remove one first.`);
-        const created = await store.create({ ...body, kind: "organisational", baseUrl, fastModel: body.fastModel || null, createdBy: actorLabel(actor) });
+        const created = await store.create({ ...body, kind: "organisational", baseUrl, fastModel: body.fastModel || null, planningModel: body.planningModel || null, createdBy: actorLabel(actor) });
         note(actor, "ai-key-added", `Organisational AI key “${created.label}” was added.`);
         return reply.code(201).send({ key: await adminView(created) });
     });

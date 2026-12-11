@@ -84,12 +84,12 @@ describe("environment", () => {
 });
 
 describe("error signature", () => {
-    it("normalises a JS exception so ids and quoted values do not split duplicates", () => {
+    it("normalises a JS exception so ids and numbers do not split duplicates; the property read stays", () => {
         expect(extractErrorSignature("Console shows: Uncaught TypeError: Cannot read properties of undefined (reading 'total') at cart.js:120")).toBe(
-            "typeerror: cannot read properties of undefined (reading <str>) at cart.js:#",
+            "typeerror: cannot read properties of undefined (reading 'total') at cart.js:#",
         );
         expect(extractErrorSignature("TypeError: Cannot read properties of undefined (reading 'items')")).toBe(
-            "typeerror: cannot read properties of undefined (reading <str>)",
+            "typeerror: cannot read properties of undefined (reading 'items')",
         );
     });
 

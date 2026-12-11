@@ -68,6 +68,29 @@ function ruleLine(v: A11yViolationLike): string {
     return `- ${v.id} [${v.impact ?? "minor"}]: ${clip(v.help, 100)} (${count}: ${targets.join(", ")}${more})`;
 }
 
+/** One rule as ruleLine wrote it, read back. */
+export interface A11yRuleRead {
+    rule: string;
+    impact: A11yImpact;
+    help: string;
+    elements: number;
+    where: string;
+}
+/** ruleLine's format: "- <rule> [<impact>]: <help> (<n> node(s): <targets>)". Kept here, beside the writer, so the two change together. */
+const RULE_LINE = /^- (\S+) \[(\w+)\]: (.*) \((\d+) nodes?: (.*)\)$/;
+const MORE_RULES = /^- \.\.\.and (\d+) more rule/;
+
+/**
+ * A line of a saved audit result read back (the Accessibility outcome page reads runs' results with it, old runs' included): one rule, the
+ * count of rules the message left out ("- ...and N more rule(s)"), or undefined for any other line.
+ */
+export function readA11yLine(line: string): A11yRuleRead | { moreRules: number } | undefined {
+    const m = RULE_LINE.exec(line);
+    if (m) return { rule: m[1]!, impact: (A11Y_IMPACTS as readonly string[]).includes(m[2]!) ? (m[2] as A11yImpact) : "minor", help: m[3]!, elements: Number(m[4]), where: m[5]! };
+    const more = MORE_RULES.exec(line);
+    return more ? { moreRules: Number(more[1]) } : undefined;
+}
+
 /**
  * Compact, human-readable failure message for the violations at or above `minImpact`, or
  * undefined when none qualify. One line per rule: id, impact, help text, node count, first targets.

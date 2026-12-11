@@ -59,7 +59,7 @@ const AREAS: Array<{ id: Area; title: string; what: string }> = [
     { id: "access", title: "Access control", what: "Pages and API calls meant for one account stay closed to lesser accounts and visitors." },
     { id: "headers", title: "Headers, cookies and HTTPS", what: "Browser protection headers, session cookie flags, cross-origin access and the certificate." },
     { id: "exposure", title: "Exposure", what: "Secret files, backups, version banners and folder listings that should not be public." },
-    { id: "behaviour", title: "Application behaviour", what: "A sign-in secret in an API answer, typed markup stored and shown again, a stated sign-in limit: checks made from what the application did." },
+    { id: "behaviour", title: "Application behaviour", what: "A sign-in secret in an API answer and a stated sign-in limit: checks made from what the application did." },
 ];
 const RESULT: Record<Check["result"], { label: string; tone: Tone }> = {
     passed: { label: "Passed", tone: "success" },
@@ -309,7 +309,7 @@ function Setup({ projectId }: { projectId: string }) {
     const n = roles.data?.roles.length ?? 0;
     return (
         <section className="card card-pad stack-sm" data-testid="agent-setup">
-            <p className="t-secondary">It only reads what the application sends: it never attacks, floods or changes anything.</p>
+            <p className="t-secondary">It mostly reads what the application sends and never attacks or floods it. When your requirements state a sign-in limit and data changes are allowed in an authorised environment, it tries that limit once on a new account it makes.</p>
             <dl className="ws-inputs">
                 <dt>Application address</dt>
                 <dd>

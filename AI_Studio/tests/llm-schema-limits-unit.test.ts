@@ -15,7 +15,6 @@ import { ProposalSchema as RowRelationSchema } from "../src/engine/database/prop
 import { PageDocumentation } from "../src/engine/discovery/docs.js";
 import { ExplainAnswerSchema } from "../src/engine/findings/explain.js";
 import { HypothesisAnswerSchema } from "../src/engine/findings/root-cause.js";
-import { AiLinks } from "../src/engine/impact/analyze.js";
 import { ExtractionAnswerSchema } from "../src/engine/intel/extract/rules.js";
 import { requestSchema } from "../src/engine/llm/provider.js";
 import { AnswerSchema } from "../src/engine/manual/generate.js";
@@ -30,7 +29,6 @@ import { AnalysisSchema, LinkedAnalysisSchema } from "../src/engine/understandin
 import { InvariantAnswerSchema } from "../src/engine/validation/invariants.js";
 import { ApiRepairSchema, TriageSchema } from "../src/engine/validation/repair.js";
 import { VerdictSchema } from "../src/engine/vision/verdict.js";
-import { NarrativeAnswerSchema } from "../src/platform/reports/narrative.js";
 
 /** The documented explicit limits (they apply per request; the engine sends one schema per request and no strict tools). */
 const MAX_OPTIONAL = 24;
@@ -86,9 +84,7 @@ const CALLS: Array<[string, string, z.ZodTypeAny]> = [
     ["src/engine/database/propose.ts", "ProposalSchema", RowRelationSchema],
     ["src/engine/discovery/docs.ts", "PageDocumentation", PageDocumentation],
     ["src/engine/findings/explain.ts", "ExplainAnswerSchema", ExplainAnswerSchema],
-    ["src/platform/reports/narrative.ts", "NarrativeAnswerSchema", NarrativeAnswerSchema],
     ["src/engine/findings/root-cause.ts", "HypothesisAnswerSchema", HypothesisAnswerSchema],
-    ["src/engine/impact/analyze.ts", "AiLinks", AiLinks],
     ["src/engine/intel/extract/rules.ts", "ExtractionAnswerSchema", ExtractionAnswerSchema],
     ["src/engine/manual/generate.ts", "AnswerSchema", AnswerSchema],
     ["src/engine/mobile/explore/explorer.ts", "TurnReply", TurnReply],

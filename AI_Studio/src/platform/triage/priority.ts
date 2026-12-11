@@ -104,8 +104,11 @@ function severityOf(f: PriorityFacts) {
     const dataLossFlag = flagOf(f, "DATA_LOSS");
     const moneyFlag = flagOf(f, "FINANCIAL_LOSS");
     const blockFlag = flagOf(f, "BLOCKS_WORKFLOW");
-    const filedSecurity = f.category === "security";
-    const crash = f.category === "crash" || f.category === "app_freeze";
+    // The filed category; when the bug has none, the AI's confident classification.
+    const category = f.category ?? confidentAiCategory(f);
+    const filedAs = f.category ? "filed as" : "classified by the AI as";
+    const filedSecurity = category === "security";
+    const crash = category === "crash" || category === "app_freeze";
     const security = filedSecurity || securityFlag !== null;
     const blocks = blockFlag !== null;
     // What keeps this bug Critical and at least P1 whatever the AI says (the card's words for each); null when nothing does.
@@ -116,7 +119,7 @@ function severityOf(f: PriorityFacts) {
     if (lock || (crash && blocks)) {
         rule = "critical";
         if (filedSecurity) {
-            reasons.push("Critical: filed as a security defect.");
+            reasons.push(`Critical: ${filedAs} a security defect.`);
             ruleEvidence = [bugRef(f.bugId, "category")];
         } else if (securityFlag) {
             reasons.push("Critical: a security risk is quoted from the report.");
@@ -138,10 +141,10 @@ function severityOf(f: PriorityFacts) {
             reasons.push("High: the report says it blocks the workflow.");
             ruleEvidence = blockFlag.evidence;
         } else {
-            reasons.push("High: filed as a crash or freeze.");
+            reasons.push(`High: ${filedAs} a crash or freeze.`);
             ruleEvidence = [bugRef(f.bugId, "category")];
         }
-    } else if ((f.category === "ui" || f.category === "ux") && f.severity !== "high" && f.severity !== "critical") {
+    } else if ((category === "ui" || category === "ux") && f.severity !== "high" && f.severity !== "critical") {
         rule = "low";
         reasons.push("Low: a UI or UX defect the reporter did not rate High or Critical.");
         ruleEvidence = [bugRef(f.bugId, "category")];
@@ -258,11 +261,14 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     };
 }
 
+function confidentAiCategory(f: PriorityFacts): Category | null {
+    const ai = f.aiCategory;
+    return ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.category !== "other" ? ai.category : null;
+}
+
 /** The AI's classification when it is confident, else the bug's own category. */
 function categoryOf(f: PriorityFacts): Category | null {
-    const ai = f.aiCategory;
-    if (ai && ai.confidence >= AI_MIN_CONFIDENCE && ai.category !== "other") return ai.category;
-    return f.category;
+    return confidentAiCategory(f) ?? f.category;
 }
 
 function confidenceOf(f: PriorityFacts): PriorityAssessment["confidence"] {

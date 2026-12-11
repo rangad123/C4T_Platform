@@ -240,6 +240,13 @@ describe('buildAnalysisInput', () => {
     expect(input.testReports).toEqual([
       { id: tr.id, bugId: second.id, testCaseId: tc.id, result: 'FAIL', notes: 'Fails on apply' },
     ])
+    expect(input.testCases?.map((t) => t.id)).toEqual([tc.id])
+    expect(input.history).toBeDefined()
+    // The duplicate comparison cites report rows only: history and test cases are not read for it.
+    const forCompare = await buildAnalysisInput(issueId, prisma, { compare: true })
+    expect(forCompare.history).toBeUndefined()
+    expect(forCompare.testCases).toBeUndefined()
+    expect(forCompare.testReports).toEqual(input.testReports)
 
     expect(input.projectId).toBe(w.projectA.id)
     expect(input.issueId).toBe(issueId)

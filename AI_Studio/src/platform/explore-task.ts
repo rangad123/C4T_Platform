@@ -13,6 +13,7 @@
  */
 import { TaskOffer, type ExploreTask } from "../agent-protocol/schema.js";
 import type { GenerationRequest } from "../engine/orchestrator.js";
+import { legacyRequirementsText } from "../engine/requirements/parse.js";
 import type { JobRow } from "./repo.js";
 
 /** The task the explore routes hand to the llm and sink handlers. The route has already checked the token, the owner and the attempt. */
@@ -92,6 +93,13 @@ export function objectivesProblem(agent: { name: string; capabilities: { explore
 export function withoutObjectives<T extends object>(request: T): T {
     const { objectives: _o, dataOperators: _d, exploredObjectives: _x, ...rest } = request as T & { objectives?: unknown; dataOperators?: unknown; exploredObjectives?: unknown };
     return rest as T;
+}
+
+/** The request with its requirements in a form the runner reads: the stored form only for a runner that says it can, else the one-line form. */
+export function requirementsForRunner<T extends object>(request: T, agent: { capabilities: { storedRequirements?: boolean } } | undefined): T {
+    const reqs = (request as { requirements?: { name: string; text: string } }).requirements;
+    if (!reqs || agent?.capabilities.storedRequirements) return request;
+    return { ...request, requirements: { ...reqs, text: legacyRequirementsText(reqs.text) } };
 }
 
 /** An exploration job's mode on a runner: "mobile" when its targets include a phone app (the request's own targets), else the job's. */

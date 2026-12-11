@@ -17,6 +17,7 @@ import type { GenerationSink, GenerationSummary, TestHandle } from "../orchestra
 import type { TestSpec } from "../spec/schema.js";
 import { CleanupCollector, finishCleanup, type CleanupRequest } from "../cleanup/run.js";
 import { isLoadSpec, LOAD_PRODUCTION_SKIP_REASON } from "../performance/load.js";
+import { isTimingSpec } from "../performance/specs.js";
 import { hasScreenshotStep } from "../visual/baseline.js";
 import { classifyFailedRun, summarise } from "../validation/validator.js";
 import type { RunEnv, ScriptRun } from "../validation/runner.js";
@@ -165,8 +166,13 @@ export async function runEnvironmentJob(ctx: EngineContext, req: EnvironmentRunR
         };
         const executor = req.executor ?? ctx.executor ?? localExecutor;
         const runs: ScriptRun[] = [];
-        for (const { adapter, entries } of groupByRuntime(runnable, (r) => r.framework)) {
-            runs.push(...(await executor.execute(adapter.id, { scratchDir: ctx.config.scratchDir, scripts: entries.map(({ item }) => ({ ...item.script, framework: item.framework })), ...(req.helpers?.length && entries.some(({ item }) => item.script.custom) ? { helpers: req.helpers } : {}) }, { run: env }, { workers: Math.max(1, ctx.config.CONCURRENCY), signal: ctx.signal })));
+        for (const { adapter, entries: all } of groupByRuntime(runnable, (r) => r.framework)) {
+            // Timing tests (page speed, latency, load) go last, one at a time with nothing else running, so other tests do not slow their numbers.
+            for (const timed of [false, true]) {
+                const entries = all.filter(({ item }) => isTimingSpec(item.t.spec) === timed);
+                if (!entries.length) continue;
+                runs.push(...(await executor.execute(adapter.id, { scratchDir: ctx.config.scratchDir, scripts: entries.map(({ item }) => ({ ...item.script, framework: item.framework })), ...(req.helpers?.length && entries.some(({ item }) => item.script.custom) ? { helpers: req.helpers } : {}) }, { run: env }, { workers: timed ? 1 : Math.max(1, ctx.config.CONCURRENCY), signal: ctx.signal })));
+            }
         }
         const byId = new Map(runs.map((r) => [r.testId, r]));
         if (collector) {

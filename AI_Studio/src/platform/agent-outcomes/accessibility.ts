@@ -12,7 +12,7 @@
  * Each page shows its newest result; a run that could not check a page leaves its older result standing, so each run grows the outcome.
  * Stopped runs count with what they checked.
  */
-import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_REVIEW_PREFIX, type A11yImpact } from "../../engine/a11y/audit.js";
+import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_REVIEW_PREFIX, readA11yLine, type A11yImpact } from "../../engine/a11y/audit.js";
 import { CandidateFindingStore } from "../candidate-finding-store.js";
 import type { JobRow, TestRow } from "../repo.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
@@ -113,8 +113,6 @@ export async function dismissedTests(ctx: AgentOutcomeCtx): Promise<Map<string, 
     return out;
 }
 
-/** One rule line of the audit's message: "- <rule> [<impact>]: <help> (<n> node(s): <targets>)". */
-const RULE_LINE = /^- (\S+) \[(\w+)\]: (.*) \((\d+) nodes?: (.*)\)$/;
 /** The full list when the audit kept every rule (with what needs a person's check after its own line), else the failure message's lines. */
 function issuesOf(reason: string): { issues: A11yIssue[]; review: A11yIssue[]; moreRules: number } {
     const full = reason.indexOf(A11Y_ALL_RULES_PREFIX);
@@ -128,9 +126,9 @@ function issuesOf(reason: string): { issues: A11yIssue[]; review: A11yIssue[]; m
             into = review;
             continue;
         }
-        const m = RULE_LINE.exec(line);
-        if (m) into.push({ rule: m[1]!, severity: (A11Y_IMPACTS as readonly string[]).includes(m[2]!) ? (m[2] as A11yImpact) : "minor", help: m[3]!, elements: Number(m[4]), where: m[5]! });
-        else moreRules += Number(/^- \.\.\.and (\d+) more rule/.exec(line)?.[1] ?? 0);
+        const read = readA11yLine(line);
+        if (read && "rule" in read) into.push({ rule: read.rule, severity: read.impact, help: read.help, elements: read.elements, where: read.where });
+        else moreRules += read?.moreRules ?? 0;
     }
     return { issues, review, moreRules };
 }

@@ -1,0 +1,153 @@
+{
+  "about": "Triage rules golden cases, run by AI_Studio/tests/triage-golden-unit.test.ts and api/tests/triage/golden.test.ts against each system's own copy of the rules. Change a case here and both copies must still pass.",
+  "signatures": [
+    { "text": "TypeError: Cannot read properties of undefined (reading 'name')", "expected": "typeerror: cannot read properties of undefined (reading 'name')" },
+    { "text": "TypeError: Cannot read properties of undefined (reading \"name\")", "expected": "typeerror: cannot read properties of undefined (reading 'name')" },
+    { "text": "TypeError: Cannot read properties of undefined (reading 'price')", "expected": "typeerror: cannot read properties of undefined (reading 'price')" },
+    { "text": "Uncaught TypeError: x is not a function.", "expected": "typeerror: x is not a function" },
+    { "text": "TypeError: x is not a function", "expected": "typeerror: x is not a function" },
+    { "text": "ValidationError: \"jane.doe@example.com\" is not a valid user", "expected": "validationerror: <str> is not a valid user" },
+    { "text": "NotFoundError: Can't find 'cart' for user 48213", "expected": "notfounderror: can't find 'cart' for user #" },
+    { "text": "java.lang.IllegalStateException: Order 48213 not found for user 7f3c9a2b4e1d", "expected": "java.lang.illegalstateexception: order # not found for user <hex>" },
+    { "text": "The save button returns 500 Internal Server Error", "expected": "http 500 internal server error" },
+    { "text": "Network tab: status code 404", "expected": "http 404" },
+    { "text": "Page shows ERR_CONNECTION_REFUSED after login", "expected": "err_connection_refused" },
+    { "text": "The cart shows 404 items", "expected": null },
+    { "text": "POST /api/cart/456 returns 500", "expected": "http 500" },
+    { "text": "GET /api/orders returned 502", "expected": "http 502" }
+  ],
+  "matches": [
+    {
+      "name": "same exception on the same endpoint is an exact duplicate",
+      "a": { "text": "POST /api/cart/123 fails: TypeError: Cannot read properties of undefined (reading 'total')", "components": ["checkout"] },
+      "b": { "text": "POST /api/cart/987 fails: TypeError: Cannot read properties of undefined (reading 'total')", "components": ["checkout"] },
+      "kind": "exact",
+      "confidence": 97
+    },
+    {
+      "name": "a bare HTTP status on the same endpoint is at most likely",
+      "a": { "text": "POST /api/cart/123 returns 500 Internal Server Error" },
+      "b": { "text": "POST /api/cart/789 returns 500 Internal Server Error" },
+      "kind": "likely",
+      "confidence": 74
+    },
+    {
+      "name": "a bare HTTP status with the same page and steps is likely, not exact",
+      "a": { "text": "https://shop.example.com/cart/55 returns 500 Internal Server Error", "steps": "1. Open cart 2. Click Checkout" },
+      "b": { "text": "https://shop.example.com/cart/77 returns 500 Internal Server Error", "steps": "1. Open cart 2. Click Checkout" },
+      "kind": "likely",
+      "confidence": 82
+    },
+    {
+      "name": "a different property read is a different error, so only related",
+      "a": { "text": "POST /api/cart/1 fails: TypeError: Cannot read \"name\"" },
+      "b": { "text": "POST /api/cart/2 fails: TypeError: Cannot read \"price\"" },
+      "kind": "related",
+      "confidence": 45
+    },
+    {
+      "name": "the same message with and without a closing full stop is the same error",
+      "a": { "text": "POST /api/pay fails with PaymentError: card declined." },
+      "b": { "text": "POST /api/pay fails with PaymentError: card declined" },
+      "kind": "exact",
+      "confidence": 95
+    },
+    {
+      "name": "a shared component alone is related",
+      "a": { "text": "The total is wrong", "components": ["checkout"] },
+      "b": { "text": "Coupon is ignored", "components": ["checkout"] },
+      "kind": "related",
+      "confidence": 30
+    },
+    {
+      "name": "nothing technical in common is independent",
+      "a": { "text": "The total is wrong", "components": ["checkout"] },
+      "b": { "text": "Logo is blurry", "components": ["home"] },
+      "kind": null
+    }
+  ],
+  "evidence": {
+    "report": { "bugId": "b1", "title": "Pay button does nothing", "actualResult": "Nothing happens after clicking Pay", "stepsToReproduce": "1. Open cart 2. Click Pay" },
+    "cases": [
+      { "name": "a quote found in the named field is kept", "ref": { "type": "bug", "id": "b1", "field": "actualResult", "quote": "nothing happens" }, "kept": true },
+      { "name": "a ref without a quote is dropped", "ref": { "type": "bug", "id": "b1", "field": "actualResult" }, "kept": false },
+      { "name": "an empty quote is dropped", "ref": { "type": "bug", "id": "b1", "field": "actualResult", "quote": "  " }, "kept": false },
+      { "name": "a ref without a field is dropped", "ref": { "type": "bug", "id": "b1", "quote": "Nothing happens" }, "kept": false },
+      { "name": "a quote from another field is dropped", "ref": { "type": "bug", "id": "b1", "field": "title", "quote": "Nothing happens" }, "kept": false },
+      { "name": "a field name the row only inherits is dropped", "ref": { "type": "bug", "id": "b1", "field": "toString", "quote": "function" }, "kept": false },
+      { "name": "a row that was not shown is dropped", "ref": { "type": "bug", "id": "b9", "field": "title", "quote": "Pay" }, "kept": false }
+    ]
+  },
+  "priority": [
+    {
+      "name": "filed severity with nothing else",
+      "facts": { "severity": "medium", "category": "functional" },
+      "expected": { "severity": "medium", "priority": "P3", "score": 20, "category": "functional" }
+    },
+    {
+      "name": "a blocking crash is Critical",
+      "facts": { "severity": "medium", "category": "crash", "flags": ["BLOCKS_WORKFLOW"] },
+      "expected": { "severity": "critical", "priority": "P0", "score": 75, "category": "crash" }
+    },
+    {
+      "name": "blocking raises a Medium to High",
+      "facts": { "severity": "medium", "category": "functional", "flags": ["BLOCKS_WORKFLOW"] },
+      "expected": { "severity": "high", "priority": "P1", "score": 55, "category": "functional" }
+    },
+    {
+      "name": "blocking never lowers a filed Critical",
+      "facts": { "severity": "critical", "category": "functional", "flags": ["BLOCKS_WORKFLOW"] },
+      "expected": { "severity": "critical", "priority": "P0", "score": 75, "category": "functional" }
+    },
+    {
+      "name": "a crash never lowers a filed Critical",
+      "facts": { "severity": "critical", "category": "crash" },
+      "expected": { "severity": "critical", "priority": "P1", "score": 60, "category": "crash" }
+    },
+    {
+      "name": "a UI defect not rated High is Low",
+      "facts": { "severity": "medium", "category": "ui" },
+      "expected": { "severity": "low", "priority": "P3", "score": 5, "category": "ui" }
+    },
+    {
+      "name": "a workaround takes 10 points",
+      "facts": { "severity": "high", "category": "functional", "flags": ["BLOCKS_WORKFLOW", "WORKAROUND"] },
+      "expected": { "severity": "high", "priority": "P2", "score": 45, "category": "functional" }
+    },
+    {
+      "name": "coming back adds 10 points",
+      "facts": { "severity": "high", "category": "functional", "recurrenceCount": 2 },
+      "expected": { "severity": "high", "priority": "P1", "score": 50, "category": "functional" }
+    },
+    {
+      "name": "security is Critical and the AI cannot lower it",
+      "facts": { "severity": "low", "category": "security", "aiSeverity": { "severity": "low", "confidence": 90 } },
+      "expected": { "severity": "critical", "priority": "P1", "score": 60, "category": "security" }
+    },
+    {
+      "name": "data loss keeps at least P1 against a confident AI priority",
+      "facts": { "severity": "medium", "category": "functional", "flags": ["DATA_LOSS"], "aiPriority": { "priority": "P3", "confidence": 80 } },
+      "expected": { "severity": "critical", "priority": "P1", "score": 60, "category": "functional" }
+    },
+    {
+      "name": "a confident AI severity replaces the rule result",
+      "facts": { "severity": "medium", "category": "functional", "aiSeverity": { "severity": "high", "confidence": 70 } },
+      "expected": { "severity": "high", "priority": "P2", "score": 40, "category": "functional" }
+    },
+    {
+      "name": "an unsure AI severity changes nothing",
+      "facts": { "severity": "medium", "category": "functional", "aiSeverity": { "severity": "high", "confidence": 40 } },
+      "expected": { "severity": "medium", "priority": "P3", "score": 20, "category": "functional" }
+    },
+    {
+      "name": "the AI category counts for severity when none was filed",
+      "facts": { "severity": "medium", "category": null, "aiCategory": { "category": "crash", "confidence": 80 }, "flags": ["BLOCKS_WORKFLOW"] },
+      "expected": { "severity": "critical", "priority": "P0", "score": 75, "category": "crash" }
+    },
+    {
+      "name": "a filed category wins over the AI's for severity",
+      "facts": { "severity": "medium", "category": "functional", "aiCategory": { "category": "security", "confidence": 90 } },
+      "expected": { "severity": "medium", "priority": "P3", "score": 20, "category": "security" }
+    }
+  ]
+}

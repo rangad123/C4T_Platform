@@ -18,6 +18,7 @@ import { CONTEXT_MAX, CONTEXT_TEXT_MAX } from "./history-constants.js";
 import type { LiveStep } from "./live.js";
 import { AI_MIN_CONFIDENCE, assessPriority } from "./priority.js";
 import { compareVerdicts, scoreDeterministic, stepsFingerprint, type MatchFacts, type MatchSignalName, type Verdict } from "./score.js";
+import { closest } from "./similar.js";
 import { bugRef, type BugStatus, type Category, type MatchKind, type Person, type Priority, type RecommendationKind, type Severity, type TriageOption, type TriageSettings } from "./types.js";
 
 /** A triage_bugs row as analysis reads it. */
@@ -52,6 +53,10 @@ export interface AnalyseInput {
     personSet?: { category?: boolean; severity?: boolean; priority?: boolean };
     /** Times this bug came back (reopened or returned after a fix). */
     recurrenceCount?: number;
+    /** Bugs a person said are not this bug's duplicate: never offered again. */
+    rejected?: ReadonlySet<string>;
+    /** Told the matches once the duplicate check is done, before the AI analysis that may still fail (the run keeps them then). */
+    onMatches?: (matches: AnalysedMatch[]) => void;
     /** Told as the AI comparison and the AI analysis start, and when the comparison's answer could not be used (the run shows them). */
     onStep?: (step: LiveStep) => void;
     onCompareFailed?: (e: TriageAiAnswerError) => void;
@@ -92,7 +97,7 @@ export interface AnalyseResult {
 
 /** How many matches a bug keeps. */
 export const MATCHES_KEPT = 5;
-/** Extra recent bugs (no shared facts) the AI may compare. */
+/** Extra close bugs (no shared facts) the AI may compare. */
 export const AI_POOL = 10;
 /** The most data one AI call is sent. */
 export const MAX_INPUT_CHARS = 60_000;
@@ -153,16 +158,18 @@ function factsOfOther(bug: TriageBugInput): MatchFacts {
 
 const cap =(s: string | null, n = TEXT_MAX) => (s && s.length > n ? s.slice(0, n - 3) + "..." : s);
 
-function aiReport(bug: TriageBugInput, profile: ReportFacts): AiReport {
+/** `short`: a candidate of the duplicate check, cut to what tells two reports apart, so more candidates fit in one call. */
+function aiReport(bug: TriageBugInput, profile: ReportFacts, short = false): AiReport {
+    const n = short ? 600 : TEXT_MAX;
     return {
         bugId: bug.id,
         reference: bugRef(bug.number),
         title: cap(bug.title)!,
-        description: cap(bug.description),
-        stepsToReproduce: cap(bug.steps),
-        expectedResult: cap(bug.expected),
-        actualResult: cap(bug.actual),
-        environment: cap(bug.environment),
+        description: cap(bug.description, short ? 300 : TEXT_MAX),
+        stepsToReproduce: cap(short ? (bug.steps?.split("\n").slice(0, 5).join("\n") ?? null) : bug.steps, n),
+        expectedResult: cap(bug.expected, short ? 200 : TEXT_MAX),
+        actualResult: cap(bug.actual, n),
+        environment: cap(bug.environment, short ? 200 : TEXT_MAX),
         featureName: cap(bug.area, 200),
         severity: bug.severity,
         category: bug.category,
@@ -171,12 +178,16 @@ function aiReport(bug: TriageBugInput, profile: ReportFacts): AiReport {
     };
 }
 
-/** Earlier fixed bugs of the same category or area with a root cause: context for the AI, never a reason to rate this one lower. */
+/**
+ * Earlier fixed bugs of the same category or area with a root cause, newest first: context for the AI, never a reason to rate this one
+ * lower. `others` carry only root causes a person wrote or accepted (run.ts).
+ */
 function historyOf(bug: TriageBugInput, others: TriageBugInput[]): AiInput["history"] {
     const area = bug.area?.trim().toLowerCase();
     const issues = others
         .filter((o) => o.rootCause && DONE_FIXED.includes(o.status))
         .filter((o) => (bug.category && o.category === bug.category) || (area && o.area?.trim().toLowerCase() === area))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, CONTEXT_MAX)
         .map((o) => ({
             id: o.id,
@@ -190,7 +201,8 @@ function historyOf(bug: TriageBugInput, others: TriageBugInput[]): AiInput["hist
 }
 
 async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Verdict[]> {
-    const { bug, others, llm } = input;
+    const { bug, llm } = input;
+    const others = input.rejected?.size ? input.others.filter((o) => !input.rejected!.has(o.id)) : input.others;
     const facts = matchFactsOf(bug, profile);
     const scored = others
         .map((o) => scoreDeterministic(facts, factsOfOther(o)))
@@ -199,11 +211,11 @@ async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Ver
         .slice(0, MATCHES_KEPT);
     if (!llm) return scored;
 
-    // Exact ones are settled by facts; recent bugs with no shared facts are added so the AI can spot the same defect in other words.
+    // Exact ones are settled by facts; the closest bugs with no shared facts are added so the AI can spot the same defect in other words.
     const offered = scored.filter((v) => v.kind !== "exact");
     const seen = new Set(scored.map((v) => v.candidateBugId));
     const recent = others.filter((o) => o.id !== bug.id && !seen.has(o.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    for (const o of recent.slice(0, AI_POOL)) {
+    for (const o of await closest(bug, recent, AI_POOL)) {
         offered.push({ candidateBugId: o.id, kind: "independent", method: "system", confidence: 0, signals: [], explanation: "" });
     }
     if (offered.length === 0) return scored;
@@ -214,7 +226,7 @@ async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Ver
     let size = JSON.stringify({ report, candidates: [] }).length;
     for (const v of offered) {
         const other = byId.get(v.candidateBugId)!;
-        const c: AiInput = { reports: [aiReport(other, extractFacts(other))] };
+        const c: AiInput = { reports: [aiReport(other, extractFacts(other), true)] };
         const next = JSON.stringify(c).length + 1;
         if (size + next > MAX_INPUT_CHARS) break; // strongest first; the rest are left out
         size += next;
@@ -234,6 +246,15 @@ async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Ver
     for (const v of raised) merged.set(v.candidateBugId, v);
     return [...merged.values()].sort(compareVerdicts).slice(0, MATCHES_KEPT);
 }
+
+const matchOf = (v: Verdict): AnalysedMatch => ({
+    candidateId: v.candidateBugId,
+    kind: v.kind,
+    method: v.method,
+    confidence: v.confidence,
+    signals: v.signals.map((s) => `${SIGNAL_LABEL[s.signal]}: ${s.detail}`),
+    explanation: v.explanation,
+});
 
 function suggestAssignee(input: AnalyseInput, category: Category | null): (Person & { reason: string }) | null {
     if (!category) return null;
@@ -257,7 +278,8 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
     const set = input.personSet ?? {};
     const profile = extractFacts(bug);
 
-    const verdicts = on.duplicates ? await matchesOf(input, profile) : [];
+    const matches = on.duplicates ? (await matchesOf(input, profile)).filter((v) => v.kind !== "independent").map(matchOf) : [];
+    if (on.duplicates) input.onMatches?.(matches);
 
     const kinds = (Object.keys(KINDS_OF) as TriageOption[]).filter((o) => on[o]).flatMap((o) => KINDS_OF[o]!);
     let ai: { model: string; promptVersion: string; items: AiAnalysis } | null = null;
@@ -347,16 +369,7 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
 
     return {
         profile,
-        matches: verdicts
-            .filter((v) => v.kind !== "independent")
-            .map((v) => ({
-                candidateId: v.candidateBugId,
-                kind: v.kind,
-                method: v.method,
-                confidence: v.confidence,
-                signals: v.signals.map((s) => `${SIGNAL_LABEL[s.signal]}: ${s.detail}`),
-                explanation: v.explanation,
-            })),
+        matches,
         recommendations: recs,
         severity: on.severity ? assessment.effective.severity : null,
         priority: on.priority ? assessment.effective.priority : null,

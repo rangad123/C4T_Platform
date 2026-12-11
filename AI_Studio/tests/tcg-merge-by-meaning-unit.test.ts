@@ -64,6 +64,11 @@ describe("a re-run merges by meaning", () => {
         expect(moved.cases).toHaveLength(2);
     });
 
+    it("words are stemmed as the requirement index stems them, so another ending is the same word (P2-#8)", () => {
+        const one = (address: string) => ({ title: `Add a shipping ${address}`, steps: [{ action: `Fill in the ${address} form`, expected: `The ${address} is listed` }], expected: [], page: "/account" });
+        expect(caseSimilarity(one("address"), one("addresses"))).toBe(1);
+    });
+
     it("the thresholds sit between the live pairs and the closest non-pairs", () => {
         const s = (a: string, b: string) => caseSimilarity(byTitle(a), byTitle(b));
         // The lowest real same-page pair of the fixture, and two cases of one page that are not the same.

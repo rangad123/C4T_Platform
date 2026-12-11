@@ -48,6 +48,7 @@ Environment: AITP_EVAL_URL and AITP_EVAL_API_KEY to use a running platform inste
 The seeded-defect benchmark: node scripts/eval.mjs bench --help
 Observed vs fails on the seeded app, of finished results: node scripts/eval.mjs bench-report --help
 The benchmark on several engine trees (Phase 7 ladder): node scripts/eval.mjs ladder --help
+No browser, no AI, compared with a stored baseline (CI runs it): node scripts/eval.mjs offline --help
 Record this tree's commit in a copy made without git: node scripts/eval.mjs stamp <the copy's AI_Studio folder>`;
 
 interface Args {
@@ -115,6 +116,10 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
     if (argv[0] === "bench-report") {
         const { benchReportMain } = await import("./bench/cli.js");
         return benchReportMain(argv.slice(1), deps);
+    }
+    if (argv[0] === "offline") {
+        const { offlineMain } = await import("./offline/index.js");
+        return offlineMain(argv.slice(1), deps.log);
     }
     if (argv[0] === "stamp") {
         // After copying this tree without git (the VM): `stamp <copy's AI_Studio folder>` records the commit there (record.ts engineVersion).

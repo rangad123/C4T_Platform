@@ -235,7 +235,7 @@ describe("the platform keeps runs and compares each with the one before", () => 
     });
 
     it("keeps a run, lists it, and compares the next run of the same corpus with it", async () => {
-        expect((await call("GET", "/api/eval/runs")).body).toEqual({ runs: [] });
+        expect((await call("GET", "/api/eval/runs")).body).toEqual({ runs: [], precision: { byAgent: [], byModel: [] } });
         const first = await call("POST", "/api/eval/runs", sampleRun({}, 0.5));
         expect(first.status).toBe(201);
         expect(first.body.comparison).toBeNull();

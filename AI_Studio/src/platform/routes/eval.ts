@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { verdictPrecision } from "../../eval/precision.js";
 import { EvalRunSchema, MAX_RUN_BYTES } from "../../eval/run.js";
 import { EvalStore } from "../eval-store.js";
 import { HttpError } from "../http-error.js";
@@ -8,7 +9,8 @@ import type { RouteCtx } from "./types.js";
  * Evaluation runs (Settings, Quality). The harness (`node scripts/eval.mjs`, see docs/features/evaluation.md) measures the AI tester on a
  * corpus of real apps and sends each finished run here so the history and the comparison with the previous run can be seen.
  *
- *   GET    /api/eval/runs              the newest runs (overall numbers), each compared with the run before it
+ *   GET    /api/eval/runs              the newest runs (overall numbers), each compared with the run before it, and the precision
+ *                                      people's verdicts on findings give, per agent and per model (eval/precision.ts)
  *   GET    /api/eval/runs/:id          one run: every entry, its tests, and the comparison (overall and per entry)
  *   POST   /api/eval/runs              keep a run the harness wrote (validated, at most 4 MB)
  *   DELETE /api/eval/runs/:id          forget one run
@@ -25,7 +27,7 @@ export function registerEvalRoutes(ctx: RouteCtx): void {
     app.get("/api/eval/runs", async (req) => {
         const q = ListQuery.parse(req.query ?? {});
         const s = store();
-        return { runs: s.list(q.limit).map((r) => ({ ...r, comparison: s.compare(r) })) };
+        return { runs: s.list(q.limit).map((r) => ({ ...r, comparison: s.compare(r) })), precision: await verdictPrecision(p.sql) };
     });
 
     app.get("/api/eval/runs/:id", async (req) => {

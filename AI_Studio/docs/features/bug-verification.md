@@ -6,6 +6,9 @@ tab for findings.
 After each run the platform verifies the run's new candidate findings in the background: it runs the test again, 3 attempts in fresh
 browsers. This is on by default; set `VERIFY_FINDINGS=false` on the server to switch it off.
 
+Re-judging a screen-review (AI vision) finding costs about 3 image inputs per finding: the model judges each attempt's screenshot again,
+never reusing the saved verdict for an identical screenshot, and these calls count in the verification job's AI usage.
+
 ## Order
 
 1. **Confirmed**: findings whose status reads "Confirmed …", worst severity first (critical, high, medium, low).

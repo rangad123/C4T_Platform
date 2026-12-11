@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { useChromium } from "../src/engine/discovery/browser.js";
 import { edgesOf, FALLBACK_EDGES, probeEdges, rankEdges } from "../src/engine/responsive/breakpoints.js";
-import { resolveViewports } from "../src/engine/responsive/index.js";
+import type { RawIssue } from "../src/engine/responsive/detect.js";
+import { layoutFindings, resolveViewports, type Occurrence } from "../src/engine/responsive/index.js";
 import { parseAgentSettings } from "../src/platform/testing-agents.js";
 import { detectBrowsers, RESPONSIVE_VIEWPORT_IDS, SIZE_VARIANT_IDS, variantFits, VARIANTS } from "../src/engine/validation/variants.js";
 
@@ -58,5 +59,28 @@ describe("browser detection follows the browser the run will launch (root cause)
         process.env.INSTALLED_BROWSERS_OVERRIDE = "chromium";
         useChromium({ executablePath: "/nonexistent/chrome" });
         expect(detectBrowsers()).toEqual({ chromium: true, firefox: false, webkit: false });
+    });
+});
+
+describe("one finding per defect across pages", () => {
+    const at = (path: string, vp: string, width: number, issue: Partial<RawIssue>): Occurrence => ({
+        path,
+        url: `http://app.test${path}`,
+        vp: { id: vp, width, height: 800 },
+        issue: { kind: "clipped-text", name: '"Sign in" link', severity: "medium", confidence: "high", detail: "cut", ...issue } as RawIssue,
+        steps: [],
+        evidence: [],
+    });
+    it("the same element with the same defect on several pages is one finding that lists the other pages", () => {
+        const fs = layoutFindings([at("/", "mobile-s", 320, { selector: "header a.login" }), at("/shop", "mobile-s", 320, { selector: "header a.login" }), at("/shop", "mobile-m", 390, { selector: "header a.login" }), at("/cart", "mobile-m", 390, { selector: "header a.login" })]);
+        expect(fs).toHaveLength(1);
+        expect(fs[0]).toMatchObject({ path: "/", alsoOn: [{ path: "/cart", viewports: ["mobile-m"] }, { path: "/shop", viewports: ["mobile-s", "mobile-m"] }] });
+        expect(fs[0]!.observed).toContain("on 2 other pages too: /cart, /shop");
+    });
+    it("another element, or a defect with no element, stays per page", () => {
+        expect(layoutFindings([at("/", "mobile-s", 320, { selector: "header a.login" }), at("/shop", "mobile-s", 320, { selector: "header a.login", name: '"Basket" link' })])).toHaveLength(2);
+        const pageWide = layoutFindings([at("/", "mobile-s", 320, { kind: "overflow-x", name: "the page" }), at("/shop", "mobile-s", 320, { kind: "overflow-x", name: "the page" })]);
+        expect(pageWide.map((f) => f.path)).toEqual(["/", "/shop"]);
+        expect(pageWide.every((f) => !f.alsoOn)).toBe(true);
     });
 });

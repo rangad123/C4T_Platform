@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-81 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 81;
+-- Equal to SQLite migration slots 1-84 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 84;
 -- later slots are written in the portable subset. tests/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -1575,7 +1575,8 @@ CREATE TABLE ai_configurations (
     created_by TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    owner_person_id TEXT
+    owner_person_id TEXT,
+    planning_model TEXT
 );
 CREATE INDEX idx_ai_configurations_owner ON ai_configurations (owner_kind, organization_id);
 CREATE INDEX idx_ai_configurations_project ON ai_configurations (project_id);
@@ -2188,3 +2189,33 @@ CREATE TABLE notifications (
     created_at TEXT NOT NULL
 );
 CREATE INDEX idx_notifications_user ON notifications (user_id, read_at, created_at);
+
+CREATE TABLE ado_connections (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    org_url TEXT NOT NULL,
+    ado_project TEXT NOT NULL,
+    secret_enc TEXT NOT NULL,
+    status_field TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (org_url, ado_project)
+);
+
+CREATE TABLE ado_triage_items (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL REFERENCES ado_connections(id) ON DELETE CASCADE,
+    work_item_id BIGINT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Pending',
+    attempts BIGINT NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL,
+    claimed_at TEXT,
+    last_error TEXT,
+    result_json TEXT,
+    attempt_key TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (connection_id, work_item_id)
+);
+CREATE INDEX idx_ado_items_due ON ado_triage_items (status, next_attempt_at);

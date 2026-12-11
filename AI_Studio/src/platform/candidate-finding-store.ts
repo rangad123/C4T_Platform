@@ -7,7 +7,8 @@
  * Slot 71 adds the Phase 5 lifecycle: the state, the verification facts, the history (`transition`, `history`) and duplicate groups.
  */
 import { randomUUID } from "node:crypto";
-import { CandidateFindingSchema, type CandidateFinding } from "../engine/explore/finding.js";
+import type { DatabaseSync } from "node:sqlite";
+import { CandidateFindingSchema, explorationFingerprint, type CandidateFinding } from "../engine/explore/finding.js";
 import { checkTransition, FINDING_STATES, type Actor, type FindingState } from "../engine/findings/lifecycle.js";
 import type { RootCause } from "../engine/findings/root-cause.js";
 import type { ConfidenceScore } from "../engine/findings/score.js";
@@ -85,6 +86,62 @@ CREATE INDEX idx_cand_find_group ON candidate_findings (group_id);
  * findings have none until they are verified again.
  */
 export const FINDING_ROOT_CAUSE_MIGRATION = `ALTER TABLE candidate_findings ADD COLUMN root_cause_json TEXT;`;
+
+/**
+ * The states a merge keeps first (slot 83): a person's verdict, the closed ones before a confirmation, then any engine verdict before a
+ * finding nothing has judged yet (candidate, detected), so an older unjudged row never replaces a reproduced one.
+ */
+const VERDICT_ORDER: readonly string[] = ["not_a_bug", "accepted_risk", "fixed", "reported", "classified", "confirmed", "reproduced", "needs_manual_review", "flaky", "environment_issue", "automation_issue", "duplicate", "unconfirmed", "verification_pending"];
+
+/**
+ * Slot 83 (P1-#1): each stored finding gets explorationFingerprint where its stored facts allow (a finding without them keeps its old
+ * fingerprint). Findings of a project that now share one become one: the one with the strongest verdict (VERDICT_ORDER, then the first
+ * found) stays with the others' seen counts added, the earliest first seen and the latest last seen, and their history appended.
+ * Layout dismissals (expected source "responsive-layout") are left as they are.
+ */
+export function refingerprintFindings(raw: DatabaseSync): void {
+    type R = { id: string; project_id: string; state: string; finding_json: string; seen_count: number; first_job_id: string | null; first_seen_at: string; last_seen_at: string };
+    const groups = new Map<string, Array<R & { fp: string; f: Record<string, unknown> }>>();
+    for (const r of raw.prepare("SELECT id, project_id, state, finding_json, seen_count, first_job_id, first_seen_at, last_seen_at FROM candidate_findings ORDER BY first_seen_at, id").all() as R[]) {
+        let f: Record<string, unknown>;
+        try {
+            f = JSON.parse(r.finding_json);
+        } catch {
+            continue;
+        }
+        // A layout dismissal (responsive review) has its own fingerprint, not an exploration finding's.
+        if ((f.expected as { source?: unknown } | undefined)?.source === "responsive-layout") continue;
+        const fp = (() => {
+            try {
+                return explorationFingerprint(f as unknown as CandidateFinding);
+            } catch {
+                return undefined;
+            }
+        })();
+        if (!fp) continue;
+        const key = `${r.project_id}\n${fp}`;
+        groups.set(key, [...(groups.get(key) ?? []), { ...r, fp, f }]);
+    }
+    const rank = (s: string) => (VERDICT_ORDER.includes(s) ? VERDICT_ORDER.indexOf(s) : VERDICT_ORDER.length);
+    for (const rows of groups.values()) {
+        const keep = rows.reduce((a, b) => (rank(b.state) < rank(a.state) ? b : a));
+        for (const r of rows) {
+            if (r === keep) continue;
+            const n = (raw.prepare("SELECT COALESCE(MAX(seq), 0) AS n FROM finding_events WHERE finding_id = ?").get(keep.id) as { n: number }).n;
+            raw.prepare("UPDATE finding_events SET finding_id = ?, seq = seq + ? WHERE finding_id = ?").run(keep.id, n, r.id);
+            raw.prepare("DELETE FROM candidate_findings WHERE id = ?").run(r.id);
+        }
+        raw.prepare("UPDATE candidate_findings SET fingerprint = ?, finding_json = ?, seen_count = ?, first_job_id = ?, first_seen_at = ?, last_seen_at = ? WHERE id = ?").run(
+            keep.fp,
+            JSON.stringify({ ...keep.f, fingerprint: keep.fp }),
+            rows.reduce((n, r) => n + Number(r.seen_count), 0),
+            rows[0]!.first_job_id ?? keep.first_job_id,
+            rows[0]!.first_seen_at,
+            rows.map((r) => r.last_seen_at).sort().at(-1)!,
+            keep.id,
+        );
+    }
+}
 
 export const CANDIDATE_STATUS = "candidate";
 

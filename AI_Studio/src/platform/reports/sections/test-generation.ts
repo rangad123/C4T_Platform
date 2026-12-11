@@ -124,7 +124,7 @@ function gaps(o: CaseOutcome, ev: EvidenceIndex): ReportSection | null {
         id: "tcg-case-gaps",
         kind: "findings",
         title: "Test cases that need completing",
-        claims: cited("observation", `The check after writing found ${counted(flagged.length, "test case")} incomplete (no steps, no requirement, or test data without a value).`, [...new Set(flagged.map(where).filter(Boolean))].slice(0, 20).map((p) => pageRef(ev, p, "").id)),
+        claims: cited("observation", `The check after writing found ${counted(flagged.length, "test case")} incomplete (no steps, no requirement, or test data without a value) or written from a requirement alone, unchecked against any screen.`, [...new Set(flagged.map(where).filter(Boolean))].slice(0, 20).map((p) => pageRef(ev, p, "").id)),
         table: { columns: [{ key: "id", label: "Test case" }, { key: "title", label: "Title" }, { key: "flags", label: "What is missing" }], rows: flagged.map((c) => ({ cells: { id: c.id, title: c.title, flags: c.flags!.join("; ") }, tone: "warn" as const })) },
     };
 }

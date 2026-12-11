@@ -70,8 +70,8 @@ function rowsOf(input: AnalysisInput): Map<string, Record<string, string>> {
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
 
 /**
- * The refs that point at a row of this input (and at one of its fields, when named) and whose quote,
- * when given, really is in that field. A model may not cite what it was not shown.
+ * The refs that point at a row of this input, name one of its fields and quote text really in that
+ * field. A model may not cite what it was not shown, and naming a field without a quote proves nothing.
  */
 export function verifiedEvidence(
   input: AnalysisInput,
@@ -81,11 +81,9 @@ export function verifiedEvidence(
   return refs.filter((ref) => {
     const row = rows.get(`${ref.type}:${ref.id}`)
     if (!row) return false
-    if (ref.field !== undefined && !(ref.field in row)) return false
-    if (!ref.quote) return true
-    const quote = norm(ref.quote)
-    const texts = ref.field !== undefined ? [row[ref.field]!] : Object.values(row)
-    return texts.some((t) => norm(t).includes(quote))
+    if (ref.field === undefined || !Object.hasOwn(row, ref.field)) return false
+    const quote = norm(ref.quote ?? '')
+    return quote.length > 0 && norm(row[ref.field]!).includes(quote)
   })
 }
 
@@ -100,8 +98,7 @@ function checkedImpact(
   v: ImpactValue,
   rows: Map<string, Record<string, string>>,
 ): ImpactValue {
-  const quoted = (ref: EvidenceRef) =>
-    !!ref.quote && verifiedEvidence(input, [ref], rows).length === 1
+  const quoted = (ref: EvidenceRef) => verifiedEvidence(input, [ref], rows).length === 1
   const roles = v.roles?.filter(
     (r) => quoted(r.evidence) && norm(r.evidence.quote).includes(norm(r.role)),
   )

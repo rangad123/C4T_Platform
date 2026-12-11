@@ -12,7 +12,8 @@
 import { createHash } from "node:crypto";
 import type { EngineEvent } from "../engine/context.js";
 import type { LlmClient } from "../engine/llm/provider.js";
-import { batchesOf, CASE_GENERATOR_VERSION, generateCasesForBatch, SYSTEM, type RequirementForCases } from "../engine/manual/generate.js";
+import { classifyLlmError, describeLlmError } from "../engine/llm/errors.js";
+import { CASE_GENERATOR_VERSION, SYSTEM, writeCasesFor, type RequirementForCases } from "../engine/manual/generate.js";
 import { FORGOTTEN_KEY } from "./case-outcome.js";
 import { canonicalJson } from "./llm-response-cache.js";
 import type { ObjectStore } from "./object-store.js";
@@ -62,6 +63,9 @@ export async function requirementsOnlyRun(repo: Repo, projectId: string): Promis
     if (!(await new RequirementStore(repo.db.sql).list(projectId)).some((r) => r.status === "active")) throw new HttpError(400, NO_ADDRESS_OR_REQUIREMENTS);
     return true;
 }
+
+/** Requirement batches written at once: the default of the planner's CONCURRENCY (config.ts). */
+const BATCHES_AT_ONCE = 3;
 
 /**
  * What lets a run reuse the cases of unchanged requirements: the object store ("Forget what we learned"). Not the AI: cases are shared
@@ -113,7 +117,8 @@ async function lastCases(repo: Repo, store: ObjectStore, projectId: string): Pro
  * With `reuse` (not for "Explore everything again"), a requirement whose fingerprint equals one in the latest finished run of this kind
  * gets that run's cases again, announced the same way with `reusedFrom`; only new or changed requirements go to the model. Each event
  * carries its requirement's fingerprint, and one `cases_reused` event says how many requirements were reused and written.
- * Returns how many cases were written; throws what the model call throws.
+ * The new and changed requirements are written BATCHES_AT_ONCE calls at a time; one that got no case is asked again on its own, and what
+ * still got none is named in a warning. Returns how many cases were announced; throws the AI's error only when none was.
  */
 export async function writeCasesFromRequirements(repo: Repo, projectId: string, llm: LlmClient, emit: (e: EngineEvent) => void, signal: AbortSignal, reuse?: CaseReuse): Promise<number> {
     const active = (await new RequirementStore(repo.db.sql).list(projectId)).filter((r) => r.status === "active");
@@ -136,13 +141,22 @@ export async function writeCasesFromRequirements(repo: Repo, projectId: string, 
         }
         for (const d of kept) announce({ ...d, reusedFrom: last!.jobId }, String(d.priority ?? "medium"), String(d.title ?? ""));
     }
-    for (const batch of batchesOf(fresh.map((r) => ({ id: r.id, ref: r.ref, title: r.title, description: r.description, acceptanceCriteria: r.acceptanceCriteria })))) {
-        signal.throwIfAborted();
-        const refOf = new Map(batch.map((r) => [r.id, r.ref]));
-        for (const { requirementId, input, testData } of await generateCasesForBatch(llm, batch, { address: null, platform })) {
-            const requirementFp = fpOf.get(requirementId);
-            announce({ title: input.title, type: input.automation ?? "manual", priority: input.priority, steps: input.steps, testData, area: input.area, requirement: refOf.get(requirementId) ?? "", ...(requirementFp ? { requirementFp } : {}) }, input.priority, input.title);
-        }
+    const refOf = new Map(fresh.map((r) => [r.id, r.ref]));
+    const { missed, error } = await writeCasesFor(llm, fresh.map((r) => ({ id: r.id, ref: r.ref, title: r.title, description: r.description, acceptanceCriteria: r.acceptanceCriteria })), { address: null, platform }, {
+        concurrency: BATCHES_AT_ONCE,
+        signal,
+        onCases: (got) => {
+            for (const { requirementId, input, testData } of got) {
+                const requirementFp = fpOf.get(requirementId);
+                announce({ title: input.title, type: input.automation ?? "manual", priority: input.priority, steps: input.steps, testData, area: input.area, requirement: refOf.get(requirementId) ?? "", ...(requirementFp ? { requirementFp } : {}) }, input.priority, input.title);
+            }
+        },
+    });
+    // Nothing written at all: the run fails with the AI's own error, as before. Some written: the rest are named and the run goes on.
+    if (!n && error !== undefined) throw error;
+    if (missed.length) {
+        const why = error === undefined ? "The AI wrote nothing usable for them." : describeLlmError(classifyLlmError(error));
+        emit({ stage: "planning", kind: "requirements_without_cases", level: "warn", message: `${missed.length === 1 ? "1 requirement got" : `${missed.length} requirements got`} no test case, also when asked again: ${missed.map((r) => r.ref).join(", ")}. ${why} Run again to try them.`, data: { refs: missed.map((r) => r.ref) } });
     }
     if (reuse) {
         const reused = active.length - fresh.length;

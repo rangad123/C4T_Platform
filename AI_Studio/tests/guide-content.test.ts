@@ -17,6 +17,7 @@ const FEATURE_DOCS = join(ROOT, "docs", "features");
 
 /** Feature documents that are not the "more detail" of any topic, each with the reason. */
 const NOT_A_TOPIC: Record<string, string> = {
+    "azure-devops-triage.md": "the Azure DevOps panel in a Bug Triage project's Settings says on screen what connecting does and links this document (How it works, Step by step); the guide has no Bug Triage topic yet, and the document is the setup detail for whoever connects Azure DevOps",
     "multi-layer-validation.md": "the Checked layers line on a finished exploration names each layer and why one was not checked, and an older runner's run says so in one sentence; the document is the technical detail of the steps and the runner capability",
     "selection-preview.md": "the selection preview card on Runs, After a deploy, says what a tester needs in its own sentences (what each list means, \"This is a recommendation only. No test was skipped or run\"); the document is the technical detail of the mapping",
     "crowd4test-sign-in.md": "how aistudio.crowd4test.com shares the crowd4test.com sign-in, and the settings an administrator sets for it; a tester never sees a sign-in here at all, only the portal's AI Studio entry and the Portal button",

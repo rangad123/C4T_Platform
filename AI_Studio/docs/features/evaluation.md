@@ -90,11 +90,30 @@ with tests created, pass rate, false failures, repairs, pages reused and tokens 
 `--max-quality-drop` (default: pass rate at most 2 points lower, no extra false failures). How to run and read it:
 [repair-and-reuse-without-ai.md](repair-and-reuse-without-ai.md#the-savings-comparison-quality-gate).
 
+## Offline evaluation (CI)
+
+`node scripts/eval.mjs offline` needs no browser, no AI model and no network, and CI runs it on every change. It scores, from 0 to 1:
+
+- `rules.<agent>.*`: the seeded cases in `eval/rule-cases.json` (a defect and a look-alike that must pass, per check) through the judgements of the
+  Accessibility, Security, Responsive UI, UX and Performance agents: detection rate and precision. What runs inside a real page (axe itself,
+  the responsive measurements) is the seeded-defect benchmark's job.
+- `triage.*`: the labelled duplicates in `eval/triage-duplicates.json`: precision and recall of the rule matcher's "exact" merges (made without
+  a person) and of "exact or likely", and how often a re-report's original reaches the AI's candidates, picked as the product picks them (closest in meaning; keyword ranking here, so the evaluation stays offline).
+- `cases.*`: a model answer with planted problems (`eval/written-cases.json`) through the requirements-only case writer with a scripted model:
+  requirement coverage, well-formed cases (steps, each with what should happen), and only requirements that were given.
+
+A score below `eval/offline-baseline.json` fails (exit code 1). After a deliberate change, `node scripts/eval.mjs offline --write-baseline`
+stores the new scores; the file's diff shows what moved.
+
 ## In the app
 
-Settings, **Quality of the AI tester**: the kept runs, newest first, with stable, flaky, passing first time and coverage, and "Better" or "Worse" against the run before. Opening a run shows every entry (with the reason when it was skipped or could not finish), the gates, the tests to look at and every measure that moved. A run can be removed from the list (asked first; the projects it created stay). With no runs it shows the command to copy.
+Settings, **Quality of the AI tester** shows, above the runs, the precision people's verdicts give: of the findings a person confirmed,
+accepted as a risk or marked Not a bug, the share that were real problems, per agent and per AI model (the model the finding's run called most).
+Each finding counts once, by the latest move a person made; reopening takes a verdict back. It is computed on each read (`src/eval/precision.ts`).
 
-API (API key protected like every route): `GET /api/eval/runs`, `GET /api/eval/runs/:id`, `POST /api/eval/runs` (a run as the harness writes it, validated, at most 4 MB, at most 100 entries and 500 tests each), `DELETE /api/eval/runs/:id`. At most 500 runs are kept. Database: migration slot 30, table `eval_runs` (SQL in `src/platform/eval-store.ts`).
+The kept runs, newest first, with stable, flaky, passing first time and coverage, and "Better" or "Worse" against the run before. Opening a run shows every entry (with the reason when it was skipped or could not finish), the gates, the tests to look at and every measure that moved. A run can be removed from the list (asked first; the projects it created stay). With no runs it shows the command to copy.
+
+API (API key protected like every route): `GET /api/eval/runs` (with `precision`), `GET /api/eval/runs/:id`, `POST /api/eval/runs` (a run as the harness writes it, validated, at most 4 MB, at most 100 entries and 500 tests each), `DELETE /api/eval/runs/:id`. At most 500 runs are kept. Database: migration slot 30, table `eval_runs` (SQL in `src/platform/eval-store.ts`).
 
 ## What is not covered
 
@@ -109,4 +128,4 @@ API (API key protected like every route): `GET /api/eval/runs`, `GET /api/eval/r
 
 ## For contributors
 
-`src/eval/`: `corpus.ts` (schema, env-name credentials), `metrics.ts` (pure: judgement, numbers, gates, comparison), `harness.ts` (the API calls), `client.ts` (remote fetch or in-process `inject`), `fixtures.ts` (sample site, fake phone), `report.ts` (Markdown), `run.ts` (the run's shape), `cli.ts` (the command). `scripts/eval.mjs` loads `.env` and runs `cli.ts` through tsx. Platform: `src/platform/eval-store.ts`, `src/platform/routes/eval.ts`. UI: `web/src/features/eval/*`. Tests: `tests/eval-unit.test.ts` (fast tier) and `tests/eval.test.ts` (both fixtures end to end, remote mode, stop, no model, the Settings panel; ports 6711-6712).
+`src/eval/`: `corpus.ts` (schema, env-name credentials), `metrics.ts` (pure: judgement, numbers, gates, comparison), `harness.ts` (the API calls), `client.ts` (remote fetch or in-process `inject`), `fixtures.ts` (sample site, fake phone), `report.ts` (Markdown), `run.ts` (the run's shape), `cli.ts` (the command), `precision.ts` (people's verdicts), `offline/` (the offline evaluation). `scripts/eval.mjs` loads `.env` and runs `cli.ts` through tsx. Platform: `src/platform/eval-store.ts`, `src/platform/routes/eval.ts`. UI: `web/src/features/eval/*`. Tests: `tests/eval-unit.test.ts`, `tests/eval-offline-unit.test.ts`, `tests/eval-precision.test.ts` (fast tier) and `tests/eval.test.ts` (both fixtures end to end, remote mode, stop, no model, the Settings panel; ports 6711-6712).

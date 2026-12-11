@@ -160,6 +160,8 @@ export interface AiConfiguration {
     provider: LlmProviderId;
     model: string;
     fastModel: string | null;
+    /** The key's own planning and review model (analysis, planning, review); null = the main model does that work. */
+    planningModel: string | null;
     baseUrl: string | null;
     keyHint: string;
     status: ConfigStatus;
@@ -170,7 +172,7 @@ export interface AiConfiguration {
 }
 
 /** Every column but the key. */
-const COLUMNS = "id, owner_kind, owner_person_id, label, provider, model, fast_model, base_url, key_hint, status, status_note, last_validated_at, created_at, updated_at";
+const COLUMNS = "id, owner_kind, owner_person_id, label, provider, model, fast_model, planning_model, base_url, key_hint, status, status_note, last_validated_at, created_at, updated_at";
 
 const configOf = (r: Row): AiConfiguration => ({
     id: r.id,
@@ -180,6 +182,7 @@ const configOf = (r: Row): AiConfiguration => ({
     provider: r.provider,
     model: r.model,
     fastModel: r.fast_model ?? null,
+    planningModel: r.planning_model ?? null,
     baseUrl: r.base_url ?? null,
     keyHint: r.key_hint,
     status: r.status,
@@ -197,12 +200,13 @@ export interface NewConfiguration {
     provider: LlmProviderId;
     model: string;
     fastModel?: string | null;
+    planningModel?: string | null;
     baseUrl?: string | null;
     apiKey: string;
     createdBy?: string | null;
 }
 
-export type ConfigurationChange = Partial<Pick<AiConfiguration, "label" | "provider" | "model" | "fastModel" | "baseUrl">> & { apiKey?: string };
+export type ConfigurationChange = Partial<Pick<AiConfiguration, "label" | "provider" | "model" | "fastModel" | "planningModel" | "baseUrl">> & { apiKey?: string };
 
 export class AiConfigStore {
     constructor(
@@ -220,8 +224,8 @@ export class AiConfigStore {
         const id = randomUUID();
         const now = this.nowIso();
         await this.sql.run(
-            `INSERT INTO ai_configurations (id, owner_kind, owner_person_id, label, provider, model, fast_model, base_url, key_enc, key_hint, status, created_by, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,'untested',?,?,?)`,
+            `INSERT INTO ai_configurations (id, owner_kind, owner_person_id, label, provider, model, fast_model, planning_model, base_url, key_enc, key_hint, status, created_by, created_at, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,'untested',?,?,?)`,
             id,
             c.kind,
             c.kind === "personal" ? (c.ownerPersonId ?? null) : null,
@@ -229,6 +233,7 @@ export class AiConfigStore {
             c.provider,
             c.model,
             c.fastModel ?? null,
+            c.planningModel ?? null,
             c.baseUrl ?? null,
             this.box.encrypt(c.apiKey),
             c.apiKey.slice(-4),
@@ -306,9 +311,9 @@ export class AiConfigStore {
         const cur = await this.get(id);
         if (!cur) return undefined;
         const next = { ...cur, ...c };
-        const retest = c.apiKey !== undefined || next.provider !== cur.provider || next.model !== cur.model || next.baseUrl !== cur.baseUrl || next.fastModel !== cur.fastModel;
+        const retest = c.apiKey !== undefined || next.provider !== cur.provider || next.model !== cur.model || next.baseUrl !== cur.baseUrl || next.fastModel !== cur.fastModel || next.planningModel !== cur.planningModel;
         await this.sql.run(
-            `UPDATE ai_configurations SET label = ?, provider = ?, model = ?, fast_model = ?, base_url = ?, updated_at = ?,
+            `UPDATE ai_configurations SET label = ?, provider = ?, model = ?, fast_model = ?, planning_model = ?, base_url = ?, updated_at = ?,
                 status = CASE WHEN ? = 1 THEN 'untested' ELSE status END,
                 status_note = CASE WHEN ? = 1 THEN NULL ELSE status_note END,
                 last_validated_at = CASE WHEN ? = 1 THEN NULL ELSE last_validated_at END
@@ -317,6 +322,7 @@ export class AiConfigStore {
             next.provider,
             next.model,
             next.fastModel ?? null,
+            next.planningModel ?? null,
             next.baseUrl ?? null,
             this.nowIso(),
             retest ? 1 : 0,

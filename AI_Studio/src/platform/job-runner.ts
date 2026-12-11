@@ -98,6 +98,7 @@ import { verifyAfterJob } from "./findings/verify-service.js";
 import { checkFix } from "./findings/regression-service.js";
 import type { ArtifactStore } from "./storage.js";
 import { RULE_BASED_AGENTS } from "./testing-agents.js";
+import type { AppModel } from "../engine/understanding/app-model.js";
 
 const LEASE_MS = 60_000;
 
@@ -265,6 +266,14 @@ export async function appKnowledgeOf(repo: Repo, projectId: string): Promise<{ a
     // What exploration objectives are built from (explore/objectives.ts): never part of a prompt.
     // A workflow no source states gives exploration only its pages (an explore-only objective): never its name, steps or outcomes.
     return { appKnowledge: { modelVersionId: latest.modelVersionId, rules, workflows, objectiveInputs: objectiveInputsOf(version.model, usable, decided.filter((w) => !usable.includes(w))) } };
+}
+
+/** What the AI's understanding adds to a crawled model; a crawl that was not read by the AI has none (orchestrator.ts). */
+type AppReading = Pick<AppModel, "siteType" | "purpose" | "features" | "journeys">;
+/** The model's AI reading, or undefined when it has none (site type "unknown" and no journeys: discovery's own model). */
+function readingOf(m: AppModel | null | undefined): AppReading | undefined {
+    if (!m || (m.siteType === "unknown" && !m.journeys?.length)) return undefined;
+    return { siteType: m.siteType, purpose: m.purpose, features: m.features, journeys: m.journeys };
 }
 
 export type JobLlmDeps = Pick<RunnerDeps, "repo" | "config" | "makeLlm" | "makeFastLlm">;
@@ -447,8 +456,10 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             await finish("COMPLETED");
             return;
         }
-        // The starter's key cannot be used: the AI work stops here, in plain words. A run of existing tests needs no AI and goes on.
-        if (ai.blocked && !validateOnly) throw new Error(ai.blocked);
+        // The starter's key cannot be used: the AI work stops here, in plain words. A run of existing tests needs no AI and goes on, and so
+        // does a rule-based agent's run that explores no phone app (it asks the AI nothing about web pages, orchestrator.ts aiReadingOptional).
+        const rulesOnly = !!o.agentId && RULE_BASED_AGENTS.has(o.agentId) && !o.targets?.includes("mobile");
+        if (ai.blocked && !validateOnly && !rulesOnly) throw new Error(ai.blocked);
         // Preflight (preflight/requirements.ts): what this run needs, checked before any AI call. On a runner platform this is the server's
         // part; the runner checks its browser and the addresses before its engine starts (explore-child.ts). Blocked: nothing runs, no AI is used.
         // A runner that dropped for a moment gets its reconnect grace first (preflight/runner-grace.ts); past it, the checks say so.
@@ -599,6 +610,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             return;
         }
         let summary: GenerationSummary;
+        let earlierReading: AppReading | undefined;
         if (o.mode === "environment") {
             // Results for one named environment only: the tests' own validation status and history are never touched.
             const prepared = await prepareEnvironmentRun(repo, config, job, app, roles);
@@ -687,6 +699,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             // Creating from a plan the person approved: the plan is read back here, so a missing one fails before anything is touched.
             const fromPlan = o.fromPlan ? await requireStoredPlan(repo, store, o.fromPlan) : undefined;
             const known = await knownRequestOf(repo, job, app, { fromPlan: !!fromPlan, savedSession: !!signIn.savedSession, signal: abort.signal, emit });
+            // A rule-based agent's run reads no web page with AI: the project's latest AI reading (site type, journeys) is kept on its model
+            // below, so the understanding's journeys and inferred workflows (app-analysis.ts) do not vanish after such a run.
+            earlierReading = o.agentId && RULE_BASED_AGENTS.has(o.agentId) ? readingOf(repo.getLatestAppModel(job.projectId)) : undefined;
             const request: GenerationRequest = {
                 ...(o.planOnly ? { planOnly: true } : {}),
                 ...(fromPlan ? { plan: fromPlan, excludeIdeas: o.excludeIdeas } : {}),
@@ -783,6 +798,11 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         // C12: which layers the run checked, or why not (the job's "Checked layers"); a runner's comes back in its summary.
         if (summary.layers) await sink.saveTextArtifact("layer-report", "layers.json", JSON.stringify(summary.layers));
 
+        if (summary.model && earlierReading && !readingOf(summary.model)) {
+            summary.model = { ...summary.model, ...earlierReading };
+            await sink.writes.flush();
+            repo.setAppModel(job.applicationId, summary.model);
+        }
         if (summary.model) {
             await sink.saveTextArtifact("app-model", "application-model.json", JSON.stringify(summary.model, null, 2));
             // The application understanding is brought up to date from what this exploration saw (app-analysis.ts), under this job's lease,

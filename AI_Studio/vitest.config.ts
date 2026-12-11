@@ -8,5 +8,7 @@ export default defineConfig({
         fileParallelism: false,
         // Every file outside the fast tier waits for the "browser" lock, and no file starts a browser without it.
         setupFiles: ["tests/browser-lock.setup.ts"],
+        // No test downloads the embedding model: triage ranks by keywords.
+        env: { TRIAGE_EMBEDDINGS: "off" },
     },
 });

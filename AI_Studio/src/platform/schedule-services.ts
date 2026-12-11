@@ -18,7 +18,7 @@ import { ScheduleStore, type Schedule } from "./schedule-store.js";
 import { SecretBox } from "./secrets.js";
 import { saveRunSummary, summarizeJob, type RunSummary } from "./trends.js";
 import { getAgentServices } from "./agent-services.js";
-import { verifyAfterJob } from "./findings/verify-service.js";
+import { groupAfterJob, verifyAfterJob } from "./findings/verify-service.js";
 import { reopenReturned } from "./findings/regression-service.js";
 import type { CandidateFindingRecord } from "./candidate-finding-store.js";
 import { getTriggerServices } from "./trigger-services.js";
@@ -129,7 +129,7 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
             track(
                 (async () => {
                     for (const f of await reopenReturned(p, job)) notifyReopened(f);
-                    if (!p.config.VERIFY_FINDINGS) return;
+                    if (!p.config.VERIFY_FINDINGS) return void (await groupAfterJob(p, job));
                     // The project's model, as a verification job on a runner gets it (job-runner.ts): the AI explanation and the model root cause.
                     // Its usage rows are the job's; no meter.finish(), which would add a second call summary to a job that has ended.
                     const { ai, llm } = await jobLlm({ repo: p.repo, config: p.config, ...(opts.makeLlm ? { makeLlm: opts.makeLlm } : {}) }, job, () => undefined);

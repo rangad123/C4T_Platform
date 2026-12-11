@@ -5,12 +5,12 @@
  *    (see judge.ts, which folds verdicts into the run) — a finding is a NEEDS_REVIEW result, "could not run" is a plain failure.
  */
 import { pinToday } from "../web/conditions.js";
-import { selectKeyPages } from "../a11y/specs.js";
+import { selectKeyPages, stayedStep } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
-import { VISION_ADVICE, VISION_FAILURE_PREFIX, VISION_UNAVAILABLE_PREFIX } from "./verdict.js";
+import { VISION_ADVICE, VISION_FAILURE_PREFIX, VISION_MAX_IMAGES_PER_JOB, VISION_UNAVAILABLE_PREFIX } from "./verdict.js";
 
 export interface VisionGenOptions {
     maxPages: number;
@@ -20,13 +20,18 @@ export interface VisionGenOptions {
 
 export const isVisionStep = (s: Step | undefined): boolean => s?.action === "assert" && s.check === "looksRight";
 
-/** Generated checks look at the most important pages only: every screenshot is a paid model call. */
+/**
+ * Generated checks look at the most important pages only: every screenshot is a paid model call. Never more than the job's image budget,
+ * so "Everything" does not make checks that can only end "could not run".
+ */
 export function generateVisionSpecs(model: AppModel, opts: VisionGenOptions): DraftSpec[] {
-    return selectKeyPages(model, opts.maxPages, opts.perTypeScale).map(({ page, label, priority }) => {
+    return selectKeyPages(model, Math.min(opts.maxPages, VISION_MAX_IMAGES_PER_JOB), opts.perTypeScale).map(({ page, label, priority }) => {
         const path = page.path || "/";
         const name = page.title?.trim() || path;
         const steps: Step[] = [
             { action: "navigate", url: path, description: `Open ${path}` },
+            // A redirect (to a sign-in page) would be judged under this page's name: it ends "not checked" instead.
+            ...stayedStep(path),
             { action: "assert", check: "looksRight", expected: "", description: "The page looks right: nothing overlaps or is cut off, text and images show properly" },
         ];
         return {

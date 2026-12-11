@@ -14,6 +14,7 @@ import { verifiedEvidence } from './evidence.js'
  * AI triage through AI Studio, on the paying person's own AI key (COORDINATION.md §3.4).
  * This server holds no AI key and no prompt text: it sends the reports as data and checks the answer.
  * Off unless AI_STUDIO_INTERNAL_ORIGIN and AI_STUDIO_SERVICE_TOKEN are both set. Never logs report text.
+ * AI Studio's route hides secrets and personal data before the model reads the reports, so nothing is masked here (unmaskQuotes).
  */
 
 export type AiFailure = 'AI_OFF' | 'NO_KEY' | 'KEY_UNUSABLE' | 'PROVIDER_FAILED' | 'INVALID_OUTPUT'
@@ -55,7 +56,14 @@ export const INVALID_MESSAGE =
   'The AI answered in a form that could not be used, so nothing was saved. Try again.'
 
 const answerSchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), model: z.string(), promptVersion: z.string(), text: z.string() }),
+  z.object({
+    ok: z.literal(true),
+    model: z.string(),
+    promptVersion: z.string(),
+    text: z.string(),
+    /** The answer reached its length limit. */
+    cutOff: z.boolean().optional(),
+  }),
   z.object({
     ok: z.literal(false),
     reason: z.enum(['NO_KEY', 'KEY_UNUSABLE', 'PROVIDER_FAILED']),
@@ -116,6 +124,46 @@ const analysisAnswer = z.record(z.unknown()).transform((answer, ctx) => {
   return kept
 })
 
+const MASK = /\[(?:email )?hidden\]/
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+
+/**
+ * AI Studio hides secrets and e-mails before the model reads the reports, so a quote may say "[hidden]" where the report has the
+ * value. A mask at either end is dropped, and one inside is read as "some text", so the quote becomes the report's own words and
+ * the evidence check (evidence.ts) still finds it. A quote that matches nothing in what was sent stays as it is and fails that check.
+ */
+export function unmaskQuotes<T>(output: T, sent: unknown): T {
+  const texts: string[] = []
+  const collect = (v: unknown): void => {
+    if (typeof v === 'string') texts.push(v)
+    else if (v && typeof v === 'object') Object.values(v).forEach(collect)
+  }
+  collect(sent)
+  const unmask = (quote: string): string => {
+    const parts = quote.split(MASK).map((p) => p.trim())
+    while (parts.length > 1 && !parts[0]) parts.shift()
+    while (parts.length > 1 && !parts[parts.length - 1]) parts.pop()
+    if (parts.length === 1) return parts[0] === undefined || parts[0] === '' ? quote : parts[0]
+    const re = new RegExp(parts.map(escaped).join('[\\s\\S]{1,500}?'), 'i')
+    for (const t of texts) {
+      const m = re.exec(t)
+      if (m) return m[0]
+    }
+    return quote
+  }
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk)
+    if (!v || typeof v !== 'object') return v
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [
+        k,
+        k === 'quote' && typeof x === 'string' && MASK.test(x) ? unmask(x) : walk(x),
+      ]),
+    )
+  }
+  return walk(output) as T
+}
+
 export function aiStudioTriageAi(o: {
   origin: string
   token: string
@@ -131,6 +179,7 @@ export function aiStudioTriageAi(o: {
     userId: string,
     schema: z.ZodType<T, z.ZodTypeDef, unknown>,
     retry = true,
+    shorter = false,
   ): Promise<AiResult<T>> {
     const input = JSON.stringify(data)
     if (input.length > MAX_INPUT_CHARS) return fail('PROVIDER_FAILED', TOO_LONG_MESSAGE)
@@ -145,6 +194,7 @@ export function aiStudioTriageAi(o: {
           task,
           promptVersion: PROMPT_VERSIONS[task],
           input,
+          ...(shorter ? { shorter } : {}),
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
@@ -172,16 +222,16 @@ export function aiStudioTriageAi(o: {
     }
     if (!answer.data.ok) return fail(answer.data.reason, answer.data.message)
     const parsed = schema.safeParse(jsonOf(answer.data.text))
-    // A model sometimes answers in the wrong form; once more usually gets the right one.
+    // A model sometimes answers in the wrong form, or past its length limit; once more (asked to be shorter) usually gets a usable one.
     if (!parsed.success)
       return retry
-        ? ask(task, data, userId, schema, false)
+        ? ask(task, data, userId, schema, false, answer.data.cutOff === true)
         : fail('INVALID_OUTPUT', INVALID_MESSAGE)
     return {
       ok: true,
       model: answer.data.model,
       promptVersion: answer.data.promptVersion,
-      output: parsed.data,
+      output: unmaskQuotes(parsed.data, data),
     }
   }
 

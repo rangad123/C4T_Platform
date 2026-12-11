@@ -184,6 +184,9 @@ describe("a key is stored once and never comes back", () => {
         const k = await personalKey("t-cora", "Moving", CORA_KEY);
         expect((await as("t-cora", "PATCH", `/api/me/ai/keys/${k.id}`, { baseUrl: "http://127.0.0.1:1/v1" })).status).toBe(400);
         expect((await as("t-cora", "PATCH", `/api/me/ai/keys/${k.id}`, { baseUrl: `${PROVIDER}/`, apiKey: CORA_KEY })).status).toBe(200);
+        // The key's own planning model is saved and shown with it (P1-#3); empty clears it.
+        expect((await as("t-cora", "PATCH", `/api/me/ai/keys/${k.id}`, { planningModel: "strong-model" })).body.key).toMatchObject({ planningModel: "strong-model" });
+        expect((await as("t-cora", "PATCH", `/api/me/ai/keys/${k.id}`, { planningModel: "" })).body.key).toMatchObject({ planningModel: null });
         const r = await as("t-cora", "POST", "/api/me/ai/keys", { ...FIELDS, baseUrl: "http://user:pw@127.0.0.1:1/v1", label: "x", apiKey: CORA_KEY });
         expect(r.status).toBe(400);
         expect(r.body.error).toBe("Put the key in the key field, not in the address.");
