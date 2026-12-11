@@ -956,7 +956,7 @@ describe("the web build", () => {
             await until(() => said.some((l) => l.includes("[lock dist] web build waiting")));
             expect(isHeld("build")).toBe(true);
             expect(started).toBe(false);
-            expect(said.join("\n")).toMatch(/1 browser-test run is using web\/dist of this checkout: pid \d+ \(vitest tests\/ui-smoke\.test\.ts\)/);
+            expect(said.join("\n")).toMatch(/1 browser-test run is using web\/dist of this checkout: pid \d+ \(vitest tests\/web\/ui-smoke\.test\.ts\)/);
             reader();
             await q;
             expect(isHeld("dist")).toBe(true);
@@ -1197,9 +1197,9 @@ describe("the CI watch over the fast tier", () => {
         const ci = fs.readFileSync(path.join(root, "..", ".github", "workflows", "ai-studio-ci.yml"), "utf8");
         expect(ci).toContain("run: node scripts/no-browser-watch.mjs -- npm run test:fast");
         // These lock tests run in CI too (a step of their own).
-        expect(ci).toMatch(/- name: Lock tests\n\s+run: npx vitest run tests\/browser-lock-unit\.test\.ts\n/);
+        expect(ci).toMatch(/- name: Lock tests\n\s+run: npx vitest run tests\/ci\/browser-lock-unit\.test\.ts\n/);
         const fast = fs.readFileSync(path.join(root, "vitest.fast.config.ts"), "utf8");
         expect(fast).toContain('setupFiles: ["tests/browser-lock.setup.ts"]');
-        expect(fast).toContain('env: { AITP_LOCK_HELD: "" }');
+        expect(fast).toMatch(/env: \{ AITP_LOCK_HELD: ""[,} ]/);
     });
 });
