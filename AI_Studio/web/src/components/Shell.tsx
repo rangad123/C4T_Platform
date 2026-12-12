@@ -76,7 +76,7 @@ export function Shell({ children, routeKey }: { children: ReactNode; routeKey: s
                         AI Studio
                         {side !== "local" && <span className="brand-side">{SIDE_WORDS[side]}</span>}
                     </a>
-                    {/* The global places (docs/product-restructure/INFORMATION_ARCHITECTURE.md). Each shows only with the feature it
+                    {/* The global places. Each shows only with the feature it
                         needs; the server refuses regardless, so hiding is a convenience, not the boundary. */}
                     <div className="nav-label">Workspace</div>
                     {item(routes.dashboard, "Dashboard", LayoutDashboard, "dashboard", "nav-dashboard")}

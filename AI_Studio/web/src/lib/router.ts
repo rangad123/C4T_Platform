@@ -39,7 +39,7 @@ export const go = (href: string) => {
 
 /**
  * The sections of the project places that hold several (the first of each is what the bare place shows). The places follow the
- * testing lifecycle (docs/product-restructure/INFORMATION_ARCHITECTURE.md; round 37 order): Dashboard, Requirements, Test cases,
+ * testing lifecycle (round 37 order): Dashboard, Requirements, Test cases,
  * Test scripts, Test suites, Agent runs, Runs, Settings. The older places (Library, Release, Setup) are gone; their sections live on in these.
  */
 /** Test cases is one list (round 38); its "sections" are the type filters, so the old `?section=automated|manual` links still filter it. */
@@ -177,7 +177,7 @@ export const routes = {
         if (opts.category) q.set("category", opts.category);
         return `#/projects/${id}/write-code?${q.toString()}`;
     },
-    /** The global places (docs/product-restructure/INFORMATION_ARCHITECTURE.md). `home` stays the project list. */
+    /** The global places. `home` stays the project list. */
     dashboard: "#/dashboard",
     develop: "#/develop",
     /** The person's runner: the "Your runner" section of Settings (round 45 removed the Runners pages; old links land here). */

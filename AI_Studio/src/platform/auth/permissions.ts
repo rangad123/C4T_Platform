@@ -1,5 +1,5 @@
 /**
- * The AI Studio permission catalogue (docs/product-restructure/ACCESS_MODEL.md). A Crowd4Test admin grants these codes to each
+ * The AI Studio permission catalogue. A Crowd4Test admin grants these codes to each
  * person in the Crowd4Test admin panel; `/v1/auth/me` returns them, and every API route needs one of them (auth/roles.ts).
  *
  * The codes are a stable contract shared with C4T_Platform (api/src/config/permissions.ts): add freely, never rename.

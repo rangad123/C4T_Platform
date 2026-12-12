@@ -1,6 +1,6 @@
 /**
  * Small pieces of state every platform process must see, kept in the database instead of files in DATA_DIR: the API and the worker will not
- * share a disk once they run as separate containers (docs/product-restructure/POSTGRES_S3_MIGRATION.md §4.1).
+ * share a disk once they run as separate containers.
  *
  * - `ops_heartbeats`: the worker's "I am alive" note for GET /readyz (ops/heartbeat.ts).
  * - `runner_update_settings`: per runner, "update automatically" and a pending "Update this runner" request (runner-update.ts). The file the

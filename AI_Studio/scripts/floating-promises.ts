@@ -1,6 +1,6 @@
 /**
- * Finds a promise that nothing waits for, or that is used as if it were its value. While the stores go async (stages M2-M3 of
- * docs/product-restructure/POSTGRES_S3_MIGRATION.md) a missed `await` often still compiles: `if (store.allowed(id))` tests a promise,
+ * Finds a promise that nothing waits for, or that is used as if it were its value. While the stores go async (stages M2-M3)
+ * a missed `await` often still compiles: `if (store.allowed(id))` tests a promise,
  * which is always true, so a permission check silently passes. The compiler does not catch every such place; this does.
  *
  *   npx tsx scripts/floating-promises.ts            print every finding, exit 1 if there are any new ones

@@ -1,5 +1,5 @@
 /**
- * The mechanical half of stages M2-M3 (docs/product-restructure/POSTGRES_S3_MIGRATION.md): turns synchronous `Db` calls into awaited
+ * The mechanical half of stages M2-M3: turns synchronous `Db` calls into awaited
  * `Sql` calls, then adds `await` and `async` outwards through every caller, in src/, tests/ and scripts/, until nothing changes.
  *
  *   npx tsx scripts/async-codemod.ts [--out report.json] [--passes 40]

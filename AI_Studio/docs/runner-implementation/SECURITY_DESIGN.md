@@ -3,7 +3,7 @@
 What the runner design protects, from whom, how, where each control is enforced, and what it does not protect against.
 
 - Describes the code as it is. Controls are marked **Built** (in the tree, with the tests named in section 8) or **Not built**. Nothing here was checked on a real Windows or Mac computer (`MANUAL_VERIFICATION.md`). Line numbers in references are indicative; file and function names are the stable part.
-- Related: `JOB_EXECUTION_LIFECYCLE.md`, `RUNNER_ARCHITECTURE.md`, `AGENT_COMMUNICATION_PROTOCOL.md`. Round history is in `archive/`.
+- Related: `JOB_EXECUTION_LIFECYCLE.md`, `RUNNER_ARCHITECTURE.md`, `AGENT_COMMUNICATION_PROTOCOL.md`.
 
 ## 0. The model
 

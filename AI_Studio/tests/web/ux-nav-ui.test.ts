@@ -151,7 +151,7 @@ const tabs = () => page.getByRole("navigation", { name: "Project sections", exac
 const hash = () => page.evaluate(() => location.hash);
 const P = () => shop.projectId;
 
-// The project's tab bar, in the order of the testing lifecycle (docs/product-restructure/INFORMATION_ARCHITECTURE.md, round 25).
+// The project's tab bar, in the order of the testing lifecycle (round 25).
 // Round 37: Test scripts before Test suites. Round 38: no Agent runs tab, and the tabs follow the project's kind; this project was
 // made with both testing modes, so it has a code project's tabs (an agent project's are in project-kinds-ui).
 const TAB_NAMES = ["Dashboard", "Requirements", "Test cases", "Test scripts", "Test suites", "Runs", "Settings"];

@@ -11,7 +11,7 @@ AI Studio runs at **aistudio.crowd4test.com** and uses the crowd4test.com sign-i
 
 ## Who gets in, and what they can do
 
-Access is permission-based (decision D-20). The full model is in [../product-restructure/ACCESS_MODEL.md](../product-restructure/ACCESS_MODEL.md).
+Access is permission-based (decision D-20). Who holds which permission is in [people-and-access.md](people-and-access.md).
 
 - **What a person can do**: a crowd4test.com admin ticks AI Studio features for each tester, manager or customer, in the admin panel (person → **AI Studio access**), or picks a preset. Without **Open AI Studio** (`ai_studio.access`), a person is not let in and the portal hides the sidebar entry. Crowd4Test admins hold every feature.
 - **Which projects**: only the projects a person was added to (Project Settings → Members). Crowd4Test admins see every project. Customers can only be added to their own organisation's projects. Linking an AI Studio project to a Crowd4Test project gives nobody access.

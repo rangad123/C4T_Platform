@@ -43,7 +43,7 @@ function Pages() {
     if (!a) return <Home />;
     // Explore an existing project; `#/new` without one is redirected to Create a project (lib/aliases.ts).
     if (a === "new" && query.get("project")) return <NewProject projectId={query.get("project")!} agentId={query.get("agent")} key={`${query.get("project")}/${query.get("agent") ?? ""}`} />;
-    // The global places (docs/product-restructure/INFORMATION_ARCHITECTURE.md). `#/` stays the project list.
+    // The global places. `#/` stays the project list.
     if (a === "dashboard") return <DashboardPage />;
     if (a === "create") return <CreateProjectPage />;
     // Founder review 2026-11-19 (Q2): Test development is out of the sidebar for now, so an old link or bookmark opens Projects.

@@ -14,7 +14,7 @@ import { YourRunnerCard } from "../runners/YourRunner";
 import { EmulatorSetup } from "../setup/EmulatorSetup";
 
 /**
- * The global places of AI Studio (docs/product-restructure/INFORMATION_ARCHITECTURE.md), beside the project list (`#/`, pages/Home).
+ * The global places of AI Studio, beside the project list (`#/`, pages/Home).
  * Each shows what exists today and, where its backend is not built yet, says so plainly (decision D-28).
  */
 

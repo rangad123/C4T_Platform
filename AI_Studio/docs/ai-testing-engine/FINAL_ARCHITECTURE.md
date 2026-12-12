@@ -47,7 +47,7 @@ sources (pages, OpenAPI, requirements, existing tests)
   → change-aware testing: which tests a pull request reaches, with a reason each; a full run stays the default
 ```
 
-Design rules kept throughout (see `MASTER_PLAN.md`):
+Design rules kept throughout:
 - No new services, queues or agent frameworks. New job modes, runner modes and stores with their own migrations.
 - Deterministic checks first; the AI model for judgement on unstructured input. A verdict comes from a check that ran.
 - Every expectation has a source. What the application does today is never taken as proof of what it should do.

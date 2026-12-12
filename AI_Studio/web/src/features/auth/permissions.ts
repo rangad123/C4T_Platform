@@ -1,7 +1,7 @@
 import { useAuth, type Me, type Role } from "./auth";
 
 /**
- * The AI Studio features a person may use (docs/product-restructure/ACCESS_MODEL.md). A Crowd4Test administrator grants them;
+ * The AI Studio features a person may use. A Crowd4Test administrator grants them;
  * the server sends the person's set in `me.permissions` and enforces every one on every request. The page uses them only to
  * decide what to show: hiding an entry is a convenience, never the boundary.
  */

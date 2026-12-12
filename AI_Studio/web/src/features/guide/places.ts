@@ -72,7 +72,7 @@ export type PlaceId =
     | "guide"
     | "guide-topic"
     | "guide-words"
-    // Round 25: the global places and the project places that are new (docs/product-restructure/INFORMATION_ARCHITECTURE.md).
+    // Round 25: the global places and the project places that are new.
     | "dashboard"
     | "runners-global"
     // Round 37: integrations set up once for an organisation (features/integrations/IntegrationsPage.tsx).

@@ -101,8 +101,8 @@ export const PERMISSIONS = {
   BLOG_MANAGE_CATEGORIES: 'blog.manage_categories',
   BLOG_MANAGE_TAGS: 'blog.manage_tags',
 
-  // AI Studio — checked by AI Studio itself, never by this API. The table in
-  // AI_Studio/docs/product-restructure/ACCESS_MODEL.md is the spec.
+  // AI Studio — checked by AI Studio itself, never by this API; the
+  // catalogue is AI_Studio/src/platform/auth/permissions.ts.
   AI_STUDIO_ACCESS: 'ai_studio.access',
   AI_STUDIO_PROJECT_CREATE: 'ai_studio.project.create',
   AI_STUDIO_PROJECT_SETTINGS: 'ai_studio.project.settings',

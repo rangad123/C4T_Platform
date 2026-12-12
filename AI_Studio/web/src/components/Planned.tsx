@@ -3,7 +3,7 @@ import { Badge } from "./ui";
 
 /**
  * A place or section whose backend is not built yet (decision D-28: the new navigation is reviewable before its data exists).
- * It says what will be here, which phase of docs/product-restructure/IMPLEMENTATION_ROADMAP.md builds it, and what to use until
+ * It says what will be here, which phase builds it, and what to use until
  * then. It never shows invented data: a reviewer must not mistake a plan for a working feature.
  */
 export function Planned({ title, phase, will, today, testId }: { title: string; phase: string; will: string[]; today?: ReactNode; testId?: string }) {

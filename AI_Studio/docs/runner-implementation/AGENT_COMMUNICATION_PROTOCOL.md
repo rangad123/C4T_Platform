@@ -322,7 +322,7 @@ There is no push channel. Each signal rides on an answer.
 
 ## 8. Requested event names and the real messages
 
-The event names from the requirements (R7 in `archive/CURRENT_STATE_AUDIT.md`), mapped to what exists.
+The event names from the requirements, mapped to what exists.
 
 | Requested name | Direction | Protocol 1 (built) | Protocol 2 (built) |
 |---|---|---|---|

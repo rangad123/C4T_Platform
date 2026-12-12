@@ -36,7 +36,7 @@ Per test: 1, 2, 3, 7, 8, 9, 10. Per suite: 4, 5, 6, and suite-level versions of 
 ## Limits
 
 - Weights in dimension 3 are a fixed, documented table, not a measurement; the deliberate-fault result is the empirical part, and it only
-  injects blunt faults today (see `TEST_GENERATION_QUALITY_AUDIT.md` §4.7).
+  injects blunt faults today.
 - Links to rules and workflows come from the intelligence model, which the generation pipeline does not fill yet (Phase 2); until then
   dimensions 1, 2, 4, 5 and 6 are mostly "not measurable".
 - The input classes are lexical; they say what was typed, not whether it was the right boundary for that field.

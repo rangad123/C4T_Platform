@@ -4,7 +4,7 @@ How AI Studio runs tests on a runner: a light program on a person's own computer
 
 A "built" statement means the code exists. It does not mean it was run on a real Windows or Mac computer: `MANUAL_VERIFICATION.md` covers that.
 
-Related documents in this folder: `AGENT_COMMUNICATION_PROTOCOL.md` (every message), `JOB_EXECUTION_LIFECYCLE.md` (job states and failures), `SECURITY_DESIGN.md` (threats and controls), `MANUAL_VERIFICATION.md`. The round-by-round plan, audit and progress notes are history, in `archive/`.
+Related documents in this folder: `AGENT_COMMUNICATION_PROTOCOL.md` (every message), `JOB_EXECUTION_LIFECYCLE.md` (job states and failures), `SECURITY_DESIGN.md` (threats and controls), `MANUAL_VERIFICATION.md`.
 
 ## The goal in one paragraph
 

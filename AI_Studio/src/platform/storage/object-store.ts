@@ -2,7 +2,7 @@
  * Where the platform keeps its files: generated scripts, run evidence, runner task files, apps, test files and restored backups.
  *
  * Callers name a file by its key, the same relative path the database already stores (`<projectId>/_artifacts/<job>/shot.png`), so moving
- * to object storage needs no rewrite of rows: today's path becomes the object key (docs/product-restructure/POSTGRES_S3_MIGRATION.md §4).
+ * to object storage needs no rewrite of rows: today's path becomes the object key.
  * Keys are relative, use forward slashes only, and are checked here: nothing outside the store can be named.
  *
  * `LocalDiskStore` keeps today's layout under DATA_DIR/generated-tests. An S3 store (M4) implements the same interface, which is why it has
