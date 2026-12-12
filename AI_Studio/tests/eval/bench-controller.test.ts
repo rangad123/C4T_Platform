@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { LlmClient } from "../../src/engine/llm/provider.js";
+import { AnswerSchema as CasesAnswerSchema } from "../../src/engine/manual/generate.js";
 import type { BenchApp } from "../../src/eval/bench/apps.js";
 import { benchMain, onlyOptions, startPlatform, withoutOptions } from "../../src/eval/bench/cli.js";
 import { verifyBaseline } from "../../src/eval/bench/record.js";
@@ -57,9 +58,12 @@ const scripted: LlmClient = {
     model: undefined as never,
     usage: { inputTokens: 0, outputTokens: 0 },
     text: async () => "",
-    object: (async (args: { system: string; prompt: string }) => {
+    object: (async (args: { system: string; prompt: string; schema: unknown }) => {
         llmCalls.push(`${args.system}\n${args.prompt}`);
-        if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+        // Planning answers at once: the understanding call before it is the one that reaches a cap of 1, and the platform turns the stop
+        // into an abort at its next lease tick (every 5 seconds, job-runner.ts), which must not fall before the plan is saved.
+        if (delayMs && !/planning a web test suite/.test(args.system)) await new Promise((r) => setTimeout(r, delayMs));
+        if (args.schema === CasesAnswerSchema) return { cases: [...args.prompt.matchAll(/^Reference: (.+)$/gm)].map((m) => ({ requirement: m[1]!, title: `Verify ${m[1]}`, priority: "high", type: "manual", steps: [{ action: "Follow the requirement", expected: "It holds" }] })) };
         if (/analysing a web application/.test(args.system)) return { siteType: "ecommerce", purpose: "A small shop", features: ["Shop"], pagePurposes: [], journeys: [], authenticationMechanisms: [] };
         return { scenarios: [] };
     }) as LlmClient["object"],

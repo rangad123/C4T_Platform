@@ -28,7 +28,7 @@ import { BENCH_APPS, BenchAppHost, benchApp, type BenchApp } from "../apps.js";
 import { CATALOGUE_FILE, loadCatalogue, type Catalogue } from "../catalogue.js";
 import { loadPrices } from "../cost.js";
 import { MAX_TEXT } from "../../../platform/cases/requirement-store.js";
-import { AppAnalysis, gatherAnalysisInputs, REQUIREMENTS_REF, type AnalysisResult } from "../../../platform/knowledge/app-analysis.js";
+import { AppAnalysis, gatherAnalysisInputs, REQUIREMENTS_REF, sourceReuseOn, type AnalysisResult } from "../../../platform/knowledge/app-analysis.js";
 import type { Platform } from "../../../platform/bootstrap.js";
 import { usageStoreFor } from "../../../platform/ai/usage-store.js";
 import { JobMeter } from "../../../engine/llm/metered.js";
@@ -270,7 +270,7 @@ function analyserOf(p: Platform): (projectId: string) => Promise<AnalysisResult>
         const meter = usable ? new JobMeter({ backend: usageStoreFor(p.db, p.config), jobId: `analysis-${randomUUID()}`, projectId }) : undefined;
         try {
             const inputs = await gatherAnalysisInputs(p, projectId);
-            return await new AppAnalysis({ sql: p.sql, store: p.store }).run(projectId, inputs, meter ? { llm: meter.wrap(p.llm) } : { noAi: "no AI model is set up for this work." });
+            return await new AppAnalysis({ sql: p.sql, store: p.store, sourceReuse: sourceReuseOn(p.config) }).run(projectId, inputs, meter ? { llm: meter.wrap(p.llm) } : { noAi: "no AI model is set up for this work." });
         } finally {
             meter?.finish();
         }

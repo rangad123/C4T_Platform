@@ -3,7 +3,8 @@
  *
  * Each source (the exploration's pages and traffic, the page text, the OpenAPI document, requirements, existing tests, uploaded schema
  * files, artefacts in imported repositories) becomes a fragment (engine/intel/fragment.ts). A source whose fingerprint has not changed
- * since it was last processed is not processed again: its last fragment, kept in the object store, is used. Fragments meet only in
+ * since it was last processed is not processed again: its last fragment, kept in the object store, is used (unless LLM_SOURCE_REUSE is off:
+ * then every source is read again, unchanged pages and repositories too). Fragments meet only in
  * merge.ts; decisions people made about rules are carried forward by fingerprint (carry-forward.ts); a version is stored only when the
  * merged model changed.
  *
@@ -29,6 +30,7 @@ import { findRepoArtefacts, type RepoArtefacts } from "../../engine/intel/source
 import { parseRepoUrl } from "../../engine/gitimport/url.js";
 import type { Reach } from "../../engine/identity/access.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
+import { envSwitch } from "../../engine/llm/without-ai.js";
 import type { AppModel as UnderstandingModel } from "../../engine/understanding/app-model.js";
 import { HIDDEN, redactText } from "../../shared/redact-text.js";
 import { hideSecretLines, hideSecrets } from "../../engine/intel/sources/hide-secrets.js";
@@ -175,13 +177,16 @@ interface IndexEntry {
     text: string;
 }
 
+/** The server's switch for reusing unchanged sources (LLM_SOURCE_REUSE): on unless it says off. */
+export const sourceReuseOn = (cfg: Partial<Pick<Platform["config"], "LLM_SOURCE_REUSE">> | undefined): boolean => envSwitch(cfg?.LLM_SOURCE_REUSE);
+
 export class AppAnalysis {
     private readonly intel: AppIntelStore;
     private readonly now: () => string;
     private readonly processorVersion: number;
 
-    /** `processorVersion`: INTEL_PROCESSOR_VERSION unless a test says otherwise. */
-    constructor(private readonly d: { sql: Sql; store: ObjectStore; now?: () => string; processorVersion?: number }) {
+    /** `processorVersion`: INTEL_PROCESSOR_VERSION unless a test says otherwise. `sourceReuse`: false reads unchanged sources again (sourceReuseOn). */
+    constructor(private readonly d: { sql: Sql; store: ObjectStore; now?: () => string; processorVersion?: number; sourceReuse?: boolean }) {
         this.now = d.now ?? (() => new Date().toISOString());
         this.intel = new AppIntelStore(d.sql, this.now);
         this.processorVersion = d.processorVersion ?? INTEL_PROCESSOR_VERSION;
@@ -266,7 +271,7 @@ export class AppAnalysis {
             // Pages whose text was read by an older processor are read again.
             const pagesRow = rowOf.get(keyOf("exploration", pagesRefOf(e.ref)));
             const current = !pagesRow || this.tag(pagesRow.fingerprint) === pagesRow.fingerprint;
-            const unchanged = new Set(before && current ? before.model.pages.filter((p) => docs.get(p.path) === fingerprintJson(pageDocument(p))).map((p) => p.path) : []);
+            const unchanged = new Set(before && current && this.d.sourceReuse !== false ? before.model.pages.filter((p) => docs.get(p.path) === fingerprintJson(pageDocument(p))).map((p) => p.path) : []);
             const ref = pagesRefOf(e.ref);
             ai.push((known) => ({
                 kind: "exploration",
@@ -283,7 +288,7 @@ export class AppAnalysis {
             const ref = a.ref.slice(0, 500);
             const row = rowOf.get(keyOf("openapi", ref));
             // Validators are sent only when "not modified" can reuse something: this processor's fragment of the stored fingerprint.
-            const reusable = row && row.status === "processed" && row.fingerprint && this.tag(row.fingerprint) === row.fingerprint && previous.has(keyOf("openapi", ref));
+            const reusable = this.d.sourceReuse !== false && row && row.status === "processed" && row.fingerprint && this.tag(row.fingerprint) === row.fingerprint && previous.has(keyOf("openapi", ref));
             let text: string | undefined;
             let error: string | undefined;
             let fingerprint = "";
@@ -332,7 +337,7 @@ export class AppAnalysis {
             const row = rowOf.get(keyOf("repository", ref));
             const index = row ? await this.readIndex(projectId, row.id) : undefined;
             const last = previous.get(keyOf("repository", ref));
-            if (row && row.fingerprint === this.tag(fp) && row.status === "processed" && index && last && index.every((x) => previous.has(keyOf(x.kind, x.ref)))) {
+            if (this.d.sourceReuse !== false && row && row.fingerprint === this.tag(fp) && row.status === "processed" && index && last && index.every((x) => previous.has(keyOf(x.kind, x.ref)))) {
                 unchangedRepos.push({ row, fragment: last, entries: index });
                 continue;
             }
@@ -420,7 +425,7 @@ export class AppAnalysis {
             kept.add(k);
             const row = rowOf.get(k);
             const last = previous.get(k);
-            if (row && last && row.status === "processed" && row.fingerprint === u.fingerprint && u.fingerprint) return last;
+            if (this.d.sourceReuse !== false && row && last && row.status === "processed" && row.fingerprint === u.fingerprint && u.fingerprint) return last;
             if (u.carried) {
                 processed.push({ unit: u, fragment: u.carried });
                 return u.carried;
@@ -766,7 +771,7 @@ export async function startAnalysis(p: Pick<Platform, "db" | "sql" | "repo" | "c
                 // The AI response cache sits outside the meter, as for a job: a kept answer is no model call (llm-response-cache.ts).
                 const cache = meter ? personResponseCache(p, { projectId, ai, llm, purposeId, secrets: inputs.secrets }) : null;
                 const client = meter ? (cache ? cache.wrap(llm, (c) => meter.wrap(c)) : meter.wrap(llm)) : undefined;
-                return await new AppAnalysis({ sql: p.sql, store: p.store, now }).run(projectId, inputs, { ...(client ? { llm: client } : { noAi }), signal, createdBy: ownerId });
+                return await new AppAnalysis({ sql: p.sql, store: p.store, now, sourceReuse: sourceReuseOn(p.config) }).run(projectId, inputs, { ...(client ? { llm: client } : { noAi }), signal, createdBy: ownerId });
             } finally {
                 meter?.finish();
                 await note.end();
@@ -870,7 +875,7 @@ export async function analyseAfterExploration(
         0,
         async (signal) => {
             const inputs = await gatherAnalysisInputs({ db: p.repo.db, sql: p.sql, repo: p.repo, config: p.config }, projectId, { signal, fetchText: o.fetchText });
-            return new AppAnalysis({ sql: p.sql, store: p.store, now }).run(projectId, inputs, { ...(o.llm ? { llm: o.llm } : { noAi: o.noAi }), signal, createdBy: o.createdBy ?? null });
+            return new AppAnalysis({ sql: p.sql, store: p.store, now, sourceReuse: sourceReuseOn(p.config) }).run(projectId, inputs, { ...(o.llm ? { llm: o.llm } : { noAi: o.noAi }), signal, createdBy: o.createdBy ?? null });
         },
         now,
     );

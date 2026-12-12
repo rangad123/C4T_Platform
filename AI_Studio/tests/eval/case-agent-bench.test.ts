@@ -49,7 +49,10 @@ const call = async (method: "GET" | "POST", url: string, payload?: unknown) => {
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// The scripted model: no rules or journeys of its own; the planner gets one test case per requirement id shown in its prompt.
+// The scripted model: no rules or journeys of its own; the planner gets one test case per requirement id shown in its prompt, titled
+// with the requirement's own text (a title of the id alone, "Requirement 1.2 holds", is the planner's duplicate of "Requirement 2.1 holds").
+// So every requirement gets a planned case, and none is left for the requirements writer (planner.ts writeUnmappedRequirements), which
+// this model does not answer: a requirement left over fails the run.
 const scripted: LlmClient = {
     modelName: "scripted",
     model: undefined as never,
@@ -61,10 +64,10 @@ const scripted: LlmClient = {
         if (/analysing a web application/.test(system)) return { siteType: "other", purpose: "A bench app", features: [], pagePurposes: [], journeys: [], authenticationMechanisms: [] };
         if (prompt.includes("Already covered by the plan")) return { scenarios: [] };
         const block = /<<<REQUIREMENTS([\s\S]*?)REQUIREMENTS>>>/.exec(prompt)?.[1] ?? "";
-        const ids = [...block.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1]!);
+        const reqs = [...block.matchAll(/^- \[([^\]]+)\] (?:\([^)]*\) )?(.*)$/gm)];
         return {
-            scenarios: ids.map((id, i) =>
-                ScenarioSchema.omit({ scenarioId: true }).parse({ title: `Requirement ${id} holds`, description: `Check requirement ${id}`, category: "Requirements", priority: "high", startPath: START_PATHS[i % START_PATHS.length], requirements: [id], expectedResults: [`Requirement ${id} holds`] }),
+            scenarios: reqs.map(([, id, text], i) =>
+                ScenarioSchema.omit({ scenarioId: true }).parse({ title: `Requirement ${id}: ${text!.slice(0, 120)}`, description: `Check requirement ${id}`, category: "Requirements", priority: "high", startPath: START_PATHS[i % START_PATHS.length], requirements: [id], expectedResults: [`Requirement ${id} holds`] }),
             ),
         };
     }) as LlmClient["object"],
@@ -90,7 +93,8 @@ afterAll(async () => {
 });
 
 async function explore(pid: string, url: string, credentials: { username: string; password: string }): Promise<string> {
-    const r = await call("POST", `/api/projects/${pid}/test-generation`, { url, maxPages: 20, targets: ["web"], credentials });
+    // Room for a case per requirement: bench-shop's document has 63 numbered lines, more than the default level's 50 scenarios.
+    const r = await call("POST", `/api/projects/${pid}/test-generation`, { url, maxPages: 20, maxScenarios: 100, targets: ["web"], credentials });
     expect(r.status, JSON.stringify(r.body)).toBe(202);
     expect(r.body.plan).toBe(true);
     let job: any;
@@ -159,7 +163,13 @@ describe.each(BENCH_APPS.map((a, i) => [a.id, a, PORT + i] as const))("the Test 
         for (const r of rows) {
             expect(r[2]).toBe("Automated");
             expect(r[6] ?? "").toBe("");
-            for (const ref of r[8]!.split(/,\s*/)) expect(lines.has(ref), `workbook row ${r[0]} cites ${ref}`).toBe(true);
+            // Each cited requirement on a line of its own with its title (`1.2: <title>`, workbook.ts requirementCell): a numbered line of the
+            // document and the title it was imported with (its first 200 characters, trimmed as stored).
+            for (const named of r[8]!.split("\n")) {
+                const at = named.indexOf(": ");
+                expect(at, `workbook row ${r[0]} cites ${named}`).toBeGreaterThan(0);
+                expect(lines.get(named.slice(0, at))?.slice(0, 200).trim(), `workbook row ${r[0]} cites ${named}`).toBe(named.slice(at + 2));
+            }
         }
         const code = await call("POST", "/api/projects", { name: `Code ${id}`, platforms: ["web"], testingModes: ["code"] });
         expect(code.status, JSON.stringify(code.body)).toBe(201);

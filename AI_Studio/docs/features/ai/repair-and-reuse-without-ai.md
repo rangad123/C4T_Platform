@@ -67,6 +67,7 @@ Explore page has no switch for it), or switch the saving off.
 |---|---|---|---|
 | Repair without AI first | `LLM_DETERMINISTIC_REPAIR` (`false`/`off`/`0`/`no` = off) | "Repair without AI first" | on |
 | Exploration reuse | `LLM_EXPLORATION_REUSE` | "Reuse what was understood about unchanged pages" | on |
+| Source reuse (app analysis) | `LLM_SOURCE_REUSE`: off = every source (document, OpenAPI, page, repository) is read again, unchanged ones too | none | on |
 
 A choice saved in Settings wins over the environment (API: `GET/PUT /api/llm/without-ai` `{ deterministicRepair?, explorationReuse? }`,
 `true`/`false`/`null` = follow the environment again; viewer reads, owner changes). Read when the work starts (a change applies to the

@@ -103,6 +103,8 @@ const EnvSchema = z.object({
     LLM_EXPLORATION_REUSE: z.string().optional(),
     /** The AI response cache (platform/ai/llm-response-cache.ts): an allowed reading call asked again with the same bytes gets the stored answer. On unless "false"/"off"/"0". */
     LLM_RESPONSE_CACHE: z.string().optional(),
+    /** Reuse of unchanged knowledge sources (platform/knowledge/app-analysis.ts): a source, page or repository whose fingerprint did not change since it was last read is not read again. On unless "false"/"off"/"0". */
+    LLM_SOURCE_REUSE: z.string().optional(),
     /**
      * Fast model for routine steps (docs/features/ai/model-routing.md): `[provider:]model`; empty = the main model does everything (as before).
      * A value saved in Settings wins. LLM_MODEL_FAST_IMAGES=true lets calls with images use it too. Plain strings, read by engine/llm/routing.ts.

@@ -19,6 +19,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT, type Config } from "../../src/config.js";
 import { ExtractionAnswerSchema } from "../../src/engine/intel/extract/rules.js";
+import { AnswerSchema as CasesAnswerSchema } from "../../src/engine/manual/generate.js";
 import type { LlmClient } from "../../src/engine/llm/provider.js";
 import { bootstrap, type Platform } from "../../src/platform/bootstrap.js";
 import { startHeartbeat } from "../../src/platform/ops/heartbeat.js";
@@ -46,7 +47,8 @@ const scriptedFor = (config: Config): LlmClient => {
         model: undefined as never,
         usage: { inputTokens: 0, outputTokens: 0 },
         text: async () => "",
-        object: (async (args: { system: string; schema: unknown }) => {
+        object: (async (args: { system: string; prompt: string; schema: unknown }) => {
+        if (args.schema === CasesAnswerSchema) return { cases: [...args.prompt.matchAll(/^Reference: (.+)$/gm)].map((m) => ({ requirement: m[1]!, title: `Verify ${m[1]}`, priority: "high", type: "manual", steps: [{ action: "Follow the requirement", expected: "It holds" }] })) };
             const extraction = args.schema === ExtractionAnswerSchema;
             calls.push({ side, extraction });
             if (extraction) return { rules: [], workflows: [], roles: [], transitions: [], entities: [] };

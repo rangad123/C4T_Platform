@@ -13,6 +13,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Config } from "../../src/config.js";
 import { ExtractionAnswerSchema } from "../../src/engine/intel/extract/rules.js";
+import { AnswerSchema as CasesAnswerSchema } from "../../src/engine/manual/generate.js";
 import { NormalisedSchema } from "../../src/engine/requirements/parse.js";
 import type { LlmClient } from "../../src/engine/llm/provider.js";
 import { benchMain } from "../../src/eval/bench/cli.js";
@@ -35,8 +36,9 @@ const scriptedFor = (config: Config): LlmClient => {
         model: undefined as never,
         usage: { inputTokens: 0, outputTokens: 0 },
         text: async () => "",
-        object: (async (args: { system: string; schema: unknown }) => {
+        object: (async (args: { system: string; prompt: string; schema: unknown }) => {
             calls.push(arm);
+            if (args.schema === CasesAnswerSchema) return { cases: [...args.prompt.matchAll(/^Reference: (.+)$/gm)].map((m) => ({ requirement: m[1]!, title: `Verify ${m[1]}`, priority: "high", type: "manual", steps: [{ action: "Follow the requirement", expected: "It holds" }] })) };
             if (args.schema === ExtractionAnswerSchema) return { rules: [], workflows: [], roles: [], transitions: [], entities: [] };
             if (args.schema === NormalisedSchema) return { requirements: [] };
             if (/analysing a web application/.test(args.system)) return { siteType: "ecommerce", purpose: "A small shop", features: [], pagePurposes: [], journeys: [], authenticationMechanisms: [] };
@@ -89,7 +91,7 @@ describe("before anything starts", () => {
     });
 
     it("the off arm switches every saving off and explores its repeat as new; the on arm switches them on", () => {
-        expect(ARMS.off.env).toEqual({ LLM_PROMPT_CACHE: "false", LLM_EXPLORATION_REUSE: "false", LLM_RESPONSE_CACHE: "false" });
+        expect(ARMS.off.env).toEqual({ LLM_PROMPT_CACHE: "false", LLM_EXPLORATION_REUSE: "false", LLM_RESPONSE_CACHE: "false", LLM_SOURCE_REUSE: "false" });
         expect(ARMS.off.repeat).toEqual({ fullExploration: true, useMemory: false, responseCache: false });
         expect(Object.keys(ARMS.on.env).sort()).toEqual(Object.keys(ARMS.off.env).sort());
         expect(Object.values(ARMS.on.env).every((v) => v === "true")).toBe(true);
@@ -161,9 +163,11 @@ describe("a scripted series", () => {
         expect(off.repeat.reuse.pagesVisited).toBeGreaterThan(1);
         expect(off.repeat.reuse.routeReuse ?? 0).toBe(0);
         expect(off.repeat.reuse.pagesReused).toBeNull();
-        // The AI response cache: the on arm's repeat run asked the model less, answering the same questions from the cold run's answers;
-        // the off arm's kept and used none. Nothing was lost for it.
-        expect(on.repeat.cachedCalls).toBeGreaterThan(0);
+        // The AI response cache: a cold run and one repeat share no question it may answer. The project's requirements are read without AI
+        // (4425e0e8), unchanged sources are not read again (app-analysis.ts), and the repeat's understanding prompt carries the reuse lines
+        // the cold one did not. The cache's first answer comes one run later (tests/eval/response-cache-repeat.test.ts). The off arm keeps
+        // and uses none, and reads every source again (LLM_SOURCE_REUSE off), so the on arm's repeat asks the model less. Nothing was lost.
+        expect(on.repeat.cachedCalls).toBe(0);
         expect(off.cold.cachedCalls + off.repeat.cachedCalls).toBe(0);
         expect(on.repeat.aiCalls).toBeLessThan(off.repeat.aiCalls);
         expect(on.repeat.pages).toBeGreaterThanOrEqual(off.repeat.pages);

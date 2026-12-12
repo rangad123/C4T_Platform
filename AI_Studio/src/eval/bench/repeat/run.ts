@@ -46,9 +46,9 @@ import { buildRepeatReport, renderRepeatMd, type Arm, type RepeatTrial, type Run
  * response cache, retrieval) adds its switch here, so the off arm keeps measuring everything off.
  */
 export const ARMS: Record<Arm, { env: Record<string, string>; repeat: Record<string, unknown> }> = {
-    on: { env: { LLM_PROMPT_CACHE: "true", LLM_EXPLORATION_REUSE: "true", LLM_RESPONSE_CACHE: "true" }, repeat: {} },
+    on: { env: { LLM_PROMPT_CACHE: "true", LLM_EXPLORATION_REUSE: "true", LLM_RESPONSE_CACHE: "true", LLM_SOURCE_REUSE: "true" }, repeat: {} },
     // Site memory is left out of the off arm's repeat as well: it explores as if the application were new.
-    off: { env: { LLM_PROMPT_CACHE: "false", LLM_EXPLORATION_REUSE: "false", LLM_RESPONSE_CACHE: "false" }, repeat: { fullExploration: true, useMemory: false, responseCache: false } },
+    off: { env: { LLM_PROMPT_CACHE: "false", LLM_EXPLORATION_REUSE: "false", LLM_RESPONSE_CACHE: "false", LLM_SOURCE_REUSE: "false" }, repeat: { fullExploration: true, useMemory: false, responseCache: false } },
 };
 
 /** Events that say a run reused something (site memory, unchanged pages, probes, cached answers). */

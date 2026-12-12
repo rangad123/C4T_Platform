@@ -9,7 +9,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
 import type { AppModel as UnderstandingModel, PageModel } from "../../../src/engine/understanding/app-model.js";
-import { AppAnalysis, redactFragment, type AnalysisInputs } from "../../../src/platform/knowledge/app-analysis.js";
+import { AppAnalysis, redactFragment, sourceReuseOn, type AnalysisInputs } from "../../../src/platform/knowledge/app-analysis.js";
 import { merge } from "../../../src/engine/intel/merge.js";
 import { AppModelSchema } from "../../../src/engine/intel/model.js";
 import { fragmentFromExploration } from "../../../src/engine/intel/from-exploration.js";
@@ -145,6 +145,17 @@ describe("analysing again", () => {
         expect(r).toMatchObject({ changed: false, version: null });
         expect(llm.prompts).toEqual([]);
         expect((await intel.versions(PID)).length).toBe(1);
+    });
+
+    it("with source reuse off (LLM_SOURCE_REUSE) reads every unchanged source again, pages too", async () => {
+        const first = scripted();
+        await analysis.run(PID, inputs(), { llm: first });
+        expect(sourceReuseOn({ LLM_SOURCE_REUSE: "off" })).toBe(false);
+        expect(sourceReuseOn({})).toBe(true);
+        const llm = scripted();
+        await new AppAnalysis({ sql: db.sql, store: objects, now: () => at, sourceReuse: sourceReuseOn({ LLM_SOURCE_REUSE: "off" }) }).run(PID, inputs(), { llm });
+        expect(llm.prompts.length).toBeGreaterThan(0);
+        expect([...llm.prompts].sort()).toEqual([...first.prompts].sort());
     });
 
     it("re-reads only the source that changed, and carries every decision and every other source's rules", async () => {
