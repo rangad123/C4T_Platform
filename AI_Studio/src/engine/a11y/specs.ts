@@ -9,7 +9,7 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { PAGE_END } from "../web/checks.js";
-import { signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
+import { savedSignInTags, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, WCAG_TAGS, type A11yImpact } from "./audit.js";
 import { A11Y_KEYBOARD_TAG } from "./keyboard.js";
 
@@ -199,7 +199,7 @@ export function generateSignedInA11ySpecs(plan: SignedInPlan, opts: { threshold?
                 priority: p.priority,
                 preconditions: signedInPreconditions(account),
                 steps: signedInPageSteps(account, plan.form, p.path, anon.steps.slice(1)),
-                tags: [...anon.tags, "signed-in"],
+                tags: [...anon.tags, "signed-in", ...savedSignInTags(account)],
             };
         }),
     );

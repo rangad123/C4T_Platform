@@ -68,7 +68,9 @@ function stepsCell(c: CaseOutcomeCase): string {
         .join("\n");
 }
 
-const dataCell = (c: CaseOutcomeCase): string => (c.testData ?? []).map((d) => `${word(d.kind)}: ${oneLine(d.field)} = ${d.missing ? MISSING_VALUE : oneLine(d.value) || EMPTY_VALUE}`).join("\n");
+/** A case's test data, one value per line as `Kind: field = value` (the workbook's Test data cell; a script's description, scripts.ts). */
+export const dataLines = (data: CaseOutcomeCase["testData"]): string[] => (data ?? []).map((d) => `${word(d.kind)}: ${oneLine(d.field)} = ${d.missing ? MISSING_VALUE : oneLine(d.value) || EMPTY_VALUE}`);
+const dataCell = (c: CaseOutcomeCase): string => dataLines(c.testData).join("\n");
 
 /**
  * The requirements a Requirement cell names: `REF: title` lines (this version's workbook) or references alone, one or comma-separated
@@ -130,7 +132,7 @@ export function manualCaseWorkbook(cases: readonly ManualCase[], records: Readon
         missing: [],
         pages: pages.map((path) => ({ path, url: "", title: "", purpose: "" })),
         tree: pages.map((node) => ({ node, parent: null, page: node, title: "", cases: 0 })),
-        cases: cases.map((c) => ({ id: c.ref, title: c.title, type: c.automation, priority: c.priority, page: c.page, preconditions: c.preconditions, steps: c.steps, expected: c.expected.split("\n"), requirement: linkedCell(c, records) })),
+        cases: cases.map((c) => ({ id: c.ref, title: c.title, type: c.automation, priority: c.priority, page: c.page, preconditions: c.preconditions, steps: c.steps, expected: c.expected.split("\n"), requirement: linkedCell(c, records), testData: c.testData })),
     });
 }
 

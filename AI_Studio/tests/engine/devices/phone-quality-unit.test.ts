@@ -280,12 +280,20 @@ function tinyAdb(out: string, code = 0): Adb {
 
 describe("what adb says", () => {
     it("a refused install names Android's reason and what to do, also when adb exits with an error", async () => {
-        const out = "Performing Streamed Install\nadb: failed to install /data/projects/p1/_apps/app.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.example.shop signatures do not match newer version; ignoring!]\n";
+        const out = "Performing Streamed Install\nadb: failed to install /data/projects/p1/_apps/app.apk: Failure [INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries, res=-113]\n";
         for (const code of [1, 0]) {
             const e = await tinyAdb(out, code).install("/data/app.apk").then(() => undefined, (x: unknown) => x as Error);
-            expect(e?.message).toBe("The app file could not be installed on the phone (INSTALL_FAILED_UPDATE_INCOMPATIBLE). A copy of the app signed with another key is already on the phone. Uninstall it from the phone, then try again.");
+            expect(e?.message).toBe("The app file could not be installed on the phone (INSTALL_FAILED_NO_MATCHING_ABIS). The app file has no native code for this phone's processor. Upload a build made for it, for example a universal APK.");
         }
         await expect(tinyAdb("Performing Streamed Install\nSuccess\n").install("/data/app.apk")).resolves.toBeUndefined();
+    });
+
+    it("the phone's own copy of the app (another signing key, or a newer version) is kept with a warning, never an uninstall", async () => {
+        const incompatible = "Performing Streamed Install\nadb: failed to install /data/app.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.example.shop signatures do not match newer version; ignoring!]\n";
+        for (const code of [1, 0]) {
+            expect(await tinyAdb(incompatible, code).install("/data/app.apk")).toBe("The uploaded app file was not installed, because the phone has a copy of the app signed with another key (INSTALL_FAILED_UPDATE_INCOMPATIBLE). This run uses the app already on the phone.");
+        }
+        expect(await tinyAdb("adb: failed to install /data/app.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\n", 1).install("/data/app.apk")).toBe("The uploaded app file was not installed, because the phone has a newer version of the app (INSTALL_FAILED_VERSION_DOWNGRADE). This run uses the app already on the phone.");
     });
 
     it("the screen density is the one in use (Display size, a lower resolution), not the factory value", async () => {

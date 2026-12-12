@@ -2,8 +2,8 @@
  * P1-#1: a candidate finding is the same finding by stable facts (objective, page, source, the check), never by the model's wording, so a
  * reworded scenario title lands on the stored row and keeps its "Not a bug" verdict. Migration 83: a database at 82 opens to 83, each
  * finding whose stored facts allow it gets the new fingerprint, findings of a project that now share one become one (the strongest
- * verdict stays, seen counts add up, history kept); the rest keep their old fingerprint, as do observed-only findings with no failed
- * request or console error (their page alone does not make them one). Opening again re-runs nothing.
+ * verdict stays, a confirmed one over Not a bug, seen counts add up, history kept); the rest keep their old fingerprint, as do
+ * observed-only findings with no failed request or console error (their page alone does not make them one). Opening again re-runs nothing.
  */
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -157,5 +157,33 @@ describe("migration 83", () => {
         const again = new Db(file);
         expect(again.all("SELECT version FROM schema_version WHERE version = 83")).toHaveLength(1);
         again.close();
+    });
+
+    it("keeps the confirmed finding when it merges with a Not a bug one, with both histories", () => {
+        const file = path.join(dir, "confirmed.db");
+        createDatabaseAtVersion(file, 82);
+        const t = (h: number) => `2026-12-01T${String(10 + h).padStart(2, "0")}:00:00.000Z`;
+        const OBJ5 = { id: "OBJ-5555666677778888", kind: "rule" as const, source: "R-TAX" };
+        // The Not a bug row was found first; a later wording of the same rule finding was confirmed.
+        const nab = finding({ objective: OBJ5, source: "R-TAX", title: "Tax line" });
+        const conf = finding({ objective: OBJ5, source: "R-TAX", title: "VAT is added" });
+        {
+            const raw = new (createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")).DatabaseSync(file);
+            raw.exec(`INSERT INTO users (id, email, name, created_at) VALUES ('u1', 'a@example.test', 'A', '${t(0)}')`);
+            raw.exec(`INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES ('p1', 'u1', 'p1', '${t(0)}', '${t(0)}')`);
+            const put = raw.prepare(
+                "INSERT INTO candidate_findings (id, project_id, fingerprint, status, confidence, capture, finding_json, seen_count, first_seen_at, last_seen_at, created_at, updated_at, state) VALUES (?, 'p1', ?, 'candidate', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            );
+            put.run("n", nab.fingerprint, nab.confidence, nab.capture, JSON.stringify(nab), 2, t(0), t(1), t(0), t(0), "not_a_bug");
+            put.run("c", conf.fingerprint, conf.confidence, conf.capture, JSON.stringify(conf), 3, t(2), t(3), t(2), t(2), "confirmed");
+            const ev = raw.prepare("INSERT INTO finding_events (id, project_id, finding_id, seq, at, actor, by_kind, from_state, to_state, reason) VALUES (?, 'p1', ?, ?, ?, ?, ?, ?, ?, ?)");
+            ev.run("en1", "n", 1, t(0), "A (u1)", "person", "candidate", "not_a_bug", "Tax is shown on the invoice only.");
+            ev.run("ec1", "c", 1, t(2), "Engine", "engine", "reproduced", "confirmed", null);
+            raw.close();
+        }
+        const db = new Db(file);
+        expect(db.all("SELECT id, state, seen_count, first_seen_at, last_seen_at FROM candidate_findings")).toEqual([{ id: "c", state: "confirmed", seen_count: 5, first_seen_at: t(0), last_seen_at: t(3) }]);
+        expect(db.all("SELECT id, seq FROM finding_events WHERE finding_id = 'c' ORDER BY seq")).toEqual([{ id: "ec1", seq: 1 }, { id: "en1", seq: 2 }]);
+        db.close();
     });
 });

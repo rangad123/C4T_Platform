@@ -2,18 +2,20 @@
  * Map tests to compliance controls and report coverage.
  *
  * Mapping rules follow ai-testing-agent's `ControlMapper` (MIT, Copyright (c) 2026 dannicolau7):
- * a control applies when (1) its method filter, if any, matches, and (2) a path keyword, a tag keyword,
- * or — for controls with no keywords — any test at all matches.
+ * a control applies when (1) its method filter, if any, matches, and (2) a path keyword or a tag keyword matches.
  *
  * Differences from the original, all fixing false positives:
  *  - keywords match whole *words* (with simple plurals), not substrings: upstream tags `/api/catalog`
  *    as audit logging because "log" is inside "catalog", and `/api/comments` as authentication ("me");
  *  - path parameters (`{id}`) are ignored, so `/products/{id}` is not "unique user identification";
  *  - web tests are supported too: their signals come from visited paths, title, area and tags, and
- *    "uses POST/PUT/PATCH" is inferred from steps that submit input.
+ *    "uses POST/PUT/PATCH" is inferred from steps that submit input;
+ *  - the test's type and its security checks count as tag words, so an https check maps to transmission security
+ *    (controls.ts lists the keyword changes).
  * Computed on read from the stored specs, so changing the rules re-maps existing tests with no migration.
  */
 import type { TestSpec } from "../spec/schema.js";
+import { isSecurityCheck } from "../security/checks.js";
 import { CONTROLS, FRAMEWORKS, type Control, type Framework } from "./controls.js";
 
 export { FRAMEWORKS, type Control, type Framework };
@@ -31,10 +33,13 @@ export function words(text: string): Set<string> {
     return out;
 }
 
-/** A keyword like "api-key" matches when all its words are present. */
+/**
+ * A keyword like "api-key" matches when all its words are present. The test's words already hold their singular forms, so "user" matches
+ * "users", while a plural keyword ("logs") matches only the plural: "Log in" is not a log.
+ */
 function keywordMatches(keyword: string, haystack: Set<string>): boolean {
     const parts = keyword.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-    return parts.length > 0 && parts.every((p) => haystack.has(p) || haystack.has(singular(p)));
+    return parts.length > 0 && parts.every((p) => haystack.has(p));
 }
 
 /** What a test exposes to the mapper. */
@@ -46,8 +51,11 @@ export interface TestSignals {
 
 const stripParams = (p: string) => p.replace(/\{[^}]*\}/g, " ").replace(/\{\{[^}]*\}\}/g, " ");
 
-export function signalsOf(spec: Pick<TestSpec, "title" | "category" | "tags" | "steps">): TestSignals {
+type Mappable = Pick<TestSpec, "title" | "category" | "tags" | "steps"> & { type?: TestSpec["type"] };
+
+export function signalsOf(spec: Mappable): TestSignals {
     const paths: string[] = [];
+    const checks: string[] = [];
     const methods = new Set<string>();
     let submitsInput = false;
     for (const s of spec.steps) {
@@ -55,23 +63,23 @@ export function signalsOf(spec: Pick<TestSpec, "title" | "category" | "tags" | "
         else if (s.action === "request") {
             paths.push(stripParams(s.path));
             methods.add(s.method);
-        } else if (s.action === "fill" || s.action === "select" || s.action === "check") submitsInput = true;
+        } else if (s.action === "assertResponse" && isSecurityCheck(s.check)) checks.push(s.check, String(s.expected ?? ""));
+        else if (s.action === "fill" || s.action === "select" || s.action === "check") submitsInput = true;
     }
     if (submitsInput) ["POST", "PUT", "PATCH"].forEach((m) => methods.add(m));
     return {
         pathWords: words(paths.join(" ")),
         // Title words matter most for web tests ("Login fails with an incorrect password").
-        tagWords: words([spec.category, spec.title, ...spec.tags].join(" ")),
+        tagWords: words([spec.category, spec.title, ...spec.tags, spec.type ?? "", ...checks].join(" ")),
         methods,
     };
 }
 
-export function mapControls(spec: Pick<TestSpec, "title" | "category" | "tags" | "steps">, frameworks: readonly Framework[] = FRAMEWORKS): Control[] {
+export function mapControls(spec: Mappable, frameworks: readonly Framework[] = FRAMEWORKS): Control[] {
     const sig = signalsOf(spec);
     return CONTROLS.filter((c) => {
         if (!frameworks.includes(c.framework)) return false;
         if (c.methods.length && ![...sig.methods].some((m) => c.methods.includes(m))) return false;
-        if (c.pathKeywords.length === 0 && c.tagKeywords.length === 0) return true; // applies to everything
         return c.pathKeywords.some((k) => keywordMatches(k, sig.pathWords)) || c.tagKeywords.some((k) => keywordMatches(k, sig.tagWords));
     });
 }
@@ -99,7 +107,7 @@ export interface FrameworkCoverage {
 export interface CoverageInput {
     id: string;
     testKey: string;
-    spec: Pick<TestSpec, "title" | "category" | "tags" | "steps">;
+    spec: Mappable;
     validationStatus: string;
 }
 

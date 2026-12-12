@@ -8,6 +8,7 @@ import { currentActor } from "../auth/actor.js";
 import { JobMeter } from "../../engine/llm/metered.js";
 import { personResponseCache } from "../ai/llm-response-cache.js";
 import { ManualCaseStore } from "./manual-case-store.js";
+import { withOutcomeCoverage } from "./outcome.js";
 import { projectSetupOf } from "../projects/setup.js";
 import { extractDocumentText, REQUIREMENTS_MAX_CHARS, RequirementsDocumentError } from "../../engine/requirements/extract.js";
 import { HttpError } from "../http/http-error.js";
@@ -16,6 +17,7 @@ import {
     candidatesFromText,
     candidatesWithAi,
     COVERAGE_STATES,
+    coverageSummary,
     MAX_LINK_BATCH,
     MAX_REF,
     MAX_REQUIREMENTS,
@@ -131,12 +133,12 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
     app.get("/api/projects/:id/requirements", async (req) => {
         const pid = projectId(req);
         const f = ListQuery.parse(req.query);
-        const all = await store.list(pid);
+        const all = await withOutcomeCoverage(p, pid, await store.list(pid));
         const q = f.q?.trim().toLowerCase();
         const shown = all.filter((r) => (!f.status || r.status === f.status) && (!f.coverage || r.coverage === f.coverage) && (!q || `${r.ref}\n${r.title}\n${r.description}\n${r.acceptanceCriteria}`.toLowerCase().includes(q)));
         // How many written test cases come from each requirement (the generate-cases chooser says so).
         const written = cases.countByRequirement(pid);
-        return { requirements: shown.map((r) => ({ ...r, caseCount: written.get(r.id) ?? 0 })), total: all.length, max: MAX_REQUIREMENTS, summary: await store.summary(pid) };
+        return { requirements: shown.map((r) => ({ ...r, caseCount: written.get(r.id) ?? 0 })), total: all.length, max: MAX_REQUIREMENTS, summary: coverageSummary(all) };
     });
 
     app.post("/api/projects/:id/requirements", async (req, reply) => {
@@ -149,7 +151,10 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
         }
     });
 
-    app.get("/api/projects/:id/requirements/coverage", async (req) => store.summary(projectId(req)));
+    app.get("/api/projects/:id/requirements/coverage", async (req) => {
+        const pid = projectId(req);
+        return coverageSummary(await withOutcomeCoverage(p, pid, await store.list(pid)));
+    });
 
     app.get("/api/projects/:id/requirements/links", async (req) => ({ links: await store.allLinks(projectId(req)) }));
 
@@ -258,7 +263,7 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
 
         // Saved in one transaction that works out the room itself (a case added while the AI wrote counts), leaves out what is already
         // there before counting the room, and the cases of a requirement deleted meanwhile: the other requirements' cases are always kept.
-        const saved = cases.addGenerated(pid, made.map((c) => c.input));
+        const saved = cases.addGenerated(pid, made.map((c) => ({ ...c.input, testData: c.testData })));
         for (const r of chosen) {
             const ids = saved.created.filter((c) => c.requirementId === r.id).map((c) => c.id);
             if (!ids.length) continue;
@@ -289,7 +294,7 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
         const pid = projectId(req);
         const { rid } = req.params as { rid: string };
         const r = await requirement(pid, rid);
-        const [summary] = (await store.list(pid)).filter((x) => x.id === rid);
+        const [summary] = (await withOutcomeCoverage(p, pid, await store.list(pid))).filter((x) => x.id === rid);
         return { ...r, coverage: summary!.coverage, counts: summary!.tests, tests: await store.linkedTests(pid, rid) };
     });
 

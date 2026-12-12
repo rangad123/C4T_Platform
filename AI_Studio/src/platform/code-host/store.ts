@@ -240,4 +240,12 @@ export class CodeHostStore {
         ).changes;
         return Number(changes) === 1;
     }
+
+    /**
+     * Lets a delivery act again (GitHub's Redeliver) when its work failed: the row stays (which pull request has which head), but no longer
+     * holds the delivery id or the body as seen. ':' never appears in a delivery id GitHub sends (webhook.ts DELIVERY_ID).
+     */
+    releaseEvent(projectId: string, deliveryId: string): void {
+        this.db.run("UPDATE pr_events SET delivery_id = delivery_id || ':failed:' || id, body_sha = NULL WHERE project_id = ? AND delivery_id = ?", projectId, deliveryId);
+    }
 }

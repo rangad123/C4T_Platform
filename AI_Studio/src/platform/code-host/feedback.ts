@@ -1,15 +1,21 @@
 /**
  * Results back on the pull request (Phase 6, G2), only when the project's switch is on (code_repos.feedback): the one sticky comment the
- * CLI already writes (cli/github-comment.ts, the same body), and a check on the head commit. Before any run, the comment carries only
+ * CLI already writes (cli/github-comment.ts, the same body), and a check on the head commit after a deploy trigger's run of it
+ * (postRunFeedback). Before any run, the comment carries only
  * the tests chosen for the change (`selection`, code-host/pr-impact.ts) and no check is posted: there is no verdict yet. GitHub lets only GitHub Apps create check
  * runs, so with the connection's personal access token a refused check run falls back to a commit status with the same verdict.
  * Never throws: a refusal or a network problem comes back as a warning without the token.
  */
 import { postStickyComment, type CommentOutcome } from "../../cli/github-comment.js";
-import type { CiReport } from "../../cli/model.js";
+import { categorize, evaluateGate, REPORT_SCHEMA_VERSION, summarize, type CiReport, type CiTest } from "../../cli/model.js";
 import { COMMENT_MARKER, headline, renderMarkdown } from "../../cli/render.js";
+import { redactText } from "../../shared/redact-text.js";
+import type { Platform } from "../bootstrap.js";
 import { trackerRequest, TrackerError } from "../issues/http.js";
-import type { CodeHostStore } from "./store.js";
+import type { RunSummary } from "../quality/trends.js";
+import type { JobRow } from "../repo.js";
+import { SecretBox } from "../secrets/secrets.js";
+import { CodeHostStore } from "./store.js";
 
 const CHECK_NAME = "AI Studio";
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -48,4 +54,53 @@ export async function postPrFeedback(store: CodeHostStore, projectId: string, f:
             }
     }
     return { comment, check };
+}
+
+/**
+ * After a deploy trigger's run whose `commit` is a pull request's head (schedule-services.ts onJobFinished): the run's verdict goes back
+ * to that pull request as the comment and the check. The verdict is the deploy trigger's own: a test that failed or needs review fails
+ * it, quarantined tests decide nothing, and a run that ended in an error fails. Undefined when the run is not of a pull request's head.
+ */
+export async function postRunFeedback(p: Platform, job: JobRow, summary: RunSummary): Promise<FeedbackOutcome | undefined> {
+    const commit = job.options.trigger === "deploy" ? job.options.deploy?.commit?.toLowerCase() : undefined;
+    // A trigger's commit may be the short hash: at least 7 characters of the head commit (as the pull request line matches it, trends.ts).
+    if (!commit || !/^[0-9a-f]{7,64}$/.test(commit)) return undefined;
+    const ev = p.db.get<{ pr: number | string; head_sha: string }>("SELECT pr, head_sha FROM pr_events WHERE project_id = ? AND queued = 'impact' AND head_sha LIKE ? ORDER BY received_at DESC LIMIT 1", job.projectId, `${commit}%`);
+    if (!ev) return undefined;
+    const tests: CiTest[] = summary.results.map((r) => ({
+        id: r.id,
+        testId: r.key,
+        title: r.title,
+        suite: "",
+        kind: "",
+        type: "",
+        priority: "",
+        outcome: r.s === "p" ? "passed" : r.s === "r" ? "finding" : "failed",
+        validation: r.s === "p" ? "VALIDATED" : r.s === "r" ? "NEEDS_REVIEW" : "FAILED_VALIDATION",
+        ...(r.why ? { reason: redactText(r.why, 600) } : {}),
+        ...(r.s === "r" ? { severity: r.sev ?? "medium", category: categorize(r.why) } : {}),
+        ...(r.q ? { quarantine: { reason: "In quarantine: it runs but decides nothing.", expiresAt: "" } } : {}),
+        durationMs: 0,
+        attempts: 1,
+        evidence: [],
+    }));
+    const gate = evaluateGate(tests, "low", true);
+    if (job.status === "FAILED") gate.reasons.push(`The run ended with an error: ${redactText(job.error ?? "unknown error", 300)}`);
+    const passed = gate.reasons.length === 0;
+    const report: CiReport = {
+        schemaVersion: REPORT_SCHEMA_VERSION,
+        tool: { name: "ai-test", version: "platform" },
+        generatedAt: summary.finishedAt,
+        mode: "remote-rerun",
+        target: String(p.repo.getLatestApplicationPublic(job.projectId)?.url ?? "(project's saved address)"),
+        project: { name: String(p.repo.getProject(job.projectId)?.name ?? job.projectId), id: job.projectId },
+        durationMs: summary.durationMs ?? 0,
+        summary: summarize(tests),
+        gate: { ...gate, passed, exitCode: passed ? 0 : 1 },
+        tests,
+    };
+    const store = new CodeHostStore(p.db, new SecretBox(p.config.dataDir, p.config.SECRET_KEY));
+    const out = await postPrFeedback(store, job.projectId, { pr: Number(ev.pr), headSha: ev.head_sha, report });
+    if ("comment" in out && out.check?.posted === false) console.warn(`[code-host] run ${job.id.slice(0, 8)}: ${out.check.warning}`);
+    return out;
 }

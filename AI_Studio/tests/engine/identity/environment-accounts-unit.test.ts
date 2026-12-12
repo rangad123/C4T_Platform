@@ -1,26 +1,48 @@
 /**
- * The project's accounts reach an environment only on the project's own site: the same host or another host under the same
- * site (a staging address). Anywhere else the environment needs its own accounts. A deleted environment takes its reset request with it.
+ * The project's test accounts reach an environment only at exactly the project's address (scheme, host and port; its API address too): a
+ * sibling on a shared host (*.vercel.app) is another customer's site, and a staging host needs its own sign-in. A deleted environment takes
+ * its reset request with it.
  */
 import { describe, expect, it } from "vitest";
 import { Db } from "../../../src/platform/db/db.js";
-import { Repo } from "../../../src/platform/repo.js";
+import { Repo, type JobRow } from "../../../src/platform/repo.js";
 import { SecretBox } from "../../../src/platform/secrets/secrets.js";
-import { projectAccountsReach } from "../../../src/platform/environments/run.js";
+import { prepareEnvironmentRun } from "../../../src/platform/environments/run.js";
 import { EnvironmentStore } from "../../../src/platform/environments/store.js";
 import { ResetHookStore } from "../../../src/platform/environments/test-data-reset-store.js";
 
-describe("which environments get the project's accounts", () => {
-    it("sends them to the project's own site and nowhere else", () => {
-        expect(projectAccountsReach("https://shop.example.com", { baseUrl: "https://staging.shop.example.com", apiBaseUrl: null })).toBe(true);
-        expect(projectAccountsReach("https://shop.example.com", { baseUrl: "https://shop.example.com/eu", apiBaseUrl: null })).toBe(true);
-        expect(projectAccountsReach("https://app.example.co.uk", { baseUrl: "https://staging.example.co.uk", apiBaseUrl: null })).toBe(true);
-        expect(projectAccountsReach("http://127.0.0.1:3000", { baseUrl: "http://127.0.0.1:4000", apiBaseUrl: null })).toBe(true);
-        expect(projectAccountsReach("https://shop.example.com", { baseUrl: "https://shop.example.net", apiBaseUrl: null })).toBe(false);
-        expect(projectAccountsReach("https://app.example.co.uk", { baseUrl: "https://other.co.uk", apiBaseUrl: null })).toBe(false);
-        // every address of the environment must be on the site, its API address too
-        expect(projectAccountsReach("https://shop.example.com", { baseUrl: "https://staging.example.com", apiBaseUrl: "https://api.elsewhere.io" })).toBe(false);
-        expect(projectAccountsReach("not an address", { baseUrl: "https://shop.example.com", apiBaseUrl: null })).toBe(false);
+describe("which environments get the project's test accounts", () => {
+    const config = { dataDir: "", SECRET_KEY: "a-test-secret-key-of-enough-length" };
+    const roles = [{ name: "admin", username: "admin@shop.example", password: "admin-password-1" }];
+    /** Does an environment run at `baseUrl` (and `apiBaseUrl`) get the accounts of a project at `appUrl`? */
+    async function reached(appUrl: string, baseUrl: string, apiBaseUrl?: string): Promise<boolean> {
+        const db = new Db(":memory:");
+        try {
+            const secrets = new SecretBox(config.dataDir, config.SECRET_KEY);
+            const repo = new Repo(db, secrets);
+            const projectId = String(repo.createProject({ name: "P" }).id);
+            new EnvironmentStore(db, secrets).create(projectId, { name: "qa", baseUrl, ...(apiBaseUrl ? { apiBaseUrl } : {}), production: false, useProjectAccounts: true, variables: {} });
+            const job = { projectId, options: { environment: "qa", testIds: [] } } as unknown as JobRow;
+            const prepared = await prepareEnvironmentRun(repo, config, job, { url: appUrl, config: {} }, roles);
+            return (prepared.request.roles ?? []).length > 0;
+        } finally {
+            db.close();
+        }
+    }
+
+    it("sends them to exactly the project's address", async () => {
+        expect(await reached("https://shop.example.com", "https://shop.example.com/eu")).toBe(true);
+        expect(await reached("https://shop.example.com", "https://shop.example.com", "https://shop.example.com/api")).toBe(true);
+    });
+
+    it("never to another customer's site on a shared host, a sibling host or another port", async () => {
+        expect(await reached("https://shop-acme.vercel.app", "https://attacker.vercel.app")).toBe(false);
+        expect(await reached("https://shop-acme.herokuapp.com", "https://attacker.herokuapp.com")).toBe(false);
+        expect(await reached("https://acme.github.io", "https://attacker.github.io")).toBe(false);
+        expect(await reached("https://shop.example.com", "https://staging.shop.example.com")).toBe(false);
+        expect(await reached("http://127.0.0.1:3000", "http://127.0.0.1:4000")).toBe(false);
+        // every address of the environment counts, its API address too
+        expect(await reached("https://shop.example.com", "https://shop.example.com", "https://api.elsewhere.io")).toBe(false);
     });
 });
 

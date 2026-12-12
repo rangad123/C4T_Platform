@@ -1368,7 +1368,7 @@ function envKey(env: WireRunEnv | undefined): string {
         stableJson({
             plain,
             credentials: credentials ? { username: credentials.username, totp: credentials.totpSecret !== undefined } : null,
-            roles: (roles ?? []).map((r) => ({ name: r.name, username: r.username, totp: r.totpSecret !== undefined, apiToken: r.apiToken !== undefined })),
+            roles: (roles ?? []).map((r) => ({ name: r.name, username: r.username, totp: r.totpSecret !== undefined, apiToken: r.apiToken !== undefined, ...(r.storageState !== undefined ? { saved: true } : {}) })),
             apiToken: apiToken !== undefined,
             apiAuthHeader: headerName,
             storageState: storageState !== undefined,

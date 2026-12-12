@@ -231,10 +231,10 @@ export class AgentRunStore {
         return (await this.sql.all("SELECT * FROM objective_run_steps WHERE run_id = ? ORDER BY seq", runId)).map(toStep);
     }
 
-    /** The steps that worked, in order: what a draft test is made from. */
-    async workedSteps(runId: string): Promise<Step[]> {
-        const rows = await this.sql.all<{ step_json: string }>("SELECT step_json FROM objective_run_steps WHERE run_id = ? AND step_json IS NOT NULL ORDER BY seq", runId);
-        return rows.map((r) => JSON.parse(r.step_json) as Step);
+    /** The steps a draft test is made from, in order: those that worked, and the checks that failed (step_json; earlier runs kept only the steps that worked). */
+    async draftSteps(runId: string): Promise<{ step: Step; ok: boolean }[]> {
+        const rows = await this.sql.all<{ step_json: string; status: StepStatus }>("SELECT step_json, status FROM objective_run_steps WHERE run_id = ? AND step_json IS NOT NULL ORDER BY seq", runId);
+        return rows.map((r) => ({ step: JSON.parse(r.step_json) as Step, ok: r.status === "done" }));
     }
 
     async setTokens(id: string, used: { inputTokens: number; outputTokens: number }): Promise<void> {

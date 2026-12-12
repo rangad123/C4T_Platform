@@ -88,10 +88,11 @@ CREATE INDEX idx_cand_find_group ON candidate_findings (group_id);
 export const FINDING_ROOT_CAUSE_MIGRATION = `ALTER TABLE candidate_findings ADD COLUMN root_cause_json TEXT;`;
 
 /**
- * The states a merge keeps first (slot 83): a person's verdict, the closed ones before a confirmation, then any engine verdict before a
- * finding nothing has judged yet (candidate, detected), so an older unjudged row never replaces a reproduced one.
+ * The states a merge keeps first (slot 83): the closed ones, then a confirmed finding and the states that follow it, then a person's
+ * Not a bug (a confirmed bug is never lost to it), then any engine verdict before a finding nothing has judged yet (candidate,
+ * detected), so an older unjudged row never replaces a reproduced one.
  */
-const VERDICT_ORDER: readonly string[] = ["not_a_bug", "accepted_risk", "fixed", "reported", "classified", "confirmed", "reproduced", "needs_manual_review", "flaky", "environment_issue", "automation_issue", "duplicate", "unconfirmed", "verification_pending"];
+const VERDICT_ORDER: readonly string[] = ["accepted_risk", "fixed", "reported", "classified", "confirmed", "not_a_bug", "reproduced", "needs_manual_review", "flaky", "environment_issue", "automation_issue", "duplicate", "unconfirmed", "verification_pending"];
 
 /**
  * Slot 83 (P1-#1): each stored finding gets explorationFingerprint where its stored facts allow (a finding without them keeps its old

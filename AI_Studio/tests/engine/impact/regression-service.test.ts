@@ -250,13 +250,46 @@ describe("one fix check at a time", () => {
         expect(active(s.projectId)).toHaveLength(1);
     });
 
+    it("a deployment's fix check while another run is going is queued behind it, and the finding says so", async () => {
+        const s = await seed("Deploy busy shop");
+        prOpened(s.projectId);
+        const appId = platform.repo.getLatestApplicationPublic(s.projectId)!.id as string;
+        const run = await platform.repo.createJob(s.projectId, appId, { ...DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [s.related] });
+        const claimed = await checkFixesOfDeployment(platform, codeHost(["Fixes #12"]), s.projectId, HEAD);
+        expect(claimed, JSON.stringify(claimed)).toMatchObject({ jobId: expect.any(String), refused: [] });
+        expect(platform.repo.getJob(claimed.jobId!)).toMatchObject({ status: "QUEUED", options: { mode: "verify", fixCheck: { findingIds: [s.findingId], headSha: HEAD } } });
+        expect(active(s.projectId)).toHaveLength(2);
+        expect((await reasons(s)).at(-1)).toBe(`Fix claimed by pull request #5: it is checked on the fixed build (verification run ${claimed.jobId!.slice(0, 8)}), once run ${run.id.slice(0, 8)} has finished.`);
+    });
+
+    it("a fix check that ends before it gets to a finding (stopped or given up while queued) says so on the finding", async () => {
+        const s = await seed("Given up shop");
+        prOpened(s.projectId);
+        const claimed = await checkFixesOfDeployment(platform, codeHost(["Fixes #12"]), s.projectId, HEAD);
+        getScheduleServices(platform);
+        expect(platform.repo.failQueuedJob(claimed.jobId!, "No runner took it in time.")).toBe(true);
+        await getScheduleServices(platform).flush();
+        expect((await reasons(s)).at(-1)).toBe(`Fix claimed — not checked: verification run ${claimed.jobId!.slice(0, 8)} ended before it got to this finding. No runner took it in time.`);
+    });
+
+    it("a deployment's fix check that cannot be queued says why on the finding", async () => {
+        const s = await seed("Archived shop");
+        prOpened(s.projectId);
+        platform.db.run("UPDATE projects SET archived_at = ? WHERE id = ?", new Date().toISOString(), s.projectId);
+        await expect(checkFixesOfDeployment(platform, codeHost(["Fixes #12"]), s.projectId, HEAD)).rejects.toThrow(/archived/);
+        expect((await reasons(s)).at(-1)).toMatch(/^Fix claimed by pull request #5 — not checked: This project is archived/);
+        expect(active(s.projectId)).toHaveLength(0);
+    });
+
     it("two successful deployments of the same head (two deliveries) queue one check", async () => {
         const s = await seed("Two env shop");
         prOpened(s.projectId);
         const host = codeHost(["Fixes #12"]);
-        expect((await checkFixesOfDeployment(platform, host, s.projectId, HEAD))?.jobId).toBeTruthy();
-        await checkFixesOfDeployment(platform, host, s.projectId, HEAD);
+        const first = (await checkFixesOfDeployment(platform, host, s.projectId, HEAD))?.jobId;
+        expect(first).toBeTruthy();
+        expect((await checkFixesOfDeployment(platform, host, s.projectId, HEAD)).jobId).toBe(first);
         expect(active(s.projectId)).toHaveLength(1);
+        expect((await reasons(s)).filter((r) => r.startsWith("Fix claimed"))).toHaveLength(1);
     });
 });
 

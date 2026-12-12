@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-86 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 86;
+-- Equal to SQLite migration slots 1-87 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 87;
 -- later slots are written in the portable subset. tests/migrations/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -680,6 +680,7 @@ CREATE TABLE manual_cases (
     expected TEXT NOT NULL DEFAULT '',
     page TEXT NOT NULL DEFAULT '',
     source_ref TEXT NOT NULL DEFAULT '',
+    test_data_json TEXT,
     seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE UNIQUE INDEX idx_manual_cases_number ON manual_cases (project_id, number);

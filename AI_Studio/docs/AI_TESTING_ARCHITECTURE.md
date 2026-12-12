@@ -453,7 +453,10 @@ Specs of kind `mobile` (imported, or created by hand) are executed on an Android
 and the matching idea come from ai-testing-agent's `compliance.py`; the matcher differs on purpose:
 keywords match whole words (upstream's substring matching tags `/api/catalog` as audit logging because
 "log" is inside "catalog"), `{path parameters}` are ignored, and web tests count too (their signals are the
-pages visited, title, area and tags; submitting input counts as a write). Mappings are computed on read from
+pages visited, title, area, tags, test type and security checks; submitting input counts as a write). A control
+counts only tests that check it: audit controls need "audit", "logging" or "logs" (not "Log in" or an order history),
+transmission security needs an https/TLS check, input validation a negative or invalid-input test, and system
+security testing a security test (upstream maps the last three to every test). Mappings are computed on read from
 the stored specs, so improving the rules re-maps existing projects with no migration. It is an
 indicative coverage view, **not** a compliance assessment, and the UI says so.
 

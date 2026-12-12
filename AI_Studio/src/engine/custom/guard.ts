@@ -52,8 +52,8 @@ export const ENV_ALLOWED = (name: string): boolean =>
 
 /** The one statement the platform's own evidence helper uses to look at the run's variables (so a taken-over generated script passes as it is). */
 const BLESSED_ENV_DECLARATION = 'env = typeof process !== "undefined" && process.env ? process.env : {}';
-/** A named test account's variables are read as `process.env[prefix + "_USERNAME"]` by generated scripts (see identity/access.ts). */
-const ROLE_VAR_SUFFIX = /^_(?:USERNAME|PASSWORD|TOTP_SECRET|API_TOKEN)$/;
+/** A named test account's variables are read as `process.env[prefix + "_USERNAME"]` by generated scripts (see identity/access.ts); `_STORAGE_STATE` is the path of its saved sign-in file. */
+const ROLE_VAR_SUFFIX = /^_(?:USERNAME|PASSWORD|TOTP_SECRET|API_TOKEN|STORAGE_STATE)$/;
 
 /** The rules in words, for the editor and the settings page (GET /api/config customScripts.guard). */
 export const GUARD_RULES: string[] = [

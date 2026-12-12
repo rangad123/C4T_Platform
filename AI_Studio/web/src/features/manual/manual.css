@@ -94,6 +94,7 @@ fieldset.tc-type > legend { padding: 0; font-weight: 600; font-size: 13.5px; mar
 .tc-details dd { margin: 0; overflow-wrap: anywhere; }
 .tc-details ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 .tc-details .tc-expected { white-space: pre-wrap; }
+.tc-details .tc-data-missing { padding: 1px 6px; border-radius: var(--radius-xs); background: var(--status-warning-bg); color: var(--status-warning-fg); font-weight: var(--fw-semibold); }
 @media (max-width: 640px) {
     .tc-details { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     .tc-details dd + dt { margin-top: 6px; }

@@ -39,10 +39,17 @@ export const MESSAGES = {
     cannotStart: "The Android tools (adb) on this computer could not be started. If the runner fetched them, delete the phone-tools folder in its work folder so it fetches them again.",
 } as const;
 
+/**
+ * Refusals that leave the phone's own copy of the app in place (the store build, or a newer one): the install is skipped with a warning and the
+ * app already on the phone is used. Never an uninstall: on a person's phone it would wipe the app's data.
+ */
+const KEEP_INSTALLED: Record<string, string> = {
+    INSTALL_FAILED_UPDATE_INCOMPATIBLE: "the phone has a copy of the app signed with another key",
+    INSTALL_FAILED_VERSION_DOWNGRADE: "the phone has a newer version of the app",
+};
+
 /** What to do about the install refusals people meet most. */
 const INSTALL_HINTS: Record<string, string> = {
-    INSTALL_FAILED_UPDATE_INCOMPATIBLE: "A copy of the app signed with another key is already on the phone. Uninstall it from the phone, then try again.",
-    INSTALL_FAILED_VERSION_DOWNGRADE: "The phone has a newer version of the app. Uninstall it from the phone, or upload a build with a higher version code.",
     INSTALL_FAILED_NO_MATCHING_ABIS: "The app file has no native code for this phone's processor. Upload a build made for it, for example a universal APK.",
     INSTALL_FAILED_INSUFFICIENT_STORAGE: "The phone does not have enough free storage. Free some space on it, then try again.",
     INSTALL_FAILED_USER_RESTRICTED: "The phone refused an install over USB. Accept the prompt on the phone; on a Xiaomi phone turn on Install via USB in Developer options.",
@@ -372,7 +379,8 @@ export class Adb {
         await this.run(["shell", "am", "force-stop", pkg]);
     }
 
-    async install(apkFile: string): Promise<void> {
+    /** Installs the app file over the app on the phone (keeping its data). Returns a warning when the phone keeps its own copy (KEEP_INSTALLED). */
+    async install(apkFile: string): Promise<string | undefined> {
         let out: string;
         try {
             out = await this.text(["install", "-r", apkFile], { timeoutMs: 180_000 });
@@ -381,8 +389,10 @@ export class Adb {
             if (!(e instanceof AdbError) || e.code !== "failed") throw e;
             out = e.detail ?? "";
         }
-        if (/Success/i.test(out)) return;
+        if (/Success/i.test(out)) return undefined;
         const code = /\b(INSTALL_(?:PARSE_)?FAILED_[A-Z_]{1,60})\b/.exec(out)?.[1];
+        const kept = code ? KEEP_INSTALLED[code] : undefined;
+        if (kept) return `The uploaded app file was not installed, because ${kept} (${code}). This run uses the app already on the phone.`;
         const hint = code ? INSTALL_HINTS[code] : undefined;
         throw new AdbError("failed", `The app file could not be installed on the phone${code ? ` (${code})` : ""}.${hint ? ` ${hint}` : ""}`, out.slice(0, 200));
     }

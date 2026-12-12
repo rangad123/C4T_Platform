@@ -14,6 +14,7 @@ import { EVIDENCE_HELPER_SOURCE } from "../evidence/capture.js";
 import { CLEANUP_HELPER_SOURCE, deleteOperationsOfSpec, mergeOperations, RUN_TAG, runTagOf, webCleanupScriptSource } from "../cleanup/helper.js";
 import { HEALTH_HELPER_SOURCE, isHealthCheck } from "../health/checks.js";
 import { ACCESS_HELPER_SOURCE } from "../identity/access.js";
+import { SAVED_SIGN_IN_TAG } from "../identity/signed-in.js";
 import { TOTP_HELPER_SOURCE, usesTotp } from "../identity/totp.js";
 
 /** Scripts that sign in with a one-time code carry the TOTP helper: ones that use {{credentials.totp}}, and access checks (which sign in as accounts). */
@@ -452,7 +453,7 @@ export const playwrightGenerator: ScriptGenerator = {
         const content = `${fileHeader(spec, "Playwright")}${newer ? `\n${needsPlaywrightLine(newer)}` : ""}
 import { test, expect } from "@playwright/test";
 ${RUN_ADDRESS_IMPORT}${a11yImports}${needsTotp(spec) ? 'import { createHmac } from "node:crypto";\n' : ""}${uploads ? UPLOAD_IMPORTS : ""}${runTag ? 'import * as cleanupFs from "node:fs";\nimport * as cleanupPath from "node:path";\n' : ""}${riskyKindOf(spec) === "identity-write" ? 'import * as riskyFs from "node:fs";\n' : ""}
-const BASE_URL = process.env.BASE_URL ?? ${lit(ctx.baseUrl)};
+${savedSignInLine(spec)}const BASE_URL = process.env.BASE_URL ?? ${lit(ctx.baseUrl)};
 ${dataRows ? dataSetDeclaration(spec, dataRows) : dataDeclaration(spec, true)}
 ${RUN_ADDRESS_HELPER_SOURCE}
 ${EVIDENCE_HELPER_SOURCE}
@@ -472,3 +473,14 @@ ${dataRows ? "}\n" : ""}`;
         return { framework: "playwright", filename: scriptFilename(spec), content: runTag && ctx.runTag && RUN_TAG.test(ctx.runTag) ? content.split(runTag).join(ctx.runTag) : content, language: "typescript" };
     },
 };
+
+/**
+ * A check that starts from a test account's saved sign-in (SAVED_SIGN_IN_TAG) opens its browser with it: the run writes it to the file named
+ * by TEST_<NAME>_STORAGE_STATE (auth/run-session.ts). No trace: it would hold the session's cookies. Without one the check starts signed out,
+ * and its "Signed in as" step says so.
+ */
+function savedSignInLine(spec: TestSpec): string {
+    const role = spec.tags.find((t) => t.startsWith(SAVED_SIGN_IN_TAG))?.slice(SAVED_SIGN_IN_TAG.length);
+    if (!role || !/^[a-z][a-z0-9_-]{0,23}$/.test(role)) return "";
+    return `// Starts signed in as the test account “${role}” with its saved sign-in, when the run has it.\ntest.use({ storageState: process.env.TEST_${role.toUpperCase().replace(/-/g, "_")}_STORAGE_STATE || undefined, trace: "off" });\n`;
+}

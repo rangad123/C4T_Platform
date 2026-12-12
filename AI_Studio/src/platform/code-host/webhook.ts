@@ -98,10 +98,19 @@ export function registerCodeHostWebhook(ctx: RouteCtx, store: CodeHostStore): vo
             if (!take(repo.projectId)) return reply.header("retry-after", "60").code(429).send({ error: `At most ${WEBHOOK_LIMIT_PER_MINUTE} deliveries a minute are taken for a project.` });
             const what = decide(event, body);
             if (!store.recordEvent(repo.projectId, { deliveryId, bodySha: createHash("sha256").update(raw).digest("hex"), ...what })) return reply.code(200).send({ duplicate: true });
-            // GitHub waits about ten seconds for an answer: the analysis runs after it (pr-impact.ts), and its failure is only logged.
-            // shortcut: a restart loses an analysis still running; its pr_events row stays, with no pr_selections row for that head. Upgrade to a job kind if that is seen.
-            if (what.queued === "reverify") void checkFixesOfDeployment(ctx.p, store, repo.projectId, what.headSha!).catch((err) => console.error(`[code-host] the fix check of deployment ${what.headSha!.slice(0, 7)} failed:`, err instanceof Error ? err.message : err));
-            if (what.queued === "impact") void processPrEvent(ctx.p, store, repo.projectId, { pr: what.pr!, headSha: what.headSha! }).catch((err) => console.error(`[code-host] impact analysis of pull request #${what.pr} failed:`, err instanceof Error ? err.message : err));
+            // GitHub waits about ten seconds for an answer: the work runs after it (pr-impact.ts, regression-service.ts). When it fails (GitHub
+            // answered an error, no job could be made), the delivery is released so GitHub's Redeliver acts again; a finding the fix check
+            // reached says why in its history. shortcut: a restart loses work still running; its pr_events row stays, with no
+            // pr_selections row for that head. Upgrade to a job kind if that is seen.
+            const run = (work: Promise<unknown>, label: string) =>
+                void work
+                    .catch((err) => {
+                        console.error(`[code-host] ${label} failed:`, err instanceof Error ? err.message : err);
+                        store.releaseEvent(repo.projectId, deliveryId);
+                    })
+                    .catch((err) => console.error("[code-host] could not release the delivery:", err));
+            if (what.queued === "reverify") run(checkFixesOfDeployment(ctx.p, store, repo.projectId, what.headSha!), `the fix check of deployment ${what.headSha!.slice(0, 7)}`);
+            if (what.queued === "impact") run(processPrEvent(ctx.p, store, repo.projectId, { pr: what.pr!, headSha: what.headSha! }), `impact analysis of pull request #${what.pr}`);
             return what.queued ? reply.code(202).send({ queued: what.queued }) : reply.code(200).send({ ignored: what.ignored });
         });
     });

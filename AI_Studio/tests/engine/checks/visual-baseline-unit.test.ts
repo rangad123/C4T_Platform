@@ -6,10 +6,43 @@ import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { validateBatch } from "../../../src/engine/validation/validator.js";
-import { isMissingBaseline } from "../../../src/engine/visual/baseline.js";
+import { baselinesFor, isMissingBaseline, machineName, machineType } from "../../../src/engine/visual/baseline.js";
 
 const run = (r: Partial<ScriptRun>): ScriptRun => ({ testId: "WEB-001", status: "failed", steps: [], ...r }) as ScriptRun;
 const fresh = [{ name: "WEB-001-step-2.png", path: "/b/WEB-001-step-2.png" }];
+
+describe("baselines are kept per machine type (operating system and browser)", () => {
+    const f = (name: string) => ({ name, path: `/store/${name}` });
+
+    it("a run on Linux with only a Windows baseline has no baseline, so it captures its own instead of reporting a change", () => {
+        expect(baselinesFor([f("WEB-001-2.win32-chrome.png")], "linux-chromium")).toEqual([]);
+    });
+
+    it("a run compares with its own machine type's baseline, under the name its script uses", () => {
+        const stored = [f("WEB-001-2.win32-chrome.png"), f("WEB-001-2.linux-chromium.png"), f("WEB-001-2.linux-chrome.png")];
+        expect(baselinesFor(stored, "linux-chromium")).toEqual([{ name: "WEB-001-2.png", path: "/store/WEB-001-2.linux-chromium.png" }]);
+        expect(baselinesFor(stored, "win32-chrome")).toEqual([{ name: "WEB-001-2.png", path: "/store/WEB-001-2.win32-chrome.png" }]);
+    });
+
+    it("a baseline from before machine types serves any machine type without its own; its own wins", () => {
+        expect(baselinesFor([f("WEB-001-2.png")], "darwin-msedge")).toEqual([f("WEB-001-2.png")]);
+        expect(baselinesFor([f("WEB-001-2.png"), f("WEB-001-2.darwin-msedge.png")], "darwin-msedge")).toEqual([{ name: "WEB-001-2.png", path: "/store/WEB-001-2.darwin-msedge.png" }]);
+        expect(baselinesFor([f("WEB-001-2.darwin-msedge.png"), f("WEB-001-2.png")], "darwin-msedge")).toEqual([{ name: "WEB-001-2.png", path: "/store/WEB-001-2.darwin-msedge.png" }]);
+    });
+
+    it("test files an upload step uses travel unchanged, whatever their name", () => {
+        expect(baselinesFor([f("upload--photo.win32-chrome.png"), f("upload--cv.pdf")], "linux-chromium")).toEqual([f("upload--photo.win32-chrome.png"), f("upload--cv.pdf")]);
+    });
+
+    it("a new baseline and a new screenshot are named for the machine type that took them", () => {
+        expect(machineName("WEB-001-2.png", "win32-msedge")).toBe("WEB-001-2.win32-msedge.png");
+        expect(machineName("WEB-001-2-actual.png", "win32-msedge")).toBe("WEB-001-2.win32-msedge-actual.png");
+        // Accepting a new screenshot (POST /api/tests/:id/baseline) drops "-actual": the result is the stored name of that machine's baseline.
+        expect(machineName("WEB-001-2-actual.png", "win32-msedge").replace(/-actual\.png$/, ".png")).toBe(machineName("WEB-001-2.png", "win32-msedge"));
+        expect(machineType({ channel: "msedge" })).toBe(`${process.platform}-msedge`);
+        expect(machineType()).toBe(`${process.platform}-chromium`);
+    });
+});
 
 describe("a first visual run", () => {
     it("counts as new baselines whether Playwright failed the run (older versions) or passed it (newer ones)", () => {

@@ -4,7 +4,7 @@
  */
 import { selectKeyPages, stayedStep } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
-import { signedInBudgets, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
+import { savedSignInTags, signedInBudgets, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
@@ -72,7 +72,7 @@ export function generateSignedInPerformanceSpecs(plan: SignedInPlan, opts: { bud
             steps: signedInPageSteps(account, plan.form, p.path, [...stayedStep(p.path), speedStep(signedInBudgets(opts.budgets))]),
             expectedResults: ["Main content appears within 2.5 s, the layout stays stable, and the page stays within its weight and request budgets"],
             testData: {},
-            tags: ["performance", "signed-in"],
+            tags: ["performance", "signed-in", ...savedSignInTags(account)],
             source: { origin: "performance-check" },
         })),
     );

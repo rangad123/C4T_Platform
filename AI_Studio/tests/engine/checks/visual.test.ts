@@ -12,6 +12,7 @@ import { loadConfig } from "../../../src/config.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { Worker } from "../../../src/platform/worker.js";
+import { machineType } from "../../../src/engine/visual/baseline.js";
 
 const PORT = 5151;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -87,7 +88,7 @@ describe("visual regression", () => {
         expect(home.validationStatus).toBe("VALIDATED");
         expect(home.executions).toHaveLength(2); // capture + stability re-run
         const baselines = platform.repo.listArtifacts({ testId: homeId }).filter((a) => a.kind === "baseline");
-        expect(baselines.map((a) => path.posix.basename(a.path))).toEqual(["WEB-001-2.png"]);
+        expect(baselines.map((a) => path.posix.basename(a.path))).toEqual([`WEB-001-2.${machineType()}.png`]); // this machine type's (no runner here: Playwright's own Chromium)
 
         const clock = (await call("GET", `/api/tests/${clockId}`)).body;
         expect(clock.validationStatus).toBe("FAILED_VALIDATION");
@@ -117,7 +118,7 @@ describe("visual regression", () => {
     it("accepts the new screenshot as the baseline and confirms it with a passing run", async () => {
         const res = await call("POST", `/api/tests/${homeId}/baseline`);
         expect(res.status).toBe(202);
-        expect(res.body.accepted).toEqual(["WEB-001-2.png"]);
+        expect(res.body.accepted).toEqual([`WEB-001-2.${machineType()}.png`]); // replaces this machine type's, not a shared one
         await waitForJob(res.body.jobId);
         expect((await call("GET", `/api/tests/${homeId}`)).body.validationStatus).toBe("VALIDATED");
         // nothing left to accept now

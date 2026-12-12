@@ -51,32 +51,6 @@ export function planEnvironmentRun(tests: Array<{ id: string; testKey: string; s
     return { willRun, skipped };
 }
 
-/** The site of an address: its host without the first labels, so staging.shop.example and shop.example share "shop.example". */
-function siteOf(raw: string): string | null {
-    let host: string;
-    try {
-        host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-    } catch {
-        return null;
-    }
-    if (!host || /^[\d.]+$/.test(host) || host.includes(":")) return host || null;
-    const labels = host.split(".");
-    // Two labels (example.com), or three when the second-to-last is a short country suffix part (example.co.uk, example.com.au).
-    const keep = labels.length >= 3 && labels[labels.length - 2]!.length <= 3 && labels[labels.length - 1]!.length === 2 ? 3 : 2;
-    return labels.slice(-keep).join(".");
-}
-
-/**
- * The project's accounts go only to an environment on the project's own site (the same host, or another host under the same
- * site, like staging.shop.example for shop.example). An environment somewhere else would receive the project's passwords just
- * because someone could edit its address, so it runs without them and gets its own accounts instead.
- */
-export function projectAccountsReach(appUrl: string, env: Pick<Environment, "baseUrl" | "apiBaseUrl">): boolean {
-    const site = isAppUri(appUrl) ? null : siteOf(appUrl);
-    if (!site) return false;
-    return [env.baseUrl, env.apiBaseUrl].filter((u): u is string => !!u).every((u) => siteOf(u) === site);
-}
-
 const originOf = (u: string | undefined): string | undefined => {
     try {
         return u ? new URL(u).origin : undefined;
@@ -86,8 +60,9 @@ const originOf = (u: string | undefined): string | undefined => {
 };
 
 /**
- * May the project's own sign-in go to this environment? Only when its address is exactly the project application's origin (scheme, host
- * and port) and its API address, if it has one, is that origin or the project's own API address.
+ * May the project's sign-in and its test accounts go to this environment? Only when its address is exactly the project application's origin
+ * (scheme, host and port) and its API address, if it has one, is that origin or the project's own API address. No parent-domain matching: on a
+ * shared host (*.vercel.app, *.herokuapp.com) a sibling address is another customer's site.
  */
 export function signInReaches(app: { url: string; config?: Record<string, any> }, env: Pick<Environment, "baseUrl" | "apiBaseUrl">): boolean {
     const own = originOf(app.url);
@@ -117,7 +92,7 @@ export async function prepareEnvironmentRun(
     // The environment's own sign-in when it has one. Otherwise the project's sign-in (environments/project-sign-in-routes.ts), only with "Use the
     // project's accounts" on, never on production (it needs its own), and only on exactly the project application's origin (scheme,
     // host and port; an API address too must be that origin or the project's own API address): a shared host such as *.vercel.app or
-    // another port is someone else's site. The named test accounts keep the wider same-site rule below (projectAccountsReach).
+    // another port is someone else's site. The named test accounts follow the same rule (below).
     const p = app.credentials;
     const reachable = !env.production && signInReaches(app, env);
     const borrow = !own.username && !own.password && env.useProjectAccounts && reachable && p?.username && p.password;
@@ -151,11 +126,11 @@ export async function prepareEnvironmentRun(
     // Shared elements (object repository): a test that refers to one is resolved when its script is rendered.
     const objects = new LocatorStore(repo.db).index(job.projectId);
     const blocks = blocksFor(repo.db, job.projectId);
-    // The named test accounts: the same site is enough for them (projectAccountsReach), as before.
-    const accounts = env.useProjectAccounts && projectAccountsReach(app.url, env);
+    // The named test accounts: exactly the project's address too (signInReaches), production included as before.
+    const accounts = env.useProjectAccounts && signInReaches(app, env);
     const notes =
         env.useProjectAccounts && !accounts && roles.length
-            ? [`The project's accounts were not sent to “${env.name}”: it is not on the project's own site. Add the accounts this environment needs to the environment itself.`]
+            ? [`The project's test accounts were not sent to “${env.name}”: they go only to exactly the project's address (${originOf(app.url) ?? app.url}).`]
             : [];
     return {
         notes,

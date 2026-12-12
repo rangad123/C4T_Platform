@@ -68,7 +68,7 @@ export function casesToJson(cases: ManualCase[], now = new Date()): string {
         {
             version: 1,
             exportedAt: now.toISOString(),
-            cases: cases.map((c) => ({ title: c.title, area: c.area, priority: c.priority, automation: c.automation, steps: c.steps, requirement: c.requirement, linkedTestIds: c.linkedTestIds, preconditions: c.preconditions, expected: c.expected, page: c.page, sourceRef: c.sourceRef })),
+            cases: cases.map((c) => ({ title: c.title, area: c.area, priority: c.priority, automation: c.automation, steps: c.steps, requirement: c.requirement, linkedTestIds: c.linkedTestIds, preconditions: c.preconditions, expected: c.expected, page: c.page, sourceRef: c.sourceRef, testData: c.testData })),
         },
         null,
         2,

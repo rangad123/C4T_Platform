@@ -143,6 +143,13 @@ const countsOf = (results: readonly TestResult[]): CoverageCounts => ({
     notRun: results.filter((r) => r === "not_run").length,
 });
 
+/** The coverage of the requirements that are not retired, from a list with coverage. */
+export function coverageSummary(all: ReadonlyArray<Pick<RequirementSummary, "status" | "coverage">>): CoverageSummary {
+    const live = all.filter((r) => r.status !== "retired");
+    const n = (c: Coverage) => live.filter((r) => r.coverage === c).length;
+    return { total: live.length, notCovered: n("not_covered"), covered: n("covered"), passing: n("passing"), failing: n("failing"), retired: all.length - live.length };
+}
+
 /** The key a reference is unique by. */
 export const refKey = (ref: string): string => ref.trim().toUpperCase();
 
@@ -298,14 +305,6 @@ export class RequirementStore {
                 return { ...r, coverage: coverageOf(res), tests: countsOf(res) };
             })
             .sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true, sensitivity: "base" }));
-    }
-
-    /** The coverage of the project's requirements that are not retired. */
-    async summary(projectId: string): Promise<CoverageSummary> {
-        const all = await this.list(projectId);
-        const live = all.filter((r) => r.status !== "retired");
-        const n = (c: Coverage) => live.filter((r) => r.coverage === c).length;
-        return { total: live.length, notCovered: n("not_covered"), covered: n("covered"), passing: n("passing"), failing: n("failing"), retired: all.length - live.length };
     }
 
     /** The latest result of every linked test, per requirement. */

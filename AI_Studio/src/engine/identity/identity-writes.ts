@@ -80,7 +80,7 @@ async function accessWriteAssert(page, base, cfg) {
     const refused = (s) => s === 401 || s === 403 || s === 404;
     const opened = [];
     const as = async (who) => {
-        const ctx = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
+        const ctx = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 }, ...accessSaved(who) });
         opened.push(ctx);
         const p = await ctx.newPage();
         await accessSignIn(p, base, who);

@@ -6,6 +6,9 @@
  *    (ScriptInput.session), the session is written to the run's own folder (owner-only permissions), the script's file gets one line,
  *    `test.use({ storageState: process.env.AITP_STORAGE_STATE, trace: "off" })`, right after its Playwright import, and the file is removed when the run
  *    ends. The stored script is never changed: the line exists only in the run's copy.
+ *  - A test account's saved sign-in (RunEnv.roles[].storageState): written to the run's folder the same way, its path in
+ *    TEST_<NAME>_STORAGE_STATE, for the checks that sign in as that account (identity/access.ts accessSignIn). Only for an account whose
+ *    check page is on the run's own address; removed when the run ends.
  *  - Email steps: when the run has a mail source and a script waits for an email, the request folder is created and answered
  *    (./mail-rpc.ts).
  */
@@ -97,6 +100,14 @@ export default async function renewSignIn(config: FullConfig): Promise<void> {
 `;
 }
 
+const sameOrigin = (a: string, b: string | undefined): boolean => {
+    try {
+        return b !== undefined && new URL(a).origin === new URL(b).origin;
+    } catch {
+        return false;
+    }
+};
+
 /** Does a script read an email (so the run must answer it)? */
 export const scriptWaitsForEmail = (content: string): boolean => content.includes("AITP_MAIL_DIR");
 
@@ -111,15 +122,37 @@ export interface RunExtras {
     end(): Promise<void>;
 }
 
-export async function prepareRunExtras(runDir: string, scripts: ReadonlyArray<{ content: string; session?: boolean }>, storageState: string | undefined, mail: MailSource | undefined): Promise<RunExtras> {
+export async function prepareRunExtras(
+    runDir: string,
+    scripts: ReadonlyArray<{ content: string; session?: boolean }>,
+    storageState: string | undefined,
+    mail: MailSource | undefined,
+    run: { baseUrl?: string; roles?: ReadonlyArray<{ name: string; storageState?: string }> } = {},
+): Promise<RunExtras> {
     const env: Record<string, string> = {};
+    const files: string[] = [];
     let sessionFile: string | undefined;
-    let secrets: string[] = [];
+    const secrets: string[] = [];
+    for (const [i, r] of (run.roles ?? []).entries()) {
+        if (!r.storageState) continue;
+        let state: ReturnType<typeof parseStorageState>;
+        try {
+            state = parseStorageState(r.storageState);
+        } catch {
+            continue; // a saved sign-in that does not parse: the account types its password, as before
+        }
+        if (!state.checkUrl || !sameOrigin(state.checkUrl, run.baseUrl)) continue;
+        const file = path.join(runDir, `.signed-in-account-${i}.json`);
+        await fs.writeFile(file, JSON.stringify(playwrightState(state)), { mode: 0o600 });
+        files.push(file);
+        secrets.push(...secretValuesOf(state));
+        env[`TEST_${r.name.toUpperCase().replace(/-/g, "_")}_STORAGE_STATE`] = file;
+    }
     let withStorage = false;
     const useSession = Boolean(storageState) && scripts.some((s) => s.session);
     if (useSession) {
         const state = parseStorageState(storageState);
-        secrets = secretValuesOf(state);
+        secrets.push(...secretValuesOf(state));
         sessionFile = path.join(runDir, ".signed-in.json");
         await fs.writeFile(sessionFile, JSON.stringify(playwrightState(state)), { mode: 0o600 });
         env.AITP_STORAGE_STATE = sessionFile;
@@ -149,7 +182,7 @@ export async function prepareRunExtras(runDir: string, scripts: ReadonlyArray<{ 
         secrets,
         async end() {
             await rpc?.stop().catch(() => undefined);
-            if (sessionFile) await fs.rm(sessionFile, { force: true }).catch(() => undefined);
+            for (const f of [sessionFile, ...files]) if (f) await fs.rm(f, { force: true }).catch(() => undefined);
         },
     };
 }

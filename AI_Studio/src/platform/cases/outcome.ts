@@ -11,7 +11,9 @@
  *
  * Runs are merged oldest first (SPEC R10): a page is one node however many runs saw it (keyed by its path), and a later run's non-empty
  * title, address and purpose win; a test case is one row however many runs planned it (keyed by its normalised title and its own start page, so a later run's pages never renumber it) and keeps
- * the TC number of its first appearance. A run's `addedPages` and `addedCases` count what it was first to find.
+ * the TC number of its first appearance. A run's `addedPages` and `addedCases` count what it was first to find. Only each requirement's
+ * latest cases are shown (owner item 30): a case written from a requirement alone stays only when the latest run that wrote cases for that
+ * requirement wrote it, and a case citing only requirements that are no longer active (retired or deleted) is left out.
  *
  * The tree (SPEC P3.3): the root is "/" when it is a page, else the oldest run's first page. A page's parent is the page the explorer first
  * reached it from (navigation edges, oldest run first); without one, its nearest URL-path ancestor that is a page; else the root. A
@@ -29,7 +31,7 @@ import { caseSimilarity, SAME_PAGE_MATCH } from "../../engine/manual/case-simila
 import { isCaseAgentProject } from "./agent.js";
 import { loadStoredPlan } from "../explore/plan-store.js";
 import type { JobRow } from "../repo.js";
-import { RequirementStore } from "./requirement-store.js";
+import { RequirementStore, type RequirementSummary } from "./requirement-store.js";
 
 /** What one run found, before it is merged with the others. Pages and cases are in the order the run found them. */
 export interface CaseRunPart {
@@ -98,8 +100,11 @@ export function isCaseRun(job: Pick<JobRow, "options">): boolean {
     return (o.mode ?? "generate") === "generate" && o.planOnly === true && !o.fromPlan;
 }
 
-/** Merge the runs (oldest first) into one outcome (SPEC R10, P3.3). Pure. */
-export function mergeCaseRuns(inputs: readonly CaseRunInput[]): MergedRuns {
+/**
+ * Merge the runs (oldest first) into one outcome (SPEC R10, P3.3). Pure. `activeRefs`: the project's active requirement references (by
+ * refKey); when given, a case citing requirements none of which is active (retired or deleted) is left out (owner item 30).
+ */
+export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: ReadonlySet<string>): MergedRuns {
     // ── pages: one per path, later non-empty facts win ──
     const pages = new Map<string, CaseOutcomePage>();
     const firstFrom = new Map<string, string>();
@@ -222,17 +227,33 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[]): MergedRuns {
         keysOf.set(run.jobId, mine);
         runs.push({ ...run, addedPages, addedCases });
     }
+    // Each requirement's latest cases only (owner item 30): a case written from its requirement alone (it has an area) stays only when
+    // the latest run that wrote cases citing that requirement wrote it, so an edited requirement's old cases go; TC numbers stay as given.
+    const lastRunOf = new Map<string, number>();
+    const latestFor = new Map<string, number>();
+    inputs.forEach(({ run }, i) => {
+        for (const k of keysOf.get(run.jobId) ?? []) {
+            lastRunOf.set(k, i);
+            for (const ref of refsOf(cases.get(k)!.requirement)) latestFor.set(ref, i);
+        }
+    });
+    for (const [k, c] of cases) {
+        const refs = refsOf(c.requirement);
+        const retired = activeRefs && refs.length && !refs.some((r) => activeRefs.has(r));
+        if (retired || (c.area && refs.some((r) => latestFor.get(r) !== lastRunOf.get(k)))) cases.delete(k);
+    }
+
     const byRun = new Map<string, { pages: string[]; cases: string[]; failed: string[] }>();
     for (const { run, part } of inputs) {
         const mine = keysOf.get(run.jobId) ?? new Set<string>();
-        byRun.set(run.jobId, { pages: [...new Set(part.pages.map((pg) => pg.path))], cases: [...mine].map((k) => cases.get(k)!.id), failed: [...new Set(part.failed)] });
+        byRun.set(run.jobId, { pages: [...new Set(part.pages.map((pg) => pg.path))], cases: [...mine].flatMap((k) => (cases.has(k) ? [cases.get(k)!.id] : [])), failed: [...new Set(part.failed)] });
     }
 
     const count = new Map<string, number>();
     for (const c of cases.values()) count.set(c.page, (count.get(c.page) ?? 0) + 1);
     // The requirement areas are nodes of their own, after the pages: no page, no parent (SPEC R16).
     const areas = new Map<string, number>();
-    for (const a of areaOf.values()) areas.set(a, (areas.get(a) ?? 0) + 1);
+    for (const [k, a] of areaOf) if (cases.has(k)) areas.set(a, (areas.get(a) ?? 0) + 1);
     const list = [...pages.values()];
     return {
         runs: runs.reverse(),
@@ -425,11 +446,25 @@ export async function mergedOf(p: Platformish, projectId: string): Promise<Merge
     const jobs = await caseRunsOf(p, projectId);
     const inputs: CaseRunInput[] = [];
     for (const j of jobs) inputs.push({ run: { jobId: j.id, startedAt: j.startedAt ?? j.createdAt, status: runStatusOf(j), ...(runStatusOf(j) === "failed" && j.error ? { reason: j.error } : {}) }, part: await readCaseRun(p, j) });
-    const merged = mergeCaseRuns(inputs);
     const active = (await new RequirementStore(p.db.sql).list(projectId)).filter((r) => r.status === "active").map((r) => ({ ref: r.ref, title: r.title }));
     const refs = new Set(active.map((r) => refKey(r.ref)));
+    const merged = mergeCaseRuns(inputs, refs);
     const cases = merged.cases.map(({ unchecked, ...c }) => ({ ...c, flags: [...(unchecked ? [CASE_FLAGS.unchecked] : []), ...caseFlags(c, refs)] }));
     return { ...merged, cases, uncovered: uncoveredRequirements(active, cases) };
+}
+
+/**
+ * A Test Case Generation project's requirements with the outcome's coverage (owner item 31): its cases are not linked to requirements
+ * (they are read from its runs), so a requirement they cite reads "Covered", and they count among its test cases. Other projects: as given.
+ */
+export async function withOutcomeCoverage<R extends RequirementSummary>(p: Platformish, projectId: string, list: R[]): Promise<R[]> {
+    if (!(await isCaseAgentProject(p.repo, projectId))) return list;
+    const cited = new Map<string, number>();
+    for (const c of (await mergedOf(p, projectId)).cases) for (const ref of new Set(refsOf(c.requirement))) cited.set(ref, (cited.get(ref) ?? 0) + 1);
+    return list.map((r) => {
+        const n = cited.get(refKey(r.ref)) ?? 0;
+        return n ? { ...r, coverage: r.coverage === "not_covered" ? "covered" : r.coverage, tests: { ...r.tests, linked: r.tests.linked + n, notRun: r.tests.notRun + n } } : r;
+    });
 }
 
 /** The project's latest application model, as its own route reads it (knowledge/app-intel-routes.ts `latestAppModel`, handed in by routes/index.ts). */

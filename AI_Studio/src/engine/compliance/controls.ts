@@ -6,6 +6,12 @@
  * and HTTP-method filters for NIST SP 800-53, HIPAA Technical Safeguards (45 CFR §164.312) and
  * ISO/IEC 27001. Generated from the upstream file, not retyped.
  *
+ * Changed from upstream so a control counts only tests that check it: the audit controls no longer take
+ * "log", "event", "history", "activity", "track", "report" or "trail" (a "Log in" or order-history test is no
+ * audit-logging test); transmission security takes https/TLS checks (upstream: every test, or any health-themed
+ * one); input validation takes negative and invalid-input tests (upstream: any test that types); system
+ * security testing takes security tests (upstream: every test).
+ *
  * This is an *indicative* mapping that helps organise test evidence; it is not a compliance assessment.
  */
 
@@ -163,16 +169,13 @@ export const CONTROLS: Control[] = [
         "description": "Identify the types of events the system can audit.",
         "pathKeywords": [
             "audit",
-            "log",
-            "event",
-            "history",
-            "activity",
-            "track"
+            "logging",
+            "logs"
         ],
         "tagKeywords": [
             "audit",
-            "log",
-            "event"
+            "logging",
+            "logs"
         ],
         "methods": []
     },
@@ -183,13 +186,13 @@ export const CONTROLS: Control[] = [
         "description": "Audit records capture sufficient detail for post-incident analysis.",
         "pathKeywords": [
             "audit",
-            "log",
-            "report",
-            "trail"
+            "logging",
+            "logs"
         ],
         "tagKeywords": [
             "audit",
-            "log"
+            "logging",
+            "logs"
         ],
         "methods": []
     },
@@ -199,7 +202,13 @@ export const CONTROLS: Control[] = [
         "title": "Information Input Validation",
         "description": "Check inputs for accuracy, completeness, and validity.",
         "pathKeywords": [],
-        "tagKeywords": [],
+        "tagKeywords": [
+            "negative",
+            "boundary",
+            "validation",
+            "invalid",
+            "injection"
+        ],
         "methods": [
             "POST",
             "PUT",
@@ -212,7 +221,12 @@ export const CONTROLS: Control[] = [
         "title": "Transmission Confidentiality and Integrity",
         "description": "Implement cryptographic protections for transmitted information.",
         "pathKeywords": [],
-        "tagKeywords": [],
+        "tagKeywords": [
+            "https",
+            "tls",
+            "ssl",
+            "hsts"
+        ],
         "methods": []
     },
     {
@@ -261,15 +275,13 @@ export const CONTROLS: Control[] = [
         "description": "Record and examine activity in systems containing ePHI.",
         "pathKeywords": [
             "audit",
-            "log",
-            "event",
-            "history",
-            "track",
-            "activity"
+            "logging",
+            "logs"
         ],
         "tagKeywords": [
             "audit",
-            "log"
+            "logging",
+            "logs"
         ],
         "methods": []
     },
@@ -300,22 +312,12 @@ export const CONTROLS: Control[] = [
         "framework": "HIPAA",
         "title": "Transmission Security",
         "description": "Guard against unauthorized access to ePHI during transmission.",
-        "pathKeywords": [
-            "patient",
-            "health",
-            "phi",
-            "ehr",
-            "medical",
-            "diagnosis",
-            "prescription",
-            "record",
-            "clinical"
-        ],
+        "pathKeywords": [],
         "tagKeywords": [
-            "patient",
-            "health",
-            "phi",
-            "medical"
+            "https",
+            "tls",
+            "ssl",
+            "hsts"
         ],
         "methods": []
     },
@@ -384,17 +386,14 @@ export const CONTROLS: Control[] = [
         "title": "Event Logging",
         "description": "Produce, protect, and retain event logs recording user activities.",
         "pathKeywords": [
-            "log",
             "audit",
-            "event",
-            "activity",
-            "history",
-            "trail"
+            "logging",
+            "logs"
         ],
         "tagKeywords": [
-            "log",
             "audit",
-            "event"
+            "logging",
+            "logs"
         ],
         "methods": []
     },
@@ -424,7 +423,9 @@ export const CONTROLS: Control[] = [
         "title": "System Security Testing",
         "description": "Test security functionality during development.",
         "pathKeywords": [],
-        "tagKeywords": [],
+        "tagKeywords": [
+            "security"
+        ],
         "methods": []
     }
 ];

@@ -22,6 +22,7 @@ import { REPO_ROOT } from "../../../src/config.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { NO_REAL_PHONE } from "../../../src/engine/mobile/device/choose.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
+import { PAGE_FACTS_MARK, splitPageFacts } from "../../../src/engine/vision/verdict.js";
 import type { FileRef, TaskOffer, WireRun } from "../../../src/agent-protocol/schema.js";
 import { startCleanupApp, type CleanupApp } from "../../fixtures/cleanup-app.js";
 import { FakePlatform, sha256Hex, type FakeTask } from "../../fixtures/fake-platform.js";
@@ -294,7 +295,9 @@ describe("an agent running real tests for a fake platform", () => {
         // the "looks right" screenshot travels as a vision shot
         const vision = runOf(r1, "WEB-004").vision!;
         expect(vision).toHaveLength(1);
-        expect(vision[0]!.expected).toBe("a plain welcome heading");
+        // what to check comes first; the capture helper then adds the page's facts on the next line, for the platform's judge
+        expect(vision[0]!.expected).toMatch(new RegExp(`^a plain welcome heading\n${PAGE_FACTS_MARK}\\{`));
+        expect(splitPageFacts(vision[0]!.expected)).toMatchObject({ expected: "a plain welcome heading", facts: expect.stringContaining("address path /") });
         expect(bytesOf(fake, first.taskId, vision[0]!.ref).length).toBeGreaterThan(100);
 
         // second run: the same baseline is downloaded and the unchanged page matches it

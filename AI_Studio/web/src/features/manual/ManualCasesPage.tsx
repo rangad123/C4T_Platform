@@ -253,6 +253,11 @@ export function TestCaseList({ id, filter, open }: { id: string; filter: CasesSe
                             "No test script yet"
                         )}
                     </p>
+                    {canWrite && (opened.testData?.length ?? 0) > 0 && (
+                        <dl className="tc-details" data-testid="case-test-data">
+                            <TestData data={opened.testData!} />
+                        </dl>
+                    )}
                     {canWrite ? (
                         <CaseForm
                             key={opened.id}
@@ -491,10 +496,32 @@ function CaseView({ c }: { c: ManualCase }) {
     );
 }
 
-/** The page, preconditions and expected result of a case (the workbook's columns), when it has them. */
-function CaseDetails({ c }: { c: Pick<ManualCase, "page" | "preconditions" | "expected"> }) {
+const DATA_KIND = { valid: "Valid", invalid: "Invalid", boundary: "Boundary" } as const;
+
+/** The test data the AI wrote for a case (read-only: the form does not change it), as rows of a `tc-details` list. */
+function TestData({ data }: { data: NonNullable<ManualCase["testData"]> }) {
+    if (!data.length) return null;
+    return (
+        <>
+            <dt>Test data</dt>
+            <dd>
+                <ul>
+                    {data.map((d, i) => (
+                        <li key={i}>
+                            {DATA_KIND[d.kind]}: {d.field} = {d.missing ? <mark className="tc-data-missing">Missing, fill in before running</mark> : <span className="mono">{d.value || "(empty)"}</span>}
+                        </li>
+                    ))}
+                </ul>
+            </dd>
+        </>
+    );
+}
+
+/** The page, preconditions, test data and expected result of a case (the workbook's columns), when it has them. */
+function CaseDetails({ c }: { c: Pick<ManualCase, "page" | "preconditions" | "expected" | "testData"> }) {
     const pre = c.preconditions ?? [];
-    if (!c.page && !pre.length && !c.expected) return null;
+    const data = c.testData ?? [];
+    if (!c.page && !pre.length && !c.expected && !data.length) return null;
     return (
         <dl className="tc-details" data-testid="case-details">
             {c.page && (
@@ -515,6 +542,7 @@ function CaseDetails({ c }: { c: Pick<ManualCase, "page" | "preconditions" | "ex
                     </dd>
                 </>
             )}
+            <TestData data={data} />
             {c.expected && (
                 <>
                     <dt>Expected result</dt>

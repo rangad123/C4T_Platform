@@ -20,7 +20,8 @@ import { SecretBox } from "../secrets/secrets.js";
 import { saveRunSummary, summarizeJob, type RunSummary } from "../quality/trends.js";
 import { getAgentServices } from "../runners/agent-services.js";
 import { groupAfterJob, verifyAfterJob } from "../findings/verify-service.js";
-import { reopenReturned } from "../findings/regression-service.js";
+import { noteUncheckedFixes, reopenReturned } from "../findings/regression-service.js";
+import { postRunFeedback } from "../code-host/feedback.js";
 import type { CandidateFindingRecord } from "../findings/candidate-finding-store.js";
 import { getTriggerServices } from "./trigger-services.js";
 import { assertC4tOwnerMayRun } from "../auth/c4t-service.js";
@@ -127,6 +128,8 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
             await noteCaseRunFinished(p, job);
             // A deploy trigger may have asked to be told how its run ended (cancelled runs included); runs in the background like alerts.
             track(getTriggerServices(p, { clock: opts.clock, delivery: opts.delivery }).onJobFinished(job));
+            // A fix check that ended before it checked a finding says so on that finding (regression-service.ts).
+            if (job.options.fixCheck) track(noteUncheckedFixes(p, job));
             // Phase 5 V1: the run's new findings are verified in the background (the next job is not held up); never throws into the worker.
             // Phase 6 X1: a Fixed finding whose test fails again is reopened first, so the verification that follows checks it again.
             track(
@@ -159,6 +162,8 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
                 const summary = summarizeJob(p.repo, job, "low");
                 saveRunSummary(p.db, summary);
                 if (isAlertable(summary)) notify(summary);
+                // A deploy trigger's run of a pull request's head commit: its verdict goes back to that pull request (code-host/feedback.ts).
+                track(postRunFeedback(p, job, summary));
             } catch (err) {
                 console.error(`[job ${job.id.slice(0, 8)}] could not record the run summary:`, err);
             }

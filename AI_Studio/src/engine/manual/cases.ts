@@ -5,6 +5,7 @@
  * it is trimmed, stripped of control characters and length-capped here, and escaped again wherever it is shown.
  */
 import { z } from "zod";
+import { CASE_DATA_KINDS, MAX_CASE_DATA, type CaseData } from "../spec/schema.js";
 
 export const PRIORITIES = ["critical", "high", "medium", "low"] as const;
 export type CasePriority = (typeof PRIORITIES)[number];
@@ -49,6 +50,18 @@ export const ManualStepSchema = z.object({
 });
 export type ManualStep = z.infer<typeof ManualStepSchema>;
 
+/** A case's test data as stored (migration slot 87) and backed up; caseDataOf reads it back leniently. */
+export const CaseTestDataSchema = z
+    .array(
+        z.object({
+            field: text(200, "A test data field"),
+            kind: z.enum(CASE_DATA_KINDS, { error: () => "A test data kind is valid, invalid or boundary" }),
+            value: optionalText(500, "A test data value").default(""),
+            missing: z.boolean().default(false),
+        }),
+    )
+    .max(MAX_CASE_DATA, `A case can have at most ${MAX_CASE_DATA} test data values`);
+
 export const ManualCaseInputSchema = z.object({
     title: text(MAX_TITLE, "The title"),
     steps: z.array(ManualStepSchema).max(MAX_STEPS, `A case can have at most ${MAX_STEPS} steps`).default([]),
@@ -74,11 +87,14 @@ export const ManualCaseInputSchema = z.object({
     page: optionalText(MAX_PAGE, "The page").optional(),
     /** Where the case came from: the workbook's ID (TC-007) for an imported case. Absent: empty on a new case, kept on a change. */
     sourceRef: optionalText(MAX_SOURCE_REF, "The source ID").optional(),
+    /** Its valid, invalid and boundary values (sheet item 31), as the AI wrote them from its requirement. Absent: none on a new case, kept on a change. */
+    testData: CaseTestDataSchema.optional(),
 });
 export type ManualCaseInput = z.infer<typeof ManualCaseInputSchema>;
 
-export interface ManualCase extends Omit<ManualCaseInput, "automation" | "requirementId" | "preconditions" | "expected" | "page" | "sourceRef"> {
+export interface ManualCase extends Omit<ManualCaseInput, "automation" | "requirementId" | "preconditions" | "expected" | "page" | "sourceRef" | "testData"> {
     preconditions: string[];
+    testData: CaseData[];
     expected: string;
     page: string;
     sourceRef: string;

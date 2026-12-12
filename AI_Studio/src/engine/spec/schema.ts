@@ -601,7 +601,7 @@ export const CaseDataSchema = z.object({
     // unmarked is still flagged by the check after generation (case-outcome.ts caseFlags), so nothing is assumed silently.
     missing: z.boolean().default(false).describe("true when the value cannot be known from what you were given (a real account, a real coupon code, an existing order number): leave value empty, never make one up"),
 });
-const MAX_CASE_DATA = 30;
+export const MAX_CASE_DATA = 30;
 const cut = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 /** Test data rows as read from an AI answer or a saved run: a row without a field or with an unknown kind is left out; nothing is filled in. */

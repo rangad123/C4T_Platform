@@ -93,10 +93,17 @@ describe("the final word on a run", () => {
     const finish = (result: "passed" | "failed" | "blocked" | "inconclusive", category?: "application" | "environment" | "agent") => ({ kind: "finish" as const, result, explanation: "why", ...(category ? { category } : {}) });
 
     it("needs a check behind passed and failed", () => {
-        expect(settleRun(finish("passed"), { passed: 1, failed: 3 })).toMatchObject({ verdict: "passed", state: "finished" });
+        expect(settleRun(finish("passed"), { passed: 4, failed: 0 })).toMatchObject({ verdict: "passed", state: "finished" });
         expect(settleRun(finish("passed"), { passed: 0, failed: 0 })).toMatchObject({ verdict: "inconclusive", failureCategory: "agent", reasoning: "why" });
         expect(settleRun(finish("failed"), { passed: 2, failed: 1 })).toMatchObject({ verdict: "failed", failureCategory: "application" });
         expect(settleRun(finish("failed"), { passed: 2, failed: 0 })).toMatchObject({ verdict: "inconclusive", failureCategory: "agent" });
+    });
+
+    it("is not a pass when any check failed, whatever passed after it", () => {
+        const one = settleRun(finish("passed"), { passed: 3, failed: 1 });
+        expect(one).toMatchObject({ verdict: "inconclusive", state: "finished", reasoning: "why", failureCategory: "agent" });
+        expect(one.stopReason).toContain("1 check of the page failed");
+        expect(settleRun(finish("passed"), { passed: 1, failed: 3 }).stopReason).toContain("3 checks of the page failed");
     });
 
     it("names where the trouble lies", () => {
@@ -113,15 +120,45 @@ describe("a draft test from a run", () => {
     it("keeps pages of the run's own site as paths, so the test opens them wherever it runs", () => {
         const repo = new Repo(new Db(":memory:"), new SecretBox("", "a-test-secret-key-of-enough-length"));
         const projectId = String(repo.createProject({ name: "P" }).id);
-        const run = { id: "run-0001-abcd", projectId, jobId: null, objective: "Check the cart", successCriteria: null, startAddress: "https://staging.shop.example/", startedBy: { id: null, name: "key" } } as unknown as AgentRun;
+        const run = { id: "run-0001-abcd", projectId, jobId: null, objective: "Check the cart", successCriteria: null, startAddress: "https://staging.shop.example/", startedBy: { id: null, name: "key" }, verdict: "passed" } as unknown as AgentRun;
         const steps: Step[] = [
             { action: "navigate", url: "https://staging.shop.example/cart?x=1" },
             { action: "navigate", url: "https://pay.other.example/checkout" },
             { action: "assert", check: "url", expected: "/cart" },
         ] as Step[];
-        const { id } = draftFromRun(repo, run, steps);
+        const { id } = draftFromRun(repo, run, steps.map((step) => ({ step, ok: true })));
         const saved = repo.getTest(id)!.spec.steps;
         expect(saved.slice(0, 2).map((s) => (s as { url: string }).url)).toEqual(["/cart?x=1", "https://pay.other.example/checkout"]);
+        repo.db.close();
+    });
+
+    // The objective "Placing an order shows the confirmation": the confirmation never shows, so the run failed.
+    const orderRun = (verdict: string) => ({ id: "run-0002-abcd", projectId: "", jobId: null, objective: "Placing an order shows the confirmation", successCriteria: null, startAddress: "https://shop.example/", startedBy: { id: null, name: "key" }, verdict }) as unknown as AgentRun;
+    const recorded = [
+        { step: { action: "navigate", url: "https://shop.example/cart" }, ok: true },
+        { step: { action: "assert", check: "visible", expected: "Cart" }, ok: true },
+        { step: { action: "click", locator: { by: "role", role: "button", value: "Place order" } }, ok: true },
+        { step: { action: "assert", check: "visible", expected: "Order confirmed" }, ok: false },
+        { step: { action: "assert", check: "url", expected: "/" }, ok: true },
+    ] as { step: Step; ok: boolean }[];
+
+    it("from a failed run ends with the check that failed, so it fails while the bug is there", () => {
+        const repo = new Repo(new Db(":memory:"), new SecretBox("", "a-test-secret-key-of-enough-length"));
+        const run = { ...orderRun("failed"), projectId: String(repo.createProject({ name: "P" }).id) } as AgentRun;
+        const saved = repo.getTest(draftFromRun(repo, run, recorded).id)!.spec.steps;
+        expect(saved).toHaveLength(4);
+        expect(saved[0]).toMatchObject({ action: "navigate", url: "/cart" });
+        expect(saved[3]).toMatchObject({ action: "assert", check: "visible", expected: "Order confirmed" });
+        repo.db.close();
+    });
+
+    it("from a failed run that did not keep its failed check is refused; other runs leave failed checks out", () => {
+        const repo = new Repo(new Db(":memory:"), new SecretBox("", "a-test-secret-key-of-enough-length"));
+        const projectId = String(repo.createProject({ name: "P" }).id);
+        expect(() => draftFromRun(repo, { ...orderRun("failed"), projectId } as AgentRun, recorded.filter((r) => r.ok))).toThrow(/did not keep the check that failed/);
+        const saved = repo.getTest(draftFromRun(repo, { ...orderRun("inconclusive"), projectId } as AgentRun, recorded).id)!.spec.steps;
+        expect(saved.map((s) => s.action)).toEqual(["navigate", "assert", "click", "assert"]);
+        expect(JSON.stringify(saved)).not.toContain("Order confirmed");
         repo.db.close();
     });
 });

@@ -32,6 +32,8 @@ export function fakeBrowser(opts: {
     noBrowser?: boolean;
     /** The context's cookies for who is signed in in it. */
     cookies?: (who: string) => Array<{ name: string; value: string; domain: string; path: string }>;
+    /** Who a context opened with a saved sign-in (its storageState file) is signed in as. */
+    savedAs?: (storageState: string) => string;
 }) {
     const calls: FakeCall[] = [];
     let contexts = 0;
@@ -39,7 +41,7 @@ export function fakeBrowser(opts: {
     const newContext = async (o: Record<string, unknown>) => {
         contexts++;
         options.push(o);
-        const state = { typed: "", who: "anonymous" };
+        const state = { typed: "", who: (typeof o.storageState === "string" && opts.savedAs?.(o.storageState)) || "anonymous" };
         let listener: ((r: unknown) => void) | undefined;
         const loc = (sel: string): Record<string, unknown> => {
             const self: Record<string, unknown> = {
@@ -59,8 +61,11 @@ export function fakeBrowser(opts: {
             };
             return self;
         };
+        // The page is where it was last sent (the sign-in helper types a password only on the application's own address).
+        let at = "http://app.test/";
         const page = {
-            goto: async () => {
+            goto: async (url: string) => {
+                at = url;
                 const own = state.who === "anonymous" ? undefined : opts.ownCall?.(state.who);
                 if (own) listener?.({ url: () => own.url, headers: () => own.headers ?? {} });
                 return null;
@@ -69,7 +74,7 @@ export function fakeBrowser(opts: {
             waitForTimeout: async () => undefined,
             locator: (s: string) => loc(s),
             getByRole: () => loc("role"),
-            url: () => "http://app.test/",
+            url: () => at,
             title: async () => "",
             on: (_: string, f: (r: unknown) => void) => void (listener = f),
             off: () => undefined,

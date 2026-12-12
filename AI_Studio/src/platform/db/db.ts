@@ -356,6 +356,7 @@ UPDATE issue_links SET finding_id = (SELECT one.id FROM (SELECT test_id, MIN(id)
 DROP INDEX idx_issue_links_once;
 CREATE UNIQUE INDEX idx_issue_links_finding ON issue_links(finding_id, integration_id) WHERE finding_id IS NOT NULL AND integration_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_issue_links_finding_id ON issue_links(finding_id);`,
+    /* 87: a written test case's test data (valid, invalid and boundary values) as the AI wrote it for a code project's requirement (manual-case-store.ts; JSON checked by ManualCaseInputSchema and read back by caseDataOf; existing cases have none) */ `ALTER TABLE manual_cases ADD COLUMN test_data_json TEXT;`,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */

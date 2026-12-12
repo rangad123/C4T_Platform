@@ -2,7 +2,7 @@
  * Visual regression: baseline screenshots of key pages, compared on every later validation.
  *
  * Lifecycle (driven by the validator):
- *  1. First run of a visual test has no baseline → Playwright writes one and fails the test with
+ *  1. First run of a visual test on a machine type has no baseline (see machineType) → Playwright writes one and fails the test with
  *     "A snapshot doesn't exist". The validator stores the new baseline and immediately re-runs.
  *  2. That re-run is a stability check: a page that renders differently on two consecutive loads
  *     (clocks, carousels, ads) cannot be baselined → FAILED_VALIDATION (unreliable test), not a finding.
@@ -16,10 +16,12 @@
 import { pinToday } from "../web/conditions.js";
 import { selectKeyPages, stayedStep } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
-import { signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
+import { savedSignInTags, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import type { BrowserLaunch } from "../browsers/choice.js";
+import { TEST_FILE_PREFIX } from "../web/pages.js";
 
 /** Differing pixels tolerated by default. Same-browser renders are normally pixel-identical. */
 export const DEFAULT_MAX_DIFF_PIXELS = 100;
@@ -32,6 +34,34 @@ export function maxDiffPixels(expected: string | number | undefined): number {
 /** Baseline file name for the screenshot assertion at step `index` (0-based) of a test. */
 export function snapshotName(testId: string, index: number): string {
     return `${testId}-${index + 1}.png`;
+}
+
+/**
+ * Approved screenshots are kept per machine type (owner 2026-12-12, item 26): fonts and anti-aliasing differ between systems and
+ * browsers, so a picture from one never judges another. A baseline is stored as `<snapshot>.<machine>.png`, for example
+ * `WEB-001-3.win32-chrome.png`; one without a machine (stored before machine types) is used by any machine that has none of its own.
+ */
+export const machineType = (browser?: BrowserLaunch): string => `${process.platform}-${browser?.channel ?? "chromium"}`;
+
+/** `WEB-001-3.png` as stored for `machine` (`WEB-001-3.<machine>.png`); a run's new screenshot `WEB-001-3-actual.png` the same way. */
+export const machineName = (name: string, machine: string): string => name.replace(/(-actual)?\.png$/, `.${machine}$&`);
+
+const OF_MACHINE = /^(.+)\.([a-z0-9]+-(?:chromium|chrome|msedge))\.png$/;
+
+/**
+ * The stored baselines a run on `machine` compares with, under the snapshot names its script uses: its own machine's, otherwise one
+ * from before machine types; never another machine's (with none, the run captures this machine's, as a first run does).
+ * Test files that travel with the baselines (`upload--…`) pass unchanged.
+ */
+export function baselinesFor<T extends { name: string }>(files: readonly T[], machine: string): T[] {
+    const chosen = new Map<string, T>();
+    for (const f of files) {
+        const m = f.name.startsWith(TEST_FILE_PREFIX) ? null : OF_MACHINE.exec(f.name);
+        if (!m) {
+            if (!chosen.has(f.name)) chosen.set(f.name, f);
+        } else if (m[2] === machine) chosen.set(`${m[1]}.png`, { ...f, name: `${m[1]}.png` });
+    }
+    return [...chosen.values()];
 }
 
 const screenshotStep = (): Step => ({ action: "assert", check: "screenshot", expected: DEFAULT_MAX_DIFF_PIXELS, description: "Page matches its approved baseline screenshot" });
@@ -85,7 +115,7 @@ export function generateSignedInVisualSpecs(plan: SignedInPlan): DraftSpec[] {
             steps: signedInPageSteps(account, plan.form, p.path, [...stayedStep(p.path), screenshotStep()]),
             expectedResults: ["The page renders identically to its approved baseline screenshot"],
             testData: {},
-            tags: ["visual", "signed-in"],
+            tags: ["visual", "signed-in", ...savedSignInTags(account)],
             source: { origin: "visual-baseline" },
             // Not pinned: a signed-in page's session can depend on the real time.
         })),

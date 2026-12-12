@@ -41,7 +41,7 @@ export const isMaskableSecret = (v: unknown): v is string => typeof v === "strin
 /** What a run's environment holds that the policy reads. Every field is optional; nothing else of the environment is looked at. */
 export interface RunSecretsEnv {
     credentials?: { username?: string; password?: string; totpSecret?: string } | undefined;
-    roles?: Array<{ username?: string; password?: string; totpSecret?: string; apiToken?: string }> | undefined;
+    roles?: Array<{ username?: string; password?: string; totpSecret?: string; apiToken?: string; storageState?: string }> | undefined;
     apiToken?: string | undefined;
     apiAuthHeader?: string | undefined;
     storageState?: string | undefined;
@@ -66,9 +66,10 @@ export function runSecretValues(env: RunSecretsEnv): string[] {
         const b64 = Buffer.from(`${c.username ?? ""}:${c.password}`, "utf8").toString("base64");
         out.push(b64, b64.replace(/=+$/, ""));
     }
-    if (env.storageState) {
+    for (const state of [env.storageState, ...(env.roles ?? []).map((r) => r.storageState)]) {
+        if (!state) continue;
         try {
-            out.push(...secretValuesOf(parseStorageState(env.storageState)));
+            out.push(...secretValuesOf(parseStorageState(state)));
         } catch {
             /* a saved sign-in that does not parse was not used by the run */
         }

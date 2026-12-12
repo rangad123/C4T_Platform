@@ -41,6 +41,8 @@ export interface ManualCase {
     expected: string;
     page: string;
     sourceRef: string;
+    /** The valid, invalid and boundary values the AI wrote for the case; absent from older answers. */
+    testData?: Array<{ field: string; kind: "valid" | "invalid" | "boundary"; value: string; missing: boolean }>;
     createdAt: string;
     updatedAt: string;
 }

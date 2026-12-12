@@ -26,13 +26,17 @@ import type { MailSource } from "../auth/mail.js";
 import type { BrowserLaunch } from "../browsers/choice.js";
 import { withTestProxy } from "../net/test-proxy.js";
 import { maskSecrets } from "../frameworks/plugin.js";
+import { baselinesFor, machineName, machineType } from "../visual/baseline.js";
 
 export interface RunEnv {
     baseUrl: string;
     apiBaseUrl?: string;
     credentials?: { username: string; password: string; totpSecret?: string };
-    /** Named test accounts: TEST_<NAME>_USERNAME / _PASSWORD / _TOTP_SECRET for scripts that sign in as them. */
-    roles?: Array<{ name: string; username: string; password: string; totpSecret?: string; apiToken?: string }>;
+    /**
+     * Named test accounts: TEST_<NAME>_USERNAME / _PASSWORD / _TOTP_SECRET for scripts that sign in as them. `storageState`: the account's
+     * saved sign-in ("Signed in by hand", JSON text like `storageState` below), written to the run folder as TEST_<NAME>_STORAGE_STATE.
+     */
+    roles?: Array<{ name: string; username: string; password: string; totpSecret?: string; apiToken?: string; storageState?: string }>;
     apiToken?: string;
     apiAuthHeader?: string;
     /** Variables of a named environment, read by scripts as TEST_ENV_<NAME> ({{env.NAME}}). */
@@ -558,7 +562,7 @@ export async function runScripts(
     if (opts.signal) await fs.writeFile(path.join(runDir, "partial-reporter.mjs"), PARTIAL_REPORTER);
     if (opts.onLive) await fs.writeFile(path.join(runDir, LIVE_REPORTER_FILE), LIVE_REPORTER);
     // Saved sign-in and email steps (see ../auth/run-session.ts): nothing changes for a run that uses neither.
-    const extras = await prepareRunExtras(runDir, scripts, env.storageState, opts.mail);
+    const extras = await prepareRunExtras(runDir, scripts, env.storageState, opts.mail, env);
     for (const s of scripts) await fs.writeFile(path.join(runDir, s.filename), extras.content(s));
     if (scripts.some((s) => s.custom) && opts.helpers?.length) {
         await fs.mkdir(path.join(runDir, "helpers"), { recursive: true });
@@ -566,8 +570,9 @@ export async function runScripts(
     }
     const baselineDir = path.join(runDir, "__baselines__");
     const provided = new Set<string>();
+    const machine = machineType(opts.browser);
     for (const s of scripts) {
-        for (const b of s.baselines ?? []) {
+        for (const b of baselinesFor(s.baselines ?? [], machine)) {
             await fs.mkdir(baselineDir, { recursive: true });
             await fs.copyFile(b.path, path.join(baselineDir, b.name));
             provided.add(b.name);
@@ -668,10 +673,16 @@ export async function runScripts(
             if (lines.length) run.created = lines;
         }
     }
-    // Baselines that did not exist before the run were just written by Playwright (first visual run).
+    // Baselines that did not exist before the run were just written by Playwright (first visual run on this machine type), stored as this
+    // machine's. A new screenshot is named for this machine too, so accepting it (POST /api/tests/:id/baseline) replaces this machine's baseline.
     const written = (await fs.readdir(baselineDir).catch(() => [] as string[])).filter((f) => !provided.has(f));
     for (const run of runs) {
-        run.newBaselines = written.filter((f) => f.startsWith(`${run.testId}-`)).map((name) => ({ name, path: path.join(baselineDir, name) }));
+        run.newBaselines = written.filter((f) => f.startsWith(`${run.testId}-`)).map((name) => ({ name: machineName(name, machine), path: path.join(baselineDir, name) }));
+        for (const a of run.artifacts) {
+            if (a.kind !== "visual-actual") continue;
+            const named = path.join(path.dirname(a.path), machineName(path.basename(a.path), machine));
+            if (await fs.rename(a.path, named).then(() => true, () => false)) a.path = named;
+        }
     }
     return runs;
 }

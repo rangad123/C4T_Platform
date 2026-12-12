@@ -162,7 +162,7 @@ export function toWireEnv(env: RunEnv): WireRunEnv {
     const w: WireRunEnv = { baseUrl: env.baseUrl, headless: env.headless };
     if (env.apiBaseUrl !== undefined) w.apiBaseUrl = env.apiBaseUrl;
     if (env.credentials) w.credentials = { username: env.credentials.username, password: env.credentials.password, ...(env.credentials.totpSecret ? { totpSecret: env.credentials.totpSecret } : {}) };
-    if (env.roles) w.roles = env.roles.map((r) => ({ name: r.name, username: r.username, password: r.password, ...(r.totpSecret ? { totpSecret: r.totpSecret } : {}), ...(r.apiToken ? { apiToken: r.apiToken } : {}) }));
+    if (env.roles) w.roles = env.roles.map((r) => ({ name: r.name, username: r.username, password: r.password, ...(r.totpSecret ? { totpSecret: r.totpSecret } : {}), ...(r.apiToken ? { apiToken: r.apiToken } : {}), ...(r.storageState ? { storageState: r.storageState } : {}) }));
     if (env.apiToken !== undefined) w.apiToken = env.apiToken;
     if (env.apiAuthHeader !== undefined) w.apiAuthHeader = env.apiAuthHeader;
     if (env.vars) w.vars = { ...env.vars };

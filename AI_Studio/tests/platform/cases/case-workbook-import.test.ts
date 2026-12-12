@@ -422,6 +422,9 @@ describe("backup and restore (FX7)", () => {
                 ["Look at the logo", "Manual", "low", "TC-008", "/", "Open the page => The logo shows", "", "", ""],
             ]),
         );
+        // The AI's test data (slot 87) travels too.
+        const data = [{ field: "Email", kind: "invalid", value: "a@", missing: false }];
+        platform.db.run("UPDATE manual_cases SET test_data_json = ? WHERE project_id = ? AND title = 'Sign in'", JSON.stringify(data), pid);
         const zip = await backupOf(pid);
         const written = JSON.parse(strFromU8(unzipSync(zip)["manual-cases.json"]!)) as any[];
         expect(written.map((c) => [c.title, c.preconditions, c.expected, c.page, c.sourceRef])).toEqual([
@@ -431,7 +434,8 @@ describe("backup and restore (FX7)", () => {
         const to = await restore(zip, "Backup to");
         const pick = (c: any) => ({ title: c.title, automation: c.automation, steps: c.steps, preconditions: c.preconditions, expected: c.expected, page: c.page, sourceRef: c.sourceRef });
         expect(storedCases(to).map(pick)).toEqual((await casesOf(pid)).map(pick));
-        expect(storedCases(to)[0]).toMatchObject({ preconditions: ["An account", "A password"], expected: "The account opens\nIts name shows", page: "/login", sourceRef: "TC-007" });
+        expect(storedCases(to)[0]).toMatchObject({ preconditions: ["An account", "A password"], expected: "The account opens\nIts name shows", page: "/login", sourceRef: "TC-007", testData: data });
+        expect(storedCases(to)[1].testData).toEqual([]);
     });
 
     it("leaves out the outcome's \"forget what we learned\" time (C4's case-outcome/forgotten.json): a backup carries no runs, so the cut-off has nothing to cut", async () => {
@@ -481,7 +485,8 @@ describe("migration 69", () => {
         const db = new Db(file);
         expect(db.get<{ v: number }>("SELECT MAX(version) AS v FROM schema_version")!.v).toBe(knownSchemaVersion());
         const after = db.all("SELECT * FROM manual_cases ORDER BY id");
-        expect(after).toEqual(before.map((r) => ({ ...r, preconditions_json: "[]", expected: "", page: "", source_ref: "" })));
+        // Slot 87's test data column comes with the later slots, empty.
+        expect(after).toEqual(before.map((r) => ({ ...r, preconditions_json: "[]", expected: "", page: "", source_ref: "", test_data_json: null })));
         const fresh = new Db(":memory:");
         expect(schemaOf(db)).toEqual(schemaOf(fresh));
         fresh.close();

@@ -244,9 +244,13 @@ async function waitForPerson(runs: AgentRunStore, repo: Repo, run: AgentRun, job
 
 /**
  * The steps a run recorded, as a draft test. The test goes through review like any draft: the review policy decides its state (review-store.ts), and
- * the steps carry stand-ins, so sign-in details stay out of it.
+ * the steps carry stand-ins, so sign-in details stay out of it. A failed run's test is the steps that worked up to its last failed check, then
+ * that check: it fails while the bug is there, instead of passing on it.
  */
-export function draftFromRun(repo: Repo, run: AgentRun, steps: Step[]): { id: string; testKey: string } {
+export function draftFromRun(repo: Repo, run: AgentRun, recorded: { step: Step; ok: boolean }[]): { id: string; testKey: string } {
+    const failedCheck = run.verdict === "failed" ? recorded.findLastIndex((r) => !r.ok) : -1;
+    if (run.verdict === "failed" && failedCheck < 0) throw new HttpError(422, "This run did not keep the check that failed, so a test made from it would pass on the bug.");
+    const steps = (failedCheck >= 0 ? recorded.slice(0, failedCheck + 1) : recorded).filter((r, i) => r.ok || i === failedCheck).map((r) => r.step);
     if (!steps.some((s) => s.action === "assert")) throw new HttpError(422, "This run checked nothing that passed, so a test made from it would verify nothing.");
     const testKey = repo.nextTestKey(run.projectId, "AGENT");
     const title = run.objective.length > 120 ? `${run.objective.slice(0, 119)}…` : run.objective;

@@ -169,7 +169,9 @@ function ApprovalPrompt({ approval, canAnswer, busy, onAnswer }: { approval: Age
 
 function Result({ run, tokens, canWrite, busy, onDraft }: { run: Detail; tokens: number | undefined; canWrite: boolean; busy: boolean; onDraft: () => void }) {
     const badge = runBadge(run);
-    const canDraft = run.steps.some((s) => s.tool === "assert" && s.status === "done");
+    // A failed run's draft ends with the check that failed, so the test fails until the bug is fixed.
+    const failed = run.verdict === "failed";
+    const canDraft = run.steps.some((s) => s.tool === "assert" && (s.status === "done" || (failed && s.status === "failed")));
     return (
         <section className="card card-pad stack-sm" aria-label="Result">
             <div className="row wrap">
@@ -181,7 +183,7 @@ function Result({ run, tokens, canWrite, busy, onDraft }: { run: Detail; tokens:
                     </LinkButton>
                 ) : (
                     canWrite && (
-                        <Button size="sm" icon={FilePlus2} loading={busy} disabled={!canDraft} onClick={onDraft} tip={canDraft ? "Makes a draft test from the steps that worked. It goes through review like any draft." : "This run checked nothing that passed, so a test made from it would verify nothing."}>
+                        <Button size="sm" icon={FilePlus2} loading={busy} disabled={!canDraft} onClick={onDraft} tip={!canDraft ? "This run checked nothing that passed, so a test made from it would verify nothing." : failed ? "Makes a draft test from the steps that worked, ending with the check that failed, so the test fails until the bug is fixed. It goes through review like any draft." : "Makes a draft test from the steps that worked. It goes through review like any draft."}>
                             Turn into a draft test
                         </Button>
                     )

@@ -155,3 +155,35 @@ describe("a run's status", () => {
         expect(runStatusOf({ status: "DISCOVERING", error: null, cancelRequested: false })).toBe("running");
     });
 });
+
+describe("each requirement's latest cases only (owner item 30)", () => {
+    const req = (title: string, ref: string, area: string) => ({ ...kase(title, ""), page: "", requirement: ref, area });
+    // Run 1 writes REQ-1 under its title with a typo and REQ-2; then REQ-1's title is fixed and REQ-2 retired, and run 2 writes again.
+    const first = () => run({ cases: [req("Verify 3 characters are accepted", "REQ-1", "REQ-1 Usrname length"), req("Verify 21 characters are refused", "REQ-1", "REQ-1 Usrname length"), req("Verify signing out", "REQ-2", "REQ-2 Sign out")] });
+    const second = () => run({ cases: [req("Verify 3 characters are accepted", "REQ-1", "REQ-1 Username length"), req("Verify 31 characters are refused", "REQ-1", "REQ-1 Username length")] });
+
+    it("an edited requirement keeps only the cases of the latest run that wrote it, and a retired one's cases go", () => {
+        const o = mergeCaseRuns([first(), second()], new Set(["REQ-1"]));
+        expect(o.cases.map((c) => [c.id, c.title, c.area])).toEqual([
+            ["TC-004", "Verify 3 characters are accepted", "REQ-1 Username length"],
+            ["TC-005", "Verify 31 characters are refused", "REQ-1 Username length"],
+        ]);
+        // The tree has the current area only, with its count.
+        expect(o.tree).toEqual([{ node: "REQ-1 Username length", parent: null, page: "", title: "REQ-1 Username length", cases: 2 }]);
+        // The first run's own part shows none of what is gone.
+        expect(o.byRun.get([...o.byRun.keys()][0]!)!.cases).toEqual([]);
+    });
+
+    it("a requirement the later run did not write again keeps its cases and their numbers; with no active list nothing is dropped for being retired", () => {
+        const o = mergeCaseRuns([first(), second()]);
+        expect(o.cases.map((c) => c.id)).toEqual(["TC-003", "TC-004", "TC-005"]);
+        const active = mergeCaseRuns([first(), second()], new Set(["REQ-1", "REQ-2"]));
+        expect(active.cases.map((c) => c.id)).toEqual(["TC-003", "TC-004", "TC-005"]);
+    });
+
+    it("a page case citing only requirements that are not active goes; one citing an active one stays, and so does one citing none", () => {
+        const o = mergeCaseRuns([run({ pages: [page("/")], cases: [{ ...kase("Sign out"), requirement: "REQ-2" }, { ...kase("Sign in"), requirement: "REQ-1, REQ-2" }, kase("Open the home page")] })], new Set(["REQ-1"]));
+        expect(o.cases.map((c) => c.title)).toEqual(["Sign in", "Open the home page"]);
+        expect(o.tree[0]!.cases).toBe(2);
+    });
+});

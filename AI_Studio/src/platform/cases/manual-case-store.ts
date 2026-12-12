@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { caseKey, caseRef, type CaseAutomation, type CasePriority, type ManualCase, type ManualCaseInput, type ManualResult, MAX_CASES } from "../../engine/manual/cases.js";
+import { caseDataOf } from "../../engine/spec/schema.js";
 import type { Db, Row } from "../db/db.js";
 import { retryOnUniqueViolation, sqliteDialect, type Dialect } from "../db/sql-dialect.js";
 import { actorLabel } from "../auth/actor.js";
@@ -199,6 +200,7 @@ const toCase = (r: Row): ManualCase => ({
     expected: r.expected ?? "",
     page: r.page ?? "",
     sourceRef: r.source_ref ?? "",
+    testData: caseDataOf(parse(r.test_data_json ?? null)),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
 });
@@ -265,8 +267,8 @@ export class ManualCaseStore {
         const id = randomUUID();
         const t = now();
         this.db.run(
-            `INSERT INTO manual_cases (id, project_id, title, area, priority, requirement, steps_json, linked_json, automation, requirement_id, preconditions_json, expected, page, source_ref, number, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(number), 0) + 1 FROM manual_cases WHERE project_id = ?),?,?)`,
+            `INSERT INTO manual_cases (id, project_id, title, area, priority, requirement, steps_json, linked_json, automation, requirement_id, preconditions_json, expected, page, source_ref, test_data_json, number, created_at, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(number), 0) + 1 FROM manual_cases WHERE project_id = ?),?,?)`,
             id,
             projectId,
             input.title,
@@ -281,6 +283,7 @@ export class ManualCaseStore {
             input.expected ?? "",
             input.page ?? "",
             input.sourceRef ?? "",
+            input.testData?.length ? JSON.stringify(input.testData) : null,
             projectId,
             t,
             t,
@@ -288,14 +291,14 @@ export class ManualCaseStore {
         return this.getCase(projectId, id)!;
     }
 
-    /** `automation`, `requirementId`, `preconditions`, `expected`, `page` and `sourceRef` absent keep what the case has. */
+    /** `automation`, `requirementId`, `preconditions`, `expected`, `page`, `sourceRef` and `testData` absent keep what the case has. */
     updateCase(projectId: string, id: string, input: ManualCaseInput): ManualCase | undefined {
         const before = this.getCase(projectId, id);
         if (!before) return undefined;
         const automation: CaseAutomation = input.automation ?? before.automation;
         const requirementId = input.requirementId === undefined ? before.requirementId : input.requirementId;
         this.db.run(
-            "UPDATE manual_cases SET title = ?, area = ?, priority = ?, requirement = ?, steps_json = ?, linked_json = ?, automation = ?, requirement_id = ?, preconditions_json = ?, expected = ?, page = ?, source_ref = ?, updated_at = ? WHERE id = ? AND project_id = ?",
+            "UPDATE manual_cases SET title = ?, area = ?, priority = ?, requirement = ?, steps_json = ?, linked_json = ?, automation = ?, requirement_id = ?, preconditions_json = ?, expected = ?, page = ?, source_ref = ?, test_data_json = ?, updated_at = ? WHERE id = ? AND project_id = ?",
             input.title,
             input.area,
             input.priority,
@@ -308,6 +311,7 @@ export class ManualCaseStore {
             input.expected ?? before.expected,
             input.page ?? before.page,
             input.sourceRef ?? before.sourceRef,
+            (input.testData ?? before.testData).length ? JSON.stringify(input.testData ?? before.testData) : null,
             now(),
             id,
             projectId,

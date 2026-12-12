@@ -35,7 +35,7 @@ let dir = "";
 let stopBeat: (() => void) | undefined;
 let worker: Worker | undefined;
 
-const call = async (method: "GET" | "POST", url: string, payload?: unknown) => {
+const call = async (method: "GET" | "POST" | "PATCH", url: string, payload?: unknown) => {
     const r = await app.inject({ method, url, headers: { "x-api-key": KEY }, ...(payload !== undefined ? { payload: payload as object } : {}) });
     return { status: r.statusCode, body: r.body && /^[[{]/.test(r.body) ? JSON.parse(r.body) : r.body, raw: r.rawPayload } as { status: number; body: any; raw: Buffer };
 };
@@ -173,6 +173,58 @@ describe("R16.1: a run from the requirements alone", () => {
         expect(platform.repo.listTests(pid)).toEqual([]);
         expect(platform.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM manual_cases WHERE project_id = ?", pid)!.n).toBe(0);
         expect(platform.repo.listJobs(pid)).toHaveLength(1);
+    }, 60_000);
+});
+
+describe("after the requirements change (owner items 30 and 31)", () => {
+    const runOnce = async (pid: string) => {
+        const r = await call("POST", `/api/projects/${pid}/test-generation`, { plan: true });
+        expect(r.status, JSON.stringify(r.body)).toBe(202);
+        for (let i = 0; i < 200; i++) {
+            const job = (await call("GET", `/api/test-generation/${r.body.jobId}`)).body;
+            if (["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(job.status)) return expect(job.status).toBe("COMPLETED");
+            await sleep(100);
+        }
+        throw new Error("the run did not finish");
+    };
+    const coverage = async (pid: string) => {
+        const list = (await call("GET", `/api/projects/${pid}/requirements`)).body;
+        return { rows: list.requirements.map((r: any) => [r.ref, r.status, r.coverage, r.tests.linked]), summary: list.summary };
+    };
+
+    it("the Requirements tab shows the outcome's coverage; an edited requirement keeps only its new cases and a retired one's cases go", async () => {
+        const pid = await project("Requirements that change", ["test-generation"]);
+        const one = (await call("POST", `/api/projects/${pid}/requirements`, { title: "Sign in" })).body;
+        const two = (await call("POST", `/api/projects/${pid}/requirements`, { title: "Sign out" })).body;
+        expect((await call("POST", `/api/projects/${pid}/requirements`, { title: "Not yet agreed", status: "draft" })).status).toBe(201);
+        await runOnce(pid);
+        expect(await coverage(pid)).toEqual({
+            rows: [
+                ["REQ-1", "active", "covered", 2],
+                ["REQ-2", "active", "covered", 2],
+                ["REQ-3", "draft", "not_covered", 0],
+            ],
+            summary: { total: 3, notCovered: 1, covered: 2, passing: 0, failing: 0, retired: 0 },
+        });
+        expect((await call("GET", `/api/projects/${pid}/requirements/coverage`)).body).toMatchObject({ covered: 2, notCovered: 1 });
+        expect((await call("GET", `/api/projects/${pid}/requirements/${one.id}`)).body.coverage).toBe("covered");
+
+        expect((await call("PATCH", `/api/projects/${pid}/requirements/${one.id}`, { title: "Sign in with a passkey" })).status).toBe(200);
+        expect((await call("PATCH", `/api/projects/${pid}/requirements/${two.id}`, { status: "retired" })).status).toBe(200);
+        await runOnce(pid);
+        const o = (await call("GET", `/api/projects/${pid}/outcome`)).body;
+        expect(o.cases.map((c: any) => [c.id, c.title, c.area])).toEqual([
+            ["TC-005", "Verify REQ-1 works", "REQ-1 Sign in with a passkey"],
+            ["TC-006", "Check REQ-1 by hand", "REQ-1 Sign in with a passkey"],
+        ]);
+        expect(o.uncovered).toEqual([]);
+        expect((await coverage(pid)).rows).toEqual([
+            ["REQ-1", "active", "covered", 2],
+            ["REQ-2", "retired", "not_covered", 0],
+            ["REQ-3", "draft", "not_covered", 0],
+        ]);
+        const wb = await call("GET", `/api/projects/${pid}/outcome/workbook`);
+        expect(readSheet(wb.raw, "Test cases").slice(1).map((row) => row[0])).toEqual(["TC-005", "TC-006"]);
     }, 60_000);
 });
 

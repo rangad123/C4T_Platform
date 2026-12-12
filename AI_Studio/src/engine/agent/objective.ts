@@ -130,6 +130,8 @@ export function settleRun(end: End | undefined, checks: { passed: number; failed
     const reasoning = end.explanation;
     if (end.result === "passed") {
         if (checks.passed === 0) return { state: "finished", verdict: "inconclusive", reasoning, stopReason: "The agent said the objective was reached, but no check of the page passed, so this is not a pass.", failureCategory: "agent" };
+        // A failed check is something the run saw go wrong: a later check that passes does not explain it away.
+        if (checks.failed > 0) return { state: "finished", verdict: "inconclusive", reasoning, stopReason: `The agent said the objective was reached, but ${checks.failed === 1 ? "1 check" : `${checks.failed} checks`} of the page failed during the run, so this is not a pass. Look at the steps.`, failureCategory: "agent" };
         return { state: "finished", verdict: "passed", reasoning };
     }
     if (end.result === "failed") {
@@ -421,7 +423,8 @@ async function pursue(input: ObjectiveInput): Promise<ObjectiveOutcome> {
             else checks.failed++;
         }
         const snapshot = await snapshotFor(7_000);
-        await note({ tool: toolName, summary: line(step.description || describeStep(step), 300), status: r.ok ? "done" : "failed", ...(r.error ? { detail: r.error } : {}), ...(r.ok ? { step } : {}) }, true);
+        // A failed check is kept too: a draft test made from a failed run ends with it, so the test fails while the bug is there.
+        await note({ tool: toolName, summary: line(step.description || describeStep(step), 300), status: r.ok ? "done" : "failed", ...(r.error ? { detail: r.error } : {}), ...(r.ok || step.action === "assert" ? { step } : {}) }, true);
         const last = actions >= limits.maxSteps ? { note: "That was the last step this run allows. Call finish now." } : {};
         if (left) return { success: false, error: left };
         // An error message can quote the page, so it is fenced like the page.

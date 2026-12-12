@@ -19,7 +19,7 @@ import { launchChromium } from "../../../src/engine/discovery/browser.js";
 import type { Reach } from "../../../src/engine/identity/access.js";
 import { defaultAccount, loginFormFrom, needsSignIn, planSignedIn, roleAccount, signedInBudgets, signedInPageSteps, signInFailure, signInSteps, type LoginForm, type SignedInPlan } from "../../../src/engine/identity/signed-in.js";
 import { generateSignedInPerformanceSpecs, generatePerformanceSpecs } from "../../../src/engine/performance/specs.js";
-import { generateSignedInVisualSpecs, generateVisualSpecs } from "../../../src/engine/visual/baseline.js";
+import { generateSignedInVisualSpecs, generateVisualSpecs, machineType } from "../../../src/engine/visual/baseline.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import type { Step, TestSpec } from "../../../src/engine/spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../../../src/engine/understanding/app-model.js";
@@ -386,7 +386,8 @@ describe("signed-in speed and visual checks on a real app", () => {
         expect(detail.executions).toHaveLength(2); // capture + stability re-run
         const stepCount = dashboard[0]!.steps!.length;
         const baselines = platform.repo.listArtifacts({ testId: home.id }).filter((a) => a.kind === "baseline");
-        expect(baselines.map((a) => path.posix.basename(a.path))).toEqual([expect.stringMatching(new RegExp(`^WEB-\\d+-${stepCount}\\.png$`))]);
+        // stored as this machine type's baseline (owner item 26): <snapshot>.<os>-<browser>.png
+        expect(baselines.map((a) => path.posix.basename(a.path))).toEqual([expect.stringMatching(new RegExp(`^WEB-\\d+-${stepCount}\\.${machineType()}\\.png$`))]);
 
         const unstable = tests["Ticker baseline"]!;
         expect(unstable.validationStatus).toBe("FAILED_VALIDATION");

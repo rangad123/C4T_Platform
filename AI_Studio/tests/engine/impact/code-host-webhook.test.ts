@@ -22,6 +22,9 @@ import { signatureOk, WEBHOOK_LIMIT_PER_MINUTE } from "../../../src/platform/cod
 import { SecretBox } from "../../../src/platform/secrets/secrets.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { isTriggerTokenRoute, redactTriggerUrl } from "../../../src/platform/automation/trigger-store.js";
+import { getScheduleServices } from "../../../src/platform/automation/schedule-services.js";
+import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
+import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { startFakeGithub } from "../../fixtures/fake-github.js";
 
 const KEY = "code-host-webhook-test-key-7a2e";
@@ -31,7 +34,8 @@ const SECRET_B = "whsec-FAKE-project-b-9876543210";
 const HEAD = "1111111111111111111111111111111111111111";
 
 type Fake = Awaited<ReturnType<typeof startFakeGithub>>;
-const ghOpts: Parameters<typeof startFakeGithub>[0] = { token: TOKEN, checkRuns: "ok" };
+// Pull requests 7 and 8 exist, so their analyses succeed and their deliveries stay seen; any other number answers 404.
+const ghOpts: Parameters<typeof startFakeGithub>[0] = { token: TOKEN, checkRuns: "ok", prs: { 7: { headSha: HEAD }, 8: { headSha: HEAD } } };
 let gh: Fake;
 let platform: Platform;
 let app: Awaited<ReturnType<typeof buildServer>>;
@@ -46,7 +50,8 @@ beforeAll(async () => {
     gh = await startFakeGithub(ghOpts);
     process.env.CODE_HOST_GITHUB_API_URL = gh.url;
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-codehook-"));
-    platform = bootstrap(loadConfig({ DATA_DIR: dataDir, SCHEDULER_ENABLED: "false", API_KEY: KEY }));
+    // No findings verification after a run: the run here only has to reach the pull request, not open a browser.
+    platform = bootstrap(loadConfig({ DATA_DIR: dataDir, SCHEDULER_ENABLED: "false", API_KEY: KEY, VERIFY_FINDINGS: "false" }));
     app = await buildServer(platform);
     await app.ready();
     store = new CodeHostStore(platform.db, new SecretBox(platform.config.dataDir, platform.config.SECRET_KEY));
@@ -78,7 +83,7 @@ const prBody = (action: string, o: { head?: string | null; n?: number; repo?: st
 let deliveries = 0;
 async function deliver(hook: string, event: string, payload: unknown, o: { secret?: string | null; delivery?: string; sig?: string } = {}) {
     const body = JSON.stringify(payload);
-    const headers: Record<string, string> = { "content-type": "application/json", "x-github-event": event, "x-github-delivery": o.delivery ?? `d-${++deliveries}` };
+    const headers: Record<string, string> = { "content-type": "application/json", "x-github-event": event, "x-github-delivery": o.delivery ?? `d-${String(++deliveries).padStart(4, "0")}` }; // padded: events() breaks a same-millisecond tie by this id
     const sig = o.sig ?? (o.secret === null ? undefined : sign(o.secret ?? SECRET_A, body));
     if (sig) headers["x-hub-signature-256"] = sig;
     const r = await app.inject({ method: "POST", url: hook, headers, payload: body });
@@ -200,6 +205,18 @@ describe("what a delivery queues", () => {
         ]);
     });
 
+    it("a delivery whose work failed is taken again when GitHub redelivers it", async () => {
+        ids.F = platform.repo.createProject({ name: "F" }).id as string;
+        const hook = (await app.inject({ method: "PUT", url: `/api/projects/${ids.F}/code-host`, headers: { "x-api-key": KEY }, payload: { owner: "acme", repo: "shop", token: TOKEN, webhookSecret: SECRET_A, apiUrl: gh.url } })).json().webhookUrl as string;
+        // GitHub answers 404 for pull request 11's files: the analysis fails after the delivery was answered.
+        const delivery = "11111111-aaaa-bbbb-cccc-0000000000f1";
+        expect(await deliver(hook, "pull_request", prBody("opened", { n: 11 }), { delivery })).toEqual({ status: 202, body: { queued: "impact" } });
+        const released = () => platform.db.get("SELECT 1 AS x FROM pr_events WHERE project_id = ? AND delivery_id LIKE ?", ids.F, `${delivery}:failed:%`);
+        for (let i = 0; i < 200 && !released(); i++) await new Promise((r) => setTimeout(r, 10));
+        expect(released()).toBeTruthy();
+        expect(await deliver(hook, "pull_request", prBody("opened", { n: 11 }), { delivery })).toEqual({ status: 202, body: { queued: "impact" } });
+    });
+
     it(`takes at most ${WEBHOOK_LIMIT_PER_MINUTE} deliveries a minute for a project, and keeps none past it`, async () => {
         for (let i = 0; i < WEBHOOK_LIMIT_PER_MINUTE; i++) expect((await deliver(hooks.C!, "ping", { zen: `ping ${i}`, repository: { full_name: "acme/shop" } })).status).toBe(200);
         const over = await deliver(hooks.C!, "pull_request", prBody("opened"));
@@ -257,6 +274,24 @@ describe("pull request feedback", () => {
         }
         const status = gh.requests.filter((r) => r.url === `/repos/acme/shop/statuses/${HEAD}`);
         expect(status.map((s) => [s.body.state, s.body.context])).toEqual([["failure", "AI Studio"]]);
+    });
+
+    it("posts a deploy trigger's run of a pull request's head commit as that pull request's check", async () => {
+        const head = "2".repeat(40);
+        platform.db.run("INSERT INTO pr_events (id, project_id, delivery_id, event, action, pr, head_sha, queued, received_at) VALUES (?,?,?,?,?,?,?,?,?)", "ev-run-check", ids.A, "d-run-check", "pull_request", "opened", 12, head, "impact", new Date().toISOString());
+        const appId = platform.repo.createApplication(ids.A!, "http://127.0.0.1:5591", { ...DEFAULT_JOB_OPTIONS }) as string;
+        const suiteId = platform.repo.getOrCreateSuite(ids.A!, "Cart", "cart");
+        const spec = TestSpecSchema.parse({ testId: "WEB-001", title: "Cart total", kind: "web", category: "Cart", source: { origin: "browser-agent" }, steps: [{ action: "navigate", url: "/cart" }] });
+        const testId = platform.repo.insertTest({ projectId: ids.A!, suiteId, jobId: null, spec, framework: "playwright", validationStatus: "FAILED_VALIDATION" });
+        const job = await platform.repo.createJob(ids.A!, appId, { ...DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [testId], trigger: "deploy", deploy: { commit: head.slice(0, 7) } });
+        platform.repo.addExecution({ testId, scriptId: null, jobId: job.id, attempt: 1, status: "failed", durationMs: 1, startedAt: new Date().toISOString(), steps: [] });
+        platform.repo.setJobStatus(job.id, "COMPLETED");
+        const services = getScheduleServices(platform);
+        await services.onJobFinished(platform.repo.getJob(job.id)!);
+        await services.flush();
+        const checks = gh.requests.filter((r) => r.url === "/repos/acme/shop/check-runs" && r.body?.head_sha === head);
+        expect(checks.map((c) => [c.body.conclusion, c.body.output.title])).toEqual([["failure", "1 tests run · 0 passed · 1 could not be validated"]]);
+        expect(gh.comments.get(12)?.map((c) => c.body)).toEqual([expect.stringContaining("WEB-001")]);
     });
 
     it("refuses a head commit that is not a commit id before sending anything", async () => {

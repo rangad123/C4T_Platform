@@ -60,6 +60,8 @@ import { DbProbeStore } from "../environments/db-probe-store.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { AgentInputsStore } from "../testing-agents/inputs-store.js";
 import { envSecrets } from "../runners/agent-routing.js";
+import { runSecretValues } from "../../engine/evidence/secret-policy.js";
+import { secretValuesOf } from "../../engine/auth/storage-state.js";
 import { prepareJobSignIn, type JobSignIn } from "../environments/hard-signin-service.js";
 import { meterFor, PERSONAL_KEY_MODEL, usageStoreFor } from "../ai/usage-store.js";
 import { routedLlmForJob } from "../ai/llm-routing.js";
@@ -519,7 +521,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         // Phone repair suggestions (engine/mobile/repair): a run of existing tests may look at the phone after a phone test could not find its element. Opened only then.
         if (o.mode === "validate" && !ctx.openDevice) ctx.openDevice = deviceOpenerFor(job, deps.openDevice);
         // The project's named test accounts (decrypted here, handed only to the engine; never logged or returned).
-        let roles: ReturnType<IdentityStore["get"]> = [];
+        let roles: Array<ReturnType<IdentityStore["get"]>[number] & { storageState?: string }> = [];
         try {
             roles = new IdentityStore(repo.db, new SecretBox(config.dataDir, config.SECRET_KEY)).get(job.projectId);
             sink.addSecrets(envSecrets({ roles }));
@@ -606,6 +608,11 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             await finish("FAILED", signIn.stop);
             return;
         }
+        // Test accounts signed in by hand: their checks start from the saved sign-in (checked just now) instead of typing the password.
+        const accountSessions = signIn.accountSessions ?? {};
+        roles = roles.map((r) => (accountSessions[r.name] ? { ...r, storageState: accountSessions[r.name] } : r));
+        // A saved sign-in's cookie and storage values are as good as a password: masked in everything this job stores (the project's and each account's).
+        sink.addSecrets([...runSecretValues({ roles }), ...(signIn.savedSession ? secretValuesOf(signIn.savedSession.storageState) : [])]);
         // Round 52: on a platform that runs tests only on runners, a described test and an agent run go to the starter's runner as an explore task
         // of their mode (explore-dispatch.ts), the AI and the saving staying here. Elsewhere they run here, as before.
         const onRunner = runnersOnly(config) ? agentServiceOf(job.projectId) : undefined;

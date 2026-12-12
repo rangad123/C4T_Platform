@@ -18,16 +18,17 @@ import type { ManualCase } from "../../engine/manual/cases.js";
 import { ManualCaseStore } from "./manual-case-store.js";
 import type { JobOptions, JobRow, Repo } from "../repo.js";
 import { RequirementStore } from "./requirement-store.js";
+import { dataLines } from "./workbook.js";
 
 const TERMINAL = ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"];
 
 /**
  * What a written case says, as the description of a described test: the title first (the test's title is its first line), the page it
- * starts on ("Start on /cart", which the description reader takes as the start page) and what must be true before it, then each step,
+ * starts on ("Start on /cart", which the description reader takes as the start page), what must be true before it and its test data, then each step,
  * and each expected result as a check ("Check that ...", which the description reader takes as an expected result): the steps' own and
  * the case's expected result as a whole, one per line (a case imported from the test case workbook, SPEC R6.5).
  */
-export function caseDescription(c: Pick<ManualCase, "title" | "steps"> & Partial<Pick<ManualCase, "preconditions" | "expected" | "page">> & { ref?: string | null }): string {
+export function caseDescription(c: Pick<ManualCase, "title" | "steps"> & Partial<Pick<ManualCase, "preconditions" | "expected" | "page" | "testData">> & { ref?: string | null }): string {
     const lines = [scriptTitleOf({ ref: c.ref ?? "", title: c.title })];
     const check = (text: string) => {
         const t = text.trim().replace(/^expected(?:\s+results?)?\s*:\s*/i, "");
@@ -36,6 +37,8 @@ export function caseDescription(c: Pick<ManualCase, "title" | "steps"> & Partial
     const page = c.page?.trim();
     if (page) lines.push(`Start on ${page}`);
     for (const p of c.preconditions ?? []) if (p.trim()) lines.push(`Before it starts: ${p.trim()}`);
+    // The exact values the AI wrote for it (boundary lengths and the like), so the script uses them instead of guessing.
+    for (const d of dataLines(c.testData)) lines.push(`Test data: ${d}`);
     c.steps.forEach((s, i) => {
         const action = s.action.trim();
         if (action) lines.push(`${i + 1}. ${action}`);

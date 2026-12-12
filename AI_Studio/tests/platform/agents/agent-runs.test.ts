@@ -461,6 +461,18 @@ describe("a draft from a run", () => {
         expect((await call("GET", url(rid))).body.draftTestId).toBe(made.body.testId);
     }, 90_000);
 
+    it("from a failed run ends with the check that failed, so the test fails while the bug is there", async () => {
+        const rid = await start({}, [...SIGN_IN, assertText("Welcome, Demo"), assertText("Order confirmed"), finish("failed", "No confirmation showed")]);
+        const r = await ended(rid);
+        expect(r.verdict).toBe("failed");
+        await jobDone(r.jobId);
+        const made = await call("POST", `${url(rid)}/draft`, {});
+        expect(made.status).toBe(201);
+        const steps = (await call("GET", `/api/tests/${made.body.testId}`)).body.spec.steps;
+        expect(steps.map((s: any) => s.action)).toEqual(["navigate", "click", "fill", "fill", "click", "assert", "assert"]);
+        expect(steps.at(-1)).toMatchObject({ action: "assert", check: "visible", expected: "Order confirmed" });
+    }, 90_000);
+
     it("is refused for a run that checked nothing, and while a run goes", async () => {
         const rid = await start({}, [click("link", "Products"), finish("inconclusive")]);
         const r = await ended(rid);

@@ -17,6 +17,7 @@ import { HttpError } from "../http/http-error.js";
 import { mailSourceFor } from "../mailbox/feed.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import { SecretBox } from "../secrets/secrets.js";
+import { IdentityStore } from "./identity-store.js";
 import { MAIN_ACCOUNT, SessionStore, type PublicSession } from "./session-store.js";
 
 export interface CaptureView extends CaptureState {
@@ -154,16 +155,20 @@ const originOf = (u: string) => {
 
 // ── what a job does before it runs ───────────────────────────────────────────
 
-/** A script signs in by itself (it types the stored password or a one-time code): it starts signed out, as before. */
+/** A script signs in by itself (it types the stored password or a one-time code, or starts from a test account's saved sign-in): it starts signed out, as before. */
 export const signsInByItself = (content: string): boolean =>
-    /process\.env\.TEST_[A-Z0-9_]*(PASSWORD|TOTP_SECRET)\b/.test(content) ||
+    /process\.env\.TEST_[A-Z0-9_]*(PASSWORD|TOTP_SECRET|STORAGE_STATE)\b/.test(content) ||
     // Access checks open pages as a visitor and as named accounts: they must never start signed in as the project.
     content.includes("await accessAssert(");
 
+type SavedSignIn = { state: StorageState; appUrl: string; checkUrl?: string };
+/** A saved sign-in as a run carries it (RunEnv.storageState, a test account's storageState): the state, with its check page. */
+const runStateOf = (s: SavedSignIn): string => JSON.stringify({ ...s.state, ...(s.checkUrl ? { checkUrl: s.checkUrl } : {}) });
+
 /**
  * Wraps the job's executor: Playwright runs against the session's own site start signed in (scripts that sign in by themselves, code
- * tests and other sites excepted), and email steps are answered from the project's test mailbox. Nothing changes for a project that
- * has neither.
+ * tests and other sites excepted), test accounts signed in by hand carry their saved sign-in to the checks that sign in as them, and
+ * email steps are answered from the project's test mailbox. Nothing changes for a project that has none of these.
  */
 export class HardSignInExecutor implements ScriptExecutor {
     readonly name: string;
@@ -171,8 +176,10 @@ export class HardSignInExecutor implements ScriptExecutor {
 
     constructor(
         private readonly inner: ScriptExecutor,
-        private readonly session: { state: StorageState; appUrl: string; checkUrl?: string } | undefined,
+        private readonly session: SavedSignIn | undefined,
         private readonly mail: MailSource | undefined,
+        /** The test accounts' saved sign-ins, by account name (checked before the run, like the project's). */
+        private readonly accounts: Record<string, SavedSignIn> = {},
     ) {
         this.name = inner.name;
         if (inner.remote) this.remote = true;
@@ -181,70 +188,115 @@ export class HardSignInExecutor implements ScriptExecutor {
     execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
         const sessionApplies = this.session && sameOrigin(env.run.baseUrl, this.session.appUrl);
         const scripts = sessionApplies ? batch.scripts.map((s) => (s.custom || signsInByItself(s.content) ? s : { ...s, session: true })) : batch.scripts;
-        const runEnv = sessionApplies && scripts.some((s) => s.session) ? { ...env.run, storageState: JSON.stringify({ ...this.session!.state, ...(this.session!.checkUrl ? { checkUrl: this.session!.checkUrl } : {}) }) } : env.run;
-        return this.inner.execute(adapterId, { ...batch, scripts }, { ...env, run: runEnv }, this.mail && !this.inner.remote ? { ...opts, mail: this.mail } : opts);
+        let run = sessionApplies && scripts.some((s) => s.session) ? { ...env.run, storageState: runStateOf(this.session!) } : env.run;
+        // A test account's saved sign-in goes only to a run of its own site (scheme, host and port).
+        const roles = run.roles?.map((r) => {
+            const s = this.accounts[r.name];
+            return s && !r.storageState && sameOrigin(run.baseUrl, s.appUrl) ? { ...r, storageState: runStateOf(s) } : r;
+        });
+        if (roles) run = { ...run, roles };
+        return this.inner.execute(adapterId, { ...batch, scripts }, { ...env, run }, this.mail && !this.inner.remote ? { ...opts, mail: this.mail } : opts);
     }
 }
 
 export interface JobSignIn {
-    /** The run must not start: the saved sign-in no longer works (a plain sentence for the job). */
+    /** The run must not start: a saved sign-in no longer works (a plain sentence for the job). */
     stop?: string;
     /** For exploration: start the browser signed in and skip the form sign-in. */
     savedSession?: { storageState: StorageState; landingUrl: string };
+    /** The test accounts that start from their saved sign-in in this run: account name → the saved sign-in as a run carries it. */
+    accountSessions?: Record<string, string>;
 }
 
 /**
- * Before a job runs: when the project has a saved sign-in for its own account on the job's site, check it ("Still signed in?") and
- * either stop the job with a plain message (nothing has run, so no verdict changes) or wrap the executor so its tests start signed in.
- * A project with a test mailbox gets email steps answered. `checkBrowser` lets tests pass their own browser launcher.
+ * Before a job runs: for each saved sign-in on the job's site (the project's own account's, and each test account's),
+ * check it ("Still signed in?") and either stop the job with a plain message (nothing has run, so no verdict changes) or wrap the executor
+ * so its tests start signed in, and the checks that sign in as a test account start from that account's. A project with a test mailbox
+ * gets email steps answered. `launch` lets tests pass their own browser launcher.
  */
-export async function prepareJobSignIn(ctx: EngineContext, db: Db, config: Pick<Config, "dataDir" | "SECRET_KEY"> & Partial<Pick<Config, "EXECUTION_MODE">>, projectId: string, appUrl: string, o: { launch?: (headless: boolean) => Promise<Browser>; mailOnly?: boolean } = {}): Promise<JobSignIn> {
+export async function prepareJobSignIn(
+    ctx: EngineContext,
+    db: Db,
+    config: Pick<Config, "dataDir" | "SECRET_KEY"> & Partial<Pick<Config, "EXECUTION_MODE">>,
+    projectId: string,
+    appUrl: string,
+    o: { launch?: (headless: boolean) => Promise<Browser>; mailOnly?: boolean } = {},
+): Promise<JobSignIn> {
     let store: SessionStore;
+    let box: SecretBox;
     try {
-        store = new SessionStore(db, new SecretBox(config.dataDir, config.SECRET_KEY));
+        box = new SecretBox(config.dataDir, config.SECRET_KEY);
+        store = new SessionStore(db, box);
     } catch {
         return {};
     }
     const mail = mailSourceFor(store, projectId);
-    // Environment runs never use the project's saved sign-in, only its test mailbox.
-    const saved = o.mailOnly ? undefined : store.sessionState(projectId, MAIN_ACCOUNT);
-    const applies = saved && sameOrigin(saved.row.appUrl, appUrl);
-    if (saved && !applies) {
-        ctx.emit({ stage: "orchestration", kind: "sign_in_not_used", level: "warn", message: `The saved sign-in is for ${originOf(saved.row.appUrl)}; this run tests ${originOf(appUrl)}, so it starts signed out. Sign in again for the new address in Settings → Sign-in.` });
-    } else if (!saved && !o.mailOnly && db.get("SELECT 1 AS x FROM saved_sessions WHERE project_id = ? AND account = ?", projectId, MAIN_ACCOUNT) !== undefined) {
-        ctx.emit({ stage: "orchestration", kind: "sign_in_not_used", level: "warn", message: "The saved sign-in could not be read (the platform's secret key changed), so this run starts signed out. Sign in again in Settings → Sign-in." });
+    let names: string[] = [];
+    try {
+        names = new IdentityStore(db, box).get(projectId).map((r) => r.name);
+    } catch {
+        // Accounts that cannot be read are not used by the run either (job-runner.ts).
     }
-    // The check page goes with the session, so a run can sign in again once when the session runs out meanwhile (auth/run-session.ts).
-    let session: { state: StorageState; appUrl: string; checkUrl?: string } | undefined;
-    // A passed cookie date is not a verdict (third-party or short-lived cookies can carry it): the check below, or the runner's test, decides.
-    if (saved && applies) {
+    // Environment runs never use a saved sign-in, only the test mailbox.
+    const accounts = o.mailOnly ? [] : [MAIN_ACCOUNT, ...names.filter((a) => a !== MAIN_ACCOUNT)];
+    const usable = new Map<string, SavedSignIn>();
+    const toCheck: Array<[string, SavedSignIn]> = [];
+    for (const account of accounts) {
+        const main = account === MAIN_ACCOUNT;
+        const saved = store.sessionState(projectId, account);
+        // A test account whose saved sign-in is not used signs in with its user name and password, as before.
+        const instead = main ? "it starts signed out" : `the test account “${account}” signs in with its user name and password`;
+        const which = main ? "The saved sign-in" : `The saved sign-in of the test account “${account}”`;
+        if (!saved) {
+            if (db.get("SELECT 1 AS x FROM saved_sessions WHERE project_id = ? AND account = ?", projectId, account) !== undefined)
+                ctx.emit({ stage: "orchestration", kind: "sign_in_not_used", level: "warn", message: `${which} could not be read (the platform's secret key changed), so ${main ? "this run starts signed out" : instead}. Sign in again in Settings → Sign-in.` });
+            continue;
+        }
+        if (!sameOrigin(saved.row.appUrl, appUrl)) {
+            ctx.emit({ stage: "orchestration", kind: "sign_in_not_used", level: "warn", message: `${which} is for ${originOf(saved.row.appUrl)}; this run tests ${originOf(appUrl)}, so ${instead}. Sign in again for the new address in Settings → Sign-in.` });
+            continue;
+        }
+        // The check page goes with the session, so a run can sign in again once when the session runs out meanwhile (auth/run-session.ts).
+        const s: SavedSignIn = { state: saved.state, appUrl: saved.row.appUrl, checkUrl: saved.row.checkUrl };
         if (config.EXECUTION_MODE === "runners") {
             // This server opens no browser (runner-only.ts): the sign-in is not checked first. It goes to the runner as it is, and a test that finds it expired fails and says so.
-            ctx.emit({ stage: "orchestration", kind: "sign_in_unchecked", level: "warn", message: "The saved sign-in was not checked before the run: tests run only on runners here, and the platform opens no browser of its own. It goes to the runner with the tests." });
-            session = { state: saved.state, appUrl: saved.row.appUrl, checkUrl: saved.row.checkUrl };
-        }
+            ctx.emit({ stage: "orchestration", kind: "sign_in_unchecked", level: "warn", message: `${which} was not checked before the run: tests run only on runners here, and the platform opens no browser of its own. It goes to the runner with the tests.` });
+            usable.set(account, s);
+        } else toCheck.push([account, s]);
     }
-    if (saved && applies && !session) {
+    // A passed cookie date is not a verdict (third-party or short-lived cookies can carry it): the check below, or the runner's test, decides.
+    if (toCheck.length) {
         const browser = await (o.launch ?? ((headless) => chromium.launch({ headless })))(true);
-        let v: SignedInVerdict;
         try {
-            v = await checkStillSignedIn(browser, saved.state, saved.row.checkUrl);
+            for (const [account, s] of toCheck) {
+                const v = await checkStillSignedIn(browser, s.state, s.checkUrl ?? s.appUrl);
+                if (v.unreachable) {
+                    // The application could not be opened: the run goes ahead and its tests say what is wrong; the session is not blamed.
+                    ctx.emit({ stage: "orchestration", kind: "sign_in_unchecked", level: "warn", message: `${account === MAIN_ACCOUNT ? "The saved sign-in" : `The saved sign-in of the test account “${account}”`} could not be checked: ${v.reason}` });
+                } else {
+                    store.recordCheck(projectId, account, v.signedIn, v.reason);
+                    if (!v.signedIn) return { stop: signInAgainMessage(account, v.reason) };
+                    ctx.emit({
+                        stage: "orchestration",
+                        kind: "sign_in_saved_session",
+                        message: account === MAIN_ACCOUNT ? "Tests start signed in with the saved sign-in (tests that sign in by themselves start signed out)." : `The checks that sign in as the test account “${account}” start from its saved sign-in.`,
+                    });
+                }
+                usable.set(account, s);
+            }
         } finally {
             await browser.close().catch(() => undefined);
         }
-        if (v.unreachable) {
-            // The application could not be opened: the run goes ahead and its tests say what is wrong; the session is not blamed.
-            ctx.emit({ stage: "orchestration", kind: "sign_in_unchecked", level: "warn", message: `The saved sign-in could not be checked: ${v.reason}` });
-        } else {
-            store.recordCheck(projectId, MAIN_ACCOUNT, v.signedIn, v.reason);
-            if (!v.signedIn) return { stop: signInAgainMessage(MAIN_ACCOUNT, v.reason) };
-            ctx.emit({ stage: "orchestration", kind: "sign_in_saved_session", message: "Tests start signed in with the saved sign-in (tests that sign in by themselves start signed out)." });
-        }
-        session = { state: saved.state, appUrl: saved.row.appUrl, checkUrl: saved.row.checkUrl };
     }
+    const session = usable.get(MAIN_ACCOUNT);
+    usable.delete(MAIN_ACCOUNT);
+    const others = Object.fromEntries(usable);
     const inner = ctx.executor ?? localExecutor;
-    if (session || mail) ctx.executor = new HardSignInExecutor(inner, session, mail);
-    if (session && inner.remote) ctx.emit({ stage: "orchestration", kind: "sign_in_runner", message: "The saved sign-in goes to the runner with the tests (encrypted like the other sign-in details)." });
+    if (session || mail || usable.size) ctx.executor = new HardSignInExecutor(inner, session, mail, others);
+    if ((session || usable.size) && inner.remote) ctx.emit({ stage: "orchestration", kind: "sign_in_runner", message: "The saved sign-in goes to the runner with the tests (encrypted like the other sign-in details)." });
     if (mail && inner.remote) ctx.emit({ stage: "orchestration", kind: "mailbox_runner", level: "warn", message: "Email steps cannot run on a runner: the test mailbox is read by the platform. Tests with an email step will fail with that message." });
-    return session ? { savedSession: { storageState: session.state, landingUrl: saved!.row.checkUrl } } : {};
+    return {
+        ...(session ? { savedSession: { storageState: session.state, landingUrl: session.checkUrl ?? session.appUrl } } : {}),
+        ...(usable.size ? { accountSessions: Object.fromEntries([...usable].map(([a, s]) => [a, runStateOf(s)])) } : {}),
+    };
 }

@@ -200,7 +200,8 @@ export async function openLocalDeviceSession(opts: OpenDeviceOptions): Promise<D
             // On a real phone of a person's own computer: was the app there before? If not, it is removed again when the session closes.
             const hadIt = opts.removeInstalledApp && !chosen.emulator ? await dev.hasPackage(opts.appPackage).catch(() => true) : true;
             log("Installing the app");
-            await dev.install(opts.apkPath).catch((e) => Promise.reject(toSessionError(e)));
+            const kept = await dev.install(opts.apkPath).catch((e) => Promise.reject(toSessionError(e)));
+            if (kept) log(kept);
             if (!hadIt) removeFrom = chosen.serial;
         } else if (!(await dev.hasPackage(opts.appPackage).catch((e) => Promise.reject(toSessionError(e))))) {
             throw new DeviceSessionError(`The app ${opts.appPackage} is not installed on this phone, and no app file was given.`);

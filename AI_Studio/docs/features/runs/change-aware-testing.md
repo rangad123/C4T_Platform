@@ -27,7 +27,9 @@ trigger API's explicit `selection` field) asks for one.
    written into the reason. A full run is recommended when more than 20% of the change is unmapped or when shared code changed. One row
    per head commit is kept in `pr_selections`, with mode `full`.
 5. **Feedback**, when the project's switch is on (`platform/code-host/feedback.ts`): one sticky comment on the pull request (the same body
-   the CLI writes) and, after a run, a check on the head commit (a commit status when the token may not create check runs). Channels
+   the CLI writes) and, after a deploy trigger's run whose `commit` is the head commit (or at least its first 7 characters), the run's
+   result in that comment and as a check on the head commit (a commit status when the token may not create check runs). The check fails
+   when a test failed or needs review, or the run ended in an error; quarantined tests decide nothing. Channels
    that chose it get the `pr_selection_ready` notice (`platform/alerts/channels.ts`).
 6. **Runs, After a deploy**, card **Which tests a change calls for**: the latest pull requests are listed with their head commit, the
    number of proposed tests, the full-run reasons, why the first tests were proposed, and the run of that commit. Naming changed pages
@@ -39,7 +41,10 @@ trigger API's explicit `selection` field) asks for one.
 ## Fixes and bugs that come back
 
 `platform/findings/regression-service.ts`: a pull request whose title or commits say "Fixes #n" for an issue filed from a finding, or a
-person's "Check the fix", starts a verification run on the build that has the fix. The finding becomes **Fixed** only when every attempt
+person's "Check the fix", starts a verification run on the build that has the fix. A deployment's check that arrives while another run
+of the project is going waits in the queue and runs when that run has ended; a person's "Check the fix" is refused then, with why. When
+the check cannot be queued, or its run ends before it gets to a finding, the finding's history says so. A failed fix check or impact
+analysis lets GitHub's **Redeliver** start it again. The finding becomes **Fixed** only when every attempt
 passes. Otherwise its history says "Fix claimed — still reproduces". A fixed finding's test joins the "Regression" suite. When a later
 run fails that test, or finds the bug again, the finding goes back to Verification pending, and channels that chose it get
 `finding_reopened`.

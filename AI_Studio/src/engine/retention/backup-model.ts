@@ -7,6 +7,7 @@
  * document is checked before anything is created.
  */
 import { z } from "zod";
+import { CaseTestDataSchema } from "../manual/cases.js";
 
 export const BACKUP_FORMAT = 1;
 export const BACKUP_KIND = "ai-testing-platform-project-backup";
@@ -143,6 +144,8 @@ export const ManualCaseEntrySchema = z.object({
     expected: z.string().max(2000).default(""),
     page: z.string().max(300).default(""),
     sourceRef: z.string().max(64).default(""),
+    /** Slot 87: the AI's test data for the case. Absent in older backups. */
+    testData: CaseTestDataSchema.default([]),
 });
 export type ManualCaseEntry = z.infer<typeof ManualCaseEntrySchema>;
 

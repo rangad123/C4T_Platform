@@ -54,6 +54,8 @@ export interface SignInAccount {
     who: string;
     /** The sign-in asks for an authenticator code after the password. */
     needsCode: boolean;
+    /** A test account signed in by hand: its checks start from its saved sign-in instead of typing the password (savedSignInTags). */
+    savedSignIn?: boolean;
 }
 
 export const defaultAccount = (needsCode: boolean): SignInAccount => ({ role: null, who: "the default account", needsCode });
@@ -135,10 +137,21 @@ export function signInSteps(account: SignInAccount, form: LoginForm): Step[] {
     return steps;
 }
 
-/** Sign in, open the page, then the check steps. */
+/** Sign in, open the page, then the check steps. An account signed in by hand starts signed in: open the page and check that it still is. */
 export function signedInPageSteps(account: SignInAccount, form: LoginForm, pagePath: string, check: Step[]): Step[] {
+    if (account.savedSignIn) {
+        return [
+            { action: "navigate", url: pagePath, description: `Open ${pagePath} (with the saved sign-in)` },
+            { action: "assert", check: "hidden", locator: { by: "css", value: form.passwordCss, nth: 0 }, description: `${SIGN_IN_STEP_PREFIX}${account.who}: no sign-in form is shown` },
+            ...check,
+        ];
+    }
     return [...signInSteps(account, form), { action: "navigate", url: pagePath, description: `Open ${pagePath} (signed in)` }, ...check];
 }
+
+/** Tag of a check that starts from a test account's saved sign-in; the script reads it from TEST_<NAME>_STORAGE_STATE (generators/playwright.ts). */
+export const SAVED_SIGN_IN_TAG = "saved-sign-in:";
+export const savedSignInTags = (account: SignInAccount): string[] => (account.savedSignIn && account.role ? [`${SAVED_SIGN_IN_TAG}${account.role}`] : []);
 
 // ── plan ─────────────────────────────────────────────────────────────────────
 
@@ -285,7 +298,8 @@ export async function planSignedIn(ctx: EngineContext, browser: Browser, input: 
         if (who.length >= MAX_SIGNED_IN_ACCOUNTS + 1) break; // a spare in case an account turns out to have no signed-in-only pages
         if (r.who === "anonymous" || !input.roles.some((x) => x.name === r.who)) continue;
         const candidates = r.pages.filter((p) => p.path !== (signInHint ?? "") && !NON_HTML.test(p.path)).map((p) => ({ path: p.path, heading: p.heading }));
-        who.push({ account: roleAccount(r.who, Boolean(r.needsCode)), candidates });
+        const saved = Boolean(input.roles.find((x) => x.name === r.who)?.storageState);
+        who.push({ account: { ...roleAccount(r.who, Boolean(r.needsCode)), ...(saved ? { savedSignIn: true } : {}) }, candidates });
     }
     if (who.length === 0) return undefined;
 
@@ -343,6 +357,7 @@ export function signInFailure(spec: TestSpec, run: ScriptRun): string | undefine
     const step = spec.steps[failed.index];
     const who = /^Signed in as (.+?): /.exec(spec.steps[last]!.description ?? "")?.[1] ?? "the account";
     const desc = step?.description ?? "";
+    if ((spec.tags ?? []).some((t) => t.startsWith(SAVED_SIGN_IN_TAG)) && desc.startsWith(SIGN_IN_STEP_PREFIX)) return `Could not start signed in as ${who}: a sign-in form was shown, so its saved sign-in no longer works or was not given to this run. Sign in again in Settings → Sign-in (“Signed in by hand” under the account).`;
     if (desc.startsWith(SIGN_IN_STEP_PREFIX) && desc.includes("no sign-in form")) return `Could not sign in as ${who}: the sign-in form was still shown after the sign-in details were submitted. Check the account's username and password (and whether the app asks for anything more).`;
     if (desc.startsWith(SIGN_IN_STEP_PREFIX) && desc.includes("one-time code")) return `Could not sign in as ${who}: the one-time code was not accepted. Check the authenticator secret and this computer's clock.`;
     return `Could not sign in as ${who}: the step "${clip(failed.title, 120)}" did not work (${clip((failed.error ?? run.error ?? "no details").split("\n")[0]!, 160)}).`;

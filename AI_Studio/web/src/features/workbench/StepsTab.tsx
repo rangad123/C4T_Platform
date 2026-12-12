@@ -5,7 +5,7 @@ import { descriptionOf } from "../authoring/authoring";
 import { StepsEditor, type EditorEmbed } from "../builder/BuilderPage";
 import { testTabHref, type Detail, type StepMark } from "./test-model";
 
-/** The controls list is only useful where a test is about security, accessibility or access: elsewhere the mapping is generic ("applies to everything"). */
+/** The controls list is only useful where a test is about security, accessibility or access: elsewhere it comes from title and page words alone. */
 const COMPLIANCE_TYPES = new Set(["security", "accessibility"]);
 const COMPLIANCE_ORIGINS = new Set(["security-check", "a11y-audit", "access-check"]);
 

@@ -979,6 +979,9 @@ function main() {
     if (cmd === "install") {
         const file = args[args.length - 1];
         if (!fs.existsSync(file)) fail("adb: failed to stat " + file + ": No such file or directory");
+        // faults install-incompatible / install-downgrade: the phone keeps its own copy (the store build, or a newer one), as real adb refuses.
+        if (faults.has("install-incompatible")) fail("Performing Streamed Install\nadb: failed to install " + file + ": Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package " + app.pkg + " signatures do not match newer version; ignoring!]");
+        if (faults.has("install-downgrade")) fail("Performing Streamed Install\nadb: failed to install " + file + ": Failure [INSTALL_FAILED_VERSION_DOWNGRADE]");
         state.installed = [...new Set([...state.installed, app.pkg])];
         save(state);
         return out("Performing Streamed Install\nSuccess\n");

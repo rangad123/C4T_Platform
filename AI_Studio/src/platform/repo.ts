@@ -645,10 +645,11 @@ export class Repo {
         const not = skip.length ? ` AND id NOT IN (${skip.map(() => "?").join(",")})` : "";
         // A findings verification (mode "verify") and any other job of one project never run at the same time: a run made while a verification
         // held the project (it yields, scheduler.ts activeJobOf) waits behind one already running, and a verification still queued waits
-        // behind a run. Two other jobs of one project are kept apart when they are made (one active job per project).
+        // behind a run, as does a verification behind one already running (a fix check queued by a deployment, regression-service.ts).
+        // Two other jobs of one project are kept apart when they are made (one active job per project).
         const isVerify = (t: string) => `COALESCE(${this.db.dialect.jsonText(`${t}.options_json`, "mode")}, '') = 'verify'`;
         const apart = ` AND NOT EXISTS (SELECT 1 FROM generation_jobs o WHERE o.project_id = q.project_id AND o.id <> q.id AND o.status NOT IN (${TERMINAL_STATES.map((x) => `'${x}'`).join(",")})
-              AND (${isVerify("q")}) <> (${isVerify("o")}) AND (o.status <> 'QUEUED' OR ${isVerify("q")}))`;
+              AND ((o.status <> 'QUEUED' AND (${isVerify("q")} OR ${isVerify("o")})) OR (o.status = 'QUEUED' AND ${isVerify("q")} AND NOT (${isVerify("o")}))))`;
         const r = this.db.get(
             `UPDATE generation_jobs
                 SET status = CASE ${this.db.dialect.jsonText("options_json", "mode")} WHEN 'validate' THEN 'VALIDATING' ELSE 'DISCOVERING' END,

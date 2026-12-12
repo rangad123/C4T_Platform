@@ -194,7 +194,7 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
             phoneChecks(group, serial, async (batch) => {
                 const start = await prepareDevice(env, source, opts.signal, { serial, state: "device", emulator: serial.startsWith("emulator-") });
                 if (start.problem) return failAll(batch, `${PHONE_INFRA_PREFIX}${start.problem}`);
-                return withInfraRetry(batch, (b) => execute(scratchDir, b, env, opts, serial, systemPort, start.launch, !serial.startsWith("emulator-")), env, source, serial, opts.signal);
+                return keptNote(await withInfraRetry(batch, (b) => execute(scratchDir, b, env, opts, serial, systemPort, start.launch, !serial.startsWith("emulator-")), env, source, serial, opts.signal), start.kept);
             }),
         );
         if (spread) return spread;
@@ -237,22 +237,27 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
             const runs = await phoneChecks(scripts, serial, (batch) => withInfraRetry(batch, (b) => execute(scratchDir, b, env, opts, serial, undefined, start.launch, phone), env, source, serial, opts.signal));
             if (ran) env.log?.(ran);
             // On a real phone each passing result says which phone it ran on (an emulator run reads as before).
-            return phone && ran ? runs.map((r) => (r.status === "passed" ? { ...r, notes: [...(r.notes ?? []), ran!] } : r)) : runs;
+            return keptNote(phone && ran ? runs.map((r) => (r.status === "passed" ? { ...r, notes: [...(r.notes ?? []), ran!] } : r)) : runs, start.kept);
         } finally {
             if (handle?.started && !env.keepEmulator) await handle.stop();
         }
     });
 }
 
-/** What pre-flight found on the device: the problem that stops the run, or the screen that opens the app. Notes are said in the run's log. */
-async function prepareDevice(env: MobileRunEnv, source: NodeJS.ProcessEnv, signal: AbortSignal | undefined, facts: AdbDevice): Promise<{ problem?: string; launch?: { component: string; user: number } }> {
+/** Every result says when it is about the app already on the phone, not the uploaded build (prepareDevice's `kept`). */
+const keptNote = (runs: ScriptRun[], kept: string | undefined): ScriptRun[] => (kept ? runs.map((r) => ({ ...r, notes: [...(r.notes ?? []), kept] })) : runs);
+
+/** What pre-flight found on the device: the problem that stops the run, or the screen that opens the app, and the warning when the phone kept its own copy of the app. Notes are said in the run's log. */
+async function prepareDevice(env: MobileRunEnv, source: NodeJS.ProcessEnv, signal: AbortSignal | undefined, facts: AdbDevice): Promise<{ problem?: string; launch?: { component: string; user: number }; kept?: string }> {
     const adb = Adb.locate({ env: source, ...(signal ? { signal } : {}) });
     if (!adb) return {};
     // Appium installs nothing when the app is already on the device (noReset), so a re-uploaded build would not be tested: it is installed here,
-    // over the old one, keeping the app's data (`adb install -r`, as the exploration does).
+    // over the old one, keeping the app's data (`adb install -r`, as the exploration does). A phone with its own copy keeps it (Adb.install warns).
+    let kept: string | undefined;
     if (env.target.apkPath) {
         try {
-            await adb.forSerial(facts.serial).install(env.target.apkPath);
+            kept = await adb.forSerial(facts.serial).install(env.target.apkPath);
+            if (kept) env.log?.(kept);
         } catch (e) {
             return { problem: e instanceof Error ? e.message : String(e) };
         }
@@ -263,9 +268,9 @@ async function prepareDevice(env: MobileRunEnv, source: NodeJS.ProcessEnv, signa
     if (pf.launch?.component) {
         const how = pf.launch.via === "resolve-activity" ? "asking the phone" : pf.launch.via === "dumpsys" ? "reading the app's description on the phone" : "opening the app once";
         env.log?.(`The app opens with ${pf.launch.component}${pf.launch.user ? ` for user ${pf.launch.user}` : ""} (found by ${how}).`);
-        return { launch: { component: pf.launch.component, user: pf.launch.user } };
+        return { launch: { component: pf.launch.component, user: pf.launch.user }, ...(kept ? { kept } : {}) };
     }
-    return {};
+    return kept ? { kept } : {};
 }
 
 /**

@@ -35,10 +35,11 @@ export function secretsOfEnv(env: WireRunEnv): string[] {
         const b64 = Buffer.from(`${c.username}:${c.password}`, "utf8").toString("base64");
         out.push(b64, b64.replace(/=+$/, ""));
     }
-    // The saved sign-in's cookie and storage values are as good as a password.
-    if (env.storageState) {
+    // The saved sign-ins' cookie and storage values are as good as a password (the project's, and each test account's).
+    for (const state of [env.storageState, ...(env.roles ?? []).map((r) => r.storageState)]) {
+        if (!state) continue;
         try {
-            out.push(env.storageState, ...secretValuesOf(parseStorageState(env.storageState)));
+            out.push(state, ...secretValuesOf(parseStorageState(state)));
         } catch {
             /* a state that does not parse is refused by the run itself */
         }
@@ -72,7 +73,8 @@ export function planUploads(runs: ScriptRun[]): UploadItem[] {
     };
     for (const run of runs) {
         const base = `${sanitizeName(run.testId, 40, "test")}${run.variant ? `-${sanitizeName(run.variant, 30, "v")}` : ""}`;
-        for (const a of run.artifacts) add(a.path, `${base}-${a.kind}`, extOf(a.path), a.kind);
+        // A new screenshot keeps its own name too: accepting it on the platform turns that name into the baseline's.
+        for (const a of run.artifacts) add(a.path, a.kind === "visual-actual" ? path.basename(a.path, extOf(a.path)) : `${base}-${a.kind}`, extOf(a.path), a.kind);
         for (const v of run.vision ?? []) add(v.path, `${base}-vision-${v.step}`);
         // A baseline keeps its own name: that name is what the platform stores it under.
         for (const b of run.newBaselines ?? []) add(b.path, path.basename(b.name, path.extname(b.name)), extOf(b.name));

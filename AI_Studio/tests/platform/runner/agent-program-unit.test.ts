@@ -406,7 +406,7 @@ describe("mapping engine results to wire results", () => {
                 { kind: "screenshot", path: "/w/a/s.png" },
                 { kind: "trace", path: "/w/a/t.zip" },
                 { kind: "video", path: "/w/a/v.webm" },
-                { kind: "visual-actual", path: "/w/a/actual.png" },
+                { kind: "visual-actual", path: "/w/a/WEB-001-1.linux-chrome-actual.png" },
                 { kind: "visual-diff", path: "/w/a/diff.png" },
                 { kind: "vision-shot", path: "/w/a/vs.jpg" },
                 { kind: "evidence", path: "/w/a/WEB-001-evidence.json" },
@@ -426,6 +426,8 @@ describe("mapping engine results to wire results", () => {
         expect(wire.vision).toEqual([{ step: 2, ref: uploaded.get("/w/a/vs.jpg"), expected: "looks fine" }]);
         expect(wire.artifacts.find((a) => a.kind === "vision-shot")!.ref).toBe(wire.vision![0]!.ref); // one file, one upload
         expect(wire.newBaselines).toEqual([{ name: "WEB-001-1.png", ref: "WEB-001-1.png" }]);
+        // A new screenshot keeps its name: accepting it on the platform makes that machine type's baseline name from it.
+        expect(wire.artifacts.find((a) => a.kind === "visual-actual")!.ref).toBe("WEB-001-1.linux-chrome-actual.png");
         expect(JSON.stringify(wire)).not.toContain("/w/");
         expect(wire).toMatchObject({ testId: "WEB-001", status: "failed", failedStepIndex: 1, metrics: [{ metric: "lcp", value: 1.5, unit: "s", budget: 2 }], notes: ["a note"] });
     });

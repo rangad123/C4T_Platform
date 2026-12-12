@@ -28,6 +28,42 @@ describe("mapping", () => {
         expect(ids(api("POST", "/api/auth/login"))).toEqual(expect.arrayContaining(["NIST-IA-2"]));
         expect(ids(api("GET", "/api/audit/logs"))).toEqual(expect.arrayContaining(["NIST-AU-2"]));
     });
+    // Owner decision 29: a control counts only tests that check it.
+    describe("counts a control only for a test that checks it", () => {
+        const web = (title: string, extra: Record<string, unknown> = {}) =>
+            ({ title, category: "Authentication", tags: [], steps: [{ action: "navigate", url: "/login" }, { action: "fill", locator: { by: "label", value: "Password" }, value: "x" }, { action: "assert", check: "visible", expected: "Wrong password" }], ...extra }) as never;
+        const heading = { title: "Home shows the shop heading", category: "General", tags: [], steps: [{ action: "navigate", url: "http://shop.example.com/" }, { action: "assert", check: "visible", expected: "Shop" }] } as never;
+        const AUDIT = ["NIST-AU-2", "NIST-AU-3", "HIPAA-164.312.b", "ISO-A.12.4.1"];
+        const TRANSMISSION = ["NIST-SC-8", "HIPAA-164.312.e.1"];
+
+        it("a Log in test, an order history page or an events page is not audit logging", () => {
+            const login = ids(web("Log in with a wrong password shows an error"));
+            for (const id of AUDIT) expect(login).not.toContain(id);
+            expect(login).toEqual(expect.arrayContaining(["ISO-A.9.4.2"])); // it is a log-on test
+            for (const p of ["/order-history", "/events", "/track-order", "/reports"]) for (const id of AUDIT) expect(ids(api("GET", p))).not.toContain(id);
+        });
+        it("a test of the audit log or the logs page is audit logging", () => {
+            for (const id of AUDIT) {
+                expect(ids(api("GET", "/admin/logs"))).toContain(id);
+                expect(ids(web("The audit trail records a password change"))).toContain(id);
+            }
+        });
+        it("a heading test is not transmission security, system security testing or input validation", () => {
+            const plain = ids(heading);
+            for (const id of [...TRANSMISSION, "ISO-A.14.2.8", "NIST-SI-10"]) expect(plain).not.toContain(id);
+            expect(ids(web("Sign in works"))).not.toContain("NIST-SI-10"); // typing is not checking validation
+            expect(ids({ ...(heading as object), title: "Patient records list the visits" } as never)).not.toContain("HIPAA-164.312.e.1");
+        });
+        it("an https check is transmission security, a security test is security testing, an invalid-input test is input validation", () => {
+            const tls = { title: "The HTTPS certificate is valid and not about to expire", category: "Security checks", tags: ["security", "passive"], type: "security", steps: [{ action: "request", method: "GET", path: "/" }, { action: "assertResponse", check: "tlsCertificate", expected: 14 }] } as never;
+            expect(ids(tls)).toEqual(expect.arrayContaining([...TRANSMISSION, "ISO-A.14.2.8"]));
+            const headers = (expected: string) => ({ title: "Browser security headers are set (/)", category: "Security checks", tags: ["security", "passive"], steps: [{ action: "request", method: "GET", path: "/" }, { action: "assertResponse", check: "securityHeaders", expected }] }) as never;
+            expect(ids(headers("csp,frame,nosniff,referrer,hsts"))).toContain("NIST-SC-8"); // HSTS is checked on an https site
+            expect(ids(headers("csp,frame,nosniff,referrer"))).not.toContain("NIST-SC-8");
+            expect(ids(web("Sign in with an invalid email shows an error"))).toContain("NIST-SI-10");
+            expect(ids(web("Sign in with an empty password", { type: "negative" }))).toContain("NIST-SI-10");
+        });
+    });
     it("ignores path parameters", () => {
         const a = ids(api("GET", "/api/products/{id}"));
         const b = ids(api("GET", "/api/products/{userId}"));

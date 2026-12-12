@@ -18,6 +18,10 @@ Some sign-ins cannot be filled in by a test: single sign-on at another site, "Si
 4. If the check page cannot be opened at all (the app is down), the run goes ahead (its tests say what is wrong) and the session is not blamed.
 5. A sign-in saved for another address than the run's (or one that cannot be read after a key change) is not used: the run starts signed out and its log says so.
 
+**Test accounts signed in by hand.** A test account's saved sign-in is checked before the run the same way (one that no longer works stops the run with *"The saved sign-in for the test account “admin” no longer works …"*). While it works, everything that signs in as that account starts from it instead of typing the password: the access-control survey and checks (pages, API reads, writes as another account), the API access survey, API tests run as the account, and the signed-in speed, visual and accessibility checks made for it (their script opens the browser with `TEST_<NAME>_STORAGE_STATE`, a file the run writes and removes). The session-end check still types the password: it signs out, which would end the saved sign-in. A saved sign-in for another address than the run's is not used: the account types its password, as before.
+
+**Passwords go only to the application's own address.** The project's test accounts reach an environment only when its address is exactly the project's (scheme, host and port; its API address too), never a sibling such as another `*.vercel.app` site or `staging.` host; such an environment needs its own sign-in. A check that signs in as an account types the password only on the application's own host.
+
 Runs against a named environment never use the saved sign-in, but their email steps read the project's test mailbox like any other run.
 
 **Emailed codes and magic links.** **Library → Test accounts → Test mailbox**, then the step **Use an emailed code or link** (step editor: *Type an emailed code*, *Open an emailed link*; text: `Wait for an email to "qa+{{unique}}@mail.test" and type its code into the "Code" field`, `… and type its code after "Your code is" into …`, `… and open its link[ containing "sign-in"]`). While the test runs, the step waits up to 90 seconds for the newest email to that exact address that arrived after the test started, then types its code or opens its link. Two kinds of mailbox:
@@ -61,7 +65,7 @@ All routes need the access key or a signed-in person (see the role table); the i
 ## What is not covered (honest list)
 
 - **Signing in by hand happens on the platform's computer.** Like recording, the window opens where the platform runs; on a server without a screen, upload a storage-state file instead. Signing in by hand on a runner agent's computer is not built.
-- **Named test accounts' sessions are saved and checked, but runs only use the project's own sign-in** ("main"). A test cannot yet say "start signed in as admin".
+- **Tests written as a test account** (an AI-written scenario that signs in as "admin") still type its password; only the checks listed above start from its saved sign-in.
 - A run against a **named environment** (another address) does not use the saved session and is not checked.
 - **Email steps run on the platform only.** On a runner agent they fail with *"…runners cannot read the test mailbox."* Text-message (SMS) codes are not supported. Live step-by-step tries (the step editor's "try", live sessions) refuse the email step: it only runs in a real run.
 - The "Still signed in?" judgement is a heuristic (password field, captcha, sign-in address, 401/403). An app that shows a signed-out page at the same address without a password field is taken as signed in; the tests then fail on their own.

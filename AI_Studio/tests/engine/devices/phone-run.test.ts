@@ -154,6 +154,29 @@ describe("the device a phone run uses", () => {
         const install = r.adb.indexOf(`R58M12ABCDE: install -r ${apk}`);
         expect(install).toBeGreaterThanOrEqual(0);
         expect(install).toBeLessThan(r.adb.findIndex((c) => c.includes("resolve-activity")));
+        expect(r.log.some((l) => /not installed/.test(l))).toBe(false);
+        expect(r.runs[0]!.notes).toEqual(["Ran on Pixel 7 (R58M12ABCDE), a phone on this computer."]);
+    }, 60_000);
+
+    it("a phone with its own copy of the app (the store build, or a newer one) runs that copy, with a warning and no uninstall", async () => {
+        const apk = path.join(tmp, "app.apk");
+        fs.writeFileSync(apk, "apk");
+        for (const [fault, why] of [
+            ["install-incompatible", "the phone has a copy of the app signed with another key (INSTALL_FAILED_UPDATE_INCOMPATIBLE)"],
+            ["install-downgrade", "the phone has a newer version of the app (INSTALL_FAILED_VERSION_DOWNGRADE)"],
+        ] as const) {
+            const r = await run({ devices: "phone", faults: fault, target: { apkPath: apk }, scripts: [script("MOB-001"), script("MOB-002")], behaviour: { "MOB-002": { times: 5, error: "Expected the text Welcome on the screen" } } });
+            expect(r.runs.map((x) => x.status)).toEqual(["passed", "failed"]);
+            expect(r.observed).toHaveLength(1);
+            expect(r.adb).toContain(`R58M12ABCDE: install -r ${apk}`);
+            const warning = `The uploaded app file was not installed, because ${why}. This run uses the app already on the phone.`;
+            expect(r.log).toContain(warning);
+            // A pass or a fail is about the app already on the phone, not the uploaded build: every result says so.
+            expect(r.runs[0]!.notes).toEqual(["Ran on Pixel 7 (R58M12ABCDE), a phone on this computer.", warning]);
+            expect(r.runs[1]!.notes).toEqual([warning]);
+            expect(r.adb.some((c) => /uninstall/.test(c))).toBe(false);
+            expect(r.log.some((l) => /uninstall|!/i.test(l))).toBe(false);
+        }
     }, 60_000);
 
     it("\"An emulator\" is respected even with a ready phone: the running emulator of the project's AVD is used, nothing new starts", async () => {

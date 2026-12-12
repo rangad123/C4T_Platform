@@ -83,9 +83,17 @@ export async function claimFix(
         else ok.push(f);
     }
     if (!ok.length) return { refused };
-    // One active job per project, as every run start: a second click, a second deployment of the same build, or a run still going waits.
-    const busy = p.repo.listJobs(projectId).find((j) => !TERMINAL_STATES.includes(j.status));
-    if (busy) return { refused: [...refused, ...ok.map((f) => ({ id: f.id, why: `Run ${busy.id.slice(0, 8)} of this project is still ${busy.status.toLowerCase()}; check the fix when it has finished.` }))] };
+    const active = p.repo.listJobs(projectId).filter((j) => !TERMINAL_STATES.includes(j.status));
+    if (claim.by === "issue") {
+        // A deployment's claim has nobody to tell "try later": it queues behind a run still going (repo.ts claimNextJob keeps a
+        // verification apart from every other job of the project). A second deployment of the same build joins the check already queued.
+        const same = active.find((j) => j.options.fixCheck?.headSha === claim.headSha && ok.every((f) => j.options.fixCheck!.findingIds.includes(f.id)));
+        if (same) return { jobId: same.id, refused };
+    } else if (active[0]) {
+        // A person's claim: one active job per project, as every run start; a second click or a run still going is answered at once.
+        const busy = active[0];
+        return { refused: [...refused, ...ok.map((f) => ({ id: f.id, why: `Run ${busy.id.slice(0, 8)} of this project is still ${busy.status.toLowerCase()}; check the fix when it has finished.` }))] };
+    }
     const appId = p.repo.getLatestApplicationPublic(projectId)?.id as string | undefined;
     if (!appId) return { refused: [...refused, ...ok.map((f) => ({ id: f.id, why: "The project has no application to check the fix on." }))] };
     // A pull request's claim runs as the person whose run found the bug (their runner); a person's claim runs as that person (createJob).
@@ -98,7 +106,7 @@ export async function claimFix(
         fixCheck: { ...fixCheck, findingIds: ok.map((f) => f.id) },
         ...(startedBy ? { startedBy } : {}),
     });
-    for (const f of ok) await store.note(projectId, f.id, { by: actor ? "person" : "engine", ...(actor ? { actor } : {}), reason: `Fix claimed by ${claim.source}: it is checked on the fixed build (verification run ${job.id.slice(0, 8)}).` });
+    for (const f of ok) await store.note(projectId, f.id, { by: actor ? "person" : "engine", ...(actor ? { actor } : {}), reason: `Fix claimed by ${claim.source}: it is checked on the fixed build (verification run ${job.id.slice(0, 8)})${active[0] ? `, once run ${active[0].id.slice(0, 8)} has finished` : ""}.` });
     return { jobId: job.id, refused };
 }
 
@@ -233,5 +241,34 @@ export async function checkFixesOfDeployment(p: Platform, codeHost: CodeHostStor
     const [info, commits] = await Promise.all([client.pr(pr), client.commits(pr)]);
     const linked = await findingsFixedBy(p, projectId, [info.title, ...commits.map((c) => c.message)].join("\n"), repo);
     if (!linked.length) return { skipped: `Pull request #${pr} names no issue filed from a confirmed finding (“Fixes #n”).` };
-    return claimFix(p, projectId, { findingIds: linked.map((f) => f.id), by: "issue", source: `pull request #${pr}`, headSha });
+    // Nobody waits for this answer (the webhook was answered already): what cannot be checked says why in the finding's history.
+    const store = new CandidateFindingStore(p.sql);
+    const notChecked = (id: string, why: string) => store.note(projectId, id, { by: "engine", reason: `Fix claimed by pull request #${pr} — not checked: ${why}` });
+    let claimed: Awaited<ReturnType<typeof claimFix>>;
+    try {
+        claimed = await claimFix(p, projectId, { findingIds: linked.map((f) => f.id), by: "issue", source: `pull request #${pr}`, headSha });
+    } catch (e) {
+        for (const f of linked) await notChecked(f.id, redactText(e instanceof Error ? e.message : String(e), 400));
+        throw e;
+    }
+    for (const r of claimed.refused) await notChecked(r.id, r.why);
+    return claimed;
+}
+
+/**
+ * A fix check's job ended (schedule-services.ts onJobFinished, also for a job stopped or given up while queued): each finding it never
+ * got to says so in its history. checkFix notes every finding it reaches, so only a job that ended before or during it leaves one out.
+ */
+export async function noteUncheckedFixes(p: Platform, job: JobRow): Promise<void> {
+    const claim = job.options.fixCheck;
+    if (!claim) return;
+    const store = new CandidateFindingStore(p.sql);
+    const run = job.id.slice(0, 8);
+    const why = job.error ? redactText(job.error.split("\n")[0]!, 300) : `It ended ${job.status.toLowerCase().replace(/_/g, " ")}.`;
+    for (const id of claim.findingIds) {
+        const h = await store.history(job.projectId, id);
+        const at = h.findLastIndex((e) => e.reason?.includes(`(verification run ${run})`));
+        if (at < 0 || h.slice(at + 1).some((e) => /^(Fix claimed —|Fixed: )/.test(e.reason ?? ""))) continue;
+        await store.note(job.projectId, id, { by: "engine", reason: `Fix claimed — not checked: verification run ${run} ended before it got to this finding. ${why}` });
+    }
 }

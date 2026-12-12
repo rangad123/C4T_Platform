@@ -160,7 +160,7 @@ export function registerAgentRunRoutes(ctx: RouteCtx): void {
         if (isActiveRun(run)) throw new HttpError(409, "A run can become a test once it has ended.");
         const existing = run.draftTestId ? repo.getTest(run.draftTestId) : undefined;
         if (existing) return reply.send({ testId: existing.id, testKey: existing.testKey, created: false });
-        const test = draftFromRun(repo, run, await store.workedSteps(run.id));
+        const test = draftFromRun(repo, run, await store.draftSteps(run.id));
         await store.setDraft(run.id, test.id);
         return reply.code(201).send({ testId: test.id, testKey: test.testKey, created: true });
     });

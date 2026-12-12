@@ -137,7 +137,7 @@ async function apiSignedIn(): Promise<APIRequestContext | undefined> {
     let context: BrowserContext;
     try {
         apiBrowser ??= await chromium.launch({ headless: use.headless !== false, ...(use.channel ? { channel: use.channel } : {}), ...(use.launchOptions ?? {}) });
-        context = await apiBrowser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, serviceWorkers: "block", ...(use.proxy ? { proxy: use.proxy } : {}) });
+        context = await apiBrowser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, serviceWorkers: "block", ...(use.proxy ? { proxy: use.proxy } : {}), ...accessSaved(as) });
     } catch (e) {
         // No browser to sign in with (a runner that has not fetched one): a named account says so; the project's own account goes unsigned, as before C1.
         if (API_SIGN_IN_AS) throw e;

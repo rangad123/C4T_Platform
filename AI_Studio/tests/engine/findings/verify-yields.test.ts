@@ -124,4 +124,15 @@ describe("a verification yields to a person's Run", () => {
         finish(va);
         finish(rb.body.jobId);
     });
+
+    it("a second verification (a deployment's fix check) waits until the one running has ended", async () => {
+        const p = await project("Two verifications");
+        const first = await p.verify();
+        expect(claimAll()).toEqual([first]);
+        const fixCheck = (await platform.repo.createJob(p.projectId, p.appId, { ...DEFAULT_JOB_OPTIONS, mode: "verify", testIds: [p.testId], fixCheck: { findingIds: ["f-1"], by: "issue", source: "pull request #5", headSha: "a".repeat(40) } })).id;
+        expect(claimAll()).toEqual([]);
+        finish(first);
+        expect(claimAll()).toEqual([fixCheck]);
+        finish(fixCheck);
+    });
 });

@@ -19,6 +19,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { Browser, Response } from "playwright";
 import type { DraftSpec } from "../api/test-specs.js";
 import type { EngineContext } from "../context.js";
+import { parseStorageState, playwrightState } from "../auth/storage-state.js";
 import { login } from "../discovery/auth.js";
 import { BrowserSession } from "../discovery/browser.js";
 import { crawl, DANGEROUS, type CrawlOptions, type CrawlResult } from "../discovery/crawler.js";
@@ -57,12 +58,27 @@ function accessSent(method, path, status, body) {
 
 function accessEnv(role) {
     const k = "TEST_" + role.toUpperCase().replace(/-/g, "_");
-    return { username: process.env[k + "_USERNAME"] || "", password: process.env[k + "_PASSWORD"] || "", totp: process.env[k + "_TOTP_SECRET"] || "" };
+    return { username: process.env[k + "_USERNAME"] || "", password: process.env[k + "_PASSWORD"] || "", totp: process.env[k + "_TOTP_SECRET"] || "", saved: process.env[k + "_STORAGE_STATE"] || "" };
 }
 
-/** Sign in as a named test account in a fresh page. Throws a plain explanation when that is not possible. beforeSubmit runs right before the form is sent. */
+/** Options for a fresh browser context of a test account: its saved sign-in ("Signed in by hand", checked before the run), when it has one. */
+function accessSaved(role) {
+    const saved = role && role !== "anonymous" ? accessEnv(role).saved : "";
+    return saved ? { storageState: saved } : {};
+}
+
+/**
+ * Sign in as a named test account in a fresh page. A context opened with the account's saved sign-in (accessSaved) is already signed in, so
+ * nothing is typed while that holds; the session-end check (beforeSubmit) watches a real sign-in, so it always types. Throws a plain
+ * explanation when signing in is not possible. beforeSubmit runs right before the form is sent.
+ */
 async function accessSignIn(p, base, role, beforeSubmit) {
     const c = accessEnv(role);
+    if (c.saved && !beforeSubmit) {
+        await p.goto(base, { waitUntil: "domcontentloaded" });
+        if ((await p.locator("input[type=password]:visible").count()) === 0) return;
+        if (!c.username || !c.password) throw new Error("The saved sign-in for the test account “" + role + "” no longer works. Sign in again in Settings → Sign-in (“Signed in by hand” under the account).");
+    }
     if (!c.username || !c.password) throw new Error("No sign-in details are set for the test account “" + role + "”.");
     const hasPw = async () => (await p.locator("input[type=password]:visible").count()) > 0;
     await p.goto(base, { waitUntil: "domcontentloaded" });
@@ -84,6 +100,10 @@ async function accessSignIn(p, base, role, beforeSubmit) {
     const form = pw.locator("xpath=ancestor::form[1]");
     const root = (await form.count()) > 0 ? form : p;
     const user = root.locator("input[type=email]:visible, input[type=text]:visible, input[type=tel]:visible, input:not([type]):visible").first();
+    // The password is typed only on the application's own address (the same host; https also for an http address), never on a page a link or redirect led to.
+    const at = new URL(p.url());
+    const home = new URL(base);
+    if (at.host !== home.host || !(at.protocol === home.protocol || (home.protocol === "http:" && at.protocol === "https:"))) throw new Error("The sign-in form for “" + role + "” is on " + at.origin + ", not on the application's own address (" + home.origin + "), so the password was not typed there. Save a sign-in for the account by hand in Settings → Sign-in instead.");
     await user.fill(c.username);
     await pw.fill(c.password);
     const submit = root.locator("button[type=submit]:visible, input[type=submit]:visible").or(root.getByRole("button", { name: /log\s?in|sign\s?in|submit|continue/i })).first();
@@ -128,7 +148,7 @@ async function accessAssert(page, base, spec) {
     try { pageTarget = new URL(String(cfg.path), base); } catch { pageTarget = null; }
     if (!/^\/(?![\/\\])/.test(pagePath) || /\\/.test(pagePath) || !pageTarget || pageTarget.origin !== home) throw new Error("The address " + cfg.path + " is not a page of the application (" + home + "), so it was not opened and it could not be judged whether it is open to “" + cfg.as + "”.");
     const browser = page.context().browser();
-    const ctx = browser ? await guardedContext(browser, { ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } }) : page.context();
+    const ctx = browser ? await guardedContext(browser, { ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 }, ...accessSaved(cfg.as) }) : page.context();
     const p = await ctx.newPage();
     try {
         if (cfg.as !== "anonymous") await accessSignIn(p, base, cfg.as);
@@ -245,7 +265,7 @@ function accessWalk(body, key0, visit) {
 async function accessApiRead(page, base, cfg, who, origin, target, where) {
     const browser = page.context().browser();
     if (!browser) throw new Error("A separate browser context could not be opened, so it could not be judged whether GET " + where + " is open to “" + cfg.as + "”.");
-    const ctx = await guardedContext(browser, { ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
+    const ctx = await guardedContext(browser, { ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 }, ...accessSaved(who) });
     const p = await ctx.newPage();
     let auth = "";
     const own = {};
@@ -321,6 +341,22 @@ export interface RoleLogin {
     totpSecret?: string;
     /** Bearer token for API calls as this account. */
     apiToken?: string;
+    /** The account's saved sign-in ("Signed in by hand", checked before the run; JSON text): the surveys start from it instead of typing the password. */
+    storageState?: string;
+}
+
+/**
+ * A browser session signed in as `role`: opened with its saved sign-in when it has one, else signed in through the sign-in form.
+ * The error is a plain reason when it could not sign in.
+ */
+async function signedInAs(browser: Browser, startUrl: string, role: RoleLogin): Promise<{ session: BrowserSession; ok: true; landingUrl?: string; needsCode: boolean } | { session: BrowserSession; ok: false; error: string }> {
+    if (role.storageState) {
+        const session = await BrowserSession.launch(browser, { startUrl, storageState: playwrightState(parseStorageState(role.storageState)) });
+        return { session, ok: true, needsCode: false };
+    }
+    const session = await BrowserSession.launch(browser, { startUrl });
+    const r = await login(session, startUrl, { username: role.username, password: role.password, totpSecret: role.totpSecret });
+    return r.ok ? { session, ok: true, ...(r.landingUrl ? { landingUrl: r.landingUrl } : {}), needsCode: r.mechanisms.includes("totp") } : { session, ok: false, error: r.error ?? "the sign-in did not work" };
 }
 
 export interface ReachedPage {
@@ -580,18 +616,18 @@ export async function smallAnswer(res: Pick<Response, "headerValue" | "request">
 }
 
 async function surveyOne(ctx: EngineContext, browser: Browser, startUrl: string, role: RoleLogin | undefined, opts: SurveyOptions, evidenceKey: Buffer): Promise<Reach | undefined> {
-    const session = await BrowserSession.launch(browser, { startUrl });
+    const as = role ? await signedInAs(browser, startUrl, role) : undefined;
+    const session = as?.session ?? (await BrowserSession.launch(browser, { startUrl }));
     try {
         let seed: string | undefined;
         let needsCode = false;
-        if (role) {
-            const r = await login(session, startUrl, { username: role.username, password: role.password, totpSecret: role.totpSecret });
-            if (!r.ok) {
-                ctx.emit({ stage: "discovery", kind: "access_survey_skipped", level: "warn", message: `Could not sign in as test account “${role.name}” (${r.error}); it is left out of the access-control checks.` });
+        if (role && as) {
+            if (!as.ok) {
+                ctx.emit({ stage: "discovery", kind: "access_survey_skipped", level: "warn", message: `Could not sign in as test account “${role.name}” (${as.error}); it is left out of the access-control checks.` });
                 return undefined;
             }
-            seed = r.landingUrl;
-            needsCode = r.mechanisms.includes("totp");
+            seed = as.landingUrl;
+            needsCode = as.needsCode;
         }
         // Signed in: the record-scoped API reads the app makes for this account (for the same-level API checks).
         const api: ApiRecordSeen[] = [];
@@ -978,10 +1014,9 @@ export async function signedInRequests(ctx: EngineContext, browser: Browser, sta
         opened.push(anon);
         sessions.set("anonymous", anon.context.request);
         for (const role of roles.filter((r) => !r.apiToken)) {
-            const session = await BrowserSession.launch(browser, { startUrl });
-            opened.push(session);
-            const r = await login(session, startUrl, { username: role.username, password: role.password, totpSecret: role.totpSecret });
-            if (r.ok) sessions.set(role.name, session.context.request);
+            const r = await signedInAs(browser, startUrl, role);
+            opened.push(r.session);
+            if (r.ok) sessions.set(role.name, r.session.context.request);
             else ctx.emit({ stage: "discovery", kind: "api_access_sign_in_skipped", level: "warn", message: `Could not sign in as test account “${role.name}” for the API access checks (${r.error}); it is left out of them.` });
         }
     } catch (e) {

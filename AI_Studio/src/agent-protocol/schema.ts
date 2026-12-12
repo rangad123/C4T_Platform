@@ -399,7 +399,8 @@ export const WireRunEnv = z.object({
     baseUrl: z.string(),
     apiBaseUrl: z.string().optional(),
     credentials: z.object({ username: z.string(), password: z.string(), totpSecret: z.string().optional() }).optional(),
-    roles: z.array(z.object({ name: z.string(), username: z.string(), password: z.string(), totpSecret: z.string().optional(), apiToken: z.string().optional() })).optional(),
+    /** storageState: the account's saved sign-in, a secret like `storageState` below. An older runner drops it, and the account types its password. */
+    roles: z.array(z.object({ name: z.string(), username: z.string(), password: z.string(), totpSecret: z.string().optional(), apiToken: z.string().optional(), storageState: z.string().max(1_000_000).optional() })).optional(),
     apiToken: z.string().optional(),
     apiAuthHeader: z.string().optional(),
     vars: z.record(z.string(), z.string()).optional(),

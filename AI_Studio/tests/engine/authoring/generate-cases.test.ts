@@ -15,6 +15,9 @@ import { loadConfig } from "../../../src/config.js";
 import { MAX_CASES } from "../../../src/engine/manual/cases.js";
 import { casesFromAnswer, casesPrompt } from "../../../src/engine/manual/generate.js";
 import { ManualCaseStore } from "../../../src/platform/cases/manual-case-store.js";
+import { caseDescription } from "../../../src/platform/cases/scripts.js";
+import { MISSING_VALUE } from "../../../src/platform/cases/workbook.js";
+import { readSheet } from "../../../src/engine/manual/xlsx-read.js";
 import { accessControlOf } from "../../../src/platform/auth/access.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { createDatabaseAtVersion, Db, knownSchemaVersion } from "../../../src/platform/db/db.js";
@@ -184,6 +187,26 @@ describe("generating test cases", () => {
         expect((await call("GET", `/api/projects/${A.projectId}`)).body.case_count).toBe(3);
         expect((await call("GET", "/api/projects")).body.find((p: any) => p.id === A.projectId).case_count).toBe(3);
         expect((await call("GET", "/api/projects")).body.find((p: any) => p.id === B.projectId).case_count).toBe(0);
+    });
+
+    it("keeps the test data the AI wrote on the case: the case, the workbook and its script's description (owner item 32)", async () => {
+        const D = seedProject(withAi, "Data shop", "https://data.example.test");
+        const name = await addReq(D, { title: "The username is 3 to 30 characters" });
+        const data = [
+            { field: "Username", kind: "boundary", value: "a".repeat(30), missing: false },
+            { field: "Username", kind: "invalid", value: "a".repeat(31), missing: false },
+            { field: "Account", kind: "valid", value: "", missing: true },
+        ];
+        fake.reset();
+        fake.queue("*", answer([{ requirement: name.ref, title: "Verify the longest username", priority: "high", type: "automated", steps: [{ action: "Type the username", expected: "It is accepted" }], testData: data }]));
+        const r = await call("POST", `${reqs(D)}/generate-cases`, { requirementIds: [name.id] });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const saved = (await call("GET", `/api/projects/${D.projectId}/manual-cases/${r.body.cases[0].id}`)).body;
+        expect(saved.testData).toEqual(data);
+        const wb = await app.inject({ method: "GET", url: `/api/projects/${D.projectId}/manual-cases/export?format=xlsx`, headers: { "x-api-key": KEY } });
+        const rows = readSheet(wb.rawPayload, "Test cases");
+        expect(rows[1]![rows[0]!.indexOf("Test data")]).toBe(`Boundary: Username = ${"a".repeat(30)}\nInvalid: Username = ${"a".repeat(31)}\nValid: Account = ${MISSING_VALUE}`);
+        expect(caseDescription(new ManualCaseStore(withAi.db).listCases(D.projectId)[0]!)).toContain(`Test data: Boundary: Username = ${"a".repeat(30)}`);
     });
 
     it("makes one call per batch of five requirements, and leaves out a case that is already there", async () => {
