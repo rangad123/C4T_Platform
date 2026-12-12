@@ -383,6 +383,7 @@ describe("the savings comparison", () => {
             ["LLM_COMPACT_SNAPSHOTS", "false", "true"],
             ["LLM_DETERMINISTIC_REPAIR", "false", "true"],
             ["LLM_EXPLORATION_REUSE", "false", "true"],
+            ["LLM_SOURCE_REUSE", "false", "true"],
         ]);
         expect(parseToggles(undefined, {}).notes[0]).toMatch(/^LLM_MODEL_FAST is not set/);
         expect(parseToggles("LLM_MODEL_FAST", { LLM_MODEL_FAST: "fast-1" }).toggles).toEqual([{ name: "LLM_MODEL_FAST", baseline: "", candidate: "fast-1", label: "fast model for routine steps" }]);

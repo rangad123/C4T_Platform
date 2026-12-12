@@ -34,6 +34,7 @@ export const KNOWN_SAVINGS: Array<{ name: string; kind: "switch" | "model"; labe
     { name: "LLM_MODEL_FAST", kind: "model", label: "fast model for routine steps" },
     { name: "LLM_DETERMINISTIC_REPAIR", kind: "switch", label: "repair without AI first" },
     { name: "LLM_EXPLORATION_REUSE", kind: "switch", label: "reuse of unchanged pages" },
+    { name: "LLM_SOURCE_REUSE", kind: "switch", label: "reuse of unchanged sources in the app analysis" },
 ];
 
 /**

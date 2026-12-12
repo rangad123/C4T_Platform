@@ -82,7 +82,7 @@ node scripts/eval.mjs --compare [--warm] [--toggle A,B=value] [--max-quality-dro
 
 It runs the corpus **twice**, each time on a fresh platform started by the command (`<data-dir>/compare/baseline` and `/candidate`, emptied
 first, so no saved Settings or site memory carries over): the **baseline** with every saving off, the **candidate** with every saving on
-(through the environment variables above, `LLM_PROMPT_CACHE`, `LLM_COMPACT_SNAPSHOTS` and `LLM_MODEL_FAST`). `--toggle` limits or extends the
+(through the environment variables above, including `LLM_SOURCE_REUSE`, plus `LLM_PROMPT_CACHE`, `LLM_COMPACT_SNAPSHOTS` and `LLM_MODEL_FAST`). `--toggle` limits or extends the
 list; a model setting takes its value (`--toggle LLM_MODEL_FAST=claude-haiku-...`, otherwise the environment's; not set = not compared).
 `--warm` explores and creates each entry once first in the same project (not measured), so that exploration reuse has something to reuse;
 without it the reuse saving is always zero, because every evaluation project starts empty. It costs about twice a normal evaluation (more

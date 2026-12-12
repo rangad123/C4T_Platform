@@ -805,7 +805,7 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
 }
 
 /**
- * Written test cases (P2-#7): a requirement no planned case covers (it maps to no screen the exploration found) still gets cases, from
+ * Written test cases (P2-#7): a requirement no planned case covers (no screen the exploration found matches it, or the plan's size limit or duplicate check left it out) still gets cases, from
  * the requirements writer (manual/generate.ts). They are announced as `scenario_planned` events marked `unchecked` (not part of the
  * plan, which stays what the screens support): the outcome flags them as not checked against the application's screens.
  */
@@ -828,9 +828,9 @@ async function writeUnmappedRequirements(ctx: EngineContext, model: AppModel, op
         },
     );
     const written = new Set(cases.map((c) => c.requirementId)).size;
-    if (written) ctx.emit({ stage: "planning", kind: "requirements_written_unchecked", message: `${written} requirement(s) match no screen the exploration found: their test cases were written from the requirement alone and are not checked against the application's screens.`, data: { requirements: written } });
+    if (written) ctx.emit({ stage: "planning", kind: "requirements_written_unchecked", message: `${written} requirement(s) have no test idea in the plan (no screen the exploration found matches them, or the plan's size limit or duplicate check left them out): their test cases were written from the requirement alone and are not checked against the application's screens.`, data: { requirements: written } });
     if (missed.length) {
-        const msg = `${missed.length} requirement(s) that match no screen got no test case either: ${missed.map((r) => r.ref).join(", ")}${error instanceof Error ? ` (${error.message})` : ""}.`;
+        const msg = `${missed.length} requirement(s) with no test idea in the plan got no written test case either: ${missed.map((r) => r.ref).join(", ")}${error instanceof Error ? ` (${error.message})` : ""}.`;
         warnings?.push(msg);
         ctx.emit({ stage: "planning", kind: "requirements_without_cases", level: "warn", message: msg, data: { refs: missed.map((r) => r.ref) } });
     }
