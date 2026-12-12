@@ -7,14 +7,18 @@
  * the script and the engine can never disagree about a failure message.
  *
  * Semantics (assert checks, none takes `expected`):
- *  - noConsoleErrors   uncaught page errors + console.error, minus known noise (favicon, browser
- *                      extensions, analytics / tag-manager hosts, "Failed to load resource" which
- *                      noFailedRequests already covers).
- *  - noFailedRequests  same-origin requests that failed (network error) or answered HTTP >= 400.
- *                      5xx is "high", 4xx "medium". Aborted requests (navigated away) are ignored.
- *  - noBrokenLinks     same-origin <a href> on the page (de-duplicated, at most 40, state-changing
- *                      looking paths such as /logout skipped) checked with HEAD (GET to confirm);
- *                      404 / 410 / 5xx / unreachable are broken, 2xx / 3xx / 401 / 403 are fine.
+ * "The site" is the page's own site (healthSite): its host without "www.", its subdomains such as api., either scheme.
+ *  - noConsoleErrors   uncaught page errors + console.error from the site's own scripts, minus known noise (favicon,
+ *                      browser extensions, analytics / tag-manager hosts, "Failed to load resource" which
+ *                      noFailedRequests already covers). A third-party script's errors are not the page's; a host
+ *                      the page's HTML loads a <script src> from (the app's bundle on a CDN) counts as the site's.
+ *  - noFailedRequests  requests to the site that failed (network error) or answered HTTP >= 400.
+ *                      5xx is "high", 4xx "medium". Aborted requests (navigated away) are ignored, and so is
+ *                      a background fetch refused with 401 / 403 (a visitor asking /api/me).
+ *  - noBrokenLinks     <a href> to the site on the page (de-duplicated, at most 40, state-changing
+ *                      looking paths such as /logout skipped) checked with HEAD (GET to confirm),
+ *                      following redirects within the site; 404 / 410 / 5xx / unreachable are broken,
+ *                      2xx / 3xx / 401 / 403 are fine.
  *  - noMixedContent    http:// subresources on an https page (requests, blocked-content console
  *                      messages and http:// attributes in the DOM).
  *  - pageBasics        <title>, <html lang>, viewport meta, exactly one <h1> (all "low").
@@ -47,16 +51,47 @@ const HEALTH_NOISE_TEXT = /^Failed to load resource|(?:chrome|moz|safari)-extens
 // Links that look like they change state when fetched are never requested.
 const HEALTH_RISKY_PATH = /(?:^|[\/_-])(?:log-?out|sign-?out|delete|remove|destroy|unsubscribe|cancel|reset)(?:$|[\/._?-])/i;
 
+/**
+ * The site an address belongs to: the host without "www." and, for a domain name, its last two labels (three under co.uk-style
+ * suffixes), so the app's api. subdomain and a move to www. or https stay the same site. An IP address or localhost keeps its port.
+ * shortcut: two labels also join unrelated apps under shared hosts such as vercel.app or github.io; use the public suffix list if that bites.
+ */
+function healthSite(u) {
+    try {
+        const x = new URL(u);
+        if (!/^https?:$/.test(x.protocol)) return "";
+        const h = x.hostname.replace(/^www\./, "");
+        if (!h.includes(".") || /^[\d.]+$|^\[/.test(h)) return x.host;
+        const l = h.split(".");
+        const cc = l.length > 2 && l[l.length - 1].length === 2 && /^(?:co|com|net|org|gov|edu|ac)$/.test(l[l.length - 2]);
+        return l.slice(cc ? -3 : -2).join(".");
+    } catch (e) { return ""; }
+}
+
 /** Start collecting. Call once, before the first navigation of the page. */
 function installHealthCollector(page, origin) {
-    const state = { origin, errors: [], failed: [], insecure: [] };
-    const isSameOrigin = (u) => { try { return new URL(u).origin === origin; } catch (e) { return false; } };
-    const where = (u) => { try { const p = new URL(u); return p.pathname + p.search; } catch (e) { return String(u); } };
+    const site = healthSite(origin);
+    const isOwn = (u) => site !== "" && healthSite(u) === site;
+    // A script is the site's own on its site, or on a host the page's HTML loads a <script src> from (a bundle served from a CDN or
+    // storage host). Read from the HTML as served: a widget a snippet adds later and an embedded frame's scripts stay another site's.
+    const scriptHosts = new Set();
+    const ownScript = (u) => { try { return isOwn(u) || scriptHosts.has(new URL(u).host); } catch (e) { return false; } };
+    const state = { origin, errors: [], failed: [], insecure: [], reading: [], ownScript };
+    page.on("response", (r) => {
+        if (r.request().resourceType() !== "document" || r.frame() !== page.mainFrame()) return;
+        state.reading.push(r.text().then((html) => {
+            for (const m of html.matchAll(/<script\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) {
+                try { const u = new URL(m[1], r.url()); if (/^https?:$/.test(u.protocol) && !HEALTH_NOISE_URL.test(u.href)) scriptHosts.add(u.host); } catch (e) { /* not an address */ }
+            }
+        }, () => undefined));
+    });
+    const where = (u) => { try { const p = new URL(u); return (p.host === new URL(origin).host ? "" : p.host) + p.pathname + p.search; } catch (e) { return String(u); } };
     page.on("pageerror", (e) => {
         const text = String((e && e.message) || e || "");
         const stack = String((e && e.stack) || "");
         if (HEALTH_NOISE_TEXT.test(text) || HEALTH_NOISE_URL.test(stack)) return;
-        state.errors.push({ kind: "Uncaught error", text });
+        // Judged when asserted (ownScript): thrown where none of the site's own scripts take part (an embedded player or chat widget) is not the page's error.
+        state.errors.push({ kind: "Uncaught error", text, scripts: stack.match(/https?:\/\/[^\s)]+/g) || [] });
     });
     page.on("console", (m) => {
         const text = m.text();
@@ -65,17 +100,19 @@ function installHealthCollector(page, origin) {
         if (mixed) { state.insecure.push(mixed[1]); return; }
         const loc = m.location();
         if (HEALTH_NOISE_TEXT.test(text) || (loc && loc.url && HEALTH_NOISE_URL.test(loc.url))) return;
-        state.errors.push({ kind: "console.error", text });
+        state.errors.push({ kind: "console.error", text, scripts: loc && /^https?:/i.test(loc.url || "") ? [loc.url] : [] });
     });
     page.on("response", (r) => {
         const url = r.url();
-        if (r.status() < 400 || !isSameOrigin(url) || HEALTH_NOISE_URL.test(url)) return;
+        if (r.status() < 400 || !isOwn(url) || HEALTH_NOISE_URL.test(url)) return;
+        // A visitor refused data by a background call (GET /api/me answering 401) is the expected answer; access is the Security agent's.
+        if ((r.status() === 401 || r.status() === 403) && /^(?:fetch|xhr)$/.test(r.request().resourceType())) return;
         state.failed.push({ method: r.request().method(), status: r.status(), where: where(url) });
     });
     page.on("requestfailed", (r) => {
         const url = r.url();
         const reason = (r.failure() && r.failure().errorText) || "network error";
-        if (!isSameOrigin(url) || HEALTH_NOISE_URL.test(url) || /ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load request cancelled/i.test(reason)) return;
+        if (!isOwn(url) || HEALTH_NOISE_URL.test(url) || /ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load request cancelled/i.test(reason)) return;
         state.failed.push({ method: r.method(), status: 0, where: where(url), reason });
     });
     page.on("request", (r) => {
@@ -107,10 +144,18 @@ async function healthSettle(page) {
 async function healthLinkStatus(page, url) {
     const opts = { maxRedirects: 0, failOnStatusCode: false, timeout: 10000 };
     try {
-        let res = await page.request.head(url, opts);
-        // Some servers answer HEAD badly: confirm anything suspicious with a GET before calling it broken.
-        if (res.status() >= 400) res = await page.request.get(url, opts);
-        return res.status();
+        // Redirects are followed by hand (at most 5): only within the site, never to a state-changing looking path.
+        for (let hop = 0; ; hop++) {
+            let res = await page.request.head(url, opts);
+            // Some servers answer HEAD badly: confirm anything suspicious with a GET before calling it broken.
+            if (res.status() >= 400) res = await page.request.get(url, opts);
+            const status = res.status();
+            const to = status >= 300 && status < 400 && hop < 5 ? res.headers()["location"] : undefined;
+            if (!to) return status;
+            const next = new URL(to, url);
+            if (healthSite(next.href) !== healthSite(url) || HEALTH_RISKY_PATH.test(next.pathname)) return status;
+            url = next.href;
+        }
     } catch (e) {
         return 0;
     }
@@ -125,7 +170,7 @@ async function healthLinks(page, origin) {
         if (!raw || raw.startsWith("#")) continue;
         let u;
         try { u = new URL(href); } catch (e) { continue; }
-        if (!/^https?:$/.test(u.protocol) || u.origin !== origin) continue;
+        if (!/^https?:$/.test(u.protocol) || healthSite(u.href) !== healthSite(origin)) continue;
         u.hash = "";
         const key = u.toString();
         if (seen.has(key) || HEALTH_RISKY_PATH.test(u.pathname)) continue;
@@ -139,8 +184,9 @@ async function healthLinks(page, origin) {
 async function healthAssert(page, health, check) {
     await healthSettle(page);
     if (check === "noConsoleErrors") {
+        await Promise.all(health.reading);
         const seen = new Set();
-        const errs = health.errors.filter((e) => { const k = e.kind + e.text; if (seen.has(k)) return false; seen.add(k); return true; });
+        const errs = health.errors.filter((e) => { const k = e.kind + e.text; if (seen.has(k) || (e.scripts.length && !e.scripts.some(health.ownScript))) return false; seen.add(k); return true; });
         if (errs.length === 0) return;
         healthFail(healthPlural(errs.length, "JavaScript error") + (errs.length === 1 ? " was" : " were") + " reported on this page",
             errs.map((e) => "- [medium] " + e.kind + ": " + healthClip(e.text, 140)));

@@ -12,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import type { EngineContext, EngineEvent } from "../../../src/engine/context.js";
 import { runTagOf } from "../../../src/engine/cleanup/helper.js";
+import { playwrightGenerator } from "../../../src/engine/generators/playwright.js";
+import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { leftBehindByTag, parseCreatedLog } from "../../../src/engine/cleanup/ledger.js";
 import { CleanupCollector, finishCleanup } from "../../../src/engine/cleanup/run.js";
 import { LEVEL_SETTINGS, visionOn } from "../../../src/engine/levels.js";
@@ -122,6 +124,30 @@ describe("the test data generator", () => {
         expect(runTagOf({ testData: specData })).toBe(g.tag);
         expect(JSON.parse(await exec({ field: { type: "number", min: 1 }, kind: "invalid" }, {}))).toContainEqual({ value: "0", why: "just below the smallest allowed number" });
         expect(actions).toEqual(["testValue", "testValue"]);
+    });
+
+    it("types a new tag on every run, so a sign-up test does not register the same email twice", () => {
+        const spec = TestSpecSchema.parse({
+            testId: "WEB-903", title: "Register", kind: "web", category: "Accounts", type: "functional", priority: "high",
+            steps: [
+                { action: "navigate", url: "/register" },
+                { action: "fill", locator: { by: "label", value: "Email" }, value: "ada.lovelace.qa7k2q.1@example.com" },
+                { action: "fill", locator: { by: "label", value: "Username" }, value: "ada_qa7k2q_1" },
+                { action: "assert", check: "text", locator: { by: "css", value: "h1" }, expected: "Welcome ada_qa7k2q_1" },
+            ],
+            expectedResults: ["Welcome"],
+            testData: { runTag: "qa7k2q" },
+        });
+        const one = playwrightGenerator.render(spec, { baseUrl: "http://x.test", runTag: "qa0001" }).content;
+        const two = playwrightGenerator.render(spec, { baseUrl: "http://x.test", runTag: "qa0002" }).content;
+        expect(one).toContain('"ada.lovelace.qa0001.1@example.com"');
+        expect(two).toContain('"ada.lovelace.qa0002.1@example.com"');
+        expect(two).toContain('"Welcome ada_qa0002_1"');
+        // The records it makes are written down with the tag it typed.
+        expect(two).toContain('const CLEANUP_TAG = "qa0002"');
+        expect(one).not.toContain("qa7k2q");
+        // A script rendered for download keeps the stored tag.
+        expect(playwrightGenerator.render(spec, { baseUrl: "http://x.test" }).content).toContain("ada_qa7k2q_1");
     });
 });
 

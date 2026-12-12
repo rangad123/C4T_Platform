@@ -65,6 +65,8 @@ export function eligibility(spec: TestSpec, run: ScriptRun): Eligibility {
     if (!elementWasMissing(result.error)) return no("the failure is not a missing element");
     if (!("locator" in step) || !step.locator) return no("the failing step has no element locator");
     if (step.locator.nth !== undefined) return no("the step picks one of several matching elements by position");
+    // A repair replays the steps and looks for the element on the main page only.
+    if (("inPopup" in step && step.inPopup) || step.locator.frame?.length) return no("the step runs in a popup or a frame");
     if (step.action === "assert") {
         const why = healableAssert(step);
         if (why) return no(why);

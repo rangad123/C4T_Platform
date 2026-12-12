@@ -64,8 +64,10 @@ repair. A crash of the app found in the phone's log during the run still wins (i
 Every generated test watches for system dialogs between its own commands (every 1.5 s):
 
 - a permission question still showing after the test had its chance (its own permission step answers first) is answered "Allow";
-- "isn't responding": Wait once; if it comes back, the test fails saying so (the freeze itself is reported from the phone's log, as before);
-- a crash dialog is closed and the test fails (the crash is reported from the log, as before);
+- "isn't responding": Wait once; if it comes back, it is closed;
+- a crash dialog is closed;
+- neither dialog fails the test by itself: Android does not say which app it belongs to (it can be System UI or Play services). A crash or freeze of the
+  app under test is reported from the phone's log, with its stack;
 - another app in front is sent back once by bringing the app under test forward. The home screen is left alone.
 
 ## Not covered / limits

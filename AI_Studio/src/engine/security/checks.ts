@@ -13,8 +13,9 @@
  *  - cookieFlags        session-looking cookies (name contains sess/sid/auth/token/jwt/login/sso; CSRF
  *                       cookies are exempt because scripts must read them) need HttpOnly, Secure (on https
  *                       only) and SameSite.
- *  - corsPolicy         responses to a request with a made-up Origin: wildcard / "null" / the echoed
- *                       origin together with Allow-Credentials, or an echoed origin without credentials.
+ *  - corsPolicy         responses to a request with a made-up Origin: "null" or the echoed origin together with
+ *                       Allow-Credentials (high); an echoed origin without credentials (low, the same reach as *);
+ *                       * with credentials (info: browsers refuse that pair, but the policy is not what was meant).
  *  - noExposedFiles     a probed path counts only when the body has that file's *content signature*
  *                       (".git/HEAD starts with ref:", ".env has KEY=value lines and is not HTML"...). Many
  *                       single-page apps answer 200 + HTML to every path; that is never a hit.
@@ -52,6 +53,12 @@ export const MAX_REDIRECT_PROBES = 10;
 
 /** Cookie names that look like a session (CSRF cookies are exempted where it is used: scripts must read them). */
 export const SESSION_COOKIE = /sess|(?:^|[_.-])(?:sid|auth|token|jwt|login|sso)(?:$|[_.-])|connect\.sid/i;
+
+/**
+ * GET addresses a read-only check never sends: they sign out or change data on a GET (bad practice, but common). The rule of the passive
+ * assessment's discovery; the API access surveys and the Security agent's own reads use the crawler's narrower DANGEROUS.
+ */
+export const UNSAFE_GET = /log[-_]?out|sign[-_]?out|signoff|delete|remove|destroy|unsubscribe|deactivate|cancel-account|\/pay\b|checkout\/confirm|purchase|(?:^|[/_.-])(?:log[-_]?off|sign[-_]off|end[-_]?session|clear)(?:[/_.?;-]|$)/i;
 
 /** Folders probed for directory listings. */
 export const LISTING_PATHS = ["/uploads/", "/files/", "/backup/", "/images/", "/assets/"] as const;
@@ -93,8 +100,10 @@ function secHeaders(calls, expected) {
     secNotRedirect(c, "security headers");
     const h = c.headers;
     const csp = String(h["content-security-policy"] || "").trim();
+    // A <meta http-equiv> policy guards scripts as well as the header does (browsers ignore its frame-ancestors, so framing reads the header only).
+    const metaCsp = /<meta\b(?=[^>]*http-equiv\s*=\s*["']?content-security-policy["'\s/>])(?=[^>]*\bcontent\s*=\s*["']?[^"'\s>])[^>]*>/i.test(String(c.text || ""));
     const lines = [];
-    if (want.has("csp") && !csp) lines.push("- [medium] Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self').");
+    if (want.has("csp") && !csp && !metaCsp) lines.push("- [medium] Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self').");
     if (want.has("frame") && !h["x-frame-options"] && !/(?:^|;)\s*frame-ancestors\s/i.test(csp)) lines.push("- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or a CSP frame-ancestors rule.");
     if (want.has("nosniff") && String(h["x-content-type-options"] || "").trim().toLowerCase() !== "nosniff") lines.push("- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add the header.");
     if (want.has("referrer") && (!String(h["referrer-policy"] || "").trim() || /unsafe-url/i.test(h["referrer-policy"]))) lines.push("- [low] Referrer-Policy is missing or unsafe, so full page addresses may leak. Add Referrer-Policy: strict-origin-when-cross-origin.");
@@ -120,8 +129,13 @@ function secCookies(calls, expected) {
             const eq = parts[0].indexOf("=");
             const name = eq > 0 ? parts[0].slice(0, eq) : parts[0];
             if (!SEC_SESSION_COOKIE.test(name) || /csrf|xsrf/i.test(name) || seen.has(name)) continue;
-            seen.add(name);
             const flags = parts.slice(1).map((p) => p.toLowerCase());
+            // A Set-Cookie that deletes the cookie (no value, or already expired) leaves nothing to protect; Max-Age wins over Expires.
+            const maxAge = flags.find((f) => f.startsWith("max-age="));
+            const expires = parts.slice(1).find((p) => /^expires=/i.test(p));
+            const gone = maxAge ? Number(maxAge.slice(8)) <= 0 : expires ? Date.parse(expires.slice(8)) < Date.now() : false;
+            if (eq <= 0 || !parts[0].slice(eq + 1).replace(/^"|"$/g, "").trim() || gone) continue;
+            seen.add(name);
             const sameSite = flags.find((f) => f.startsWith("samesite="));
             const secure = flags.includes("secure");
             const missing = [];
@@ -130,7 +144,7 @@ function secCookies(calls, expected) {
             if (want.has("secure") && /^https:/i.test(c.url) && !secure) { missing.push("Secure (it can travel over plain http)"); severity = "medium"; }
             if (want.has("samesite") && !sameSite) missing.push("SameSite (other sites can trigger requests with it)");
             else if (want.has("samesite") && sameSite === "samesite=none" && !secure) { missing.push("Secure, which SameSite=None needs"); severity = "medium"; }
-            if (missing.length) lines.push("- [" + severity + '] Cookie "' + secClip(name, 40) + '" is missing ' + missing.join(", ") + ". Add the flag(s) where the cookie is set.");
+            if (missing.length) lines.push("- [" + severity + '] Cookie "' + secClip(name, 200) + '" is missing ' + missing.join(", ") + ". Add the flag(s) where the cookie is set.");
         }
     }
     // No session cookie seen on a redirect says nothing: the page it points to may set one.
@@ -147,10 +161,11 @@ function secCors(calls) {
         const allow = String(c.headers["access-control-allow-origin"] || "").trim();
         const creds = String(c.headers["access-control-allow-credentials"] || "").trim().toLowerCase() === "true";
         const where = secClip(secPath(c.url), 60);
-        if (allow === "*" && creds) lines.push("- [high] " + where + " allows any website to send logged-in requests (Allow-Origin * with Allow-Credentials). Allow only your own origins.");
+        // Browsers refuse * together with credentials, so no other site can read a signed-in answer: worth knowing, not a hole.
+        if (allow === "*" && creds) lines.push("- [info] " + where + " sends Allow-Origin * together with Allow-Credentials, which browsers refuse for signed-in requests, so the policy is not what was meant. Allow only your own origins.");
         else if (allow === sent && creds) lines.push("- [high] " + where + " echoes back any Origin and allows credentials, so any website can read logged-in responses. Check the Origin against an allow-list.");
         else if (allow === "null" && creds) lines.push("- [high] " + where + " trusts the 'null' origin with credentials. Remove it from the allow-list.");
-        else if (allow === sent) lines.push("- [medium] " + where + " echoes back any Origin in Access-Control-Allow-Origin. Allow only known origins.");
+        else if (allow === sent) lines.push("- [low] " + where + " echoes back any Origin in Access-Control-Allow-Origin. Allow only known origins.");
     }
     if (lines.length === 0) return;
     secFail(secPlural(lines.length, "permissive cross-origin (CORS) setting"), lines);

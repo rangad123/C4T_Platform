@@ -52,6 +52,13 @@ describe("seen elsewhere", () => {
         db.run("DELETE FROM triage_bugs WHERE id = ?", id);
     });
 
+    it("does not list a bug that only quotes the same bare HTTP status", async () => {
+        const save = await store.create("mine", { title: "Saving the profile fails", actual: "500 Internal Server Error" }, "manual", null);
+        const coupon = await store.create("sister", { title: "Applying a coupon fails", actual: "500 Internal Server Error" }, "manual", null);
+        expect((await seenElsewhere(db.sql, "mine", row(save), null)).map((s) => s.bugId)).not.toContain(coupon);
+        db.run("DELETE FROM triage_bugs WHERE id IN (?, ?)", save, coupon);
+    });
+
     it("never compares a project without an organisation", async () => {
         expect(await seenElsewhere(db.sql, "loose", row(ids.loose!), null)).toEqual([]);
     });

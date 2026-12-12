@@ -7,7 +7,8 @@ import { verifiedItems } from './evidence.js'
 /**
  * Saves one analysis as PROPOSED recommendations of `runId`: each with its value, rationale, checked
  * evidence, confidence, model and prompt version. Items whose evidence is not in `input` are dropped.
- * Older PROPOSED rows of the same kind and target become SUPERSEDED; ACCEPTED/REJECTED are never touched.
+ * Every older PROPOSED row of the target becomes SUPERSEDED, also of kinds this answer leaves out; ACCEPTED/REJECTED
+ * are never touched.
  * Returns how many were stored.
  */
 export async function storeRecommendations(
@@ -48,7 +49,7 @@ export async function storeRecommendations(
       where: {
         projectId: input.projectId,
         ...(target.issueId ? { issueId: target.issueId } : { bugId: target.bugId, issueId: null }),
-        kind: { in: items.map((i) => i.kind as TriageRecommendationKind) },
+        // Every kind, not only the returned ones: a value the new answer leaves out is cleared (owner).
         state: TriageReviewState.PROPOSED,
       },
       data: { state: TriageReviewState.SUPERSEDED },

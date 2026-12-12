@@ -67,13 +67,14 @@ export async function deliverTriage(e: TriageEvent): Promise<Delivery> {
   })
   if (!issue || issue.status === 'MERGED') return NONE
 
+  let severity: string | null | undefined = issue.severity
   if (e.kind === 'critical') {
     // The effective value: the person's, else the engine's.
     const rec =
       !issue.severity || !issue.priority
         ? (await assessOne(issue.projectId, issue.id)).recommended
         : null
-    const severity = issue.severity ?? rec?.severity
+    severity = issue.severity ?? rec?.severity
     const priority = issue.priority ?? rec?.priority
     if (severity !== 'CRITICAL' && priority !== 'P0') return NONE
   }
@@ -156,6 +157,7 @@ export async function deliverTriage(e: TriageEvent): Promise<Delivery> {
     reference: issue.reference,
     title: issue.title,
     projectTitle: issue.project.title,
+    severity,
   })
   const review = e.kind === 'awaitingReview'
   await createNotifications(result.sent, {
@@ -185,33 +187,57 @@ export function notifyTriage(e: TriageEvent): void {
 export async function runEvents(runId: string, placed?: Placed): Promise<TriageEvent[]> {
   const run = await prisma.triageRun.findUnique({
     where: { id: runId },
-    select: { kind: true, status: true, issueId: true, startedAt: true, createdAt: true },
+    select: {
+      kind: true,
+      status: true,
+      issueId: true,
+      requestedById: true,
+      startedAt: true,
+      createdAt: true,
+    },
   })
   const issueId = placed?.issueId ?? run?.issueId
   if (!run || !issueId) return []
   if (run.status !== TriageRunStatus.DONE && run.status !== TriageRunStatus.BLOCKED) return []
   const ingest = run.kind === TriageRunKind.INGEST
+  const since = run.startedAt ?? run.createdAt
+  // R1: the person who started the run is not told about it.
+  const actor = run.requestedById ? { actorId: run.requestedById } : {}
 
+  const issue = await prisma.triageIssue.findUnique({
+    where: { id: issueId },
+    select: { status: true, createdById: true, mergedIntoId: true },
+  })
+  // An AI merge may have moved this run's report into another issue: the news is about that one.
+  const newsId = issue?.status === 'MERGED' && issue.mergedIntoId ? issue.mergedIntoId : issueId
   const members = await prisma.triageIssueReport.findMany({
-    where: { issueId, bug: { deletedAt: null } },
+    where: { issueId: newsId, bug: { deletedAt: null } },
     select: { bugId: true },
   })
   const bugIds = members.map((m) => m.bugId)
-  const [proposed, issue, finishedAnalyses] = await Promise.all([
+  const [proposed, merged, finishedAnalyses] = await Promise.all([
     bugIds.length
       ? prisma.triageMatch.count({
           where: {
             state: 'PROPOSED',
             kind: TriageMatchKind.LIKELY_DUPLICATE,
-            createdAt: { gte: run.startedAt ?? run.createdAt },
+            createdAt: { gte: since },
             OR: [{ bugId: { in: bugIds } }, { candidateBugId: { in: bugIds } }],
           },
         })
       : 0,
-    prisma.triageIssue.findUnique({
-      where: { id: issueId },
-      select: { status: true, createdById: true },
-    }),
+    // Reports the AI merged during this run (mergeConfidentDuplicates links them as SYSTEM, citing the match).
+    ingest
+      ? 0
+      : prisma.triageDecision.count({
+          where: {
+            issueId: newsId,
+            action: 'LINK_REPORT',
+            source: 'SYSTEM',
+            matchId: { not: null },
+            createdAt: { gte: since },
+          },
+        }),
     prisma.triageRun.count({
       where: {
         kind: TriageRunKind.ANALYSE,
@@ -221,9 +247,10 @@ export async function runEvents(runId: string, placed?: Placed): Promise<TriageE
     }),
   ])
 
-  const events: TriageEvent[] = [{ kind: 'critical', issueId }]
-  const attached = placed?.attached ? 1 : 0
-  if (attached + proposed > 0) events.push({ kind: 'duplicates', issueId, attached, proposed })
+  const events: TriageEvent[] = [{ kind: 'critical', issueId: newsId, ...actor }]
+  const attached = (placed?.attached ? 1 : 0) + merged
+  if (attached + proposed > 0)
+    events.push({ kind: 'duplicates', issueId: newsId, attached, proposed, ...actor })
   // A pipeline-created issue finished its first analysis (DONE or BLOCKED). An INGEST counts only for the issue
   // it just created.
   if (
@@ -232,7 +259,7 @@ export async function runEvents(runId: string, placed?: Placed): Promise<TriageE
     finishedAnalyses === 1 &&
     (!ingest || placed?.created === true)
   ) {
-    events.push({ kind: 'awaitingReview', issueId })
+    events.push({ kind: 'awaitingReview', issueId, ...actor })
   }
   if (placed?.reopened) events.push({ kind: 'reopened', issueId, via: 'newReport' })
   return events

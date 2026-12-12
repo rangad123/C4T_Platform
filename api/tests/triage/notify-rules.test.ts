@@ -153,6 +153,16 @@ describe('copy', () => {
     })
   })
 
+  it('critical says Critical for a Critical issue and Urgent for a P0 that is not Critical', () => {
+    const f = { reference: 'TRI-1', title: 'Pay fails', projectTitle: 'Shop' }
+    expect(copyOf({ kind: 'critical', issueId: I }, { ...f, severity: 'CRITICAL' }).title).toBe(
+      'Critical issue TRI-1: Pay fails',
+    )
+    expect(copyOf({ kind: 'critical', issueId: I }, { ...f, severity: 'HIGH' }).title).toBe(
+      'Urgent issue TRI-1: Pay fails',
+    )
+  })
+
   it('a failed retest and a reopen by a new report say to check the fix', () => {
     const f = { reference: 'TRI-1', title: 'Pay fails', projectTitle: 'Shop' }
     expect(copyOf({ kind: 'retestFailed', issueId: I, via: 'execution' }, f)).toEqual({

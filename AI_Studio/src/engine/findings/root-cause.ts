@@ -9,9 +9,10 @@
  * Then, with a model, one call for hypotheses over at most ±20 masked lines around those locations only. Every cited path:line is
  * checked: it must be a line that was shown and that exists, else it is dropped and said so.
  *
- * Labels: Strongly supported = a location two kinds of evidence agree on: a stack frame, or a checked AI citation, inside a handler the
- * failing run called (or a helper of that handler). Hypothesis = a checked AI citation nothing else supports. Unknown otherwise, and
- * always without a code source. Verified is never given here: it needs a replay that proves the cause (a fix replay that passes,
+ * Labels: Strongly supported = a location two kinds of evidence agree on: a stack frame inside a handler the failing run called (or a
+ * helper of that handler), or a checked AI citation in the error's stack (inside a function a frame names, or the frame's own line: the
+ * failing statement). Hypothesis ("Possible") = a checked AI citation nothing else supports; a line inside a reached handler is not
+ * support, as the code shown is built from those handlers (owner, 2026-12-11). Unknown otherwise, and always without a code source. Verified is never given here: it needs a replay that proves the cause (a fix replay that passes,
  * Phase 6). Nothing here says a fix is correct.
  */
 import { z } from "zod";
@@ -25,7 +26,7 @@ import type { FindingView } from "./view.js";
 
 export const ROOT_CAUSE_LABELS = ["verified", "strongly_supported", "hypothesis", "unknown"] as const;
 export type RootCauseLabel = (typeof ROOT_CAUSE_LABELS)[number];
-export const ROOT_CAUSE_LABEL_TEXT: Record<RootCauseLabel, string> = { verified: "Verified", strongly_supported: "Strongly supported", hypothesis: "Hypothesis", unknown: "Unknown" };
+export const ROOT_CAUSE_LABEL_TEXT: Record<RootCauseLabel, string> = { verified: "Verified", strongly_supported: "Strongly supported", hypothesis: "Possible", unknown: "Unknown" };
 
 export const ROOT_CAUSE_LIMITS = {
     /** Source files scanned for route registrations. */
@@ -44,6 +45,8 @@ export const ROOT_CAUSE_LIMITS = {
     hypotheses: 3,
     explanation: 600,
     commits: 5,
+    /** Room for a thinking model to think and still answer (900 went to thinking on MiniMax, 2026-12-11 benchmark). */
+    outputTokens: 4000,
 } as const;
 const L = ROOT_CAUSE_LIMITS;
 
@@ -73,13 +76,10 @@ export interface RootCause {
     dropped: string[];
 }
 
-export const HypothesisAnswerSchema = z
-    .object({
-        hypotheses: z
-            .array(z.object({ file: z.string().min(1).max(300), line: z.number().int().min(1).max(10_000_000), explanation: z.string().min(1).max(4 * L.explanation) }).strict())
-            .max(L.hypotheses * 2),
-    })
-    .strict();
+/** Extra keys are stripped, not refused: a stray field is no reason to lose the hypotheses. */
+export const HypothesisAnswerSchema = z.object({
+    hypotheses: z.array(z.object({ file: z.string().min(1).max(300), line: z.number().int().min(1).max(10_000_000), explanation: z.string().min(1).max(4 * L.explanation) })).max(L.hypotheses * 2),
+});
 
 const STATIC = /\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot)$/i;
 /** A literal call on an object whose name says it holds data: db.query(…), this.repo.save(…), prisma.user.update(…). */
@@ -212,15 +212,19 @@ export async function rootCause({ members, code, llm }: RootCauseInput): Promise
     }
     for (const h of handlers) h.function = await fnAt(h.file, h.line);
 
-    // Stack frames that name a file of the source.
+    // Stack frames that name a file of the source; `statements`, the line a frame gives (file:line:col), is the failing statement.
     const frames: CodeLocation[] = [];
+    const statements: Array<{ file: string; line: number; why: string }> = [];
     for (const raw of [...new Set(attempts.flatMap((a) => a.stack))]) {
         const { file, fn } = splitFrame(raw);
         const f = normFile(file);
         const found = fileSet.has(f) ? f : all.filter((x) => x.endsWith(`/${f}`) || f.endsWith(`/${x}`)).length === 1 ? all.find((x) => x.endsWith(`/${f}`) || f.endsWith(`/${x}`)) : undefined;
         if (!found) continue;
         const sym = fn ? (await symbolsIn(found)).find((s) => s.name === fn) : undefined;
-        frames.push({ file: found, line: sym?.start ?? 1, ...(sym ? { end: sym.end, function: sym.name } : {}), why: `the stack frame ${oneLine(raw, 200)}` });
+        const why = `the stack frame ${oneLine(raw, 200)}`;
+        frames.push({ file: found, line: sym?.start ?? 1, ...(sym ? { end: sym.end, function: sym.name } : {}), why });
+        const at = /:(\d+)(?::\d+)?\)?\s*$/.exec(raw);
+        if (at) statements.push({ file: found, line: Number(at[1]), why });
     }
 
     const reached = [...handlers, ...helpers];
@@ -309,7 +313,7 @@ export async function rootCause({ members, code, llm }: RootCauseInput): Promise
 
     let answer: z.infer<typeof HypothesisAnswerSchema>;
     try {
-        answer = await llm.object({ system: SYSTEM, prompt, schema: HypothesisAnswerSchema, maxOutputTokens: 900, purpose: "review", items: { key: "hypotheses" } });
+        answer = await llm.object({ system: SYSTEM, prompt, schema: HypothesisAnswerSchema, maxOutputTokens: L.outputTokens, purpose: "review", items: { key: "hypotheses" } });
     } catch (e) {
         if (isBudgetExceeded(e)) throw e;
         return { label: "unknown", reason: `The run reached ${where.length} code locations (listed); the AI call for a hypothesis failed (${oneLine((e as Error).message, 200)}).`, ...facts, dropped: [] };
@@ -329,11 +333,21 @@ export async function rootCause({ members, code, llm }: RootCauseInput): Promise
         kept.push({ file, line: h.line, function: await fnAt(file, h.line), ...(h0?.route ? { route: h0.route } : {}), why: "the AI's hypothesis", explanation: oneLine(h.explanation, L.explanation) });
         if (kept.length >= L.hypotheses) break;
     }
-    const supported = kept.find((k) => holder(k.file, k.line));
-    if (supported) {
-        const h = holder(supported.file, supported.line)!;
-        return { label: "strongly_supported", reason: `The AI's cited line ${supported.file}:${supported.line} lies in ${h.why}.`, location: supported, ...facts, dropped };
+    // In the error's stack: the failing statement a frame gives, or a line of the function a frame names.
+    const inStack = (file: string, line: number) => {
+        const st = statements.find((x) => x.file === file && x.line === line);
+        if (st) return `is the failing statement of ${st.why}`;
+        const fr = frames.find((x) => x.file === file && x.end !== undefined && inside(line, x));
+        return fr ? `lies in the function of ${fr.why}` : undefined;
+    };
+    for (const k of kept) {
+        const why = inStack(k.file, k.line);
+        if (why) return { label: "strongly_supported", reason: `The AI's cited line ${k.file}:${k.line} ${why}.`, location: k, ...facts, dropped };
     }
-    if (kept[0]) return { label: "hypothesis", reason: `Only the AI points at ${kept[0].file}:${kept[0].line}; no handler or stack frame of the failing run confirms it.`, location: kept[0], ...facts, dropped };
+    if (kept[0]) {
+        const h = holder(kept[0].file, kept[0].line);
+        const where0 = h ? `, inside ${h.why}; no stack frame of the failure confirms the line` : "; no handler or stack frame of the failing run confirms it";
+        return { label: "hypothesis", reason: `Only the AI points at ${kept[0].file}:${kept[0].line}${where0}.`, location: kept[0], ...facts, dropped };
+    }
     return { label: "unknown", reason: `The run reached ${where.length} code location${where.length === 1 ? "" : "s"} (listed); the AI named no line that could be checked.`, ...facts, dropped };
 }

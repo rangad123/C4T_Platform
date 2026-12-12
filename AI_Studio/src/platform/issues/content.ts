@@ -115,8 +115,20 @@ export function buildIssueDraft(src: IssueSource): IssueDraft {
         blocks.push({ t: "link", label: clip(src.relatedSentry.title, 200), url: src.relatedSentry.url });
     }
     blocks.push({ t: "paragraph", text: "Created automatically by the AI Testing Platform." });
-    return { title, labels, blocks };
+    // Masked as a finding's report is (one-time tokens, reset links); the link addresses are AI Studio's and Sentry's own.
+    const m = maskForTracker;
+    return { title: m(title), labels, blocks: blocks.map((b) => (b.t === "list" ? { ...b, items: b.items.map(m) } : b.t === "link" ? { ...b, label: m(b.label) } : { ...b, text: m(b.text) })) };
 }
+
+/**
+ * Running text made inert in GitHub Markdown, since it carries what the app showed: no @mention (GitHub would notify that account), no
+ * #n cross-link to another issue, no link, image or formatting. An e-mail address keeps its @ (GitHub mentions only after a non-word).
+ */
+const inert = (s: string) =>
+    s
+        .replace(/[\\`*_[\]<>|~]/g, "\\$&")
+        .replace(/(?<!\w)@(?=\w)/g, "@\u200b")
+        .replace(/#(?=\d)/g, "#\u200b");
 
 /** GitHub-flavoured Markdown. */
 export function toMarkdown(blocks: Block[]): string {
@@ -132,13 +144,13 @@ export function toMarkdown(blocks: Block[]): string {
                 case "heading":
                     return `### ${b.text}`;
                 case "paragraph":
-                    return b.text;
+                    return inert(b.text);
                 case "list":
-                    return b.items.map((it, i) => `${b.ordered ? `${i + 1}.` : "-"} ${it.replace(/\n/g, " ")}`).join("\n");
+                    return b.items.map((it, i) => `${b.ordered ? `${i + 1}.` : "-"} ${inert(it.replace(/\n/g, " "))}`).join("\n");
                 case "code":
                     return fence(b.text);
                 case "link":
-                    return `[${b.label}](${b.url})`;
+                    return `[${inert(b.label)}](${b.url})`;
             }
         })
         .join("\n\n");
@@ -146,22 +158,26 @@ export function toMarkdown(blocks: Block[]): string {
 
 type AdfNode = Record<string, unknown>;
 const adfText = (text: string, marks?: AdfNode[]): AdfNode => ({ type: "text", text, ...(marks ? { marks } : {}) });
-const adfPara = (text: string): AdfNode => ({ type: "paragraph", content: [adfText(text)] });
+/** ADF refuses an empty text node: an empty text is no content. */
+const adfContent = (text: string, marks?: AdfNode[]): AdfNode[] => (text ? [adfText(text, marks)] : []);
+const adfPara = (text: string): AdfNode => ({ type: "paragraph", content: adfContent(text) });
 
 /** Atlassian Document Format (what Jira Cloud's v3 API requires for descriptions). */
 export function toAdf(blocks: Block[]): AdfNode {
     const content: AdfNode[] = blocks.map((b): AdfNode => {
         switch (b.t) {
             case "heading":
-                return { type: "heading", attrs: { level: 3 }, content: [adfText(b.text)] };
+                return { type: "heading", attrs: { level: 3 }, content: adfContent(b.text) };
             case "paragraph":
                 return adfPara(b.text);
             case "list":
+                // A list needs at least one item.
+                if (!b.items.length) return adfPara("");
                 return { type: b.ordered ? "orderedList" : "bulletList", content: b.items.map((it) => ({ type: "listItem", content: [adfPara(it.replace(/\n/g, " "))] })) };
             case "code":
-                return { type: "codeBlock", content: [adfText(b.text)] };
+                return { type: "codeBlock", content: adfContent(b.text) };
             case "link":
-                return { type: "paragraph", content: [adfText(b.label, [{ type: "link", attrs: { href: b.url } }])] };
+                return { type: "paragraph", content: adfContent(b.label, [{ type: "link", attrs: { href: b.url } }]) };
         }
     });
     return { type: "doc", version: 1, content };
@@ -450,9 +466,11 @@ export function findingIssueDraft(r: FindingReport, evidenceUrl?: string): Issue
     for (const k of REPORT_FIELDS) {
         if (k === "title") continue;
         blocks.push({ t: "heading", text: REPORT_FIELD_LABEL[k] });
-        if (k === "steps") blocks.push({ t: "list", ordered: true, items: r.steps });
+        // A field with no lines says so: never a bare heading, and never an empty text, which Jira refuses.
+        if (!r[k].length) blocks.push({ t: "paragraph", text: "Not recorded." });
+        else if (k === "steps") blocks.push({ t: "list", ordered: true, items: r.steps });
         else if (r[k].length > 1) blocks.push({ t: "list", items: r[k] });
-        else blocks.push({ t: "paragraph", text: r[k][0] ?? "" });
+        else blocks.push({ t: "paragraph", text: r[k][0]! });
     }
     if (evidenceUrl) blocks.push({ t: "link", label: "Open the evidence in AI Studio", url: evidenceUrl });
     blocks.push({ t: "paragraph", text: "Created automatically by the AI Testing Platform from a verified finding." });

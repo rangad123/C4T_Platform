@@ -128,3 +128,33 @@ describe("the same question at the same time", () => {
         expect(generated).toBe(1);
     });
 });
+
+describe("different questions at the same time", () => {
+    it("each kept answer carries its own tokens, not those of a call that ended meanwhile", async () => {
+        const p = project();
+        const usage = { inputTokens: 0, outputTokens: 0 };
+        const releases: Record<string, () => void> = {};
+        const client: LlmClient = {
+            modelName: "m",
+            model: undefined as never,
+            usage,
+            text: async () => "",
+            object: (async ({ prompt }: { prompt: string }) => {
+                await new Promise<void>((r) => (releases[prompt[0]!] = r));
+                usage.inputTokens += 1_000;
+                return ANSWER;
+            }) as LlmClient["object"],
+        };
+        // About 1,000 tokens each (4 characters a token), as the provider reports them.
+        const prompt = (c: string) => c + "x".repeat(4_000 - ask.system.length - 1);
+        const llm = cacheOf(p).wrap(client);
+        const a = llm.object({ ...ask, prompt: prompt("A") });
+        const b = llm.object({ ...ask, prompt: prompt("B") });
+        await tick();
+        releases.B!();
+        await b;
+        releases.A!();
+        await a;
+        expect(platform.db.all<{ input_tokens: number }>("SELECT input_tokens FROM llm_response_cache WHERE project_id = ?", p).map((r) => r.input_tokens)).toEqual([1_000, 1_000]);
+    });
+});

@@ -11,6 +11,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildIssueDraft, toAdf, toMarkdown } from "../../../src/platform/issues/content.js";
+import { JiraProvider } from "../../../src/platform/issues/jira.js";
+import { trackerRequest, type TrackerError } from "../../../src/platform/issues/http.js";
+import { bugDraft } from "../../../src/platform/triage/jira.js";
 import { TestSpecSchema, type TestSpec } from "../../../src/engine/spec/schema.js";
 import { buildServer } from "../../../src/platform/server.js";
 
@@ -88,7 +91,8 @@ const jiraHandler = (req: http.IncomingMessage, body: any, res: http.ServerRespo
     const url = req.url!.split("?")[0]!;
     if (url === "/rest/api/3/myself") return send(res, 200, { displayName: "QA Bot", accountId: "abc" });
     const pm = /^\/rest\/api\/3\/project\/([A-Za-z0-9_]+)$/.exec(url);
-    if (pm) return pm[1] === "SHOP" ? send(res, 200, { key: "SHOP", name: "Shop Platform" }) : send(res, 404, { errorMessages: ["No project could be found with key."] });
+    if (pm && pm[1] === "WORK") return send(res, 200, { key: "WORK", name: "Work", issueTypes: [{ name: "Task" }, { name: "Sub-task" }] });
+    if (pm) return pm[1] === "SHOP" ? send(res, 200, { key: "SHOP", name: "Shop Platform", issueTypes: [{ name: "Bug" }, { name: "Task" }] }) : send(res, 404, { errorMessages: ["No project could be found with key."] });
     if (url === "/rest/api/3/issue" && req.method === "POST") {
         const f = body?.fields;
         if (!f?.project?.key || !f?.summary || !f?.issuetype?.name || f?.description?.type !== "doc") return send(res, 400, { errors: { description: "Operation value must be an Atlassian Document" } });
@@ -290,6 +294,16 @@ describe("creating a GitHub issue from a finding", () => {
         expect(text).not.toContain(GH_TOKEN);
     });
 
+    it("masks a one-time token in the failure text and steps of a test with no finding, as a finding's report does", async () => {
+        const token = "Hq7Lm2Np9Rs4Tv8W";
+        const t = seed(spec("API-030", "Reset link works", { steps: [{ action: "request", method: "GET", path: `/reset/${token}` }, { action: "assertResponse", check: "statusBelow", expected: 400 }] as never }), "NEEDS_REVIEW", `Expected 200, got 403 (reset link https://shop.example.test/reset/${token})`);
+        const res = await call("POST", `/api/tests/${t}/issue`, { integrationId: ghId });
+        expect(res.status).toBe(201);
+        const sent = ghCalls.filter((c) => c.method === "POST").at(-1)!.body;
+        expect(sent.body).toContain("Expected 200, got 403");
+        expect(JSON.stringify(sent)).not.toContain(token);
+    });
+
     it("is idempotent: asking again returns the same issue and creates nothing new", async () => {
         const posts = () => ghCalls.filter((c) => c.method === "POST").length;
         const before = posts();
@@ -384,6 +398,14 @@ describe("Jira", () => {
         const project = await connectJira({ projectKey: "NOPE" });
         expect(project.body.details.code).toBe("not_found");
         expect(project.body.error).toMatch(/project key/);
+        // A project without the issue type would refuse every issue: caught here, naming the types it has.
+        const type = await connectJira({ projectKey: "WORK" });
+        expect(type.status).toBe(502);
+        expect(type.body.details.code).toBe("rejected");
+        expect(type.body.error).toBe("Jira project WORK has no issue type “Bug”. Use one of: Task, Sub-task.");
+        const work = await connectJira({ projectKey: "WORK", issueType: "task" });
+        expect(work.status).toBe(201);
+        await call("DELETE", `/api/integrations/${work.body.id}`);
         const unreachable = await connectJira({ baseUrl: "http://127.0.0.1:5299" });
         expect(unreachable.status).toBe(502);
         expect(unreachable.body.details.code).toBe("unreachable");
@@ -418,6 +440,13 @@ describe("Jira", () => {
         expect(again.body.link.externalId).toBe("SHOP-1");
         const links = (await call("GET", `/api/tests/${tests.finding}/issues`)).body;
         expect(links.map((l: any) => l.provider).sort()).toEqual(["github", "jira"]);
+    });
+
+    it("sends a title with line breaks (a spreadsheet cell) as a one-line summary", async () => {
+        const jira = new JiraProvider({ kind: "jira", baseUrl: JIRA, projectKey: "SHOP", email: JIRA_EMAIL, issueType: "Bug" }, JIRA_TOKEN);
+        const bug = { id: "b1", project_id: projectId, number: 7, title: "Login fails\r\non Safari", description: null, steps: null, expected: null, actual: null, environment: null, area: null, severity: null, priority: null, jira_key: null };
+        await jira.createIssue(bugDraft(bug, "https://platform.example.test/#/bugs/b1"));
+        expect(jiraCalls.filter((c) => c.method === "POST").at(-1)!.body.fields.summary).toBe("Login fails on Safari");
     });
 
     it("shows a revoked token when testing the saved connection", async () => {
@@ -469,6 +498,22 @@ describe("outbound address guard", () => {
     });
 });
 
+describe("a tracker that answers a create too late", () => {
+    it("says the issue may exist and to check before trying again, not to try again; a slow read still says try again", async () => {
+        const slow = http.createServer((_req, res) => setTimeout(() => send(res, 201, { number: 1, html_url: "https://github.example/acme/shop/issues/1" }), 400));
+        await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+        try {
+            const req = { url: `http://127.0.0.1:${(slow.address() as { port: number }).port}/repos/acme/shop/issues`, authorization: "Bearer x", service: "GitHub", timeoutMs: 100 };
+            const create = await trackerRequest({ ...req, method: "POST", body: { title: "t" } }).catch((e: TrackerError) => e);
+            expect(create).toMatchObject({ code: "uncertain", message: "GitHub did not answer in time and may have done it anyway. Check GitHub before trying again, so nothing is created twice." });
+            const read = await trackerRequest({ ...req, method: "GET" }).catch((e: TrackerError) => e);
+            expect(read).toMatchObject({ code: "unreachable", message: expect.stringMatching(/Try again in a moment/) });
+        } finally {
+            slow.close();
+        }
+    });
+});
+
 describe("issue text", () => {
     const base = {
         testKey: "WEB-001",
@@ -487,6 +532,25 @@ describe("issue text", () => {
         expect(md).not.toContain("noisy line");
         expect(md).toContain("````\nExpected ```code``` to be shown\n````");
         expect(draft.title).toBe("[Low] Checkout works");
+    });
+
+    it("makes what the app showed inert in GitHub Markdown: no mention, no cross-link, no link; an e-mail address keeps its @", () => {
+        const md = toMarkdown([
+            { t: "paragraph", text: "Shared by @octocat, see #1 and acme/shop#2 [click](https://evil.example/x) <b>x</b>" },
+            { t: "list", items: ["@acme/security *bold* ana@example.test"] },
+        ]);
+        expect(md).not.toMatch(/(^|\s)@octocat|(^|\s)@acme/);
+        expect(md).not.toMatch(/#[12]\b/);
+        // An escaped "[" opens no link (or image); "<" no HTML; "*" no emphasis.
+        expect(md).not.toMatch(/(^|[^\\])\[click|(^|[^\\])<b>|(^|[^\\])\*bold/);
+        expect(md).toContain("\\[click\\](https://evil.example/x)");
+        expect(md).toContain("ana@example.test");
+    });
+
+    it("never sends Jira an empty text node", () => {
+        const doc = JSON.stringify(toAdf([{ t: "heading", text: "" }, { t: "paragraph", text: "" }, { t: "code", text: "" }, { t: "list", items: [] }]));
+        expect(doc).not.toContain('"text":""');
+        expect(doc).not.toMatch(/"type":"(bullet|ordered)List","content":\[\]/);
     });
 
     it("builds valid ADF for any content", () => {

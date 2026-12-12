@@ -145,7 +145,10 @@ export function knownApisOf(model: AppModel | null | undefined): KnownApis | und
     return model && apis.length ? { origin: model.origin, apis } : undefined;
 }
 
-/** The known pages of an application model (pages whose probes ran in a crawl that records when), for the next exploration. */
+/**
+ * The known pages of an application model (pages whose probes ran in a crawl that records when). The tests build KnownPages with it; a run
+ * reads them from site memory (knowledge/store.ts knownPages).
+ */
 export function knownPagesOf(model: AppModel | null | undefined): KnownPages | undefined {
     if (!model?.pages?.length) return undefined;
     const pages: KnownPage[] = [];

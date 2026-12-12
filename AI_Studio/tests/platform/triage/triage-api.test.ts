@@ -15,6 +15,7 @@ import { PERMISSIONS } from "../../../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { extractFacts } from "../../../src/platform/triage/extract.js";
+import { notifyTriage } from "../../../src/platform/triage/notify.js";
 import { bugInputOf } from "../../../src/platform/triage/store.js";
 import { buildXlsx } from "../../../src/shared/xlsx.js";
 
@@ -298,6 +299,9 @@ describe("decisions", () => {
         expect(older.body).toMatchObject({ status: "new", matches: [{ state: "accepted", candidate: { ref: "BUG-2", status: "duplicate" } }] });
         expect((await as("t-abe", "GET", `${T(pid)}/bugs/${b}`)).body).toMatchObject({ status: "duplicate", duplicateOf: { id: a, ref: "BUG-1" } });
         expect((await as("t-abe", "POST", `${T(pid)}/bugs/${b}/decisions`, { action: "UNDO" })).body).toMatchObject({ status: "in_review", duplicateOf: null });
+        // Undone, the pair can be decided again.
+        const again = await as("t-abe", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "REJECT_MATCH", matchId: "mx" });
+        expect(again.status, JSON.stringify(again.body)).toBe(200);
         // A related match is not a duplicate: accepting it is refused and nothing changes.
         const c = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Login page slow" })).body.id as string;
         platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('mr', ?, ?, ?, 'related', 'system', 'proposed', ?)", pid, c, a, new Date().toISOString());
@@ -316,6 +320,17 @@ describe("decisions", () => {
         const other = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Search slow" })).body.id as string;
         expect((await as("t-wren", "POST", `${T(pid)}/bugs/${other}/decisions`, { action: "ASSIGN", assigneeId: ids.abe })).body).toMatchObject({ assignee: { id: ids.abe } });
         expect(platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids.abe, pid)).toEqual([{ kind: "assigned" }, { kind: "assigned" }]);
+    });
+
+    it("tells no one who has left the project: a reopened bug's notice reaches the assignee who stayed, not the removed retester", async () => {
+        const pid = await newTriage("Left");
+        const id = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Refund fails" })).body.id as string;
+        platform.db.run("UPDATE triage_bugs SET assignee_id = ?, retester_id = ? WHERE id = ?", ids.wren, ids.rita, id);
+        accessControlOf(app).projects.store.removeMember(pid, ids.rita!);
+        await notifyTriage(platform.sql, { projectId: pid, bugId: id, event: "reopened", actorId: ids.cora! });
+        const told = (who: string) => platform.db.all("SELECT kind FROM notifications WHERE user_id = ? AND project_id = ?", ids[who], pid);
+        expect(told("wren")).toEqual([{ kind: "reopened" }]);
+        expect(told("rita")).toEqual([]);
     });
 
     it("keeps which AI suggestion a decision accepted or rejected and its value, for the decision history", async () => {
@@ -355,10 +370,10 @@ describe("import", () => {
     it("previews and imports a CSV and an XLSX; a repeated external reference updates its bug", async () => {
         const pid = await newTriage("Imported");
         const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
-        const csv = new TextEncoder().encode("Tracker export\nKey,Summary,Severity,Priority,Type\nS-1,Cart empties,Blocker,High,Crash\nS-2,Slow search,Minor,Low,Performance\n");
+        const csv = new TextEncoder().encode("Tracker export\nKey,Summary,Severity,Priority,Category\nS-1,Cart empties,Blocker,High,Crash\nS-2,Slow search,Minor,Low,Performance\n");
         const preview = await as("t-wren", "POST", `${T(pid)}/import/preview`, { filename: "bugs.csv", contentBase64: b64(csv) });
         expect(preview.status, JSON.stringify(preview.body)).toBe(200);
-        expect(preview.body).toMatchObject({ headers: ["Key", "Summary", "Severity", "Priority", "Type"], total: 2, problems: [] });
+        expect(preview.body).toMatchObject({ headers: ["Key", "Summary", "Severity", "Priority", "Category"], total: 2, problems: [] });
         const done = await as("t-wren", "POST", `${T(pid)}/import`, { filename: "bugs.csv", contentBase64: b64(csv), mapping: preview.body.mapping });
         expect(done.body).toEqual({ added: 2, updated: 0, skipped: 0, problems: [] });
 

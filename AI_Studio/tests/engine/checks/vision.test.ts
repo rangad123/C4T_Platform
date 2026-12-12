@@ -247,7 +247,7 @@ afterAll(async () => {
 
 describe("confidence rules and the verdict schema", () => {
     it("only a not-ok verdict with high or medium confidence is a finding (medium / low severity); low confidence is a note", () => {
-        const w = (ok: boolean, confidence: (typeof CONFIDENCES)[number]) => weigh({ ok, confidence, problems: [] });
+        const w = (ok: boolean, confidence: (typeof CONFIDENCES)[number]) => weigh({ ok, confidence, problems: ok ? [] : ["The banner covers the total"] });
         for (const c of CONFIDENCES) expect(w(true, c)).toEqual({ kind: "pass" });
         expect(w(false, "high")).toEqual({ kind: "finding", severity: "medium" });
         expect(w(false, "medium")).toEqual({ kind: "finding", severity: "low" });
@@ -298,7 +298,7 @@ describe("spec, wording, severity and CLI category", () => {
             expect(s.type).toBe("vision");
             expect(s.source.origin).toBe("vision-check");
             // A page other than "/" first proves it was not left for a sign-in page.
-            expect(s.steps.map((x) => (x.action === "assert" ? x.check : x.action))).toEqual((s.steps[0] as { url: string }).url === "/" ? ["navigate", "looksRight"] : ["navigate", "url", "looksRight"]);
+            expect(s.steps.map((x) => (x.action === "assert" ? x.check : x.action))).toEqual((s.steps[0] as { url: string }).url === "/" ? ["navigate", "looksRight"] : ["navigate", "wait", "urlPattern", "looksRight"]);
             expect(() => TestSpecSchema.parse({ ...s, testId: "WEB-001" })).not.toThrow();
         }
     });

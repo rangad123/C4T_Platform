@@ -42,11 +42,20 @@ const app = http.createServer((req, res) => {
     }
     if (url === "/login") return html('<h1>Sign in</h1><form><input name="email"><input name="password" type="password"><button>Sign in</button></form>');
     if (url === "/heavy") return html('<h1>Heavy</h1><script src="/_big.js"></script>');
+    // The same file from another host that sends no Timing-Allow-Origin: the page's own timing API reports 0 bytes for it.
+    if (url === "/cdn-heavy") return html(`<h1>Heavy from a CDN</h1><script src="${CDN}/big.js"></script>`);
     if (url === "/_big.js") {
         res.writeHead(200, { "content-type": "application/javascript" });
         return res.end(HEAVY);
     }
     res.writeHead(404).end("nope");
+});
+
+const CDN_PORT = 5302;
+const CDN = `http://127.0.0.1:${CDN_PORT}`;
+const cdn = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/javascript" });
+    res.end(HEAVY);
 });
 
 let platform: Platform;
@@ -56,6 +65,7 @@ let dataDir: string;
 
 beforeAll(async () => {
     await new Promise<void>((r) => app.listen(PORT, "127.0.0.1", r));
+    await new Promise<void>((r) => cdn.listen(CDN_PORT, "127.0.0.1", r));
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "LLM_API_KEY"]) process.env[k] = "";
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-perf-"));
     platform = bootstrap(loadConfig({ DATA_DIR: dataDir, LLM_PROVIDER: "anthropic" }));
@@ -69,6 +79,7 @@ afterAll(async () => {
     await server?.close();
     platform?.db.close();
     await new Promise((r) => app.close(r));
+    await new Promise((r) => cdn.close(r));
     fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -118,6 +129,7 @@ describe("page speed on a real app", () => {
             speedSpec("Slow server is slow", "/slow", "ttfb:300"),
             speedSpec("Shifting page is unstable", "/shifty", "cls:0.01"),
             speedSpec("Heavy page is heavy", "/heavy", "weight:200000"),
+            speedSpec("Heavy files on another host count", "/cdn-heavy", "weight:200000"),
             speedSpec("Busy page blocks", "/busy", "tbt:100"),
             { ...speedSpec("Gated page is not measured", "/gated"), steps: [{ action: "navigate", url: "/gated" }, { action: "assert", check: "url", expected: "/gated" }, { action: "assert", check: "pageSpeed" }] },
         ];
@@ -144,6 +156,10 @@ describe("page speed on a real app", () => {
         expect(heavy.validationStatus).toBe("NEEDS_REVIEW");
         expect(heavy.validationReason).toMatch(/downloads \d+ KB \(budget 195 KB\)/);
         expect(heavy.severity!.severity).toBe("low"); // weight is never more than a low finding
+
+        const cdnHeavy = by["Heavy files on another host count"]!;
+        expect(cdnHeavy.validationStatus).toBe("NEEDS_REVIEW");
+        expect(cdnHeavy.validationReason).toMatch(/downloads \d+ KB \(budget 195 KB\)/);
 
         const busy = by["Busy page blocks"]!;
         expect(busy.validationStatus).toBe("NEEDS_REVIEW");

@@ -18,7 +18,9 @@ import { zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
 import { createLlmClientOrUnavailable, type LlmClient } from "../../../src/engine/llm/provider.js";
-import { TAG_A11Y, TAG_STARTUP, budgetTag } from "../../../src/engine/mobile/quality/findings.js";
+import { TAG_A11Y, TAG_CRASH, TAG_STARTUP, budgetTag } from "../../../src/engine/mobile/quality/findings.js";
+import { withPhoneChecks } from "../../../src/engine/mobile/quality/run-checks.js";
+import { readFarmScript } from "../../../src/engine/mobile/cloud/script-reader.js";
 import { taqwrightGenerator } from "../../../src/engine/generators/taqwright.js";
 import { TestSpecSchema, type TestSpec } from "../../../src/engine/spec/schema.js";
 import { runMobileScripts } from "../../../src/engine/validation/mobile-runner.js";
@@ -136,6 +138,49 @@ describe("phone test runs watch the app", { timeout: 120_000 }, () => {
         const { runs, lines } = await run([specOf("MOB-007")], { faults: "no-logcat" });
         expect(runs[0]!.status).toBe("passed");
         expect(lines.join("\n")).toContain("crash log could not be read");
+    });
+
+    it("a crash in a batch where several tests failed: each failed test runs again alone, and one that failed for its own reason keeps that reason", async () => {
+        // One crash is logged during the batch; MOB-011 fails on a stale locator, MOB-012 fails too, MOB-013 passes.
+        const env: NodeJS.ProcessEnv = { ...process.env, AITP_ADB_PATH: FAKE_ADB, AITP_FAKE_STATE: path.join(tmp, `runner-${++stateCount}.json`), AITP_FAKE_APP: "crashy", AITP_FAKE_DEVICES: "emulator", AITP_FAKE_FAULTS: "crash-in-run" };
+        const ids = ["MOB-011", "MOB-012", "MOB-013"];
+        const batches: string[][] = [];
+        const ran = (testId: string, error?: string) => ({ testId, status: error ? "failed" : "passed", durationMs: 1, failedStepIndex: error ? 0 : -1, steps: [], artifacts: [], responses: [], ...(error ? { error } : {}) }) as never;
+        const locator = "Timeout 15000ms waiting for getByText('Checkout')";
+        const runs = await withPhoneChecks({ scripts: ids.map((id) => scriptOf(specOf(id))), target: { appPackage: "com.example.crashy" }, sourceEnv: env }, async (batch) => {
+            batches.push(batch.map((b) => b.testId));
+            return batch.map((b) => (b.testId === "MOB-011" ? ran(b.testId, locator) : b.testId === "MOB-012" ? ran(b.testId, "Element not found") : ran(b.testId)));
+        });
+        expect(batches).toEqual([ids, ["MOB-011"], ["MOB-012"]]);
+        expect(runs[0]!.error).toBe(locator);
+        // The crash did not happen again: it is reported once, on the last failed test, saying it could not be told which one.
+        expect(runs[1]!.error).toMatch(/^The app crashed: java\.lang\.NullPointerException/);
+        expect(runs[1]!.error).toContain("did not happen again");
+        expect(runs[1]!.error).toContain("The test's own error: Element not found");
+        expect(runs[2]!.status).toBe("passed");
+    });
+
+    it("a test that failed in the crash's run but passes alone keeps a note of its first failure", async () => {
+        const env: NodeJS.ProcessEnv = { ...process.env, AITP_ADB_PATH: FAKE_ADB, AITP_FAKE_STATE: path.join(tmp, `runner-${++stateCount}.json`), AITP_FAKE_APP: "crashy", AITP_FAKE_DEVICES: "emulator", AITP_FAKE_FAULTS: "crash-in-run" };
+        const ids = ["MOB-015", "MOB-016"];
+        const ran = (testId: string, error?: string) => ({ testId, status: error ? "failed" : "passed", durationMs: 1, failedStepIndex: error ? 0 : -1, steps: [], artifacts: [], responses: [], ...(error ? { error } : {}) }) as never;
+        // MOB-016 fails on an intermittent check in the batch only.
+        const runs = await withPhoneChecks({ scripts: ids.map((id) => scriptOf(specOf(id))), target: { appPackage: "com.example.crashy" }, sourceEnv: env }, async (batch) =>
+            batch.map((b) => (b.testId === "MOB-015" ? ran(b.testId, "Element not found") : batch.length > 1 ? ran(b.testId, "Expected total 12, got 0") : ran(b.testId))),
+        );
+        expect(runs[1]!.status).toBe("passed");
+        expect(runs[1]!.notes).toEqual(["It failed in the run where the app crashed (Expected total 12, got 0) and passed when run alone."]);
+        expect(runs[0]!.error).toMatch(/^The app crashed: java\.lang\.NullPointerException/);
+    });
+
+    it("a crash check test cannot pass when the crash log could not be read, and a device farm refuses it", async () => {
+        const check = specOf("MOB-014", { tags: ["phone", TAG_CRASH] });
+        const { runs } = await run([check], { faults: "no-logcat" });
+        expect(runs[0]!.status).toBe("failed");
+        expect(runs[0]!.error).toBe("The crash check could not read the phone's crash log.");
+        expect(() => readFarmScript(scriptOf(check).content)).toThrow(/Phone checks \(crashes/);
+        // A plain test still passes unchecked, as before.
+        expect((await run([specOf("MOB-015")], { faults: "no-logcat" })).runs[0]!.status).toBe("passed");
     });
 
     it("start-up checks: over the budget is a finding with the numbers, within it passes with the number noted", async () => {
@@ -307,6 +352,20 @@ describe("the AI explores a crashing app through the platform", { timeout: 300_0
         expect(t.validationReason).toMatch(/^Phone app file: 1 problem in the app file \(\.apk\)\.\n.*\n- \[high\] The app file allows debugging/);
         const detail = (await call("GET", `/api/tests/${t.id}`)).body;
         expect(detail.severity?.severity ?? detail.severity).toBe("high");
+    });
+
+    it("an uploaded app file names the app: an empty package is filled from it, a different typed one is replaced and the person is told", async () => {
+        const apk = Buffer.from(zipSync({ "AndroidManifest.xml": axml({ name: "manifest", attrs: [["package", "com.shop.debug"]], children: [{ name: "application", attrs: [android("allowBackup", false)] }] }) }));
+        const upload = (project: string) => server.inject({ method: "POST", url: `/api/projects/${project}/mobile-app/apk?filename=app.apk`, headers: { "content-type": "application/vnd.android.package-archive" }, payload: apk });
+        const empty = (await call("POST", "/api/projects", { name: "Package from the file" })).body.id as string;
+        const filled = await upload(empty);
+        expect(filled.statusCode, filled.body).toBe(200);
+        expect(JSON.parse(filled.body).notice).toBeUndefined();
+        expect((await call("GET", `/api/projects/${empty}`)).body.mobile.appPackage).toBe("com.shop.debug");
+        const typed = await newProject("Another package typed", { appPackage: "com.shop" });
+        const replaced = JSON.parse((await upload(typed)).body);
+        expect(replaced.notice).toBe("The app file is com.shop.debug, not com.shop, so the app package is now com.shop.debug.");
+        expect((await call("GET", `/api/projects/${typed}`)).body.mobile.appPackage).toBe("com.shop.debug");
     });
 
     it("an uploaded app file is checked also when the tests are created straight away, with no plan", async () => {

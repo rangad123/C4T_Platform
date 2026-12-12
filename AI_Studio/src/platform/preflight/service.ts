@@ -2,6 +2,7 @@ import type { Config } from "../../config.js";
 import { BROWSER_CHECKS, BROWSER_PROVISIONERS } from "../../engine/preflight/browser.js";
 import { preflightEvent, readinessOf, runPreflight } from "../../engine/preflight/run.js";
 import { type PreflightInput, type PreflightItem, type PreflightResult, type Requirement } from "../../engine/preflight/types.js";
+import { findEnvironment } from "../environments/store.js";
 import type { AgentId } from "../testing-agents/agents.js";
 import type { JobRow, Repo } from "../repo.js";
 import type { ArtifactStore } from "../storage/storage.js";
@@ -22,7 +23,10 @@ export function preflightInputOf(repo: Repo, config: Pick<Config, "HEADLESS">, j
     } catch {
         // An unreadable list reads as none: the checks fall back to the targets.
     }
-    const url = repo.getApplication(job.applicationId)?.url;
+    // A run on a named environment goes to that environment's addresses, so those are the ones to check.
+    const env = o.environment ? findEnvironment(repo.db, job.projectId, o.environment) : undefined;
+    const url = env ? env.baseUrl : repo.getApplication(job.applicationId)?.url;
+    const apiBaseUrl = env ? (env.apiBaseUrl ?? undefined) : o.apiBaseUrl;
     return {
         agentId: o.agentId ?? null,
         mode: o.mode ?? "generate",
@@ -30,7 +34,7 @@ export function preflightInputOf(repo: Repo, config: Pick<Config, "HEADLESS">, j
         platforms,
         options: o as unknown as Record<string, unknown>,
         ...(url ? { url } : {}),
-        ...(o.apiBaseUrl ? { apiBaseUrl: o.apiBaseUrl } : {}),
+        ...(apiBaseUrl ? { apiBaseUrl } : {}),
         ...(o.openApiUrl ? { openApiUrl: o.openApiUrl } : {}),
         ...(browserChoice ? { browserChoice } : {}),
         headless: config.HEADLESS,

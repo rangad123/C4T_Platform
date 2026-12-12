@@ -14,7 +14,7 @@ import { shootPage, type ShotLimits } from "../frames/shoot.js";
 import { RESPONSIVE_VIEWPORT_IDS, VARIANTS, isSizeVariant, type SizeVariantId } from "../validation/variants.js";
 import { discoverBreakpoints, probeEdges } from "./breakpoints.js";
 import { hiddenOnPurpose, inventory, issueKey, measureStable, type Inventory, type RawIssue } from "./detect.js";
-import { checkDialogs, checkDropdowns, checkForms, checkNavigation, checkTabs, plainDialogButtons, type InteractionIssue } from "./interactions.js";
+import { checkDialogs, checkDropdowns, checkForms, checkNavigation, checkTabs, plainDialogButtons, type InteractionIssue, type Shoot } from "./interactions.js";
 import { openSettled, stabilise, withOutline } from "./settle.js";
 import { RESPONSIVE_REPORT_KIND, type ResponsiveFinding, type ResponsiveKind, type ResponsiveReport, type ViewportRef } from "./types.js";
 
@@ -177,32 +177,38 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                         const base = [`Open ${url} in Chromium at ${vp.width}×${vp.height}${vp.isMobile ? ` with phone or tablet emulation (touch, pixel ratio ${vp.deviceScaleFactor})` : ""}`, "Wait for the page to finish loading"];
                         const shot = await save(shotName(path, vp, 0), page);
                         if (shot) (pageOf(path).shots ??= {})[vp.id] = shot;
-                        const found: Array<RawIssue & { steps?: string[] }> = await measureStable(page, { touch: vp.hasTouch });
+                        const found: Array<RawIssue & { steps?: string[]; evidence?: string }> = await measureStable(page, { touch: vp.hasTouch });
                         if (vp.isMobile) found.push(...(await hiddenContent(page, reference.get(path))));
+                        /** A picture is kept when this is the defect's smallest size so far (the finding's own viewport). */
+                        const smallestYet = (issue: RawIssue) => {
+                            const seen = occurrences.filter((o) => o.path === path && groupKey(o.issue) === groupKey(issue)).map((o) => o.vp.width);
+                            return !seen.length || vp.width < Math.min(...seen);
+                        };
                         if (interactive.has(vp.id)) {
+                            // Interaction defects are pictured when seen (the menu open, the dialog shown), with the culprit outlined.
+                            const shoot: Shoot = async (i) => (smallestYet(i) ? save(shotName(path, vp, base.length + i.steps.length), page, i.selector) : undefined);
                             const acts: InteractionIssue[] = [
-                                ...(await checkNavigation(page, url, reference.get(path)?.navLinks ?? [])),
-                                ...(await checkDropdowns(page, url)),
-                                ...(await checkDialogs(page, url, deps.pressPlainButtons === true)),
-                                ...(await checkTabs(page, url)),
-                                ...(found.some((f) => f.kind === "form-unusable") ? [] : await checkForms(page)),
+                                ...(await checkNavigation(page, url, reference.get(path)?.navLinks ?? [], shoot)),
+                                ...(await checkDropdowns(page, url, shoot)),
+                                ...(await checkDialogs(page, url, deps.pressPlainButtons === true, shoot)),
+                                ...(await checkTabs(page, url, shoot)),
+                                ...(found.some((f) => f.kind === "form-unusable") ? [] : await checkForms(page, shoot)),
                             ];
-                            found.push(...acts);
                             if (!deps.pressPlainButtons && (await plainDialogButtons(page, 1)).length) plainSkipped = true;
-                            if (acts.length) {
+                            // The presses changed the page (a tab left selected, a menu open): the static defects are pictured as loaded.
+                            if (found.length) {
                                 await page.goto(url, { waitUntil: "load" }).catch(() => undefined);
                                 await stabilise(page);
                             }
+                            found.push(...acts);
                         }
                         const ref = { id: vp.id, width: vp.width, height: vp.height };
                         for (const issue of found) {
                             // The meta viewport is the site's template: one finding per site, at the first page that shows it.
                             if (issue.kind === "meta-viewport" && occurrences.some((o) => o.issue.kind === "meta-viewport" && o.path !== path)) continue;
                             const steps = [...base, ...(issue.steps ?? [`Look at ${issue.name}${issue.selector ? ` (${issue.selector})` : ""}`])];
-                            const seen = occurrences.filter((o) => o.path === path && groupKey(o.issue) === groupKey(issue)).map((o) => o.vp.width);
-                            // A picture when this is the defect's smallest size so far (the finding's own viewport), with the culprit outlined;
-                            // interaction defects keep the page shot, as the steps changed the page since.
-                            const id = !seen.length || vp.width < Math.min(...seen) ? (issue.steps ? shot : await save(shotName(path, vp, steps.length), page, issue.selector)) : undefined;
+                            // With the culprit outlined.
+                            const id = smallestYet(issue) ? (issue.steps ? issue.evidence : await save(shotName(path, vp, steps.length), page, issue.selector)) : undefined;
                             occurrences.push({ path, vp: ref, issue, steps, evidence: id ? [id] : [], url });
                         }
                         pageOf(path).tested.push(vp.id);

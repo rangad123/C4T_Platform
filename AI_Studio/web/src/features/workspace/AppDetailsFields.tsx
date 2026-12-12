@@ -46,16 +46,17 @@ export function appDraftBody(platform: Platform | null, d: AppDraft): { webUrl?:
     return {};
 }
 
-/** Sends the chosen app file, if any. Throws an ApiError with the server's reason when it is refused. */
-export async function uploadAppFiles(projectId: string, platform: Platform | null, d: AppDraft): Promise<void> {
-    if (platform === "android" && d.androidHow === "upload" && d.apk) await uploadApk(projectId, d.apk);
+/** Sends the chosen app file, if any. Throws an ApiError with the server's reason when it is refused. Returns what the person must be told, if anything. */
+export async function uploadAppFiles(projectId: string, platform: Platform | null, d: AppDraft): Promise<string | undefined> {
+    if (platform === "android" && d.androidHow === "upload" && d.apk) return (await uploadApk(projectId, d.apk)).notice;
+    return undefined;
 }
 
-/** Saves the draft on an existing project (Settings → General). */
-export async function saveAppDraft(projectId: string, platform: Platform | null, d: AppDraft): Promise<void> {
+/** Saves the draft on an existing project (Settings → General). Returns what the person must be told, if anything. */
+export async function saveAppDraft(projectId: string, platform: Platform | null, d: AppDraft): Promise<string | undefined> {
     const body = appDraftBody(platform, d);
     if (Object.keys(body).length) await api(`/projects/${projectId}/app-details`, { method: "PUT", body });
-    await uploadAppFiles(projectId, platform, d);
+    return uploadAppFiles(projectId, platform, d);
 }
 
 export const appErrorText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);

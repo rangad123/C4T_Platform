@@ -102,7 +102,7 @@ describe("a creation job's findings are verified", () => {
         expect(rows[0]!.attempts).toHaveLength(3);
     });
 
-    it("confirms a reproduced finding at high confidence, leaves a lower one Reproduced, and groups two sightings of one failure", async () => {
+    it("confirms a reproduced finding at high confidence, sends a lower one to a person, and groups two sightings of one failure", async () => {
         const projectId = String(platform.repo.createProject({ name: "Confirm shop" }).id);
         const appId = platform.repo.createApplication(projectId, "http://127.0.0.1:5594", { ...DEFAULT_JOB_OPTIONS }) as string;
         const suiteId = platform.repo.getOrCreateSuite(projectId, "API", "api");
@@ -129,8 +129,10 @@ describe("a creation job's findings are verified", () => {
         const byTest = new Map((await store.list(projectId)).map((r) => [r.testId, r]));
         const [a, b, c] = ids.map((id) => byTest.get(id)!);
         expect([a!.state, b!.state]).toEqual(["confirmed", "confirmed"]);
-        expect(c!.state).toBe("reproduced");
+        // Reproduced below high confidence is not left folded as Reproduced (verify-9): a person checks it.
+        expect(c!.state).toBe("needs_manual_review");
         expect(c!.confidenceDetail?.confidence).not.toBe("high");
+        expect((await store.history(projectId, c!.id)).at(-1)).toMatchObject({ from: "reproduced", to: "needs_manual_review", by: "engine" });
         expect(a!.groupId).toBeTruthy();
         expect(b!.groupId).toBe(a!.groupId);
         expect(c!.groupId).not.toBe(a!.groupId);

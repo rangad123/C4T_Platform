@@ -78,10 +78,12 @@ const cites = (...h: Array<[string, number]>) => () => ({ hypotheses: h.map(([fi
 describe("the bench: seed findings of the offline corpus", () => {
     const shop = localCodeSource(SHOP_DIR, "the bench-shop source");
 
-    it(`points at the seed's function or a handler that calls it, Strongly supported in at least 60% (${seeds.findings.length} pinned; small sample)`, async () => {
+    // No seed finding has a stack frame: a cited line inside the handler the run called is only Possible (owner, 2026-12-11), as the
+    // code shown is built from those handlers.
+    it(`points at the seed's function or a handler that calls it (${seeds.findings.length} pinned; small sample), Possible without a stack`, async () => {
         expect(seeds.findings).toHaveLength(8);
         const results: string[] = [];
-        let strong = 0;
+        let found = 0;
         for (const [i, s] of seeds.findings.entries()) {
             // The last finding's double cites a line past the end of the file: dropped, never a location.
             const missing = i === seeds.findings.length - 1;
@@ -94,13 +96,14 @@ describe("the bench: seed findings of the offline corpus", () => {
                 expect(r.dropped.join(" ")).toMatch(/dropped/);
                 continue;
             }
-            expect(r.label, results.at(-1)).toBe("strongly_supported");
+            expect(r.label, results.at(-1)).toBe("hypothesis");
+            expect(r.reason, results.at(-1)).toMatch(/inside .*; no stack frame of the failure confirms the line/);
             const t = TRUTH[s.seed]!;
             expect(t.functions.includes(r.location!.function ?? "") || t.routes.includes(r.location!.route ?? ""), results.at(-1)).toBe(true);
             expect(r.location!.line).toBe(seedLine(s.seed));
-            strong++;
+            found++;
         }
-        expect(strong / seeds.findings.length).toBeGreaterThanOrEqual(0.6);
+        expect(found / seeds.findings.length).toBeGreaterThanOrEqual(0.6);
     });
 
     it("finds the handlers of the requests and the helpers they call, data operations too, without an AI", async () => {
@@ -116,7 +119,7 @@ describe("the bench: seed findings of the offline corpus", () => {
         expect(r.reason).toMatch(/no AI model/);
     });
 
-    it("a real line that no handler of the run reaches is only a Hypothesis", async () => {
+    it("a real line that no handler of the run reaches is only Possible", async () => {
         const bs04 = seeds.findings.find((s) => s.seed === "BS-04")!;
         const reg = (await rootCause({ members: [seedView(bs04)], code: shop })).helpers.find((h) => h.function === "register")!;
         // A shown context line just before register(): it exists, but lies in no reached handler or helper.
@@ -140,7 +143,7 @@ describe("the bench: seed findings of the offline corpus", () => {
         const r = await rootCause({ members: [seedView(bs06)], code: shop, llm });
         expect(r.dropped).toHaveLength(3);
         expect(r.dropped[0]).toContain(`server.mjs:${notShown}`);
-        expect(r.label).toBe("strongly_supported");
+        expect(r.label).toBe("hypothesis");
         expect(r.location).toMatchObject({ line: seedLine("BS-06"), route: "PUT /api/profile" });
     });
 });
@@ -199,6 +202,16 @@ describe("stack frames, data operations and commits", () => {
         expect(r.handlers).toEqual([expect.objectContaining({ route: "GET /api/orders/{}", line: 6 })]);
         expect(r.dataOps).toEqual([expect.objectContaining({ line: 7 })]);
         expect(r.commits).toEqual([expect.objectContaining({ sha: "abc1234", file: "src/app.js" })]);
+    });
+
+    it("an AI line is Strongly supported only in the error's stack: the failing statement or the function a frame names", async () => {
+        // The frame names total() (lines 3-5) and its line 4; no request reached a handler, so the AI is asked.
+        const stackOnly = view({ attempts: [1, 2].map(() => ({ outcome: "failed" as const, stack: ["at total (http://shop.example/src/app.js:4:12)"], requests: [] })) });
+        const at = async (line: number) => rootCause({ members: [stackOnly], code: withLog, llm: scripted(cites(["src/app.js", line])) });
+        expect(await at(4)).toMatchObject({ label: "strongly_supported", reason: expect.stringMatching(/is the failing statement of the stack frame/) });
+        expect(await at(5)).toMatchObject({ label: "strongly_supported", reason: expect.stringMatching(/lies in the function of the stack frame/) });
+        // Shown, real, but outside the stack: Possible.
+        expect(await at(9)).toMatchObject({ label: "hypothesis", location: { line: 9 } });
     });
 
     it("masks secrets in the code it shows the AI", async () => {

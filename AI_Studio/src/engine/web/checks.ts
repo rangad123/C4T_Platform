@@ -21,14 +21,21 @@ export const NEEDS_EXPECTED = new Set<Assert["check"]>(["class", "css", "accessi
 /** The checks only a web page can answer (other generators refuse them in plain words). */
 export const WEB_ONLY_CHECKS = new Set<Assert["check"]>([...NEEDS_LOCATOR, "notText", "urlPattern", "ariaSnapshot", "remembered"]);
 
+/**
+ * The end of a page's own "still on" pattern (a11y/specs.ts stayedStep), not a glob word people are told about: after the path, only one
+ * "/", a "?query" or a "#fragment" may follow, so /admin/login/?next=/admin/ is not /admin.
+ */
+export const PAGE_END = "[/?#]**";
+
 /** `**` any characters, `*` any characters except "/" (Playwright's glob words), anchored: the regex a url pattern becomes. */
 export function urlPatternRegex(pattern: string): RegExp {
-    const src = pattern
+    const pageEnd = pattern.endsWith(PAGE_END);
+    const src = (pageEnd ? pattern.slice(0, -PAGE_END.length) : pattern)
         .split("**")
         .map((part) => part.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
         .join(".*");
     // A pattern without a scheme is about the path: it may follow any origin.
-    return new RegExp(`${/^[a-z][a-z0-9+.-]*:/i.test(pattern) ? "^" : "^[a-z][a-z0-9+.-]*://[^/]+"}${src}$`, "i");
+    return new RegExp(`${/^[a-z][a-z0-9+.-]*:/i.test(pattern) ? "^" : "^[a-z][a-z0-9+.-]*://[^/]+"}${src}${pageEnd ? "/?(?:[?#].*)?" : ""}$`, "i");
 }
 
 /** One class name among the element's classes (what toHaveClass is given; the same as toContainClass for one name). */

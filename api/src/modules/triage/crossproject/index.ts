@@ -11,6 +11,7 @@ import {
   type SeenElsewhere,
 } from '../triage.types.js'
 import { projectAccess, type ProjectAccess } from '../triage.service.js'
+import { BARE_STATUS } from '../match/score.js'
 
 /**
  * "Seen in other projects" (PHASE_4_DESIGN §1). Computed on read, nothing stored.
@@ -64,7 +65,8 @@ async function factsOf(issueId: string) {
     ...new Set(xs.filter((x): x is string => !!x?.trim())),
   ]
   return {
-    signatures: uniq(profiles.map((p) => p.errorSignature)),
+    // A bare HTTP status ("http 500") is shared by unrelated bugs, so it links nothing.
+    signatures: uniq(profiles.map((p) => p.errorSignature)).filter((s) => !BARE_STATUS.test(s)),
     endpoints: uniq(profiles.flatMap((p) => p.endpoints)),
     stackTops: uniq(profiles.map((p) => p.stackFrames[0])),
     components: uniq(

@@ -13,7 +13,7 @@ import type {
   PriorityAssessment,
   PriorityFacts,
 } from '../triage.types.js'
-import { assessPriority, withHistory } from './model.js'
+import { AI_CRITICAL_CONFIDENCE, assessPriority, withHistory } from './model.js'
 import type { AiState } from './model.js'
 import { fixOrder, groupByRootCause } from './order.js'
 
@@ -195,11 +195,27 @@ export async function loadPriorityFacts(
         r.kind === TriageRecommendationKind.CLASSIFICATION &&
         typeof value.category === 'string'
       ) {
-        f.aiCategory = { category: value.category as BugType | 'OTHER', confidence: r.confidence }
-      } else if (r.kind === TriageRecommendationKind.IMPACT && Array.isArray(value.flags)) {
+        f.aiCategory = {
+          category: value.category as BugType | 'OTHER',
+          confidence: r.confidence,
+          state,
+        }
+      } else if (
+        r.kind === TriageRecommendationKind.IMPACT &&
+        Array.isArray(value.flags) &&
+        // A flag makes the issue Critical: only a sure AI's, or one a person accepted.
+        (state === 'ACCEPTED' || r.confidence >= AI_CRITICAL_CONFIDENCE)
+      ) {
         for (const item of value.flags as { flag?: unknown; evidence?: unknown }[]) {
           if (!(IMPACT_FLAGS as readonly unknown[]).includes(item?.flag)) continue
           if (f.aiFlags.some((x) => x.flag === item.flag)) continue
+          const quoted = item.evidence as EvidenceRef | undefined
+          // A quote from a report that has left the issue (separated or deleted) no longer speaks for it.
+          if (
+            (quoted?.type === 'bug' || quoted?.type === 'profile') &&
+            issueOfBug.get(quoted.id) !== r.issueId
+          )
+            continue
           f.aiFlags.push({
             flag: item.flag as ImpactFlag,
             state,

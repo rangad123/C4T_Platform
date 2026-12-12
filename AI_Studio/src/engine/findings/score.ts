@@ -2,9 +2,10 @@
  * Severity and confidence (testing-engine Phase 5, spec §5.1 item 5), kept apart: how bad it would be, and how sure we are. Pure; each
  * factor carries its value and the reason, which are shown beside the score.
  *
- * Severity, the most severe of 5 factors: business (validation/severity.ts's assessment or the journey's priority, one step higher
- * for the criticality words of explore/priority.ts), security, data integrity (a stored-data, database or concurrency layer), scope of
- * affected users (a public page, several roles) and availability (the application's own 5xx, a crash).
+ * Severity, the most severe of 5 factors: business (validation/severity.ts's assessment or the journey's priority), security (a check's
+ * own rating where it tags one), data integrity (a stored-data, database or concurrency layer), scope of affected users (a public page,
+ * several roles) and availability (the application's own 5xx, the page or app crashing). A word like "account" in the title raises
+ * nothing (owner, 2026-12-11): a heading typo on an Account page is not critical.
  * Confidence, the weakest of: evidence (explore/finding.ts's confidenceOf over source and capture; disagreeing Phase 4 layers count as
  * evidence), reproduction (H5: 2 of 3), and how reliable the expectation is. A class only the AI chose caps it at medium.
  *
@@ -12,7 +13,6 @@
  * is "possible …, needs review".
  */
 import { confidenceOf, type FindingConfidence } from "../explore/finding.js";
-import { priorityOf } from "../explore/priority.js";
 import { parseAccessReason } from "../identity/access.js";
 import { SEVERITIES, type Severity } from "../validation/severity.js";
 import { isReproduced, reproduction } from "./classify.js";
@@ -42,15 +42,15 @@ export interface ConfidenceScore {
 }
 
 const rank = (s: Severity) => SEVERITIES.indexOf(s);
-const raise = (s: Severity): Severity => SEVERITIES[Math.max(0, rank(s) - 1)]!;
 const CONF: readonly FindingConfidence[] = ["low", "medium", "high"];
 const weakest = (xs: FindingConfidence[]) => CONF[Math.min(...xs.map((x) => CONF.indexOf(x)))]!;
 const none = (reason: string): SeverityFactor => ({ value: "none", reason });
 
 const DATA_LAYERS = ["storedData", "database", "concurrency"];
-const CRASH = /page crashed|\bcrash(?:ed|es)?\b|service unavailable|\bunavailable\b/i;
+// The browser's or the phone's own words only: a failed check's text quotes the page ("Currently unavailable"), and a real 503 is a 5xx below.
+const CRASH = /\b(?:page|target|app) crashed\b/i;
 
-type SeverityInput = Pick<FindingView, "title" | "expected" | "priority" | "baseSeverity" | "security" | "origin" | "layer" | "scope" | "attempts">;
+type SeverityInput = Pick<FindingView, "priority" | "baseSeverity" | "security" | "origin" | "layer" | "scope" | "attempts">;
 
 export function severityOf(f: SeverityInput): SeverityScore {
     // An access check that rates its own failure below a broken access control (a refusal with another status than documented) keeps it.
@@ -59,16 +59,16 @@ export function severityOf(f: SeverityInput): SeverityScore {
         const factor = { value: own, reason: "the access check rates it so (a refusal that differs from the API document)" };
         return { severity: own, basis: `security: ${factor.reason}`, factors: { business: none("rated by the access check"), security: factor, dataIntegrity: none("no stored-data check"), scope: none("rated by the access check"), availability: none("rated by the access check") } };
     }
-    const base: Factor<Severity> = f.baseSeverity
+    const business: SeverityFactor = f.baseSeverity
         ? { value: f.baseSeverity.severity, reason: f.baseSeverity.basis }
         : { value: f.priority ?? "medium", reason: `a ${f.priority ?? "medium"}-priority journey${f.priority ? "" : " (priority not recorded)"}` };
-    const words = /mentions (.+?), a rule check\.$/.exec(priorityOf({ kind: "rule", sourceText: `${f.title} ${f.expected.text}`, stated: "none" }).reason)?.[1];
-    const business: SeverityFactor = words ? { value: raise(base.value), reason: `${base.reason}; mentions ${words}` } : base;
 
     const security: SeverityFactor = f.security
         ? { value: f.security.severity === "info" ? "low" : f.security.severity, reason: `security finding (${f.security.category})` }
         : f.origin === "security-check" || f.origin === "access-check" || f.layer === "security"
-          ? { value: "high", reason: "a security or access check failed" }
+          ? f.baseSeverity
+              ? { value: f.baseSeverity.severity, reason: f.baseSeverity.basis }
+              : { value: "high", reason: "a security or access check failed" }
           : none("not a security check");
     const dataIntegrity: SeverityFactor =
         f.layer && DATA_LAYERS.includes(f.layer) ? { value: "high", reason: `the ${f.layer} layer disagreed with what was expected` } : none("no stored-data check");

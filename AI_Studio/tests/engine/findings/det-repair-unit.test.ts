@@ -71,6 +71,9 @@ describe("web: the plain repair rules", () => {
         expect(matchesRule("same-text", { by: "label", value: "Your e-mail" }, cand({ role: "textbox", tag: "input", placeholder: "Your e-mail", text: "" }))).toBe(true);
         expect(matchesRule("same-text", { by: "placeholder", value: "Search" }, cand({ role: "searchbox", tag: "input", label: "Search", text: "" }))).toBe(true);
         expect(matchesRule("same-text", { by: "testId", value: "Checkout" }, cand({ text: "Checkout" }))).toBe(false);
+        // A missing button is never "found" as plain text that reads the same (a step list's "Checkout").
+        expect(matchesRule("same-text", role("button", "Checkout"), cand({ role: "listitem", tag: "li", name: "", text: "Checkout" }))).toBe(false);
+        expect(matchesRule("same-text", role("button", "Checkout"), cand({ role: null, tag: "span", name: "", text: "Checkout" }))).toBe(false);
     });
 
     it("moved: the old test id or every part of the CSS selector's last element carried by the element itself", () => {
@@ -291,7 +294,7 @@ describe("exploration reuse", () => {
         const plan = planReuse(known, now);
         const model = await analyzeApplication(ctx, base, { reuse: plan });
         expect(prompts[0]).toContain(REUSE_NOTE);
-        expect(prompts[0]).toContain('### /  [home] title="Title of /" status=200  (unchanged since the exploration of 2026-10-01; understood then as: The shop\'s front page)');
+        expect(prompts[0]).toContain('### /  [home] title="Title of /" status=200  (unchanged since the last exploration; understood then as: The shop\'s front page)');
         expect(prompts[0]).not.toContain("ARIA-SNAPSHOT-OF /\n");
         expect(prompts[0]).toContain("ARIA-SNAPSHOT-OF /new");
         expect(model.pages.map((p) => [p.path, p.type, p.purpose])).toEqual([["/", "home", "The shop's front page"], ["/new", "content", "New page"]]);

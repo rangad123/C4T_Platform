@@ -26,8 +26,6 @@
  * brings a document: the Requirements tab's own Import keeps documents, so none is stored here a second time.
  */
 import { z } from "zod";
-import { REQUIREMENTS_MAX_CHARS } from "../../engine/requirements/extract.js";
-import { storedRequirementsText } from "../../engine/requirements/parse.js";
 import { AgentInputsStore, sameSite, type SavedAgentInputs } from "./inputs-store.js";
 export { sameSite };
 import { secretBoxOf } from "../ai/config.js";
@@ -183,17 +181,6 @@ export function savedInputsForExploration(p: Pick<Platform, "db" | "config">, pr
         if (address && !allowed.has(originOf(address) ?? "")) throw new HttpError(409, savedCredentialsElsewhere(saved.site!, what, address));
     }
     return saved;
-}
-
-/**
- * The project's active requirements as a document's text, or undefined when it has none. Written in the stored-requirements form
- * (requirements/parse.ts storedRequirements), so the exploration reads them as they are, with their references as ids, and no AI
- * reads them again.
- */
-export async function projectRequirementsDocument(p: Platform, projectId: string): Promise<{ name: string; text: string } | undefined> {
-    const active = (await new RequirementStore(p.db.sql).list(projectId)).filter((r) => r.status === "active");
-    if (!active.length) return undefined;
-    return { name: "The project's requirements", text: storedRequirementsText(active).slice(0, REQUIREMENTS_MAX_CHARS) };
 }
 
 const SECRETS = ["password", "totpSecret", "apiToken", "oauth2"] as const;

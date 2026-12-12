@@ -78,7 +78,7 @@ import { projectSetupOf } from "../projects/setup.js";
 import { handOverExploreLlm } from "../explore/llm.js";
 import { handOverExploreSinks } from "../explore/sink.js";
 import { EXPLORE_ADAPTER_ID } from "../explore/task.js";
-import { knownApisOf, knownPagesOf } from "../../engine/memory/probe-reuse.js";
+import { knownApisOf } from "../../engine/memory/probe-reuse.js";
 import { accessContextOf, KnowledgeStore } from "../knowledge/store.js";
 import { KNOWLEDGE_STALE, STALE_KINDS, type KnowledgeStaleData, type StaleKind } from "../knowledge/reuse-metrics.js";
 import { claimDiscovery, discoveryClaimKey } from "../knowledge/claim.js";
@@ -97,7 +97,7 @@ import type { Platform } from "../bootstrap.js";
 import { verifyAfterJob } from "../findings/verify-service.js";
 import { checkFix } from "../findings/regression-service.js";
 import type { ArtifactStore } from "../storage/storage.js";
-import { RULE_BASED_AGENTS } from "../testing-agents/agents.js";
+import { RULE_BASED_AGENTS, runsWithoutAi } from "../testing-agents/rule-based.js";
 import type { AppModel } from "../../engine/understanding/app-model.js";
 
 const LEASE_MS = 60_000;
@@ -154,19 +154,19 @@ export function leaseTick(o: { beat: () => boolean; cancelRequested: () => boole
 }
 
 /** A verification job: the findings of the run it names, or a claimed fix, are verified through `executor`; this job tells the outcome. */
-async function runVerifyJob(p: Platform, job: JobRow, executor: ScriptExecutor, signal: AbortSignal, emit: EngineContext["emit"], llm?: LlmClient): Promise<void> {
+async function runVerifyJob(p: Platform, job: JobRow, executor: ScriptExecutor, signal: AbortSignal, emit: EngineContext["emit"], llm?: LlmClient, savedSignIn = false): Promise<void> {
     const source = job.options.verifyJobId ? p.repo.getJob(job.options.verifyJobId) : undefined;
     if (!job.options.fixCheck && (!source || source.projectId !== job.projectId)) throw new Error("The run whose findings this job verifies no longer exists.");
     emit({ stage: "validation", kind: "job_started", message: job.options.fixCheck ? `Checking the fix ${job.options.fixCheck.source} claimed.` : `Verifying the findings of run ${source!.id.slice(0, 8)}.` });
     const execute: Parameters<typeof checkFix>[2]["execute"] = (a, b, e, x) => executor.execute(a, b, e, x);
     const ranOn = executor.remote ? "the runner" : "the platform";
     if (job.options.fixCheck) {
-        const done = await checkFix(p, job, { execute, signal, ranOn });
+        const done = await checkFix(p, job, { execute, signal, ranOn, savedSignIn });
         const fixed = done.filter((d) => d.fixed).length;
         emit({ stage: "validation", kind: "finding_verification", message: `Fix check (${job.options.fixCheck.source}): ${fixed} of ${done.length} finding${done.length === 1 ? "" : "s"} fixed.${done.filter((d) => !d.fixed).map((d) => ` ${d.reason}`).join("")}` });
         return;
     }
-    const r = await verifyAfterJob(p, source!, { execute, signal, ranOn, harvested: true, ...(llm ? { llm } : {}) });
+    const r = await verifyAfterJob(p, source!, { execute, signal, ranOn, harvested: true, savedSignIn, ...(llm ? { llm } : {}) });
     const counts = new Map<string, number>();
     for (const v of r?.verified ?? []) counts.set(v.to, (counts.get(v.to) ?? 0) + 1);
     const told = [...counts].map(([to, n]) => `${n} ${to.replace(/_/g, " ")}`);
@@ -357,23 +357,17 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
     // What the engine writes through: the same sink, closed by a hand-over (fenceSink).
     const engineSink = fenceSink(sink, () => handingOver, going);
     const llmEmit = (e: EngineEvent) => (job.options.mode === "validate" || handingOver ? undefined : sink.event(e));
-    const { ai, meter, rawLlm, llm, responseCache } = await jobLlm(deps, job, llmEmit);
-    // A person's own key: the tests' provenance does not name its model.
-    if (ai.billing.owner === "personal") sink.modelShownAs = PERSONAL_KEY_MODEL;
-    const app = repo.getApplication(job.applicationId);
-    if (!app) {
-        repo.setJobStatus(job.id, "FAILED", "Application record not found");
-        return;
-    }
-    // The run's sign-in details are masked in every event, error and reason this job writes (redact-text.ts).
-    // envSecrets adds the Basic-auth (base64 "user:password") forms and an auth header's value part, which the text may quote instead.
-    const c = app.credentials;
-    sink.addSecrets([...envSecrets({ credentials: c?.password ? { username: c.username ?? "", password: c.password } : undefined, apiToken: c?.apiToken, apiAuthHeader: c?.apiAuthHeader }), c?.totpSecret, c?.oauth2?.clientSecret]);
+    // Set first thing inside the try below: a failure while the job's AI is made then ends the job with its own reason.
+    let jl: Awaited<ReturnType<typeof jobLlm>> | undefined;
 
     const abort = new AbortController();
     let leaseLost = false;
     // Set when the job ran past JOB_MAX_MINUTES: the reason it is recorded as failed.
     let overTime: string | undefined;
+    // A job handed over at a graceful restart carries on: its time limit counts from when it first started, not from this attempt.
+    // Read before the lease ticker starts: a failed read then leaves no lease renewed forever.
+    const handedOverBefore = !!job.startedAt && !!repo.db.get("SELECT 1 FROM agent_events WHERE job_id = ? AND kind = 'job_handed_over'", job.id);
+    const spentMs = handedOverBefore ? Math.max(0, Date.now() - Date.parse(job.startedAt!)) : 0;
     const ticker = setInterval(
         leaseTick({
             beat: () => repo.heartbeat(job.id, LEASE_MS, owner),
@@ -397,11 +391,18 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             ? setTimeout(() => {
                   overTime = jobOverTime(maxMinutes);
                   abort.abort();
-              }, maxMinutes * 60_000)
+              }, Math.max(0, maxMinutes * 60_000 - spentMs))
             : undefined;
+    let cacheNoted = false;
     // Terminal writes only while we still hold the lease; otherwise another worker owns the job now.
     // Everything the job wrote before is stored first, so its final status never comes before its last event.
     const finish = async (status: "COMPLETED" | "PARTIALLY_COMPLETED" | "FAILED", error?: string) => {
+        // What the AI response cache did for this job (llm-response-cache.ts), before the status: a live view stops reading at the status.
+        const cacheSummary = cacheNoted ? undefined : jl?.responseCache?.summary();
+        cacheNoted = true;
+        if (cacheSummary) llmEmit(cacheSummary);
+        // The AI call summary too (engine/llm/metered.ts; told once, the finally's call adds nothing).
+        jl?.meter?.finish();
         await sink.writes.flush();
         if (repo.ownsJob(job.id, owner)) repo.setJobStatus(job.id, status, error === undefined ? undefined : sink.mask(error));
         else console.warn(`[job ${job.id.slice(0, 8)}] lease lost; not recording final status ${status}`);
@@ -442,24 +443,41 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         if (!repo.handOverJob(job.id, owner)) console.warn(`[job ${job.id.slice(0, 8)}] could not be handed over: its lease had moved on`);
         frameHub.drop(job.id);
         // Usage written, but no call summary: the job has not ended, it goes on in the next process.
-        meter?.handOver();
+        jl?.meter?.handOver();
     });
 
     // This job's scratch files (each run's folder: page snapshots, reports, traces, recordings) are its own and go when it ends.
     const jobScratch = path.join(config.scratchDir, `job-${job.id}`);
     try {
+        jl = await jobLlm(deps, job, llmEmit);
+        const { ai, rawLlm, llm } = jl;
+        // A person's own key: the tests' provenance does not name its model.
+        if (ai.billing.owner === "personal") sink.modelShownAs = PERSONAL_KEY_MODEL;
+        const app = repo.getApplication(job.applicationId);
+        if (!app) throw new Error("Application record not found");
+        // The run's sign-in details are masked in every event, error and reason this job writes (redact-text.ts).
+        // envSecrets adds the Basic-auth (base64 "user:password") forms and an auth header's value part, which the text may quote instead.
+        const c = app.credentials;
+        sink.addSecrets([...envSecrets({ credentials: c?.password ? { username: c.username ?? "", password: c.password } : undefined, apiToken: c?.apiToken, apiAuthHeader: c?.apiAuthHeader }), c?.totpSecret, c?.oauth2?.clientSecret]);
         // Phase 5: verifying a finished run's findings on the project's runner (findings/verify-service.ts). The attempts go through this
         // job's executor, which is the starter's runner, as a run's tests do; the job's model only explains open classes (none when blocked).
         if (o.mode === "verify") {
-            await runVerifyJob({ ...deps, db: repo.db, sql: repo.db.sql }, job, executorFor({ projectId: job.projectId, jobId: job.id, mode: o.mode }), abort.signal, emit, ai.blocked ? undefined : llm);
+            // The attempts start signed in with the saved sign-in and read the test mailbox, as the run's tests did (hard-signin-service.ts).
+            const verifyCtx = { emit, executor: executorFor({ projectId: job.projectId, jobId: job.id, mode: o.mode }) } as unknown as EngineContext;
+            const signIn = await prepareJobSignIn(verifyCtx, repo.db, config, job.projectId, app.url);
+            if (signIn.stop) {
+                emit({ stage: "orchestration", kind: "sign_in_expired", level: "error", message: signIn.stop });
+                await finish("FAILED", signIn.stop);
+                return;
+            }
+            await runVerifyJob({ ...deps, db: repo.db, sql: repo.db.sql }, job, verifyCtx.executor!, abort.signal, emit, ai.blocked ? undefined : llm, Boolean(signIn.savedSession));
             if (abort.signal.aborted) throw abort.signal.reason ?? new Error("Cancelled");
             await finish("COMPLETED");
             return;
         }
         // The starter's key cannot be used: the AI work stops here, in plain words. A run of existing tests needs no AI and goes on, and so
-        // does a rule-based agent's run that explores no phone app (it asks the AI nothing about web pages, orchestrator.ts aiReadingOptional).
-        const rulesOnly = !!o.agentId && RULE_BASED_AGENTS.has(o.agentId) && !o.targets?.includes("mobile");
-        if (ai.blocked && !validateOnly && !rulesOnly) throw new Error(ai.blocked);
+        // do a rule-based agent's run and an API-only exploration (rule-based.ts runsWithoutAi).
+        if (ai.blocked && !validateOnly && !runsWithoutAi(o.agentId, o.targets)) throw new Error(ai.blocked);
         // Preflight (preflight/requirements.ts): what this run needs, checked before any AI call. On a runner platform this is the server's
         // part; the runner checks its browser and the addresses before its engine starts (explore-child.ts). Blocked: nothing runs, no AI is used.
         // A runner that dropped for a moment gets its reconnect grace first (preflight/runner-grace.ts); past it, the checks say so.
@@ -582,7 +600,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         }
         // Hard sign-ins: a saved sign-in is checked first ("Still signed in?"); a stale one stops the run before any test is touched.
         // Tests and exploration then start signed in, and email steps read the project's test mailbox (hard-signin-service.ts).
-        const signIn: JobSignIn = o.mode === "environment" ? {} : await prepareJobSignIn(ctx, repo.db, config, job.projectId, app.url);
+        const signIn: JobSignIn = await prepareJobSignIn(ctx, repo.db, config, job.projectId, app.url, { mailOnly: o.mode === "environment" });
         if (signIn.stop) {
             ctx.emit({ stage: "orchestration", kind: "sign_in_expired", level: "error", message: signIn.stop });
             await finish("FAILED", signIn.stop);
@@ -876,8 +894,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 if (cancelled) {
                     // A cancel is not a verdict on any test: the ones that did not get to run go back to what they were (status, reason, history).
                     await sink.restoreInterrupted();
-                    repo.setJobStatus(job.id, "FAILED", sink.mask(msg));
-                    const facts = cancelSummary(repo.getJob(job.id) ?? { ...job, status: "FAILED", error: msg });
+                    // Told before finish() sets the status: a live view stops reading at the status (stream/core.ts).
+                    const facts = cancelSummary({ ...(repo.getJob(job.id) ?? job), status: "FAILED", error: msg });
                     if (facts) emit({ stage: "orchestration", kind: "cancel_summary", message: facts.note, data: { planned: facts.planned, ran: facts.ran, notRun: facts.notRun } });
                 } else if (validateOnly && err instanceof RunnerAgentError) {
                     // The runner, not a test, failed (it stopped answering, could not start, refused): no test gets a verdict from that.
@@ -892,7 +910,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 // The stage that was going failed with the run: a finished run never shows a stage as still running (sheet 34.3, 35.4).
                 if (!cancelled && repo.ownsJob(job.id, owner)) for (const ph of PHASES) if (repo.getJob(job.id)?.progress[ph] === "running") repo.setPhase(job.id, ph, "failed");
                 // A failed run's AI calls are still spent: its tokens are kept on the job, as a finished run's are (MM-LIVE B11).
-                if (llm.usage.inputTokens || llm.usage.outputTokens) await sink.counters({ llmInputTokens: llm.usage.inputTokens, llmOutputTokens: llm.usage.outputTokens });
+                const used = jl?.llm.usage;
+                if (used && (used.inputTokens || used.outputTokens)) await sink.counters({ llmInputTokens: used.inputTokens, llmOutputTokens: used.outputTokens });
             }
             await finish("FAILED", msg);
         }
@@ -902,10 +921,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         clearTimeout(deadline);
         // Nothing about the Explorer view outlives its job.
         frameHub.drop(job.id);
-        meter?.finish();
-        // What the AI response cache did for this job: lookups, hits, misses, answers not kept and why (llm-response-cache.ts).
-        const cacheSummary = responseCache?.summary();
-        if (cacheSummary) llmEmit(cacheSummary);
+        jl?.meter?.finish();
         // Writes still waiting (a lease lost, an early return) are stored before the finished-job hook reads the job.
         await sink.writes.flush();
         // Each execution names the test version it ran (review-store.ts).
@@ -1025,23 +1041,24 @@ async function noteRunForMemory(
 
 /**
  * What an exploration starts from (Phase 1 §6): the pages and captured calls any member's runs recorded in the project's shared knowledge
- * (knowledge-store.ts) for this site and the sign-in this run uses. A project with no rows yet reuses its latest model, as before. Every
+ * (knowledge-store.ts) for this site and the sign-in this run uses; with no rows (never written, or forgotten) it starts from scratch. Every
  * agent's run reads the same structure; its own checks (axe, timings, viewports, access checks) still run fresh in the engine. A run that
  * crawls the site first takes the discovery claim (knowledge-claim.ts): a second one waits for the first, then reuses what it recorded.
  */
 async function knownRequestOf(repo: Repo, job: JobRow, app: { url: string; credentials?: { username?: string } }, x: { fromPlan: boolean; savedSession: boolean; signal: AbortSignal; emit: (e: EngineEvent) => void }): Promise<Pick<GenerationRequest, "knownPages" | "knownApis">> {
     const o = job.options;
-    // A phone-only project may have no address: no site knowledge to read or claim, only the fallback below.
+    // A phone-only project may have no address: no site knowledge to read or claim.
     const origin = app.url ? new URL(app.url).origin : "";
     const username = app.credentials?.username;
     const access = accessContextOf(job.projectId, { signedIn: x.savedSession || !!username, ...(username ? { username } : {}), savedSession: x.savedSession });
     if (origin && !x.fromPlan && o.targets?.includes("web")) await claimDiscovery(repo.db.sql, { projectId: job.projectId, key: discoveryClaimKey(origin, access), jobId: job.id, signal: x.signal, emit: x.emit });
     const knowledge = new KnowledgeStore(repo.db.sql);
-    // Today's fallback only while the project has no knowledge at all: rows of another sign-in are never stood in for by the model.
+    // The API-only fallback only while the project has no knowledge at all: rows of another sign-in are never stood in for by the model.
     const empty = async () => !(await knowledge.any(job.projectId));
     const out: Pick<GenerationRequest, "knownPages" | "knownApis"> = {};
     if (!x.fromPlan && !o.resumeFrom && !o.fullExploration && o.useMemory !== false && !o.understandingBaseline) {
-        const knownPages = (await knowledge.knownPages(job.projectId, origin, access)) ?? ((await empty()) ? knownPagesOf(repo.getLatestCrawledAppModel(job.projectId)) : undefined);
+        // No fallback to the latest model: after "Forget what we learned" it would bring back the forgotten pages and their probe results.
+        const knownPages = await knowledge.knownPages(job.projectId, origin, access);
         if (knownPages) out.knownPages = knownPages;
         // N2: the stored pages this run does not take as they were, and why (a refresh someone asked for is told apart from age or a new reader).
         const stale = origin ? await knowledge.staleOf(job.projectId, origin, access) : undefined;

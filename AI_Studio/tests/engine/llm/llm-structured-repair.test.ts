@@ -62,14 +62,21 @@ describe("structured answers made usable without a re-ask", () => {
 });
 
 describe("the re-ask when nothing can be used", () => {
-    it("asks a cut-off answer again for a shorter one", async () => {
+    it("asks a cut-off answer again for a shorter one; for fewer items only when the caller can do with fewer", async () => {
         const prompts: string[] = [];
-        const c = client([reply('{"items":[{"id":1,"na', "length"), reply(JSON.stringify(good))], prompts);
-        expect(await c.object({ system: "s", prompt: "p", schema })).toEqual(good);
+        const cutOff = () => reply('{"items":[{"id":1,"na', "length");
+        const c = client([cutOff(), reply(JSON.stringify(good)), cutOff(), reply(JSON.stringify(good)), cutOff(), reply(JSON.stringify(good))], prompts);
+        expect(await c.object({ system: "s", prompt: "p", schema, items: { key: "items" } })).toEqual(good);
         expect(prompts).toHaveLength(2);
         expect(prompts[1]).toContain("it was cut off before the end (too long)");
         expect(prompts[1]).toContain("at most half as many items");
         expect(c.usage.repairs).toBe(1);
+        // Not a list of independent items, or one whose every item is needed: asked again, never for fewer items.
+        await c.object({ system: "s", prompt: "p", schema });
+        await c.object({ system: "s", prompt: "p", schema, items: { key: "items", allNeeded: true } });
+        expect(prompts[3]).toContain("it was cut off before the end (too long)");
+        expect(prompts[3]).not.toContain("half as many");
+        expect(prompts[5]).not.toContain("half as many");
     });
 
     it("names the zod path for an off-schema answer, and does not ask for a shorter one", async () => {

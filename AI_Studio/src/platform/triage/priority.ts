@@ -28,6 +28,8 @@ export const BANDS: { min: number; priority: Priority }[] = [
 
 /** The AI's severity, priority and category count only at this confidence or above. */
 export const AI_MIN_CONFIDENCE = 50;
+/** An AI impact flag, or an AI security label, makes a bug Critical only at this confidence or above (owner). */
+export const AI_CRITICAL_CONFIDENCE = 80;
 
 export const CONFIDENCE_START = 50;
 export const CONFIDENCE_MISSING_EACH = -10;
@@ -107,7 +109,7 @@ function severityOf(f: PriorityFacts) {
     // The filed category; when the bug has none, the AI's confident classification.
     const category = f.category ?? confidentAiCategory(f);
     const filedAs = f.category ? "filed as" : "classified by the AI as";
-    const filedSecurity = category === "security";
+    const filedSecurity = f.category ? f.category === "security" : category === "security" && f.aiCategory!.confidence >= AI_CRITICAL_CONFIDENCE;
     const crash = category === "crash" || category === "app_freeze";
     const security = filedSecurity || securityFlag !== null;
     const blocks = blockFlag !== null;

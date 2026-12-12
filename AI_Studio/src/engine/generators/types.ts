@@ -14,6 +14,8 @@ export interface RenderContext {
     dataSets?: Record<string, import("../testdata/dataset.js").DataSet>;
     /** DELETE operations the API description knows (templates such as /things/{id}): what data-changing API tests may use to remove the records they create (see ../cleanup/helper.ts). */
     deleteOps?: string[];
+    /** This run's tag: a web spec with generated data (testData.runTag) types it in place of the stored one, so a sign-up or "create" test makes a new record each run. Unset: the stored tag. */
+    runTag?: string;
     /** The project's object repository (shared locators). A spec whose steps refer to an element is resolved against it before rendering; see ../locators/refs.ts. */
     objects?: import("../locators/refs.js").ObjectIndex;
     /** The project's reusable steps. A `useBlock` step is replaced by the block's steps before rendering (see ../blocks/expand.ts); generators never see one. */

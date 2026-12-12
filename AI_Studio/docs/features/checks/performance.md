@@ -27,7 +27,7 @@ page size and request count → always *low*. With a custom budget, "poor" is 1.
 ## API response times
 The same agent also times up to **8 safe GET endpoints** of the API: endpoints that can be called with what the description
 or the observed traffic provides (no path parameter without an example; never POST, PUT, PATCH or DELETE). For each one the test sends
-**one warm-up request (not counted) and then 10 measured requests, strictly one after another**, and compares the 95th percentile with a budget
+**one warm-up request (not counted) and then 20 measured requests, strictly one after another**, and compares the 95th percentile with a budget
 (default **1 s**). This is a latency check, **not load testing**: an endpoint never receives two requests at once from a test, and the check
 **stops at once** if the endpoint answers HTTP 429 (rate limited, reported as *low*: "could not be measured") or 5xx (reported as *high*).
 Different endpoints may be checked at the same time.
@@ -35,7 +35,9 @@ Different endpoints may be checked at the same time.
 Severity: over budget by less than 1.5× → low; 1.5× or more → medium; 3× or more → high. The typical (median), 95th-percentile and slowest
 times are recorded for every run, also when within budget, and shown in a *Response speed* card on the test page.
 
-Budget overrides use the same field as page speed: `p95:500 p50:200 max:2000 runs:15` (runs between 3 and 30). In an imported spec, a request step followed by
+Budget overrides use the same field as page speed: `p95:500 p50:200 max:2000 runs:25` (runs between 3 and 30). With fewer than 20 runs
+there is no 95th percentile (it would be the single slowest answer): the check reports the slowest and the typical time instead,
+rates the severity by the typical one, and records no 95th-percentile value. In an imported spec, a request step followed by
 `{ "action": "assertResponse", "check": "latency", "expected": "p95:500" }` repeats that request.
 
 ## Seeing the results

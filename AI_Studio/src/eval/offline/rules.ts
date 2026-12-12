@@ -87,16 +87,26 @@ export async function judge(c: RuleCase): Promise<string | undefined> {
             evaluate: async () => c.dom,
             $$eval: async () => Object.keys(c.links ?? {}).map((raw) => ({ raw, href: new URL(raw, url).href })),
             request: {
-                head: async (u: string) => ({ status: () => c.links?.[new URL(u).pathname] ?? 200 }),
-                get: async (u: string) => ({ status: () => c.links?.[new URL(u).pathname] ?? 200 }),
+                head: async (u: string) => ({ status: () => c.links?.[new URL(u).pathname] ?? 200, headers: () => ({}) }),
+                get: async (u: string) => ({ status: () => c.links?.[new URL(u).pathname] ?? 200, headers: () => ({}) }),
             },
         };
-        const collector = { origin: new URL(url).origin, errors: [], failed: [], insecure: [], ...c.collector };
-        return failure(() => loadHealthRuntime().healthAssert(page as never, collector as never, c.check as HealthCheck));
+        // The real collector (on a page that sends no events), holding what the case says it saw; an error that names no script is the page's own.
+        const rt = loadHealthRuntime();
+        const collector = rt.installHealthCollector({ on: noop } as never, new URL(url).origin);
+        Object.assign(collector, c.collector, { errors: (c.collector?.errors ?? []).map((e) => ({ scripts: [], ...(e as object) })) });
+        return failure(() => rt.healthAssert(page as never, collector, c.check as HealthCheck));
     }
     if (c.agent === "performance") {
         let n = 0;
-        const load = { addInitScript: noop, goto: noop, waitForLoadState: noop, waitForTimeout: noop, close: noop, evaluate: async () => c.runs![n++ % c.runs!.length] };
+        let finished: (r: unknown) => void = () => undefined;
+        // The page's bytes and requests come from the browser's network events: the case's weight as the first of its requests.
+        const goto = async () => {
+            const run = c.runs![n % c.runs!.length]!;
+            for (let i = 0; i < (run.requests ?? 0); i++) finished({ sizes: async () => ({ responseBodySize: i === 0 ? (run.weight ?? 0) : 0, responseHeadersSize: 0 }) });
+        };
+        const on = (event: string, fn: (r: unknown) => void) => void (event === "requestfinished" && (finished = fn));
+        const load = { addInitScript: noop, goto, on, waitForLoadState: noop, waitForTimeout: noop, close: noop, evaluate: async () => c.runs![n++ % c.runs!.length] };
         const context = { browser: () => null, newPage: async () => load };
         const page = { url: () => "https://shop.test/", context: () => context, viewportSize: () => null };
         return failure(() => loadPerfRuntime().pageSpeedAssert(page as never, c.spec));

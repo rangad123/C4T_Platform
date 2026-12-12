@@ -10,7 +10,7 @@ import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { cited, clip, counted, explored, firstLine, ids, listed } from "./util.js";
 
-const KIND: Record<HealthCheck, { title: string; impact: string }> = {
+export const KIND: Record<HealthCheck, { title: string; impact: string }> = {
     noBrokenLinks: { title: "Broken links", impact: "Visitors who follow these links land on an error page instead of what they clicked for." },
     noConsoleErrors: { title: "Script errors", impact: "A script stopped with an error; what it drives on the page (buttons, forms, content) may not work for visitors." },
     noFailedRequests: { title: "Failed requests", impact: "The page asked the server for something and got an error; the part of the page that needs it may be missing or stale." },
@@ -92,11 +92,37 @@ function kindFinding(check: HealthCheck, hits: Array<{ p: UxPage; c: UxCheck }>,
     };
 }
 
+/** The AI screen review's notes on one page, as the low-confidence finding the composer's floor also holds (same id). */
+function visualFinding(p: UxPage, ev: EvidenceIndex): ReportFinding {
+    const notes = p.visual!.notes;
+    const refs = ids(shotRef(ev, p));
+    return {
+        id: `ux-visual:${p.path}`,
+        title: `${p.path}: the AI screen review asks a person to look`,
+        severity: SEVERITIES.find((s) => notes.some((n) => n.severity === s)) ?? null,
+        severityBasis: null,
+        impact: null,
+        confidence: "low",
+        confidenceBasis: "An AI model's reading of one screenshot; not checked by rules.",
+        verified: false,
+        stateLabel: null,
+        affected: [p.path],
+        claims: notes.map((n) => claim("hypothesis", n.text, refs, "ai", "an AI screen review of the screenshot; a person decides")),
+        recommendation: null,
+        reproduction: null,
+        steps: [],
+        evidence: refs,
+    };
+}
+
 export const uxSections: AgentSectionBuilder<UxOutcome> = {
     objective: (o) =>
         `Open each page as a visitor would and check for broken links, script errors, failed requests, insecure content and missing page basics${o.visualReview ? ", and have an AI review each screen for visible problems" : ""}.`,
     sections: (o, ev) => [problems(o, ev), visual(o, ev)].filter((s): s is ReportSection => s !== null),
-    findings: (o, ev) => byKind(o).map(({ check, hits }) => kindFinding(check, hits, ev)).sort((a, b) => (a.severity ? SEVERITIES.indexOf(a.severity) : 9) - (b.severity ? SEVERITIES.indexOf(b.severity) : 9)),
+    findings: (o, ev) => [
+        ...byKind(o).map(({ check, hits }) => kindFinding(check, hits, ev)).sort((a, b) => (a.severity ? SEVERITIES.indexOf(a.severity) : 9) - (b.severity ? SEVERITIES.indexOf(b.severity) : 9)),
+        ...o.pages.filter((p) => p.visual?.state === "please-look" && p.visual.notes.length).map((p) => visualFinding(p, ev)),
+    ],
     limitations: (o, ev) => {
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not checked: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 160) || "no result yet"}.`, ids(pageRef(ev, p), shotRef(ev, p))));

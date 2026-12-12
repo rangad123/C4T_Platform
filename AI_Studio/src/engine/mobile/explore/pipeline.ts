@@ -21,9 +21,9 @@ import { buildCandidates } from "./candidates.js";
 import { explore, ModelBudget } from "./explorer.js";
 import { buildPlan, chooseIdeas, ideaScenarios, phoneIdeaCap } from "./planner.js";
 import { appNameOf } from "./spec-builder.js";
-import { DEFAULT_LIMITS, depthLimits, FAMILY_LABEL, type ExploreCoverage, type PhonePlan } from "./types.js";
+import { DEFAULT_LIMITS, depthLimits, FAMILY_LABEL, type ExploreCoverage, type MobileAppModel, type PhonePlan } from "./types.js";
 import { depthOf } from "../phone-settings.js";
-import { QualityCollector } from "../quality/explore.js";
+import { AppStartCrash, QualityCollector } from "../quality/explore.js";
 import { createQualityTests, qualityWarnings } from "../quality/create.js";
 
 export const NEEDS_MODEL = "Phone exploration needs the AI model. Set it up in Settings, then explore again.";
@@ -87,7 +87,7 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
         const budget = new ModelBudget(limits.maxModelCalls);
         // Phone quality checks (mobile/quality): crashes and freezes, cold start time, accessibility of each new screen.
         const quality = new QualityCollector({ ctx, session, ...(req.mobile?.startupBudgetMs !== undefined ? { budgetMs: req.mobile.startupBudgetMs } : {}) });
-        let found;
+        let found: MobileAppModel;
         try {
             found = await explore(
                 {
@@ -104,7 +104,9 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
             );
         } catch (e) {
             if (e instanceof LlmNotConfiguredError) throw new Error(NEEDS_MODEL);
-            throw e;
+            if (!(e instanceof AppStartCrash)) throw e;
+            // The app crashed each time it was opened: nothing was explored, and the plan keeps the crash as a check test that starts the app.
+            found = { appPackage, start: "", screens: [], edges: [], submits: [], signInNeeded: false, signedIn: false, skipped: [], stats: { actions: 0, modelCalls: budget.used, durationMs: 0, stoppedBecause: "The app crashed each time it was opened", stop: "app-closed" } };
         } finally {
             await session.close().catch(() => undefined);
         }

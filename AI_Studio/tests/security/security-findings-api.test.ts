@@ -14,6 +14,7 @@ import { loadConfig } from "../../src/config.js";
 import { evaluateSecurity, type SecurityCall, type SecurityCheck } from "../../src/engine/security/checks.js";
 import { bootstrap, type Platform } from "../../src/platform/bootstrap.js";
 import { buildServer } from "../../src/platform/server.js";
+import { ProjectAccessStore } from "../../src/platform/auth/project-access-store.js";
 import { UserStore } from "../../src/platform/auth/user-store.js";
 import { fromCheckFailure, ingest, type RawResult } from "../../src/security/findings/ingest.js";
 import { securityStoreFor, type SecurityStore } from "../../src/security/store.js";
@@ -176,6 +177,19 @@ describe("findings", () => {
         expect((await call("POST", `${API}/applications/${appId}/findings?projectId=${otherProjectId}`, body, editorToken)).status).toBe(404);
         expect((await call("POST", `${API}/applications/${appId}/findings`, { ...body, severity: "huge" }, editorToken)).status).toBe(400);
         expect((await call("POST", `${API}/applications/${appId}/findings`, { ...body, validation: "accepted-risk", comment: "x" }, editorToken)).status).toBe(403);
+    });
+
+    it("accepting a risk follows the role inside the project, not the platform role", async () => {
+        // Bob is a platform owner whom People settings limit to this project as an editor.
+        const users = new UserStore(platform.db);
+        const bob = users.create({ email: "bob@example.com", name: "Bob", role: "owner" });
+        new ProjectAccessStore(platform.db).set(bob.id, { mode: "only", projects: [{ projectId, role: "editor" }] });
+        const bobToken = users.createToken(bob.id, { name: "t", role: "owner" }).token;
+        const f = (await call("GET", `${API}/projects/${projectId}/findings`)).body.findings.find((x: { validation: string }) => x.validation === "probable");
+        expect(f).toBeTruthy();
+        expect((await call("PATCH", `${API}/findings/${f.id}`, { validation: "accepted-risk", comment: "Business decision" }, bobToken)).status).toBe(403);
+        const manual = { title: "Hand entered", category: "configuration", severity: "low", location: "http://shop.test/", description: "d", impact: "i", remediation: "r", validation: "accepted-risk", comment: "x" };
+        expect((await call("POST", `${API}/applications/${appId}/findings`, manual, bobToken)).status).toBe(403);
     });
 
     it("overview: the numbers and the written risk rules", async () => {

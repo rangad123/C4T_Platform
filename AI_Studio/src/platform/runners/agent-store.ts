@@ -1079,7 +1079,11 @@ export class AgentStore {
         });
     }
 
-    /** Record the agent's result. Accepted once, and only from the claiming agent. `attemptId`: the attempt it is for (protocol 2), kept so a repeat is recognised. */
+    /**
+     * Record the agent's result. Accepted once, and only from the claiming agent. `attemptId`: the attempt it is for (protocol 2), kept so a
+     * repeat is recognised. Also a late result for that attempt once the sweep put the task back in the queue (its runner was offline past
+     * the lease before it could post it), while no runner took it again, from a runner of the task's owner.
+     */
     finish(taskId: string, agentId: string, outcome: { status: "done" | "failed"; resultEnc?: string; error?: string; attemptId?: string }): boolean {
         const task = this.getTask(taskId);
         const status: TaskStatus = task?.cancelRequested ? "cancelled" : outcome.status;
@@ -1088,19 +1092,24 @@ export class AgentStore {
         const ok =
             Number(
                 this.db.run(
-                    "UPDATE agent_tasks SET status = ?, result_enc = ?, error = ?, finished_ms = ?, lease_until = NULL, phase = ?, phase_ms = ?, result_attempt_id = COALESCE(?, attempt_id) WHERE id = ? AND agent_id = ? AND status = 'running'",
-                    status, outcome.resultEnc ?? null, outcome.error ?? null, now, phase, now, outcome.attemptId ?? null, taskId, agentId,
+                    `UPDATE agent_tasks SET status = ?, result_enc = ?, error = ?, finished_ms = ?, lease_until = NULL, phase = ?, phase_ms = ?, result_attempt_id = COALESCE(?, attempt_id), agent_id = ?
+                      WHERE id = ? AND ((agent_id = ? AND status = 'running')
+                        OR (status = 'queued' AND attempt_id = ? AND EXISTS (SELECT 1 FROM agents a JOIN agent_tokens k ON k.id = a.token_id WHERE a.id = ? AND k.owner_id = agent_tasks.owner_id)))`,
+                    status, outcome.resultEnc ?? null, outcome.error ?? null, now, phase, now, outcome.attemptId ?? null, agentId, taskId, agentId, outcome.attemptId ?? null, agentId,
                 ).changes,
             ) === 1;
         if (ok) this.db.run("DELETE FROM device_reservations WHERE task_id = ?", taskId);
         return ok;
     }
 
-    /** The platform gave the task up (job cancelled, no agent): queued ends now; a running one is stopped through the agent's next heartbeat. */
-    requestCancel(taskId: string): void {
+    /**
+     * The platform gave the task up (job cancelled, no agent): queued ends now; a running one is stopped through the agent's next heartbeat.
+     * `done`: a finished one is marked too, so its stored result is never picked up again (an exploration whose saved tests were removed).
+     */
+    requestCancel(taskId: string, o: { done?: boolean } = {}): void {
         const now = this.clock();
         this.db.run("UPDATE agent_tasks SET status = 'cancelled', finished_ms = ?, phase = 'cancelled', phase_ms = ? WHERE id = ? AND status = 'queued'", now, now, taskId);
-        this.db.run("UPDATE agent_tasks SET cancel_requested = 1 WHERE id = ? AND status = 'running'", taskId);
+        this.db.run(`UPDATE agent_tasks SET cancel_requested = 1 WHERE id = ? AND status ${o.done ? "IN ('running','done')" : "= 'running'"}`, taskId);
     }
 
     /** The executor stopped waiting for a task (failure on the platform side). `phase`: why, for the run's details (failed, timed out, rejected by every runner). */

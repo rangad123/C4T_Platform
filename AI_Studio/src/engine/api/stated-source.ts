@@ -29,6 +29,19 @@ const REPEAT_ADDS =
     /\b(?:adds? to|increases?|increments?|updates?|merges?|replaces?)\b[^.;]{0,60}\bif (?:it(?: is|'s)? |one is )?already\b|\balready (?:in|exists?|there)\b[^.;]{0,60}\b(?:adds? to|increases?|increments?|updates?|merges?)\b|\b(?:creates? or updates?|upserts?)\b/i;
 export const repeatAdds = (text: string | undefined): boolean => REPEAT_ADDS.test(text ?? "");
 
+/** A 409 description about a duplicate or something that already exists ("Email already used"), not another refusal (stock, funds). */
+const DUPLICATE = /\b(?:already|(?<!\bnot |n't |\bno longer )exists?|duplicates?|duplicated|taken|in use|unique)\b/i;
+/** A summary saying the write acts only once: "Pay a placed order (once)", "once per account". */
+const ONCE = /\((?:only )?once\)|\b(?:only|at most) once\b|\bonce (?:only|per|for each|each)\b/i;
+/**
+ * Whether the document says a repeat of this write is refused with its 409 (owner 2026-12-11): the 409 is about a duplicate, or the
+ * summary says the write acts once; never when the document says a repeat adds to what is there (the cart's "adds to the line").
+ */
+export function refusesRepeat(ep: Pick<ApiEndpointModel, "summary" | "spec">): boolean {
+    const conflict = ep.spec?.responses.find((r) => r.status === "409");
+    return Boolean(conflict && (DUPLICATE.test(conflict.description ?? "") || ONCE.test(ep.summary ?? "")) && !repeatAdds(ep.summary));
+}
+
 /** Which standard rule a check proves, read from the check itself (and, for read-back, the test's `readback` tag). */
 function standardRule(step: Record<string, unknown>, tags: readonly string[], afterParallel: boolean): string | undefined {
     if (step.action === "assert" && step.check === "accessDenied" && typeof step.expected === "string") {

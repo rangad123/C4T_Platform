@@ -31,6 +31,22 @@ function trivialWebAssertion(s: Step): boolean {
     return false;
 }
 
+/**
+ * A value check of a field against what the test itself typed into it, with no page load in between: the field keeps what was typed
+ * whatever the app did, so it proves nothing. After a navigate the field is filled again by the app, which is a real check.
+ */
+export function checksTypedValue(steps: readonly Step[], at: number): boolean {
+    const check = steps[at];
+    if (check?.action !== "assert" || check.check !== "value" || !check.locator) return false;
+    const where = JSON.stringify(check.locator);
+    for (let i = at - 1; i >= 0; i--) {
+        const s = steps[i]!;
+        if (s.action === "navigate") return false;
+        if (s.action === "fill" && JSON.stringify(s.locator) === where) return s.value === String(check.expected ?? "");
+    }
+    return false;
+}
+
 const isSuccessStatus = (s: Step) =>
     s.action === "assertResponse" &&
     ((s.check === "statusClass" && String(s.expected ?? "").startsWith("2")) || (s.check === "status" && Number(s.expected) >= 200 && Number(s.expected) < 300) || s.check === "statusBelow");
@@ -59,6 +75,8 @@ export function assessQuality(spec: Checked): Quality {
     const firstInteraction = spec.steps.findIndex((s) => INTERACTIONS.has(s.action));
     if (firstInteraction >= 0 && assertions.length > 0 && !spec.steps.slice(firstInteraction + 1).some(isAssertion)) {
         reasons.push("The checks all happen before the first click or entry, so the result of those actions is never verified.");
+    } else if (firstInteraction >= 0 && assertions.length > 0 && spec.steps.every((s, i) => i <= firstInteraction || !isAssertion(s) || checksTypedValue(spec.steps, i))) {
+        reasons.push("After the first click or entry it only checks what the test typed, which the field keeps whether or not the action worked.");
     }
     return { level: reasons.length ? "weak" : "good", reasons };
 }

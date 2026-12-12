@@ -167,7 +167,8 @@ export function installRunnerOnly(p: Platform, agents: AgentService): void {
         // A graceful restart hands an exploration over: its task keeps running and the next attempt picks it up (explore-dispatch.ts). Not after a
         // crash, not when the job is given up, and not for an agent run (agent-run.ts never resumes one): then its task is stopped first.
         const keepExplore = o.handedOver && !o.giveUp && p.repo.getJob(jobId)?.options.mode !== "agent";
-        if (!keepExplore) for (const t of agents.store.tasksOfJob(jobId)) if (t.adapterId === EXPLORE_ADAPTER_ID && (t.status === "queued" || t.status === "running")) agents.store.requestCancel(t.id);
+        // After a crash a finished one is not picked up either: the re-queue removes the tests it saved (repo.ts reclaimStaleJobs).
+        if (!keepExplore) for (const t of agents.store.tasksOfJob(jobId)) if (t.adapterId === EXPLORE_ADAPTER_ID) agents.store.requestCancel(t.id, { done: !o.handedOver });
         const live = agents.store.tasksOfJob(jobId).filter((t) => t.adapterId !== EXPLORE_ADAPTER_ID).filter((t) => t.status === "queued" || (t.status === "running" && !t.cancelRequested));
         // The next attempt picks up a runner task that is still alive, or one whose result is stored (agent-services.ts RemoteExecutor), so
         // the runner's work is neither lost nor done twice. Not when the job is given up, or no longer goes to a runner.

@@ -17,6 +17,7 @@
  * make, because each needs a stated expectation or a workflow the engine wrote.
  */
 import type { ProbeHttp } from "../api/probes.js";
+import { DANGEROUS } from "../discovery/crawler.js";
 import type { DraftSpec } from "../api/test-specs.js";
 import type { Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
@@ -26,6 +27,11 @@ import type { CapturedCall } from "../web/correlation.js";
 export const RATE_LIMIT_MAX_ATTEMPTS = 7;
 /** The marker attribute a stored-injection payload carries; a page element with it means the input became markup. */
 export const INJECTION_MARKER = "data-c4t-probe";
+/**
+ * The harmless event handler the marker element also carries. Only an element that kept it counts: a sanitizer (DOMPurify's defaults keep
+ * `<i>` and data-* attributes) strips handlers, which is the correct defence, while raw markup keeps them.
+ */
+const INJECTION_HANDLER = "onmouseover";
 const INJECTION_FIELDS_MAX = 3;
 const SENSITIVE_SPECS_MAX = 4;
 /** At most this many answers the Security agent reads for the sensitive-field check. */
@@ -56,14 +62,17 @@ export interface SensitiveHit {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The dotted paths of credential-like fields with a value (a non-empty string or a number; null, "" and false hold nothing). */
+/** An app's own placeholder for a secret it did not send ("********"). AI Studio's own capture mask ("[hidden]") still counts: a real value was there. */
+const PLACEHOLDER = /^[*•·xX.\-]{3,}$/;
+
+/** The dotted paths of credential-like fields with a value (a non-empty string or a number; null, "", false and a placeholder hold nothing). */
 function credentialFields(v: unknown, at: string, out: string[], depth = 0): void {
     if (out.length >= 10 || depth > 8) return;
     if (Array.isArray(v)) return v.slice(0, 20).forEach((x, i) => credentialFields(x, at ? `${at}.${i}` : String(i), out, depth + 1));
     if (!isRecord(v)) return;
     for (const [k, x] of Object.entries(v)) {
         const here = at ? `${at}.${k}` : k;
-        const held = (typeof x === "string" && x.trim() !== "") || typeof x === "number";
+        const held = (typeof x === "string" && x.trim() !== "" && !PLACEHOLDER.test(x.trim())) || typeof x === "number";
         if (held && (CREDENTIAL_NAMES.has(k.toLowerCase().replace(/[-_.]/g, "")) || (typeof x === "string" && CREDENTIAL_VALUE.test(x)))) out.push(here);
         else credentialFields(x, here, out, depth + 1);
     }
@@ -92,16 +101,15 @@ export function sensitiveFields(calls: readonly CapturedCall[]): SensitiveHit[] 
     return [...hits.values()];
 }
 
-const SIGN_OUT = /(^|\/)(log-?out|sign-?out|log-?off)(\/|$)/i;
 const PEOPLE = /user|account|profile|member|people|person|customer|staff|admin|(^|\/)me(\/|$)/i;
 
 /**
  * The Security agent writes no test, so nothing was captured: it reads the answers itself, signed in as the project's account. GET only,
  * one at a time, at most `max` paths, those about people first (where a password field turns up); never a sign-out address, which would
- * end the session. The bodies stay in memory: only the names of the fields that held a secret go into a test.
+ * end the session, or one that changes data on a GET (the crawler's DANGEROUS: a plain list such as /purchases is read). The bodies stay in memory: only the names of the fields that held a secret go into a test.
  */
 export async function readAnswers(http: Pick<ProbeHttp, "send">, paths: readonly string[], max = SENSITIVE_READS_MAX): Promise<CapturedCall[]> {
-    const safe = [...new Set(paths)].filter((p) => !SIGN_OUT.test(p.split(/[?#]/)[0]!));
+    const safe = [...new Set(paths)].filter((p) => !DANGEROUS.test(p.split("#")[0]!));
     const out: CapturedCall[] = [];
     for (const path of [...safe.filter((p) => PEOPLE.test(p)), ...safe.filter((p) => !PEOPLE.test(p))].slice(0, max)) {
         const a = await http.send("GET", path).catch(() => undefined);
@@ -147,13 +155,18 @@ export function sensitiveFieldSpecs(hits: readonly SensitiveHit[], reqs: readonl
 
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 
-/** A stated sign-in limit: "after 5 failed sign-ins ... refused / 429". Undefined when no requirement states one with a number. */
-export function statedSignInLimit(reqs: readonly StatedRequirement[]): { req: StatedRequirement; fails: number; status: number; rightPassword: boolean } | undefined {
+/**
+ * A stated sign-in limit: "after 5 failed sign-ins ... refused / 429", with the refusal status when the requirement names one. Undefined when
+ * no requirement states a limit with a number.
+ */
+export function statedSignInLimit(reqs: readonly StatedRequirement[]): { req: StatedRequirement; fails: number; status?: number } | undefined {
     for (const req of reqs) {
         const m = /\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:\w+\s+){0,2}?(?:failed|wrong|unsuccessful|incorrect|invalid)\s+(?:sign-?ins?|log-?ins?|logins?|sign-in attempts?|login attempts?|attempts?|passwords?)\b/i.exec(req.text);
         if (!m || !/\b(refused|blocked|locked|429|rejected|denied|too many)\b/i.test(req.text)) continue;
         const fails = /^\d+$/.test(m[1]!) ? Number(m[1]) : WORDS[m[1]!.toLowerCase()]!;
-        if (fails >= 1) return { req, fails, status: /\b423\b/.test(req.text) ? 423 : 429, rightPassword: /even with the (right|correct|valid) password/i.test(req.text) };
+        // A lock or rate-limit status wins; a 401/403 counts only after the limit ("wrong password: 401; after 5 ... 423" means 423).
+        const status = (/\b(42[39])\b/.exec(req.text) ?? /\b(40[13])\b/.exec(req.text.slice(m.index)))?.[1];
+        if (fails >= 1) return { req, fails, ...(status ? { status: Number(status) } : {}) };
     }
     return undefined;
 }
@@ -209,24 +222,29 @@ export function rateLimitSpec(input: {
     const inPw = Object.keys(inProps).find((k) => /pass/i.test(k)) ?? pwField;
     const login = (password: string) => ({ [inId]: body[idField]!, [inPw]: password });
     const wrong = "Wrong-{{unique}}-x";
+    // The last attempt uses the right password: a lockout or a rate limit refuses it, an app with no limit lets it in. A wrong one is
+    // refused either way, so it could not tell the two apart.
+    const refused = stated.status ? `HTTP ${stated.status}` : "an HTTP 4xx answer";
     const steps: Step[] = [
         { action: "request", method: "POST", path: signUp.path, body, auth: "none", description: "Make a fresh account for this check (no shared test account is ever locked)" },
         { action: "assertResponse", check: "statusClass", expected: 2, description: "The fresh account is made" },
         ...Array.from({ length: stated.fails }, (_, i): Step => ({ action: "request", method: "POST", path: signIn.path, body: login(wrong), auth: "none", description: `Failed sign-in ${i + 1} of ${stated.fails}` })),
-        { action: "request", method: "POST", path: signIn.path, body: login(stated.rightPassword ? body[pwField]! : wrong), auth: "none", description: `Sign-in attempt ${attempts}${stated.rightPassword ? ", with the right password" : ""}` },
-        { action: "assertResponse", check: "status", expected: stated.status, source: stated.req.id, description: `After ${stated.fails} failed sign-ins the next one is refused (requirement ${stated.req.id})` },
+        { action: "request", method: "POST", path: signIn.path, body: login(body[pwField]!), auth: "none", description: `Sign-in attempt ${attempts}, with the right password` },
+        stated.status
+            ? { action: "assertResponse", check: "status", expected: stated.status, source: stated.req.id, description: `After ${stated.fails} failed sign-ins the next one is refused (requirement ${stated.req.id})` }
+            : { action: "assertResponse", check: "statusClass", expected: 4, source: stated.req.id, description: `After ${stated.fails} failed sign-ins the next one is refused (requirement ${stated.req.id})` },
     ];
     return {
         spec: {
             title: `Sign-in is limited after ${stated.fails} failed attempts`,
-            description: `A fresh account is made, then signed in to ${stated.fails} times with a wrong password and once more${stated.rightPassword ? " with the right one" : ""}: ${attempts} attempts in all. Requirement ${stated.req.id} says the last is refused (HTTP ${stated.status}). Fails when it is not, so passwords can be guessed without limit.`,
+            description: `A fresh account is made, then signed in to ${stated.fails} times with a wrong password and once more with the right one: ${attempts} attempts in all. Requirement ${stated.req.id} says the last is refused (${refused}). Fails when it is not, so passwords can be guessed without limit.`,
             kind: "api",
             category: "Security",
             type: "security",
             priority: "high",
             preconditions: ["The app lets anyone create an account", "Data changes are allowed in this environment"],
             steps,
-            expectedResults: [`After ${stated.fails} failed sign-ins, the next sign-in is refused with HTTP ${stated.status} (requirement ${stated.req.id})`],
+            expectedResults: [`After ${stated.fails} failed sign-ins, the next sign-in is refused with ${refused} (requirement ${stated.req.id})`],
             testData: {},
             tags: ["security", "rate-limiting", "data-changing"],
             source: { origin: "security-check", requirements: [stated.req.id] },
@@ -261,14 +279,14 @@ export function storedInjectionSpec(input: { title: string; steps: readonly Step
         const where = JSON.stringify(s.locator);
         if (NOT_FREE_TEXT.test(where) || NOT_FREE_TEXT.test(s.description ?? "")) return s;
         marked++;
-        return { ...s, value: `C4T <i ${INJECTION_MARKER}="${marked}">probe</i> {{unique}}`, description: `${s.description ?? "Fill the field"}, with a marker in markup` };
+        return { ...s, value: `C4T <i ${INJECTION_MARKER}="${marked}" ${INJECTION_HANDLER}="void 0">probe</i> {{unique}}`, description: `${s.description ?? "Fill the field"}, with a marker in markup` };
     });
     if (!marked) return undefined;
     const req = plainTextRequirement(input.requirements ?? []);
     const source = req?.id ?? "standard security rule: stored input is shown as text, never as markup";
     steps.push(
         { action: "wait", ms: 500, description: "Let the page show what was saved" },
-        { action: "assert", check: "count", locator: { by: "css", value: `[${INJECTION_MARKER}]` }, expected: 0, source, description: "The marker is shown as text: the page holds no element made from it" },
+        { action: "assert", check: "count", locator: { by: "css", value: `[${INJECTION_MARKER}][${INJECTION_HANDLER}]` }, expected: 0, source, description: "The marker is shown as text, or sanitized: the page holds no element made from it that kept its event handler" },
     );
     return {
         title: `${input.title}: typed markup is shown as text`,

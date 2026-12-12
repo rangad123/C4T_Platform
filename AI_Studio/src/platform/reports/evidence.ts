@@ -96,7 +96,7 @@ export async function artifactsOfRun(p: Pick<Platform, "sql">, testId: string, j
 
 /** The test's newest candidate finding this run saw (its first or last run), or undefined. */
 export async function findingOfRun(p: Pick<Platform, "sql">, projectId: string, testId: string, jobId: string): Promise<CandidateFindingRecord | undefined> {
-    return (await new CandidateFindingStore(p.sql).list(projectId)).find((r) => r.testId === testId && (r.lastJobId === jobId || r.firstJobId === jobId));
+    return (await new CandidateFindingStore(p.sql).ofTests(projectId, [testId], jobId))[0];
 }
 
 /** The references a report of `agentId` over `runIds` may cite. The caller passes only that agent's runs (agent-workspace.ts jobBelongsTo). */

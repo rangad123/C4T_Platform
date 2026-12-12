@@ -4,7 +4,7 @@ import { storeRecommendations } from '../../src/modules/triage/ai/index.js'
 import type { AnalysisInput, AnalysisOutput } from '../../src/modules/triage/triage.types.js'
 import { resetDatabase, seedWorld, type World } from '../helpers/fixtures.js'
 
-/** Recommendations as stored from one analysis: evidence-checked, traceable, superseding only older proposals, one project only. */
+/** Recommendations as stored from one analysis: evidence-checked, traceable, superseding every older proposal, one project only. */
 
 let w: World
 let issueId = ''
@@ -114,7 +114,7 @@ describe('storeRecommendations', () => {
     ).toBeNull()
   })
 
-  it('supersedes older proposals of the same kind, never accepted or rejected ones, and leaves other kinds alone', async () => {
+  it('supersedes older proposals, also of kinds the new answer leaves out, never accepted or rejected ones', async () => {
     await storeRecommendations(runId, inputOf(), out(), META)
     await prisma.triageRecommendation.updateMany({
       where: { runId, kind: 'SUMMARY' },
@@ -137,14 +137,19 @@ describe('storeRecommendations', () => {
         (r) => r.state,
       ),
     ).toEqual(['PROPOSED', 'PROPOSED'])
-    // A third run about SEVERITY only leaves the second run's SUMMARY proposal alone.
+    // A third answer with SUMMARY only clears the second run's SEVERITY: the AI no longer says it (owner).
     const third = (await runOn(w.projectA.id, issueId)).id
-    await storeRecommendations(third, inputOf(), { SEVERITY: out().SEVERITY }, META)
+    await storeRecommendations(third, inputOf(), { SUMMARY: out().SUMMARY }, META)
     const again = await prisma.triageRecommendation.findMany({ where: { runId: second } })
     expect(Object.fromEntries(again.map((r) => [r.kind, r.state]))).toEqual({
-      SUMMARY: 'PROPOSED',
+      SUMMARY: 'SUPERSEDED',
       SEVERITY: 'SUPERSEDED',
     })
+    expect(
+      await prisma.triageRecommendation.count({
+        where: { issueId, state: 'PROPOSED', kind: 'SEVERITY' },
+      }),
+    ).toBe(0)
   })
 
   it('refuses to store an analysis against a run or issue of another project', async () => {

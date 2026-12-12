@@ -168,6 +168,8 @@ export class EnvironmentStore {
     delete(env: Environment): void {
         this.db.tx(() => {
             this.db.run("DELETE FROM project_environments WHERE id = ?", env.id);
+            // Its reset request too: hooks are keyed by name, so a new environment of that name would inherit it (and its secret headers).
+            this.db.run("DELETE FROM test_data_reset WHERE project_id = ? AND environment = ?", env.projectId, env.name);
             // Its results go with it; the main runs (environment IS NULL) are never touched.
             const mine = "SELECT e.id FROM test_executions e JOIN test_cases t ON t.id = e.test_case_id WHERE e.environment = ? AND t.project_id = ?";
             this.db.run(`DELETE FROM artifacts WHERE execution_id IN (${mine})`, env.name, env.projectId);

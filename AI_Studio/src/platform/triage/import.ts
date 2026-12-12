@@ -3,11 +3,11 @@
  * our fields with severity, priority and category turned into our values, and add them (or update the bug with the same external
  * reference). The file is untrusted: size, rows and columns are bounded, text goes through redactText in the store.
  */
-import { parseCsv, DataSetError } from "../../engine/testdata/dataset.js";
+import { csvDelimiter, parseCsv, DataSetError } from "../../engine/testdata/dataset.js";
 import { readSheet, XlsxReadError } from "../../engine/manual/xlsx-read.js";
 import { HttpError } from "../http/http-error.js";
 import type { Sql } from "../db/sql.js";
-import { TriageStore, type BugText } from "./store.js";
+import { contentHash, TriageStore, type BugText } from "./store.js";
 import { CATEGORIES, PRIORITIES, SEVERITIES, type Category, type Priority, type Severity } from "./types.js";
 
 export const IMPORT_FIELDS = ["externalRef", "title", "description", "steps", "expected", "actual", "environment", "area", "reporter", "severity", "priority", "category"] as const;
@@ -30,11 +30,12 @@ const ALIASES: Record<ImportField, string[]> = {
     expected: ["expected", "expected result", "expected results", "expected behaviour", "expected behavior"],
     actual: ["actual", "actual result", "actual results", "actual behaviour", "actual behavior"],
     environment: ["environment", "env", "browser", "os", "device", "platform"],
-    area: ["component", "components", "area", "module", "feature"],
+    area: ["component", "components", "component s", "area", "module", "feature"],
     reporter: ["reporter", "reported by", "created by", "author"],
     severity: ["severity", "sev"],
     priority: ["priority", "prio"],
-    category: ["category", "type", "issue type", "bug type"],
+    // Not "Type" or "Issue Type": a tracker's work-item type (Bug, Story) says nothing about the kind of defect.
+    category: ["category", "bug type"],
 };
 const FIELD_OF = new Map(IMPORT_FIELDS.flatMap((f) => ALIASES[f].map((a) => [a, f] as const)));
 
@@ -51,6 +52,8 @@ const PRIORITY_WORDS: Record<string, Priority> = {
     high: "P1", major: "P1",
     medium: "P2", normal: "P2",
     low: "P3", lowest: "P3", minor: "P3", trivial: "P3", p4: "P3", p5: "P3",
+    // Azure DevOps numbers its priorities 1 (most urgent) to 4.
+    "1": "P0", "2": "P1", "3": "P2", "4": "P3",
 };
 const CATEGORY_WORDS: Record<string, Category> = {
     ...Object.fromEntries(CATEGORIES.map((c) => [c.replace(/_/g, " "), c])),
@@ -71,10 +74,23 @@ export function readRows(filename: string, bytes: Uint8Array): string[][] {
     if (bytes.length > IMPORT_MAX_BYTES) throw new HttpError(413, `The file is larger than ${IMPORT_MAX_BYTES / 1024 / 1024} MB. Import a smaller file.`);
     try {
         // A few rows above the header (a title, a blank line) are allowed beyond the row limit; the limit is checked below the header.
-        return ext === "xlsx" ? readSheet(bytes, null, { maxRows: IMPORT_MAX_ROWS + HEADER_SCAN }) : parseCsv(new TextDecoder().decode(bytes));
+        if (ext === "xlsx") return readSheet(bytes, null, { maxRows: IMPORT_MAX_ROWS + HEADER_SCAN });
+        const text = decode(bytes);
+        // The delimiter comes from the header line, not a title line above it.
+        const head = text.split(/\r?\n/, HEADER_SCAN).find((l) => fieldsIn(l.split(csvDelimiter(l))).size >= 2);
+        return parseCsv(text, head === undefined ? undefined : csvDelimiter(head));
     } catch (e) {
         if (e instanceof XlsxReadError || e instanceof DataSetError) throw new HttpError(400, e.message);
         throw e;
+    }
+}
+
+/** UTF-8, else Windows-1252: Excel's "CSV (Comma delimited)" on Windows, with its curly quotes, dashes and accents. */
+function decode(bytes: Uint8Array): string {
+    try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+        return new TextDecoder("windows-1252").decode(bytes);
     }
 }
 
@@ -84,6 +100,8 @@ export interface Table {
     headerAt: number;
     headers: string[];
     body: string[][];
+    /** Each body row's row number in the file, as a spreadsheet shows it. */
+    lines: number[];
     mapping: Mapping;
 }
 
@@ -93,14 +111,20 @@ export function tableOf(rows: string[][]): Table {
     if (headerAt < 0) throw new HttpError(400, "No header row found in the first 10 rows. The header names the columns, such as Title, Description and Severity.");
     const headers = rows[headerAt]!.map((h) => h.trim());
     if (headers.length > IMPORT_MAX_COLUMNS) throw new HttpError(400, `The file has more than ${IMPORT_MAX_COLUMNS} columns. Remove the extra ones and import again.`);
-    const body = rows.slice(headerAt + 1).filter((r) => r.some((c) => c.trim()));
+    const body: string[][] = [];
+    const lines: number[] = [];
+    rows.slice(headerAt + 1).forEach((r, i) => {
+        if (!r.some((c) => c.trim())) return;
+        body.push(r);
+        lines.push(headerAt + i + 2);
+    });
     if (body.length > IMPORT_MAX_ROWS) throw new HttpError(400, `The file has more than ${IMPORT_MAX_ROWS.toLocaleString("en-US")} bugs. Split it and import each part.`);
     const mapping = Object.fromEntries(IMPORT_FIELDS.map((f) => [f, null])) as Mapping;
     headers.forEach((h, i) => {
         const f = FIELD_OF.get(key(h));
         if (f && mapping[f] === null) mapping[f] = i;
     });
-    return { headerAt, headers, body, mapping };
+    return { headerAt, headers, body, lines, mapping };
 }
 
 export interface ImportedBug extends BugText {
@@ -110,15 +134,30 @@ export interface ImportedBug extends BugText {
     category: Category | null;
 }
 
+/**
+ * The environment: the mapped column, plus every other column named like one (Browser, OS, Device) that is not mapped to another
+ * field, each value then labelled with its column's name.
+ */
+function environmentOf(row: string[], mapping: Mapping, headers: string[]): string | null {
+    const at = mapping.environment;
+    if (at === null) return null;
+    const used = new Set(Object.values(mapping));
+    const cols = [at, ...headers.flatMap((h, i) => (!used.has(i) && FIELD_OF.get(key(h)) === "environment" ? [i] : []))];
+    if (cols.length === 1) return (row[at] ?? "").trim() || null;
+    const parts = cols.flatMap((i) => ((row[i] ?? "").trim() ? [`${headers[i]!.trim()}: ${row[i]!.trim()}`] : []));
+    return parts.join("; ") || null;
+}
+
 /** One row in our fields; `problems` gets a line for each value we do not know (left empty). Null when the row has no title. */
-export function bugOf(row: string[], mapping: Mapping, line: number, problems: string[]): ImportedBug | null {
+export function bugOf(row: string[], mapping: Mapping, line: number, problems: string[], headers: string[] = []): ImportedBug | null {
     const cell = (f: ImportField) => (mapping[f] === null ? "" : (row[mapping[f]!] ?? "").trim());
     const title = cell("title");
     if (!title) return null;
     const known = <T>(f: ImportField, words: Record<string, T>): T | null => {
         const raw = cell(f);
         if (!raw) return null;
-        const v = words[key(raw)];
+        // "2 - High" (Azure DevOps), "P1 - High": the leading word when the whole is unknown.
+        const v = words[key(raw)] ?? words[key(raw).split(" ")[0]!];
         if (v === undefined) problems.push(`Row ${line}: "${raw.slice(0, 40)}" is not a ${f} we know, so it was left empty.`);
         return v ?? null;
     };
@@ -130,7 +169,7 @@ export function bugOf(row: string[], mapping: Mapping, line: number, problems: s
         steps: text("steps"),
         expected: text("expected"),
         actual: text("actual"),
-        environment: text("environment"),
+        environment: environmentOf(row, mapping, headers),
         area: text("area"),
         reporter: text("reporter"),
         severity: known("severity", SEVERITY_WORDS),
@@ -147,11 +186,16 @@ export function previewImport(filename: string, bytes: Uint8Array) {
     const t = tableOf(readRows(filename, bytes));
     const problems: string[] = [];
     if (t.mapping.title === null) problems.push("No column looks like the bug title. Choose which column holds it.");
-    const sample = t.body.slice(0, 5).map((r) => Object.fromEntries(IMPORT_FIELDS.map((f) => [f, t.mapping[f] === null ? "" : (r[t.mapping[f]!] ?? "").trim()])) as Record<ImportField, string>);
+    const sample = t.body
+        .slice(0, 5)
+        .map((r) => ({ ...Object.fromEntries(IMPORT_FIELDS.map((f) => [f, t.mapping[f] === null ? "" : (r[t.mapping[f]!] ?? "").trim()])), environment: environmentOf(r, t.mapping, t.headers) ?? "" }) as Record<ImportField, string>);
     return { headers: t.headers, mapping: t.mapping, sample, total: t.body.length, problems };
 }
 
-/** Adds the rows, or updates the bug with the same external reference. Rows without a title are skipped. */
+/**
+ * Adds the rows, or updates the bug with the same external reference. Rows without a title are skipped, and so are rows without an
+ * external reference whose text matches a bug already in the project word for word (the same file imported again).
+ */
 export async function commitImport(sql: Sql, projectId: string, filename: string, bytes: Uint8Array, mapping: Mapping, actorId: string | null) {
     const t = tableOf(readRows(filename, bytes));
     for (const f of IMPORT_FIELDS) {
@@ -163,17 +207,26 @@ export async function commitImport(sql: Sql, projectId: string, filename: string
     let added = 0;
     let updated = 0;
     let skipped = 0;
+    let sameText = 0;
     // One transaction: a row that fails part-way leaves nothing behind, so a retry cannot add the earlier rows twice.
     await sql.tx(async (tx) => {
     const store = new TriageStore(tx);
+    const hashes = new Set((await tx.all<{ h: string }>("SELECT content_hash AS h FROM triage_bugs WHERE project_id = ?", projectId)).map((r) => r.h));
     for (const [i, row] of t.body.entries()) {
-        const bug = bugOf(row, mapping, t.headerAt + i + 2, problems);
+        const bug = bugOf(row, mapping, t.lines[i]!, problems, t.headers);
         if (!bug) {
             skipped++;
             continue;
         }
         const existing = bug.externalRef ? await store.byExternalRef(projectId, bug.externalRef) : undefined;
         if (!existing) {
+            const hash = contentHash(store.cleanText(bug));
+            if (!bug.externalRef && hashes.has(hash)) {
+                skipped++;
+                sameText++;
+                continue;
+            }
+            hashes.add(hash);
             await store.create(projectId, bug, "import", actorId, tx);
             added++;
             continue;
@@ -190,5 +243,6 @@ export async function commitImport(sql: Sql, projectId: string, filename: string
         else skipped++;
     }
     });
+    if (sameText) problems.unshift(`${sameText} ${sameText === 1 ? "row has" : "rows have"} no bug ID and the same text as a bug already here, so ${sameText === 1 ? "it was" : "they were"} skipped.`);
     return { added, updated, skipped, problems: capped(problems) };
 }

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { AGENTS_MIGRATION, PERSONAL_RUNNERS_MIGRATION, RUNNER_LIFECYCLE_MIGRATION, RUNNER_RESET_MIGRATION, RUNNER_SHARING_MIGRATION, RUNNER_SHOW_BROWSER_MIGRATION } from "../runners/agent-store.js";
 import { BLOCKS_MIGRATION } from "../authoring/block-store.js";
-import { CANDIDATE_FINDINGS_MIGRATION, FINDING_LIFECYCLE_MIGRATION, FINDING_ROOT_CAUSE_MIGRATION, refingerprintFindings } from "../findings/candidate-finding-store.js";
+import { CANDIDATE_FINDINGS_MIGRATION, FINDING_LIFECYCLE_MIGRATION, FINDING_ROOT_CAUSE_MIGRATION, refingerprintChecks, refingerprintFindings } from "../findings/candidate-finding-store.js";
 import { CLEANUP_MIGRATION } from "../environments/cleanup-store.js";
 import { codeHostMigration } from "../code-host/store.js";
 import { CUSTOM_MIGRATION } from "../custom-scripts/store.js";
@@ -346,6 +346,16 @@ CREATE INDEX idx_artifacts_job ON artifacts(job_id);`,
     /* 82: Azure DevOps bug triage: a Bug Triage project's connections to Azure DevOps projects (PAT and hook secret SecretBox-encrypted) and the queue of work items to triage, one row per work item, no bug text (schema lives in azure-devops/store.ts; existing projects have none) */ ADO_MIGRATION,
     /* 83: candidate findings are the same finding by stable facts, never the model's wording (no schema change; refingerprintFindings in candidate-finding-store.ts recomputes each fingerprint the stored facts allow and merges findings that now share one, keeping the strongest verdict) */ `-- data only`,
     /* 84: an AI key's own planning and review model, like its fast model (ai-config-store.ts; existing keys have none: the main model plans and reviews, as before) */ `ALTER TABLE ai_configurations ADD COLUMN planning_model TEXT;`,
+    /* 85: a finding's fingerprint names its check's expected value, and an observed-only finding with no failed request or console error is no longer one per page (no schema change; refingerprintChecks in candidate-finding-store.ts recomputes the fingerprints whose test still exists, never merging or deleting a finding) */ `-- data only`,
+    /* 86: an issue link belongs to the finding it was filed for (issues/store.ts), so a test's second bug can be filed too. An existing link gets
+    the test's finding only when the test has exactly one; the rest stay test-level (finding_id NULL), as a link whose finding is deleted later
+    becomes. No test-level unique index: SET NULL may leave two such links on one test and tracker. The plain finding_id index keeps a
+    finding's delete (the SET NULL lookup) from scanning every link. */ `ALTER TABLE issue_links ADD COLUMN finding_id TEXT REFERENCES candidate_findings(id) ON DELETE SET NULL;
+UPDATE issue_links SET finding_id = (SELECT one.id FROM (SELECT test_id, MIN(id) AS id FROM candidate_findings WHERE test_id IS NOT NULL GROUP BY test_id HAVING COUNT(*) = 1) one
+    WHERE one.test_id = issue_links.test_case_id);
+DROP INDEX idx_issue_links_once;
+CREATE UNIQUE INDEX idx_issue_links_finding ON issue_links(finding_id, integration_id) WHERE finding_id IS NOT NULL AND integration_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_issue_links_finding_id ON issue_links(finding_id);`,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */
@@ -353,6 +363,7 @@ const SLOT_STEPS: ReadonlyMap<number, (raw: DatabaseSync) => void> = new Map([
     [61, backfillChosenKeys],
     [81, backfillFiledValues],
     [83, refingerprintFindings],
+    [85, refingerprintChecks],
 ]);
 
 /**

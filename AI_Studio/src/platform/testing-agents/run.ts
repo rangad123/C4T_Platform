@@ -16,7 +16,7 @@ import { isPreflightBlocked, preflightWhy } from "../../engine/preflight/types.j
 import type { EngineContext } from "../../engine/context.js";
 import type { SessionOptions } from "../../engine/discovery/browser.js";
 import { TestSpecSchema, type Step, type TestSpec } from "../../engine/spec/schema.js";
-import { toSpec } from "../../engine/web/author.js";
+import { ownOriginPath, toSpec } from "../../engine/web/author.js";
 import { defaultFramework } from "../../engine/generators/index.js";
 import { aiGate, aiOwnerOfActor } from "../ai/config.js";
 import { currentActor } from "../auth/actor.js";
@@ -264,7 +264,9 @@ export function draftFromRun(repo: Repo, run: AgentRun, steps: Step[]): { id: st
         requiredData: [],
         requirements: [],
     };
-    const spec: TestSpec = TestSpecSchema.parse(toSpec(scenario, { status: "complete", steps, testData: {}, explanation: "" }, testKey));
+    // Pages of the run's own site keep only their path, so the test opens them on whatever address it runs against (an environment, the main site).
+    const own = steps.map((s) => (s.action === "navigate" ? { ...s, url: ownOriginPath(s.url, run.startAddress) } : s));
+    const spec: TestSpec = TestSpecSchema.parse(toSpec(scenario, { status: "complete", steps: own, testData: {}, explanation: "" }, testKey));
     const suiteId = repo.getOrCreateSuite(run.projectId, "Agent runs", "agent-runs");
     // The person who started the run is the author of the AI's draft, so someone else approves it.
     const starter = run.startedBy.id ? { kind: "user", id: run.startedBy.id } : (repo.getJob(run.jobId ?? "")?.options.startedBy ?? undefined);

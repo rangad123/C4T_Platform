@@ -165,7 +165,7 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
         const { llm, billing, blocked, note: aiNote, ai } = await personLlm(p, aiOwnerOfActor(currentActor()), pid);
         if (llm.modelName === "unavailable") throw new HttpError(422, blocked ?? NO_MODEL, { modelMissing: true });
         const usage = usageStoreFor(p.db, p.config);
-        const skip = aiSkipReason(usage, pid);
+        const skip = aiSkipReason(usage, pid, billing);
         if (skip) throw new HttpError(409, "The AI token limit was reached, so the AI cannot read these now. Reading without AI still works.");
         // Counted against the AI budgets like a job's calls, under an id of its own (ai_usage keeps no foreign key on it).
         const purposeId = `requirements-${randomUUID()}`;
@@ -206,7 +206,7 @@ export function registerRequirementRoutes(ctx: RouteCtx): void {
         const { llm, billing, blocked, note: aiNote } = await personLlm(p, aiOwnerOfActor(currentActor()), pid);
         if (llm.modelName === "unavailable") throw new HttpError(422, blocked ?? NO_MODEL_FOR_CASES, { modelMissing: true });
         const usage = usageStoreFor(p.db, p.config);
-        if (aiSkipReason(usage, pid)) throw new HttpError(409, "The AI token limit was reached, so the AI cannot write test cases now. You can still add test cases by hand.");
+        if (aiSkipReason(usage, pid, billing)) throw new HttpError(409, "The AI token limit was reached, so the AI cannot write test cases now. You can still add test cases by hand.");
 
         const row = ctx.project(pid);
         const platform = projectSetupOf(row).platforms[0] ?? "web";

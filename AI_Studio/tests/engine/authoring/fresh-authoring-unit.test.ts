@@ -102,7 +102,8 @@ describe("the objective action share (fix 4)", () => {
         expect(ran).toEqual(["OBJ-money:as_stated", "OBJ-cancel:as_stated"]);
         expect(r.outcomes.map((o) => [o.objectiveId, o.status, o.actions])).toEqual([
             ["OBJ-money:as_stated", "stopped", 20],
-            ["OBJ-money:repeat", "stopped", 0],
+            // Never started: not run, so coverage lists it and the next session does not take it as explored.
+            ["OBJ-money:repeat", "not_reached", 0],
             ["OBJ-cancel:as_stated", "completed", 5],
         ]);
         expect(r.outcomes[0]!.reason).toMatch(/share of 20 actions/);

@@ -16,6 +16,7 @@ import { defaultAdapterFor, groupByRuntime, localExecutor, renderWithAdapter, ty
 import type { GenerationSink, GenerationSummary, TestHandle } from "../orchestrator.js";
 import type { TestSpec } from "../spec/schema.js";
 import { CleanupCollector, finishCleanup, type CleanupRequest } from "../cleanup/run.js";
+import { makeRunTag } from "../testdata/generate.js";
 import { isLoadSpec, LOAD_PRODUCTION_SKIP_REASON } from "../performance/load.js";
 import { isTimingSpec } from "../performance/specs.js";
 import { hasScreenshotStep } from "../visual/baseline.js";
@@ -106,6 +107,8 @@ export async function runEnvironmentJob(ctx: EngineContext, req: EnvironmentRunR
     };
 
     const runnable: Array<{ t: EnvironmentTest; framework: string; script: { testId: string; filename: string; content: string; custom?: boolean } }> = [];
+    // Generated data gets this run's tag, so a test that creates a record makes a new one on every run.
+    const runTag = makeRunTag();
     let skipped = 0;
     for (const t of tests) {
         // Production is read-only. What a hand-written script changes cannot be known without running it, so it is not run there.
@@ -136,7 +139,7 @@ export async function runEnvironmentJob(ctx: EngineContext, req: EnvironmentRunR
                 runnable.push({ t, framework, script: { testId: t.spec.testId, filename: t.custom.filename, content: t.custom.content, custom: true } });
                 continue;
             }
-            const rendered = renderWithAdapter(t.spec, framework, req.render);
+            const rendered = renderWithAdapter(t.spec, framework, { ...req.render, runTag });
             runnable.push({ t, framework, script: { testId: t.spec.testId, filename: rendered.filename, content: rendered.content } });
         } catch (e) {
             const message = `Script could not be rendered: ${e instanceof Error ? e.message : String(e)}`;

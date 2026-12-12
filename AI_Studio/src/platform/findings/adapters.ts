@@ -10,6 +10,7 @@ import { HIDDEN, redactText } from "../../shared/redact-text.js";
 import type { FindingState } from "../../engine/findings/lifecycle.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { testStepFault } from "../../engine/validation/test-fault.js";
+import { assessSeverity } from "../../engine/validation/severity.js";
 import { testAccountLane } from "../../engine/validation/lanes.js";
 import { namesASecret } from "../../engine/evidence/secret-policy.js";
 import type { ScriptRun } from "../../engine/validation/runner.js";
@@ -169,17 +170,29 @@ export function fromCandidate(r: CandidateFindingRecord, test?: TestOf, tried?: 
     const execution = test !== undefined && r.fingerprint === executionFingerprint(test.spec.testId, f.expected);
     const layer = execution ? str(test.meta?.layer) : undefined;
     const recorded = r.attempts.map((a) => AttemptSchema.safeParse(a)).flatMap((p) => (p.success ? [p.data] : []));
+    // The detection's requests from its evidence lines, so a server error it saw counts before any replay runs.
+    const seen = f.evidence.requests.flatMap((line) => {
+        const m = /^([A-Z]{3,7}) (\S+) (?:answered(?: HTTP)?|->) (\d{3})\b/.exec(line);
+        // A bare path is the application's own call; a full address is another site's.
+        return m ? [{ method: m[1]!, path: m[2]!, status: Number(m[3]), own: m[2]!.startsWith("/") }] : [];
+    });
     const attempts: FindingViewInput["attempts"] = recorded.length
         ? recorded
         : [
-              // The detection itself; what the page showed is `observed`, not an error text the rules read.
-              ...(f.capture === "captured" ? [{ outcome: "failed" as const }] : []),
+              // The detection itself; what the page showed is `observed`, not an error text the rules read. An observed-only one counts
+              // only when its evidence shows a server error.
+              ...(f.capture === "captured" || seen.some((q) => q.own && q.status >= 500) ? [{ outcome: "failed" as const, requests: seen }] : []),
               ...f.replays.map((p) => ({ outcome: p.outcome, ...(p.failedStep ? { failedStep: p.failedStep } : {}), error: p.summary })),
           ];
     // An execution finding stores the first line of its error; the attempts carry it in full (masked), so the headline comes from them.
     const error = recorded.find((a) => a.outcome === "failed" && a.error)?.error;
-    const observed = error && error.split("\n")[0]!.trim() === f.observed.trim() ? headlineOf(error) : f.observed;
     const expected = failingExpectation(f.expected, test?.spec, tried ?? recorded);
+    // The attempts failed at another check than the stored one: the headline is what that check saw, so it matches the expected result.
+    const other = expected.source !== f.expected.source ? (tried ?? recorded).find((a) => a.outcome === "failed" && a.failedStep !== undefined)?.error : undefined;
+    const observed = other ? headlineOf(other) : error && error.split("\n")[0]!.trim() === f.observed.trim() ? headlineOf(error) : f.observed;
+    // A check that rates its own failure ("- [low] …", an accessibility impact) is as severe as the test list says, not its journey.
+    // Only from a recorded error: the stored `observed` is the first line, without the rated "- [high] …" lines.
+    const baseSeverity = execution && error ? assessSeverity(test.spec, "NEEDS_REVIEW", error) : undefined;
     return FindingViewSchema.parse({
         id: r.id,
         projectId: r.projectId,
@@ -195,6 +208,7 @@ export function fromCandidate(r: CandidateFindingRecord, test?: TestOf, tried?: 
         attempts: attempts.slice(0, 6),
         requirements: (test?.spec.source.requirements ?? []).slice(0, 20),
         ...(test ? { priority: test.spec.priority } : {}),
+        ...(baseSeverity ? { baseSeverity } : {}),
         // The attempts captured the failing sourced check (failingExpectation took its source).
         capture: expected.source !== null && f.expected.source === null ? "captured" : f.capture,
         independence: f.independence,

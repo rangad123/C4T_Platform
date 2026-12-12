@@ -148,11 +148,14 @@ describe("exploration reuse across real explorations", () => {
         const e = reusedEvent(again)!;
         expect(e.data).toEqual({ pages: 5, of: 5 });
         expect(e.message).toMatch(/^5 of 5 pages have not changed since the exploration of \d{4}-\d{2}-\d{2}: what the AI understood about them then is used, and they are not sent to the AI again \(/);
-        expect(again.prompt.match(/unchanged since the exploration of/g)).toHaveLength(5);
+        expect(again.prompt.match(/unchanged since the last exploration;/g)).toHaveLength(5);
         expect(again.prompt).toContain("understood then as: The shop's front page");
         // No snapshot of any page: the page text the snapshots carry is not in the prompt.
         expect(again.prompt).not.toContain(MEMORY_SITE_TEXT.page);
-        expect(again.prompt.length).toBeLessThan(first.prompt.length);
+        // Nor any page's snapshot lines. Not compared by length: with the menus every page shares listed once (analyzer.ts), five small
+        // pages may take fewer characters than their five "unchanged" lines and the note above them.
+        expect(first.prompt).toContain("accessibility snapshot");
+        expect(again.prompt).not.toContain("accessibility snapshot");
         console.log(`[exploration-reuse] understanding prompt: ${first.prompt.length} characters on the first exploration, ${again.prompt.length} when nothing changed`);
         const u = (await call("GET", `/api/jobs/${again.jobId}/usage`)).body;
         expect(u.withoutAi).toMatchObject({ pagesReused: 5, repairs: 0 });

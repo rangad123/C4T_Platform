@@ -50,6 +50,7 @@ export function fakeBrowser(opts: {
                 getByRole: (role: string) => loc(`${sel} role=${role}`),
                 isVisible: async () => false,
                 innerText: async () => "",
+                allInnerTexts: async () => [],
                 fill: async (v: string) => {
                     if (/type=email/.test(sel)) state.typed = v;
                 },
@@ -69,6 +70,7 @@ export function fakeBrowser(opts: {
             locator: (s: string) => loc(s),
             getByRole: () => loc("role"),
             url: () => "http://app.test/",
+            title: async () => "",
             on: (_: string, f: (r: unknown) => void) => void (listener = f),
             off: () => undefined,
             close: async () => undefined,

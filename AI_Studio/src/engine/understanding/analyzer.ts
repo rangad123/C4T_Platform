@@ -45,24 +45,63 @@ export const LINKED_RULES = `
 /** Said once above the pages when some of them are given as one line (exploration reuse). */
 export const REUSE_NOTE = `Pages marked "unchanged" were understood in an earlier exploration and have not changed since; their snapshot is not repeated. You may leave them out of pagePurposes (their earlier purpose is kept).`;
 
+/** Characters of the "on most pages" section (shared controls, shared snapshot lines). */
+const SHARED_CHARS = 3_000;
+
 function summarisePages(pages: PageModel[], budget = 45_000, reuse?: ReusePlan, elements = 14): string {
     // A page that did not change since the last exploration gets one line (exploration reuse, ../memory/reuse.ts): the budget goes to the others.
-    const sent = pages.filter((p) => !reuse?.pages.has(p.path)).length;
+    const sentPages = pages.filter((p) => !reuse?.pages.has(p.path));
+    const sent = sentPages.length;
     const perPage = Math.max(900, Math.floor(budget / Math.max(sent, 1)));
-    return pages
+    // What more than half the pages show (the navigation bar, the header, the footer) is listed once, and left out of each page's own
+    // lines: else a large menu fills each page's share and the page's own buttons never reach the AI.
+    const control = (c: PageModel["components"][number]) => `${c.role}:"${c.name}"`;
+    const ariaLines = (p: PageModel) => p.aria.split("\n").map((l) => l.trim()).filter(Boolean);
+    const onMost = (lists: string[][]): Set<string> => {
+        const count = new Map<string, number>();
+        for (const l of lists) for (const x of new Set(l)) count.set(x, (count.get(x) ?? 0) + 1);
+        return new Set(sent > 1 ? [...count].filter(([, n]) => n > sent / 2).map(([x]) => x) : []);
+    };
+    // Only what fits in the head is left out of the pages: a shared line past the cut stays on each page instead of reaching the AI nowhere.
+    const fits = (items: Set<string>, sep: number): string[] => {
+        const out: string[] = [];
+        let n = 0;
+        for (const x of items) {
+            if (n + x.length > SHARED_CHARS) break;
+            out.push(x);
+            n += x.length + sep;
+        }
+        return out;
+    };
+    const listedControls = fits(onMost(sentPages.map((p) => p.components.map(control))), 2);
+    const listedAria = fits(onMost(sentPages.map(ariaLines)), 1);
+    const sharedControls = new Set(listedControls);
+    const sharedAria = new Set(listedAria);
+    const shared = [
+        listedControls.length ? `  controls: ${listedControls.join(", ")}` : "",
+        listedAria.length ? `  accessibility snapshot lines:\n${listedAria.join("\n").replace(/^/gm, "    ")}` : "",
+    ].filter(Boolean);
+    const head = shared.length ? `On most pages (left out of each page below):\n${shared.join("\n")}\n\n` : "";
+    return head + pages
         .map((p) => {
             const known = reuse?.pages.get(p.path);
-            if (known) return `### ${p.path}  [${known.type}] title="${p.title}" status=${p.status}  (unchanged since the exploration of ${reuse!.since.slice(0, 10)}; understood then as: ${known.purpose ?? "no purpose noted"})`;
+            // No date in the line: the prompt is the AI answer cache's key, and a date would make every day's prompt new.
+            if (known) return `### ${p.path}  [${known.type}] title="${p.title}" status=${p.status}  (unchanged since the last exploration; understood then as: ${known.purpose ?? "no purpose noted"})`;
             const forms = p.forms
                 .map((f) => `    form[${f.purpose}] fields: ${f.fields.map((x) => `${x.label || x.placeholder || x.name || x.type}(${x.type}${x.required ? ",req" : ""})`).join(", ")}`)
                 .join("\n");
             // As many controls as the exploration level shows, within the page's share of the prompt.
             const comps = p.components
+                .map(control)
+                .filter((c) => !sharedControls.has(c))
                 .slice(0, elements)
-                .map((c) => `${c.role}:"${c.name}"`)
                 .join(", ")
                 .slice(0, perPage);
-            const aria = p.aria.slice(0, Math.max(300, perPage - 500));
+            const aria = p.aria
+                .split("\n")
+                .filter((l) => !sharedAria.has(l.trim()))
+                .join("\n")
+                .slice(0, Math.max(300, perPage - 500));
             return [
                 `### ${p.path}  [${p.type}] title="${p.title}" status=${p.status}`,
                 p.headings.length ? `  headings: ${p.headings.slice(0, 6).join(" | ")}` : "",
@@ -132,7 +171,7 @@ ${pagesText(base.pages)}${roleText}`,
     } catch (err) {
         // The whole answer was unusable even after the re-ask (too long, as a rule): asked again in smaller parts (task R, R-e).
         if (classifyLlmError(err).cls !== "bad_output") throw err;
-        analysis = await splitAnalysis(ctx, base.pages, { system, schema, head, pagesText });
+        analysis = await splitAnalysis(ctx, base.pages, { system, schema, head, pagesText, rolePages, roleText });
     }
 
     const byPath = new Map(analysis.pagePurposes.map((p) => [p.path, p]));
@@ -186,18 +225,30 @@ ${pagesText(base.pages)}${roleText}`,
  * The understanding asked in parts: what the pages are, one call per area (the planner's grouping), then the journeys over the page paths
  * those calls named. Each part is a slice of the same schema, the merge is deterministic (the site type and purpose of the start page's part, features
  * and mechanisms joined in order, each page once), and the whole is validated by the same schema. A part that names a page the crawl does
- * not have is refused: the parts are joined by page path, so a wrong one cannot be dropped in silence.
+ * not have is refused: the parts are joined by page path, so a wrong one cannot be dropped in silence. The pages only some test accounts
+ * reached (`rolePages`, described by `roleText` as in the whole call) are a part of their own, and the journeys may go through them.
  */
 export async function splitAnalysis(
     ctx: EngineContext,
     pages: PageModel[],
-    a: { system: string; schema: typeof AnalysisSchema | typeof LinkedAnalysisSchema; head: string; pagesText: (pages: PageModel[]) => string },
+    a: {
+        system: string;
+        schema: typeof AnalysisSchema | typeof LinkedAnalysisSchema;
+        head: string;
+        pagesText: (pages: PageModel[]) => string;
+        rolePages?: Array<PageModel & { reachedBy: string[] }>;
+        roleText?: string;
+    },
 ): Promise<Analysis | LinkedAnalysis> {
-    const areas = planAreas({ pages });
+    const rolePages = a.rolePages ?? [];
+    const areas: Array<{ pages: PageModel[]; text: string }> = [
+        ...planAreas({ pages }).map((area) => ({ pages: area.pages, text: `Pages (${area.pages.length}):\n${a.pagesText(area.pages)}` })),
+        ...(rolePages.length ? [{ pages: rolePages, text: (a.roleText ?? "").trim() }] : []),
+    ];
     countStructured(ctx.llm.usage, "split");
     ctx.emit({ stage: "analysis", kind: "analysis_split", level: "warn", message: `The AI's answer about the whole application could not be used, so it was asked in ${areas.length + 1} smaller parts.` });
     const bare = (path: string) => path.split("?")[0] || "/";
-    const crawled = new Set(pages.flatMap((p) => [bare(p.path), bare(new URL(p.url).pathname)]));
+    const crawled = new Set([...pages, ...rolePages].flatMap((p) => [bare(p.path), bare(new URL(p.url).pathname)]));
     const refuse = (what: string, path: string) => {
         throw new LlmCallError({ cls: "bad_output", detail: `${what} named the page "${path.slice(0, 200)}", which the crawl does not have` });
     };
@@ -222,9 +273,8 @@ export async function splitAnalysis(
             cacheAs: "understanding",
             prompt: `${a.head}
 
-Describe the application and these pages only (part of ${pages.length} pages; the other pages and the journeys are asked in other calls).
-Pages (${area.pages.length}):
-${a.pagesText(area.pages)}`,
+Describe the application and these pages only (part of ${pages.length + rolePages.length} pages; the other pages and the journeys are asked in other calls).
+${area.text}`,
         }),
     );
     const screens = parts.map((r) => {
@@ -238,7 +288,13 @@ ${a.pagesText(area.pages)}`,
     const seen = new Set<string>();
     const pagePurposes = screens.flatMap((s) => s.pagePurposes).filter((p) => !seen.has(p.path) && !!seen.add(p.path));
     const purposeOf = new Map(pagePurposes.map((p) => [bare(p.path), p]));
-    const pageList = pages.map((p) => `- ${p.path} [${purposeOf.get(bare(p.path))?.type ?? p.type}] ${purposeOf.get(bare(p.path))?.purpose ?? p.title}${p.apiCalls.length ? ` | api calls: ${p.apiCalls.join(", ")}` : ""}`).join("\n");
+    const reachedBy = new Map(rolePages.map((p) => [p.path, p.reachedBy]));
+    const pageList = [...pages, ...rolePages]
+        .map((p) => {
+            const who = reachedBy.get(p.path);
+            return `- ${p.path} [${purposeOf.get(bare(p.path))?.type ?? p.type}] ${purposeOf.get(bare(p.path))?.purpose ?? p.title}${p.apiCalls.length ? ` | api calls: ${p.apiCalls.join(", ")}` : ""}${who ? ` | reached only by ${who.map((w) => JSON.stringify(w.slice(0, 100))).join(", ")}` : ""}`;
+        })
+        .join("\n");
     const journeysSchema = linked
         .pick({ journeys: true })
         .superRefine((f, issue) => only(crawled, "A journey")(f.journeys.flatMap((j) => [...j.pages, ...j.steps.map((x) => (typeof x === "string" ? "" : x.page.trim()))]), issue));
@@ -252,7 +308,7 @@ ${a.pagesText(area.pages)}`,
         prompt: `${a.head}
 
 The pages of the application (path [type] purpose), described in earlier calls. Give the journeys only, over these exact paths.
-Pages (${pages.length}):
+Pages (${pages.length + rolePages.length}):
 ${pageList}`,
     });
     for (const j of flows.journeys) {

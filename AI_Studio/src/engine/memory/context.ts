@@ -25,9 +25,9 @@ const shownOf = (items: string[], shown: number) => (shown >= items.length ? ite
  * (BM25, requirements/index.ts) come first and are the last to be left out when the section is too long.
  */
 export function memoryContext(k: SiteKnowledge, stage: "understanding" | "planning", early?: MemoryChanges, relevant: readonly string[] = []): string {
-    const date = k.analysedAt.slice(0, 10);
+    // No analysis date: the prompt is the AI answer cache's key, and a date would make every day's prompt new.
     const head: string[] = [
-        `${MEMORY_HEADING} (structural notes from the analysis of ${date}; context only, the crawl data below is the source of truth):`,
+        `${MEMORY_HEADING} (structural notes from an earlier analysis; context only, the crawl data below is the source of truth):`,
         `- Type: ${k.siteType || "unknown"}. Purpose: ${k.purpose || "unknown"}.`,
     ];
     if (k.loginPath) head.push(`- Sign-in page: ${k.loginPath}`);

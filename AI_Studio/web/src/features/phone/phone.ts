@@ -29,8 +29,8 @@ export const hasAndroidApp = (m: MobileApp | null | undefined): boolean => Boole
 export const iPhoneOnly = (m: MobileApp | null | undefined): boolean => Boolean(m?.iosBundleId) && !hasAndroidApp(m);
 
 /**
- * What the project's Mobile app allows. The platform explores an app by its package name (an .apk alone is installed first but does not name the app),
- * so a project with only a file is asked for the name rather than refused later.
+ * What the project's Mobile app allows. The platform explores an app by its package name (read from an uploaded .apk; a file it could not be read
+ * from does not name the app), so a project with only such a file is asked for the name rather than refused later.
  */
 export type AppState = "none" | "needs-package" | "ios-only" | "ready";
 export function appState(m: MobileApp | null | undefined): AppState {

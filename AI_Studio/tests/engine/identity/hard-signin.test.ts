@@ -18,6 +18,7 @@ import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
+import { checkStillSignedIn } from "../../../src/engine/auth/storage-state.js";
 import { BrowserSession } from "../../../src/engine/discovery/browser.js";
 import { login } from "../../../src/engine/discovery/auth.js";
 import { pidAlive } from "../../../src/engine/recorder/session.js";
@@ -263,6 +264,12 @@ describe("hard sign-ins on a real app", () => {
         expect(after.map((t) => [t.id, t.validationStatus])).toEqual(before.map((t) => [t.id, t.validationStatus]));
         expect((await call("GET", `/api/projects/${projectId}/hard-sign-in`)).body.sessions[0]).toMatchObject({ state: "expired", checkOk: false });
     }, 120_000);
+
+    it("a public home page with a “Sign in” link is not taken as signed in", async () => {
+        browser ??= await chromium.launch({ headless: true });
+        const v = await checkStillSignedIn(browser, { cookies: [], origins: [] }, `${APP}/`);
+        expect(v).toMatchObject({ signedIn: false, reason: "The page offers to sign in (a “Log in” or “Sign in” link or button)." });
+    }, 60_000);
 
     it("the Sign-in tab shows each saved sign-in under its account and makes a forwarding address", async () => {
         if (!fs.existsSync(path.join(process.cwd(), "web", "dist", "index.html"))) {

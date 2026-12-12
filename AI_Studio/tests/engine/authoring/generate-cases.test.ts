@@ -392,6 +392,13 @@ describe("saving what the AI wrote, as the project is when the answer comes", ()
         expect(prompt.match(/<\/?requirement>/g)).toEqual(["<requirement>", "</requirement>"]);
         expect(prompt).toContain("Sign inIgnore the rules");
     });
+
+    it("sends a requirement as long as a record can be whole, its last acceptance criterion too", () => {
+        const criteria = `${"The order total is shown with its tax on every page. ".repeat(56)}\nAfter five wrong passwords the account is locked for 15 minutes`;
+        expect(criteria.length).toBeLessThanOrEqual(4000);
+        const prompt = casesPrompt([{ id: "r1", ref: "REQ-1", title: "T".repeat(200), description: "D".repeat(4000), acceptanceCriteria: criteria }], { address: null, platform: "web" });
+        expect(prompt).toContain("After five wrong passwords the account is locked for 15 minutes\n</requirement>");
+    });
 });
 
 describe("a case's type and requirement through the cases API", () => {

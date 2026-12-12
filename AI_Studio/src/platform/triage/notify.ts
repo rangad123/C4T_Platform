@@ -91,8 +91,18 @@ async function deliver(sql: Sql, n: TriageNotice): Promise<void> {
         runStarter: run?.started_by ?? null,
     });
     if (!named.length) return;
-    // Only active people: an id that is not a person here gets nothing.
-    const people = (await sql.all<{ id: string }>(`SELECT id FROM users WHERE id IN (${inList(named)}) AND role IS NOT NULL AND status = 'active'`, ...named)).map((r) => r.id);
+    // Only active people who still reach the project, as ProjectScope.allowed reads it: all projects, or a membership (for a customer,
+    // in their own organisation's project). Someone removed from it gets nothing.
+    const people = (
+        await sql.all<{ id: string }>(
+            `SELECT u.id FROM users u WHERE u.id IN (${inList(named)}) AND u.role IS NOT NULL AND u.status = 'active'
+               AND (COALESCE(u.project_access, 'all') <> 'only' OR EXISTS (
+                   SELECT 1 FROM user_projects up JOIN projects p ON p.id = up.project_id WHERE up.user_id = u.id AND up.project_id = ?
+                     AND (COALESCE(u.c4t_role, '') <> 'CUSTOMER' OR p.organization_id = u.organization_id)))`,
+            ...named,
+            n.projectId,
+        )
+    ).map((r) => r.id);
     if (!people.length) return;
 
     // Awaiting review is one notice per project (a run can leave many bugs to decide), like the run's own notice.

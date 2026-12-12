@@ -223,6 +223,10 @@ describe("prompt section", () => {
         expect(memoryContext(small, "planning")).toMatch(/Do NOT plan scenarios for pages or controls that are not in the model/);
     });
 
+    it("is the same text whatever day the analysis was (the prompt is the AI answer cache's key)", () => {
+        expect(memoryContext({ ...small, analysedAt: "2026-12-07T10:00:00.000Z" }, "understanding")).toBe(memoryContext({ ...small, analysedAt: "2026-12-08T10:00:00.000Z" }, "understanding"));
+    });
+
     it("includes what the new crawl shows, using 'not found' wording", () => {
         const now = distillKnowledge(model({ pages: [page("/"), page("/news")], apis: [] }));
         const text = memoryContext(small, "understanding", diffKnowledge(small, now, { journeys: false }));

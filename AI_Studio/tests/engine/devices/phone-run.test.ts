@@ -146,6 +146,16 @@ describe("the device a phone run uses", () => {
         expect(r.log).toContain("Phone tests run on the emulator emulator-5554, the one the AI explored on.");
     }, 60_000);
 
+    it("an uploaded app file is installed over the app on the phone before the tests (Appium installs nothing when the app is there)", async () => {
+        const apk = path.join(tmp, "app.apk");
+        fs.writeFileSync(apk, "apk");
+        const r = await run({ devices: "phone", target: { apkPath: apk } });
+        expect(r.runs.map((x) => x.status)).toEqual(["passed"]);
+        const install = r.adb.indexOf(`R58M12ABCDE: install -r ${apk}`);
+        expect(install).toBeGreaterThanOrEqual(0);
+        expect(install).toBeLessThan(r.adb.findIndex((c) => c.includes("resolve-activity")));
+    }, 60_000);
+
     it("\"An emulator\" is respected even with a ready phone: the running emulator of the project's AVD is used, nothing new starts", async () => {
         const r = await run({ devices: "both", target: { runsOn: { kind: "emulator" } } });
         expect(r.observed[0]!.env.MOBILE_UDID).toBe("emulator-5554");

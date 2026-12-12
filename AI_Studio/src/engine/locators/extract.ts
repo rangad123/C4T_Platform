@@ -123,7 +123,8 @@ export interface ExtractOptions {
 
 /**
  * Locators used in two or more places (same kind, same locator), most used first. A locator with a {{placeholder}} depends on one
- * test's data and is never proposed; steps that already use an element are skipped.
+ * test's data, and one inside a container or a frame or with a filter is more than a shared element keeps: neither is proposed. Steps
+ * that already use an element are skipped.
  */
 export function proposeExtraction(tests: ExtractTest[], opts: ExtractOptions = {}): ExtractProposal[] {
     const minUses = opts.minUses ?? 2;
@@ -135,6 +136,8 @@ export function proposeExtraction(tests: ExtractTest[], opts: ExtractOptions = {
             const l = locatorOf(step);
             if (!l || isLocatorRef(l) || refOf(l) !== undefined || !l.by) return;
             if ((l.value ?? "").includes("{{")) return;
+            // A shared element keeps no container, frame or filter: sharing would turn two rows' buttons into one element.
+            if (l.within || l.frame?.length || l.filter) return;
             const key = locatorKey(kind, l);
             const g = groups.get(key) ?? { kind, locator: tidy(l), uses: [], pages: [] };
             g.uses.push({ testId: t.id, testKey: t.testKey, title: t.title, stepIndex });

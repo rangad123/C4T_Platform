@@ -859,6 +859,7 @@ export async function parseRequirements(ctx: EngineContext, text: string): Promi
 
     const normalised: Normalised[] = [];
     const leftover: Requirement[] = [];
+    let unread = 0;
     try {
         for (let b = 0; b < batches.length; b++) {
             if (ctx.signal?.aborted) throw new Error("Job cancelled");
@@ -866,17 +867,27 @@ export async function parseRequirements(ctx: EngineContext, text: string): Promi
                 leftover.push(...batches[b]!);
                 continue;
             }
+            let cut = false;
             const out = await ctx.llm.object({
                 system: SYSTEM,
                 schema: NormalisedSchema,
                 maxOutputTokens: 16_000,
                 purpose: "planning",
                 cacheAs: "requirements",
+                items: { key: "requirements", allNeeded: true, onDropped: () => void (cut = true) },
                 prompt: `Candidate requirements${batches.length > 1 ? ` (part ${b + 1} of ${batches.length})` : ""}:
 ${batches[b]!.length ? formatCandidates(batches[b]!) : "(none found by the parser)"}
 ${includeText ? `\nDocument text:\n"""\n${text}\n"""` : ""}`,
             });
             normalised.push(...out.requirements);
+            if (cut) {
+                // A cut-off answer (or one with an unreadable item) kept its whole items: the candidates after the last one it reached keep the parser's form.
+                const reached = (c: Requirement) => out.requirements.some((n) => n.id === c.id || n.id.startsWith(`${c.id}.`));
+                const last = batches[b]!.findLastIndex(reached);
+                const rest = batches[b]!.slice(last + 1);
+                leftover.push(...rest);
+                unread += rest.length;
+            }
         }
     } catch (e) {
         if (ctx.signal?.aborted) throw e;
@@ -892,24 +903,46 @@ ${includeText ? `\nDocument text:\n"""\n${text}\n"""` : ""}`,
         return det.requirements;
     }
 
-    const result = mergeNormalised(text, det, normalised, leftover);
+    const { requirements: result, dropped } = mergeNormalised(text, det, normalised, leftover);
+    const notes = [
+        ...(unread ? [`${unread} kept as the parser read them because the AI's answer did not cover them`] : []),
+        ...(dropped ? [`${dropped} the AI added but the document does not say were left out`] : []),
+    ];
     ctx.emit({
         stage: "planning",
         kind: "requirements_parsed",
-        message: `Requirements: ${result.length} extracted (${det.requirements.length} rule-based candidates normalised by LLM)`,
+        ...(notes.length ? { level: "warn" as const } : {}),
+        message: `Requirements: ${result.length} extracted (${det.requirements.length} rule-based candidates normalised by LLM)${notes.length ? `; ${notes.join("; ")}` : ""}`,
     });
     return result;
 }
 
-/** Validate model output: unique ids, no invented ids, author-identified requirements never silently dropped. */
+const numbersIn = (s: string) => s.match(/\d+(?:\.\d+)?/g) ?? [];
+/** Every number of `text` is in `against`: the model may reword a requirement, never change its limits. */
+function sameNumbers(text: string, against: string): boolean {
+    const have = new Set(numbersIn(against));
+    return numbersIn(text).every((n) => have.has(n));
+}
+
+/**
+ * Validate model output: unique ids, no invented ids, author-identified requirements never silently dropped. The model's wording is kept
+ * only with the candidate's numbers, and a requirement it added only when the document says it (its numbers and most of its words);
+ * `dropped` counts the added ones left out.
+ */
 function mergeNormalised(
     source: string,
     det: { requirements: Requirement[]; documentIds: Set<string> },
     normalised: Normalised[],
     leftover: Requirement[],
-): Requirement[] {
+): { requirements: Requirement[]; dropped: number } {
     // The model saw nothing useful — trust the parser rather than returning an empty list.
-    if (!normalised.length && det.requirements.length) return det.requirements;
+    if (!normalised.length && det.requirements.length) return { requirements: det.requirements, dropped: 0 };
+    const documentWords = new Set(normKey(source).split(" "));
+    const inDocument = (t: string) => {
+        const words = normKey(t).split(" ").filter((w) => w.length > 3);
+        return sameNumbers(t, source) && words.filter((w) => documentWords.has(w)).length * 2 > words.length;
+    };
+    let dropped = 0;
 
     const known = new Set(det.requirements.map((r) => r.id));
     const legitimate = (id: string) =>
@@ -922,19 +955,30 @@ function mergeNormalised(
     const out: Requirement[] = [];
     const pending: Requirement[] = [];
     for (const n of normalised) {
-        const text = n.text.replace(/\s+/g, " ").trim();
+        let text = n.text.replace(/\s+/g, " ").trim();
         if (!text || criteria.has(normKey(text))) continue;
         let id = n.id.trim().slice(0, 40);
+        // The candidate this one is (or was split from): the longest parser id it is or extends.
+        const base = id ? det.requirements.filter((k) => id === k.id || id.startsWith(`${k.id}.`)).sort((a, b) => b.id.length - a.id.length)[0] : undefined;
+        const against = base ? [base.text, base.description ?? "", base.reference ?? "", ...(base.acceptanceCriteria ?? [])].join(" ") : source;
+        if (base && !sameNumbers(text, against)) {
+            text = base.text;
+            // Two split parts that both fell back are the one candidate.
+            if (out.some((o) => o.text === text)) continue;
+        } else if (!base && !inDocument(text)) {
+            dropped++;
+            continue;
+        }
         const r: Requirement = { id: "", text, kind: n.kind };
         if (n.section?.trim()) r.section = n.section.trim();
         const known = byId.get(id);
-        const field = (v: string | undefined, d: string | undefined) => v?.trim() || d;
+        const field = (v: string | undefined, d: string | undefined) => (v?.trim() && sameNumbers(v, against) ? v.trim() : d);
         const title = field(n.title, known?.title);
         const description = field(n.description, known?.description);
         const reference = field(n.reference, known?.reference);
         const priority = n.priority ?? known?.priority;
         const ac = (n.acceptanceCriteria ?? []).map((c) => c.trim()).filter(Boolean);
-        const acceptanceCriteria = ac.length ? ac : known?.acceptanceCriteria;
+        const acceptanceCriteria = ac.length && ac.every((c) => sameNumbers(c, against)) ? ac : known?.acceptanceCriteria;
         if (title) r.title = title;
         if (description) r.description = description;
         if (reference) r.reference = reference;
@@ -970,5 +1014,5 @@ function mergeNormalised(
         r.id = id;
         used.add(id);
     }
-    return out;
+    return { requirements: out, dropped };
 }

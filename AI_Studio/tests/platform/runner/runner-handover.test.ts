@@ -32,6 +32,8 @@ import { buildServer } from "../../../src/platform/server.js";
 import { runAs } from "../../../src/platform/auth/actor.js";
 import { UserStore } from "../../../src/platform/auth/user-store.js";
 import { personalRunner } from "../../helpers/personal-runner.js";
+import type { TaskOffer } from "../../../src/agent-protocol/schema.js";
+import { exploreOnRunner } from "../../../src/platform/explore/dispatch.js";
 import type { ObjectStore } from "../../../src/platform/storage/object-store.js";
 import { defaultCaps, failedRun, FakeAgent, passedRun, viaInject } from "../../fixtures/fake-agent.js";
 
@@ -310,6 +312,95 @@ describe("a run sequence stopped by a deploy", () => {
         expect(steps.map((s) => s.status)).toEqual(["stopped", "skipped"]);
         expect(steps[0]!.reason).toMatch(/carries on on its runner and finishes on its own/);
         platform.repo.setJobStatus(jobId, "FAILED", "test over");
+    }, 60_000);
+});
+
+describe("a run bigger than one runner task (runs-1)", () => {
+    it("501 scripts go as two tasks, as runners already installed take at most 500, and all 501 results come back", async () => {
+        const { projectId, agent } = await setup("Big suite");
+        const job = await jobFor(projectId);
+        const scripts = Array.from({ length: 501 }, (_, i) => ({ testId: `API-${1000 + i}`, filename: `API-${1000 + i}.spec.ts`, content: `// test ${i}` }));
+        const running = svc().executorFor({ projectId, jobId: job.id }).execute("playwright-api", batchOf(scripts), runEnv(), { workers: 1 });
+        const first = await until("the first task", () => newTaskOf(job.id, new Set()));
+        finishAs(agent, first.id, scripts.slice(0, 500).map((s) => passedRun(s.testId)));
+        const second = await until("the second task", () => newTaskOf(job.id, new Set([first.id])));
+        expect(svc().decrypt<TaskOffer>(second.payloadEnc).scripts.map((s) => s.testId)).toEqual(["API-1500"]);
+        finishAs(agent, second.id, [passedRun("API-1500")]);
+        const runs = await running;
+        expect(runs.map((r) => r.testId)).toEqual(scripts.map((s) => s.testId));
+        platform.repo.setJobStatus(job.id, "FAILED", "test over");
+    }, 60_000);
+});
+
+describe("an exploration on a runner after a crash (runs-2)", () => {
+    it("the next attempt sends a new exploration instead of following the one the re-queue stopped", async () => {
+        const { projectId, agent } = await setup("Explore crash");
+        platform.db.run("UPDATE generation_jobs SET status = 'FAILED' WHERE status = 'QUEUED'");
+        await jobFor(projectId, { mode: "generate" });
+        const job = platform.repo.claimNextJob(60_000, "crashed-worker")!;
+        const ag = svc().store.getAgent(agent.agentId)!;
+        const earlierId = randomUUID();
+        svc().store.enqueue({ id: earlierId, projectId, jobId: job.id, adapterId: "explore", payloadEnc: svc().encrypt({}), files: [] });
+        expect(svc().store.claimFor(earlierId, { id: ag.id, tokenId: ag.tokenId }, 60_000)).toBeTruthy();
+        // The worker dies (no hand-over): its lease runs out and the job goes back to the queue; the exploration is told to stop.
+        platform.db.run("UPDATE generation_jobs SET lease_until = 0 WHERE id = ?", job.id);
+        platform.repo.reclaimStaleJobs();
+        expect(svc().store.getTask(earlierId)).toMatchObject({ status: "running", cancelRequested: true });
+        const again = platform.repo.claimNextJob(60_000, "next-worker")!;
+        expect(again.id).toBe(job.id);
+        const events: string[] = [];
+        const abort = new AbortController();
+        const going = settle(exploreOnRunner(svc(), { deps: { repo: platform.repo, config: platform.config }, job: again, request: { url: APP } as never, modelName: "scripted-model", signal: abort.signal, emit: (e) => events.push(e.kind) }));
+        const sent = await until("a new exploration, or the stopped one followed", () => svc().store.tasksOfJob(job.id).find((t) => t.id !== earlierId) ?? (events.includes("explore_resumed") ? ({ id: "" } as TaskRecord) : undefined));
+        abort.abort();
+        await going;
+        expect(events).not.toContain("explore_resumed");
+        expect(sent.id).not.toBe("");
+        platform.repo.setJobStatus(job.id, "FAILED", "test over");
+    }, 60_000);
+});
+
+describe("a schedule's run handed over at a restart (runs-3)", () => {
+    it("is not ended as 'runner offline' while its runner reconnects, though it was made more than 30 minutes ago", async () => {
+        const { projectId, agent } = await setup("Nightly at a deploy");
+        platform.db.run("UPDATE generation_jobs SET status = 'FAILED' WHERE status = 'QUEUED'");
+        const created = await jobFor(projectId, { runOn: "agent", startedBy: { kind: "schedule", id: "nightly", ownerId: ownerOf.get(projectId)! } });
+        platform.db.run("UPDATE generation_jobs SET created_at = ? WHERE id = ?", new Date(Date.now() - 40 * 60_000).toISOString(), created.id);
+        const job = platform.repo.claimNextJob(60_000, "old-process")!;
+        expect(job.id).toBe(created.id);
+        expect(platform.repo.handOverJob(job.id, "old-process")).toBe(true);
+        platform.repo.reclaimStaleJobs();
+        // The new process looks before the runner is back.
+        platform.db.run("UPDATE agents SET last_seen_ms = 0 WHERE id = ?", agent.agentId);
+        expect(svc().jobsWaitingForRunner()).toContain(job.id);
+        expect(platform.repo.getJob(job.id)!.status).toBe("QUEUED");
+        platform.repo.setJobStatus(job.id, "FAILED", "test over");
+    }, 60_000);
+});
+
+describe("a result posted after the runner was offline past its lease (runs-6)", () => {
+    it("is kept while no runner took the task again: the tests are not run a second time", async () => {
+        const { projectId, agent } = await setup("Late result");
+        const job = await jobFor(projectId);
+        const before = idsOf(job.id);
+        const running = svc().executorFor({ projectId, jobId: job.id }).execute("playwright-api", batchOf([{ testId: "API-020", filename: "API-020.spec.ts", content: "// changes data" }]), runEnv(), { workers: 1 });
+        const task = await until("the task", () => newTaskOf(job.id, before));
+        const ag = svc().store.getAgent(agent.agentId)!;
+        expect(svc().store.claimFor(task.id, { id: ag.id, tokenId: ag.tokenId }, 60_000)).toBeTruthy();
+        const attemptId = svc().store.beginAttempt(task.id, ag.id, { protocol: 2, acceptMs: 60_000 })!.attemptId!;
+        expect(svc().store.accept(task.id, ag.id, attemptId, 60_000)).toBe("accepted");
+        // The scripts finished, then the laptop slept past the lease before posting: the sweep puts the task back in the queue.
+        platform.db.run("UPDATE agent_tasks SET lease_until = 0 WHERE id = ?", task.id);
+        svc().store.sweep();
+        expect(svc().store.getTask(task.id)!.status).toBe("queued");
+        const token = svc().store.getToken(ag.tokenId)!;
+        // A late "could not run" keeps no work: the task stays queued for a runner to run it again.
+        expect(() => svc().result(token, task.id, { ok: false, runs: [], error: "Could not download WebKit.", attemptId })).toThrow("Task not found.");
+        expect(svc().store.getTask(task.id)!.status).toBe("queued");
+        expect(svc().result(token, task.id, { ok: true, runs: [passedRun("API-020")], attemptId })).toEqual({ ok: true });
+        expect((await running)[0]).toMatchObject({ testId: "API-020", status: "passed" });
+        expect(svc().store.getTask(task.id)).toMatchObject({ status: "done", offers: 1 });
+        platform.repo.setJobStatus(job.id, "FAILED", "test over");
     }, 60_000);
 });
 

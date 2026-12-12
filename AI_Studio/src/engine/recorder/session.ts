@@ -17,13 +17,13 @@ import { cleanLine, decideFill, HIDDEN, imageFits, LIVE_LIMITS, secretKindOfFiel
 import { describeRecStep } from "./describe.js";
 import { hasSavableSteps, pushStep, reindex, type NewStep } from "./normalise.js";
 import {
-    clip, isSecretKind, REC_ASSERT_CHECKS, REC_LIMITS, REC_STRATEGIES, SECRET_PLACEHOLDERS, locatorKey,
+    capExpected, clip, isSecretKind, REC_ASSERT_CHECKS, REC_LIMITS, REC_STRATEGIES, SECRET_PLACEHOLDERS, locatorKey,
     type RecAlternative, type RecAssert, type RecAssertCheck, type RecLocator, type RecStep, type RecStepKind, type SecretKind,
 } from "./model.js";
 import { recorderScript } from "./page-script.js";
 import { describeFrame, testFileNameFrom } from "../web/pages.js";
 import { MAX_FRAME_DEPTH } from "../spec/schema.js";
-import { isPositionalCss, locatorLooksGenerated, parseCands, rankCandidates, shortText, type RawCandidate, type Ranked } from "./rank.js";
+import { isPositionalCss, locatorLooksGenerated, parseCands, rankCandidates, type RawCandidate, type Ranked } from "./rank.js";
 
 /**
  * Playwright's Chromium, loaded when it is first needed rather than when this file is: the runner program bundles this file and must start
@@ -235,16 +235,18 @@ export function checkPatch(cur: RecStep, patch: StepPatch): RecStep {
         if (step.secret) throw new RecorderError(400, "This step types a secret: its value is a stand-in and can't be edited here. Delete the step to remove it.");
         if (step.kind !== "fill" && step.kind !== "select" && step.kind !== "press") throw new RecorderError(400, "Only a typed value, a choice or a key press has a value to edit.");
         if (step.kind === "press" && !["Enter", "Escape", "Tab"].includes(patch.value)) throw new RecorderError(400, "A key press can be Enter, Escape or Tab.");
-        step.value = clip(patch.value, REC_LIMITS.maxValue);
+        if (patch.value.length > REC_LIMITS.maxValue) throw new RecorderError(400, `A value can be at most ${REC_LIMITS.maxValue} characters.`);
+        step.value = patch.value;
     }
     if (patch.assert) {
         if (step.kind !== "assert") throw new RecorderError(400, "Only an assertion step has something to check.");
         if (!REC_ASSERT_CHECKS.includes(patch.assert.check)) throw new RecorderError(400, "Unknown check.");
         if ((patch.assert.check === "text" || patch.assert.check === "value") && (patch.assert.expected === undefined || String(patch.assert.expected) === "")) throw new RecorderError(400, "Say what the text or value should be.");
         if (patch.assert.check === "count" && !Number.isInteger(Number(patch.assert.expected))) throw new RecorderError(400, "A count is a whole number.");
+        if (patch.assert.check === "value" && String(patch.assert.expected).length > REC_LIMITS.maxCheckValue) throw new RecorderError(400, `A checked value can be at most ${REC_LIMITS.maxCheckValue} characters.`);
         step.assert = {
             check: patch.assert.check,
-            ...(patch.assert.expected !== undefined ? { expected: patch.assert.check === "count" ? Number(patch.assert.expected) : clip(String(patch.assert.expected), REC_LIMITS.maxAssertText) } : {}),
+            ...(patch.assert.expected !== undefined ? { expected: patch.assert.check === "count" ? Number(patch.assert.expected) : capExpected(patch.assert.check, String(patch.assert.expected)) } : {}),
         };
     }
     return step;
@@ -679,6 +681,10 @@ export class RecorderSession {
                 base.secret = true;
             } else {
                 base.value = typeof ev.value === "string" ? ev.value : "";
+                if (base.value.length > REC_LIMITS.maxValue) {
+                    this.note(`A typed value longer than ${REC_LIMITS.maxValue} characters is not recorded. Write that step by hand.`);
+                    return;
+                }
                 // A value a tool typed from a stand-in (possibly cut short by the field's maxlength) is stored as the stand-in, whenever its report arrives.
                 const stand = this.standInFor(base.value);
                 if (stand) base.value = `{{credentials.${stand}}}`;
@@ -709,7 +715,7 @@ export class RecorderSession {
             return;
         }
         const tag = typeof ev.tag === "string" ? ev.tag.slice(0, 20) : "element";
-        const text = typeof ev.text === "string" && ev.text.trim() ? shortText(ev.text, REC_LIMITS.maxAssertText) : undefined;
+        const text = typeof ev.text === "string" && ev.text.trim() ? capExpected("text", ev.text.replace(/\s+/g, " ").trim()) : undefined;
         const at = new Date().toISOString();
         s.rec.picked = { locator: ranked.chosen, alternatives: ranked.alternatives, tag, ...(text ? { text } : {}), at };
         this.changed();
@@ -737,7 +743,9 @@ export class RecorderSession {
             case "value": {
                 if (secret) this.note("The value of a password or other secret field is never recorded, so it can't be asserted.");
                 else if (typeof ev.value !== "string") this.note("That element has no value. Use the \"text\" check for what it shows.");
-                else assert = { check, expected: clip(ev.value.replace(/\s+/g, " ").trim(), REC_LIMITS.maxAssertText) };
+                else if (ev.value.length > REC_LIMITS.maxCheckValue) this.note(`That value is longer than ${REC_LIMITS.maxCheckValue} characters, so it can't be asserted.`);
+                // The value exactly as the field holds it: the check compares it whole.
+                else assert = { check, expected: ev.value };
                 break;
             }
             case "count": {

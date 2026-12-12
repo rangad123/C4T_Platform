@@ -16,6 +16,8 @@
  * Who removes the records in one run (exactly one party):
  *   AITP_CLEANUP unset or "self"  the script itself, after each test (a downloaded script run on its own);
  *   AITP_CLEANUP="platform"       the platform, after the whole run (it keeps a ledger of what it removed and what it could not);
+ *                                 when the run has no API token or header, a signed-in API script and a web script remove their
+ *                                 records themselves (the platform's DELETE would carry no sign-in) and write down each one removed;
  *   AITP_CLEANUP="off"            nobody: cleanup is switched off for the project and the ledger says the records stay.
  * In the last two cases the script only writes what it created to `AITP_CREATED_DIR/<test>.jsonl`, one line per event, as it
  * happens (so a run that is killed on a timeout still tells the platform what it created).
@@ -192,7 +194,9 @@ export function mergeOperations(...lists: Array<string[] | undefined>): string[]
  * The script-only part. `Call`, `test`, `API_BASE_URL`, `IGNORE_HTTPS_ERRORS` and `cleanupFs`/`cleanupPath` (node:fs / node:path)
  * exist in the script. The header comment is part of the script on purpose: a person reading a downloaded test sees why it deletes.
  */
-export function cleanupScriptSource(opts: { testId: string; ops: string[] }): string {
+export function cleanupScriptSource(opts: { testId: string; ops: string[]; signedIn?: boolean }): string {
+    // A signed-in script removes its records through its signed-in session (a DELETE without it would be refused).
+    const deleter = opts.signedIn ? "((await apiSignedIn().catch(() => undefined)) ?? request)" : "request";
     return `
 // ── Test-data cleanup ─────────────────────────────────────────────────────────────────────────────────
 // A request in this test creates a record (a successful POST whose answer names it). The record is removed again after
@@ -206,7 +210,14 @@ export function cleanupScriptSource(opts: { testId: string; ops: string[] }): st
 const CLEANUP_OPS: string[] = ${JSON.stringify(opts.ops)};
 const cleanupMade: Array<{ path: string; id: string; deletePath?: string }> = [];
 const cleanupDeleted = new Set<string>();
-const CLEANUP_BY_SCRIPT = !process.env.AITP_CLEANUP || process.env.AITP_CLEANUP === "self";
+const CLEANUP_BY_SCRIPT = !process.env.AITP_CLEANUP || process.env.AITP_CLEANUP === "self";${
+        opts.signedIn
+            ? `
+// A run with a sign-in but no API token: the platform's DELETE would carry no credentials, so this script removes its records with its
+// signed-in session and writes down each one it removed (the platform then sends nothing for those).
+const CLEANUP_SIGNED_IN = process.env.AITP_CLEANUP === "platform" && !process.env.API_TOKEN && !process.env.API_AUTH_HEADER;`
+            : ""
+    }
 function cleanupLog(line: Record<string, unknown>): void {
     const dir = process.env.AITP_CREATED_DIR;
     if (!dir || CLEANUP_BY_SCRIPT) return;
@@ -236,7 +247,7 @@ function cleanupObserve(method: string, path: string, res: Call): void {
     cleanupLog({ k: "created", path: p, id, ...(location ? { location } : {}), at });
 }
 test.afterEach(async ({ request }) => {
-    if (!CLEANUP_BY_SCRIPT || cleanupMade.length === 0) return;
+    if (!(CLEANUP_BY_SCRIPT${opts.signedIn ? " || CLEANUP_SIGNED_IN" : ""}) || cleanupMade.length === 0) return;
     const headers: Record<string, string> = {};
     if (process.env.API_TOKEN) headers["Authorization"] = \`Bearer \${process.env.API_TOKEN}\`;
     if (process.env.API_AUTH_HEADER) {
@@ -256,9 +267,11 @@ test.afterEach(async ({ request }) => {
             continue;
         }
         try {
-            const res = await request.fetch(new URL(rec.deletePath, API_BASE_URL).toString(), { method: "DELETE", headers, failOnStatusCode: false, maxRedirects: 0, timeout: 10_000, ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS });
-            if ((res.status() >= 200 && res.status() < 300) || res.status() === 404 || res.status() === 410) removed++;
-            else left.push(\`DELETE \${rec.deletePath} answered \${res.status()}\`);
+            const res = await ${deleter}.fetch(new URL(rec.deletePath, API_BASE_URL).toString(), { method: "DELETE", headers, failOnStatusCode: false, maxRedirects: 0, timeout: 10_000, ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS });
+            if ((res.status() >= 200 && res.status() < 300) || res.status() === 404 || res.status() === 410) {
+                removed++;
+                cleanupLog({ k: "deleted", path: rec.deletePath, status: res.status() });
+            } else left.push(\`DELETE \${rec.deletePath} answered \${res.status()}\`);
         } catch (e) {
             left.push(\`DELETE \${rec.deletePath} failed: \${e instanceof Error ? e.message.split("\\n")[0] : String(e)}\`);
         }
@@ -274,13 +287,17 @@ test.afterEach(async ({ request }) => {
  * the record), so the platform can remove it after the run. Only when the platform asked (AITP_CLEANUP platform or off): a web
  * script run on its own removes nothing. Needs CLEANUP_HELPER_SOURCE, `BASE_URL`, and `cleanupFs`/`cleanupPath` (node:fs / node:path).
  */
-export function webCleanupScriptSource(opts: { testId: string; tag: string }): string {
+export function webCleanupScriptSource(opts: { testId: string; tag: string; ops: string[] }): string {
     return `
 // ── Test-data cleanup ─────────────────────────────────────────────────────────────────────────────────
 // This test fills forms with generated data tagged ${opts.tag}. When the AI Testing Platform runs it, each record the page creates
-// with that data (its id and address only) is written down so the platform can remove it after the run.
+// with that data (its id and address only) is written down so the platform can remove it after the run. A run with no API token
+// removes them here instead, through the page's own session (the platform's DELETE would carry no sign-in), and writes each one down.
 const CLEANUP_TAG = ${JSON.stringify(opts.tag)};
 const CLEANUP_BASE = process.env.API_BASE_URL || BASE_URL;
+const CLEANUP_OPS: string[] = ${JSON.stringify(opts.ops)};
+const cleanupMade: string[] = [];
+const cleanupDeleted = new Set<string>();
 let cleanupCount = 0;
 function cleanupLog(line: Record<string, unknown>): void {
     const dir = process.env.AITP_CREATED_DIR;
@@ -298,7 +315,10 @@ test.beforeEach(async ({ page }) => {
             const method = res.request().method();
             const p = cleanupPathOf(res.url(), CLEANUP_BASE);
             if (p === undefined) return;
-            if (method === "DELETE" && ((res.status() >= 200 && res.status() < 300) || res.status() === 404 || res.status() === 410)) return cleanupLog({ k: "deleted", path: p, status: res.status() });
+            if (method === "DELETE" && ((res.status() >= 200 && res.status() < 300) || res.status() === 404 || res.status() === 410)) {
+                cleanupDeleted.add(p);
+                return cleanupLog({ k: "deleted", path: p, status: res.status() });
+            }
             if (method !== "POST" || res.status() < 200 || res.status() >= 300 || res.status() === 204 || !cleanupCandidate(p) || cleanupCount >= ${MAX_RECORDS_PER_TEST}) return;
             if (!(res.request().postData() ?? "").includes(CLEANUP_TAG)) return;
             const headers = res.headers();
@@ -308,10 +328,22 @@ test.beforeEach(async ({ page }) => {
             if (id === undefined) return;
             cleanupCount++;
             cleanupLog({ k: "created", path: p, id, ...(location ? { location } : {}), at: new Date().toISOString(), tag: CLEANUP_TAG });
+            const deletePath = cleanupDeletePath(CLEANUP_OPS, p, id, location);
+            if (deletePath) cleanupMade.push(deletePath);
         } catch {
             /* a page that closed mid-answer: nothing to write down */
         }
     });
+});
+test.afterEach(async ({ page }) => {
+    if (process.env.AITP_CLEANUP !== "platform" || process.env.API_TOKEN || process.env.API_AUTH_HEADER) return;
+    // Newest first: a record that points at an older one goes before it.
+    for (const deletePath of cleanupMade.splice(0).reverse()) {
+        if (cleanupDeleted.has(deletePath)) continue;
+        const res = await page.request.fetch(new URL(deletePath, CLEANUP_BASE).toString(), { method: "DELETE", failOnStatusCode: false, maxRedirects: 0, timeout: 10_000 }).catch(() => undefined);
+        // Only a removal is written down; anything else is left to the platform, which says why it stays.
+        if (res && ((res.status() >= 200 && res.status() < 300) || res.status() === 404 || res.status() === 410)) cleanupLog({ k: "deleted", path: deletePath, status: res.status() });
+    }
 });
 `;
 }

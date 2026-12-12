@@ -53,12 +53,15 @@ export function sniffFormat(text: string): DataFormat {
     return "csv";
 }
 
-/** CSV with quotes ("a,b", "" for a quote), CRLF or LF, a leading BOM, and a comma, semicolon or tab delimiter (taken from the header line). */
-export function parseCsv(text: string): string[][] {
-    const src = text.replace(/^﻿/, "");
-    const head = src.split(/\r?\n/, 1)[0] ?? "";
+/** The delimiter a CSV header line uses: tab, semicolon or comma. */
+export function csvDelimiter(head: string): string {
     const count = (c: string) => head.split(c).length - 1;
-    const delimiter = count("\t") > 0 && count("\t") >= count(",") ? "\t" : count(";") > count(",") ? ";" : ",";
+    return count("\t") > 0 && count("\t") >= count(",") ? "\t" : count(";") > count(",") ? ";" : ",";
+}
+
+/** CSV with quotes ("a,b", "" for a quote), CRLF or LF, a leading BOM, and a comma, semicolon or tab delimiter (taken from the header line unless given). */
+export function parseCsv(text: string, delimiter = csvDelimiter(text.replace(/^﻿/, "").split(/\r?\n/, 1)[0] ?? "")): string[][] {
+    const src = text.replace(/^﻿/, "");
     const rows: string[][] = [];
     let row: string[] = [];
     let cell = "";
@@ -227,11 +230,14 @@ function stringsOf(value: unknown, out: string[] = []): string[] {
 
 /**
  * Placeholders a data-driven spec uses that nothing provides: not a column, not a testData value, not captured by an earlier
- * request step, and not one of the built-ins ({{unique}}, {{repeat.<c>.<n>}}, {{credentials...}}, {{env...}}). Returned in first-use order.
+ * request step or kept by a remember step, and not one of the built-ins ({{unique}}, {{repeat.<c>.<n>}}, {{credentials...}}, {{env...}}). Returned in first-use order.
  */
 export function unknownPlaceholders(spec: { steps: unknown[]; testData: Record<string, string> }, columns: string[]): string[] {
     const known = new Set<string>([...columns, ...Object.keys(spec.testData).filter((k) => k !== DATA_SET_KEY), "unique"]);
-    for (const s of spec.steps as Array<{ extract?: Record<string, string> }>) for (const k of Object.keys(s.extract ?? {})) known.add(k);
+    for (const s of spec.steps as Array<{ action?: string; name?: string; extract?: Record<string, string> }>) {
+        for (const k of Object.keys(s.extract ?? {})) known.add(k);
+        if (s.action === "remember" && s.name) known.add(s.name);
+    }
     const unknown: string[] = [];
     for (const text of stringsOf(spec.steps)) {
         for (const m of text.matchAll(PLACEHOLDER)) {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PHONE_SETTINGS_FIELDS } from "./phone-settings.js";
 
 /** Android application ids look like `com.example.app` (letters, digits, underscores; at least two segments). */
-const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+export const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 
 /** iOS bundle ids are reverse-DNS names: letters, digits and dashes in at least two dot-separated parts. */
 export const IOS_BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;

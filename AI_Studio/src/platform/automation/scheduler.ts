@@ -1,5 +1,6 @@
 import { runnerOwnerOf } from "../runners/agent-store.js";
 import { caseAgentOptions, refuseTestsInCaseAgentProject, requirementsOnlyRun } from "../cases/agent.js";
+import { addProjectRequirements, noteRequirementsLeftOut } from "../cases/requirement-store.js";
 import { noteCustomSkipped, splitCustom } from "../custom-scripts/policy.js";
 import { notePluginSkipped, pluginSkips, type RunShape } from "../custom-scripts/plugin-policy.js";
 import { droppedChecksNote, narrowedByChoice, savedAgentRun, TestingAgentStore, type AgentSwitch, type AskedSwitches } from "../testing-agents/agents.js";
@@ -88,6 +89,7 @@ export async function startScheduledJob(repo: Repo, s: Pick<Schedule, "id" | "pr
 
     let options: JobOptions;
     let dropped: AgentSwitch[] = [];
+    let left: string[] = [];
     if (s.kind === "validate") await refuseTestsInCaseAgentProject(repo, s.projectId); // a Test Case Generation project runs no tests
     if (s.kind === "validate") {
         let testIds = await runnableTestIds(repo, s.projectId, "validate", runnerOwnerOf(s.createdBy));
@@ -122,6 +124,8 @@ export async function startScheduledJob(repo: Repo, s: Pick<Schedule, "id" | "pr
             options = { ...((await savedAgentRun(store, row, s.agentId, options)) ?? narrowed.options), loadChecks: false };
             dropped = narrowed.dropped;
         }
+        // The saved settings never keep the requirements' text: the project's active requirements now, as the Explore route reads them.
+        left = await addProjectRequirements(repo.db.sql, s.projectId, options);
     }
     if (!options.agentId) options = await caseAgentOptions(repo, s.projectId, options); // a Test Case Generation project explores plan-only (case-agent.ts)
     if (started) Object.assign(options, started);
@@ -138,6 +142,7 @@ export async function startScheduledJob(repo: Repo, s: Pick<Schedule, "id" | "pr
     const job = await repo.createJob(s.projectId, app.id as string, options);
     await noteCustomSkipped(repo, job.id, s.projectId);
     if (dropped.length) repo.addEvent(job.id, { stage: "planning", kind: "agent_checks_dropped", level: "warn", message: droppedChecksNote(dropped), data: { dropped } });
+    noteRequirementsLeftOut(repo, job.id, left);
     if (s.kind === "validate") await notePluginSkipped(repo, job.id, s.projectId, options.mode === "environment" ? "environment" : "validate");
     return job;
 }

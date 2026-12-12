@@ -11,6 +11,7 @@
 //   /trap         a text area that keeps keyboard focus (Tab and Shift+Tab do nothing): a keyboard trap
 //   /trap-loop    two buttons that send focus to each other: a keyboard trap
 //   /modal        the same two buttons inside a modal dialog: keeping focus there is right, no trap
+//   /late         clean when "load" fires; its product card (an image without alt) arrives from /api/products 400 ms later
 import http from "node:http";
 
 const PORT = Number(process.argv[2] ?? process.env.PORT ?? 5111);
@@ -73,11 +74,20 @@ const PAGES = {
 <script>document.getElementById("code").addEventListener("keydown", (e) => { if (e.key === "Tab") e.preventDefault(); });</script>`,
     ),
     "/trap-loop": layout("Widget", `<h1>Widget</h1>${looping(`<div id="widget">${BUTTONS}</div>`)}`),
+    "/late": layout(
+        "Products",
+        `<h1>Products</h1><div id="list">Loading...</div>
+<script>fetch("/api/products").then((r) => r.json()).then((p) => { const img = document.createElement("img"); img.src = ${JSON.stringify(PIXEL)}; document.getElementById("list").replaceChildren(img, p.name); });</script>`,
+    ),
     "/modal": layout("Dialog", `<h1>Dialog</h1>${looping(`<div role="dialog" aria-modal="true" aria-label="Choose">${BUTTONS}</div>`)}`),
 };
 
 http.createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    if (path === "/api/products") {
+        setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name: "Lamp" })), 400);
+        return;
+    }
     const html = PAGES[path];
     res.writeHead(html ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
     res.end(html ?? layout("Not found", "<h1>Not found</h1>"));

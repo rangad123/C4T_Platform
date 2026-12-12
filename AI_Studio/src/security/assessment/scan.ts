@@ -204,8 +204,11 @@ export async function scan(guard: Guard, d: DiscoveryResult, opts: ScanOptions):
         }
     }
 
+    // A retest page that did not answer 2xx (a lapsed sign-in's redirect, an outage) was not looked at: its findings must not count as fixed.
+    if (retest) for (const c of got.page) if (c.status < 200 || c.status >= 300) outcomes.push({ step: `Re-checking ${new URL(c.url).pathname}`, ok: false, reason: `It answered HTTP ${c.status}, not the page, so it could not be checked again.` });
+
     opts.onProgress?.(work.length + 1, total, "Judging what was seen");
-    const pages = retest ? got.page.filter(isHtml) : d.documents.filter((c) => c.status >= 200 && c.status < 300 && isHtml(c));
+    const pages = (retest ? got.page : d.documents).filter((c) => c.status >= 200 && c.status < 300 && isHtml(c));
     const everything = retest ? [...got.page, ...got.file, ...got.cors] : [...d.documents, ...d.apiAnswers, ...got.listing, ...got.cors];
     const results: RawResult[] = [];
     if (wants("headers")) results.push(...(await judgeHeaders(pages)));

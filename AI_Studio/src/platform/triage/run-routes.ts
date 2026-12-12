@@ -41,7 +41,7 @@ export function registerTriageRunRoutes(ctx: RouteCtx): void {
             throw new HttpError(422, why, { modelMissing: true });
         }
         const usage = usageStoreFor(p.db, p.config);
-        if (aiSkipReason(usage, pid)) throw new HttpError(409, LIMIT_REACHED);
+        if (aiSkipReason(usage, pid, billing)) throw new HttpError(409, LIMIT_REACHED);
         const { runId, bugIds } = await claimRun(p.sql, pid, startedBy, { model: llm.modelName, all });
         if (bugIds.length) void runTriage({ sql: p.sql, usage, llm, billing, projectId: pid, runId, startedBy, bugIds, settings });
         return reply.code(202).send({ run: await store.latestRun(pid) });

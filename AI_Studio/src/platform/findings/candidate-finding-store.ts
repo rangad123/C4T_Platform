@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { CandidateFindingSchema, explorationFingerprint, type CandidateFinding } from "../../engine/explore/finding.js";
+import { CandidateFindingSchema, checkOf, explorationFingerprint, findingFingerprint, type CandidateFinding } from "../../engine/explore/finding.js";
 import { checkTransition, FINDING_STATES, type Actor, type FindingState } from "../../engine/findings/lifecycle.js";
 import type { RootCause } from "../../engine/findings/root-cause.js";
 import type { ConfidenceScore } from "../../engine/findings/score.js";
@@ -143,6 +143,45 @@ export function refingerprintFindings(raw: DatabaseSync): void {
     }
 }
 
+/**
+ * Slot 85: stored findings keep matching their next sighting after explorationFingerprint added the check's expected value (and the
+ * check to a rule source), and stopped naming an observed-only finding by its page alone. Only a finding whose test still exists is
+ * recomputed: a captured one takes the check from its test's failing step (checkOf), an observed-only one without failed requests or
+ * console errors the test's title, as a new sighting would (findingFingerprint). Rows are never merged or deleted: a finding whose new
+ * fingerprint another finding of the project already has keeps its own, as does any finding whose test is gone.
+ */
+export function refingerprintChecks(raw: DatabaseSync): void {
+    type R = { id: string; project_id: string; test_id: string; fingerprint: string; finding_json: string };
+    const page = raw.prepare("SELECT id, project_id, test_id, fingerprint, finding_json FROM candidate_findings WHERE id > ? AND test_id IS NOT NULL ORDER BY id LIMIT 500");
+    const testOf = raw.prepare("SELECT title, spec_json FROM test_cases WHERE id = ? AND project_id = ?");
+    const taken = raw.prepare("SELECT 1 AS x FROM candidate_findings WHERE project_id = ? AND fingerprint = ? AND id <> ?");
+    const update = raw.prepare("UPDATE candidate_findings SET fingerprint = ?, finding_json = ? WHERE id = ?");
+    for (let rows = page.all("") as R[]; rows.length; rows = page.all(rows.at(-1)!.id) as R[]) {
+        for (const r of rows) {
+            try {
+                const f = JSON.parse(r.finding_json) as CandidateFinding;
+                if (f.expected?.source === "responsive-layout") continue;
+                const test = testOf.get(r.test_id, r.project_id) as { title: string; spec_json: string } | undefined;
+                if (!test) continue;
+                let fp: string | undefined;
+                if (f.capture === "captured" && f.expected.source) {
+                    const steps = (JSON.parse(test.spec_json) as { steps?: Array<Parameters<typeof checkOf>[0] & { action?: unknown; source?: unknown }> }).steps ?? [];
+                    const check = checkOf(steps.findLast((s) => s.action === "assert" && s.source === f.expected.source) ?? {});
+                    if (!check) continue;
+                    f.check = check;
+                    fp = explorationFingerprint(f);
+                } else if (f.capture === "observed_only" && (f.objective || f.page) && !explorationFingerprint(f)) {
+                    fp = findingFingerprint({ source: f.expected.source, expected: f.expected.text, scenario: test.title });
+                }
+                if (!fp || fp === r.fingerprint || taken.get(r.project_id, fp, r.id)) continue;
+                update.run(fp, JSON.stringify({ ...f, fingerprint: fp }), r.id);
+            } catch {
+                // A row this cannot read keeps its fingerprint.
+            }
+        }
+    }
+}
+
 export const CANDIDATE_STATUS = "candidate";
 
 export interface CandidateFindingRecord {
@@ -262,8 +301,9 @@ export class CandidateFindingStore {
     ) {}
 
     /**
-     * Adds the finding, or, when the project already has its fingerprint, counts it seen again: last seen, last run, test and the
-     * finding's content become the latest; the first run and first seen stay. `status` other than `candidate` is refused.
+     * Adds the finding, or, when the project already has its fingerprint, counts it seen again: last seen, last run and the finding's
+     * content become the latest; the first run, first seen and the test stay (an issue filed from the finding is linked to its test), and
+     * a finding whose test was deleted takes the new one. `status` other than `candidate` is refused.
      */
     async upsert(input: { projectId: string; jobId?: string | null; testId?: string | null; status?: string; finding: unknown }): Promise<{ finding: CandidateFindingRecord; created: boolean }> {
         if (input.status !== undefined && input.status !== CANDIDATE_STATUS) throw new Error(`A finding is stored as a ${CANDIDATE_STATUS} only; it is confirmed in a later phase.`);
@@ -280,7 +320,7 @@ export class CandidateFindingStore {
             if (existing) {
                 id = existing.id;
                 await t.run(
-                    "UPDATE candidate_findings SET last_job_id = COALESCE(?, last_job_id), test_id = COALESCE(?, test_id), confidence = ?, capture = ?, finding_json = ?, seen_count = seen_count + 1, last_seen_at = ?, updated_at = ? WHERE id = ? AND project_id = ?",
+                    "UPDATE candidate_findings SET last_job_id = COALESCE(?, last_job_id), test_id = COALESCE(test_id, ?), confidence = ?, capture = ?, finding_json = ?, seen_count = seen_count + 1, last_seen_at = ?, updated_at = ? WHERE id = ? AND project_id = ?",
                     jobId, testId, finding.confidence, finding.capture, json, at, at, id, input.projectId,
                 );
             } else {
@@ -313,6 +353,17 @@ export class CandidateFindingStore {
         const rows = opts.jobId
             ? await this.sql.all<FindingRow>("SELECT * FROM candidate_findings WHERE project_id = ? AND (first_job_id = ? OR last_job_id = ?) ORDER BY last_seen_at DESC, id LIMIT ?", projectId, opts.jobId, opts.jobId, limit)
             : await this.sql.all<FindingRow>("SELECT * FROM candidate_findings WHERE project_id = ? ORDER BY last_seen_at DESC, id LIMIT ?", projectId, limit);
+        return rows.map(toRecord);
+    }
+
+    /** Every finding of these tests, newest seen first, with no cap; with `jobId`, those that run found first or last. */
+    async ofTests(projectId: string, testIds: readonly string[], jobId?: string): Promise<CandidateFindingRecord[]> {
+        if (!testIds.length) return [];
+        const run = jobId ? " AND (first_job_id = ? OR last_job_id = ?)" : "";
+        const rows = await this.sql.all<FindingRow>(
+            `SELECT * FROM candidate_findings WHERE project_id = ? AND test_id IN (${testIds.map(() => "?").join(",")})${run} ORDER BY last_seen_at DESC, id`,
+            projectId, ...testIds, ...(jobId ? [jobId, jobId] : []),
+        );
         return rows.map(toRecord);
     }
 

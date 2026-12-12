@@ -82,14 +82,18 @@ function Actions({ rec, projectId, act }: { rec: FindingRecord; projectId: strin
         }
     }
     const move = (action: "confirm" | "not_a_bug" | "split", why?: string) =>
-        run(() => api(`/projects/${projectId}/findings/${rec.id}/transition`, { method: "POST", body: { action, ...(why ? { reason: why } : {}) } })).then((ok) => ok && act.onChanged());
+        run(() => api(`/projects/${projectId}/findings/${rec.id}/transition`, { method: "POST", body: { action, ...(why ? { reason: why } : {}) } })).then((ok) => {
+            if (ok) act.onChanged();
+            return ok;
+        });
     // A person says the fix is in: the finding's test runs again on the application; only a passing check makes it Fixed (regression-service.ts).
     const askCheck = () => run(() => api(`/projects/${projectId}/findings/${rec.id}/transition`, { method: "POST", body: { action: "check_fix" } })).then((ok) => ok && act.onChanged());
     const fileIssue = () => run(async () => setFiled((await api<{ link: IssueLink }>(`/projects/${projectId}/findings/${rec.id}/issue`, { method: "POST", body: { integrationId: act.tracker!.id } })).link));
     function notABug(e: FormEvent) {
         e.preventDefault();
         if (!reason.trim()) return setError("Say why this is not a bug.");
-        void move("not_a_bug", reason.trim()).then(() => setAsking(false));
+        // A refusal keeps the dialog open with the server's sentence, so the person can try again.
+        void move("not_a_bug", reason.trim()).then((ok) => ok && setAsking(false));
     }
 
     return (

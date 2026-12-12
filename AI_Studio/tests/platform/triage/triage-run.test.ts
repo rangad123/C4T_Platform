@@ -11,9 +11,11 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { aiConfigStore } from "../../../src/platform/ai/config.js";
+import { withoutCost } from "../../../src/platform/auth/cost-hiding.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { NOT_GOING } from "../../../src/platform/triage/run-routes.js";
-import { claimRun, CONCURRENCY, RUN_GOING, STALE_MESSAGE } from "../../../src/platform/triage/run.js";
+import { claimRun, CONCURRENCY, RUN_GOING } from "../../../src/platform/triage/run.js";
+import { STALE_MESSAGE } from "../../../src/platform/triage/store.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { startFakeProvider, type FakeProvider } from "../../fixtures/fake-llm-provider.js";
 
@@ -155,6 +157,59 @@ describe("with the person's own key", () => {
         expect(recs(a, "summary").map((x) => x.state).sort()).toEqual(["proposed", "superseded"]);
     });
 
+    it("a re-analysis that leaves out a kind clears that kind's earlier AI value", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        queueAnswers([a]);
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 1 });
+        expect(recs(a, "summary").map((x) => x.state)).toEqual(["proposed"]);
+        expect((await me.call("PATCH", `/api/projects/${pid}/triage/bugs/${a}`, { actual: "Nothing happens." })).status).toBe(200);
+        fake.reset();
+        const noSummary = JSON.parse(answer([a]));
+        delete noSummary.SUMMARY;
+        fake.queue("triage-model", ...Array.from({ length: 5 }, () => ({ text: JSON.stringify(noSummary) })));
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 1 });
+        expect(recs(a, "summary").map((x) => x.state)).toEqual(["superseded"]);
+    });
+
+    it("a re-analysis that leaves out the category clears the category the AI set, never a person's", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        const b = await newBug(pid, "Receipt missing");
+        queueAnswers([a, b]);
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 2 });
+        expect(bug(a).category).toBe("functional");
+        expect((await me.call("POST", `/api/projects/${pid}/triage/bugs/${b}/decisions`, { action: "SET_CATEGORY", value: "ui" })).status).toBe(200);
+        fake.reset();
+        const noCategory = JSON.parse(answer([a, b]));
+        delete noCategory.CLASSIFICATION;
+        fake.queue("triage-model", ...Array.from({ length: 10 }, () => ({ text: JSON.stringify(noCategory) })));
+        expect((await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: true })).status).toBe(202);
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 2 });
+        // Filed without a category: back to none. The severity the AI gave again stays.
+        expect(bug(a)).toMatchObject({ category: null, severity: "critical" });
+        expect(JSON.parse(String(bug(a).profile_json)).aiSet.category).toBeUndefined();
+        expect(bug(b).category).toBe("ui");
+    });
+
+    it("switching an option off keeps the AI values it set before: Re-analyse all clears nothing of that kind", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        queueAnswers([a]);
+        await start(pid);
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 1 });
+        expect(bug(a)).toMatchObject({ severity: "critical", category: "functional" });
+        expect((await me.call("PATCH", `/api/projects/${pid}`, { triageSettings: { options: { severity: false, category: false } } })).status).toBe(200);
+        fake.reset();
+        queueAnswers([a]);
+        expect((await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: true })).status).toBe(202);
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 1 });
+        expect(bug(a)).toMatchObject({ severity: "critical", category: "functional" });
+    });
+
     it("re-analyses every open bug when asked, already analysed ones too: a person's value stays, a closed bug is left alone", async () => {
         const pid = await newProject({ duplicates: false });
         const a = await newBug(pid, "Pay fails");
@@ -219,6 +274,13 @@ describe("with the person's own key", () => {
         expect(await finished(pid)).toMatchObject({ status: "done", done: 1 });
     });
 
+    it("shows a run with no progress for 10 minutes (the server restarted) as stopped, so Run is usable again", async () => {
+        const pid = await newProject({ duplicates: false });
+        const old = new Date(Date.now() - 60 * 60_000).toISOString();
+        platform.db.run("INSERT INTO triage_runs (id, project_id, status, total, heartbeat_at, created_at) VALUES ('restarted-run', ?, 'running', 3, ?, ?)", pid, old, old);
+        expect((await me.call("GET", `/api/projects/${pid}/triage/runs/latest`)).body.run).toMatchObject({ id: "restarted-run", status: "failed", message: STALE_MESSAGE });
+    });
+
     it("stores nothing of the kinds whose option is off", async () => {
         const pid = await newProject({ duplicates: false, description: false, severity: false });
         const a = await newBug(pid, "Pay fails");
@@ -258,6 +320,31 @@ describe("with the person's own key", () => {
         await start(pid);
         expect(await finished(pid)).toMatchObject({ done: 1 });
         expect(bug(decided).severity).toBe("low");
+    });
+
+    it("keeps a severity a person accepts while the bug is being analysed again", async () => {
+        const pid = await newProject({ duplicates: false });
+        const a = await newBug(pid, "Pay fails");
+        queueAnswers([a], 1);
+        await start(pid);
+        await finished(pid);
+        expect(bug(a).severity).toBe("critical");
+        const rec = platform.db.get<{ id: string }>("SELECT id FROM triage_recommendations WHERE bug_id = ? AND kind = 'severity' AND state = 'proposed'", a)!;
+        // Re-analyse all; while the AI answers "low", the person accepts the standing "critical".
+        fake.reset();
+        let release = () => {};
+        const low = JSON.stringify({ SEVERITY: { value: { severity: "LOW" }, rationale: "The report says so.", evidence: [{ type: "bug", id: a, field: "title", quote: "Pay fails" }], confidence: 90 } });
+        fake.queue("triage-model", { text: low, waitFor: new Promise<void>((r) => (release = r)) });
+        expect((await me.call("POST", `/api/projects/${pid}/triage/runs`, { all: true })).status).toBe(202);
+        try {
+            await expect.poll(() => fake.seen.length, { timeout: 5000, interval: 20 }).toBe(1);
+            const accept = await me.call("POST", `/api/projects/${pid}/triage/bugs/${a}/decisions`, { action: "ACCEPT_RECOMMENDATION", recommendationId: rec.id });
+            expect(accept.status, accept.text).toBe(200);
+        } finally {
+            release();
+        }
+        expect(await finished(pid)).toMatchObject({ status: "done", done: 1 });
+        expect(bug(a).severity).toBe("critical");
     });
 
     it("does not take a category the AI wrote last time as the one the bug was filed with", async () => {
@@ -400,8 +487,10 @@ describe("with the person's own key", () => {
         }
         const done = await finished(pid);
         expect(done).toMatchObject({ status: "done", done: 2, failed: 0, model: "triage-model", live: null });
-        expect(done.tokens.input).toBeGreaterThan(0);
-        expect(done.tokens.output).toBeGreaterThan(0);
+        expect(done.inputTokens).toBeGreaterThan(0);
+        expect(done.outputTokens).toBeGreaterThan(0);
+        // Someone who may not see AI usage (a tester) gets the answer without any token count.
+        expect(JSON.stringify(withoutCost(done))).not.toMatch(/tokens/i);
     });
 
     it("says so while the provider is busy and the call is asked again, in plain words", async () => {

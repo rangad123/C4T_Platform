@@ -39,8 +39,10 @@ describe("the headline says what differed, not the assertion's words (V10 gap 2)
         expect(view("R3").observed).toBe("Expected 409, got 200");
         expect(view("R5").observed).toBe("response.total: expected integer, got string");
         expect(view("R2").observed).toMatch(/^A signed-in “alice” user can call GET \/api\/orders\/ord-1001 \(HTTP 200\), a record listed for the “bob” account/);
-        // A narrative observation is kept as written.
-        expect(view("R10").observed).toBe(V10.R10!.finding.observed);
+        // Stored from the body check (expected:2), but every attempt fails the title check (step 9, expected:1): the headline is what that
+        // check saw, so it goes with the expected result shown (verify-7), not the stored narrative.
+        expect(view("R10").expected.source).toBe("expected:1");
+        expect(view("R10").observed).toBe("Error: 9. Title has no bold element");
     });
 
     it("a new failed run is stored with its first line only (no unmasked value), and Playwright's typed Expected/Received pair reads the same way", () => {
@@ -182,7 +184,7 @@ describe("a destructive test does not count its own side effects (V10 gap 6, R3)
     it("without a reset, attempts that started from attempt 1's cancel do not count, and it is not Confirmed", () => {
         const tried = carriedOver(view("R3").attempts);
         expect(tried[0]!.environment).toBeUndefined();
-        expect(tried[1]!.environment).toMatch(/^It started from the data an earlier attempt changed \(attempt 1 sent POST \/api\/orders\/ord-1000\/cancel, answered 200\), so it stopped at step 2/);
+        expect(tried[1]!.environment).toMatch(/^It started from the data an earlier attempt changed \(attempt 1 sent POST \/api\/orders\/ord-1000\/cancel, answered 200\), and it stopped at step 2/);
         expect(tried[2]!.environment).toMatch(/attempt 1 sent POST/);
         const v = verdictOf(view("R3"), tried, clean);
         expect(v.to).toBe("needs_manual_review");
@@ -190,6 +192,20 @@ describe("a destructive test does not count its own side effects (V10 gap 6, R3)
         // Three attempts that each fail the check itself are not side effects of one another.
         const same = [0, 0, 0].map(() => view("R3").attempts[0]!);
         expect(carriedOver(same).every((a) => !a.environment)).toBe(true);
+    });
+
+    it("an attempt that passed after writing makes the later failures carried over too (verify-4: 201 then 409, 409)", () => {
+        const expected = { text: "Creating a product answers 201", source: "R-7", stated: "explicit" as const };
+        const post = (status: number) => ({ method: "POST", path: "/api/products", status, own: true });
+        const tried = carriedOver([
+            { outcome: "passed", requests: [post(201)], stack: [] },
+            { outcome: "failed", failedStep: 2, check: "status", value: "201", error: "Expected 201, received 409", requests: [post(409)], stack: [] },
+            { outcome: "failed", failedStep: 2, check: "status", value: "201", error: "Expected 201, received 409", requests: [post(409)], stack: [] },
+        ] as never);
+        expect(tried[1]!.environment).toMatch(/^It started from the data an earlier attempt changed \(attempt 1 sent POST \/api\/products, answered 201\), and attempt 1 passed\./);
+        const v = verdictOf({ expected, layer: undefined }, tried, clean);
+        expect(v.to).toBe("needs_manual_review");
+        expect(v.reason).toMatch(/2 of 3 attempts started from what an earlier attempt changed/);
     });
 
     it("with a reset before each attempt, every attempt starts from a shipped order: Confirmed 3 of 3, with a severity", async () => {

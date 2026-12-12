@@ -31,7 +31,7 @@ describe("triage import: reading the file", () => {
     });
 
     it("turns tracker words into our severity, priority and category, and leaves unknown ones empty with a problem line", () => {
-        const { mapping } = tableOf([["Title", "Severity", "Priority", "Type"]]);
+        const { mapping } = tableOf([["Title", "Severity", "Priority", "Category"]]);
         const cases: Array<[string[], object]> = [
             [["A", "Blocker", "P1", "Crash"], { severity: "critical", priority: "P1", category: "crash" }],
             [["B", "Highest", "High", "UI"], { severity: "critical", priority: "P1", category: "ui" }],
@@ -43,6 +43,36 @@ describe("triage import: reading the file", () => {
         expect(bugOf(["E", "Sort of bad", "", ""], mapping, 7, problems)).toMatchObject({ severity: null, priority: null, category: null });
         expect(problems).toEqual(['Row 7: "Sort of bad" is not a severity we know, so it was left empty.']);
         expect(bugOf(["", "High", "", ""], mapping, 8, [])).toBeNull();
+    });
+
+    it("never takes a tracker's Issue Type as the category, and reads Jira's Component/s as the area", () => {
+        const t = tableOf([["Summary", "Issue key", "Issue id", "Issue Type", "Component/s", "Priority"]]);
+        expect(bugOf(["App crashes when paying", "SHOP-1", "10001", "Bug", "Checkout", "High"], t.mapping, 2, [], t.headers)).toMatchObject({ category: null, area: "Checkout", priority: "P1" });
+    });
+
+    it("reads an Azure DevOps severity (2 - High) and numbered priority (1)", () => {
+        const t = tableOf([["ID", "Title", "Severity", "Priority"]]);
+        const problems: string[] = [];
+        expect(bugOf(["42", "Pay fails", "2 - High", "1"], t.mapping, 2, problems, t.headers)).toMatchObject({ severity: "high", priority: "P0" });
+        expect(problems).toEqual([]);
+    });
+
+    it("joins separate Browser, OS and Device columns into the environment", () => {
+        const file = csv("Title,Browser,OS,Device\nPay fails,Chrome 120,Windows 11,Pixel 8\n");
+        const t = tableOf(readRows("b.csv", file));
+        expect(bugOf(t.body[0]!, t.mapping, 2, [], t.headers)!.environment).toBe("Browser: Chrome 120; OS: Windows 11; Device: Pixel 8");
+        expect(previewImport("b.csv", file).sample[0]!.environment).toBe("Browser: Chrome 120; OS: Windows 11; Device: Pixel 8");
+    });
+
+    it("reads Excel's Windows CSV (Windows-1252) without broken characters", () => {
+        // "Can’t pay – total wrong" and "Café page" as Excel's "CSV (Comma delimited)" writes them on Windows.
+        const cp1252 = (text: string) => Uint8Array.from([...text].map((c) => ({ "’": 0x92, "–": 0x96 })[c] ?? c.charCodeAt(0)));
+        const rows = readRows("bugs.csv", cp1252("Title\nCan’t pay – total wrong\nCafé page\n"));
+        expect(rows.slice(1)).toEqual([["Can’t pay – total wrong"], ["Café page"]]);
+    });
+
+    it("reads a semicolon CSV with a title line above the header", () => {
+        expect(previewImport("b.csv", csv("Sprint 12 bugs\nID;Title;Severity\n1;Pay fails;High\n"))).toMatchObject({ total: 1, sample: [{ externalRef: "1", title: "Pay fails", severity: "High" }] });
     });
 
     it("refuses an old .xls with 415 and the sentence, and any other kind of file with 415", () => {
@@ -135,6 +165,35 @@ describe("triage import: adding and updating", () => {
         await commitImport(db.sql, "p", "b.csv", csv(file), map, null);
         expect(await commitImport(db.sql, "p", "b.csv", csv(file), map, null)).toMatchObject({ added: 0 });
         expect(db.get("SELECT external_ref FROM triage_bugs WHERE number = 1")).toEqual({ external_ref: uuid });
+        db.close();
+    });
+
+    it("names a problem by its row in the file, blank rows counted", async () => {
+        const db = new Db(":memory:");
+        const t = new Date().toISOString();
+        db.run("INSERT INTO users (id, email, created_at) VALUES ('u', 'u@example.test', ?)", t);
+        db.run("INSERT INTO projects (id, owner_id, name, created_at, updated_at, project_type) VALUES ('p', 'u', 'P', ?, ?, 'triage')", t, t);
+        const file = "Title,Severity\nA,High\n,\nB,Huge\n";
+        expect((await commitImport(db.sql, "p", "b.csv", csv(file), previewImport("b.csv", csv(file)).mapping, null)).problems).toEqual(['Row 4: "Huge" is not a severity we know, so it was left empty.']);
+        db.close();
+    });
+
+    it("skips a row without an ID whose text matches a bug already here, and says how many", async () => {
+        const db = new Db(":memory:");
+        const t = new Date().toISOString();
+        db.run("INSERT INTO users (id, email, created_at) VALUES ('u', 'u@example.test', ?)", t);
+        db.run("INSERT INTO projects (id, owner_id, name, created_at, updated_at, project_type) VALUES ('p', 'u', 'P', ?, ?, 'triage')", t, t);
+        const file = "Title,Description\nCart empties,After a reload\nSearch slow,Takes 10 s\n";
+        const map = previewImport("b.csv", csv(file)).mapping;
+        expect(await commitImport(db.sql, "p", "b.csv", csv(file), map, null)).toMatchObject({ added: 2 });
+        const again = file + "Logo blurry,On the About page\n";
+        expect(await commitImport(db.sql, "p", "b.csv", csv(again), map, null)).toEqual({
+            added: 1,
+            updated: 0,
+            skipped: 2,
+            problems: ["2 rows have no bug ID and the same text as a bug already here, so they were skipped."],
+        });
+        expect(db.get<{ c: number }>("SELECT COUNT(*) AS c FROM triage_bugs")!.c).toBe(3);
         db.close();
     });
 

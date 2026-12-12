@@ -122,6 +122,12 @@ export class RepoSink implements GenerationSink {
     saveModel: GenerationSink["saveModel"] = (model) =>
         this.writes.run(async () => {
             this.repo.setAppModel(this.job.applicationId, model);
+            // The model belongs to the application and the next run replaces it: the job keeps that its sign-in failed, for its report (reports/compose.ts).
+            const auth = model.authentication;
+            if (auth?.required && auth.loggedIn === false && auth.loginError) {
+                const progress = this.repo.getJob(this.job.id)?.progress;
+                if (progress) this.repo.db.run("UPDATE generation_jobs SET progress_json = ? WHERE id = ?", JSON.stringify({ ...progress, signInFailed: this.mask(auth.loginError) }), this.job.id);
+            }
             if (!model.pages?.length) return;
             let warning: string | undefined;
             try {

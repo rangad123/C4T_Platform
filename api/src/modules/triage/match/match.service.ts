@@ -348,7 +348,7 @@ export const AUTO_MERGE_CONFIDENCE = 85
 
 /**
  * Merges the reports the AI is sure repeat this one (a SYSTEM link, undone by "separate"). Only issues nobody has acted on yet
- * (status NEW) take part, and one side must be a lone report: the lone one moves, the newer of two lone ones. Anything less sure
+ * (status NEW, no person's decision) take part, and one side must be a lone report: the lone one moves, the newer of two lone ones. Anything less sure
  * stays a proposal. Returns the issue the reports ended up in, or null when nothing was merged.
  */
 export async function mergeConfidentDuplicates(bugId: string): Promise<string | null> {
@@ -382,6 +382,11 @@ export async function mergeConfidentDuplicates(bugId: string): Promise<string | 
       const [a, b] = members
       if (!a || !b || a.issueId === b.issueId) continue
       if (a.issue.status !== 'NEW' || b.issue.status !== 'NEW') continue
+      // A person's severity, priority, assignee or title on a NEW issue would be lost in the merge.
+      const decided = await tx.triageDecision.count({
+        where: { issueId: { in: [a.issueId, b.issueId] }, source: 'HUMAN' },
+      })
+      if (decided > 0) continue
       const size = (issueId: string) =>
         tx.triageIssueReport.count({ where: { issueId, bug: { deletedAt: null } } })
       const [sizeA, sizeB] = [await size(a.issueId), await size(b.issueId)]

@@ -152,6 +152,36 @@ describe("mergeAiOverRules: an automatic merge rests on the AI's own confidence 
     expect(autoMerges(v!)).toBe(false)
   })
 
+  it('a rule "likely" from only the same page and steps is lowered to related when the AI says it is a different defect', () => {
+    const pageAndSteps: Verdict = {
+      ...ruleLikely(82),
+      signals: [
+        { signal: 'url', detail: 'https://shop.example.com/checkout' },
+        { signal: 'steps', detail: 'open look at the order summary' },
+      ],
+    }
+    const withStack: Verdict = {
+      ...pageAndSteps,
+      candidateBugId: 'st',
+      signals: [...pageAndSteps.signals, { signal: 'stack', detail: 'Cart.sum' }],
+    }
+    const out = mergeAiOverRules(
+      [pageAndSteps, withStack],
+      [
+        {
+          candidateBugId: 'lk',
+          kind: 'INDEPENDENT',
+          confidence: 95,
+          explanation: 'One is the Pay button, the other the tax rate.',
+        },
+        { candidateBugId: 'st', kind: 'INDEPENDENT', confidence: 95, explanation: 'Different.' },
+      ],
+    )
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ candidateBugId: 'lk', kind: 'RELATED', method: 'AI' })
+    expect(out[0]!.confidence).toBeLessThanOrEqual(60)
+  })
+
   it('a rule-only exact match is untouched: no AI row, and the rule row is never an AI auto-merge', () => {
     expect(mergeAiOverRules([exact], aiSays(99, 'ex'))).toEqual([])
     expect(autoMerges(exact)).toBe(false) // placeReport attaches it, as before

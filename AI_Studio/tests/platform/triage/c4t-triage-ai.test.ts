@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { aiConfigStore, NO_AI_KEY, jobSentenceOf } from "../../../src/platform/ai/config.js";
+import { usageStoreFor } from "../../../src/platform/ai/usage-store.js";
 import { personFor, type C4tUser } from "../../../src/platform/auth/crowd4test.js";
 import { PERMISSIONS } from "../../../src/platform/auth/permissions.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
@@ -149,6 +150,21 @@ describe("the person's own key", () => {
         expect(r.body).toMatchObject({ ok: false, reason: "KEY_UNUSABLE" });
         expect(r.text).not.toContain(PERSONAL_KEY);
     });
+
+    it("a token limit stop names the limit, not the provider; Crowd4Test's monthly cap does not bar a personal key", async () => {
+        const usage = usageStoreFor(platform.db, platform.config);
+        usage.setPlatformBudget({ monthlyTokens: 1 });
+        usage.addUsage({ jobId: "org-spend", projectId: "elsewhere", purpose: "analysis", model: "m", at: new Date(), calls: 1, failedCalls: 0, inputTokens: 10, outputTokens: 0, images: 0, estimatedCalls: 0 });
+        usage.setProjectBudget(TRIAGE_USAGE_PROJECT, { jobTokens: 1 });
+        try {
+            const r = await post(body());
+            expect(r.body).toEqual({ ok: false, reason: "PROVIDER_FAILED", message: "The AI token limit for this job was reached. Raise the limit in AI Studio's Settings, AI usage." });
+            expect(fake.seen).toHaveLength(0);
+        } finally {
+            usage.setPlatformBudget({ monthlyTokens: null });
+            usage.setProjectBudget(TRIAGE_USAGE_PROJECT, { jobTokens: null });
+        }
+    });
 });
 
 describe("what the model reads and answers", () => {
@@ -252,11 +268,12 @@ describe("choosing the key for Triage all", () => {
     it("asks the model to think little (engine/llm/effort.ts)", async () => {
         const store = aiConfigStore(platform);
         const first = (await store.personalOf(pmId))[0]!;
-        const mm = await store.create({ kind: "personal", ownerPersonId: pmId, label: "MiniMax", provider: "anthropic", model: "MiniMax-M3", baseUrl: `${fake.url}/anthropic/v1`, apiKey: "minimax-key-sentinel-42dd" });
+        // A Claude from 5 on takes the effort field; MiniMax gets none (it answered worse with it, effort.ts).
+        const mm = await store.create({ kind: "personal", ownerPersonId: pmId, label: "Claude", provider: "anthropic", model: "claude-sonnet-5", baseUrl: `${fake.url}/anthropic/v1`, apiKey: "claude-key-sentinel-42dd" });
         await store.setChosen(pmId, mm.id);
         try {
-            fake.queue("MiniMax-M3", { text: "{}" });
-            expect((await post(body())).body).toMatchObject({ ok: true, model: "anthropic/MiniMax-M3" });
+            fake.queue("claude-sonnet-5", { text: "{}" });
+            expect((await post(body())).body).toMatchObject({ ok: true, model: "anthropic/claude-sonnet-5" });
             expect(fake.seen.at(-1)!.body.output_config).toEqual({ effort: "low" });
         } finally {
             await store.setChosen(pmId, first.id);

@@ -330,16 +330,15 @@ export class ManualCaseStore {
 
     /**
      * Add many cases at once, all or nothing on the limit (`CaseLimitError`). A case already there is left out (importing the same file
-     * twice adds nothing): one whose source ID (the workbook's TC-007) the project already has, or whose title and area match. Returns
-     * what was added and how many were left out.
+     * twice adds nothing; see `withoutDuplicates`). Returns what was added, each with the input it came from, and how many were left out.
      */
-    importCases(projectId: string, inputs: ManualCaseInput[]): { created: ManualCase[]; duplicates: number } {
+    importCases<I extends ManualCaseInput>(projectId: string, inputs: I[]): { created: Array<ManualCase & { input: I }>; duplicates: number } {
         return retryOnUniqueViolation(this.db.dialect, () =>
             this.db.tx(() => {
                 const { fresh, duplicates } = this.withoutDuplicates(projectId, inputs);
                 const have = this.countCases(projectId);
                 if (have + fresh.length > MAX_CASES) throw new CaseLimitError(have, fresh.length);
-                return { created: fresh.map((c) => this.insert(projectId, c)), duplicates };
+                return { created: fresh.map((c) => ({ ...this.insert(projectId, c), input: c })), duplicates };
             }),
         );
     }
@@ -369,23 +368,26 @@ export class ManualCaseStore {
     }
 
     /**
-     * Those of `inputs` that match no case of the project nor an earlier input, and how many were left out. A match is the same source
-     * ID (without regard to case; an empty one matches nothing) or the same title and area.
+     * Those of `inputs` that match no case of the project nor an earlier input, and how many were left out. A match has the same title
+     * (without regard to case) and either the same ID (a workbook's ID, or the case's own TC-nnn: the project's export imported back) or
+     * the same area and requirement text. An ID alone is no match: every workbook numbers its cases from TC-001.
      */
-    private withoutDuplicates(projectId: string, inputs: ManualCaseInput[]): { fresh: ManualCaseInput[]; duplicates: number } {
+    private withoutDuplicates<I extends ManualCaseInput>(projectId: string, inputs: I[]): { fresh: I[]; duplicates: number } {
         const existing = this.listCases(projectId);
-        const seen = new Set(existing.map(caseKey));
-        const refKey = (r: string | undefined) => (r ?? "").trim().toUpperCase();
-        const refs = new Set(existing.map((c) => refKey(c.sourceRef)).filter(Boolean));
-        const fresh: ManualCaseInput[] = [];
+        const norm = (s: string | undefined) => (s ?? "").trim().toLowerCase();
+        const keyOf = (c: { title: string; area: string; requirement?: string }) => `${caseKey(c)}\u0000${norm(c.requirement)}`;
+        const idOf = (id: string | undefined, title: string) => (norm(id) ? `${norm(id)}\u0000${norm(title)}` : "");
+        const seen = new Set(existing.map(keyOf));
+        const ids = new Set(existing.flatMap((c) => [idOf(c.sourceRef, c.title), idOf(c.ref, c.title)]).filter(Boolean));
+        const fresh: I[] = [];
         let duplicates = 0;
         for (const c of inputs) {
-            const k = caseKey(c);
-            const ref = refKey(c.sourceRef);
-            if (seen.has(k) || (ref && refs.has(ref))) duplicates++;
+            const k = keyOf(c);
+            const id = idOf(c.sourceRef, c.title);
+            if (seen.has(k) || (id && ids.has(id))) duplicates++;
             else {
                 seen.add(k);
-                if (ref) refs.add(ref);
+                if (id) ids.add(id);
                 fresh.push(c);
             }
         }

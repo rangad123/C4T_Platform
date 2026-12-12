@@ -2,13 +2,13 @@
  * Run control hooks: which run is going now, and one run read test by test and kept fresh. The shapes and sentences live in run-text.ts.
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { api, type Job } from "../../api";
-import { useFetch, type Fetched } from "../../lib/hooks";
-import { isActive } from "../../lib/labels";
-import { useJobStream, type JobStream } from "../../lib/stream";
-import type { RunAnswer } from "./run-text";
+import { api, type Job } from "../../api.js";
+import { useFetch, type Fetched } from "../../lib/hooks.js";
+import { isActive } from "../../lib/labels.js";
+import { useJobStream, type JobStream } from "../../lib/stream.js";
+import type { RunAnswer } from "./run-text.js";
 
-export * from "./run-text";
+export * from "./run-text.js";
 
 // ── following runs ───────────────────────────────────────────────────────────
 
@@ -43,7 +43,7 @@ interface ActiveStore {
     load(): Promise<void>;
 }
 const activeStores = new Map<string, ActiveStore>();
-function activeStoreFor(projectId: string): ActiveStore {
+export function activeStoreFor(projectId: string): ActiveStore {
     const known = activeStores.get(projectId);
     if (known) return known;
     let job: Job | undefined;
@@ -72,7 +72,11 @@ function activeStoreFor(projectId: string): ActiveStore {
                 clearTimeout(timer);
                 timer = listeners.size && now ? window.setTimeout(() => void load(), 3000) : undefined;
             })
-            .catch(() => undefined)
+            .catch(() => {
+                // A failed look keeps the last answer, so look again (later) while a run was going: else "a run is going" stays for good.
+                clearTimeout(timer);
+                timer = listeners.size && job ? window.setTimeout(() => void load(), 6000) : undefined;
+            })
             .finally(() => {
                 flying = undefined;
             });

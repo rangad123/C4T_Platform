@@ -331,6 +331,14 @@ describe("extracting shared locators", () => {
         expect(proposeExtraction(tests(dataDriven, dataDriven))).toEqual([]);
     });
 
+    it("never proposes a locator inside a container or a frame, or with a filter (a shared element would drop them)", () => {
+        const del = { by: "role", role: "button", value: "Delete", exact: true } as const;
+        const row = (who: string) => web([nav("/users"), { action: "click", locator: { ...del, within: { by: "role", role: "row", value: who } } }, { action: "fill", locator: { by: "label", value: "Card number", frame: [{ by: "name", value: "pay" }] }, value: "4242" }]);
+        expect(proposeExtraction(tests(row("Alice"), row("Bob")))).toEqual([]);
+        const filtered = web([{ action: "click", locator: { ...del, filter: { hasText: "Bob" } } }]);
+        expect(proposeExtraction(tests(filtered, filtered))).toEqual([]);
+    });
+
     it("keeps web, mobile and desktop apart and skips what already is a reference", () => {
         const w = web([{ action: "click", locator: { by: "testId", value: "go" } }]);
         const m = mobile([{ action: "click", locator: { by: "testId", value: "go" } }]);

@@ -103,7 +103,7 @@ export function ImportModal({ projectId, onClose, onImported }: { projectId: str
             }
         >
             <div className="stack">
-                <p className="t-meta">A CSV or Excel (.xlsx) file with one bug per row and a header row. A bug already imported (same bug ID) is updated.</p>
+                <p className="t-meta">A CSV or Excel (.xlsx) file with one bug per row and a header row. A bug already imported (same bug ID) is updated; a row without a bug ID that matches a bug here word for word is skipped.</p>
                 <FilePicker id="import-bugs-file" accept=".csv,.xlsx,.xls" file={file} onChange={(f) => void pick(f)} />
                 {busy && !preview && <p className="t-meta">Reading the file…</p>}
                 {preview && mapping && !result && (

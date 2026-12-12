@@ -182,3 +182,16 @@ describe("classify on the W0-1 corpus rows", () => {
         expect(classify(r.v).class).toBe("app_defect");
     });
 });
+
+describe("the same failure includes what the page showed (verify-10, owner 2026-12-11)", () => {
+    const shown = (received: string) => fail({ check: "exactText", target: "total", value: "$20.00", error: `Error: expect(locator).toHaveText(expected) failed\n\nExpected string: "$20.00"\nReceived string: "${received}"` });
+    it("a slow page's Loading… and a wrong total are two failures, not one reproduced 2 of 3", () => {
+        const c = classify(view([shown("Loading…"), shown("$18.00"), pass]));
+        expect(c.reproduced).toEqual({ same: 1, of: 3 });
+        expect(c.class).not.toBe("app_defect");
+    });
+    it("the same wrong total twice is still reproduced, and so is a value that differs only in a run's unique number", () => {
+        expect(classify(view([shown("$18.00"), shown("$18.00"), pass])).class).toBe("app_defect");
+        expect(classify(view([shown("Ravi Turing 17956829914090"), shown("Ravi Turing 17956830038260"), pass])).class).toBe("app_defect");
+    });
+});

@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import type { EngineContext, EngineEvent } from "../../../src/engine/context.js";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
+import { DeviceSessionError } from "../../../src/engine/mobile/device/errors.js";
 import type { ScreenSnapshot } from "../../../src/engine/mobile/device/types.js";
 import { activitiesFromPackageDump } from "../../../src/engine/mobile/device/session.js";
 import { fingerprintOf, parseHierarchy, structureTokens, textFingerprintOf } from "../../../src/engine/mobile/device/uiautomator.js";
@@ -700,6 +701,20 @@ describe("the map explorer on an in-memory phone", () => {
         // A more thorough setting would not lift the session's own cap: it is not offered as the way to go further.
         expect(model.stats.stoppedBecause).toBe("Reached the limit of 30 actions one phone session allows");
         expect(model.stats.stop).toBe("actions");
+    });
+    it("a phone session that ends mid-way (a runner gone quiet, a farm's cap) keeps what was found, with the reason", async () => {
+        const { app } = bigApp();
+        const device = new MemoryDevice(app);
+        const act = device.act.bind(device);
+        let n = 0;
+        device.act = async (a, x) => {
+            if (++n === 5) throw new DeviceSessionError("The runner stopped answering.");
+            return act(a, x);
+        };
+        const { model } = await mapExplore(app, { device });
+        expect(model.screens.length).toBeGreaterThan(0);
+        expect(model.stats.stop).toBe("device");
+        expect(model.stats.stoppedBecause).toBe("The phone session ended: The runner stopped answering");
     });
     it("never goes past the action limit while filling a form: the action that would is refused and the exploration stops on the limit", async () => {
         const lines = ["a", "b", "c", "d", "e", "f"];

@@ -83,14 +83,14 @@ describe("C8 helper caps (counted before anything is sent)", () => {
 
 describe("C8 checks from bench-shop's API document", () => {
     const { specs } = generateConcurrencySpecs(SHOP, LOCAL);
-    it("pays an order 3 times at once (one succeeds), then creates orders 3 times at once (one record)", () => {
-        expect(specs.map((s) => s.title)).toEqual(["Concurrency: pay sent 3 times at once succeeds once (POST /api/orders/{id}/pay)", "Concurrency: 3 identical creates at once make one record (POST /api/orders)"]);
+    it("pays an order 3 times at once (one succeeds); no create check, as the order's 409 is not about a repeat", () => {
+        // POST /api/orders documents 409 "Cart empty or no address": another refusal, not a repeat (owner 2026-12-11).
+        expect(specs.map((s) => s.title)).toEqual(["Concurrency: pay sent 3 times at once succeeds once (POST /api/orders/{id}/pay)"]);
         const pay = specs[0]!;
         expect(requests(pay).map((r) => `${r.method} ${r.path}${r.parallel ? ` ×${r.parallel}` : ""}`)).toEqual([
             "POST /api/register", "GET /api/products", "POST /api/cart/items", "POST /api/checkout/address", "POST /api/orders", "POST /api/orders/{{orderId}}/pay ×3", "GET /api/orders/{{orderId}}",
         ]);
         expect(pay.steps).toContainEqual(expect.objectContaining({ check: "relation", expression: "ok == 1 and refused == 2" }));
-        expect(specs[1]!.steps.at(-1)).toMatchObject({ check: "relation", expression: "count(orders) == count($listBefore) + 1" });
     });
     it("k is clamped to 2..5", () => {
         expect(requests(generateConcurrencySpecs(SHOP, { ...LOCAL, k: 9 }).specs[0]!).find((r) => r.parallel)!.parallel).toBe(PARALLEL_MAX);

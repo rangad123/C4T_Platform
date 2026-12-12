@@ -312,7 +312,7 @@ You never need to leave the platform to find out how something works.
 
 - **Why you'd use it:** One flaky test should not turn alerts red or block a release.
 - **How:** Choose **Quarantine** on a flaky test's page (under **More actions**), or in the unreliable tests list under **Runs**, then **Trends**. A quarantined test no longer counts in pass rates, alerts, release sign-off, run sequences or deploy status. Everything that ignores it says how many it ignored.
-- **Good to know:** Only genuinely flaky tests qualify. Security, health, accessibility and API contract findings are refused, and so are tests that fail every time. A quarantine ends after 14 days by default (60 at most), or earlier if you choose **Release from quarantine**. The page suggests releasing a test that passed 10 runs in a row. Nothing is quarantined automatically. More: [quarantine.md](features/runs/quarantine.md).
+- **Good to know:** Only genuinely flaky tests qualify. Security, health, accessibility and API contract findings are refused, and so are tests that fail every time and tests whose bug is confirmed. A quarantine ends after 14 days by default (60 at most), or earlier if you choose **Release from quarantine**. The page suggests releasing a test that passed 10 runs in a row. Nothing is quarantined automatically. More: [quarantine.md](features/runs/quarantine.md).
 
 ### Running tests
 

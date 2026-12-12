@@ -152,7 +152,7 @@ describe("file upload probe", () => {
         const page = { url: `${BASE}/attach`, path: "/attach", title: "Files", type: "other", depth: 0, status: 200, headings: [], forms: [form], components: [], links: [], aria: "", text: "", apiCalls: [], revealed: [], consoleErrors: [] };
         const model = { origin: BASE, authentication: { loggedIn: false, required: false, mechanisms: [] }, pages: [page] } as never;
         expect(generateInputSpecs(model, { maxPages: 5, allowMutating: false })).toEqual([]);
-        expect(generateInputSpecs(model, { maxPages: 5, allowMutating: true })[0]!.steps[1]).toMatchObject({ check: "inputHandling", expected: "all" });
+        expect(generateInputSpecs(model, { maxPages: 5, allowMutating: true })[0]!.steps.at(-1)).toMatchObject({ check: "inputHandling", expected: "all" });
     }, 120_000);
 
     it("runs from the generated script and becomes a high finding", async () => {

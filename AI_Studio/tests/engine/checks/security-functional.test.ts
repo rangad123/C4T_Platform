@@ -184,4 +184,31 @@ describe("BR-10: stored injection in a written workflow", () => {
         // The plain workflow passes on both: the marker, not the workflow, is what fails.
         expect((await runSpec({ ...spec!, steps: workflow }, await bench("bench-rbac", "BR-10"), ana)).status).toBe("passed");
     }, 300_000);
+
+    it("a page that sanitizes the saved text (keeps <i> and data-*, drops handlers) passes; raw markup still fails (security-checks-11)", async () => {
+        const spec = storedInjectionSpec({ title: "New note", steps: workflow, calls, dataChanges: true })!;
+        const typed = (spec.steps.find((s) => s.action === "fill" && /data-c4t-probe/.test(s.value)) as { value: string }).value;
+        const look = spec.steps.at(-1) as { locator: { value: string } };
+        const page = await browser.newPage();
+        try {
+            // DOMPurify's defaults: <i> and data-* attributes stay, event handlers go.
+            const shown = async (sanitize: boolean) => {
+                await page.setContent("<main></main>");
+                await page.evaluate(
+                    ([html, clean]) => {
+                        const t = document.createElement("template");
+                        t.innerHTML = html;
+                        if (clean) for (const el of Array.from(t.content.querySelectorAll("*"))) for (const a of Array.from(el.attributes)) if (/^on/i.test(a.name)) el.removeAttribute(a.name);
+                        document.querySelector("main")!.append(t.content);
+                    },
+                    [typed, sanitize] as const,
+                );
+                return page.locator(look.locator.value).count();
+            };
+            expect(await shown(true)).toBe(0);
+            expect(await shown(false)).toBe(1);
+        } finally {
+            await page.close();
+        }
+    }, 60_000);
 });

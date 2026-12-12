@@ -453,7 +453,7 @@ export function registerSuiteRoutes(ctx: RouteCtx): void {
         const { llm, billing, blocked, note: aiNote } = await personLlm(p, aiOwnerOfActor(currentActor()), pid);
         if (llm.modelName === "unavailable") throw new HttpError(422, blocked ?? NO_MODEL_FOR_SUITES, { modelMissing: true });
         const usage = usageStoreFor(p.db, p.config);
-        if (aiSkipReason(usage, pid)) throw new HttpError(409, "The AI token limit was reached, so the AI cannot propose suites now. You can still make suites by requirement or by hand.");
+        if (aiSkipReason(usage, pid, billing)) throw new HttpError(409, "The AI token limit was reached, so the AI cannot propose suites now. You can still make suites by requirement or by hand.");
         const sent = scripts.slice(0, MAX_SCRIPTS_FOR_AI);
         // One proposal per project at a time (taken with no await before it): two tabs would pay for the same answer twice.
         if (proposing.has(pid)) throw new HttpError(409, SUITES_BEING_PROPOSED);

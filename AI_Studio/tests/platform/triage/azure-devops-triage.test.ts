@@ -16,10 +16,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
 import { createAdoClient } from "../../../src/platform/azure-devops/client.js";
-import { adoDepsOf, clearAdoHistory, type AdoDeps } from "../../../src/platform/azure-devops/process.js";
+import { adoDepsOf, clearAdoHistory, OWNER_GONE, type AdoDeps } from "../../../src/platform/azure-devops/process.js";
 import { ADO_QUERY_FOLDER } from "../../../src/platform/azure-devops/setup.js";
 import { LEASE_LOST, MAX_ATTEMPTS } from "../../../src/platform/azure-devops/store.js";
+import { ProjectAccessStore } from "../../../src/platform/auth/project-access-store.js";
 import { ROUTE_PERMISSIONS } from "../../../src/platform/auth/roles.js";
+import { UserStore } from "../../../src/platform/auth/user-store.js";
 import { ALREADY_CONNECTED, BUSY } from "../../../src/platform/azure-devops/routes.js";
 import { createAdoWorker, type AdoWorker } from "../../../src/platform/azure-devops/worker.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
@@ -243,6 +245,16 @@ describe("connecting", () => {
         expect(r.body.queries.every((q: { result: string }) => q.result === "created")).toBe(true);
     });
 
+    it("connecting, setting up and removing need the permission to manage keys and connections: an editor gets 403", async () => {
+        const users = new UserStore(platform.db);
+        const token = users.createToken(users.create({ email: "ed@example.com", name: "Ed", role: "editor" }).id, { name: "t", role: "editor" }).token;
+        const as = (method: "GET" | "POST" | "DELETE", url: string, body?: object) => app.inject({ method, url, headers: { "x-api-key": token }, ...(body ? { payload: body } : {}) });
+        expect((await as("GET", `/api/projects/${pid}/azure-devops`)).statusCode).toBe(200);
+        expect((await as("POST", `/api/projects/${pid}/azure-devops`, { orgUrl: fake.orgUrl, project: "Other", pat: fake.pat })).statusCode).toBe(403);
+        expect((await as("POST", `/api/projects/${pid}/azure-devops/${cid}/setup`, {})).statusCode).toBe(403);
+        expect((await as("DELETE", `/api/projects/${pid}/azure-devops/${cid}`)).statusCode).toBe(403);
+    });
+
     it("keeps a working status field when a later setup is refused (a token with fewer rights)", async () => {
         fake.refuse("project", 403);
         const r = await me.call("POST", `/api/projects/${pid}/azure-devops/${cid}/setup`, {});
@@ -331,7 +343,7 @@ describe("the triage", () => {
     it("finds a partial duplicate (same meaning, other words) and refuses an invented fact (3, 4, 6)", async () => {
         script.set("201", {
             title: "addresses gone",
-            verdicts: [{ candidateBugId: "102", kind: "LIKELY_DUPLICATE", confidence: 80, explanation: "Both say saved addresses disappear after signing out.", evidence: [{ type: "bug", id: "102", field: "title", quote: "Saved addresses are lost after logging out" }] }],
+            verdicts: [{ candidateBugId: "102", kind: "LIKELY_DUPLICATE", confidence: 80, explanation: "Both say saved addresses disappear after signing out.", evidence: [{ type: "bug", id: "201", field: "title", quote: "addresses gone" }, { type: "bug", id: "102", field: "title", quote: "Saved addresses are lost after logging out" }] }],
             rewrite: {
                 title: "Saved addresses disappear after signing out and in",
                 description: "Saved addresses vanish after signing out and in again on Chrome 120.",
@@ -397,6 +409,26 @@ describe("the triage", () => {
         // A re-triage asked for by a person posts its own comment; it does not call our title the original.
         expect(fake.comments.get(200)).toHaveLength(2);
         expect(fake.comments.get(200)![1]!.text).not.toContain("Original title");
+    });
+
+    it("two Bugs filed together are compared with each other, though the earlier Bugs were read before either arrived", async () => {
+        const a = { id: 290, fields: { "System.Title": "Wishlist button does nothing", "System.Description": "<p>Pressing Add to wishlist does nothing.</p>" } };
+        const b = { id: 291, fields: { "System.Title": "Wishlist heart icon is dead", "System.Description": "<p>The heart icon on a product never adds it to the wishlist.</p>" } };
+        script.set("290", {});
+        script.set("291", {});
+        expect((await hook(cid, created(fake.seed(a)))).statusCode).toBe(202);
+        expect((await hook(cid, created(fake.seed(b)))).statusCode).toBe(202);
+        const asked = prompts.length;
+        await worker.runOnce();
+        expect([row(290).status, row(291).status]).not.toContain("Failed");
+        // The second one to be read saw the first among the project's Bugs.
+        expect(prompts.slice(asked).some((p) => p.includes(a.fields["System.Title"]) && p.includes(b.fields["System.Title"]))).toBe(true);
+        // Removed again, so the shared queries test sees only its own Bugs.
+        for (const id of [290, 291]) {
+            fake.items.delete(id);
+            platform.db.run("DELETE FROM ado_triage_items WHERE work_item_id = ?", id);
+        }
+        clearAdoHistory();
     });
 });
 
@@ -631,6 +663,25 @@ describe("failures", () => {
         expect((await hook(cid, created(fake.seed({ id: 204, fields: { "System.Title": "Cart empty", "System.Description": "<p>The cart empties itself.</p>" } })))).statusCode).toBe(202);
         await noKey.runOnce();
         expect(row(204)).toMatchObject({ status: "Failed", attempts: 1, last_error: "You have no AI key." });
+    });
+
+    it("after the connection's creator loses the project: Failed with a plain reason, and their AI key is not used", async () => {
+        const users = new UserStore(platform.db);
+        const gone = users.create({ email: "gone@example.com", name: "Gus", role: "editor" });
+        new ProjectAccessStore(platform.db).set(gone.id, { mode: "only", projects: [] });
+        const was = platform.db.get<{ created_by: string }>("SELECT created_by FROM ado_connections WHERE id = ?", cid)!.created_by;
+        platform.db.run("UPDATE ado_connections SET created_by = ? WHERE id = ?", gone.id, cid);
+        const aiFor = vi.fn(deps.aiFor);
+        try {
+            expect((await hook(cid, created(fake.seed({ id: 211, fields: { "System.Title": "Gone", "System.Description": "<p>Gone.</p>" } })))).statusCode).toBe(202);
+            await createAdoWorker({ ...deps, aiFor }).runOnce();
+            expect(row(211)).toMatchObject({ status: "Failed", attempts: 1, last_error: OWNER_GONE });
+            expect(aiFor).not.toHaveBeenCalled();
+        } finally {
+            platform.db.run("UPDATE ado_connections SET created_by = ? WHERE id = ?", was, cid);
+            fake.items.delete(211);
+            platform.db.run("DELETE FROM ado_triage_items WHERE work_item_id = 211");
+        }
     });
 });
 

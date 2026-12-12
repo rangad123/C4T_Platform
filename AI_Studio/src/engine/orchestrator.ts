@@ -65,7 +65,7 @@ import { validateBatch, type TestUnderValidation, type ValidationOutcome } from 
 import { isKeyTest, isSizeVariant, runVariantChecks, type VariantRecord } from "./validation/variants.js";
 import { runResponsiveChecks } from "./responsive/index.js";
 import type { ScriptRun } from "./validation/runner.js";
-import { authorWebSpec, statedSource, toSpec, WRITER_STOPPED, type ActionGate, type AuthorOutcome } from "./web/author.js";
+import { authorWebSpec, NOT_A_BUG, statedSource, toSpec, type ActionGate, type AuthorOutcome } from "./web/author.js";
 import { findLeftoverUse, leftoverReason, scenarioWords, startingIdsOf } from "./web/leftovers.js";
 import { checkStrength } from "./mutation/strength.js";
 import { plannedObjective } from "./explore/finding-objective.js";
@@ -83,7 +83,7 @@ import { runExploration, type ActionLogRow, type Budgets, type ExplorationResult
 import { MAX_EXPLORED, OBJECTIVE_REF_MAX, objectivesFrom, type Objective, type ObjectiveField, type ObjectiveOperator } from "./explore/objectives.js";
 import { operatorApplied, scenariosFor, type OperatorCheck, type PerturbOptions } from "./explore/perturb.js";
 import { coverageOf, pursuitKey, type CoverageModel, type CoverageRecord, type CoverageTest, type SkippedOperator } from "./explore/coverage.js";
-import { pathPattern } from "./explore/state.js";
+import { addressState, pathPattern } from "./explore/state.js";
 import { senderName } from "./explore/request-target.js";
 import { usableRules, type AppKnowledge } from "./planning/planner.js";
 import { runMobileGeneration } from "./mobile/explore/pipeline.js";
@@ -1382,15 +1382,15 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         return { status: "environment_failure", reason: msg };
                     }
                     await sink.finishAgentRun(runId, outcome.status, outcome.explanation);
-                    if (outcome.status === "blocked" || loop.signal.aborted) {
-                        ctx.emit({ stage: "generation", kind: "objective_not_written", message: `${p.scenario.scenarioId}: no test was saved (${loop.signal.aborted ? "the exploration ended this pursuit" : outcome.explanation}).` });
-                        const result = { authoring: outcome.status, ended: loop.signal.aborted ? "The exploration ended this pursuit." : outcome.explanation };
-                        // The writer stopping on its own before it finished leaves the objective not finished (explore/coverage.ts).
-                        return !loop.signal.aborted && outcome.explanation === WRITER_STOPPED ? { status: "writer_stopped", reason: WRITER_STOPPED, result } : { status: "completed", result };
-                    }
-                    if (!operatorApplied(outcome.steps, p.operator, p.check)) {
+                    const unsaved = unsavedPursuit(outcome, p, loop.signal.aborted);
+                    if (unsaved?.status === "writer_stopped" && unsaved.reason === OPERATOR_NOT_APPLIED) {
                         ctx.emit({ stage: "generation", kind: "operator_not_applied", level: "warn", message: `${p.scenario.scenarioId}: the recorded steps do not apply the operator "${p.operator}", so no test was saved for it.` });
-                        return { status: "completed", result: { applied: false, authoring: outcome.status } };
+                        return unsaved;
+                    }
+                    // A blocked outcome always comes back unsaved; the second test only narrows the type for keepAuthored.
+                    if (unsaved || outcome.status === "blocked") {
+                        ctx.emit({ stage: "generation", kind: "objective_not_written", message: `${p.scenario.scenarioId}: no test was saved (${loop.signal.aborted ? "the exploration ended this pursuit" : outcome.explanation}).` });
+                        return unsaved!;
                     }
                     const testKey = await keepAuthored(as.scenario, outcome, roleAs, rules, actionGate.replay);
                     saved.push({ objective: { id: p.objective.id, operator: p.operator }, steps: outcome.steps });
@@ -2074,7 +2074,7 @@ export function defectFinding(p: {
         replays: p.independence.replays.slice(0, L.replaysMax),
     };
     const parsed = CandidateFindingSchema.safeParse(input);
-    if (parsed.success) parsed.data.fingerprint = explorationFingerprint(parsed.data) ?? findingFingerprint({ source, expected, scenario: p.scenario.title });
+    if (parsed.success) parsed.data.fingerprint = explorationFingerprint(parsed.data) ?? findingFingerprint({ source: parsed.data.expected.source, expected: parsed.data.expected.text, scenario: p.scenario.title });
     const problem = parsed.success ? undefined : parsed.error.issues.map((i) => `${i.path.join(".") || "finding"}: ${i.message}`).join("; ");
     return { ...(parsed.success ? { finding: parsed.data } : { problem }), basis, confidence, source };
 }
@@ -2233,6 +2233,28 @@ export class ObjectiveLimitReached extends ExplorationStopped {
     override name = "ObjectiveLimitReached";
 }
 
+export const OPERATOR_NOT_APPLIED = "The recorded steps do not apply the operator, so no test was saved for it.";
+
+/**
+ * The pursuit's result when its test is not kept, else undefined. Only a test the writer finished counts the pursuit as done: one ended by
+ * the loop, or a defect the reviews judged not a real bug. Any other "blocked" ending (the steps or time ran out, a page did not open, the
+ * writer gave up) and a passing test whose steps do not apply the operator leave it not finished (explore/coverage.ts), so the next session
+ * pursues it again first. A defect is kept whatever the operator check says (its captured check is one of the workflow's stated results, and
+ * a bug found before the operator's step is still a bug), except for an input operator: its expected results are about the listed values,
+ * so a failing check without one of them typed shows nothing.
+ */
+export function unsavedPursuit(outcome: AuthorOutcome, p: Pick<ObjectivePursuit, "operator" | "check">, ended: boolean): ObjectiveRun<PursuitResult> | undefined {
+    if (outcome.status === "blocked" || ended) {
+        const result = { authoring: outcome.status, ended: ended ? "The exploration ended this pursuit." : outcome.explanation };
+        return ended || outcome.explanation.startsWith(NOT_A_BUG) ? { status: "completed", result } : { status: "writer_stopped", reason: outcome.explanation, result };
+    }
+    const mustApply = outcome.status === "complete" || p.operator === "invalid_input" || p.operator === "boundary_input";
+    if (mustApply && !operatorApplied(outcome.steps, p.operator, { ...p.check, ...(outcome.addresses ? { addresses: outcome.addresses } : {}) })) {
+        return { status: "writer_stopped", reason: OPERATOR_NOT_APPLIED, result: { applied: false, authoring: outcome.status } };
+    }
+    return undefined;
+}
+
 /**
  * The pursuit's result when the test writer threw because the pursuit was ended, else undefined. Ended by its own limit: not finished,
  * and it says the steps so far were not saved (the writer keeps no partial test). Ended by the session or the loop: completed with the
@@ -2356,7 +2378,7 @@ export function senderOf(anchor: { anchor: string; sender?: string }, target: st
     return `element ${anchor.anchor}${named ? ` ${named}` : ""}`;
 }
 export function actionTracker(startUrl: string, secrets: readonly string[] = [], opts: { signInPath?: string } = {}): {
-    before(a: { tool: string; args: unknown; target?: string; url?: string; read?: boolean; anchor?: { anchor: string; form?: string; formId?: string; sender?: string } }): { state: string; action: string; read: boolean; refusal?: string };
+    before(a: { tool: string; args: unknown; target?: string; url?: string; read?: boolean; outline?: string; anchor?: { anchor: string; form?: string; formId?: string; sender?: string } }): { state: string; action: string; read: boolean; refusal?: string };
     after(a: { tool: string; args: unknown; ok: boolean; url?: string; read?: boolean }): void;
     freshPass(startUrl: string): void;
     request(target: string): void;
@@ -2442,7 +2464,12 @@ export function actionTracker(startUrl: string, secrets: readonly string[] = [],
             const read = a.read === true;
             const mine = sendersOf(a, action);
             const before = read ? 0 : sentBefore(a, mine);
-            const digest = createHash("sha256").update(before ? `${previous}\n#sent ${before}` : previous).digest("hex").slice(0, 12);
+            // The address with its query values, and the page's outline when the writer read it, are in the digest: a "Next" on page 2 of a
+            // list or on step 2 of a wizard at one address is a new state, not a repeat. The state stays `path|digest`, the shape coverage reads.
+            const digest = createHash("sha256")
+                .update(`${before ? `${previous}\n#sent ${before}` : previous}|${addressState(url)}|${a.outline ?? ""}`)
+                .digest("hex")
+                .slice(0, 12);
             const refusal = read ? undefined : overLimit(a, mine);
             if (!read) senders = refusal ? [] : mine;
             if (!read) submitting = !refusal && SUBMITS.has(a.tool) ? a.anchor?.formId : undefined;

@@ -5,8 +5,10 @@
  * deterministic matcher can), it
  * can only raise a pair above what the deterministic signals said, and it can
  * only talk about candidates it was shown. Its text is untrusted and capped.
+ * One exception: a "likely" the system raised only from the same page and the
+ * same steps is lowered to "related" when the model says it is a different defect.
  */
-import { kindRank, type MatchSignal, type Verdict } from "./score.js";
+import { kindRank, type MatchSignal, type MatchSignalName, type Verdict } from "./score.js";
 import type { MatchKind } from "./types.js";
 
 export interface AiCompareItem {
@@ -17,6 +19,8 @@ export interface AiCompareItem {
 }
 
 const MAX_TEXT = 400;
+/** Facts that say where and how a defect was seen, not what failed: two defects on one page share them. */
+const PAGE_AND_STEPS = new Set<MatchSignalName>(["url", "steps", "component"]);
 const clip = (s: string, n = MAX_TEXT) => {
     const t = s.replace(/\s+/g, " ").trim();
     return t.length > n ? t.slice(0, n - 3) + "..." : t;
@@ -37,16 +41,18 @@ export function mergeAiVerdicts(offered: Verdict[], items: AiCompareItem[]): Ver
         seen.add(item.candidateBugId);
         if (base.kind === "exact") continue; // already settled by facts
         const kind: MatchKind = item.kind === "exact" ? "likely" : item.kind;
-        if (kindRank(kind) <= kindRank(base.kind)) continue; // AI never lowers or repeats a verdict
+        const lowers = base.kind === "likely" && kindRank(kind) < kindRank("likely") && base.signals.every((s) => PAGE_AND_STEPS.has(s.signal));
+        if (!lowers && kindRank(kind) <= kindRank(base.kind)) continue; // AI never lowers or repeats a verdict, but for `lowers`
         const rationale = clip(String(item.explanation ?? ""));
         if (!rationale) continue; // a proposal must say why
         const raw = Number.isFinite(item.confidence) ? Math.round(item.confidence) : 0;
-        const confidence = Math.max(0, Math.min(kind === "likely" ? 89 : 60, raw));
+        // A lowered pair stays related: the page and steps are still shared.
+        const confidence = lowers ? Math.min(60, base.confidence) : Math.max(0, Math.min(kind === "likely" ? 89 : 60, raw));
         const signals: MatchSignal[] = [...base.signals, { signal: "semantic", detail: rationale }];
         const facts = base.signals.length ? ` Shared facts: ${base.signals.map((s) => s.signal).join(", ")}.` : "";
         out.push({
             candidateBugId: item.candidateBugId,
-            kind,
+            kind: lowers ? "related" : kind,
             method: "ai",
             confidence,
             signals,

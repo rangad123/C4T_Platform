@@ -19,7 +19,8 @@ const { Repo } = await import("../../../src/platform/repo.js");
 const { SecretBox } = await import("../../../src/platform/secrets/secrets.js");
 const { LocalDiskStore } = await import("../../../src/platform/storage/object-store.js");
 const { loadConfig } = await import("../../../src/config.js");
-const { mergePreflight, preflightForJob } = await import("../../../src/platform/preflight/service.js");
+const { mergePreflight, preflightForJob, preflightInputOf } = await import("../../../src/platform/preflight/service.js");
+const { EnvironmentStore } = await import("../../../src/platform/environments/store.js");
 const { blockedError } = await import("../../../src/engine/preflight/run.js");
 
 const input: PreflightInput = { agentId: null, mode: "generate", targets: ["web"], platforms: ["web"], options: {}, headless: true };
@@ -322,5 +323,15 @@ describe("preflightForJob (service)", () => {
         const fixed = mergePreflight(merged, { ...runner, items: [{ ...runner.items[0]!, result: "ready" }], readiness: "ready" });
         expect(fixed.readiness).toBe("ready");
         expect(fixed.blockedBy).toBeUndefined();
+    });
+
+    it("a run on a named environment checks that environment's addresses, not the project's", async () => {
+        const p = await setup({ environment: "staging", apiBaseUrl: "https://api.main.example" });
+        new EnvironmentStore(p.repo.db, new SecretBox("", "a-test-secret-key-of-enough-length")).create(p.job.projectId, { name: "staging", baseUrl: "https://staging.shop.example", apiBaseUrl: "https://api.staging.shop.example", production: false, useProjectAccounts: false, variables: {} });
+        const i = preflightInputOf(p.repo, p.config, p.job);
+        expect(i.url).toBe("https://staging.shop.example");
+        expect(i.apiBaseUrl).toBe("https://api.staging.shop.example");
+        const main = await setup();
+        expect(preflightInputOf(main.repo, main.config, main.job).url).toBe(url);
     });
 });

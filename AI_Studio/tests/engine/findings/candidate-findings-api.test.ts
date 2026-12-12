@@ -115,7 +115,9 @@ describe("a defect test saved for review", () => {
         const h = await save("Cart total adds up", "NEEDS_REVIEW", { capture: "captured", finding: finding("Cart total adds up") });
         const all = (await call(list(A))).body.findings;
         expect(all).toHaveLength(1);
-        expect(all[0]).toMatchObject({ id: first.id, seenCount: 2, firstJobId: first.firstJobId, lastJobId: job.id, testId: h.id });
+        // The first test stays: an issue filed from the finding is linked to it.
+        expect(h.id).not.toBe(first.testId);
+        expect(all[0]).toMatchObject({ id: first.id, seenCount: 2, firstJobId: first.firstJobId, lastJobId: job.id, testId: first.testId });
         expect((await call(list(A, job.id))).body.findings.map((f: { id: string }) => f.id)).toEqual([first.id]);
         const other = await platform.repo.createJob(A.projectId, A.appId, { ...DEFAULT_JOB_OPTIONS });
         expect((await call(list(A, other.id))).body.findings).toEqual([]);

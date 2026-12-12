@@ -6,7 +6,11 @@
  */
 import { describe, expect, it } from "vitest";
 import type { EngineContext, EngineEvent } from "../../../src/engine/context.js";
-import { allowedCommand } from "../../../src/engine/mobile/device/adb.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Adb, allowedCommand } from "../../../src/engine/mobile/device/adb.js";
+import { runMobileGeneration } from "../../../src/engine/mobile/explore/pipeline.js";
 import type { DeviceAction, DeviceSession, ScreenElement } from "../../../src/engine/mobile/device/types.js";
 import { explore, ModelBudget } from "../../../src/engine/mobile/explore/explorer.js";
 import { DEFAULT_LIMITS, type MobileAppModel } from "../../../src/engine/mobile/explore/types.js";
@@ -103,7 +107,7 @@ describe("start-up time", () => {
         const ok = [
             ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1"],
             ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1697040001.200"],
-            ["shell", "date", "+%s"],
+            ["shell", "wm", "density"],
             ["shell", "getprop", "ro.sf.lcd_density"],
             ["shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", "com.example.shop"],
             // Quoted for the phone's shell, which would expand an inner class's `$` (`.Main$Settings`).
@@ -112,7 +116,7 @@ describe("start-up time", () => {
         ];
         const bad = [
             ["logcat"], ["logcat", "-c"], ["logcat", "-d", "-b", "all", "-b", "system", "-v", "epoch", "-t", "1"], ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1;reboot"],
-            ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1", "-f", "/sdcard/x"], ["shell", "date", "-s", "2020"], ["shell", "cmd", "package", "uninstall", "com.x.y"],
+            ["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", "1", "-f", "/sdcard/x"], ["shell", "date", "-s", "2020"], ["shell", "date", "+%s"], ["shell", "wm", "density", "420"], ["shell", "wm", "size", "1080x1920"], ["shell", "cmd", "package", "uninstall", "com.x.y"],
             ["shell", "am", "start", "-n", "com.x/.Y"], ["shell", "am", "start", "-S", "-W", "-n", "com.x/.Y;reboot"], ["shell", "am", "start", "-S", "-W", "-a", "android.intent.action.VIEW"],
             ["shell", "am", "start", "-S", "-W", "-n", "com.example.shop/.Main$Settings"], ["shell", "am", "start", "-S", "-W", "-n", "'com.x/.Y'$(id)''"], ["shell", "am", "start", "-S", "-W", "-n", "'com.x/.Y"],
             ["shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", "bad pkg"],
@@ -265,6 +269,75 @@ async function exploreWith(o: { startMs?: number; noHealth?: boolean; budgetMs?:
     const model = await explore({ ctx, session, appPackage: SHOP, credentialsGiven: false, allowDataChanges: false, quality: q.hooks() }, new ModelBudget(DEFAULT_LIMITS.maxModelCalls));
     return { model, q, events, acts, plan: q.plan(model, { appPackage: SHOP }) };
 }
+
+/** A stand-in adb that answers every call with FAKE_OUT and exits with FAKE_CODE (written to a temporary folder). */
+function tinyAdb(out: string, code = 0): Adb {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-tiny-adb-"));
+    const file = path.join(dir, "adb.mjs");
+    fs.writeFileSync(file, `process.stdout.write(process.env.FAKE_OUT ?? "");\nprocess.exit(Number(process.env.FAKE_CODE ?? 0));\n`);
+    return Adb.locate({ env: { AITP_ADB_PATH: file, FAKE_OUT: out, FAKE_CODE: String(code), TAQWRIGHT_HOME: "/nonexistent-taqwright", PATH: process.env.PATH } })!;
+}
+
+describe("what adb says", () => {
+    it("a refused install names Android's reason and what to do, also when adb exits with an error", async () => {
+        const out = "Performing Streamed Install\nadb: failed to install /data/projects/p1/_apps/app.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.example.shop signatures do not match newer version; ignoring!]\n";
+        for (const code of [1, 0]) {
+            const e = await tinyAdb(out, code).install("/data/app.apk").then(() => undefined, (x: unknown) => x as Error);
+            expect(e?.message).toBe("The app file could not be installed on the phone (INSTALL_FAILED_UPDATE_INCOMPATIBLE). A copy of the app signed with another key is already on the phone. Uninstall it from the phone, then try again.");
+        }
+        await expect(tinyAdb("Performing Streamed Install\nSuccess\n").install("/data/app.apk")).resolves.toBeUndefined();
+    });
+
+    it("the screen density is the one in use (Display size, a lower resolution), not the factory value", async () => {
+        expect(await tinyAdb("Physical density: 640\nOverride density: 420\n").densityDpi()).toBe(420);
+        expect(await tinyAdb("Physical density: 420\n").densityDpi()).toBe(420);
+    });
+});
+
+describe("an app that crashes as it starts", () => {
+    const CRASH: AppCrash = { kind: "crash", package: SHOP, exception: "java.lang.NullPointerException: config", stack: ["at com.example.shop.App.onCreate(App.java:12)"], at: 1 };
+    /** The phone shows the launcher after every start; the log has the crash from the first one. */
+    const launcherOnly = (): DeviceSession => {
+        let logged = [CRASH];
+        const snap = { package: "com.android.launcher3", activity: "com.android.launcher3.Launcher", width: 360, height: 640, elements: [], fingerprint: "l", keyboard: false, outsideApp: true };
+        return {
+            kind: "local",
+            deviceName: "memory",
+            snapshot: async () => structuredClone(snap),
+            act: async () => ({ ok: true, snapshot: structuredClone(snap) }),
+            close: async () => undefined,
+            health: {
+                crashes: async () => {
+                    const c = logged;
+                    logged = [];
+                    return c;
+                },
+                coldStart: async () => ({ problem: "The start-up time could not be measured on this phone: the app's first screen was not shown." }),
+                densityDpi: async () => 420,
+            },
+        };
+    };
+
+    it("the exploration ends with the crash, not with a hint about the package", async () => {
+        for (const strategy of [undefined, "map" as const]) {
+            const session = launcherOnly();
+            const { ctx } = context(scriptedPhoneModel([]));
+            const e = await explore({ ctx, session, appPackage: SHOP, credentialsGiven: false, allowDataChanges: false, quality: new QualityCollector({ ctx, session }).hooks(), ...(strategy ? { strategy } : {}) }, new ModelBudget(DEFAULT_LIMITS.maxModelCalls)).then(() => undefined, (x: unknown) => x as Error);
+            expect(e?.message, strategy).toMatch(/^The app crashed: java\.lang\.NullPointerException: config\nThe app crashed each time it was opened/);
+        }
+    });
+
+    it("the plan keeps the crash as a check test that starts the app", async () => {
+        const session = launcherOnly();
+        const { ctx } = context(scriptedPhoneModel([]));
+        const sink = { phase: async () => undefined, counters: async () => undefined, saveModel: async () => undefined };
+        const summary = await runMobileGeneration({ ...ctx, openDevice: async () => session }, { targets: ["mobile"], planOnly: true, mobile: { appPackage: SHOP } } as never, sink as never);
+        const tests = summary.plan!.mobile!.quality!.tests!;
+        expect(tests.map((t) => [t.kind, t.title])).toEqual([["crash", "The app does not crash when it starts"]]);
+        expect(tests[0]!.reason).toMatch(/^The app crashed: java\.lang\.NullPointerException: config/);
+        expect(summary.plan!.warnings).toContain("The app crashed each time it was opened, so the exploration stopped there.");
+    });
+});
 
 describe("the explorer with quality hooks", () => {
     it("records a crash with the screen before it and the steps, restarts the app and goes on", async () => {

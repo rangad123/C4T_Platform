@@ -885,7 +885,11 @@ export interface PriorityFacts {
     state: 'PROPOSED' | 'ACCEPTED'
   } | null
   /** Latest non-REJECTED AI CLASSIFICATION row. */
-  aiCategory: { category: BugType | 'OTHER'; confidence: number } | null
+  aiCategory: {
+    category: BugType | 'OTHER'
+    confidence: number
+    state: 'PROPOSED' | 'ACCEPTED'
+  } | null
   /** Confidences of the non-rejected AI recommendations (for the confidence average). */
   aiConfidences: number[]
   human: {

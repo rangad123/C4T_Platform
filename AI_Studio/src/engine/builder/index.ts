@@ -227,11 +227,15 @@ function locatorProblem(l: unknown): string | undefined {
 
 const NEEDS_EXPECTED = new Set(["text", "value", "url", "title", "count"]);
 const NEEDS_LOCATOR = new Set(["enabled", "disabled", "value"]);
+const STATE_CHECKS = new Set(["visible", "hidden", "enabled", "disabled"]);
 const RESPONSE_NEEDS_EXPECTED = new Set(["status", "statusClass", "jsonType", "header", "bodyContains", "bodyNotContains", "statusBelow"]);
 const RESPONSE_NEEDS_PATH = new Set(["jsonPath", "jsonType", "header"]);
 
-/** Step-level rules the schema cannot express. */
-function stepProblems(step: Step, kind: EditableKind): string[] {
+/**
+ * Step-level rules the schema cannot express. `fresh`: the person added or changed the step; rules newer than the tests already saved
+ * judge only such steps, so editing an older test never fails on a step nobody touched.
+ */
+function stepProblems(step: Step, kind: EditableKind, fresh = true): string[] {
     const out: string[] = [];
     // Reusable steps are judged when they are put in place (below); here only that a block is named.
     if (step.action === "useBlock") {
@@ -304,6 +308,8 @@ function stepProblems(step: Step, kind: EditableKind): string[] {
             if (NEEDS_EXPECTED.has(step.check) && (step.expected === undefined || String(step.expected).trim() === "")) out.push("say what it should be");
             if (step.check === "count" && step.expected !== undefined && !/^\d+$/.test(String(step.expected).trim())) out.push("the number of elements must be a whole number");
             if ((step.check === "visible" || step.check === "hidden") && !step.locator && (step.expected === undefined || String(step.expected).trim() === "")) out.push("choose the element, or the text that should be on the page");
+            // With an element, these checks ignore the expected text, while the step reads as if it were checked.
+            if (fresh && STATE_CHECKS.has(step.check) && step.locator && String(step.expected ?? "").trim() !== "") out.push(`a "${step.check}" check does not compare text: use a text check to compare text`);
             break;
         }
         case "request":
@@ -368,9 +374,10 @@ export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestS
                 break;
             }
         }
-        for (const p of stepProblems(step, ctx.kind)) diagnostics.push({ stepIndex: i, severity: "error", message: p.startsWith("This kind") ? `${stepNo(i)}: ${p}` : `${stepNo(i)}: ${p}.` });
+        const fresh = !before.has(stable(step));
+        for (const p of stepProblems(step, ctx.kind, fresh)) diagnostics.push({ stepIndex: i, severity: "error", message: p.startsWith("This kind") ? `${stepNo(i)}: ${p}` : `${stepNo(i)}: ${p}.` });
         // Secrets are checked in steps the person added or changed: a step that was already in the test is left as it was.
-        if (!before.has(stable(step))) for (const p of secretProblems(step)) diagnostics.push({ stepIndex: i, severity: "error", message: `${stepNo(i)}: ${p}` });
+        if (fresh) for (const p of secretProblems(step)) diagnostics.push({ stepIndex: i, severity: "error", message: `${stepNo(i)}: ${p}` });
     });
 
     // A step "in the popup" needs an earlier click that opens one.
@@ -400,15 +407,22 @@ export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestS
             for (const s of expanded.spec.steps) {
                 const mark = (s as { __block?: { at: number; call: { block: string } } }).__block;
                 if (!mark) continue;
-                for (const p of stepProblems(s, ctx.kind)) report(mark.at, mark.call.block, p);
+                for (const p of stepProblems(s, ctx.kind, !before.has(stable(spec.steps[mark.at])))) report(mark.at, mark.call.block, p);
                 for (const p of secretProblems(s)) report(mark.at, mark.call.block, p);
             }
         }
     }
 
-    // Placeholders nothing provides are a warning: the step then types an empty value.
+    // Placeholders nothing provides are a warning: the step then types an empty value. In a check's expected value they are an error:
+    // the check would then look for the empty string and always pass (a check the person added or changed: one already saved stays a warning).
     for (const name of unknownPlaceholders(spec, ctx.dataColumns ?? [])) {
-        const index = spec.steps.findIndex((s) => stringsIn(s).some((t) => new RegExp(`\\{\\{\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`).test(t)));
+        const uses = (t: string) => new RegExp(`\\{\\{\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`).test(t);
+        const check = spec.steps.findIndex((s) => (s.action === "assert" || s.action === "assertResponse") && typeof s.expected === "string" && uses(s.expected) && !before.has(stable(s)));
+        if (check >= 0) {
+            diagnostics.push({ stepIndex: check, severity: "error", message: `${stepNo(check)}: {{${name}}} is not defined. Add it under Test values: a check against an empty value always passes.` });
+            continue;
+        }
+        const index = spec.steps.findIndex((s) => stringsIn(s).some(uses));
         diagnostics.push({ ...(index >= 0 ? { stepIndex: index } : {}), severity: "warning", message: `${index >= 0 ? `${stepNo(index)}: ` : ""}{{${name}}} is not defined. Add it under Test values, or the step uses an empty value.` });
     }
 

@@ -6,7 +6,10 @@
  */
 import { describe, expect, it } from "vitest";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "../../../src/platform/agent-outcomes/types.js";
-import type { JobRow } from "../../../src/platform/repo.js";
+import { Db } from "../../../src/platform/db/db.js";
+import { DEFAULT_JOB_OPTIONS, Repo, type JobRow } from "../../../src/platform/repo.js";
+import { RepoSink } from "../../../src/platform/runs/repo-sink.js";
+import { SecretBox } from "../../../src/platform/secrets/secrets.js";
 import { claim, type AgentReport, type EvidenceRef, type ReportFinding } from "../../../src/platform/reports/agent-report.js";
 import { composeAgentReport, type ComposeParts, type EvidenceSource, type SectionBuilder } from "../../../src/platform/reports/compose.js";
 import { dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, plainWords } from "../../../src/platform/reports/writing.js";
@@ -140,6 +143,26 @@ describe("composeAgentReport", () => {
         expect(r.glossary.map((g) => g.term)).not.toContain("CORS");
     });
 
+    it("says when a run could not sign in, so a clean result is not read as covering the signed-in pages", async () => {
+        const runs = [job("j1", "COMPLETED", "2026-11-26T09:00:00Z", { progress: { signInFailed: "Login did not succeed (still on /login)" } as never })];
+        const r = (await composeAgentReport(ctx(runs), { now: NOW }, parts()))!;
+        expect(r.limitations.map((l) => l.text)).toContain("Run 1 could not sign in (Login did not succeed (still on /login)), so only pages a visitor sees were checked.");
+        expect(r.limitations.find((l) => l.text.startsWith("Run 1 could not sign in"))!.evidence).toEqual(["run:j1"]);
+    });
+
+    it("keeps a failed sign-in on the job that explored, masked, when its model is saved", async () => {
+        const repo = new Repo(new Db(":memory:"), new SecretBox("", "a-test-secret-key-of-enough-length"));
+        const projectId = String(repo.createProject({ name: "P" }).id);
+        const appId = repo.createApplication(projectId, "http://localhost:7801/", {});
+        const run = await repo.createJob(projectId, appId, { ...DEFAULT_JOB_OPTIONS });
+        const sink = new RepoSink(repo, {} as never, { id: run.id, projectId, applicationId: appId });
+        sink.addSecrets(["hunter2-secret"]);
+        await sink.saveModel({ pages: [], authentication: { required: true, mechanisms: ["form"], loggedIn: false, loginError: "Login as hunter2-secret did not succeed" } } as never);
+        await sink.writes.flush();
+        expect((repo.getJob(run.id)!.progress as unknown as { signInFailed?: string }).signInFailed).toMatch(/^Login as (?!hunter2-secret).* did not succeed$/);
+        repo.db.close();
+    });
+
     it("keeps a run's report to that run: another run's evidence is dropped and said missing, never shown", async () => {
         const r = (await composeAgentReport(ctx(), { jobId: "j2", now: NOW }, parts()))!;
         expect(r.title).toBe("Shop: API testing report, run 2");
@@ -265,7 +288,8 @@ describe("composeAgentReport", () => {
         const same = (id: string, ev: string) => finding({ id, title: `Rule ${id} broken`, severity: "high", affected: ["/basics"], evidence: [ev], claims: [claim("fact", "/basics: 1 element, first html.", [ev])] });
         const twin: SectionBuilder<Out> = { ...builder, findings: () => [same("a", "req:t1:1"), same("b", "req:t3:1")] };
         const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ sections: { api: twin } })))!;
-        expect(r.findings.map((f) => [f.id, f.claims.map((c) => c.evidence)])).toEqual([
+        // The outcome's own findings (f-1, check:t2), which this builder leaves out, join from the floor; this case is about a and b.
+        expect(r.findings.filter((f) => f.id === "a" || f.id === "b").map((f) => [f.id, f.claims.map((c) => c.evidence)])).toEqual([
             ["a", [["req:t1:1"]]],
             ["b", [["req:t3:1"]]],
         ]);

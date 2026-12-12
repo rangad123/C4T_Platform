@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { A11Y_ALL_RULES_PREFIX, A11Y_NEEDS_REVIEW_PREFIX } from "../../../src/engine/a11y/audit.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { assessSeverity } from "../../../src/engine/validation/severity.js";
 
@@ -26,6 +27,19 @@ describe("assessSeverity", () => {
         expect(assessSeverity(a11y, "NEEDS_REVIEW", msg("critical"))?.severity).toBe("high");
         expect(assessSeverity(a11y, "NEEDS_REVIEW", msg("serious"))?.severity).toBe("medium");
         expect(assessSeverity(a11y, "NEEDS_REVIEW", msg("moderate"))?.severity).toBe("low");
+    });
+
+    it("leaves out what axe could not decide (needs a person's check) when scoring accessibility", () => {
+        const a11y = spec({ type: "accessibility" });
+        const reason = [
+            'Accessibility audit failed: 1 WCAG rule violated at "serious" impact or above',
+            "- color-contrast [serious]: Elements must meet minimum color contrast ratio thresholds (1 node: p)",
+            A11Y_ALL_RULES_PREFIX,
+            "- color-contrast [serious]: Elements must meet minimum color contrast ratio thresholds (1 node: p)",
+            A11Y_NEEDS_REVIEW_PREFIX,
+            "- aria-required-children [critical]: Certain ARIA roles must contain particular children (1 node: ul)",
+        ].join("\n");
+        expect(assessSeverity(a11y, "NEEDS_REVIEW", reason)).toEqual({ severity: "medium", basis: "serious accessibility violation" });
     });
 
     it("scores functional defects by priority, one step higher for security tests", () => {

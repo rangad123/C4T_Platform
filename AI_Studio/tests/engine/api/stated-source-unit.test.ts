@@ -8,6 +8,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { findingFingerprint } from "../../../src/engine/explore/finding.js";
 import { objectivesFrom } from "../../../src/engine/explore/objectives.js";
 import { scenarioFor } from "../../../src/engine/explore/perturb.js";
 import { defectFinding } from "../../../src/engine/orchestrator.js";
@@ -191,6 +192,14 @@ describe("defectFinding keeps the rule", () => {
         const found = defectFinding({ scenario: planned(["The cart page is shown", "The total is $25.00"]), rules: [RULE], outcome: outcome("expected:2"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null });
         expect(found).toMatchObject({ confidence: "low", source: null });
         expect(found.finding).toMatchObject({ capture: "observed_only", expected: { source: null } });
+    });
+
+    it("an observed-only finding's fingerprint is of the stored (cut) expected text, as slot 85 recomputes it", () => {
+        const long = `The cart lists every line ${"and its price ".repeat(200)}`;
+        const found = defectFinding({ scenario: planned([long, "The total is $25.00"]), rules: [], outcome: outcome("expected:2"), capture: "captured", independence: notRun, stepCount: 3, modelVersion: null });
+        const f = found.finding!;
+        expect(f.expected.text.length).toBeLessThan(long.length);
+        expect(f.fingerprint).toBe(findingFingerprint({ source: f.expected.source, expected: f.expected.text, scenario: "Cart total" }));
     });
 
     it("a check of an expected result tied to a rule, or of the rule itself: captured", () => {

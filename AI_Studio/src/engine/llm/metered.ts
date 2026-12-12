@@ -90,6 +90,8 @@ export class JobMeter {
     private callsSinceRefresh = Number.POSITIVE_INFINITY;
     private lastPurpose: LlmPurpose = "other";
     private inflight = 0;
+    /** The estimated input of the calls in flight: their tokens are recorded only when they end, and a cap must count them before then. */
+    private pendingIn = 0;
     private starts = 0;
     private readonly warned = new Set<string>();
     private stopped?: CapHit;
@@ -244,13 +246,13 @@ export class JobMeter {
     }
 
     /** Check the budgets; throws BudgetExceeded. Returns a token identifying the call for `leave`. */
-    private enter(purpose: LlmPurpose, incoming: number): { overlapped: boolean; startNo: number } {
+    private enter(purpose: LlmPurpose, incoming: number): { overlapped: boolean; startNo: number; incoming: number } {
         this.guard(() => {
             // What earlier calls used is counted first, so the check below sees it.
             this.flush(this.lastPurpose);
             this.refreshIfDue();
         });
-        const decision = decideBudget(this.used, this.caps, { incoming, warnPercent: this.warnPercent });
+        const decision = decideBudget(this.used, this.caps, { incoming: incoming + this.pendingIn, warnPercent: this.warnPercent });
         if (!decision.allowed) throw this.refuse(decision.blocked!);
         let spend: ReturnType<NonNullable<MeterBackend["spendBlock"]>> = null;
         if (this.backend.spendBlock) this.guard(() => (spend = this.backend.spendBlock!(this.opts.billing, this.modelName, monthOf(this.now()))));
@@ -259,16 +261,18 @@ export class JobMeter {
         this.lastPurpose = purpose;
         const overlapped = this.inflight > 0;
         this.inflight++;
+        this.pendingIn += incoming;
         this.starts++;
-        return { overlapped, startNo: this.starts };
+        return { overlapped, startNo: this.starts, incoming };
     }
 
     private leave(
-        token: { overlapped: boolean; startNo: number },
+        token: { overlapped: boolean; startNo: number; incoming: number },
         purpose: LlmPurpose,
         r: { ok: boolean; images: number; count: boolean; estimate: boolean; incoming?: number; outputEstimate?: number; ms?: number; sampleOutputTokens?: number },
     ): void {
         this.inflight--;
+        this.pendingIn -= token.incoming;
         this.guard(() => {
             const delta = this.delta();
             const overlapped = token.overlapped || this.starts !== token.startNo;

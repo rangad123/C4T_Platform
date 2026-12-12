@@ -261,7 +261,9 @@ function toRow(r: Record<string, unknown>): SavedSessionRow {
 
 function toPublic(row: SavedSessionRow, state: StorageState, now: number): PublicSession {
     const d = describeState(state, row.appUrl);
-    const expired = (row.expiresAt !== null && Date.parse(row.expiresAt) <= now) || row.checkOk === false;
+    // A "Still signed in?" check that passed after the cookies' date outranks the date.
+    const checkedLater = row.checkOk === true && row.checkedAt !== null && row.expiresAt !== null && Date.parse(row.checkedAt) > Date.parse(row.expiresAt);
+    const expired = (row.expiresAt !== null && Date.parse(row.expiresAt) <= now && !checkedLater) || row.checkOk === false;
     const known = row.expiresAt !== null || row.checkOk !== null;
     return { ...row, cookies: d.cookies, sites: d.sites, state: expired ? "expired" : known ? "ok" : "unknown" };
 }

@@ -5,7 +5,7 @@
  *  - everything is capped (300 steps, value and text lengths);
  *  - indexes are always 0..n-1.
  */
-import { locatorKey, REC_LIMITS, clip, type RecStep } from "./model.js";
+import { capExpected, locatorKey, REC_LIMITS, clip, type RecStep } from "./model.js";
 
 export type NewStep = Omit<RecStep, "index">;
 
@@ -21,7 +21,7 @@ export const reindex = (steps: RecStep[]): RecStep[] => steps.map((s, i) => (s.i
 export function capStep(step: NewStep): NewStep {
     const out: NewStep = { ...step };
     if (out.value !== undefined && !out.secret) out.value = clip(out.value, REC_LIMITS.maxValue);
-    if (out.assert && typeof out.assert.expected === "string") out.assert = { ...out.assert, expected: clip(out.assert.expected, REC_LIMITS.maxAssertText) };
+    if (out.assert && typeof out.assert.expected === "string") out.assert = { ...out.assert, expected: capExpected(out.assert.check, out.assert.expected) };
     if (out.url !== undefined) out.url = clip(out.url, 2000);
     return out;
 }

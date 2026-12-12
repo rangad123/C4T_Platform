@@ -15,8 +15,6 @@ import { z } from "zod";
 
 /** The largest call body the platform accepts: a vision call carries a few screenshots, base64 adds a third. */
 export const EXPLORE_LLM_MAX_BYTES = 16 * 1024 * 1024;
-/** Model calls one task attempt may make (an exploration makes a few hundred; this only stops a runaway loop). */
-export const EXPLORE_LLM_MAX_CALLS = 5000;
 
 /** The one piece of a provider's words that crosses the wire: the engine retries a vision call without a temperature on it (provider.ts). */
 export const TEMPERATURE_DETAIL = "temperature is not accepted";

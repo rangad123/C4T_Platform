@@ -1,8 +1,8 @@
 /**
  * One Azure DevOps work item's triage: read it, mark it Processing, analyse it with the existing triage engine (triage/analyse.ts) against
  * the same Azure DevOps project's recent Bugs, reword it (triage/rewrite.ts), and write the result back to the same work item (writeback.ts)
- * with one comment. The AI is the connection creator's own key (personLlm), metered like a triage run. Errors are thrown for the worker
- * (worker.ts) to retry or fail; AdoTriageFailure means trying again will not help.
+ * with one comment. The AI is the connection creator's own key (personLlm), metered like a triage run, and only while they may still run
+ * this project (AgentStore.ownerMayRun). Errors are thrown for the worker (worker.ts) to retry or fail; AdoTriageFailure means trying again will not help.
  */
 import { JobMeter } from "../../engine/llm/metered.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
@@ -11,6 +11,7 @@ import { personLlm } from "../ai/config.js";
 import type { Platform } from "../bootstrap.js";
 import { projectSetupOf, projectTypeOf } from "../projects/setup.js";
 import { LIMIT_REACHED, NO_AI_FOR_TRIAGE } from "../triage/run-routes.js";
+import { ACCESS_KEY_OWNER, AgentStore, OPEN_OWNER_ID } from "../runners/agent-store.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { TriageAiAnswerError } from "../triage/ai.js";
 import { analyseBug, type AnalyseResult, type TriageBugInput } from "../triage/analyse.js";
@@ -53,12 +54,15 @@ export class AdoTriageFailure extends Error {
 
 export const HISTORY_LIMIT = 500;
 export const HISTORY_TTL_MS = 10 * 60_000;
+export const OWNER_GONE = "The person who connected Azure DevOps can no longer use this project. Remove the connection and connect it again.";
 export const NOT_TRIAGE_PROJECT = "The AI Studio project of this connection is no longer a Bug Triage project.";
 
 export interface AdoDeps {
     store: AdoStore;
     usage: UsageStore;
     apiFor(target: AdoTarget): AdoApi;
+    /** Whether the person who made the connection may still start triage here (AgentStore.ownerMayRun); their AI key pays for it. */
+    ownerMayRun(ownerId: string | null, projectId: string): boolean;
     /** The AI of the person who made the connection. */
     aiFor(ownerId: string | null, projectId: string): Promise<{ llm: LlmClient; billing: UsageBilling; blocked?: string }>;
     /** The Bug Triage project's settings; undefined when it is not (or no longer) one. */
@@ -70,6 +74,8 @@ export function adoDepsOf(p: Platform, over: Partial<AdoDeps> = {}): AdoDeps {
         store: new AdoStore(p.sql, new SecretBox(p.config.dataDir, p.config.SECRET_KEY)),
         usage: usageStoreFor(p.db, p.config),
         apiFor: (t) => createAdoClient(t),
+        // The shared access key and the open server are no person who can leave a project; no owner at all is refused by personLlm.
+        ownerMayRun: (owner, pid) => !owner || owner === ACCESS_KEY_OWNER || owner === OPEN_OWNER_ID || new AgentStore(p.db).ownerMayRun(owner, pid),
         aiFor: (owner, pid) => personLlm(p, owner, pid),
         async settingsFor(pid) {
             const row = await p.sql.get("SELECT * FROM projects WHERE id = ?", pid);
@@ -146,9 +152,10 @@ export async function triageWorkItem(deps: AdoDeps, connection: AdoConnection, w
 
     const settings = await deps.settingsFor(connection.projectId);
     if (!settings) throw new AdoTriageFailure(NOT_TRIAGE_PROJECT);
+    if (!deps.ownerMayRun(connection.createdBy, connection.projectId)) throw new AdoTriageFailure(OWNER_GONE);
     const { llm: raw, billing, blocked } = await deps.aiFor(connection.createdBy, connection.projectId);
     if (raw.modelName === "unavailable") throw new AdoTriageFailure(blocked ?? NO_AI_FOR_TRIAGE);
-    if (aiSkipReason(deps.usage, connection.projectId)) throw new AdoTriageFailure(LIMIT_REACHED);
+    if (aiSkipReason(deps.usage, connection.projectId, billing)) throw new AdoTriageFailure(LIMIT_REACHED);
 
     item = await writeStatus(api, item, "Processing", connection.statusField, lease.renew);
     if (!item) return { ignored: "gone or not a Bug" };
@@ -157,6 +164,8 @@ export async function triageWorkItem(deps: AdoDeps, connection: AdoConnection, w
     const others = [...bugs.values()].filter((b) => b.id !== String(item!.id));
     // Only the report as submitted: a Bug triaged before is read without our own wording (mapping.originalPart).
     const bug = toBugInput(item);
+    // Bugs triaged at the same time or later compare with this one now, not only after (or if) its own triage succeeds.
+    bugs.set(String(item.id), bug);
     const meter = new JobMeter({ backend: deps.usage, jobId: `ado-${connection.id}-${item.id}`, projectId: connection.projectId, billing });
     const llm = meter.wrap(raw);
     let rewrite: BugRewrite | null = null;

@@ -19,8 +19,11 @@ export const MAX_GENERATE_REQUIREMENTS = 50;
 export const GENERATE_BATCH = 5;
 /** Cases kept for one requirement, whatever the model writes. */
 export const MAX_CASES_PER_REQUIREMENT = 8;
-/** Text of one requirement sent to the model (title, description and acceptance criteria together). */
-const MAX_REQUIREMENT_CHARS = 6000;
+/**
+ * Text of one requirement sent to the model (title, description and acceptance criteria together): a whole record, whose limits are
+ * 40 characters of reference, 200 of title and 4,000 each of description and criteria (requirement-store.ts), with the labels.
+ */
+const MAX_REQUIREMENT_CHARS = 8_400;
 
 export const NO_MODEL_FOR_CASES =
     "The AI model isn’t set up yet. Writing test cases from requirements needs access to an AI model. Add your own AI key in Settings, AI keys, or ask an admin to assign one, then try again. You can still add test cases by hand.";

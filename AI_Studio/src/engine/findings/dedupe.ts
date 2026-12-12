@@ -3,7 +3,7 @@
  * a person's split.
  *
  * Merge rule: two findings are one issue only when they expect the same thing (the same source) AND at least two strong signals agree:
- * the endpoint that failed, the top application stack frames, the failing check (its kind and what it points at), the action
+ * the endpoint that failed, the top application stack frames, the failing check (its kind, what it points at and its expected value), the action
  * sequence up to the failure, a linked issue. The error message and the page are shown but never count: similar messages alone never
  * merge ("expect(locator).toHaveValue(expected) failed" is the same text for every value check). A different endpoint or different
  * stack frames on both sides refuse the merge, whatever else agrees. A group is complete-linkage: a finding joins only if it matches
@@ -48,7 +48,7 @@ const LOCAL_SOURCE = /^expected:\d+$/;
  */
 function representative(attempts: readonly Attempt[]): Attempt | undefined {
     const failed = attempts.filter((a) => a.outcome === "failed" && !a.stepFault && !a.environment);
-    const key = (a: Attempt) => [a.failedStep, norm(a.check), norm(a.target)].join("|");
+    const key = (a: Attempt) => [a.failedStep, norm(a.check), norm(a.target), norm(a.value)].join("|");
     const count = (a: Attempt) => failed.filter((b) => key(b) === key(a)).length;
     return failed.reduce<Attempt | undefined>((best, a) => (best === undefined || count(a) > count(best) ? a : best), undefined);
 }
@@ -79,7 +79,8 @@ export function signatureOf(f: Pick<FindingView, "projectId" | "expected" | "req
         source,
         endpoint: failedReq ? `${failedReq.method.toUpperCase()} ${pattern(failedReq.path)}` : null,
         stack: frames.length ? frames.join(" < ") : null,
-        check: a && (a.check || a.target) ? `${norm(a.check)}|${norm(a.target)}` : null,
+        // With its expected value: one alert expecting "E-mail is required" and one expecting "Password too short" are two issues.
+        check: a && (a.check || a.target) ? `${norm(a.check)}|${norm(a.target)}|${norm(a.value)}` : null,
         actions: upTo.length ? hash(upTo.map((s) => `${s.action}:${norm(s.target)}:${s.url ? pattern(s.url) : ""}`).join("\n")) : null,
         issue: f.issueId ?? null,
         error: a?.error ? norm(a.error.split("\n")[0]!.replace(/(["'`]).*?\1/g, "…")) : null,

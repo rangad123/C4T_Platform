@@ -21,6 +21,7 @@ import { passRate } from "../../engine/summary/pass-rate.js";
 import { isReproduced, reproduction } from "../../engine/findings/classify.js";
 import { rootCause, type RootCause } from "../../engine/findings/root-cause.js";
 import type { FindingView } from "../../engine/findings/view.js";
+import { FINDING_STATES } from "../../engine/findings/lifecycle.js";
 import { confidenceScore, label, severityOf } from "../../engine/findings/score.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import { fromCandidate } from "../findings/adapters.js";
@@ -66,6 +67,8 @@ export interface ProjectReportData {
     ran: number;
     bySeverity: Record<Severity, number>;
     findings: Finding[];
+    /** Tests whose finding a person marked "not a bug": left out of findings and bySeverity, their status kept as it ran. */
+    dismissed: number;
     /** Confirmed bugs: one report per finding group (the 13 fields), most severe first; text masked as for an issue. */
     confirmed: FindingReport[];
     failedTests: Array<{ key: string; title: string; area: string; reason: string; evidence?: string }>;
@@ -97,17 +100,23 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     const findings: Finding[] = [];
     const failedTests: ProjectReportData["failedTests"] = [];
     const areas = new Map<string, { name: string; total: number; validated: number; attention: number }>();
+    // A finding a person marked "not a bug" is no problem to list or count (as in the agent reports); the test's status stays as it ran.
+    // A test is left out only when none of its other findings (one per failing check) is in another state.
+    const all = await new CandidateFindingStore(repo.db.sql).inStates(projectId, FINDING_STATES);
+    const live = new Set(all.flatMap((f) => (f.testId && f.state !== "not_a_bug" ? [f.testId] : [])));
+    const notABug = new Set(all.flatMap((f) => (f.testId && f.state === "not_a_bug" && !live.has(f.testId) ? [f.testId] : [])));
+    let dismissed = 0;
 
     for (const t of tests) {
         const a = areas.get(t.suite) ?? { name: t.suite, total: 0, validated: 0, attention: 0 };
         a.total++;
         if (t.validationStatus === "VALIDATED") (counts.validated++, a.validated++);
-        else if (t.validationStatus === "NEEDS_REVIEW") (counts.needsReview++, a.attention++);
+        else if (t.validationStatus === "NEEDS_REVIEW") (counts.needsReview++, notABug.has(t.id) ? dismissed++ : a.attention++);
         else if (t.validationStatus === "FAILED_VALIDATION") (counts.failed++, a.attention++);
         else counts.notRun++;
         areas.set(t.suite, a);
 
-        if (t.validationStatus === "NEEDS_REVIEW") {
+        if (t.validationStatus === "NEEDS_REVIEW" && !notABug.has(t.id)) {
             const sev = assessSeverity(t.spec, t.validationStatus, t.validationReason) ?? { severity: "medium" as Severity, basis: "defect found" };
             bySeverity[sev.severity]++;
             findings.push({ key: t.testKey, title: t.title, area: t.suite, severity: sev.severity, basis: sev.basis, reason: cleanReason(t.validationReason) ?? "" });
@@ -144,7 +153,8 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     const confirmed: Array<{ rank: number; report: FindingReport }> = [];
     const seenGroups = new Set<string>();
     const app0 = repo.getLatestApplicationPublic(projectId);
-    for (const r of await new CandidateFindingStore(repo.db.sql).list(projectId)) {
+    // Every confirmed finding, however old (list() keeps the newest 500 only); label() below still decides "Confirmed".
+    for (const r of await new CandidateFindingStore(repo.db.sql).inStates(projectId, ["confirmed", "classified", "reported"])) {
         if (r.groupId && seenGroups.has(r.groupId)) continue;
         const t = r.testId ? tests.find((x) => x.id === r.testId) : undefined;
         const view = fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta } : undefined);
@@ -191,10 +201,12 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
         generatedAt: now.toISOString(),
         total: tests.length,
         counts,
-        passRate: passRate(counts.validated, run) === null ? null : Math.round(passRate(counts.validated, run)!),
+        // passRate() keeps one decimal: rounding again would show 99.6 as "100% passed" beside a finding.
+        passRate: passRate(counts.validated, run),
         ran: run,
         bySeverity,
         findings,
+        dismissed,
         confirmed: confirmed.map((c) => c.report),
         failedTests,
         areas: [...areas.values()].sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name)),
@@ -220,12 +232,17 @@ function trendSvg(points: ProjectReportData["trend"]): string {
 
 export function renderReportHtml(d: ProjectReportData): string {
     const sev = SEVERITIES.filter((s) => d.bySeverity[s] > 0).map((s) => `${d.bySeverity[s]} ${s}`).join(", ");
-    const headline =
+    // Open confirmed bugs lead: a test linked to a bug that is still there passes ("failed as expected"), so "all passed" alone would hide it.
+    const bugs = d.confirmed.length ? `${d.confirmed.length} confirmed bug${d.confirmed.length === 1 ? " is" : "s are"} open; ` : "";
+    const rest =
         d.total === 0
             ? "There are no tests yet."
-            : d.counts.needsReview + d.counts.failed === 0 && d.counts.validated > 0
-              ? `All ${d.counts.validated} tests that ran passed.`
-              : `${d.counts.needsReview} finding${d.counts.needsReview === 1 ? "" : "s"}${sev ? ` (${sev})` : ""} need${d.counts.needsReview === 1 ? "s" : ""} attention${d.counts.failed ? `, and ${d.counts.failed} test${d.counts.failed === 1 ? "" : "s"} could not be validated` : ""}.`;
+            : d.ran === 0
+              ? `${d.total === 1 ? "The test has not" : `None of the ${d.total} tests has`} run yet.`
+              : d.counts.needsReview + d.counts.failed === 0
+                ? `All ${d.counts.validated} tests that ran passed.`
+                : `${d.findings.length} finding${d.findings.length === 1 ? "" : "s"}${sev ? ` (${sev})` : ""} need${d.findings.length === 1 ? "s" : ""} attention${d.counts.failed ? `, and ${d.counts.failed} test${d.counts.failed === 1 ? "" : "s"} could not be validated` : ""}.${d.dismissed ? ` ${d.dismissed} ${d.dismissed === 1 ? "was" : "were"} marked not a bug by a person.` : ""}`;
+    const headline = bugs ? `${bugs}${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : rest;
     const list = (items: string[]) => (items.length ? `<ul>${items.join("")}</ul>` : "");
     const table = (head: string[], rows: string[][]) =>
         `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -284,7 +301,7 @@ ul{margin:6px 0;padding-left:20px}dl{margin:6px 0;display:grid;grid-template-col
 <div class="stats">
 <div class="stat"><b>${d.total}</b>tests</div>
 <div class="stat"><b>${d.passRate === null ? "–" : `${d.passRate}%`}</b>passed, of the ${d.ran} ${d.ran === 1 ? "test" : "tests"} with a result</div>
-<div class="stat"><b>${d.counts.needsReview}</b>findings</div>
+<div class="stat"><b>${d.findings.length}</b>findings</div>
 <div class="stat"><b>${d.counts.failed}</b>not validated</div>
 <div class="stat"><b>${d.counts.notRun}</b>not run yet</div>
 </div>

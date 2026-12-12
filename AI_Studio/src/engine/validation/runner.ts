@@ -98,7 +98,7 @@ export interface ScriptRun {
     /** Baseline screenshots Playwright wrote during this run because none existed (first visual run). */
     newBaselines?: Array<{ name: string; path: string }>;
     /** API tests only: every HTTP response the script received, in order. */
-    responses: Array<{ method: string; path: string; status: number; /** Shape (types only) of a successful GET body, or null; see contracts/drift.ts. */ obs?: unknown }>;
+    responses: Array<{ method: string; path: string; tpl?: string; status: number; /** Shape (types only) of a successful GET body, or null; see contracts/drift.ts. */ obs?: unknown }>;
     /** Page-speed runs: the measured values (also when within budget). */
     metrics?: Array<{ metric: string; value: number; unit: string; budget?: number }>;
     /** Cross-browser / responsive runs only: the Playwright project (variant id) this result belongs to. */

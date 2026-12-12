@@ -49,6 +49,11 @@ export function resetHookProblem(hook: { method: string; url: string }, appUrl: 
 export interface AttemptAccount {
     clean: boolean;
     note: string;
+    /**
+     * The attempts ran as the project's test account (its saved sign-in, or the token an API request sends). Judged as `clean` says
+     * (owner 2026-12-11: confirmed as before), but never recorded as clean state.
+     */
+    asTestAccount?: true;
 }
 
 export interface Verdict {
@@ -63,20 +68,23 @@ const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
  * Without a reset between attempts, a test that changes data leaves the next attempt a different start (V10 R3: attempt 1 cancelled the
- * order, so attempts 2 and 3 stopped at the "still shipped" precondition). An attempt that stopped at an earlier step than an earlier
- * attempt that wrote to the application (an accepted POST, PUT, PATCH or DELETE of its own) is that earlier attempt's side effect, not a
- * reproduction: it gets an `environment` note saying so, which keeps it out of the count.
+ * order, so attempts 2 and 3 stopped at the "still shipped" precondition). A failed attempt after an earlier attempt that wrote to the
+ * application (an accepted POST, PUT, PATCH or DELETE of its own) is that earlier attempt's side effect, not a reproduction, when the
+ * writer passed (attempt 1 created "Widget", so attempts 2 and 3 got 409) or failed at a later step than it: it gets an `environment`
+ * note saying so, which keeps it out of the count.
  * shortcut: judged by the requests an attempt records (all of an API test's; only the failing step's of a page test), so a page test's
  * earlier writes go unseen; upgrade with the run's whole request list.
  */
 export function carriedOver(attempts: readonly Attempt[]): Attempt[] {
     const wrote = (b: Attempt) => b.requests.find((r) => r.own && !READS.has(r.method.toUpperCase()) && (r.status ?? 0) >= 200 && (r.status ?? 0) < 300);
     return attempts.map((a, i) => {
-        const by = attempts.slice(0, i).findIndex((b) => b.outcome === "failed" && b.failedStep !== undefined && wrote(b));
+        if (a.outcome !== "failed" || a.failedStep === undefined || a.environment) return a;
+        const by = attempts.slice(0, i).findIndex((b) => wrote(b) && (b.outcome === "passed" || (b.outcome === "failed" && b.failedStep !== undefined && a.failedStep! < b.failedStep)));
         const w = attempts[by];
-        if (!w || a.outcome !== "failed" || a.failedStep === undefined || a.failedStep >= w.failedStep! || a.environment) return a;
+        if (!w) return a;
         const write = wrote(w)!;
-        return { ...a, environment: `${CARRIED_OVER} (attempt ${by + 1} sent ${write.method} ${write.path}, answered ${write.status}), so it stopped at step ${a.failedStep}, before the check attempt ${by + 1} failed at (step ${w.failedStep}). It does not count as a reproduction.` };
+        const after = w.outcome === "passed" ? `attempt ${by + 1} passed` : `it stopped at step ${a.failedStep}, before the check attempt ${by + 1} failed at (step ${w.failedStep})`;
+        return { ...a, environment: `${CARRIED_OVER} (attempt ${by + 1} sent ${write.method} ${write.path}, answered ${write.status}), and ${after}. It does not count as a reproduction.` };
     });
 }
 

@@ -1,3 +1,4 @@
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { defaultAdapterFor } from "../../engine/frameworks/index.js";
 import { assessSeverity } from "../../engine/validation/severity.js";
@@ -144,6 +145,9 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
 
     /** Requests in flight per test + integration: a double click must not create two issues. */
     const inFlight = new Map<string, Promise<unknown>>();
+    const findings = new CandidateFindingStore(p.sql);
+    /** A person files only what was confirmed, or what the engine handed to a person; an issue links to the group, once per tracker. */
+    const FILABLE: readonly FindingState[] = ["confirmed", "classified", "needs_manual_review"];
 
     app.post("/api/tests/:id/issue", async (req, reply) => {
         const t = getTest((req.params as { id: string }).id);
@@ -153,6 +157,9 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
         if (t.validationStatus !== "NEEDS_REVIEW" && t.validationStatus !== "FAILED_VALIDATION") {
             throw new HttpError(422, "Issues can only be created for a test that found something or could not be made to pass.");
         }
+        // The test's finding gets the finding's full, masked report (and its link), the same as its own File issue.
+        const finding = (await findings.ofTests(t.projectId, [t.id])).find((f) => FILABLE.includes(f.state));
+        if (finding) return fileFinding(req, reply, t.projectId, finding, integrationId);
         const existing = store.linkFor(t.id, integrationId);
         if (existing) return reply.code(200).send({ link: existing, existing: true });
 
@@ -198,10 +205,6 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
     });
 
     // ── issues from a finding group (testing-engine Phase 5 C3) ───────────────────
-    const findings = new CandidateFindingStore(p.sql);
-    /** A person files only what was confirmed, or what the engine handed to a person; an issue links to the group, once per tracker. */
-    const FILABLE: readonly FindingState[] = ["confirmed", "classified", "needs_manual_review"];
-
     app.post("/api/projects/:id/findings/:fid/issue", async (req, reply) => {
         const { id, fid } = req.params as { id: string; fid: string };
         ctx.project(id);
@@ -210,13 +213,19 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
         if (!conn || conn.projectId !== id) throw new HttpError(404, "Issue tracker connection not found for this project");
         const r = await findings.get(id, fid);
         if (!r) throw new HttpError(404, "Finding not found");
-        const groupIds = r.groupId ? ((await findings.groups(id)).find((g) => g.id === r.groupId)?.findingIds ?? [fid]) : [fid];
-        const members = [r, ...(await Promise.all(groupIds.filter((x) => x !== fid).map((x) => findings.get(id, x)))).filter((m): m is CandidateFindingRecord => !!m)];
-        const testIds = [...new Set(members.map((m) => m.testId).filter((t): t is string => !!t))];
-        const linked = () => testIds.map((t) => store.linkFor(t, integrationId)).find(Boolean);
+        return fileFinding(req, reply, id, r, integrationId);
+    });
+
+    /** Files a finding group's report once per tracker; the link is kept with the finding (another bug of the same test is filed on its own). */
+    async function fileFinding(req: FastifyRequest, reply: FastifyReply, id: string, r: CandidateFindingRecord, integrationId: string) {
+        const fid = r.id;
+        const conn = store.get(integrationId)!;
+        const linked = () => store.linksForFinding(fid, integrationId)[0];
         const existing = linked();
         if (existing) return reply.code(200).send({ link: existing, existing: true });
         if (!FILABLE.includes(r.state)) throw new HttpError(422, "Only a Confirmed finding, or one that needs manual review, can be filed as an issue.");
+        const groupIds = r.groupId ? ((await findings.groups(id)).find((g) => g.id === r.groupId)?.findingIds ?? [fid]) : [fid];
+        const members = [r, ...(await Promise.all(groupIds.filter((x) => x !== fid).map((x) => findings.get(id, x)))).filter((m): m is CandidateFindingRecord => !!m)];
         const t = r.testId ? repo.getTest(r.testId) : undefined;
         if (!t || t.projectId !== id || t.unreadable) throw new HttpError(422, "This finding has no saved test to link the issue to.");
 
@@ -254,7 +263,7 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
             const draft = findingIssueDraft(report, evidenceUrl);
             try {
                 const issue = await store.provider(integrationId)!.createIssue(draft);
-                return store.addLink({ testId: t.id, integrationId, provider: conn.kind, externalId: issue.externalId, url: issue.url, title: draft.title });
+                return store.addLink({ testId: t.id, findingId: fid, integrationId, provider: conn.kind, externalId: issue.externalId, url: issue.url, title: draft.title });
             } catch (e) {
                 return upstream(e);
             }
@@ -265,7 +274,7 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
         } finally {
             inFlight.delete(key);
         }
-    });
+    }
 
     // ── CI: re-run a project's tests ───────────────────────────────────────────
     const CiCredentials = z

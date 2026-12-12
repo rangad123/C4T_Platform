@@ -11,7 +11,8 @@ import type { ApiOutcome } from "../agent-outcomes/api.js";
 import type { PerformanceOutcome } from "../agent-outcomes/performance.js";
 import { testedPages, testedSizes, type ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
 import { isStateful, type SecurityOutcome } from "../agent-outcomes/security.js";
-import type { UxOutcome } from "../agent-outcomes/ux.js";
+import type { UxCheck, UxOutcome, UxPage } from "../agent-outcomes/ux.js";
+import { KIND as UX_KIND } from "./sections/ux.js";
 import type { AgentId } from "../testing-agents/agents.js";
 import { claim, hash, type Claim, type EvidenceRef, type ReportFinding, type Severity } from "./agent-report.js";
 import { listWords, plainWords, sentence } from "./writing.js";
@@ -105,7 +106,7 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
             for (const [rule, g] of byRule) {
                 findings.push(
                     base({
-                        id: `axe:${rule}`,
+                        id: `rule:${rule}`, // the section builder's id (sections/accessibility.ts)
                         title: `${sentence(g.issue.help).replace(/\.$/, "")} (${rule})`,
                         severity: AXE_SEVERITY[g.issue.severity],
                         severityLabel: g.issue.severity,
@@ -151,23 +152,32 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
         }
         case "ux": {
             const u = o as unknown as UxOutcome;
+            // One finding per kind of problem across pages, with the section builder's id (sections/ux.ts), so the two never list it twice.
+            const byCheck = new Map<UxCheck["check"], Array<{ p: UxPage; c: UxCheck; ev: string[] }>>();
             for (const p of arr(u.pages)) {
-                if (p.state === "problems")
-                    for (const c of arr(p.checks)) {
-                        if (!arr(c.problems).length) continue;
-                        const ev = book.add({ id: `check:${p.jobId}:${hash(`${p.path}|${c.check}`)}`, kind: "check", jobId: p.jobId, label: `${c.summary} on ${p.path}${run(p.jobId)}` });
-                        findings.push(
-                            base({
-                                id: `ux:${p.path}:${c.check}`,
-                                title: `${p.path}: ${c.summary}`,
-                                severity: worst(arr(c.problems).map((x) => x.severity)),
-                                affected: [p.path],
-                                claims: arr(c.problems).map((x) => claim("observation", sentence(plainWords(x.text, 300)), ev)),
-                                recommendation: c.advice ? claim("recommendation", sentence(c.advice), ev) : null,
-                                evidence: ev,
-                            }),
-                        );
-                    }
+                if (p.state !== "problems") continue;
+                for (const c of arr(p.checks)) {
+                    if (!arr(c.problems).length) continue;
+                    const ev = book.add({ id: `check:${p.jobId}:${hash(`${p.path}|${c.check}`)}`, kind: "check", jobId: p.jobId, label: `${c.summary} on ${p.path}${run(p.jobId)}` });
+                    byCheck.set(c.check, [...(byCheck.get(c.check) ?? []), { p, c, ev }]);
+                }
+            }
+            for (const [check, hits] of byCheck) {
+                const ev = hits.flatMap((h) => h.ev);
+                const advice = hits.find((h) => h.c.advice)?.c.advice;
+                findings.push(
+                    base({
+                        id: `ux:${check}`,
+                        title: `${UX_KIND[check].title} on ${listWords(hits.map((h) => h.p.path))}`,
+                        severity: worst(hits.flatMap((h) => arr(h.c.problems).map((x) => x.severity))),
+                        affected: hits.map((h) => h.p.path),
+                        claims: hits.flatMap((h) => arr(h.c.problems).map((x) => claim("observation", sentence(`${h.p.path}: ${plainWords(x.text, 300)}`), h.ev))),
+                        recommendation: advice ? claim("recommendation", sentence(advice), ev) : null,
+                        evidence: ev,
+                    }),
+                );
+            }
+            for (const p of arr(u.pages)) {
                 const v = p.visual;
                 if (v?.state === "please-look" && arr(v.notes).length) {
                     const ev = v.screenshot ? book.add({ id: `art:${v.screenshot}`, kind: "screenshot", jobId: v.jobId, artifactId: v.screenshot, label: `Screenshot of ${p.path} the AI screen review judged${run(v.jobId)}` }) : [];

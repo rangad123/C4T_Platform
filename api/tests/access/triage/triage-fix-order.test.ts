@@ -211,6 +211,49 @@ describe('facts come only from live, same-project rows', () => {
       hasAttachment: false,
     })
   })
+
+  it('an AI impact flag counts only at 80% or more, or once a person accepted it, and only while the report it quotes is in the issue', async () => {
+    const A = world.projectA.id
+    const { issueId, bug } = await makeIssue(world)
+    await prisma.triageIssue.update({ where: { id: issueId }, data: { status: 'FIXED' } }) // keeps it out of the fix order
+    const flagsAt = async (
+      confidence: number,
+      quotedBugId: string,
+      state: 'PROPOSED' | 'ACCEPTED' = 'PROPOSED',
+    ) => {
+      await prisma.triageRecommendation.deleteMany({ where: { issueId } })
+      const run = await prisma.triageRun.create({
+        data: { projectId: A, kind: 'ANALYSE', issueId, status: 'DONE' },
+      })
+      const evidence = {
+        type: 'bug',
+        id: quotedBugId,
+        field: 'actualResult',
+        quote: 'the form clears',
+      }
+      await prisma.triageRecommendation.create({
+        data: {
+          projectId: A,
+          issueId,
+          runId: run.id,
+          kind: 'IMPACT',
+          value: { text: 'Input is lost.', flags: [{ flag: 'DATA_LOSS', evidence }] },
+          rationale: 'r',
+          evidence: [evidence],
+          confidence,
+          source: 'AI',
+          state,
+        },
+      })
+      return (await loadPriorityFacts(A, [issueId])).get(issueId)!.aiFlags.map((f) => f.flag)
+    }
+    expect(await flagsAt(10, bug.id)).toEqual([])
+    expect(await flagsAt(79, bug.id)).toEqual([])
+    expect(await flagsAt(10, bug.id, 'ACCEPTED')).toEqual(['DATA_LOSS'])
+    expect(await flagsAt(80, bug.id)).toEqual(['DATA_LOSS'])
+    // A quote from a report that is not (or no longer) in the issue.
+    expect(await flagsAt(90, world.bugA.id)).toEqual([])
+  })
 })
 
 describe('fix order', () => {

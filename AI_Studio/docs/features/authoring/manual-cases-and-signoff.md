@@ -76,14 +76,17 @@ delete an entry through the API, and the database refuses an `UPDATE` of an audi
   LibreOffice. Only its **Test cases** sheet is read, with the headers ID, Title, Type, Priority, Page, Preconditions, Steps,
   Expected result, Requirement in any order and case (only Title is required). Steps (one per line as `action => expected`) are
   kept on Manual rows only; an Automated row's steps are ignored and counted (`stepsIgnored`). Page, preconditions, expected result
-  and the workbook's ID are kept; a Requirement cell that names one of the project's REQ-n references links the case to it. Sent as
+  and the workbook's ID are kept. The Requirement cell names each requirement with its title, one per line (`REQ-1: Reset the
+  password`): the case is linked to the project's requirement of that reference only when the titles match, since another project
+  numbers its requirements its own way. A cell of references alone (`REQ-1, REQ-2`, written by earlier versions) links by reference. Sent as
   `{ format: "xlsx", content: <base64> }`. A bad row is skipped and reported by its row number in the sheet.
 * **CSV**: no longer accepted or written. `format: "csv"` (or text that is not JSON) and `export?format=csv` answer 410 with the
   sentence "Test cases are no longer imported or exported as CSV files: the test case workbook (.xlsx) replaced them."
 * **JSON**: a list of cases or `{ "cases": [...] }` (what the export writes).
 * **Limits**: at most 500 cases per project; a file with more than 500 cases, or one that would take the project past 500, is
-  refused as a whole. Text up to 2,000,000 characters. A case with the same title and area as an existing one is left out, so
-  importing the same file twice adds nothing.
+  refused as a whole. Text up to 2,000,000 characters. A case with the same title as an existing one and either the same ID (the
+  workbook's ID or the case's own TC-nnn) or the same area and requirement is left out, so importing the same file twice, or a
+  project's own download back, adds nothing. An ID alone is no match: every workbook numbers its cases from TC-001.
 * **Export**: JSON, with the type, steps, requirement, related tests, page, preconditions, expected result and workbook ID.
 
 ## Issues for failed checks

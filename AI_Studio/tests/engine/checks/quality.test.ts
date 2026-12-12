@@ -7,6 +7,7 @@ import { loadConfig } from "../../../src/config.js";
 import { assessProjectQuality, assessQuality, EXEMPT_TYPES } from "../../../src/engine/quality/rules.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
+import { hasOutcomeAssertion } from "../../../src/engine/web/author.js";
 
 const web = (steps: unknown[], type = "functional") => ({ kind: "web", type, steps }) as never;
 const api = (steps: unknown[], type = "functional") => ({ kind: "api", type, steps }) as never;
@@ -39,6 +40,21 @@ describe("web tests", () => {
         expect(q.level).toBe("weak");
         expect(q.reasons.join(" ")).toMatch(/before the first click/);
         expect(assessQuality(web([nav, text("0"), click, text("1")])).level).toBe("good");
+    });
+    it("a check of the value the test itself typed is not the outcome, unless the page was loaded again", () => {
+        const email = { by: "label", value: "Email" };
+        const fill = { action: "fill", locator: email, value: "a@b.test" };
+        const subscribe = { action: "click", locator: { by: "role", role: "button", value: "Subscribe" } };
+        const echo = { action: "assert", check: "value", locator: email, expected: "a@b.test" };
+        expect(hasOutcomeAssertion([nav, fill, subscribe, echo] as never)).toBe(false);
+        const q = assessQuality(web([nav, fill, subscribe, echo]));
+        expect(q.level).toBe("weak");
+        expect(q.reasons.join(" ")).toMatch(/only checks what the test typed/);
+        // Saved and shown again after a page load: the app filled the field, so it is a real check.
+        const reloaded = [nav, fill, subscribe, { action: "navigate", url: "/profile" }, echo];
+        expect(hasOutcomeAssertion(reloaded as never)).toBe(true);
+        expect(assessQuality(web(reloaded)).level).toBe("good");
+        expect(hasOutcomeAssertion([nav, fill, subscribe, echo, text("1")] as never)).toBe(true);
     });
 });
 

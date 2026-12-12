@@ -7,11 +7,13 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../../src/config.js";
 import { launchChromium } from "../../../src/engine/discovery/browser.js";
+import { hiddenOnPurpose, inventory, measure } from "../../../src/engine/responsive/detect.js";
 import { MAX_PROBE_PAGES, runResponsiveChecks, shotName, type ResponsiveDeps, type ResponsiveReport } from "../../../src/engine/responsive/index.js";
+import { checkForms, checkNavigation, checkTabs } from "../../../src/engine/responsive/interactions.js";
 import { RESPONSIVE_VIEWPORT_IDS } from "../../../src/engine/validation/variants.js";
 
 const DIR = path.join(REPO_ROOT, "tests/fixtures/responsive");
@@ -98,11 +100,14 @@ describe("responsive engine: defect fixtures", () => {
         expect(report.findings.find((x) => x.kind === "nav-broken")).toMatchObject({ viewport: { id: "mobile-m", width: 390 }, severity: "high" });
     });
 
-    it("modal overflow: a fixed dialog taller than the phone screen hides its buttons", async () => {
-        const { report } = await run("modal.html", ["mobile-m", "laptop"]);
+    it("modal overflow: a fixed dialog taller than the phone screen hides its buttons, pictured with the dialog open", async () => {
+        const { report, images } = await run("modal.html", ["mobile-m", "laptop"]);
         const f = report.findings.find((x) => x.kind === "modal-overflow")!;
         expect(f).toMatchObject({ viewport: { id: "mobile-m" }, severity: "high" });
         expect(f.steps.some((s) => /Tap "Edit profile"/.test(s))).toBe(true);
+        // The picture taken when the dialog was open, not the page as loaded (which shows no dialog).
+        expect(f.evidence).toEqual([`art-${images.indexOf(shotName("/modal.html", f.viewport, f.steps.length)) + 1}`]);
+        expect(f.evidence[0]).not.toBe(`art-${images.indexOf(shotName("/modal.html", f.viewport, 0)) + 1}`);
     });
 
     it("modal overflow from a plain button (no dialog marking), with data changes allowed: the dialog is opened and judged; a button that changes data is never pressed", async () => {
@@ -167,6 +172,66 @@ describe("responsive engine: defect fixtures", () => {
         const { report } = await run(page, [vp, "laptop"]);
         expect(kinds(report)).toContain(kind);
         expect(report.findings.find((f) => f.kind === kind)!.viewport.id).toBe(vp);
+    });
+});
+
+/** Opens a fixture page at a size (touch: phone emulation at pixel ratio 3) and hands the page to `fn`. */
+async function at<T>(page: string, touch: boolean, fn: (p: Page, url: string) => Promise<T>): Promise<T> {
+    const context = await browser.newContext(touch ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } });
+    try {
+        const p = await context.newPage();
+        const url = `${base}/${page}`;
+        await p.goto(url, { waitUntil: "load" });
+        return await fn(p, url);
+    } finally {
+        await context.close();
+    }
+}
+
+describe("detectors: no false alarms on common layouts", () => {
+    it("an image whose file the browser picked (srcset, <picture>) is not called blurred on a dense screen; a plain small image still is", async () => {
+        const issues = await at("srcset.html", true, (p) => measure(p, { touch: true }));
+        expect(issues.filter((i) => i.kind === "image-scaling").map((i) => i.selector)).toEqual(["#blurred"]);
+    });
+
+    it("a fixed side navigation or a narrow share bar does not cover the screen; full-width bars still do", async () => {
+        expect((await at("sidebar.html", false, (p) => measure(p, { touch: false }))).map((i) => i.kind)).not.toContain("fixed-covers");
+        expect((await at("sidebar.html", true, (p) => measure(p, { touch: true }))).map((i) => i.kind)).not.toContain("fixed-covers");
+        expect((await at("fixed-covers.html", true, (p) => measure(p, { touch: true }))).map((i) => i.kind)).toContain("fixed-covers");
+    });
+
+    it("a closed drawer parked past the right edge is hidden, not cut off; a box across the edge still is", async () => {
+        const issues = await at("drawer.html", true, (p) => measure(p, { touch: true }));
+        expect(issues.filter((i) => i.kind === "offscreen").map((i) => i.selector)).toEqual(["#peek"]);
+    });
+
+    it("React useId ids (with colons): the menu button is pressed and opens the menu, the tab shows its panel", async () => {
+        await at("react-ids.html", true, async (p, url) => {
+            const toggle = (await inventory(p)).toggle!;
+            expect(await p.evaluate((sel) => document.querySelector(sel)?.getAttribute("aria-label"), toggle)).toBe("Open menu");
+            expect(await checkNavigation(p, url, ["/a", "/b", "/c"])).toEqual([]);
+            expect(await checkTabs(p, url)).toEqual([]);
+        });
+    });
+
+    it("a field under a fixed cookie banner is not unusable (scrolling moves it out); one under an element in the page still is", async () => {
+        expect(await at("cookie-form.html", true, (p) => checkForms(p))).toEqual([]);
+        expect((await at("form-unusable.html", true, (p) => checkForms(p))).map((i) => i.kind)).toEqual(["form-unusable"]);
+    });
+
+    it("a field inside a closed filter dialog (role=dialog) is hidden on purpose; one hidden with nothing to open it is not", async () => {
+        await at("filters-dialog.html", true, async (p) => {
+            expect(await hiddenOnPurpose(p, "field:min_price")).toBe(true);
+            expect(await hiddenOnPurpose(p, "field:coupon")).toBe(false);
+        });
+    });
+
+    it("the reported selector matches the culprit alone, even with an identical element chain earlier in the page", async () => {
+        await at("deep-twins.html", false, async (p) => {
+            const overlap = (await measure(p, { touch: false })).find((i) => i.kind === "overlap")!;
+            expect(overlap.name).toBe('"Second"');
+            expect(await p.evaluate((sel) => Array.from(document.querySelectorAll(sel)).map((e) => e.textContent), overlap.selector!)).toEqual(["Second"]);
+        });
     });
 });
 

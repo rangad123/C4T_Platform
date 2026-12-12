@@ -105,19 +105,22 @@ export function cookieMatchesHost(domain: string, host: string): boolean {
 }
 
 const SESSION_NAME = /sess|auth|token|sid|login|jwt|remember|identity|user/i;
+/** Cookies third-party scripts set on the application's own domain (Stripe, Hotjar, analytics, Intercom): they say nothing about the session. */
+const THIRD_PARTY_NAME = /^(__stripe_|_hj|_ga|_gid|_fbp|ajs_|_pk_|intercom-)/i;
 
 /**
- * When the session runs out, as far as the cookies say: the earliest expiry among the application's session-looking cookies (or among
- * all of its cookies when none looks like one). Undefined when the cookies give no date (they last as long as the browser, or the app
- * keeps its session in local storage): then only the "Still signed in?" check can tell.
+ * When the session runs out, as far as the cookies say: the latest expiry among the application's session-looking cookies (or among
+ * all of its cookies when none looks like one), since the session lives while any of them does (a short access token next to a long
+ * refresh token). Undefined when the cookies give no date (they last as long as the browser, or the app keeps its session in local
+ * storage): then only the "Still signed in?" check can tell.
  */
 export function sessionExpiry(state: StorageState, appUrl: string): Date | undefined {
     const host = new URL(appUrl).hostname;
-    const mine = state.cookies.filter((c) => cookieMatchesHost(c.domain, host) && c.expires > 0);
+    const mine = state.cookies.filter((c) => cookieMatchesHost(c.domain, host) && c.expires > 0 && !THIRD_PARTY_NAME.test(c.name));
     const pick = mine.filter((c) => SESSION_NAME.test(c.name));
     const list = pick.length ? pick : mine;
     if (!list.length) return undefined;
-    return new Date(Math.min(...list.map((c) => c.expires)) * 1000);
+    return new Date(Math.max(...list.map((c) => c.expires)) * 1000);
 }
 
 /** Everything in the session that must never appear in a log, an event, evidence or an answer: cookie and storage values. */
@@ -163,8 +166,17 @@ export interface SignedInVerdict {
 }
 
 /**
+ * A link or button that offers to sign in ("Log in", "Sign in with Google"), and one that signs out. The whole name: a signed-in page's
+ * "Login history" or "Sign-in activity" offers nothing.
+ */
+const OFFERS_SIGN_IN = /^\s*(log|sign)[\s-]?in(\s+with\b.*)?\s*$/i;
+const OFFERS_SIGN_OUT = /(log|sign)[\s-]?out\b/i;
+const shown = (page: Page, name: RegExp) => page.getByRole("link", { name }).or(page.getByRole("button", { name })).count().catch(() => 0);
+
+/**
  * Is the page that was opened with the saved session a signed-in page? Signed out = it shows a password field, a captcha, ended on a
- * sign-in address (when the check page itself is not one), or answered 401/403. Anything else is taken as signed in.
+ * sign-in address (when the check page itself is not one), answered 401/403, or offers a "Log in" link or button and no "Log out" one
+ * (a public home page opens fine when signed out). Anything else is taken as signed in.
  */
 export async function judgeSignedIn(page: Page, checkUrl: string, status?: number): Promise<SignedInVerdict> {
     if (status === 401 || status === 403) return { signedIn: false, reason: `The page answered HTTP ${status}.` };
@@ -175,6 +187,7 @@ export async function judgeSignedIn(page: Page, checkUrl: string, status?: numbe
     const wanted = new URL(checkUrl);
     if (landed.origin !== wanted.origin) return { signedIn: false, reason: `The page moved to another site (${landed.host}), which usually means a sign-in page.` };
     if (SIGN_IN_PATH.test(landed.pathname) && !SIGN_IN_PATH.test(wanted.pathname)) return { signedIn: false, reason: `The page moved to a sign-in address (${landed.pathname}).` };
+    if ((await shown(page, OFFERS_SIGN_IN)) > 0 && (await shown(page, OFFERS_SIGN_OUT)) === 0) return { signedIn: false, reason: "The page offers to sign in (a “Log in” or “Sign in” link or button)." };
     return { signedIn: true, reason: `The page ${landed.pathname} opened without asking to sign in.` };
 }
 

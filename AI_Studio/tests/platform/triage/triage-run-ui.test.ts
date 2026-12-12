@@ -23,7 +23,7 @@ let server: Awaited<ReturnType<typeof buildServer>>;
 let dataDir = "";
 let projectId = "";
 
-const run = (over: Partial<Run>): Run => ({ id: "r1", status: "running", total: 3, done: 0, failed: 0, message: null, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: null, startedBy: null, model: "triage-model", tokens: { input: 0, output: 0 }, live: null, ...over });
+const run = (over: Partial<Run>): Run => ({ id: "r1", status: "running", total: 3, done: 0, failed: 0, message: null, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: null, startedBy: null, model: "triage-model", live: null, ...over });
 const summary = (newOrChanged: number, latest: Run | null): TriageSummary => ({
     tiles: { total: 3, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0 },
     insights: { fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 },
@@ -117,7 +117,7 @@ describe("Run AI triage", () => {
             problem: "BUG-1: the answer was cut off at the length limit",
         };
         const going = run({ done: 1, failed: 1, startedAt: new Date(Date.now() - 65_000).toISOString(), live });
-        const ended = run({ status: "done", done: 2, failed: 1, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: "2026-12-05T09:02:05.000Z", tokens: { input: 9000, output: 3345 } });
+        const ended = run({ status: "done", done: 2, failed: 1, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: "2026-12-05T09:02:05.000Z", inputTokens: 9000, outputTokens: 3345 });
         let reads = 0;
         const { page } = await open(
             summary(3, going),

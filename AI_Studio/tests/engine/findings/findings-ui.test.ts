@@ -456,7 +456,7 @@ describe("a person's actions, from the keyboard", () => {
         await pwExpect(f.getByTestId("finding-status")).toHaveText("Needs manual review");
         await tabTo(f.getByRole("button", { name: "Confirm" }));
         await page.keyboard.press("Enter");
-        await pwExpect(f.getByTestId("finding-status")).toHaveText("Possible low bug, needs review");
+        await pwExpect(f.getByTestId("finding-status")).toHaveText("Possible medium bug, needs review");
         // One sentence says why a confirmed finding still reads "Possible".
         await pwExpect(f.getByTestId("finding-possible-why")).toHaveText("It is confirmed, but its confidence is medium, so it reads “Possible”: only a high-confidence finding is labelled Confirmed.");
         // A tracker is connected here, so no line asks for one.
@@ -478,6 +478,13 @@ describe("a person's actions, from the keyboard", () => {
         await pwExpect(dialog.getByRole("alert")).toHaveText("Say why this is not a bug.");
         await shot("findings-not-a-bug");
         await dialog.getByLabel("Why is this not a bug?").fill("The delivery fee is added at payment, as the pricing page says.");
+        // Refused once (audit web-ui-7): the dialog stays open with the server's sentence, so the person can try again.
+        const transition = `**/api/projects/${projectId}/findings/${ids.captured}/transition`;
+        await page.route(transition, (route) => route.fulfill({ status: 409, json: { error: "This finding changed meanwhile. Reload the page to see it." } }), { times: 1 });
+        await dialog.getByRole("button", { name: "Not a bug" }).click();
+        await pwExpect(dialog.getByRole("alert")).toContainText("This finding changed meanwhile. Reload the page to see it.");
+        await page.unroute(transition);
+        await dialog.getByLabel("Why is this not a bug?").focus();
         await page.keyboard.press("Tab");
         await page.keyboard.press("Tab");
         await page.keyboard.press("Enter");

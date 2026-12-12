@@ -183,7 +183,7 @@ export function registerGenerateScriptRoutes(ctx: RouteCtx): void {
         const { llm, billing, blocked, note: aiNote } = await personLlm(p, aiOwnerOfActor(currentActor()), pid);
         if (llm.modelName === "unavailable") throw new HttpError(422, blocked ?? NO_MODEL_FOR_SCRIPTS, { modelMissing: true });
         const usage = usageStoreFor(p.db, p.config);
-        if (aiSkipReason(usage, pid)) throw new HttpError(409, "The AI token limit was reached, so the AI cannot write test scripts now. You can still write them by hand.");
+        if (aiSkipReason(usage, pid, billing)) throw new HttpError(409, "The AI token limit was reached, so the AI cannot write test scripts now. You can still write them by hand.");
         const meter = new JobMeter({ backend: usage, jobId: `scripts-${randomUUID()}`, projectId: pid, billing });
         const model = meter.wrap(llm);
         const headers = callerCredentials(req);

@@ -60,6 +60,20 @@
       "confidence": 30
     },
     {
+      "name": "the same bare status on the same page is likely",
+      "a": { "text": "My orders page is missing: https://shop.example.com/account/orders returns 404 Not Found" },
+      "b": { "text": "Order list link is dead: https://shop.example.com/account/orders returns 404 Not Found" },
+      "kind": "likely",
+      "confidence": 74
+    },
+    {
+      "name": "the same bare HTTP status alone is only related",
+      "a": { "text": "Saving the profile shows 500 Internal Server Error" },
+      "b": { "text": "Applying a coupon returns 500 Internal Server Error" },
+      "kind": "related",
+      "confidence": 30
+    },
+    {
       "name": "nothing technical in common is independent",
       "a": { "text": "The total is wrong", "components": ["checkout"] },
       "b": { "text": "Logo is blurry", "components": ["home"] },

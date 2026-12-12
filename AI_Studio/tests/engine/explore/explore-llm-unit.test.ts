@@ -10,7 +10,6 @@ import { APICallError, generateText, stepCountIs, tool, type LanguageModel } fro
 import { MockLanguageModelV3 } from "ai/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { EXPLORE_LLM_MAX_CALLS } from "../../../src/agent-protocol/explore-llm.js";
 import type { ExplorePost } from "../../../src/agent/explore-transport.js";
 import { errorFromAnswer, remoteLlmClient } from "../../../src/agent/remote-llm.js";
 import { loadConfig } from "../../../src/config.js";
@@ -20,7 +19,8 @@ import { isBudgetExceeded } from "../../../src/engine/llm/usage.js";
 import { escalateRoute, withRoute } from "../../../src/engine/llm/routing.js";
 import { AI_REFUSED } from "../../../src/platform/ai/config.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
-import { AI_NOT_SET_UP, errorOf, forgetExploreLlm, handleExploreLlm, handOverExploreLlm } from "../../../src/platform/explore/llm.js";
+import { AI_NOT_SET_UP, errorOf, exploreLlmMaxCalls, forgetExploreLlm, handleExploreLlm, handOverExploreLlm } from "../../../src/platform/explore/llm.js";
+import { LEVEL_SETTINGS } from "../../../src/engine/levels.js";
 import type { ExploreTaskRef } from "../../../src/platform/explore/task.js";
 import { HttpError } from "../../../src/platform/http/http-error.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
@@ -520,10 +520,19 @@ describe("remote AI client", () => {
                 prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
             },
         };
-        for (let i = 0; i < EXPLORE_LLM_MAX_CALLS; i++) await handleExploreLlm(deps, task, body);
+        for (let i = 0; i < exploreLlmMaxCalls(DEFAULT_JOB_OPTIONS); i++) await handleExploreLlm(deps, task, body);
         expect(await status(handleExploreLlm(deps, task, body))).toBe(429);
         // A new attempt of the task starts its own count.
         expect(await status(handleExploreLlm(deps, { ...task, attempt: 2 }, body))).toBe(200);
         await forgetExploreLlm(task.taskId);
     }, 60_000);
+
+    it("the call cap leaves every level room for all the tests it may write and its own exploration calls", () => {
+        for (const level of ["thorough", "deep", "everything"] as const) {
+            const L = LEVEL_SETTINGS[level];
+            expect(exploreLlmMaxCalls({ level })).toBeGreaterThan(L.maxScenarios * L.authoringMaxSteps * (1 + L.repairAttempts) + L.exploration.aiCalls);
+        }
+        // A request that asks for more scenarios than its level gets room for them too.
+        expect(exploreLlmMaxCalls({ level: "thorough", maxScenarios: 400 })).toBeGreaterThan(400 * LEVEL_SETTINGS.thorough.authoringMaxSteps);
+    });
 });

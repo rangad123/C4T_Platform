@@ -1,8 +1,8 @@
 /**
  * C6 backend operations against the real bench shop (Phase 4 T15), port 9603. The chains are generated from the shop's own API document
  * and run as the validator runs them, signed in as the project's account (C1), from a dirty start (leftover cart lines, SAVE10 and an
- * extra order for alice). Clean, every chain is green. BS-07 alone (the cart is kept after an order, req 5.8) turns the duplicate chain
- * red on its documented 409. BS-15 alone (a refused code removes the one applied before, req 4.7) turns the discount transaction red on
+ * extra order for alice). Clean, every chain is green. (BS-07, the cart kept after an order, is no longer a C6 duplicate: the order's 409
+ * "Cart empty or no address" is not about a repeat, owner 2026-12-11.) BS-15 alone (a refused code removes the one applied before, req 4.7) turns the discount transaction red on
  * the cart's code.
  */
 import { describe, expect, it } from "vitest";
@@ -20,7 +20,6 @@ const alice = { username: "alice@example.test", password: "Password1!" };
 const specs: TestSpec[] = backendOpsChains(parseOpenApi(await benchOpenApi("bench-shop"), `http://127.0.0.1:${PORT}/openapi.json`).operations).map((c, i) =>
     TestSpecSchema.parse({ ...c.spec, testId: `API-${String(i + 1).padStart(3, "0")}` }),
 );
-const DUPLICATE = "Backend: the same write twice makes one record (POST /api/orders)";
 const DISCOUNT = 'Backend: a refused write changes nothing (POST /api/cart/discount, "code" broken)';
 
 async function dirty(base: string) {
@@ -59,12 +58,6 @@ const without = (r: Record<string, string>, ...titles: string[]) => Object.fromE
 describe("C6 backend operations on bench-shop", () => {
     it("clean, from a dirty start: every chain is green", async () => {
         expect(await runOn("none")).toEqual(allGreen());
-    }, 240_000);
-
-    it("BS-07 alone: the repeated order is not refused (the duplicate chain is red on its 409); the others stay green", async () => {
-        const r = await runOn("BS-07");
-        expect(r[DUPLICATE]).toMatch(/^red at status: /);
-        expect(without(r, DUPLICATE)).toEqual(allGreen([DUPLICATE]));
     }, 240_000);
 
     it("BS-15 alone: the refused code took the applied one away (red on the cart's code); the others stay green", async () => {

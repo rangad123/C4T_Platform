@@ -65,6 +65,7 @@ import { attemptOf, executionFinding, fromCandidate, withStepRequests, type Test
 import { citedRequirements, cutByMaxlength, fieldLimits, judgePageCheck, judgeRepeatRefusal, ownCheckFault, writtenExpectation } from "../../engine/findings/expectation.js";
 import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import { ANALYSIS_BLAMES_TEST } from "../../engine/validation/repair.js";
+import { prepareJobSignIn, signsInByItself } from "../environments/hard-signin-service.js";
 
 /** A test the verification can run: its key, steps and framework. */
 export interface VerifyTest extends TestOf {
@@ -138,6 +139,8 @@ export interface VerifyDeps {
     baselines?: (test: VerifyTest) => Array<{ name: string; path: string }>;
     /** A browser to shrink a screen review's screenshots before the model judges them again (vision/image.ts); unset: none. */
     browser?: () => Promise<Browser>;
+    /** `execute` starts scripts that do not sign in by themselves signed in with the project's saved sign-in (hard-signin-service.ts). */
+    savedSignIn?: boolean;
 }
 
 export interface VerifyResult {
@@ -218,18 +221,26 @@ export async function keepRootCauses(d: Pick<VerifyDeps, "store" | "projectId" |
 }
 
 /**
- * After the attempts: the engine confirms each finding it reproduced at high confidence (the lifecycle refuses it below), and each
- * finding in no group yet joins its duplicates (findings/dedupe.ts: same source and two strong signals, never on the message alone): the
- * group they are in, else a new one. A person's split is kept. Grouping is a convenience: a failure to group leaves each finding alone.
+ * After the attempts: the engine confirms each finding it reproduced at high confidence (the lifecycle refuses it below) and sends one
+ * below high to a person (Needs manual review), and each finding in no group yet joins its duplicates (findings/dedupe.ts: same source
+ * and two strong signals, never on the message alone): the group they are in, else a new one. A person's split is kept. Grouping is a
+ * convenience: a failure to group leaves each finding alone.
  */
 async function confirmAndGroup(d: VerifyDeps, out: VerifyResult): Promise<void> {
     for (const v of out.verified) {
         if (v.to !== "reproduced") continue;
         const r = await d.store.get(d.projectId, v.id);
-        if (r?.state !== "reproduced" || r.confidenceDetail?.confidence !== "high") continue;
+        if (r?.state !== "reproduced") continue;
+        const level = r.confidenceDetail?.confidence;
+        if (level !== "high") {
+            const reason = `Reproduced, but at ${level ?? "no"} confidence: the engine confirms only at high, so a person checks it. ${v.reason}`;
+            if (await d.store.transition(d.projectId, v.id, { to: "needs_manual_review", by: "engine", reason }).catch(() => undefined)) Object.assign(v, { to: "needs_manual_review", reason });
+            continue;
+        }
         const t = r.testId ? d.testOf(r.testId) : undefined;
-        // A confirmed finding carries its severity (V10: it was null on every one), from the same rules the card shows.
-        const severity = r.severity ?? severityOf(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta } : undefined)).severity;
+        // A confirmed finding carries its severity (V10: it was null on every one), from the same rules the card shows, scored again on
+        // each confirmation (a reopened finding's new attempts can show a 5xx); no person sets it.
+        const severity = severityOf(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta } : undefined)).severity;
         await d.store.transition(d.projectId, v.id, { to: "confirmed", by: "engine", reason: `Confirmed at high confidence. ${v.reason}`, set: { severity } });
     }
     await groupDuplicates(d);
@@ -269,9 +280,9 @@ export async function groupDuplicates(d: Pick<VerifyDeps, "store" | "projectId" 
     }
 }
 
-/** V3: a finding the budget left out still says why it waits, in its own history (its state stays Candidate until a run verifies it). */
+/** V3: a finding left out (the budget, a stop) still says why it waits, in its own history; its state stays as it is until a run verifies it. */
 async function noteNotVerified(store: CandidateFindingStore, projectId: string, left: readonly CandidateFindingRecord[], why: string): Promise<void> {
-    for (const f of left) await store.note(projectId, f.id, { by: "engine", reason: `Not verified: budget used. ${why} The next run verifies it.` }).catch(() => undefined);
+    for (const f of left) await store.note(projectId, f.id, { by: "engine", reason: `Not verified yet. ${why} It waits for a later run's verification.` }).catch(() => undefined);
 }
 
 /** Moves a finding that waits in Verification pending to `to` with only a reason (an attempt that could not run). */
@@ -319,7 +330,9 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
     const notes = runs.map((x) => parseAttemptNote(x.notes?.[0]));
     const account: AttemptAccount = plan.register
         ? { clean: notes.every((n) => n?.clean === true), note: notes.find((n) => n?.clean === false)?.note ?? "on a newly registered account each time" }
-        : { clean: plan.clean, note: plan.why };
+        : plan.clean && d.savedSignIn && !signsInByItself(script.content)
+          ? { clean: true, note: "signed in as the project's test account (its saved sign-in)", asTestAccount: true }
+          : { clean: plan.clean, note: plan.why, ...(plan.testAccount ? { asTestAccount: true as const } : {}) };
     const secrets = runSecretValues(d.env);
     const tried = await Promise.all(
         runs.map(async (x) => {
@@ -481,7 +494,7 @@ async function keepEvidence(d: VerifyDeps, f: CandidateFindingRecord, test: Veri
         attempt: i,
         of: n,
         account: line(note ?? account.note),
-        cleanState: account.clean,
+        cleanState: account.clean && !account.asTestAccount,
         outcome: attempt.outcome,
         ...(attempt.failedStep ? { failedStep: attempt.failedStep } : {}),
         steps: run.steps.map((s) => ({ index: s.index, title: line(s.title), status: s.status, ...(s.error ? { error: line(s.error, 800) } : {}) })),
@@ -596,6 +609,8 @@ type VerifyAfterOptions = {
     reset?: VerifyDeps["reset"];
     /** The job's model (a verification job's, the benchmark's), for the explanation of open classes; without it, no AI call. */
     llm?: LlmClient;
+    /** `execute` starts the scripts signed in with the project's saved sign-in (VerifyDeps.savedSignIn). */
+    savedSignIn?: boolean;
 };
 
 async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions): Promise<(VerifyResult & { queuedJobId?: string }) | undefined> {
@@ -611,6 +626,12 @@ async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions
     const isFinding = (id: string) => (o.findingTests ? o.findingTests.has(id) : p.repo.getTest(id)?.validationStatus === "NEEDS_REVIEW");
     const failed = o.harvested ? [] : (await failedRunsOf(p, job, testOf)).filter((x) => mode === "validate" || isFinding(x.test.id));
     if (failed.length) await harvestExecutionFindings(store, { projectId: job.projectId, jobId: job.id, failed });
+    // An Unconfirmed finding this run found again is verified again (its attempts passed, or could not run, last time). The verification
+    // job's own call (harvested) skips this: the run's call already did it.
+    if (!o.harvested)
+        for (const f of await store.list(job.projectId, { jobId: job.id }))
+            if (f.state === "unconfirmed" && f.lastJobId === job.id)
+                await store.transition(job.projectId, f.id, { to: "verification_pending", by: "engine", reason: `Run ${job.id.slice(0, 8)} found it again, so it is verified again.` }).catch(() => undefined);
     // Grouped before the attempts too, so a group gets one AI explanation, and findings left unverified are grouped all the same.
     await groupDuplicates({ store, projectId: job.projectId, testOf, emit });
     // This run's new findings first, then older ones still waiting, oldest first. withinBudget caps the whole list; findings it cannot
@@ -637,8 +658,24 @@ async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions
             return { verified: [], skipped: batch.map((f) => ({ id: f.id, why })) };
         }
     }
+    // On this machine the attempts get the run's saved sign-in and test mailbox, as its tests did (a verification job's executor has them).
+    let execute = o.execute;
+    let savedSignIn = o.savedSignIn === true;
+    if (!execute) {
+        const ctx = { emit: (e: { message: string; level?: string }) => emit(e.message, e.level === "info" || !e.level ? "info" : "warn"), executor: localExecutor } as unknown as EngineContext;
+        const signIn = await prepareJobSignIn(ctx, p.repo.db, p.config, job.projectId, app.url);
+        if (signIn.stop) {
+            emit(`The findings were not verified: ${signIn.stop}`, "warn");
+            await noteNotVerified(store, job.projectId, findings, signIn.stop);
+            return { verified: [], skipped: findings.map((f) => ({ id: f.id, why: signIn.stop! })) };
+        }
+        const wrapped = ctx.executor!;
+        execute = (a, b, e, x) => wrapped.execute(a, b, e, x);
+        savedSignIn = Boolean(signIn.savedSession);
+    }
     return verifyFindings({
-        ...verifyDepsOf(p, job, { emit, ...(o.execute ? { execute: o.execute } : {}), ...(o.ranOn ? { ranOn: o.ranOn } : {}) }),
+        ...verifyDepsOf(p, job, { emit, execute, ...(o.ranOn ? { ranOn: o.ranOn } : {}) }),
+        savedSignIn,
         ...(o.reset ? { reset: o.reset } : {}),
         findings,
         ...(o.attempts !== undefined ? { attempts: o.attempts } : {}),
@@ -650,7 +687,7 @@ async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions
 
 /** Why a verification job's findings are Unconfirmed when the job was given up (repo.ts reclaimStaleJobs, after three lost workers). */
 export const VERIFY_LOST =
-    "It could not be verified: the platform lost track of its verification run three times (the process looking after it stopped each time). The next run verifies it again if it fails again.";
+    "It could not be verified: the platform lost track of its verification run three times (the process looking after it stopped each time). A later run that finds it again verifies it again.";
 
 /** A verification job given up: the findings it had moved to Verification pending are Unconfirmed with why, never left waiting. */
 export async function settleGivenUpVerification(p: Platform, jobId: string): Promise<number> {
@@ -739,13 +776,15 @@ export function verifyDepsOf(p: Platform, job: JobRow, o: { execute?: VerifyDeps
         startingIds: facts.startingIds,
         ...(hook?.enabled ? { reset: { hook, send: async (signal: AbortSignal) => sendResetRequest(hook, app.url, signal) } } : {}),
         keep: async (f, test, attempt, file) => {
-            const rel = path.posix.join(job.projectId, "_artifacts", test.testKey, `verify-${f.id.slice(0, 8)}`, `attempt-${attempt}`, file.name);
+            // One folder per verification (the finding and the run it verifies for: report-facts.ts verificationFiles reads the newest).
+            const rel = path.posix.join(job.projectId, "_artifacts", test.testKey, `verify-${f.id.slice(0, 8)}-${job.id.slice(0, 8)}`, `attempt-${attempt}`, file.name);
             try {
                 const saved = file.json !== undefined
                     ? await p.store.put(rel, Buffer.from(JSON.stringify(file.json)), { contentType: "application/json" })
                     : await p.store.putFile(rel, file.path!);
-                // Kept with the finding's test: the retention hold keeps a test's run-less files while a finding on it is open.
-                return p.repo.addArtifact({ projectId: job.projectId, jobId: job.id, testId: test.id, kind: file.kind, path: rel, size: saved.size });
+                // Kept with the finding's test: the retention hold keeps a test's run-less files while a finding on it is open. A verification
+                // done again (a retried verification job) overwrites the file, so its one row replaces the old one.
+                return p.repo.replaceArtifact({ projectId: job.projectId, jobId: job.id, testId: test.id, kind: file.kind, path: rel, size: saved.size });
             } catch {
                 return undefined;
             }

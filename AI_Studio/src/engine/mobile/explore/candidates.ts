@@ -298,8 +298,9 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
         return { steps: [...steps, ...tail.steps] };
     };
 
-    // 1. The app opens.
-    const first = screenOf(model.start)!;
+    // 1. The app opens. (An app that crashed as it started has no screens: nothing to test but that crash, see quality/explore.ts.)
+    const first = screenOf(model.start);
+    if (!first) return { candidates, dropped };
     const startChecks = checksFor(first);
     if (startChecks.checks.length) {
         add({ family: "start", target: first.id, path: [first.title], steps: [], ...startChecks, usesSignIn: false, title: `The app opens on “${first.title}”`, goal: `Starting the app shows “${first.title}”.`, facts: `Starting the app shows ${quote(startChecks.shown)}.`, covers: [first.title], why: `Covers the app starting and its first screen, “${first.title}”.`, score: 1000 });

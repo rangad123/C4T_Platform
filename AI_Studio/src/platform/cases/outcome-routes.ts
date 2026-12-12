@@ -2,6 +2,7 @@ import { caseOutcomeOf, type AppModelReader } from "./outcome.js";
 import { outcomeCounts } from "./outcome-types.js";
 import { caseRunOutcomeOf } from "./run-outcome.js";
 import { buildCaseWorkbook } from "./workbook.js";
+import { RequirementStore, refKey } from "./requirement-store.js";
 import { HttpError } from "../http/http-error.js";
 import { XLSX_CONTENT_TYPE } from "../../shared/xlsx.js";
 import type { RouteCtx } from "../routes/types.js";
@@ -65,6 +66,6 @@ export function registerCaseOutcomeRoutes(ctx: RouteCtx, appModel: AppModelReade
             .header("content-type", XLSX_CONTENT_TYPE)
             .header("content-disposition", workbookDisposition(String(project.name ?? ""), one ? `, run of ${one.runs[0]!.startedAt.slice(0, 10)}` : ""))
             .header("cache-control", "no-store")
-            .send(Buffer.from(buildCaseWorkbook(outcome)));
+            .send(Buffer.from(buildCaseWorkbook(outcome, new Map((await new RequirementStore(p.sql).list(id)).map((r) => [refKey(r.ref), r.title])))));
     });
 }

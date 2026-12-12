@@ -214,6 +214,47 @@ describe("requirements", () => {
     });
 });
 
+describe("the requirement a test case comes from", () => {
+    const steps = [{ action: "Pay", expected: "Paid" }];
+    const put = (s: Seed, id: string, body: Record<string, unknown>) => call("PUT", `/api/projects/${s.projectId}/manual-cases/${id}`, { title: "Pay with a saved card", priority: "medium", steps, ...body });
+
+    it("covers only the requirement it now comes from, and an unlink stays after the next edit", async () => {
+        const C = seedProject(platform, "Move shop", "https://move.example.test");
+        const r1 = await add(C, { title: "Pay by card" });
+        const r2 = await add(C, { title: "Pay by voucher" });
+        const made = await call("POST", `/api/projects/${C.projectId}/manual-cases`, { title: "Pay with a saved card", priority: "medium", steps, requirementId: r1.id });
+        expect(made.status).toBe(201);
+        const id = made.body.id as string;
+
+        expect((await put(C, id, { requirementId: r2.id })).status).toBe(200);
+        expect((await call("GET", `${reqs(C)}/${r1.id}`)).body).toMatchObject({ coverage: "not_covered", tests: [] });
+        expect((await call("GET", `${reqs(C)}/${r2.id}`)).body.tests.map((t: any) => t.id)).toEqual([id]);
+
+        expect((await call("DELETE", `${reqs(C)}/${r2.id}/tests/${id}`)).status).toBe(204);
+        const edited = await put(C, id, { title: "Pay with a saved card, typo fixed" });
+        expect(edited.body.requirementId).toBeNull();
+        expect((await call("GET", `${reqs(C)}/${r2.id}`)).body).toMatchObject({ coverage: "not_covered", tests: [] });
+
+        // Clearing the requirement drops its link too.
+        await put(C, id, { requirementId: r1.id });
+        await put(C, id, { requirementId: null });
+        expect((await call("GET", `${reqs(C)}/${r1.id}`)).body.tests).toEqual([]);
+    });
+
+    it("keeps a failure when a later release skips the case", async () => {
+        const D = seedProject(platform, "Skip shop", "https://skip.example.test");
+        const r = await add(D, { title: "Pay by card" });
+        const id = await manualCase(D, "Pay with a card");
+        await call("POST", `${reqs(D)}/${r.id}/tests`, { manual: [id] });
+        const first = await call("POST", `/api/projects/${D.projectId}/releases`, { name: "1.0" });
+        await call("PUT", `/api/projects/${D.projectId}/releases/${first.body.id}/results/${id}`, { result: "failed", by: "Vera" });
+        platform.db.run("UPDATE release_results SET at = ? WHERE release_id = ?", "2026-01-01T00:00:00.000Z", first.body.id);
+        const second = await call("POST", `/api/projects/${D.projectId}/releases`, { name: "1.1" });
+        expect((await call("PUT", `/api/projects/${D.projectId}/releases/${second.body.id}/results/${id}`, { result: "skipped", by: "Vera" })).status).toBe(200);
+        expect((await call("GET", `${reqs(D)}/${r.id}`)).body.coverage).toBe("failing");
+    });
+});
+
 describe("a retired or deleted requirement's rules", () => {
     it("are marked evidence gone with their status kept, left out of planning and authoring, and back once a person confirms them again", async () => {
         const S = seedProject(platform, "Rules shop", "https://rules.example.test");

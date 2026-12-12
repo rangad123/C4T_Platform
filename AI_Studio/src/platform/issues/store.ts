@@ -24,6 +24,8 @@ export interface PublicIntegration {
 export interface IssueLink {
     id: string;
     testId: string;
+    /** The finding it was filed for; null for a test-level link (filed from the test page, or before links were kept per finding). */
+    findingId: string | null;
     integrationId: string | null;
     provider: IntegrationKind;
     externalId: string;
@@ -33,7 +35,7 @@ export interface IssueLink {
 }
 
 const toPublic = (r: Row): PublicIntegration => ({ id: r.id, projectId: r.project_id, kind: r.kind, name: r.name, config: JSON.parse(r.config_json), createdAt: r.created_at });
-const toLink = (r: Row): IssueLink => ({ id: r.id, testId: r.test_case_id, integrationId: r.integration_id, provider: r.provider, externalId: r.external_id, url: r.url, title: r.title, createdAt: r.created_at });
+const toLink = (r: Row): IssueLink => ({ id: r.id, testId: r.test_case_id, findingId: r.finding_id ?? null, integrationId: r.integration_id, provider: r.provider, externalId: r.external_id, url: r.url, title: r.title, createdAt: r.created_at });
 
 /** Splits the secret from the settings; the secret only ever leaves this class inside a provider. */
 export function splitSettings(s: IntegrationSettings): { config: IntegrationConfig; token: string } {
@@ -111,9 +113,27 @@ export class IntegrationStore {
         return r ? toLink(r) : undefined;
     }
 
-    addLink(a: { testId: string; integrationId: string; provider: IntegrationKind; externalId: string; url: string; title: string }): IssueLink {
+    /**
+     * A finding's links: filed for it or a finding of its group, then the test-level links on those findings' tests (which say every
+     * finding of the test was filed, as before links were kept per finding).
+     */
+    linksForFinding(findingId: string, integrationId?: string): IssueLink[] {
+        const group = "SELECT f.id, f.test_id FROM candidate_findings f WHERE f.id = ? OR f.group_id = (SELECT g.group_id FROM candidate_findings g WHERE g.id = ?)";
+        return this.db
+            .all(
+                `SELECT l.* FROM issue_links l WHERE (l.finding_id IN (SELECT id FROM (${group}) m) OR (l.finding_id IS NULL AND l.test_case_id IN (SELECT test_id FROM (${group}) m)))${integrationId ? " AND l.integration_id = ?" : ""} ORDER BY l.finding_id IS NULL, l.created_at`,
+                findingId,
+                findingId,
+                findingId,
+                findingId,
+                ...(integrationId ? [integrationId] : []),
+            )
+            .map(toLink);
+    }
+
+    addLink(a: { testId: string; findingId?: string; integrationId: string; provider: IntegrationKind; externalId: string; url: string; title: string }): IssueLink {
         const id = randomUUID();
-        this.db.run("INSERT INTO issue_links (id, test_case_id, integration_id, provider, external_id, url, title, created_at) VALUES (?,?,?,?,?,?,?,?)", id, a.testId, a.integrationId, a.provider, a.externalId, a.url, a.title, now());
+        this.db.run("INSERT INTO issue_links (id, test_case_id, finding_id, integration_id, provider, external_id, url, title, created_at) VALUES (?,?,?,?,?,?,?,?,?)", id, a.testId, a.findingId ?? null, a.integrationId, a.provider, a.externalId, a.url, a.title, now());
         return toLink(this.db.get("SELECT * FROM issue_links WHERE id = ?", id)!);
     }
 }

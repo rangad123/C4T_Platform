@@ -58,9 +58,11 @@ export const REC_LIMITS = {
     maxSteps: 300,
     /** Longest text a locator may carry. */
     maxLocatorText: 60,
-    /** Longest typed value kept. */
-    maxValue: 500,
-    /** Longest text an assertion keeps. */
+    /** Longest typed value kept (the agent protocol's limit); a longer one is not recorded. */
+    maxValue: 1000,
+    /** Longest field value a value check keeps (the agent protocol's limit); a longer one is not recorded. */
+    maxCheckValue: 300,
+    /** Longest part of a text a text check keeps (it checks "contains", so a leading part still proves the text). */
     maxAssertText: 120,
     maxDescribe: 240,
     maxAlternatives: 4,
@@ -108,8 +110,18 @@ export const MESSAGES = {
     typeWarning: "Don't type real personal data or secrets while recording.",
 } as const;
 
+/** For labels shown to people only: a value a test types or checks is never cut with "…" (the test would then fail). */
 export function clip(s: string, max: number): string {
     return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** A check's expected value within the limits without changing what it checks: a text check keeps its leading part, ending at a word. */
+export function capExpected(check: string, expected: string): string {
+    if (check !== "text") return clip(expected, REC_LIMITS.maxCheckValue);
+    if (expected.length <= REC_LIMITS.maxAssertText) return expected;
+    const cut = expected.slice(0, REC_LIMITS.maxAssertText);
+    const space = cut.lastIndexOf(" ");
+    return space > 0 ? cut.slice(0, space) : cut;
 }
 
 /** A stable key of a locator, for deduping fills of the same field. */

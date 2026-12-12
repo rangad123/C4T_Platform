@@ -6,7 +6,13 @@
  * can only raise a pair above what the deterministic signals said, and it can
  * only talk about candidates it was shown. Its text is untrusted and capped.
  */
-import { kindRank, type MatchKind, type MatchSignal, type Verdict } from './score.js'
+import {
+  kindRank,
+  type MatchKind,
+  type MatchSignal,
+  type MatchSignalName,
+  type Verdict,
+} from './score.js'
 
 export interface AiCompareItem {
   candidateBugId: string
@@ -16,6 +22,8 @@ export interface AiCompareItem {
 }
 
 const MAX_TEXT = 400
+/** Facts that say where and how a defect was seen, not what failed: two defects on one page share them. */
+const PAGE_AND_STEPS = new Set<MatchSignalName>(['url', 'steps', 'component'])
 const clip = (s: string, n = MAX_TEXT) => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > n ? t.slice(0, n - 3) + '...' : t
@@ -66,5 +74,25 @@ export function mergeAiOverRules(shown: Verdict[], items: AiCompareItem[]): Verd
   const asked = shown.map((v) =>
     v.kind === 'LIKELY_DUPLICATE' ? { ...v, kind: 'RELATED' as const } : v,
   )
-  return mergeAiVerdicts(asked, items)
+  const raised = mergeAiVerdicts(asked, items)
+  // A rule "likely" from only the same page and steps is lowered to related when the AI says it is a different defect.
+  const lowered = shown.flatMap((v): Verdict[] => {
+    if (v.kind !== 'LIKELY_DUPLICATE' || !v.signals.every((s) => PAGE_AND_STEPS.has(s.signal)))
+      return []
+    const item = items.find((i) => i.candidateBugId === v.candidateBugId)
+    if (!item || (item.kind !== 'RELATED' && item.kind !== 'INDEPENDENT')) return []
+    const rationale = clip(String(item.explanation ?? ''))
+    if (!rationale) return []
+    return [
+      {
+        candidateBugId: v.candidateBugId,
+        kind: 'RELATED',
+        method: 'AI',
+        confidence: Math.min(60, v.confidence),
+        signals: [...v.signals, { signal: 'semantic', detail: rationale }],
+        explanation: `${rationale} Shared facts: ${v.signals.map((s) => s.signal).join(', ')}.`,
+      },
+    ]
+  })
+  return [...raised, ...lowered]
 }

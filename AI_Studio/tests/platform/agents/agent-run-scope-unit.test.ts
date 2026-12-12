@@ -18,6 +18,8 @@ import { treePhases } from "../../../web/src/features/explore/explore-tree.js";
 import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../../../src/platform/repo.js";
 import { missingInputs } from "../../../src/platform/testing-agents/inputs-routes.js";
 import { agentRunOptions, type AgentId } from "../../../src/platform/testing-agents/agents.js";
+import { keylessRun } from "../../../web/src/features/aiconfig/aiconfig.js";
+import { runsWithoutAi } from "../../../src/platform/testing-agents/rule-based.js";
 
 const o: JobOptions = { ...DEFAULT_JOB_OPTIONS };
 const run = (agentId: AgentId, asked: { targets?: Array<"web" | "api" | "mobile"> } = {}) => agentRunOptions(agentId, { ...o, ...(asked.targets ? { targets: asked.targets } : {}) }, asked);
@@ -92,5 +94,34 @@ describe("the other agents' runs do their own work only", () => {
         for (const agentId of Object.keys(OWN)) expect(treePhases({ agentId }), agentId).toEqual(["discovery", "understanding", "generation", "validation"]);
         expect(treePhases({ agentId: "test-generation", planOnly: true })).toEqual(["discovery", "understanding", "planning"]);
         expect(treePhases({})).toEqual(["discovery", "understanding", "planning", "generation", "validation"]);
+    });
+});
+
+describe("a run started on the Explore page without a usable AI key (audit web-ui-1)", () => {
+    it("a rule-based agent's run is sent as it is and the server takes it; narrowing it to the API is what was refused", () => {
+        for (const agentId of ["accessibility", "security", "responsive-ui", "performance"] as const) {
+            expect(keylessRun(agentId, false), agentId).toBe("as-is");
+            expect(() => run(agentId), agentId).not.toThrow();
+            expect(() => run(agentId, { targets: ["api"] }), agentId).toThrow(/API tests come with the API Testing Agent/);
+        }
+    });
+
+    it("the UX, API and Test Case Generation agents need the key; only an unnamed exploration explores the API alone", () => {
+        expect(keylessRun("ux", false)).toBe("needs-key");
+        expect(keylessRun("api", false)).toBe("needs-key");
+        expect(keylessRun("test-generation", true)).toBe("needs-key");
+        expect(keylessRun(null, true)).toBe("needs-key");
+        expect(keylessRun(null, false)).toBe("api-only");
+    });
+
+    it("the job starts without a key exactly the runs the page sends without one (job-runner.ts runsWithoutAi)", () => {
+        for (const agentId of ["accessibility", "security", "responsive-ui", "performance"]) expect(runsWithoutAi(agentId, run(agentId as AgentId).targets), agentId).toBe(true);
+        // The unnamed exploration the callout promises: the API alone.
+        expect(runsWithoutAi(undefined, ["api"])).toBe(true);
+        expect(runsWithoutAi(undefined, ["web", "api"])).toBe(false);
+        expect(runsWithoutAi(undefined, undefined)).toBe(false);
+        for (const agentId of ["ux", "api", "test-generation"]) expect(runsWithoutAi(agentId, ["api"]), agentId).toBe(false);
+        expect(runsWithoutAi("accessibility", ["web", "mobile"])).toBe(false);
+        expect(runsWithoutAi(undefined, ["api", "mobile"])).toBe(false);
     });
 });

@@ -50,6 +50,8 @@ export interface ReplayAccount {
 
 /** The test signs in with the project's test account: one of its steps uses a `{{credentials.*}}` value. */
 export const usesTestAccount = (steps: readonly Step[]): boolean => JSON.stringify(steps).includes("{{credentials.");
+/** An API request sends the project's token or sign-in (`auth` defaults to "default"). */
+const sendsApiAuth = (steps: readonly Step[]): boolean => steps.some((s) => s.action === "request" && (s as { auth?: string }).auth !== "none");
 
 /** The sign-up page the exploration found: the model's sign-up path, else the first page the crawl classed as registration. */
 export function signupPathOf(model: Pick<AppModel, "authentication" | "pages"> | undefined): string | undefined {
@@ -58,11 +60,16 @@ export function signupPathOf(model: Pick<AppModel, "authentication" | "pages"> |
 
 const RECORD_ID = /\b[a-z]+-\d{3,}\b/g;
 
-export type CleanPlan = { register: true; signupPath: string } | { register: false; clean: boolean; why: string };
+/** `testAccount`: the replay acts as the project's test account; judged as `clean` says (owner 2026-12-11), never recorded as clean state. */
+export type CleanPlan = { register: true; signupPath: string } | { register: false; clean: boolean; why: string; testAccount?: true };
 
 /** Whether a replay of `steps` can run on a newly registered account, is clean already (signed out), or must use the shared account (why). */
 export function cleanReplayPlan(p: { steps: readonly Step[]; roleAccount: boolean; dataChanges: boolean; signupPath?: string; startingIds?: ReadonlySet<string> }): CleanPlan {
-    if (!usesTestAccount(p.steps)) return { register: false, clean: true, why: "signed out in a fresh browser" };
+    if (!usesTestAccount(p.steps))
+        // A new account cannot stand in for the token an API request sends: it acts as the project's test account, and says so.
+        return sendsApiAuth(p.steps)
+            ? { register: false, clean: true, why: "as the project's test account (its API requests send the project's token or sign-in)", testAccount: true }
+            : { register: false, clean: true, why: "signed out in a fresh browser" };
     const shared = (why: string): CleanPlan => ({ register: false, clean: false, why: `on the shared test account (${why}), so not checked on clean state` });
     if (p.roleAccount) return shared("it signs in as a named test account, whose rights a new account would not have");
     if (!p.dataChanges) return shared("the project does not allow tests that change data, so no account is registered for the replay");

@@ -56,7 +56,8 @@ export async function exploreOnRunner(
     // Round 52: an exploration of a phone app is the "mobile" mode (on the phone attached to the runner; an older runner is never offered it).
     const mode = exploreModeOfRequest(o.mode, o.request as { targets?: unknown });
     // After a platform restart the job is taken up again: the task already on the runner carries on (or its result is read), never a second one.
-    const earlier = svc.store.tasksOfJob(job.id).find((t) => t.adapterId === EXPLORE_ADAPTER_ID && (t.status === "queued" || t.status === "running" || t.status === "done"));
+    // Not one being stopped: after a crash the re-queue stops it (runner-only.ts), and marks a finished one whose saved tests it removed.
+    const earlier = svc.store.tasksOfJob(job.id).find((t) => t.adapterId === EXPLORE_ADAPTER_ID && (t.status === "queued" || ((t.status === "running" || t.status === "done") && !t.cancelRequested)));
     let taskId: string = randomUUID();
     if (earlier) {
         taskId = earlier.id;

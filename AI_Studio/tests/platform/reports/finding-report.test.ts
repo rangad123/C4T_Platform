@@ -112,6 +112,14 @@ function needles(kind: Kind, v: string): string[] {
 const PAIRS = (Object.keys(CH) as Array<keyof typeof CH>).flatMap((ch) => (Object.keys(CH.field) as Kind[]).map((k) => ({ pair: `${ch}.${k}`, kind: k, value: CH[ch][k] })));
 const leaks = (text: string) => PAIRS.filter((p) => needles(p.kind, p.value).some((n) => text.includes(n))).map((p) => p.pair);
 
+describe("a field with nothing recorded", () => {
+    it("says Not recorded. under its heading, so Jira gets no empty text and GitHub no bare heading", () => {
+        const draft = findingIssueDraft(buildFindingReport({ members: [view({ attempts: [] })], environment: {} }));
+        expect(JSON.stringify(toAdf(draft.blocks))).not.toContain('"text":""');
+        for (const h of ["Area", "Environment", "Reproduction"]) expect(toMarkdown(draft.blocks)).toContain(`### ${h}\n\nNot recorded.`);
+    });
+});
+
 describe("the issue draft passes the canary grep", () => {
     it("no planted value, in any form, reaches the title, the Markdown or the Jira document", () => {
         // Each channel's values go where that kind of text ends up in a report: page text, request paths, errors, steps, the cause.
@@ -208,8 +216,7 @@ const addTest = (projectId: string, key: string) => {
 };
 const ATTEMPTS = [1, 2, 3].map(() => ({ outcome: "failed", failedStep: 2, check: "exactText", target: "Total", value: "30.00", requests: [{ method: "GET", path: "/api/cart", status: 200, own: true }] }));
 /** A finding with its own test, walked by the engine to `to`. */
-async function seeded(projectId: string, scenario: string, to: "candidate" | "reproduced" | "confirmed" | "needs_manual_review") {
-    const testId = addTest(projectId, `WEB-${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`);
+async function seeded(projectId: string, scenario: string, to: "candidate" | "reproduced" | "confirmed" | "needs_manual_review", testId = addTest(projectId, `WEB-${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`)) {
     const id = (await store.upsert({ projectId, testId, finding: finding(scenario) })).finding.id;
     if (to === "candidate") return id;
     await store.transition(projectId, id, { to: "verification_pending", by: "engine" });
@@ -330,6 +337,34 @@ describe("POST /api/projects/:id/findings/:fid/issue", () => {
         const second = await issue(projectA, two, trackerA);
         expect(second).toMatchObject({ status: 200, body: { existing: true } });
         expect(second.body.link.url).toBe(first.body.link.url);
+        expect(created.length).toBe(before + 1);
+    });
+
+    it("a second bug of the same test is filed as its own issue; its card is not shown as filed before that", async () => {
+        const one = await seeded(projectA, "total check", "confirmed");
+        const testId = (await store.get(projectA, one))!.testId!;
+        const two = await seeded(projectA, "coupon check", "confirmed", testId);
+        const before = created.length;
+        const first = await issue(projectA, one, trackerA);
+        expect(first.status).toBe(201);
+        const card = async (fid: string) => ((await call("GET", `/api/projects/${projectA}/candidate-findings`)).body.findings as Array<{ id: string; review: { issue: { url: string } | null } }>).find((f) => f.id === fid)!.review.issue;
+        expect(await card(one)).toMatchObject({ url: first.body.link.url });
+        expect(await card(two)).toBeNull();
+        const second = await issue(projectA, two, trackerA);
+        expect(second).toMatchObject({ status: 201, body: { existing: false } });
+        expect(second.body.link.url).not.toBe(first.body.link.url);
+        expect(created.length).toBe(before + 2);
+        expect(await card(two)).toMatchObject({ url: second.body.link.url });
+    });
+
+    it("Create issue on the test page files the test's finding with its full report, once", async () => {
+        const fid = await seeded(projectA, "from the test page", "confirmed");
+        const testId = (await store.get(projectA, fid))!.testId!;
+        const before = created.length;
+        const r = await call("POST", `/api/tests/${testId}/issue`, { integrationId: trackerA });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        for (const h of ["Confidence", "Reproduction", "Evidence", "Likely cause", "Next step"]) expect(created.at(-1)!.body).toContain(`### ${h}`);
+        expect(await issue(projectA, fid, trackerA)).toMatchObject({ status: 200, body: { existing: true, link: { url: r.body.link.url } } });
         expect(created.length).toBe(before + 1);
     });
 

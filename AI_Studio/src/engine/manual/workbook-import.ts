@@ -12,10 +12,11 @@
  * - Preconditions are one per line; Expected result is kept as written; Page is the page's path; ID is kept as the case's source ID.
  * - The case's area is its page (its first 80 characters), so cases are grouped by page and two cases with the same title on two pages
  *   are two cases (an import leaves out a case whose title and area the project already has); a row without a page is in "General".
- * - Requirement is kept as the free text, and `requirementRef` carries it for the caller to match against the project's requirements.
+ * - Requirement is kept as the free text (its first 500 characters), and `requirementRef` carries the whole cell for the caller to match
+ *   against the project's requirements (platform/cases/workbook.ts requirementsInCell).
  * A row that does not make a valid case is skipped with the row's number in the sheet and one sentence why.
  */
-import { MAX_AREA, MAX_STEPS, ManualCaseInputSchema, PRIORITIES, clean, type ManualCaseInput } from "./cases.js";
+import { MAX_AREA, MAX_REQUIREMENT, MAX_STEPS, ManualCaseInputSchema, PRIORITIES, clean, type ManualCaseInput } from "./cases.js";
 import { readTable } from "./xlsx-read.js";
 
 export const WORKBOOK_SHEET = "Test cases";
@@ -87,7 +88,8 @@ export function casesFromWorkbook(bytes: Uint8Array): WorkbookImport {
             preconditions: lines(v.Preconditions!),
             expected: v["Expected result"],
             page: v.Page,
-            requirement: v.Requirement,
+            // A cell naming several requirements with their titles can be longer than the text a case keeps; the links come from the whole cell.
+            requirement: clean(v.Requirement!).slice(0, MAX_REQUIREMENT),
             sourceRef: v.ID,
         });
         if (!parsed.success) {

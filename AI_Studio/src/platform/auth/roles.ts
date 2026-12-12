@@ -737,9 +737,9 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     // Re-triage and retry spend the connection owner's AI key, like starting a triage run.
     "POST /api/hooks/azure-devops/:connectionId": "public",
     "GET /api/projects/:id/azure-devops": "read",
-    "POST /api/projects/:id/azure-devops": "ai_studio.project.settings",
-    "DELETE /api/projects/:id/azure-devops/:cid": "ai_studio.project.settings",
-    "POST /api/projects/:id/azure-devops/:cid/setup": "ai_studio.project.settings",
+    "POST /api/projects/:id/azure-devops": "ai_studio.ai_keys.manage",
+    "DELETE /api/projects/:id/azure-devops/:cid": "ai_studio.ai_keys.manage",
+    "POST /api/projects/:id/azure-devops/:cid/setup": "ai_studio.ai_keys.manage",
     "GET /api/projects/:id/azure-devops/:cid/items": "read",
     "POST /api/projects/:id/azure-devops/:cid/work-items/:wid/retriage": "ai_studio.tests.generate",
     "POST /api/projects/:id/azure-devops/:cid/items/:itemId/retry": "ai_studio.tests.generate",

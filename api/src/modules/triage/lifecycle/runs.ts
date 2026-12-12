@@ -40,6 +40,8 @@ export const DUPLICATE_CHECK_FAILED =
 const INTERNAL_FAILURE =
   'Triage could not finish because of an internal error. Triage the report again.'
 export const UNCHANGED = 'Nothing has changed since the last analysis, so it was not run again.'
+export const NOTHING_CITED =
+  "The AI's answer did not quote the reports, so nothing was saved. Try again."
 const NO_PAYER =
   'There is no one whose AI key this analysis can run on, so only the automatic checks ran.'
 /** The AI refusals that mean "no usable key / AI off", not a failure. */
@@ -71,9 +73,10 @@ function payerOf(t: Target): string | null {
   return t.payerId ?? t.requestedById ?? null
 }
 
+/** One run per issue (ANALYSE) or report (INGEST), whoever pays: two analyses of one issue would race on its recommendations. */
 function targetWhere(kind: TriageRunKind, t: Target): Prisma.TriageRunWhereInput {
   return kind === TriageRunKind.ANALYSE
-    ? { kind, issueId: t.issueId ?? null, payerId: payerOf(t) }
+    ? { kind, issueId: t.issueId ?? null }
     : { kind, bugId: t.bugId ?? null }
 }
 
@@ -327,7 +330,9 @@ async function runAnalyse(run: TriageRun) {
     return finish(run.id, status, { message: result.message, inputHash })
   }
   const meta = { model: result.model, promptVersion: result.promptVersion }
-  await storeRecommendations(run.id, input, result.output, meta)
+  // No inputHash: the next run must ask again, not say "unchanged".
+  if ((await storeRecommendations(run.id, input, result.output, meta)) === 0)
+    return finish(run.id, TriageRunStatus.FAILED, { ...meta, message: NOTHING_CITED })
   await touch(run.id)
 
   let message: string | null = null

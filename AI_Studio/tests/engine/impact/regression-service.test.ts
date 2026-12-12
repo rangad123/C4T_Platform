@@ -168,7 +168,7 @@ describe("a pull request that says it fixes a filed bug", () => {
         const done = await checkFix(platform, platform.repo.getJob(claimed.jobId!)!, { execute: scripted(["pass", "fail", "pass"]) });
         expect(done).toMatchObject([{ fixed: false }]);
         expect((await store.get(s.projectId, s.findingId))!.state).toBe("confirmed");
-        expect((await reasons(s)).at(-1)).toMatch(new RegExp(`^${STILL_REPRODUCES}: it failed in 1 of 3 attempts on the build of aaaaaaa \\(pull request #5\\)\\.`));
+        expect((await reasons(s)).at(-1)).toMatch(new RegExp(`^${STILL_REPRODUCES}: it failed the same way in 1 of 3 attempts on the build of aaaaaaa \\(pull request #5\\)\\.`));
         expect(await regressionTests(s.projectId)).toEqual([]);
     });
 
@@ -195,6 +195,19 @@ describe("what links a fix", () => {
         expect(jobsOf(s.projectId)).toHaveLength(1);
         // A deployment of a commit that is no pull request's head is not traced.
         expect((await checkFixesOfDeployment(platform, codeHost(["Fixes #12"]), s.projectId, "b".repeat(40))).skipped).toMatch(/No pull request/);
+    });
+
+    it("an issue filed for one finding of a test claims that finding only, not the test's other bug", async () => {
+        const s = await seed("Two bugs shop");
+        const f1 = (await store.get(s.projectId, s.findingId))!;
+        const f2 = (await store.upsert({ projectId: s.projectId, testId: s.bug, finding: { ...f1.finding, fingerprint: "2".repeat(64) } })).finding.id;
+        await store.transition(s.projectId, f2, { to: "verification_pending", by: "engine" });
+        await store.transition(s.projectId, f2, { to: "needs_manual_review", by: "engine" });
+        platform.db.run("UPDATE issue_links SET finding_id = ? WHERE id = ?", s.findingId, `link-${s.projectId}`);
+        platform.db.run("INSERT INTO issue_links (id, test_case_id, finding_id, integration_id, provider, external_id, url, title, created_at) VALUES (?,?,?,?,?,?,?,?,?)", `link2-${s.projectId}`, s.bug, f2, null, "github", "#13", "https://github.com/acme/shop/issues/13", "Coupon", new Date().toISOString());
+        const repo = { owner: "acme", repo: "shop" };
+        expect((await findingsFixedBy(platform, s.projectId, "Fixes #12", repo)).map((f) => f.id)).toEqual([s.findingId]);
+        expect((await findingsFixedBy(platform, s.projectId, "Fixes #13", repo)).map((f) => f.id)).toEqual([f2]);
     });
 
     it("a person's Check the fix queues the same check; nobody but the engine makes a finding Fixed", async () => {

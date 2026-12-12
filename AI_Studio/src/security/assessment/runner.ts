@@ -15,6 +15,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Db } from "../../platform/db/db.js";
+import { SECURITY_CHECKS } from "../../engine/security/checks.js";
 import type { SecurityApplication, SecurityAssessment, SensitiveWorkflow } from "../contract.js";
 import { ingest, retestTargets, type RawResult } from "../findings/ingest.js";
 import { buildReport } from "../findings/report.js";
@@ -479,7 +480,9 @@ export class AssessmentLoop {
             const complete = failedSteps.length === 0 && !work.scan.capReached && discovery.failures.length === 0 && (!designation || work.crossAccount?.ran === true);
             update({ state: "VALIDATING", progress: 85, progressText: "Comparing with earlier findings." });
             scrub();
-            const summary = await ingest(this.deps.db, a, [...work.scan.results, ...(work.crossAccount?.results ?? [])], { retestComplete: complete });
+            // A retest runs the platform's own checks again, and the cross-account step when it ran ("other": its findings' check id); no scanner.
+            const rechecked = [...SECURITY_CHECKS, ...(work.crossAccount?.ran ? ["other"] : [])];
+            const summary = await ingest(this.deps.db, a, [...work.scan.results, ...(work.crossAccount?.results ?? [])], { retestComplete: complete, rechecked });
             work.ingested = true;
             save();
 

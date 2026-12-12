@@ -35,8 +35,8 @@ describe("the layer of a test (meta.layer)", () => {
     it("bench-shop's read-back chains (C9) and backend operations (C6) are the stored-data layer, and still API tests", () => {
         const profile = shopWorkflow("Workflow: what is written is read back (PUT /api/profile");
         const orders = shopWorkflow("Workflow: order lifecycle");
-        const duplicate = backendOpsChains(SHOP).find((c) => c.spec.title.startsWith("Backend: the same write twice"))!.spec;
-        for (const s of [profile, orders, duplicate]) {
+        const refused = backendOpsChains(SHOP).find((c) => c.spec.title.startsWith("Backend: a refused write changes nothing"))!.spec;
+        for (const s of [profile, orders, refused]) {
             expect(layerOfSpec(s)).toBe("storedData");
             expect(layersOfSpec(s)).toEqual(["api", "storedData"]);
         }

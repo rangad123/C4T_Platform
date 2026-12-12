@@ -27,7 +27,7 @@ This is the list of the platform's web interface (API) calls, for people who wri
 | POST · GET | `/tests/:id/issue` · `/tests/:id/issues` | Create / list issues for a test |
 | POST | `/projects/:id/validation` | Re-run a project's runnable tests (used by the CLI's remote mode) |
 | PUT | `/projects/:id/mobile-app` | Set the app mobile tests run against `{ appPackage?, avd?, clearApk? }` |
-| POST | `/projects/:id/mobile-app/apk?filename=` | Upload an APK (raw body) |
+| POST | `/projects/:id/mobile-app/apk?filename=` | Upload an APK (raw body). The app package is read from it; a different saved package is replaced, and `notice` says so |
 | GET | `/config` | AI model, test formats, and whether this computer can run mobile tests |
 | GET · PUT | `/projects/:id/roles` | Named test accounts (secrets are write-only) |
 | GET | `/projects/:id/report?format=pdf|html` | Shareable project report |

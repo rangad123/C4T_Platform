@@ -9,7 +9,7 @@ import type { BugForTriage, MissingInfoCode, ReportFacts } from '../triage.types
  * The original report is only read; the result is a derived view.
  */
 
-export const NORMALISER_VERSION = 2
+export const NORMALISER_VERSION = 3
 
 export type EvidenceKind = EvidenceItem['kind']
 type EvidenceItem = ReportFacts['evidence'][number]
@@ -68,6 +68,7 @@ function uniq<T>(items: T[]): T[] {
 // ─── URLs and endpoints ─────────────────────────────────────────────────────
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi
+const ASSET_FILE = /\.(?:m?js|cjs|jsx|tsx?|css|map)(?::\d+)*$/i
 
 /** Every web address in the text: host lower-cased, query and fragment dropped, ids collapsed. */
 export function extractUrls(text: string): string[] {
@@ -76,6 +77,8 @@ export function extractUrls(text: string): string[] {
     const raw = m[0].replace(/[.,;:!?]+$/, '')
     try {
       const u = new URL(raw)
+      // A script or style file (a stack line's bundle) is not a page the report is about.
+      if (ASSET_FILE.test(u.pathname)) continue
       const path = normalisePath(u.pathname)
       out.push(`${u.protocol}//${u.host.toLowerCase()}${path === '/' ? '' : path}`)
     } catch {
@@ -166,6 +169,13 @@ const JS_FRAME = /^\s*at\s+(?:(.+?)\s+\()?((?:[a-z]+:\/\/)?[^\s()]+?)(?::\d+){1,
 const JAVA_FRAME = /^\s*at\s+([\w$.<>]+)\(([^():]+)(?::\d+)?\)\s*$/
 const PY_FRAME = /^\s*File\s+"([^"]+)",\s+line\s+\d+,\s+in\s+(\S+)/
 
+/** A minified bundle's frames (no function name, or one of 1-2 letters) match every error in the app, so they are not kept. */
+const named = (fn: string | undefined) =>
+  (fn
+    ?.replace(/^(?:async|new)\s+/, '')
+    .split('.')
+    .pop()?.length ?? 0) > 2
+
 function frameFile(file: string): string {
   let f = file
   try {
@@ -189,7 +199,7 @@ export function extractStackFrames(...texts: (string | null)[]): string[] {
       const js = java ? null : JS_FRAME.exec(line)
       const py = PY_FRAME.exec(line)
       if (java) frame = `${java[1]} (${java[2]})`
-      else if (js) frame = js[1] ? `${js[1]} (${frameFile(js[2]!)})` : frameFile(js[2]!)
+      else if (js) frame = named(js[1]) ? `${js[1]} (${frameFile(js[2]!)})` : null
       else if (py) frame = `${py[2]} (${frameFile(py[1]!)})`
       if (frame) out.push(frame)
     }

@@ -171,12 +171,21 @@ describe("compareWithAi", () => {
             kind: "LIKELY_DUPLICATE",
             confidence: 80,
             explanation: "Same symptom.",
-            evidence: [{ type: "bug", id, field: "description", quote }],
+            evidence: [ref("pay button does nothing"), { type: "bug", id, field: "description", quote }],
         });
         const answer = { verdicts: [verdict("b2", "Pay does nothing"), verdict("b9", "Pay does nothing", "b2"), verdict("b2", "invented words")] };
         const out = await compareWithAi(scripted([JSON.stringify(answer)]).llm, input, [candidate]);
         expect(out).toHaveLength(1);
         expect(out[0]).toMatchObject({ candidateBugId: "b2", kind: "likely" });
+    });
+
+    it("drops a verdict that does not quote the candidate, and a duplicate claim that does not quote the bug", async () => {
+        const candidate: AiInput = { reports: [{ ...input.reports[0]!, bugId: "b2", reference: "BUG-2", description: "Photo upload fails." }] };
+        const verdict = (kind: string, evidence: unknown[]) => ({ candidateBugId: "b2", kind, confidence: 95, explanation: "Same.", evidence });
+        const theirs = { type: "bug", id: "b2", field: "description", quote: "Photo upload fails" };
+        const answer = { verdicts: [verdict("LIKELY_DUPLICATE", [ref("pay button does nothing")]), verdict("LIKELY_DUPLICATE", [theirs]), verdict("RELATED", [theirs])] };
+        const out = await compareWithAi(scripted([JSON.stringify(answer)]).llm, input, [candidate]);
+        expect(out.map((v) => v.kind)).toEqual(["related"]);
     });
 
     it("asks once: an unusable comparison (often one cut off at the answer limit) is not asked again", async () => {

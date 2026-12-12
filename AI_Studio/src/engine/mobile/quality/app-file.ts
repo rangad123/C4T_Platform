@@ -11,6 +11,7 @@
  */
 import { unzip, type UnzipFileFilter, type Unzipped } from "fflate";
 import { KEY_FORMAT } from "../../../shared/redact-text.js";
+import { PACKAGE } from "../target.js";
 import type { AppFileIssue } from "./types.js";
 
 // ── the binary AndroidManifest.xml (AXML) ───────────────────────────────────
@@ -107,6 +108,17 @@ const mask = (s: string) => (s.startsWith("-----") ? "a private key" : `${s.slic
 
 /** fflate unzips large entries on worker threads: the server's event loop stays free while an app of hundreds of megabytes is read. */
 const unzipped = (apk: Uint8Array, filter: UnzipFileFilter) => new Promise<Unzipped>((ok, fail) => unzip(apk, { filter }, (e, f) => (e ? fail(e) : ok(f))));
+
+/** The package name the app file declares (its manifest's `package`), or undefined when it cannot be read. */
+export async function apkPackage(apk: Uint8Array): Promise<string | undefined> {
+    try {
+        const manifest = (await unzipped(apk, (f) => f.name === "AndroidManifest.xml" && f.originalSize <= MAX_ENTRY))["AndroidManifest.xml"];
+        const pkg = manifest ? readAxml(manifest).find((e) => e.name === "manifest")?.attrs.package : undefined;
+        return typeof pkg === "string" && PACKAGE.test(pkg) ? pkg : undefined;
+    } catch {
+        return undefined;
+    }
+}
 
 /** The problems an app file has, from its manifest, its network security config and the strings in its resources and code. */
 export async function checkAppFile(apk: Uint8Array): Promise<AppFileIssue[]> {

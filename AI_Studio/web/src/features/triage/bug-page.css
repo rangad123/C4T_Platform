@@ -33,6 +33,8 @@
 .bug-cell { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-sunken); min-width: 0; }
 .bug-cell > .field { margin-top: auto; }
 .bug-cell .label { font-size: var(--type-label-size); font-weight: var(--fw-medium); }
+.bug-change { display: flex; gap: var(--space-2); }
+.bug-change .input { flex: 1; min-width: 0; }
 
 .bug-items { display: grid; gap: var(--space-3); }
 .bug-item { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); overflow-wrap: anywhere; }

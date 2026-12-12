@@ -750,7 +750,7 @@ export async function startAnalysis(p: Pick<Platform, "db" | "sql" | "repo" | "c
     if (await explorationWillAnalyse(p.sql, projectId)) throw new HttpError(409, ANALYSIS_RUNNING);
     const { llm, billing, blocked, ai } = await personLlm({ sql: p.sql, config: p.config }, ownerId, projectId);
     const usage = usageStoreFor(p.db, p.config);
-    const skip = aiSkipReason(usage, projectId);
+    const skip = aiSkipReason(usage, projectId, billing);
     const usable = llm.modelName !== "unavailable" && !blocked && !skip;
     const noAi = skip ?? (blocked ? jobSentenceOf(blocked) : "no AI model is set up for this work.");
     return track(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type EventRow, type Job } from "../api";
+import { api, type EventRow, type Job } from "../api.js";
 
 /**
  * Live updates (server-sent events). The page asks the platform for a single-use ticket (with the API key in a header), opens an

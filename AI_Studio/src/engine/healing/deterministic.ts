@@ -89,6 +89,8 @@ export function matchesRule(kind: Exclude<FixKind, "shared-element">, old: Locat
             if (old.by === "label" || old.by === "placeholder") return FIELD_ROLES.has(c.role) && readsSame(value, c.name);
             return false;
         case "same-text":
+            // A missing control is not replaced by plain text that reads the same (a step list's "Checkout"): that hides the bug.
+            if (old.by === "role" && CONTROL_ROLES.has(old.role ?? "") && !(c.role && CONTROL_ROLES.has(c.role))) return false;
             if (old.by === "role" || old.by === "text") return c.ownsText && readsSame(value, c.text);
             if (old.by === "label") return readsSame(value, c.placeholder);
             if (old.by === "placeholder") return readsSame(value, c.label);
@@ -152,7 +154,6 @@ async function find(input: DetRepairInput): Promise<DetFindResult> {
     const eligible = eligibility(input.spec, input.run);
     if (!eligible.ok) return none(eligible.reason);
     const { stepIndex, step, locator: old } = eligible.target;
-    if (old.frame?.length) return none("the element is inside a frame");
 
     const session = await BrowserSession.launch(input.browser, { startUrl: input.baseUrl });
     try {

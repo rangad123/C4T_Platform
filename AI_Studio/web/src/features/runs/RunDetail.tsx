@@ -163,8 +163,8 @@ function TestRunDetail({ id, jobId }: { id: string; jobId: string }) {
                     ) : null}
                     {!active && !exploration && !verify && (
                         <div className="row">
-                            <RunMenu projectId={id} scope="fixed" label={`Run failing tests again${failing.length ? ` (${failing.length})` : ""}`} fixed={{ ids: failing.map((t) => t.id), description: `The ${plural(failing.length, "failing test")} of this run.`, ...sameEnvironment }} variant="primary" />
-                            <RunMenu projectId={id} scope="fixed" label="Run these tests again" fixed={{ ids: a.tests.map((t) => t.id), description: `The ${plural(a.tests.length, "test")} of this run.`, ...sameEnvironment }} />
+                            {failing.length > 0 && <RunMenu projectId={id} scope="fixed" label={`Run failing tests again (${failing.length})`} fixed={{ ids: failing.map((t) => t.id), description: `The ${plural(failing.length, "failing test")} of this run.`, ...sameEnvironment }} variant="primary" />}
+                            <RunMenu projectId={id} scope="fixed" label="Run these tests again" fixed={{ ids: a.tests.map((t) => t.id), description: `The ${plural(a.tests.length, "test")} of this run.`, ...sameEnvironment }} variant={failing.length ? "secondary" : "primary"} />
                         </div>
                     )}
                     {!active && exploration && job.canContinue && (

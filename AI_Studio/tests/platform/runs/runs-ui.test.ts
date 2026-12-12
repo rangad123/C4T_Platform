@@ -690,6 +690,16 @@ describe("the test page", () => {
         }
     }, 120_000);
 
+    it("a run with no failing tests offers Run these tests again as its main button, and no Run failing tests again (audit web-ui-8)", async () => {
+        mode = "easy";
+        await visit(`#/tests/${idOf["Fast one"]}`);
+        await page.getByRole("button", { name: "Run again" }).click();
+        await pwExpect(page.getByRole("region", { name: "Run finished" })).toBeVisible({ timeout: 60_000 });
+        await page.getByRole("link", { name: "See the run" }).click();
+        await pwExpect(page.getByRole("button", { name: "Run these tests again" })).toHaveClass(/btn-primary/);
+        await pwExpect(page.getByRole("button", { name: /^Run failing tests again/ })).toHaveCount(0);
+    }, 120_000);
+
     it("is audited in both colour schemes and fits a phone", async () => {
         await axeBoth("test-page", async () => {
             await visit(`#/tests/${idOf["Fast one"]}`);

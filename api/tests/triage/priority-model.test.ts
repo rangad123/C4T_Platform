@@ -71,6 +71,17 @@ describe('severity rules (first rule that fires)', () => {
     expect(a.severityReasons.join(' ')).toContain('a security risk is quoted from the report')
     expect(a.severityReasons.join(' ')).not.toMatch(/AI|confirmed/)
   })
+  it('an AI security label makes a report filed without a type Critical only at 80% or more (owner)', () => {
+    const ai = (confidence: number, state: 'PROPOSED' | 'ACCEPTED' = 'PROPOSED') =>
+      facts({
+        members: [member({ type: null, severity: 'LOW' })],
+        aiCategory: { category: 'SECURITY', confidence, state },
+      })
+    expect(assessPriority(ai(79)).recommended.severity).toBe('LOW')
+    expect(assessPriority(ai(80)).recommended.severity).toBe('CRITICAL')
+    // A person accepted the label: it counts below 80 too.
+    expect(assessPriority(ai(70, 'ACCEPTED')).recommended.severity).toBe('CRITICAL')
+  })
   it('a DATA_LOSS flag is Critical', () => {
     expect(assessPriority(facts({ aiFlags: [flag('DATA_LOSS')] })).recommended.severity).toBe(
       'CRITICAL',
@@ -191,7 +202,11 @@ describe('the AI view sets severity, priority and category', () => {
   it('the category is the AI classification, else the type most reporters gave', () => {
     const two = [member({ type: 'UI' }), member({ type: 'UI' }), member({ type: 'CRASH' })]
     expect(assessPriority(facts({ members: two })).category).toBe('UI')
-    const ai = (category: 'FUNCTIONAL' | 'OTHER', confidence: number) => ({ category, confidence })
+    const ai = (category: 'FUNCTIONAL' | 'OTHER', confidence: number) => ({
+      category,
+      confidence,
+      state: 'PROPOSED' as const,
+    })
     expect(assessPriority(facts({ members: two, aiCategory: ai('FUNCTIONAL', 80) })).category).toBe(
       'FUNCTIONAL',
     )

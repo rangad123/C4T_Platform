@@ -131,6 +131,8 @@ export interface ApiSnapshot {
 export interface ObservedResponse {
     method: string;
     path: string;
+    /** The path as the test wrote it, with {{name}} where a captured value went (absent when it had none). */
+    tpl?: string;
     status: number;
     obs?: unknown;
 }
@@ -195,7 +197,8 @@ export function addObservations(ops: Record<string, OpObservation>, responses: O
     for (const r of responses) {
         if (!r || typeof r.method !== "string" || typeof r.path !== "string" || !Number.isInteger(r.status) || r.status < 100 || r.status > 599) continue;
         if (!("obs" in r) || !/^[A-Za-z]{3,7}$/.test(r.method)) continue;
-        const key = operationKey(r.method, r.path);
+        // A captured value is an id whatever it looks like (a slug, "ORD-0042"): the written path keys it, else the guess on the sent one.
+        const key = operationKey(r.method, typeof r.tpl === "string" ? r.tpl.replace(/\{\{[^}]*\}\}/g, "{}") : r.path);
         if (!Object.hasOwn(ops, key) && Object.keys(ops).length >= MAX_OPERATIONS) continue;
         const op = (ops[key] ??= { statuses: [] });
         if (!op.statuses.includes(r.status) && op.statuses.length < MAX_STATUSES) op.statuses = [...op.statuses, r.status].sort((a, b) => a - b);

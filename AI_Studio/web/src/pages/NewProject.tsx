@@ -12,7 +12,7 @@ import { MissingInputsDialog } from "../features/requirements/AgentInputsDialog"
 import { EXPLORING_OFF_HERE } from "../features/runs/runs-here";
 import { ExploreOnRunnerNote, ExploreStartError } from "../features/runs/ExploreOnRunner";
 import { useReadiness } from "../features/runners/my-runner";
-import { aiProblemOf, aiReadyOf, useMyAi } from "../features/aiconfig/aiconfig";
+import { aiProblemOf, aiReadyOf, keylessRun, useMyAi } from "../features/aiconfig/aiconfig";
 import { LevelChoice, projectLevel, ScreenReviewChoice } from "../features/explore/ExploreLevel";
 import { LEVEL_SETTINGS, type ExploreLevel } from "../../../src/engine/levels";
 import { projectAgentView } from "../features/testing-agents/case-agent";
@@ -98,10 +98,11 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
         if (existing.data?.application?.url && !url) setUrl(existing.data.application.url);
     }, [existing.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Without a usable AI key of the person's the web application cannot be explored; the API can, so only the API is explored here (said in the callout).
+    // Without a usable AI key of the person's: a rule-based agent runs as it is; an unnamed exploration explores only the API (said in the callout).
     const myAi = useMyAi().data;
     const aiReady = aiReadyOf(myAi);
     const aiMissing = aiReady === false;
+    const keyless = keylessRun(agentId, caseAgent);
     // The AI screen review is the level's: offered only where the level turns it on, as a way to keep screenshots from the AI provider.
     // The UX agent's run offers it at every level: the screen review is that agent's own choice.
     const offerReview = !screenReviewOff && (LEVEL_SETTINGS[chosenLevel].visionByDefault || agentId === "ux") && aiReady === true;
@@ -135,7 +136,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
             // sign-in, API access, OpenAPI document and requirements are the ones kept on the Requirements tab.
             await api(`/projects/${id}/test-generation`, {
                 method: "POST",
-                body: { url: address, plan: true, ...(agentId ? { agentId } : {}), ...(aiMissing && !caseAgent ? { targets: ["api"] } : {}), scope: scope.trim() || undefined, level: chosenLevel, ...(fullExploration && !first ? { fullExploration: true } : {}), ...(screenReview !== null && offerReview ? { visionChecks: screenReview } : {}), ...(agentId === "performance" && loadCheck ? { loadChecks: true } : {}), ...(agentId === "responsive-ui" ? { variants: sizes } : {}) },
+                body: { url: address, plan: true, ...(agentId ? { agentId } : {}), ...(aiMissing && keyless === "api-only" ? { targets: ["api"] } : {}), scope: scope.trim() || undefined, level: chosenLevel, ...(fullExploration && !first ? { fullExploration: true } : {}), ...(screenReview !== null && offerReview ? { visionChecks: screenReview } : {}), ...(agentId === "performance" && loadCheck ? { loadChecks: true } : {}), ...(agentId === "responsive-ui" ? { variants: sizes } : {}) },
             });
             go(home);
         } catch (err) {
@@ -202,9 +203,9 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     // What may stop or change the run, said only when it applies: no AI key, runs that do not start here, a refusal.
     const blockers = (
         <>
-            {aiMissing && (
+            {aiMissing && keyless !== "as-is" && (
                 <Callout tone="warning" title="You have no usable AI key" actions={<LinkButton size="sm" href={routes.aiKeys}>Open AI keys</LinkButton>}>
-                    {aiProblemOf(myAi)} {caseAgent ? "Writing test cases needs it." : "Exploring the web application needs it, so only the application’s API is explored here. API tests are created without the AI."}
+                    {aiProblemOf(myAi)} {caseAgent ? "Writing test cases needs it." : keyless === "api-only" ? "Exploring the web application needs it, so only the application’s API is explored here. API tests are created without the AI." : "This agent needs it."}
                 </Callout>
             )}
             {runnersOnly ? (

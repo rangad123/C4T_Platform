@@ -260,7 +260,7 @@ async function exploreApp(o: ExploreOptions, budget: ModelBudget): Promise<Mobil
         }
         snap = r.snapshot ?? (await session.snapshot());
     }
-    if (snap.outsideApp || snap.package !== o.appPackage) throw new Error("The app did not open on the phone. Check the app package in Settings, Mobile app.");
+    if (snap.outsideApp || snap.package !== o.appPackage) throw (await o.quality?.startCrash?.()) ?? new Error("The app did not open on the phone. Check the app package in Settings, Mobile app.");
     snap = await look(snap);
     let cur: Pos = { snap, screen: register(snap).screen };
     path.push(`opened ${cur.screen.title}`);

@@ -11,6 +11,8 @@ import { tool } from "ai";
 import type { Browser, Page } from "playwright";
 import { z } from "zod";
 import type { EngineContext } from "../context.js";
+import { maskObservedText, observedTextSecrets } from "../evidence/observed-text.js";
+import { coverSecretFields } from "../frames/shoot.js";
 import { judgeImage } from "./judge.js";
 import { clipProblem, VISION_MAX_LOOKS_PER_SCENARIO, weigh } from "./verdict.js";
 
@@ -24,9 +26,13 @@ export function makeLookAtScreen(args: {
     scenarioId: string;
     /** Receives one line per screen the model judged to look wrong (high or medium confidence). */
     observations: string[];
+    /** The run's stored secrets: covered in the picture as in the Explorer view's (frames/shoot.ts), and masked in what the model says. */
+    secrets: readonly string[];
     onAction?: (a: { tool: string; args: unknown; ok: boolean; observation: string }) => void;
 }) {
     const { ctx, browser, page, scenarioId, observations } = args;
+    const forms = observedTextSecrets([...args.secrets]);
+    const masked = (problem: string) => maskObservedText(problem, forms, 400);
     let looks = 0;
     let unavailable: string | undefined;
     return tool({
@@ -41,11 +47,16 @@ export function makeLookAtScreen(args: {
             }
             looks++;
             let image: Buffer;
+            let uncover: (() => Promise<void>) | undefined;
             try {
+                // Not covered means not taken: a page whose secret fields cannot be covered is not shown to the model.
+                uncover = await coverSecretFields(page, args.secrets);
                 image = await page.screenshot({ type: "jpeg", quality: 70, animations: "disabled", timeout: 5_000 });
             } catch (err) {
                 log(false, "screenshot failed");
                 return { available: false, note: `The screen could not be captured (${err instanceof Error ? err.message.split("\n")[0] : "unknown problem"}).` };
+            } finally {
+                await uncover?.().catch(() => undefined);
             }
             const res = await judgeImage(ctx, browser, { image, expected: question, context: `while authoring ${scenarioId}` });
             if (res.state === "unavailable") {
@@ -54,7 +65,7 @@ export function makeLookAtScreen(args: {
                 ctx.emit({ stage: "generation", kind: "vision_unavailable", level: "warn", message: `${scenarioId}: the AI could not look at the screen: ${res.reason}. Authoring continues from text snapshots.` });
                 return { available: false, note: `The screen cannot be judged: ${res.reason}. Continue without it.` };
             }
-            const v = res.verdict;
+            const v = { ...res.verdict, problems: res.verdict.problems.map(masked) };
             const w = weigh(v);
             log(true, `ok=${v.ok} confidence=${v.confidence}`);
             if (w.kind === "finding") {
@@ -65,7 +76,7 @@ export function makeLookAtScreen(args: {
                         return page.url();
                     }
                 })();
-                const line = `${where}: ${(v.problems.length ? v.problems : ["the model says something looks wrong"]).slice(0, 3).map((p) => clipProblem(p, 160)).join("; ")} (${v.confidence} confidence)`;
+                const line = `${where}: ${v.problems.slice(0, 3).map((p) => clipProblem(p, 160)).join("; ")} (${v.confidence} confidence)`;
                 observations.push(line);
                 ctx.emit({ stage: "generation", kind: "vision_observation", level: "warn", message: `${scenarioId}: the AI thinks a screen may not look right — ${line}` });
             }

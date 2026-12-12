@@ -43,7 +43,7 @@ import type { AgentId } from "../testing-agents/agents.js";
 import { IntegrationStore } from "../issues/store.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { appKnowledgeOf } from "../runs/job-runner.js";
-import { findingRunFiles } from "./report-facts.js";
+import { findingRunFiles, verificationFiles } from "./report-facts.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const NO_MODEL = "This project has no analysed model of the application yet, so there are no objectives to show; explore the application first.";
@@ -80,11 +80,10 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
             headline: view.observed,
             expected: { text: view.expected.text, source: view.expected.source },
             account: view.account ?? null,
-            requests: (view.attempts.find((a) => a.outcome === "failed" && a.requests.length)?.requests ?? []).map((q) => `${q.method} ${q.path}${q.body ? ` ${q.body}` : ""} → ${q.error ?? q.status ?? "no answer"}`),
-            // The verification attempts' screenshots, kept with the finding's test (verify-service.ts verifyDepsOf keep).
-            screenshots: r.testId
-                ? repo.db.all<{ id: string }>("SELECT id FROM artifacts WHERE project_id = ? AND test_case_id = ? AND kind = 'screenshot' AND path LIKE ? AND pruned_at IS NULL ORDER BY path", r.projectId, r.testId, `%/verify-${r.id.slice(0, 8)}/attempt-%`).map((x) => x.id)
-                : [],
+            // A recorded attempt's requests; with none, the detection's own lines are the evidence's, shown as recorded (adapters.ts).
+            requests: ((r.attempts.length ? view.attempts : []).find((a) => a.outcome === "failed" && a.requests.length)?.requests ?? []).map((q) => `${q.method} ${q.path}${q.body ? ` ${q.body}` : ""} → ${q.error ?? q.status ?? "no answer"}`),
+            // The newest verification's attempt screenshots, kept with the finding's test (verify-service.ts verifyDepsOf keep).
+            screenshots: verificationFiles(repo.db, r, "screenshot").map((x) => x.id),
             // The run this finding's evidence is from (its last run, else its first) and what that run kept of the test, by id and
             // kind; `missing` says in words what it did not keep (RQ-B: never another run's files, never a claim without a file).
             evidence: await (async () => {
@@ -100,8 +99,8 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
             stateLabel: STATE_LABEL[r.state],
             stateRank: FINDING_STATES.indexOf(r.state),
             personMay: { confirm: moversOf(r.state, "confirmed").includes("person"), notABug: moversOf(r.state, "not_a_bug").includes("person") },
-            // The issue it was filed as (the link is kept with its test, issues/routes.ts), so a reload still says so.
-            issue: (r.testId ? issues.linksForTest(r.testId)[0] : undefined) ?? null,
+            // The issue it (or its group) was filed as (issues/store.ts linksForFinding), so a reload still says so.
+            issue: issues.linksForFinding(r.id)[0] ?? null,
             // How the latest fix check went, in its history's words (findings/regression-service.ts): asked, still reproduces, or Fixed.
             fixCheck,
             // The run of that check (its page says what it did and how it went), newest first.

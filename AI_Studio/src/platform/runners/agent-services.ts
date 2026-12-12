@@ -11,6 +11,7 @@
  * from whatever the agent sends back before it is stored.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { ZodError } from "zod";
 import { KEY_HAS_NO_RUNNER, NO_RUNNER_MESSAGE, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, RUNNER_SETTINGS_LINK, runnerRefusal, runnersOnly, RUNNER_TOKEN_GONE, SCHEDULE_HAS_NO_OWNER, TRIGGER_HAS_NO_OWNER, type RunnerRefusalCode } from "./runner-only.js";
 import { isHandedOver, isLeaseLoss, parkForHandover } from "./runner-handover.js";
 import { runnerPreflightOf } from "../preflight/requirements.js";
@@ -851,27 +852,35 @@ export class AgentService {
      * Protocol 1 keeps its answers (409 for a second result).
      */
     result(token: AgentTokenRecord, taskId: string, body: ResultRequest): { ok: true; alreadyReceived?: boolean } {
-        const t = this.ownedTask(token, taskId);
-        if (t.status === "cancelled") return { ok: true };
-        if (body.attemptId !== undefined) {
-            this.assertAttempt(t, body.attemptId);
-            if (t.status !== "running") {
-                if (t.resultAttemptId === body.attemptId) return { ok: true, alreadyReceived: true };
-                throw new HttpError(410, "The platform stopped waiting for this run, so its result is not needed any more.");
+        // The runner was offline past its lease before it could post this result, and the sweep put the task back in the queue: while no
+        // runner took it again (same attempt), the run's work is kept, not run a second time (store.finish checks the task's owner). A late
+        // "could not run" kept no work: it is refused as before and the task stays queued, so a runner runs it again.
+        const queued = body.ok && body.attemptId !== undefined ? this.store.getTask(taskId) : undefined;
+        const late = queued?.status === "queued" && queued.attemptId === body.attemptId ? this.store.agentsOfToken(token.id)[0] : undefined;
+        const t = late ? queued! : this.ownedTask(token, taskId);
+        const agentId = late ? late.id : t.agentId!;
+        if (!late) {
+            if (t.status === "cancelled") return { ok: true };
+            if (body.attemptId !== undefined) {
+                this.assertAttempt(t, body.attemptId);
+                if (t.status !== "running") {
+                    if (t.resultAttemptId === body.attemptId) return { ok: true, alreadyReceived: true };
+                    throw new HttpError(410, "The platform stopped waiting for this run, so its result is not needed any more.");
+                }
             }
+            if (t.status !== "running") throw new HttpError(409, "A result for this task was already received.");
         }
-        if (t.status !== "running") throw new HttpError(409, "A result for this task was already received.");
         if (isRecordAdapter(t.adapterId)) this.records.get(taskId)?.onResult(body);
         if (isDeviceAdapter(t.adapterId)) this.devices.get(taskId)?.onResult(body);
         const secrets = this.secretsOf(t);
         if (!body.ok) {
             const msg = scrubSecrets((body.error ?? "The runner agent could not run the tests.").slice(0, 500), secrets);
-            if (!this.store.finish(taskId, t.agentId!, { status: "failed", error: msg, ...(body.attemptId ? { attemptId: body.attemptId } : {}) })) throw new HttpError(409, "A result for this task was already received.");
+            if (!this.store.finish(taskId, agentId, { status: "failed", error: msg, ...(body.attemptId ? { attemptId: body.attemptId } : {}) })) throw new HttpError(late ? 404 : 409, late ? "Task not found." : "A result for this task was already received.");
             this.notePhase(t);
             return { ok: true };
         }
         const clean = scrubSecrets(body, secrets);
-        if (!this.store.finish(taskId, t.agentId!, { status: "done", resultEnc: this.secrets.encrypt(clean), ...(body.attemptId ? { attemptId: body.attemptId } : {}) })) throw new HttpError(409, "A result for this task was already received.");
+        if (!this.store.finish(taskId, agentId, { status: "done", resultEnc: this.secrets.encrypt(clean), ...(body.attemptId ? { attemptId: body.attemptId } : {}) })) throw new HttpError(late ? 404 : 409, late ? "Task not found." : "A result for this task was already received.");
         this.notePhase(t);
         return { ok: true };
     }
@@ -1130,9 +1139,9 @@ export class AgentService {
      */
     jobsWaitingForRunner(): string[] {
         const waiting: string[] = [];
-        let rows: Array<{ id: string; project_id: string; options_json: string; created_at: string; attempts: number }>;
+        let rows: Array<{ id: string; project_id: string; options_json: string; created_at: string; started_at: string | null }>;
         try {
-            rows = this.p.db.all("SELECT id, project_id, options_json, created_at, attempts FROM generation_jobs WHERE status = 'QUEUED'");
+            rows = this.p.db.all("SELECT id, project_id, options_json, created_at, started_at FROM generation_jobs WHERE status = 'QUEUED'");
         } catch {
             return waiting;
         }
@@ -1146,7 +1155,8 @@ export class AgentService {
             if (!isAutomated(options.startedBy?.kind) || options.runOn !== "agent") continue;
             if (this.ownRunner(jobOwnerId(options), r.project_id)?.online) continue;
             // Only a job never claimed is ended: a re-queued one (a restart, a lost lease) may still be running on that runner (runner-handover.ts).
-            if (Number(r.attempts) === 0 && this.clock() - Date.parse(r.created_at) >= QUEUE_MAX_MS) this.p.repo.failQueuedJob(r.id, this.noRunnerSentence(r.id));
+            // started_at, not attempts: a hand-over gives its attempt back, so a first attempt handed over is at 0 again.
+            if (r.started_at === null && this.clock() - Date.parse(r.created_at) >= QUEUE_MAX_MS) this.p.repo.failQueuedJob(r.id, this.noRunnerSentence(r.id));
             else waiting.push(r.id);
         }
         return waiting;
@@ -1375,6 +1385,9 @@ function stableJson(v: unknown): string {
     return JSON.stringify(order(v));
 }
 
+/** The most scripts in one runner task, and runs in its result, that runners already installed accept (agent-protocol/schema.ts). */
+const MAX_TASK_RUNS = 500;
+
 class RemoteExecutor implements ScriptExecutor {
     readonly name = "agent";
     /** Tells the engine that scripts run elsewhere: a mobile run is planned against the agent's devices, not this machine's. */
@@ -1394,6 +1407,16 @@ class RemoteExecutor implements ScriptExecutor {
     ) {}
 
     async execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
+        // Runners already installed refuse an offer of more than 500 scripts and a result of more than 500 runs (agent-protocol/schema.ts):
+        // a bigger run goes as several runner tasks, one after the other, each picked up on its own after a restart.
+        const perTask = Math.max(1, Math.floor(MAX_TASK_RUNS / (Math.max(1, opts.projects?.length ?? 0) * (opts.attempts ?? 1))));
+        if (batch.scripts.length <= perTask) return this.executeOne(adapterId, batch, env, opts);
+        const runs: ScriptRun[] = [];
+        for (let i = 0; i < batch.scripts.length; i += perTask) runs.push(...(await this.executeOne(adapterId, { ...batch, scripts: batch.scripts.slice(i, i + perTask) }, env, opts)));
+        return runs;
+    }
+
+    private async executeOne(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
         const { svc } = this;
         const { projectId, jobId } = this.scope;
         if (!projectId || !jobId) throw new RunnerAgentError("This run cannot be sent to a runner because it does not belong to a project job.");
@@ -1494,7 +1517,10 @@ class RemoteExecutor implements ScriptExecutor {
             });
         } catch (e) {
             if (e instanceof RunnerAgentError) throw e;
-            throw new RunnerAgentError(`These tests cannot be sent to a runner: ${e instanceof Error ? e.message.split("\n")[0] : "invalid run"}`);
+            // A ZodError's message is JSON (its first line is "["): its first problem says what is wrong.
+            const issue = e instanceof ZodError ? e.issues[0] : undefined;
+            const why = issue ? `${issue.path.join(".") || "the run"}: ${issue.message}` : e instanceof Error ? e.message.split("\n")[0] : "invalid run";
+            throw new RunnerAgentError(`These tests cannot be sent to a runner: ${why}`);
         }
 
         // Taken up again after a restart of the platform, or after the worker that looked after the job was lost: the runner task an earlier

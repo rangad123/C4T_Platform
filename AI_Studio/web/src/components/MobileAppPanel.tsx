@@ -17,19 +17,25 @@ export function MobileAppPanel({ projectId, current, mobile, onSaved, onClose }:
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [saved, setSaved] = useState(false);
+    const [notice, setNotice] = useState("");
 
     async function save() {
         setBusy(true);
         setError("");
         setSaved(false);
         try {
-            if (apk) await uploadApk(projectId, apk);
-            // An empty package keeps whatever the APK defines; the server needs one of the two.
+            // The server reads the package from the app file; it wins over the typed one (owner 2026-12-11), and the person is told.
+            const up = apk ? await uploadApk(projectId, apk) : undefined;
+            const typed = pkg.trim();
+            const appPackage = up?.apkPackage ?? (typed || null);
             // The start options are sent only when they changed, so a save that does not touch them sends what it always sent.
             const startChanged = start.cleanStart !== (current?.cleanStart === true) || start.grantPermissions.join(",") !== (current?.grantPermissions ?? []).join(",");
             const startBody = startChanged ? { cleanStart: start.cleanStart || null, grantPermissions: start.grantPermissions.length ? start.grantPermissions : null } : {};
-            await api(`/projects/${projectId}/mobile-app`, { method: "PUT", body: { appPackage: pkg.trim() || null, iosBundleId: bundle.trim() || null, ...startBody } });
+            await api(`/projects/${projectId}/mobile-app`, { method: "PUT", body: { appPackage, iosBundleId: bundle.trim() || null, ...startBody } });
+            if (appPackage) setPkg(appPackage);
             setApk(null);
+            // Compared with what is typed here (the server compares with what was saved before).
+            setNotice(up?.apkPackage && typed && up.apkPackage !== typed ? `The app file is ${up.apkPackage}, not ${typed}, so the app package is now ${up.apkPackage}.` : "");
             setSaved(true);
             onSaved();
         } catch (e) {
@@ -58,7 +64,7 @@ export function MobileAppPanel({ projectId, current, mobile, onSaved, onClose }:
             <div className="field">
                 <label htmlFor="app-package">App package</label>
                 <input id="app-package" className="input" value={pkg} placeholder="com.android.settings" autoComplete="off" onChange={(e) => { setPkg(e.target.value); setSaved(false); }} />
-                <p className="t-meta">The app’s Android id, for an app that is already on the emulator (for example the built-in Settings app).</p>
+                <p className="t-meta">The app’s Android id, for an app that is already on the emulator (for example the built-in Settings app). With an app file, it is read from the file.</p>
             </div>
             <div className="field">
                 <label htmlFor="app-apk">App file (optional)</label>
@@ -74,7 +80,7 @@ export function MobileAppPanel({ projectId, current, mobile, onSaved, onClose }:
                 <p className="t-meta">For iOS tests: the id of an app already installed on the simulator. iOS tests run on a runner on a Mac with Xcode. The AI explores Android apps only; for an iPhone app, import tests.</p>
             </div>
             {error && <Callout tone="danger">{error}</Callout>}
-            {saved && <Callout tone="success">Saved. Mobile tests will use this app.</Callout>}
+            {saved && <Callout tone="success">Saved. Mobile tests will use this app.{notice && ` ${notice}`}</Callout>}
             <div className="row">
                 <Button variant="primary" loading={busy} disabled={busy || (!pkg.trim() && !bundle.trim() && !apk && !current?.apk)} onClick={save}>
                     Save

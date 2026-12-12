@@ -21,7 +21,7 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { EngineContext } from "../context.js";
 import { login } from "../discovery/auth.js";
 import { BrowserSession } from "../discovery/browser.js";
-import { crawl, type CrawlOptions, type CrawlResult } from "../discovery/crawler.js";
+import { crawl, DANGEROUS, type CrawlOptions, type CrawlResult } from "../discovery/crawler.js";
 import { isApiRequest } from "../discovery/network.js";
 import { ownAppHost } from "../../shared/app-host.js";
 import type { Step, TestSpec } from "../spec/schema.js";
@@ -135,13 +135,16 @@ async function accessAssert(page, base, spec) {
         const res = await p.goto(pageTarget.toString(), { waitUntil: "load", timeout: 30000 }).catch(() => null);
         await p.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => undefined);
         const status = res ? res.status() : 0;
-        const finalPath = new URL(p.url()).pathname;
         const hasPassword = (await p.locator("input[type=password]:visible").count()) > 0;
         const text = (await p.locator("body").innerText().catch(() => "")) || "";
-        const redirectedAway = finalPath !== cfg.path && /log-?in|sign-?in|auth|forbidden|denied|unauthori[sz]ed|\b40[13]\b/i.test(finalPath);
+        // Sent somewhere else (a server or in-app redirect): the page itself was not shown, whatever the other page says.
+        const redirectedAway = new URL(p.url()).pathname.replace(/\/$/, "") !== pageTarget.pathname.replace(/\/$/, "");
         const deniedText = /access denied|forbidden|not authori[sz]ed|insufficient permission|you (?:do not|don't) have (?:access|permission)/i.test(text);
-        const shown = text.toLowerCase().indexOf(String(cfg.marker).toLowerCase()) >= 0;
-        // A page that could not be loaded at all, an error status, a sign-in redirect/form, or no trace of the marker: not open.
+        // The marker is the page's heading as the survey recorded it (first h1-h3, else the title): judged there, not in any body text.
+        const headings = [...(await p.locator("h1, h2, h3").allInnerTexts().catch(() => [])), (await p.title().catch(() => "")) || ""];
+        const marker = String(cfg.marker).toLowerCase();
+        const shown = headings.some((h) => h.toLowerCase().indexOf(marker) >= 0);
+        // A page that could not be loaded at all, an error status, a redirect or sign-in form, or no heading with the marker: not open.
         if (status === 0 || status >= 400 || redirectedAway || hasPassword || deniedText || !shown) return;
         if (cfg.of) throw new Error(ACCESS_PREFIX + " 1 record may be open to another account\n- [" + cfg.sev + "] A signed-in “" + cfg.as + "” user can open " + cfg.path + " and see “" + cfg.marker + "”, which belongs to the “" + cfg.of + "” account (each account reaches its own records at addresses like " + cfg.pattern + "), so this is possible broken access control between accounts: check that one account cannot open another account's records");
         const who = cfg.as === "anonymous" ? "Anyone who is not signed in" : "A signed-in “" + cfg.as + "” user";
@@ -941,7 +944,7 @@ export async function surveyApiAccess(request: ApiRequester, apiBase: string, en
     const signedIn = roles.filter((r) => !r.apiToken && sessions?.has(r.name)).map((r) => r.name);
     if (withToken.length === 0 && signedIn.length === 0) return [];
     const rows: ApiAccessRow[] = [];
-    for (const ep of endpoints.filter((e) => e.method === "GET" && PRIVILEGED.test(e.path)).slice(0, maxEndpoints)) {
+    for (const ep of endpoints.filter((e) => e.method === "GET" && PRIVILEGED.test(e.path) && !DANGEROUS.test(e.called)).slice(0, maxEndpoints)) {
         const status: Record<string, number> = {};
         const viewers: Array<[string, ApiRequester, Record<string, string>]> = [
             ["anonymous", sessions?.get("anonymous") ?? request, {}],
@@ -1145,7 +1148,7 @@ export function listItems(body: unknown): Array<{ id: string; owner?: string }> 
  */
 export async function surveyApiLists(viewers: Array<{ name: string; request: ApiRequester; headers?: Record<string, string> }>, apiBase: string, endpoints: SurveyEndpoint[], maxLists = 6): Promise<ApiListRow[]> {
     if (viewers.length < 2) return [];
-    const gets = endpoints.filter((e) => e.method === "GET");
+    const gets = endpoints.filter((e) => e.method === "GET" && !DANGEROUS.test(e.called));
     const pairs = gets
         .flatMap((l) => {
             const d = !l.path.includes("{") && gets.find((e) => e.path.startsWith(`${l.path.replace(/\/$/, "")}/{`) && /^\/\{[^/{}]+\}$/.test(e.path.slice(l.path.replace(/\/$/, "").length)));

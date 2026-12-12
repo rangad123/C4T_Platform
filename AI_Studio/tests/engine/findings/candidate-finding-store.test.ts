@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { CANDIDATE_FINDING_LIMITS, CandidateFindingSchema, confidenceOf, findingFingerprint } from "../../../src/engine/explore/finding.js";
 import { CANDIDATE_FINDINGS_LIST_MAX, CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { Db } from "../../../src/platform/db/db.js";
+import { pastFindings } from "../../../src/platform/findings/past.js";
 
 const at = "2026-11-17T10:00:00.000Z";
 const FP = "a".repeat(64);
@@ -124,6 +125,25 @@ describe("CandidateFindingStore", () => {
         expect(again.finding.lastSeenAt > first.finding.lastSeenAt).toBe(true);
         expect(again.finding.finding.observed).toBe("Now 41.00");
         expect(await store.list("p1")).toHaveLength(1);
+    });
+
+    it("keeps the first test when a later run finds the finding again, and takes the new one once that test is deleted", async () => {
+        const { store, db } = setup();
+        db.run("INSERT INTO test_cases (id, project_id, suite_id, test_key, title, kind, type, priority, validation_status, framework, spec_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", "t2-p1", "p1", "s-p1", "EXP-014", "Cart total", "web", "functional", "high", "NEEDS_REVIEW", "playwright", "{}", at, at);
+        const first = await store.upsert({ projectId: "p1", jobId: "j1-p1", testId: "t-p1", finding: finding() });
+        await store.upsert({ projectId: "p1", jobId: "j2-p1", testId: "t2-p1", finding: finding() });
+        expect((await store.get("p1", first.finding.id))!.testId).toBe("t-p1");
+        db.run("DELETE FROM test_cases WHERE id = ?", "t-p1");
+        await store.upsert({ projectId: "p1", jobId: "j2-p1", testId: "t2-p1", finding: finding() });
+        expect((await store.get("p1", first.finding.id))!.testId).toBe("t2-p1");
+    });
+
+    it("names a past finding by the request that failed, in exploration's \"answered\" form too, without its query", async () => {
+        const { store, db } = setup();
+        await store.upsert({ projectId: "p1", finding: finding({ evidence: { screenshots: [], requests: ["GET /api/products answered 200", "GET /api/search?q=mug answered 200", "POST /api/pay answered 500: {\"error\":\"x\"}", "PUT /api/cart answered HTTP 502"], console: [] } }) });
+        const [past] = await pastFindings(db.sql, { getTest: () => undefined } as never, "p1");
+        // "answered HTTP 502" is the browser session's own form (discovery/browser.ts).
+        expect(past!.endpoints).toEqual(["POST /api/pay", "PUT /api/cart"]);
     });
 
     it("lists at most CANDIDATE_FINDINGS_LIST_MAX findings, newest seen first, and a smaller limit when asked (CP2 L-6)", async () => {

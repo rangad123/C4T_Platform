@@ -134,6 +134,18 @@ describe("step normalisation", () => {
         expect(REC_LIMITS.maxSteps).toBe(300);
     });
 
+    it("a long text check keeps a part the text contains, and a value the test types or checks is kept whole", () => {
+        const sentence = "Your order has been placed and a confirmation has been sent to your email address. It will arrive in three to five working days.";
+        expect(sentence.length).toBeGreaterThan(120);
+        const text = capStep(step("assert", { assert: { check: "text", expected: sentence } })).assert!.expected as string;
+        expect(text.length).toBeGreaterThan(80);
+        expect(sentence.includes(text)).toBe(true);
+        const typed = "x".repeat(600);
+        expect(capStep(step("fill", { locator: loc("A"), value: typed })).value).toBe(typed);
+        const held = "y".repeat(250);
+        expect(capStep(step("assert", { assert: { check: "value", expected: held } })).assert!.expected).toBe(held);
+    });
+
     it("a recording of only a goto cannot be saved", () => {
         expect(hasSavableSteps(pushStep([], step("goto", { url: "http://x/" })).steps)).toBe(false);
         expect(hasSavableSteps(pushStep([], step("click", { locator: loc("A") })).steps)).toBe(true);

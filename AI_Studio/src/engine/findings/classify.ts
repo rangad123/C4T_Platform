@@ -37,7 +37,7 @@ export interface Classification {
 
 const NETWORK = /net::ERR_|\bENOTFOUND\b|\bEAI_AGAIN\b|\bECONNREFUSED\b|\bECONNRESET\b|\bETIMEDOUT\b|getaddrinfo|\bDNS\b|\bTLS\b|\bSSL\b|certificate/i;
 const INFRASTRUCTURE = /browser has (?:been )?(?:closed|disconnected)|Target (?:page, context or browser|closed)|page crashed|out of memory|\bENOSPC\b|runner (?:lost|stopped|went away)/i;
-const ENVIRONMENT = /could not sign in|sign-in (?:failed|was refused)|missing (?:run )?secret|environment variable|is not configured|no test account/i;
+const ENVIRONMENT = /could not sign in|sign-in (?:failed|was refused)|missing (?:run )?secret|environment variable|is not configured|no test account|no test mailbox is available|saved sign-in (?:has run out|no longer works)/i;
 
 type Cause = Exclude<FindingClass, "app_defect" | "incorrect_expectation" | "flaky" | "unsupported"> | "app";
 
@@ -67,10 +67,19 @@ const CAUSE_WORDS: Record<Cause, string> = {
 };
 
 const norm = (s: string | undefined) => (s ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-/** The same failure: the same step, check, target and expected value; with none of them known, the same first error line. */
+/**
+ * What the page showed: Playwright's "Received …:" line (adapters.ts headlineOf reads the same), with every number as # so a run's own
+ * unique values ("Ravi Turing 1795…") still match while "Loading…" and "$18.00" do not.
+ */
+const received = (a: Attempt) => norm(a.error?.split("\n").map((l) => /^\s*Received(?: [a-z]+)?:\s*(.+)$/.exec(l)?.[1]).find(Boolean)).replace(/\d+/g, "#");
+/**
+ * The same failure: the same step, check, target and expected value and, for a check of a value, what the page showed (owner 2026-12-11:
+ * "Loading…" after the wait is not the wrong total); with none of them known, the same first error line.
+ */
 const failureKey = (a: Attempt) => {
     const key = [a.failedStep ?? "", norm(a.check), norm(a.target), norm(a.value)].join("|");
-    return key === "|||" ? `error:${norm(a.error?.split("\n")[0])}` : key;
+    if (key === "|||") return `error:${norm(a.error?.split("\n")[0])}`;
+    return a.value ? `${key}|${received(a)}` : key;
 };
 
 const decided = (c: FindingClass, reason: string, reproduced: Classification["reproduced"]): Classification => ({ class: c, candidates: [c], reason, reproduced });

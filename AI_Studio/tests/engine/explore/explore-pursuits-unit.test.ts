@@ -10,7 +10,9 @@
 import { describe, expect, it } from "vitest";
 import { runExploration } from "../../../src/engine/explore/loop.js";
 import { LEVEL_SETTINGS } from "../../../src/engine/levels.js";
-import { endedPursuit, ExplorationStopped, ObjectiveLimitReached, objectivePursuits, sessionBudgets } from "../../../src/engine/orchestrator.js";
+import { endedPursuit, ExplorationStopped, OPERATOR_NOT_APPLIED, ObjectiveLimitReached, objectivePursuits, sessionBudgets, unsavedPursuit } from "../../../src/engine/orchestrator.js";
+import type { Step } from "../../../src/engine/spec/schema.js";
+import type { AuthorOutcome } from "../../../src/engine/web/author.js";
 import { c1eKnowledge } from "../../fixtures/bench-shop-c1e.js";
 
 describe("the session's pursuit budget", () => {
@@ -124,5 +126,53 @@ describe("a pursuit ended by its own limit", () => {
         expect(endedPursuit(new ExplorationStopped("The session stopped (tokens)."), false)).toEqual({ status: "completed", result: { ended: "The session stopped (tokens)." } });
         expect(endedPursuit(new Error("boom"), true)).toEqual({ status: "completed", result: { ended: "The exploration ended this pursuit." } });
         expect(endedPursuit(new Error("boom"), false)).toBeUndefined();
+    });
+});
+
+describe("a pursuit whose test is not kept", () => {
+    const nav = (url: string): Step => ({ action: "navigate", url, description: `Open ${url}` });
+    const click = (name: string): Step => ({ action: "click", locator: { by: "role", role: "button", value: name }, description: `Click ${name}` });
+    const fill = (label: string, value: string): Step => ({ action: "fill", locator: { by: "label", value: label }, value, description: `Fill ${label}` });
+    const assertText = (t: string, source?: string): Step => ({ action: "assert", check: "visible", locator: { by: "text", value: t }, ...(source ? { source } : {}) }) as Step;
+    const blocked = (explanation: string): AuthorOutcome => ({ status: "blocked", steps: [nav("/checkout")], testData: {}, explanation });
+    const pursuit = (operator: "as_stated" | "repeat" | "back" | "invalid_input", check: { values?: string[] } = {}) => ({ operator, check });
+
+    it("is not finished when the writer gave up before testing, so coverage and the next session do not count it as explored", () => {
+        for (const why of [
+            "Step budget exhausted before finishing",
+            "Could not open /checkout: net::ERR_CONNECTION_REFUSED",
+            "Authoring finished without recording any assertion on the expected outcome",
+            "The Pay button is missing",
+            "The test writer stopped before finishing the test",
+        ]) {
+            expect(unsavedPursuit(blocked(why), pursuit("as_stated"), false)).toEqual({ status: "writer_stopped", reason: why, result: { authoring: "blocked", ended: why } });
+        }
+    });
+
+    it("is done when the reviews judged its defect not a real bug, or when the loop ended it", () => {
+        expect(unsavedPursuit(blocked("Not reported as a bug (2 of 3 reviews said it is not a real application bug): the total is wrong"), pursuit("as_stated"), false)?.status).toBe("completed");
+        expect(unsavedPursuit(blocked("Step budget exhausted before finishing"), pursuit("as_stated"), true)?.status).toBe("completed");
+    });
+
+    it("a passing test that does not apply its operator is not finished; one that does is kept", () => {
+        const once = [nav("/items/new"), fill("Name", "Mug"), click("Create"), assertText("Item created")];
+        const complete = (steps: Step[], addresses?: string[]): AuthorOutcome => ({ status: "complete", steps, testData: {}, explanation: "", ...(addresses ? { addresses } : {}) });
+        expect(unsavedPursuit(complete(once), pursuit("repeat"), false)).toEqual({ status: "writer_stopped", reason: OPERATOR_NOT_APPLIED, result: { applied: false, authoring: "complete" } });
+        expect(unsavedPursuit(complete([...once, ...once]), pursuit("repeat"), false)).toBeUndefined();
+        // Back by a click that moved the page: the writer's addresses show it.
+        const back = [nav("/cart"), click("Checkout"), nav("/cart"), assertText("Cart")];
+        expect(unsavedPursuit(complete(back, ["/cart", "/checkout", "/cart", "/cart"]), pursuit("back"), false)).toBeUndefined();
+    });
+
+    it("a defect is kept whatever the operator check says: a bug found before the operator's step is still a bug", () => {
+        const steps = [nav("/items/new"), fill("Name", "Mug"), click("Create"), assertText("Item created", "expected:1"), nav("/items/new"), fill("Name", "Mug"), assertText("Item created", "expected:1")];
+        const defect: AuthorOutcome = { status: "defect", steps, testData: {}, explanation: "The form already shows an error", capture: "captured" };
+        expect(unsavedPursuit(defect, pursuit("repeat"), false)).toBeUndefined();
+    });
+
+    it("an input operator's defect without one of its values typed is not kept: its expected results are about those values", () => {
+        const steps = [nav("/order"), fill("Quantity", "5"), click("Order"), assertText("Quantity must be between 1 and 10", "expected:1")];
+        const defect: AuthorOutcome = { status: "defect", steps, testData: {}, explanation: "", capture: "captured" };
+        expect(unsavedPursuit(defect, pursuit("invalid_input", { values: ["0"] }), false)).toMatchObject({ status: "writer_stopped", reason: OPERATOR_NOT_APPLIED });
     });
 });

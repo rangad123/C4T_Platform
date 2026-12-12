@@ -3,7 +3,8 @@
  * platform (Fastify inject, a real database, a stand-in Crowd4Test sign-in on port 7693; no model, no browser):
  *   - the Test cases sheet maps to test cases: Type and Priority without regard to case, Steps only on Manual rows (an Automated row's Steps
  *     are ignored and counted), preconditions, expected result, page and the workbook's ID kept, Requirement matched to a REQ-n reference;
- *   - a case already here is left out: the same workbook ID, or the same title on the same page;
+ *   - a case already here is left out: the same title with the same workbook ID (or the case's own TC-nnn), or on the same page;
+ *   - the Requirement cell links a case to a requirement of that reference and title (`REQ-1: title`), or by reference alone (earlier workbooks);
  *   - the project's 5,000-case limit (FX15) refuses the whole file with how many would fit; a damaged or wrong file is a 400 sentence; nothing saved;
  *   - only people who may write test cases import, and another organisation's project is a 404;
  *   - JSON export and import keep the new fields;
@@ -30,7 +31,7 @@ import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import type { CaseOutcome, CaseOutcomeCase } from "../../../src/platform/cases/outcome-types.js";
 import { buildBackup, restoreBackup } from "../../../src/platform/retention/backup.js";
 import { ManualCaseStore } from "../../../src/platform/cases/manual-case-store.js";
-import { buildCaseWorkbook } from "../../../src/platform/cases/workbook.js";
+import { buildCaseWorkbook, requirementCell } from "../../../src/platform/cases/workbook.js";
 import { createDatabaseAtVersion, Db, knownSchemaVersion } from "../../../src/platform/db/db.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { buildXlsx } from "../../../src/shared/xlsx.js";
@@ -180,14 +181,14 @@ describe("POST /api/projects/:id/manual-cases/import with format xlsx", () => {
         expect(JSON.stringify(reqView.body)).toContain(saved[0].id);
     });
 
-    it("leaves out a case already here: the same workbook ID (even with a changed title), or the same title on the same page", async () => {
+    it("leaves out a case already here: the same title with the same workbook ID, or on the same page", async () => {
         const pid = await project("t-cora", "Again code");
         const first = await importXlsx(pid, handMade([["Sign in", "Automated", "high", "TC-001", "/login", "", "", "", ""]]));
         expect(first.body).toMatchObject({ created: 1, duplicates: 0 });
         const again = await importXlsx(
             pid,
             handMade([
-                ["Sign in again, renamed", "Automated", "high", "tc-001", "/login", "", "", "", ""], // same ID
+                ["Sign in", "Automated", "high", "tc-001", "/elsewhere", "", "", "", ""], // same ID and title
                 ["Sign in", "Manual", "low", "TC-009", "/login", "", "", "", ""], // same title and page
                 ["Sign in", "Automated", "high", "TC-010", "/other", "", "", "", ""], // same title, another page: new
             ]),
@@ -201,6 +202,67 @@ describe("POST /api/projects/:id/manual-cases/import with format xlsx", () => {
         // The whole file again: nothing new, and not refused.
         const third = await importXlsx(pid, handMade([["Sign in", "Automated", "high", "TC-001", "/login", "", "", "", ""]]));
         expect(third).toMatchObject({ status: 200, body: { created: 0, duplicates: 1, total: 2 } });
+    });
+
+    it("takes another workbook's cases although its IDs are taken, and two cases of one title for two requirements", async () => {
+        const pid = await project("t-cora", "Two books code");
+        const a = [
+            ["Pay by card", "Automated", "high", "TC-001", "", "", "", "", ""],
+            ["Pay by voucher", "Automated", "high", "TC-002", "", "", "", "", ""],
+            ["Pay twice", "Automated", "high", "TC-003", "", "", "", "", ""],
+        ];
+        const b = [
+            ["Search by name", "Automated", "high", "TC-001", "", "", "", "", ""],
+            ["Search by price", "Automated", "high", "TC-002", "", "", "", "", ""],
+            ["Search with no results", "Automated", "high", "TC-003", "", "", "", "", ""],
+        ];
+        expect((await importXlsx(pid, handMade(a))).body).toMatchObject({ created: 3, duplicates: 0 });
+        expect((await importXlsx(pid, handMade(b))).body).toMatchObject({ created: 3, duplicates: 0, total: 6 });
+
+        const tcg = buildCaseWorkbook(
+            outcome([
+                tc({ id: "TC-001", title: "Verify the error message for an empty field", page: "", requirement: "REQ-1" }),
+                tc({ id: "TC-002", title: "Verify the error message for an empty field", page: "", requirement: "REQ-2" }),
+            ]),
+        );
+        expect((await importXlsx(pid, tcg)).body).toMatchObject({ created: 2, duplicates: 0, total: 8 });
+    });
+
+    it("adds nothing when a project's own download is imported back, whatever the cases' areas", async () => {
+        const pid = await project("t-cora", "Round trip code");
+        expect((await cora("POST", `/api/projects/${pid}/manual-cases`, { title: "Pay by card", area: "Checkout", steps: [{ action: "Pay", expected: "Paid" }] })).status).toBe(201);
+        await importXlsx(pid, handMade([["Sign in", "Automated", "high", "TC-050", "/login", "", "", "", ""]]));
+        const wb = await app.inject({ method: "GET", url: `/api/projects/${pid}/manual-cases/export?format=xlsx`, headers: { cookie: "c4t_access=t-cora" } });
+        expect(wb.statusCode).toBe(200);
+        expect((await importXlsx(pid, new Uint8Array(wb.rawPayload))).body).toMatchObject({ created: 0, duplicates: 2, total: 2 });
+    });
+
+    it("links a case to the requirement its Requirement cell names only when the title matches too", async () => {
+        const pid = await project("t-cora", "Numbering code");
+        const req = async (ref: string, title: string) => (await cora("POST", `/api/projects/${pid}/requirements`, { ref, title })).body.id as string;
+        const card = await req("REQ-1", "Pay by card");
+        const voucher = await req("REQ-2", "Pay by voucher");
+        const r = await importXlsx(
+            pid,
+            handMade([
+                ["Reset by email", "Manual", "", "TC-001", "", "", "", "", "REQ-1: Reset the password"],
+                ["Pay both ways", "Manual", "", "TC-002", "", "", "", "", "REQ-1: pay by  CARD\nREQ-2: Pay by voucher"],
+                // An earlier version's cell: references alone.
+                ["Pay either way", "Manual", "", "TC-003", "", "", "", "", "REQ-1, REQ-2"],
+            ]),
+        );
+        expect(r.body).toMatchObject({ created: 3, skipped: [] });
+        const [reset, both, either] = await casesOf(pid);
+        expect(reset).toMatchObject({ requirementId: null, requirement: "REQ-1: Reset the password" });
+        expect(both.requirementId).toBe(card);
+        expect(either.requirementId).toBe(card);
+        const linked = async (rid: string) => (await cora("GET", `/api/projects/${pid}/requirements/${rid}`)).body.tests.map((t: any) => t.id).sort();
+        expect(await linked(card)).toEqual([both.id, either.id].sort());
+        expect(await linked(voucher)).toEqual([both.id, either.id].sort());
+        // The download writes each reference with its title, one per line; free text stays as written.
+        const titles = new Map([["REQ-1", "Pay by card"], ["REQ-2", "Pay by voucher"]]);
+        expect(requirementCell("REQ-1, req-2", titles)).toBe("REQ-1: Pay by card\nreq-2: Pay by voucher");
+        expect(requirementCell("The cart is readable", titles)).toBe("The cart is readable");
     });
 
     it("keeps the steps of Automated rows as of Manual ones, numbered or not (owner decision 2026-11-26)", async () => {
@@ -333,7 +395,7 @@ describe("GET /api/projects/:id/manual-cases/export?format=xlsx (FX16)", () => {
         const handWritten = original.find((c) => c.title.startsWith("=HYPERLINK"))!;
         expect((await cora("PUT", `/api/projects/${from}/manual-cases/${handWritten.id}`, { title: handWritten.title, steps: handWritten.steps, requirementId: req.body.id })).status).toBe(200);
         const linked = readTable(new Uint8Array((await download(from)).rawPayload), "Test cases", { columns: ["ID", "Requirement"], required: ["ID"] });
-        expect(linked.find((t) => t.values.ID === handWritten.ref)?.values.Requirement).toBe("REQ-5");
+        expect(linked.find((t) => t.values.ID === handWritten.ref)?.values.Requirement).toBe("REQ-5: Links are safe");
     });
 
     it("is allowed and refused exactly as the JSON export is", async () => {

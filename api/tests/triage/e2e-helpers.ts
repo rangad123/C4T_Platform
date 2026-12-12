@@ -430,18 +430,19 @@ export const INCOMPLETE: BugBody = {
 
 /**
  * Tester submits through the real route, then triage is started as it is when
- * someone clicks Triage (here for the project's manager). Returns the bug id.
+ * someone clicks Triage (here a platform admin, so the project's manager hears
+ * about the run: nobody is told about a run they started). Returns the bug id.
  */
 export async function submitBug(client: Client, projectId: string, body: BugBody): Promise<string> {
   const res = await client.post('/v1/bugs', { projectId, ...body })
   if (res.status !== 201) throw new Error(`POST /v1/bugs ${res.status} ${JSON.stringify(res.body)}`)
   const bugId = res.body.data.id as string
-  const manager = await prisma.managerAssignment.findFirst({
-    where: { projectId },
-    orderBy: { assignedAt: 'asc' },
-    select: { managerId: true },
+  const admin = await prisma.user.findFirstOrThrow({
+    where: { role: 'ADMIN', deletedAt: null },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true },
   })
   const { scheduleRun } = await import('../../src/modules/triage/lifecycle/index.js')
-  await scheduleRun('INGEST', { projectId, bugId, requestedById: manager?.managerId })
+  await scheduleRun('INGEST', { projectId, bugId, requestedById: admin.id })
   return bugId
 }

@@ -312,10 +312,10 @@ export async function validateBatch(
 
         let outcome: FinishedOutcome | undefined;
         if (isMissingBaseline(run)) {
-            // First visual run: Playwright just wrote the baselines. Keep them, then re-run once against
-            // them — a page that differs between two consecutive loads cannot be baselined reliably.
+            // First visual run: Playwright just wrote the baselines. Re-run once against them, and store them only when that passes:
+            // a page that differs between two consecutive loads cannot be baselined, and a stored unstable picture would make the
+            // next run report a visual change nobody approved.
             const fresh = run.newBaselines!;
-            await hooks.onNewBaselines?.(t, fresh);
             t.baselines = [...(t.baselines ?? []), ...fresh];
             ctx.emit({ stage: "validation", kind: "baseline_captured", message: `${t.spec.testId}: captured ${fresh.length} baseline screenshot(s); checking stability` });
             attempt++;
@@ -325,6 +325,7 @@ export async function validateBatch(
                 await hooks.onAttempt(t, attempt, script, run);
                 logRun(ctx, t.spec, run, attempt);
             } else outcome = cancelledOutcome(t, script, run, attempt);
+            if (!outcome && run.status === "passed") await hooks.onNewBaselines?.(t, fresh);
             if (!outcome && run.status !== "passed") {
                 const unstable = visualFinding(t.spec, run);
                 outcome = {

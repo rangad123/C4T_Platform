@@ -3,7 +3,8 @@ import { ManualCaseInputSchema, MAX_CASES, MAX_NAME, MAX_NOTE, ResultInputSchema
 import { casesToJson, CSV_REPLACED, ManualImportError, parseJsonCases } from "../../engine/manual/cases-json.js";
 import { casesFromWorkbook } from "../../engine/manual/workbook-import.js";
 import { XLSX_MAX_BYTES, XlsxReadError } from "../../engine/manual/xlsx-read.js";
-import { manualCaseWorkbook } from "./workbook.js";
+import type { ManualCaseInput } from "../../engine/manual/cases.js";
+import { manualCaseWorkbook, requirementsInCell } from "./workbook.js";
 import { HttpError } from "../http/http-error.js";
 import { buildManualIssueDraft } from "../issues/manual.js";
 import { TrackerError } from "../issues/http.js";
@@ -137,14 +138,30 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
         const pid = projectId(req);
         assertTestingProject(ctx.project(pid));
         const body = ImportBody.parse(req.body);
-        let parsed;
+        // `covers`: the requirements of this project the case covers; it comes from the first.
+        let parsed: { cases: Array<ManualCaseInput & { covers?: string[] }>; skipped: Array<{ row: number; reason: string }> };
         try {
             if (body.format === "xlsx") {
                 const wb = casesFromWorkbook(workbookBytes(body.content));
-                // The Requirement cell names a requirement of this project by its reference (REQ-3): the case then comes from it. Otherwise
-                // the text is kept as written.
-                const byRef = new Map((await requirements.list(pid)).map((r) => [refKey(r.ref), r.id]));
-                parsed = { cases: wb.cases.map(({ requirementRef, ...c }) => ({ ...c, requirementId: (requirementRef && byRef.get(refKey(requirementRef))) || undefined })), skipped: wb.skipped };
+                // The Requirement cell's `REQ-3: title` names this project's REQ-3 only when the titles match (another project numbers its
+                // requirements its own way); a reference alone (earlier workbooks) names it by the reference. The text is kept as written.
+                const byRef = new Map((await requirements.list(pid)).map((r) => [refKey(r.ref), r]));
+                const words = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+                const covers = (cell: string) => [
+                    ...new Set(
+                        requirementsInCell(cell).flatMap(({ ref, title }) => {
+                            const r = byRef.get(refKey(ref));
+                            return r && (!title || words(r.title) === words(title)) ? [r.id] : [];
+                        }),
+                    ),
+                ];
+                parsed = {
+                    cases: wb.cases.map(({ requirementRef, ...c }) => {
+                        const ids = covers(requirementRef);
+                        return { ...c, requirementId: ids[0], covers: ids };
+                    }),
+                    skipped: wb.skipped,
+                };
             } else {
                 // CSV was replaced by the workbook (owner 2026-11-20). Text without a format that is not JSON is what a CSV file used to be.
                 if (body.format === "csv" || (body.format === undefined && typeof body.content === "string" && !/^\s*[[{]/.test(body.content.replace(/^\uFEFF/, ""))))
@@ -171,7 +188,7 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
             }
             throw e;
         }
-        for (const c of r.created) await linkRequirement(pid, c);
+        for (const c of r.created) for (const rid of c.input.covers ?? []) await requirements.link(pid, rid, { automated: [], manual: [c.id] });
         return reply.code(r.created.length ? 201 : 200).send({ created: r.created.length, duplicates: r.duplicates, skipped: parsed.skipped, total: store.countCases(pid) });
     });
 
@@ -183,7 +200,7 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
         const base = `manual-cases-${slug(String(ctx.project(pid).name))}`;
         if (format === "csv") throw new HttpError(410, `${CSV_REPLACED} Export the test cases as JSON instead.`);
         // The workbook is named as a Test Case Generation project's download is: "<project name> test cases.xlsx" (F3 L7).
-        if (format === "xlsx") return reply.header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").header("content-disposition", workbookDisposition(String(ctx.project(pid).name ?? ""))).send(Buffer.from(manualCaseWorkbook(cases, new Map((await requirements.list(pid)).map((r) => [r.id, r.ref])))));
+        if (format === "xlsx") return reply.header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").header("content-disposition", workbookDisposition(String(ctx.project(pid).name ?? ""))).send(Buffer.from(manualCaseWorkbook(cases, new Map((await requirements.list(pid)).map((r) => [r.id, r])))));
         return reply.header("content-type", "application/json; charset=utf-8").header("content-disposition", `attachment; filename="${base}.json"`).send(casesToJson(cases));
     });
 
@@ -195,12 +212,16 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
     app.put("/api/projects/:id/manual-cases/:cid", async (req) => {
         const pid = projectId(req);
         const { cid } = req.params as { cid: string };
-        getCase(pid, cid);
+        const before = getCase(pid, cid);
         const input = ManualCaseInputSchema.parse(req.body);
         checkLinked(pid, input.linkedTestIds);
         await checkRequirement(pid, input.requirementId);
         const saved = store.updateCase(pid, cid, input)!;
-        await linkRequirement(pid, saved);
+        // Moving or clearing the case's requirement drops the old link; an unchanged one is not linked again, so an Unlink stays.
+        if (saved.requirementId !== before.requirementId) {
+            if (before.requirementId) await requirements.unlink(pid, before.requirementId, cid);
+            await linkRequirement(pid, saved);
+        }
         return saved;
     });
 

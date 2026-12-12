@@ -720,9 +720,9 @@ describe('Phase 5 scenarios', () => {
           .post(`/v1/test-cases/${tc.id}/reports`, { result: 'FAIL', linkedBugId: a })
           .expect(201)
 
-        // 2. The AI analyses it on submission (the PM's key, scripted here).
+        // 2. The AI analyses it on submission (the key of the person who started triage, scripted here).
         expect((await analyseRunOf(issueId)).status).toBe('DONE')
-        expect(ai.calls.some((x) => x.task === 'analyse' && x.userId === w.pm.id)).toBe(true)
+        expect(ai.calls.some((x) => x.task === 'analyse' && x.userId === w.admin.id)).toBe(true)
 
         // 3. A duplicate is detected: same facts, other words, attached automatically.
         const b = await submitBug(c.tester2, w.projectA.id, tagged(UPI_500.sameDifferentWords, tag))

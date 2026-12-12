@@ -6,6 +6,7 @@ import {
 } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { NotFoundError } from '../../../lib/errors.js'
+import { BARE_STATUS } from '../match/score.js'
 import {
   recommendationValueSchemas,
   type EvidenceRef,
@@ -383,8 +384,11 @@ export async function loadSharedCauseEdges(
           add(list[i]!, list[j]!, { reason, detail: g.shown, likelySame: false })
     }
   }
+  // A bare HTTP status ("http 500") is shared by unrelated bugs, so it is no shared cause.
   pairUp(
-    memberships.map((m) => ({ issueId: m.issueId, value: m.bug.triageProfile?.errorSignature })),
+    memberships
+      .map((m) => ({ issueId: m.issueId, value: m.bug.triageProfile?.errorSignature }))
+      .filter((v) => !BARE_STATUS.test(v.value ?? '')),
     'errorSignature',
   )
   pairUp(

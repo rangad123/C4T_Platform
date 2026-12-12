@@ -165,6 +165,16 @@ describe("POST /api/projects/:id/findings/:fid/transition", () => {
         expect(h.at(-2)).toMatchObject({ by: "person", to: "not_a_bug", reason: "The page states the old price on purpose." });
     });
 
+    it("scores the severity again on each confirmation: new attempts with a server error make it high", async () => {
+        const id = await add(A, "rescored");
+        const attempts = [1, 2].map(() => ({ outcome: "failed", failedStep: 2, check: "text", target: "Total", requests: [{ method: "POST", path: "/api/pay", status: 500, own: true }] }));
+        await store.transition(A.projectId, id, { to: "verification_pending", by: "engine" });
+        // Stored at medium by an earlier confirmation, before the server error showed.
+        await store.transition(A.projectId, id, { to: "reproduced", by: "engine", set: { severity: "medium", attempts, confidence: { confidence: "high", factors: [] } as any } });
+        expect((await move(A, id, { action: "confirm" })).status).toBe(200);
+        expect((await store.get(A.projectId, id))!.severity).toBe("high");
+    });
+
     it("refuses a move the lifecycle refuses with its sentence", async () => {
         const id = await add(A, "refused");
         const r = await move(A, id, { action: "confirm" });

@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
+import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { captchaMessage, CAPTCHA_FINDING_START } from "../../../src/engine/auth/captcha.js";
 import { captchaFinding } from "../../../src/engine/auth/captcha-run.js";
@@ -15,14 +16,16 @@ import { EMAIL_HELPER_SOURCE, NO_MAILBOX_MESSAGE } from "../../../src/engine/aut
 import { answerFrom, extractCode, extractLink, mailFromFields, parseRawMail, type MailMessage } from "../../../src/engine/auth/mail.js";
 import { startMailRpc } from "../../../src/engine/auth/mail-rpc.js";
 import { prepareRunExtras, SESSION_LINE, withSessionLine } from "../../../src/engine/auth/run-session.js";
-import { cookieMatchesHost, parseStorageState, secretValuesOf, sessionExpiry, type StorageState } from "../../../src/engine/auth/storage-state.js";
+import { cookieMatchesHost, judgeSignedIn, parseStorageState, secretValuesOf, sessionExpiry, type StorageState } from "../../../src/engine/auth/storage-state.js";
 import { checkSpecInput } from "../../../src/engine/builder/index.js";
+import type { EngineContext } from "../../../src/engine/context.js";
+import type { ExecutionBatch, ExecutionEnv, ExecutionOptions, ScriptExecutor } from "../../../src/engine/frameworks/types.js";
 import { readStepLine } from "../../../src/engine/dsl/parser.js";
 import { printStep } from "../../../src/engine/dsl/printer.js";
 import { playwrightGenerator } from "../../../src/engine/generators/playwright.js";
 import { describeStep, TestSpecSchema, type Step } from "../../../src/engine/spec/schema.js";
 import { Db } from "../../../src/platform/db/db.js";
-import { signInAgainMessage, signsInByItself } from "../../../src/platform/environments/hard-signin-service.js";
+import { prepareJobSignIn, signInAgainMessage, signsInByItself } from "../../../src/platform/environments/hard-signin-service.js";
 import { imapNewest, imapSinceDate, parseInternalDate, plainImapProblem, testImap } from "../../../src/platform/mailbox/imap.js";
 import { mailSourceFor } from "../../../src/platform/mailbox/feed.js";
 import { Repo } from "../../../src/platform/repo.js";
@@ -200,6 +203,81 @@ describe("saved sessions and forwarded mail at rest", () => {
     });
 });
 
+// ── before a job runs ───────────────────────────────────────────────────────
+describe("a job's saved sign-in and mailbox", () => {
+    const db = new Db(path.join(tmp, "job.sqlite"));
+    const secrets = new SecretBox(tmp, "x".repeat(32));
+    const repo = new Repo(db, secrets);
+    repo.ensureDefaultUser();
+    const store = new SessionStore(db, secrets);
+    const config = { dataDir: tmp, SECRET_KEY: "x".repeat(32) };
+    afterAll(() => db.close());
+    const day = 24 * 60 * 60;
+    const now = () => Math.floor(Date.now() / 1000);
+    const cookie = (name: string, expires: number) => ({ name, value: `v-${name}-123456`, domain: "localhost", path: "/", expires, httpOnly: true, secure: false, sameSite: "Lax" as const });
+    const job = () => {
+        const events: Array<{ kind: string; message: string }> = [];
+        const ctx = { emit: (e: { kind: string; message: string }) => events.push(e) } as unknown as EngineContext;
+        let launched = 0;
+        // A browser whose check page cannot open: the check is "unreachable", so the run goes ahead (no real browser in the fast tier).
+        const launch = async () => {
+            launched++;
+            return { newContext: async () => ({ newPage: async () => Promise.reject(new Error("no page here")), close: async () => undefined }), close: async () => undefined } as unknown as Browser;
+        };
+        return { ctx, events, launch, launched: () => launched };
+    };
+
+    it("takes the latest session cookie's date and ignores third-party cookies on the app's domain", () => {
+        const state = { cookies: [cookie("session_id", now() + 30 * day), cookie("__stripe_sid", now() + 1800), cookie("_hjSession_123456", now() + 1800), cookie("access_token", now() + 1800), cookie("ajs_user_id", now() + 365 * day)], origins: [] };
+        expect(sessionExpiry(state, ORIGIN)!.getTime()).toBe((now() + 30 * day) * 1000);
+    });
+
+    it("checks a session whose cookie date has passed instead of stopping the run, and a later passed check outranks the date", async () => {
+        const projectId = String(repo.createProject({ name: "Old date" }).id);
+        store.saveSession(projectId, "main", { state: { cookies: [cookie("session_id", now() + 30 * day), cookie("sid", now() - 60)], origins: [] }, appUrl: ORIGIN, checkUrl: `${ORIGIN}/dashboard`, how: "file" });
+        // A row saved before the latest-date rule kept the earliest date.
+        db.run("UPDATE saved_sessions SET expires_at = ? WHERE project_id = ?", new Date(Date.now() - 60_000).toISOString(), projectId);
+        const j = job();
+        const out = await prepareJobSignIn(j.ctx, db, config, projectId, ORIGIN, { launch: j.launch });
+        expect(out.stop).toBeUndefined();
+        expect(j.launched()).toBe(1);
+        expect(out.savedSession).toBeDefined();
+        expect(store.publicSession(projectId, "main")!.state).toBe("expired");
+        store.recordCheck(projectId, "main", true, "The page /dashboard opened without asking to sign in.");
+        expect(store.publicSession(projectId, "main")!.state).toBe("ok");
+    });
+
+    it("says so when the saved sign-in is for another address, or cannot be read, and the run starts signed out", async () => {
+        const projectId = String(repo.createProject({ name: "Moved" }).id);
+        store.saveSession(projectId, "main", { state: STATE, appUrl: ORIGIN, checkUrl: `${ORIGIN}/dashboard`, how: "file" });
+        const j = job();
+        const out = await prepareJobSignIn(j.ctx, db, config, projectId, "https://www.shop.test/", { launch: j.launch });
+        expect(out).toEqual({});
+        expect(j.launched()).toBe(0);
+        expect(j.events.find((e) => e.kind === "sign_in_not_used")?.message).toBe(`The saved sign-in is for ${ORIGIN}; this run tests https://www.shop.test, so it starts signed out. Sign in again for the new address in Settings → Sign-in.`);
+        db.run("UPDATE saved_sessions SET state_enc = ? WHERE project_id = ?", "not-encrypted", projectId);
+        const k = job();
+        await prepareJobSignIn(k.ctx, db, config, projectId, ORIGIN, { launch: k.launch });
+        expect(k.events.find((e) => e.kind === "sign_in_not_used")?.message).toMatch(/could not be read .* starts signed out/);
+    });
+
+    it("gives an environment run the test mailbox but never the saved sign-in", async () => {
+        const projectId = String(repo.createProject({ name: "Env mail" }).id);
+        store.saveSession(projectId, "main", { state: STATE, appUrl: ORIGIN, checkUrl: `${ORIGIN}/dashboard`, how: "file" });
+        store.setMailbox(projectId, { kind: "inbound" });
+        const seen: Array<{ opts: ExecutionOptions; env: ExecutionEnv }> = [];
+        const inner: ScriptExecutor = { name: "fake", execute: async (_a, _b, env, opts) => (seen.push({ env, opts }), []) };
+        const j = job();
+        j.ctx.executor = inner;
+        const out = await prepareJobSignIn(j.ctx, db, config, projectId, ORIGIN, { launch: j.launch, mailOnly: true });
+        expect(out).toEqual({});
+        expect(j.launched()).toBe(0);
+        await j.ctx.executor!.execute("playwright", { scratchDir: tmp, scripts: [{ path: "a.spec.ts", content: "x" }] } as unknown as ExecutionBatch, { run: { baseUrl: ORIGIN } } as unknown as ExecutionEnv, { workers: 1 });
+        expect(seen[0]!.opts.mail).toBeTypeOf("function");
+        expect((seen[0]!.env.run as { storageState?: string }).storageState).toBeUndefined();
+    });
+});
+
 // ── the email step in a script ──────────────────────────────────────────────
 const spec = (steps: unknown[]) => TestSpecSchema.parse({ testId: "WEB-001", title: "Sign up with an emailed code", kind: "web", steps, testData: { addr: "qa+{{unique}}@mail.test" } });
 const codeStep = { action: "email", to: "{{addr}}", use: "code", locator: { by: "label", value: "Code" } };
@@ -277,6 +355,17 @@ describe("starting a run signed in", () => {
         expect(signsInByItself("process.env.TEST_ADMIN_PASSWORD")).toBe(true);
         expect(signsInByItself('await page.goto("/dashboard")')).toBe(false);
         expect(signInAgainMessage("main", "The page asks for a password again.")).toBe("The saved sign-in for this project no longer works (The page asks for a password again). Sign in again in Settings → Sign-in (“Signed in by hand” under the account), then run again. No test was run, so no result changed.");
+    });
+
+    it("a signed-in page with a “Login history” link and the “Log out” hidden in a menu stays signed in; a “Sign in” offer does not", async () => {
+        // The visible links and buttons only (getByRole leaves hidden ones out); nothing else on the page.
+        const pageWith = (...names: string[]) => {
+            const found = (re: RegExp) => ({ count: async () => names.filter((n) => re.test(n)).length, or: (o: { count(): Promise<number> }) => ({ count: async () => names.filter((n) => re.test(n)).length + (await o.count()) }) });
+            return { url: () => `${ORIGIN}/account`, locator: () => ({ count: async () => 0 }), evaluate: async () => null, frames: () => [], getByRole: (role: string, o: { name: RegExp }) => (role === "link" ? found(o.name) : { count: async () => 0 }) } as never;
+        };
+        for (const name of ["Login history", "Sign-in activity", "Sign in methods", "Login & security"]) expect((await judgeSignedIn(pageWith(name), `${ORIGIN}/account`)).signedIn).toBe(true);
+        for (const name of ["Log in", "Sign in", "Login", "Sign in with Google"]) expect((await judgeSignedIn(pageWith(name), `${ORIGIN}/account`)).signedIn).toBe(false);
+        expect((await judgeSignedIn(pageWith("Sign in", "Log out"), `${ORIGIN}/account`)).signedIn).toBe(true);
     });
 });
 

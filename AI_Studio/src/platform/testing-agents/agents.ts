@@ -531,12 +531,6 @@ export function caseRunOptions(options: JobOptions): JobOptions {
  * (the Workspace shows no plan): it makes and runs its checks. Everything else (the level, the limits, site memory, so the shared tree
  * is reused and grows) is as asked.
  */
-/**
- * The agents whose checks are rule-based: their web run asks the AI nothing about the pages (the crawl's own page types pick the pages,
- * orchestrator.ts aiReadingOptional) and needs no usable AI key unless it explores a phone app (job-runner.ts, preflight/requirements.ts).
- */
-export const RULE_BASED_AGENTS: ReadonlySet<string> = new Set<AgentId>(["accessibility", "security", "responsive-ui", "performance"]);
-
 export function agentRunOptions(agentId: AgentId, options: JobOptions, asked: AskedSwitches): JobOptions {
     const narrowed: JobOptions = { ...applyAgentChoice(options, asked, [agentId]), agentId };
     if (agentId === "test-generation") return caseRunOptions(narrowed);

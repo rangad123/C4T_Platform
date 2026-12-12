@@ -25,6 +25,7 @@ import { LlmNotConfiguredError } from "../../llm/provider.js";
 import type { Shot } from "../../frames/shoot.js";
 import { snapshotSavingsEvent, type SnapshotTotals } from "../../snapshots/compact.js";
 import { compactSnapshotsOn } from "../../snapshots/setting.js";
+import { DeviceSessionError } from "../device/errors.js";
 import type { ActResult, DeviceAction, ScreenElement, ScreenSnapshot } from "../device/types.js";
 import { fingerprintOf, scrollContent, staticLabel, textFingerprintOf } from "../device/uiautomator.js";
 import { permissionAnswerOf, rememberAnswer, type PermissionAnswer } from "../state/permission-step.js";
@@ -347,7 +348,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         }
         snap = r.snapshot ?? (await session.snapshot());
     }
-    if (snap.outsideApp || snap.package !== o.appPackage) throw new Error("The app did not open on the phone. Check the app package in Settings, Mobile app.");
+    if (snap.outsideApp || snap.package !== o.appPackage) throw (await o.quality?.startCrash?.()) ?? new Error("The app did not open on the phone. Check the app package in Settings, Mobile app.");
     snap = await look(snap);
     const first = register(snap)!;
     let cur: Pos = { snap, screen: first.screen };
@@ -843,98 +844,104 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     };
 
     // ── the loop ────────────────────────────────────────────────────────────
-    while (!stop) {
-        throwIfAborted(ctx.signal);
-        if (budgetStop) finish("ai-limit", budgetStop);
-        else if (actions >= L.maxActions) finish("actions", sessionActions ? `Reached the limit of ${L.maxActions} actions one phone session allows` : `Reached the limit of ${L.maxActions} actions of a ${depthWord} exploration${further}`);
-        else if (now() - started >= L.maxMs) finish("time", sessionTime ? `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes one phone session allows` : `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes of a ${depthWord} exploration${further}`);
-        else if (graph.screens.length >= L.maxScreens) finish("screens", `Reached the limit of ${L.maxScreens} screens of a ${depthWord} exploration${further}`);
-        else if (actions - lastNewAt >= L.plateauActions) finish("plateau", `No new screens after ${actions - lastNewAt} actions: the app looks fully explored`);
-        if (stop) break;
+    try {
+        while (!stop) {
+            throwIfAborted(ctx.signal);
+            if (budgetStop) finish("ai-limit", budgetStop);
+            else if (actions >= L.maxActions) finish("actions", sessionActions ? `Reached the limit of ${L.maxActions} actions one phone session allows` : `Reached the limit of ${L.maxActions} actions of a ${depthWord} exploration${further}`);
+            else if (now() - started >= L.maxMs) finish("time", sessionTime ? `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes one phone session allows` : `Reached the time limit of ${Math.round(L.maxMs / 60_000)} minutes of a ${depthWord} exploration${further}`);
+            else if (graph.screens.length >= L.maxScreens) finish("screens", `Reached the limit of ${L.maxScreens} screens of a ${depthWord} exploration${further}`);
+            else if (actions - lastNewAt >= L.plateauActions) finish("plateau", `No new screens after ${actions - lastNewAt} actions: the app looks fully explored`);
+            if (stop) break;
 
-        if (snap.outsideApp || snap.package !== o.appPackage) {
-            if (!(await handleOutside())) finish("outside-app", "The phone stayed outside the app");
-            continue;
-        }
-        outsideTries = 0;
-
-        // A sign-in screen: once per screen, the helper fills it from the test account (or asks a person).
-        if (!signInDone.has(cur.screen.id) && readAuthScreen(snap).kind !== "none") {
-            await signIn();
-            continue;
-        }
-
-        // When no new screen appeared for a while, the AI is asked once what looks most promising.
-        if (await askWhenStalled()) continue;
-        if (budgetStop) continue;
-
-        const slot = graph.next(cur.screen.id);
-        if (slot) {
-            backTries = 0;
-            graph.tried(cur.screen.id, slot.key);
-            if (slot.kind === "scroll") {
-                await perform({ kind: "scroll", direction: "down" }, undefined, "button");
+            if (snap.outsideApp || snap.package !== o.appPackage) {
+                if (!(await handleOutside())) finish("outside-app", "The phone stayed outside the app");
                 continue;
             }
-            if (slot.kind === "form") {
-                if (slot.key.startsWith("search:")) await doSearch(slot.key.slice(7));
-                else await doForm(slot.key === "form:filled");
-                continue;
-            }
-            const el = findByKey(snap, slot.key);
-            if (!el) continue; // it scrolled away; the slot is used up
-            // Judged again on the screen as it is now (the slot was offered on an earlier visit).
-            const v = judgeAction({ kind: "tap", index: el.index }, snap, { allowDataChanges: o.allowDataChanges });
-            if (!v.ok) {
-                note({ why: v.why, message: v.message }, `${cur.screen.id}|${slot.key}`);
-                continue;
-            }
-            const fromId = cur.screen.id;
-            await perform({ kind: "tap", index: el.index }, el, slot.via);
-            if (slot.via === "list-item" && cur.screen.id !== fromId) graph.listOpened(fromId, slot.key, cur.screen.id);
-            continue;
-        }
+            outsideTries = 0;
 
-        // Nothing left here: the nearest screen that still has something, by the recorded way there.
-        const nav = graph.nearestFrontier(cur.screen.id, L.maxPathEdges * 2);
-        if (nav) {
-            await walk(nav.path);
-            // Arriving is what counts: an edge that led straight to the target (a tab that keeps what was typed) failed its own replay,
-            // but the explorer is where it wanted to be. Landing on any screen that still has something untried is progress too.
-            if (cur.screen.id === nav.target || graph.next(cur.screen.id)) navFailures.delete(nav.target);
-            else {
-                const n = (navFailures.get(nav.target) ?? 0) + 1;
-                navFailures.set(nav.target, n);
-                if (n >= 3) {
-                    const lost = graph.abandon(nav.target);
-                    if (lost) emit("mobile_note", `${lost} untried action${lost === 1 ? "" : "s"} on “${graph.screen(nav.target)?.title}” were left: the screen could not be reached again`);
+            // A sign-in screen: once per screen, the helper fills it from the test account (or asks a person).
+            if (!signInDone.has(cur.screen.id) && readAuthScreen(snap).kind !== "none") {
+                await signIn();
+                continue;
+            }
+
+            // When no new screen appeared for a while, the AI is asked once what looks most promising.
+            if (await askWhenStalled()) continue;
+            if (budgetStop) continue;
+
+            const slot = graph.next(cur.screen.id);
+            if (slot) {
+                backTries = 0;
+                graph.tried(cur.screen.id, slot.key);
+                if (slot.kind === "scroll") {
+                    await perform({ kind: "scroll", direction: "down" }, undefined, "button");
+                    continue;
                 }
+                if (slot.kind === "form") {
+                    if (slot.key.startsWith("search:")) await doSearch(slot.key.slice(7));
+                    else await doForm(slot.key === "form:filled");
+                    continue;
+                }
+                const el = findByKey(snap, slot.key);
+                if (!el) continue; // it scrolled away; the slot is used up
+                // Judged again on the screen as it is now (the slot was offered on an earlier visit).
+                const v = judgeAction({ kind: "tap", index: el.index }, snap, { allowDataChanges: o.allowDataChanges });
+                if (!v.ok) {
+                    note({ why: v.why, message: v.message }, `${cur.screen.id}|${slot.key}`);
+                    continue;
+                }
+                const fromId = cur.screen.id;
+                await perform({ kind: "tap", index: el.index }, el, slot.via);
+                if (slot.via === "list-item" && cur.screen.id !== fromId) graph.listOpened(fromId, slot.key, cur.screen.id);
+                continue;
             }
-            continue;
+
+            // Nothing left here: the nearest screen that still has something, by the recorded way there.
+            const nav = graph.nearestFrontier(cur.screen.id, L.maxPathEdges * 2);
+            if (nav) {
+                await walk(nav.path);
+                // Arriving is what counts: an edge that led straight to the target (a tab that keeps what was typed) failed its own replay,
+                // but the explorer is where it wanted to be. Landing on any screen that still has something untried is progress too.
+                if (cur.screen.id === nav.target || graph.next(cur.screen.id)) navFailures.delete(nav.target);
+                else {
+                    const n = (navFailures.get(nav.target) ?? 0) + 1;
+                    navFailures.set(nav.target, n);
+                    if (n >= 3) {
+                        const lost = graph.abandon(nav.target);
+                        if (lost) emit("mobile_note", `${lost} untried action${lost === 1 ? "" : "s"} on “${graph.screen(nav.target)?.title}” were left: the screen could not be reached again`);
+                    }
+                }
+                continue;
+            }
+            if (graph.frontierScreens().length === 0) {
+                finish("explored", "Every safe action on every screen found was tried: the app looks fully explored");
+                break;
+            }
+            // Not reachable forward from here: back once or twice, then a fresh start of the app.
+            // Never back out of a screen the app starts on (the first screen, the one after a fresh start or after signing in, one that was
+            // left by going back before): that would close the app, and a fresh start may lose what was done (a sign-in).
+            if (backTries < 2 && !roots.has(cur.screen.id)) {
+                backTries++;
+                const from = cur.screen.id;
+                await perform({ kind: "back" }, undefined, "back");
+                if (snap.outsideApp || snap.package !== o.appPackage) roots.add(from);
+                continue;
+            }
+            backTries = 0;
+            if (!(await restart())) continue;
+            const fromStart = graph.nearestFrontier(cur.screen.id, L.maxPathEdges * 2);
+            if (!fromStart) {
+                // What is left cannot be reached from a fresh start: given up, with a note.
+                let lost = 0;
+                for (const id of graph.frontierScreens()) lost += graph.abandon(id);
+                if (lost) emit("mobile_note", `${lost} untried action${lost === 1 ? "" : "s"} could not be reached again from the app's first screen and were left`);
+            }
         }
-        if (graph.frontierScreens().length === 0) {
-            finish("explored", "Every safe action on every screen found was tried: the app looks fully explored");
-            break;
-        }
-        // Not reachable forward from here: back once or twice, then a fresh start of the app.
-        // Never back out of a screen the app starts on (the first screen, the one after a fresh start or after signing in, one that was
-        // left by going back before): that would close the app, and a fresh start may lose what was done (a sign-in).
-        if (backTries < 2 && !roots.has(cur.screen.id)) {
-            backTries++;
-            const from = cur.screen.id;
-            await perform({ kind: "back" }, undefined, "back");
-            if (snap.outsideApp || snap.package !== o.appPackage) roots.add(from);
-            continue;
-        }
-        backTries = 0;
-        if (!(await restart())) continue;
-        const fromStart = graph.nearestFrontier(cur.screen.id, L.maxPathEdges * 2);
-        if (!fromStart) {
-            // What is left cannot be reached from a fresh start: given up, with a note.
-            let lost = 0;
-            for (const id of graph.frontierScreens()) lost += graph.abandon(id);
-            if (lost) emit("mobile_note", `${lost} untried action${lost === 1 ? "" : "s"} could not be reached again from the app's first screen and were left`);
-        }
+    } catch (e) {
+        // The phone or the link to it failed (the session ended, the runner stopped answering): what was found so far is kept.
+        if (!(e instanceof DeviceSessionError) || ctx.signal?.aborted) throw e;
+        finish("device", `The phone session ended: ${e.message.replace(/\.$/, "")}`);
     }
 
     // ── the end ─────────────────────────────────────────────────────────────

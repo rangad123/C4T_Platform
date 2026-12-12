@@ -1,10 +1,11 @@
 /**
  * The Bug Triage report of a project as an Excel workbook (the sections of Crowd4Test's triage report): intake, time to fix, bugs by
- * status, open bugs by priority and severity, decisions, retesting, the areas with most bugs, and Jira. Computed on read from the
- * triage tables; no names, emails or bug text, only counts, area names and Jira status names.
+ * status, the dashboard's tiles, open bugs by priority and severity, decisions, retesting, the areas with most bugs, and Jira. Computed
+ * on read from the triage tables; no names, emails or bug text, only counts, area names and Jira status names.
  */
 import { buildXlsx, type XlsxCell } from "../../shared/xlsx.js";
 import type { Sql } from "../db/sql.js";
+import { TriageStore } from "./store.js";
 import { BUG_STATUSES, DONE_STATUSES, PRIORITIES, SEVERITIES } from "./types.js";
 
 const DAY = 86_400_000;
@@ -127,6 +128,17 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
         "Bugs added in this period, by status",
         BUG_STATUSES.map((s) => [words(s), byStatus.get(s) ?? 0]),
     );
+    // The dashboard's tiles, counted by the same code: a critical bug counts there, not under its priority.
+    const tiles = (await new TriageStore(sql).summary(projectId)).tiles;
+    section("Now, as on the dashboard", [
+        ["Total bugs", tiles.total],
+        ["Critical (fix immediately)", tiles.critical],
+        ["High priority", tiles.high],
+        ["Medium priority", tiles.medium],
+        ["Low priority", tiles.low],
+        ["Possible duplicates", tiles.duplicates],
+        ["Awaiting approval", tiles.awaitingApproval],
+    ]);
     section("Open bugs by priority", [...PRIORITIES.map((p) => [p, byPriority.get(p) ?? 0]), ["Not set", open.filter((b) => !b.priority).length]]);
     section("Open bugs by severity", [...SEVERITIES.map((s) => [words(s), bySeverity.get(s) ?? 0]), ["Not set", open.filter((b) => !b.severity).length]]);
     section("Decisions made in this period", byAction.size ? [...byAction.entries()].sort((a, b) => b[1] - a[1]).map(([a, n]) => [words(a), n]) : [["None yet", 0]]);
@@ -141,6 +153,8 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
         ["Passed", rounds.filter((r) => r === "VERIFY").length],
         ["Reopened", rounds.filter((r) => r === "REOPEN").length],
         ["Waiting for a result", rounds.filter((r) => r === null).length],
+        // A round ended by another send has no result of its own; listed so the four lines add up to "Retests sent".
+        ["Sent again before a result", rounds.filter((r) => r === "SEND_RETEST").length],
     ]);
     section("Areas with most bugs (added in this period)", areas.length ? areas.map(([a, n]) => [a, n]) : [["No areas given", 0]]);
     section("Jira (as last checked)", [

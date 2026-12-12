@@ -45,7 +45,7 @@ export interface TriageAi {
 }
 
 /** The prompt versions AI Studio runs; it refuses any other. */
-export const PROMPT_VERSIONS = { analyse: 'triage-analyse/2', compare: 'triage-compare/1' } as const
+export const PROMPT_VERSIONS = { analyse: 'triage-analyse/2', compare: 'triage-compare/3' } as const
 export const MAX_INPUT_CHARS = 60_000
 const TIMEOUT_MS = 120_000
 
@@ -264,13 +264,17 @@ export function aiStudioTriageAi(o: {
     async compare(report, candidates, ctx) {
       const r = await ask('compare', { report, candidates }, ctx.userId, compareOutputSchema)
       if (!r.ok) return r
-      // Only verdicts about the candidates that were sent, citing rows that were sent.
-      const ids = new Set(candidates.flatMap((c) => c.reports.map((x) => x.bugId)))
-      const shown = [report, ...candidates]
-      const verdicts = r.output.verdicts
-        .filter((v) => ids.has(v.candidateBugId))
-        .map((v) => ({ ...v, evidence: shown.flatMap((i) => verifiedEvidence(i, v.evidence)) }))
-        .filter((v) => v.evidence.length > 0)
+      // Only verdicts about a candidate that was sent that quote that candidate; a duplicate claim must quote the report too.
+      const verdicts = r.output.verdicts.flatMap((v) => {
+        const candidate = candidates.find((c) =>
+          c.reports.some((x) => x.bugId === v.candidateBugId),
+        )
+        if (!candidate) return []
+        const own = verifiedEvidence(report, v.evidence)
+        const theirs = verifiedEvidence(candidate, v.evidence)
+        if (!theirs.length || (v.kind.endsWith('_DUPLICATE') && !own.length)) return []
+        return [{ ...v, evidence: [...own, ...theirs] }]
+      })
       return { ...r, output: { verdicts } }
     },
   }

@@ -142,22 +142,30 @@ function signals(evidence: { requests: readonly string[]; console: readonly stri
 /**
  * The same finding across runs (P1-#1), from facts a re-plan does not reword: where (the objective and operator, else the start page),
  * the stated source, and what was checked. Never the scenario title or expected-result text, which the planner's model rewrites. A rule
- * or requirement source names the expectation itself; an `expected:<n>` source (its number is the planner's order) or none adds the
- * captured check, or, observed only, the failed requests and console errors. Undefined when the finding lacks those facts (stored
- * before slot 83 kept `page` and `check`).
+ * or requirement source names the expectation, plus the captured check when one is stored (a rule can be broken in several ways); an
+ * `expected:<n>` source (its number is the planner's order) or none adds the captured check, or, observed only, the failed requests and
+ * console errors. Undefined when the finding lacks those facts (stored before slot 83 kept `page` and `check`), or when an observed-only
+ * finding has neither failed requests nor console errors: its page alone would make every such bug on it one finding.
  */
 export function explorationFingerprint(f: Pick<CandidateFinding, "objective" | "expected" | "capture" | "evidence" | "page" | "check">): string | undefined {
     const where = f.objective ? `objective ${f.objective.id} ${f.objective.operator ?? ""}` : f.page ? `page ${pathShape(normalise(f.page))}` : undefined;
     const source = f.expected.source === null ? "" : EXPECTED_N.test(f.expected.source.trim()) ? "expected" : normalise(f.expected.source);
-    const what = source && source !== "expected" ? [] : f.capture === "captured" ? (f.check ? [normalise(f.check)] : undefined) : signals(f.evidence);
-    if (where === undefined || what === undefined) return undefined;
+    const what = source && source !== "expected" ? (f.check ? [normalise(f.check)] : []) : f.capture === "captured" ? (f.check ? [normalise(f.check)] : undefined) : signals(f.evidence);
+    if (where === undefined || what === undefined || (f.capture !== "captured" && what.length === 0)) return undefined;
     return createHash("sha256").update(JSON.stringify(["exploration", where, source, ...what])).digest("hex");
 }
 
-/** A check step's kind and target, as explorationFingerprint reads it ("exactText role:status Total"). */
-export function checkOf(step: { check?: unknown; locator?: { by?: unknown; role?: unknown; value?: unknown } }): string | undefined {
+/**
+ * A check step's kind, target and expected value, as explorationFingerprint reads it ("exactText role:status Total = $#.#"): one alert
+ * expecting two different messages is two findings. Digits are blanked, so a total that depends on the test's data stays one finding, and
+ * so is a saved test's {{unique}} (toSpec puts it where the run had its own value).
+ * The slot 85 migration (candidate-finding-store.ts) recomputes stored checks with it, so keep its output stable.
+ */
+export function checkOf(step: { check?: unknown; locator?: { by?: unknown; role?: unknown; value?: unknown }; expected?: unknown }): string | undefined {
     if (typeof step.check !== "string") return undefined;
     const l = step.locator;
     const target = l ? `${String(l.by ?? "")}${l.role ? `:${String(l.role)}` : ""} ${String(l.value ?? "")}` : "";
-    return `${step.check} ${target}`.trim().slice(0, L.refMax);
+    const value = typeof step.expected === "string" || typeof step.expected === "number" ? ` = ${String(step.expected).replace(/\{\{\s*unique\s*\}\}|\d+/g, "#")}` : "";
+    // Stored as written here, so redacted here: an expected value can quote test data (an e-mail address).
+    return redactText(`${step.check} ${target}`.trim() + value, L.refMax);
 }

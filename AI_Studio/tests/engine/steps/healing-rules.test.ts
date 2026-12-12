@@ -127,6 +127,11 @@ describe("which failures may be healed", () => {
         // a step that picks one of several matches by position is not a renamed control
         const nth = spec({}, [{ action: "navigate", url: "/" }, { action: "click", locator: { by: "role", role: "button", value: "Add", nth: 1 } }]);
         expect(eligibility(nth, run(MISSING)).ok).toBe(false);
+        // a repair looks on the main page only: a step in a popup or a frame is never "found" there
+        const popup = spec({}, [{ action: "navigate", url: "/" }, { action: "click", locator: { by: "role", role: "button", value: "Contact us" }, inPopup: true }]);
+        expect(eligibility(popup, run(MISSING))).toEqual({ ok: false, reason: "the step runs in a popup or a frame" });
+        const framed = spec({}, [{ action: "navigate", url: "/" }, { action: "click", locator: { by: "role", role: "button", value: "Pay", frame: [{ by: "name", value: "pay" }] } }]);
+        expect(eligibility(framed, run(MISSING)).ok).toBe(false);
     });
 
     it("heals an assertion only when it is about a control's state; what a page says is the claim", () => {

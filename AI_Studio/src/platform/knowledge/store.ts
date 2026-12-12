@@ -563,7 +563,7 @@ export class KnowledgeStore {
         return (await this.rows(projectId, " ORDER BY origin, access, depth, page_key")).map(toKnowledge);
     }
 
-    /** Whether the project has any page knowledge yet (until it has, a run starts from its latest model). */
+    /** Whether the project has any page knowledge yet (until it has, an API-only run takes its calls from the latest model). */
     async any(projectId: string): Promise<boolean> {
         return (await this.sql.get("SELECT 1 AS x FROM page_knowledge WHERE project_id = ? LIMIT 1", projectId)) !== undefined;
     }

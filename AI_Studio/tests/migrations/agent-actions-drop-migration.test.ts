@@ -90,7 +90,9 @@ describe("migration 63: agent_actions is dropped", () => {
             const later = laterTables();
             expect(after.filter((t) => !later.includes(t))).toEqual(before.tables.filter((t) => t !== "agent_actions"));
             expect(indexes(all).filter((i) => i.startsWith("agent_actions."))).toEqual([]);
-            expect(indexes(all)).toEqual(expect.arrayContaining(before.indexes.filter((i) => !i.startsWith("agent_actions."))));
+            // Slot 86 replaces issue_links' one-link-per-test index with one per finding (tests/migrations/migration-86.test.ts).
+            expect(indexes(all)).toEqual(expect.arrayContaining(before.indexes.filter((i) => !i.startsWith("agent_actions.") && i !== "issue_links.idx_issue_links_once")));
+            expect(indexes(all)).toContain("issue_links.idx_issue_links_finding");
             expect(triggers(all)).toEqual(before.triggers);
             expect(db.get("SELECT 1 FROM sqlite_sequence WHERE name = 'agent_actions'")).toBeUndefined();
             for (const [name, rows] of before.rows) {

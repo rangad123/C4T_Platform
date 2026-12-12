@@ -12,11 +12,24 @@ import type { Sql } from "../db/sql.js";
 import { artifactsOfRun } from "../reports/evidence.js";
 import type { EvidencePackage } from "./verify-service.js";
 
+/**
+ * The finding's files of one kind from its newest verification only (verify-service.ts verifyDepsOf keep: a folder per verification),
+ * attempt by attempt. A newer verification that kept no file of the kind gives none: an older verification's files are not its own.
+ */
+export function verificationFiles(db: Db, f: { id: string; projectId: string; testId: string | null }, kind: string): Array<{ id: string; path: string }> {
+    if (!f.testId) return [];
+    const rows = db.all<{ id: string; kind: string; path: string }>(
+        "SELECT id, kind, path FROM artifacts WHERE project_id = ? AND test_case_id = ? AND path LIKE ? AND pruned_at IS NULL ORDER BY created_at DESC, path DESC",
+        f.projectId, f.testId, `%/verify-${f.id.slice(0, 8)}%/attempt-%`,
+    );
+    const folder = (p: string) => p.slice(0, p.lastIndexOf("/attempt-"));
+    const newest = rows[0] && folder(rows[0].path);
+    return rows.filter((r) => r.kind === kind && folder(r.path) === newest).map(({ id, path }) => ({ id, path })).sort((a, b) => a.path.localeCompare(b.path));
+}
+
 /** The kept answers of the first failed attempt that has any (at most 3). */
 export async function findingAnswers(db: Db, store: ArtifactStore, f: { id: string; projectId: string; testId: string | null }): Promise<EvidencePackage["responseBodies"]> {
-    if (!f.testId) return [];
-    const rows = db.all<{ path: string }>("SELECT path FROM artifacts WHERE project_id = ? AND test_case_id = ? AND kind = 'evidence' AND path LIKE ? AND pruned_at IS NULL ORDER BY path", f.projectId, f.testId, `%/verify-${f.id.slice(0, 8)}/attempt-%`);
-    for (const r of rows) {
+    for (const r of verificationFiles(db, f, "evidence")) {
         try {
             const pkg = JSON.parse((await store.getBytes(r.path)).toString("utf8")) as Partial<EvidencePackage>;
             if (pkg.outcome === "failed" && pkg.responseBodies?.length) return pkg.responseBodies.slice(-3);

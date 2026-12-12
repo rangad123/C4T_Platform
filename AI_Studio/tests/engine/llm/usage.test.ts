@@ -46,13 +46,14 @@ let clockNow = Date.now();
 const prompts: string[] = [];
 const modelCalls = { object: 0, text: 0 };
 const toolQueue: Array<{ tool: string; input: Record<string, unknown> }> = [];
-/** What one agent step is reported as using. The numbers are far above the size of the prompts, so the up-front estimate of a call
- * (characters / 4) never decides these tests; only the reported usage does. */
-const STEP = { input: 2000, output: 500 };
+/** What one agent step is reported as using. The numbers are far above the size of the requests, so the up-front estimate of a call
+ * (characters / 4; an agent step's request with its tool definitions is about 12,000 tokens) never decides these tests; only the
+ * reported usage does. A real step reports at least its request, so these are what one costs, not padding. */
+const STEP = { input: 20_000, output: 5000 };
 /** What one object() call is reported as using. */
-const OBJECT = { input: 5000, output: 1000 };
+const OBJECT = { input: 50_000, output: 10_000 };
 /** What one text() call (the review of a finished web test) is reported as using. */
-const REVIEW = { input: 1000, output: 500 };
+const REVIEW = { input: 10_000, output: 5000 };
 
 const model = new MockLanguageModelV3({
     doGenerate: async () => {
@@ -344,12 +345,12 @@ describe("AI use by real jobs", () => {
         expect(modelCalls.text).toBe(2);
         expect(u.totals).toMatchObject({ calls: 10, inputTokens: 4 * OBJECT.input + 4 * STEP.input + 2 * REVIEW.input, outputTokens: 4 * OBJECT.output + 4 * STEP.output + 2 * REVIEW.output, estimated: false, cost: null });
         expect(u.byModel.map((g: any) => g.key)).toEqual(["scripted-usage"]);
-        expect(u.summary).toBe("30K in, 7K out, 10 calls");
+        expect(u.summary).toBe("300K in, 70K out, 10 calls");
         expect(u.stop).toBeNull();
         expect(u.projectId).toBe(p1);
         // the job's own counters (used by the older technical details line) agree with the exploration's calls; the
         // application-understanding analysis after it is counted in the usage above, not in these counters
-        expect(job.counters.llmInputTokens).toBe(25_000);
+        expect(job.counters.llmInputTokens).toBe(250_000);
 
         // no limits set: no warning, no stop
         expect((await events(jobId)).filter((e) => e.kind.startsWith("ai_budget"))).toEqual([]);
@@ -360,12 +361,12 @@ describe("AI use by real jobs", () => {
         const today = new Date().toISOString().slice(0, 10);
         expect(new Set(rows.map((r) => r.day))).toEqual(new Set([today]));
         const byProject = (await call("GET", "/api/usage?groupBy=project")).body;
-        expect(byProject.totals.totalTokens).toBe(37_000);
-        expect(byProject.month.usedTokens).toBe(37_000);
+        expect(byProject.totals.totalTokens).toBe(370_000);
+        expect(byProject.month.usedTokens).toBe(370_000);
         const byPurpose = (await call("GET", "/api/usage?groupBy=purpose")).body.groups;
         // analysis is two calls now (understanding, then the application-understanding analysis): level with planning, listed first
-        expect(byPurpose.map((g: any) => [g.key, g.totalTokens])).toEqual([["analysis", 12_000], ["planning", 12_000], ["authoring", 10_000], ["review", 3000]]);
-        expect((await call("GET", `/api/usage?projectId=${p1}`)).body.totals.totalTokens).toBe(37_000);
+        expect(byPurpose.map((g: any) => [g.key, g.totalTokens])).toEqual([["analysis", 120_000], ["planning", 120_000], ["authoring", 100_000], ["review", 30_000]]);
+        expect((await call("GET", `/api/usage?projectId=${p1}`)).body.totals.totalTokens).toBe(370_000);
     }, 240_000);
 
     it("with a price set, the same job shows its cost; without one it shows tokens only", async () => {
@@ -373,14 +374,14 @@ describe("AI use by real jobs", () => {
         await call("PUT", "/api/usage/prices", { model: "scripted-usage", inputPerMTok: 10, outputPerMTok: 50, currency: "USD" });
         const u = await jobUsage(j1);
         expect(u.currency).toBe("USD");
-        expect(u.totals.cost).toBeCloseTo((30_000 / 1e6) * 10 + (7000 / 1e6) * 50, 10);
+        expect(u.totals.cost).toBeCloseTo((300_000 / 1e6) * 10 + (70_000 / 1e6) * 50, 10);
         await call("DELETE", "/api/usage/prices?model=scripted-usage");
     });
 
     it("a per-job limit stops the job cleanly mid-way: the plain message, numbers in the log, the test already made is kept and validated", async () => {
         const p2 = await newProject("Shop two");
-        // analysis (6000) + planning (2 x 6000) = 18000; scenario one's two steps (2500 each) and its review (1500) take it to 24500; scenario two is refused before its first step
-        expect((await setBudgets({ jobTokens: 24_000 })).status).toBe(200);
+        // analysis (60000) + planning (2 x 60000) = 180000; scenario one's two steps (25000 each) and its review (15000) take it to 245000; scenario two is refused before its first step
+        expect((await setBudgets({ jobTokens: 240_000 })).status).toBe(200);
         const { job, jobId } = await analyse(p2);
         await setBudgets({ jobTokens: null }); // whatever the checks below say, later tests start without this limit
 
@@ -392,20 +393,20 @@ describe("AI use by real jobs", () => {
 
         const log = await events(jobId);
         const warn = log.find((e) => e.kind === "ai_budget_warning");
-        expect(warn?.message).toBe("AI use has reached 85% of the limit for this job (20,500 of 24,000 tokens).");
+        expect(warn?.message).toBe("AI use has reached 85% of the limit for this job (205,000 of 240,000 tokens).");
         const stops = log.filter((e) => e.kind === "ai_budget_stop");
         expect(stops).toHaveLength(1);
-        expect(stops[0]!.message).toBe("The AI token limit for this job was reached. This job: 24,500 of 24,000 tokens used. AI work stops here; what was already created is kept.");
+        expect(stops[0]!.message).toBe("The AI token limit for this job was reached. This job: 245,000 of 240,000 tokens used. AI work stops here; what was already created is kept.");
         expect(log.some((e) => e.kind === "scenario_skipped" && /was not authored: The AI token limit for this job was reached/.test(e.message))).toBe(true);
 
         const u = await jobUsage(jobId);
-        expect(u.stop).toMatchObject({ cap: "job", message: "The AI token limit for this job was reached", usedTokens: 24_500, limitTokens: 24_000 });
-        expect(u.totals.totalTokens).toBe(24_500); // the refused call added nothing
+        expect(u.stop).toMatchObject({ cap: "job", message: "The AI token limit for this job was reached", usedTokens: 245_000, limitTokens: 240_000 });
+        expect(u.totals.totalTokens).toBe(245_000); // the refused call added nothing
     }, 240_000);
 
     it("the project's monthly limit stops a new analysis before it spends anything, exactly at the limit", async () => {
         const used = (await call("GET", `/api/usage?projectId=${p1}`)).body.month.project.usedTokens as number;
-        expect(used).toBe(37_000);
+        expect(used).toBe(370_000);
         expect((await call("PUT", `/api/projects/${p1}/usage-budget`, { monthlyTokens: used })).status).toBe(200);
         const calls0 = modelCalls.object;
         const { job, jobId } = await analyse(p1);
@@ -414,15 +415,15 @@ describe("AI use by real jobs", () => {
         expect(job.error).toBe("The AI token limit for this project was reached");
         expect(modelCalls.object).toBe(calls0); // the model was never asked
         const stop = (await jobUsage(jobId)).stop;
-        expect(stop).toMatchObject({ cap: "project", usedTokens: 37_000, limitTokens: 37_000, scope: "This project this month" });
-        expect((await events(jobId)).find((e) => e.kind === "ai_budget_stop")?.message).toBe("The AI token limit for this project was reached. This project this month: 37,000 of 37,000 tokens used. AI work stops here; what was already created is kept.");
+        expect(stop).toMatchObject({ cap: "project", usedTokens: 370_000, limitTokens: 370_000, scope: "This project this month" });
+        expect((await events(jobId)).find((e) => e.kind === "ai_budget_stop")?.message).toBe("The AI token limit for this project was reached. This project this month: 370,000 of 370,000 tokens used. AI work stops here; what was already created is kept.");
         // the tests from the first analysis are still there
         expect(await testsOf(p1)).toHaveLength(2);
     }, 240_000);
 
     it("the platform's monthly limit stops every project; validation-only runs and plain re-runs are unaffected, and repair is skipped with the same plain message", async () => {
         const total = (await month()).usedTokens;
-        expect(total).toBeGreaterThanOrEqual(37_000 + 24_500);
+        expect(total).toBeGreaterThanOrEqual(370_000 + 245_000);
         await setBudgets({ monthlyTokens: total });
         expect((await month()).level).toBe("reached");
 

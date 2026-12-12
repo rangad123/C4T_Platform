@@ -19,16 +19,14 @@ import { analyseBug, type AnalysedMatch, type AnalyseResult, type TriageBugInput
 import { memberHistory, reopenCount } from "./history.js";
 import { liveEnd, liveStart, liveWorking, type LiveRun } from "./live.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
-import { bugInputOf, OPEN_SQL, parseJson, RUN_FIELDS, runJobId, TriageStore, writtenByRun, type RunField } from "./store.js";
+import { bugInputOf, OPEN_SQL, parseJson, RUN_FIELDS, runJobId, STALE_MESSAGE, STALE_MS, TriageStore, writtenByRun, type RunField } from "./store.js";
 import { bugRef, isCritical, type Person, type TriageSettings } from "./types.js";
 
 /** The most bugs one run analyses; the rest wait for the next. */
 export const RUN_CAP = 200;
 /** Bugs analysed at once: each takes two AI calls of a minute or more on a slow model, one after the other. */
 export const CONCURRENCY = 4;
-export const STALE_MS = 10 * 60_000;
 export const RUN_GOING = "A triage run is already going.";
-export const STALE_MESSAGE = "Stopped: no progress for 10 minutes.";
 export const LIMIT_MESSAGE = "Stopped: the AI token limit was reached. Raise the limit in Settings or wait until next month.";
 
 const nowIso = () => new Date().toISOString();
@@ -182,13 +180,7 @@ async function analyseOne(
         return null;
     }
     const aiSet = parseJson<{ aiSet?: Record<string, unknown> } | null>(row.profile_json, null)?.aiSet ?? {};
-    const decided = await sql.all<{ action: string; from_value: string | null }>(
-        "SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'ACCEPT_RECOMMENDATION')",
-        bugId,
-    );
-    // A value is a person's when the run did not write it (entered, imported) or a person set or accepted it.
-    const wrote = writtenByRun(row, decided);
-    const personSet = Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && !wrote[f.key]])) as Record<RunField, boolean>;
+    const personSet = await personSetOf(sql, row);
 
     const rejected = new Set(
         (await sql.all<{ other: string }>("SELECT CASE WHEN bug_id = ? THEN candidate_id ELSE bug_id END AS other FROM triage_matches WHERE (bug_id = ? OR candidate_id = ?) AND state = 'rejected'", bugId, bugId, bugId)).map((r) => r.other),
@@ -214,7 +206,7 @@ async function analyseOne(
             onCompareFailed: (e) => (live.problem = `${shown.ref}, duplicate check: ${problemOf(e)}; the system's matches stand.`),
         });
 
-        const stored = await sql.tx((t) => store(t, d, row, result, personSet, aiSet));
+        const stored = await sql.tx((t) => store(t, d, row, result, aiSet));
         if (stored) others.set(bugId, contextOf(stored.row));
         return stored?.s ?? null;
     } catch (e) {
@@ -234,7 +226,17 @@ async function analyseOne(
     }
 }
 
-async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, personSet: Record<string, boolean>, aiSet: Record<string, unknown>): Promise<{ row: Row; s: Stored } | null> {
+/** Which of the bug's values are a person's: the run did not write it (entered, imported), or a person set or accepted it. */
+async function personSetOf(sql: Sql, row: Row): Promise<Record<RunField, boolean>> {
+    const decided = await sql.all<{ action: string; from_value: string | null }>(
+        "SELECT action, from_value FROM triage_decisions WHERE bug_id = ? AND action IN ('SET_SEVERITY', 'SET_PRIORITY', 'SET_CATEGORY', 'ACCEPT_RECOMMENDATION')",
+        row.id as string,
+    );
+    const wrote = writtenByRun(row, decided);
+    return Object.fromEntries(RUN_FIELDS.map((f) => [f.key, row[f.col] != null && !wrote[f.key]])) as Record<RunField, boolean>;
+}
+
+async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, aiSet: Record<string, unknown>): Promise<{ row: Row; s: Stored } | null> {
     const bugId = analysed.id as string;
     const { projectId, runId } = d;
     const now = nowIso();
@@ -243,8 +245,8 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
     const current = await new TriageStore(t).bug(projectId, bugId);
     if (!current) return null;
 
-    const kinds = [...new Set(result.recommendations.map((r) => r.kind))];
-    if (kinds.length) await t.run(`UPDATE triage_recommendations SET state = 'superseded' WHERE bug_id = ? AND state = 'proposed' AND kind IN (${kinds.map(() => "?").join(",")})`, bugId, ...kinds);
+    // Every kind, not only the ones this analysis gave: a value it leaves out is cleared (owner).
+    await t.run("UPDATE triage_recommendations SET state = 'superseded' WHERE bug_id = ? AND state = 'proposed'", bugId);
     for (const r of result.recommendations) {
         await t.run(
             "INSERT INTO triage_recommendations (id, project_id, bug_id, run_id, kind, value_json, rationale, evidence_json, confidence, state, model, prompt_version, created_at) VALUES (?,?,?,?,?,?,?,?,?,'proposed',?,?,?)",
@@ -254,12 +256,23 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, p
 
     const newDuplicates = d.settings.options.duplicates && (await storeMatches(t, d, analysed, result.matches));
 
+    // Read again here: a person may have set or accepted a value (even the same one) while the AI was working.
+    const personSet = await personSetOf(t, current);
     const set: Record<string, SqlParam> = { profile_json: "", analysed_hash: analysed.content_hash as string, updated_at: now };
     const nextAiSet = { ...aiSet };
     for (const f of RUN_FIELDS) {
         const value = result[f.key];
         // A person's value wins; so does one a person changed while the AI was working.
-        if (value == null || personSet[f.key] || current[f.col] !== analysed[f.col]) continue;
+        if (personSet[f.key] || current[f.col] !== analysed[f.col]) continue;
+        if (value == null) {
+            // An option switched off was not asked for: what the AI gave before stays (follow-up B is about a value the AI left out).
+            if (!d.settings.options[f.key]) continue;
+            // Left out this time: the value an earlier run wrote is cleared (owner), back to the value as filed, as a rejected one is (routes.ts).
+            if (current[f.col] == null) continue;
+            set[f.col] = f.col === "root_cause" ? null : ((current[`filed_${f.col}`] as string | null) ?? null);
+            delete nextAiSet[f.key];
+            continue;
+        }
         set[f.col] = value;
         nextAiSet[f.key] = value;
     }

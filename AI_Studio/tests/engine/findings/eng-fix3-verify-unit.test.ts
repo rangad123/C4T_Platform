@@ -308,12 +308,13 @@ describe("4. root cause during verification, stored on the finding", () => {
         const hypothesisCalls = llm.prompts.filter((p) => p.includes("Which shown lines"));
         expect(hypothesisCalls).toHaveLength(1);
         const r = (await s.store.get(s.projectId, s.finding.id))!;
-        expect(r.rootCause).toMatchObject({ label: "strongly_supported", location: { file: "src/app.js", line: 4 } });
+        // No stack frame: a line inside the reached helper is only Possible.
+        expect(r.rootCause).toMatchObject({ label: "hypothesis", location: { file: "src/app.js", line: 4 } });
 
         const seenBefore = gh.requests.length;
         const card = await call("GET", `/api/projects/${s.projectId}/candidate-findings`);
         const rv = card.body.findings.find((f: { id: string }) => f.id === s.finding.id).review;
-        expect(rv.cause).toMatchObject({ label: "Strongly supported" });
+        expect(rv.cause).toMatchObject({ label: "Possible" });
         expect(rv.cause.text).toContain("src/app.js:4");
         const report = await call("GET", `/api/projects/${s.projectId}/report`);
         expect(report.status).toBe(200);

@@ -10,8 +10,9 @@
  *
  * System dialogs (looked at every 1.5 s between the test's own commands): a permission question that is still there after the test had its chance to
  * answer it is answered the project's way (MOBILE_PERMISSION_ANSWER: allow, the default, or deny); "isn't responding" gets one Wait, and if it comes
- * back the test fails (the freeze itself is reported from the phone's log); a crash dialog is closed and the test fails (the crash is reported from the
- * log); another app in front is sent back once by bringing the app under test forward. The home screen is left alone (a test may press Home).
+ * back it is closed; a crash dialog is closed. Neither fails the test by itself: the dialog may be another app's (System UI, Play services), and a
+ * crash or freeze of the app under test is reported from the phone's log, with its stack. Another app in front is sent back once by bringing the app
+ * under test forward. The home screen is left alone (a test may press Home).
  *
  * Nothing here contains a secret or a value of the project: only environment variable names.
  */
@@ -44,13 +45,12 @@ async function startApp(mobile: Mobile): Promise<void> {
     await mobile.launchApp(appId);
 }
 
-/** Answers system dialogs while the test runs (see the platform's docs: phone test runs). stop() says what went wrong, if anything. */
-function watchSystemDialogs(mobile: Mobile): { stop(): Promise<string | undefined> } {
+/** Answers system dialogs while the test runs (see the platform's docs: phone test runs). */
+function watchSystemDialogs(mobile: Mobile): { stop(): Promise<void> } {
     const appId = process.env.MOBILE_APP_PACKAGE ?? "";
     const component = process.env.MOBILE_APP_COMPONENT ?? "";
     const answer = process.env.MOBILE_PERMISSION_ANSWER === "deny" ? ${JSON.stringify(DIALOG_IDS.deny)} : ${JSON.stringify(DIALOG_IDS.allow)};
     const button = (ids: readonly string[]) => mobile.getByUiSelector(\`new UiSelector().resourceIdMatches(".*:id/(\${ids.join("|")})")\`);
-    let problem: string | undefined;
     let waited = false;
     let broughtBack = false;
     let permissionSeen = 0;
@@ -69,18 +69,12 @@ function watchSystemDialogs(mobile: Mobile): { stop(): Promise<string | undefine
             return;
         }
         if (front === "android" || front === "com.android.systemui") {
-            if ((await button(["${DIALOG_IDS.anrWait}"]).count()) > 0) {
-                if (!waited) {
-                    waited = true;
-                    await button(["${DIALOG_IDS.anrWait}"]).nth(0).click({ timeout: 2000 }).catch(() => undefined);
-                    return;
-                }
-                problem ??= "The app stopped responding: Android showed that it isn't responding, the test waited once, and it happened again.";
-                await button(["${DIALOG_IDS.close}"]).nth(0).click({ timeout: 2000 }).catch(() => undefined);
-            } else if ((await button(["${DIALOG_IDS.close}"]).count()) > 0) {
-                problem ??= "The app crashed: Android showed that it has stopped.";
-                await button(["${DIALOG_IDS.close}"]).nth(0).click({ timeout: 2000 }).catch(() => undefined);
+            if (!waited && (await button(["${DIALOG_IDS.anrWait}"]).count()) > 0) {
+                waited = true;
+                await button(["${DIALOG_IDS.anrWait}"]).nth(0).click({ timeout: 2000 }).catch(() => undefined);
+                return;
             }
+            if ((await button(["${DIALOG_IDS.close}"]).count()) > 0) await button(["${DIALOG_IDS.close}"]).nth(0).click({ timeout: 2000 }).catch(() => undefined);
             return;
         }
         // Another app came to the front (not the home screen, which a test may open on purpose): the app under test is brought back once.
@@ -96,12 +90,11 @@ function watchSystemDialogs(mobile: Mobile): { stop(): Promise<string | undefine
         async stop() {
             clearInterval(timer);
             await busy;
-            return problem;
         },
     };
 }
 
-let watcher: { stop(): Promise<string | undefined> } | undefined;
+let watcher: { stop(): Promise<void> } | undefined;
 
 test.beforeEach(async ({ mobile }) => {
     // Every test starts from the app's first screen, then system dialogs are watched while it runs.
@@ -110,17 +103,16 @@ test.beforeEach(async ({ mobile }) => {
 });
 
 test.afterEach(async ({ mobile }, testInfo) => {
-    const problem = await watcher?.stop();
+    await watcher?.stop();
     watcher = undefined;
     // Evidence for a failed run; the device may be unreachable by then, which must not mask the failure.
-    if (testInfo.status !== testInfo.expectedStatus || problem) {
+    if (testInfo.status !== testInfo.expectedStatus) {
         try {
             await testInfo.attach("screenshot", { body: await mobile.screenshot(), contentType: "image/png" });
         } catch {
             /* no screenshot available */
         }
     }
-    if (problem) throw new Error(problem);
 });`;
 }
 

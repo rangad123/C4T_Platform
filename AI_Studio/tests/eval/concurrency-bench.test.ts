@@ -1,8 +1,9 @@
 /**
  * C8 controlled concurrency against the real bench shop (Phase 4 T24), port 9604. The checks are generated from the shop's own API
  * document behind the bench gate (loopback), and run as the validator runs them, signed in as the project's account (C1), from a dirty
- * start. Clean, both are green: one of three payments succeeds and one of three order creates (req 6.11, 5.7). With BS-14 alone (the
- * state check and the change are not done together), the payment check is red on its uniqueness relation. Run 5 times (plan T24).
+ * start. Clean, it is green: one of three payments succeeds (req 6.11). With BS-14 alone (the state check and the change are not done
+ * together), it is red on its uniqueness relation. Run 5 times (plan T24). POST /api/orders gets no check: its 409 ("Cart empty or no
+ * address") is not about a repeat (owner 2026-12-11).
  */
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
@@ -23,7 +24,6 @@ const { specs: drafts } = generateConcurrencySpecs(parseOpenApi(await benchOpenA
 });
 const specs: TestSpec[] = drafts.map((d, i) => TestSpecSchema.parse({ ...d, testId: `API-${String(i + 1).padStart(3, "0")}` }));
 const PAY = "Concurrency: pay sent 3 times at once succeeds once (POST /api/orders/{id}/pay)";
-const CREATE = "Concurrency: 3 identical creates at once make one record (POST /api/orders)";
 
 async function dirty(base: string) {
     const res = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: alice.username, password: alice.password }) });
@@ -56,11 +56,10 @@ async function runOn(defects: string): Promise<Record<string, string>> {
 
 describe("C8 controlled concurrency on bench-shop", () => {
     it("clean, from a dirty start: one of three succeeds each time", async () => {
-        expect(await runOn("none")).toEqual({ [PAY]: "green", [CREATE]: "green" });
+        expect(await runOn("none")).toEqual({ [PAY]: "green" });
     }, 240_000);
-    it("BS-14 alone: two payments arrive together and more than one succeeds; the create check stays green", async () => {
+    it("BS-14 alone: two payments arrive together and more than one succeeds", async () => {
         const r = await runOn("BS-14");
         expect(r[PAY]).toMatch(/^red at relation ok == 1 and refused == 2: .*ok = 3/);
-        expect(r[CREATE]).toBe("green");
     }, 240_000);
 });

@@ -112,6 +112,8 @@ export interface PhoneChecks {
     accessibility: boolean;
     /** An app file check: the run's .apk is checked again. */
     appFile?: true;
+    /** A crash check: it cannot pass when the phone's crash log could not be read. */
+    crash?: true;
     /** A start-up check, with the budget written into the test when it was created (absent: the project's or the default budget). */
     startup?: { budgetMs?: number };
 }
@@ -126,6 +128,7 @@ export function phoneCheckMarker(spec: Pick<TestSpec, "kind" | "tags">): string 
     }
     if (spec.tags.includes(TAG_A11Y)) lines.push("// phone-check: accessibility");
     if (spec.tags.includes(TAG_APP_FILE)) lines.push("// phone-check: app-file");
+    if (spec.tags.includes(TAG_CRASH)) lines.push("// phone-check: crash");
     return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
@@ -133,5 +136,5 @@ export function phoneCheckMarker(spec: Pick<TestSpec, "kind" | "tags">): string 
 export function phoneChecksOf(content: string): PhoneChecks {
     const head = content.slice(0, 2000);
     const start = /^\/\/ phone-check: start-up(?: budget=(\d{3,5}))?\s*$/m.exec(head);
-    return { accessibility: /^\/\/ phone-check: accessibility\s*$/m.test(head), ...(/^\/\/ phone-check: app-file\s*$/m.test(head) ? { appFile: true as const } : {}), ...(start ? { startup: start[1] ? { budgetMs: Number(start[1]) } : {} } : {}) };
+    return { accessibility: /^\/\/ phone-check: accessibility\s*$/m.test(head), ...(/^\/\/ phone-check: app-file\s*$/m.test(head) ? { appFile: true as const } : {}), ...(/^\/\/ phone-check: crash\s*$/m.test(head) ? { crash: true as const } : {}), ...(start ? { startup: start[1] ? { budgetMs: Number(start[1]) } : {} } : {}) };
 }

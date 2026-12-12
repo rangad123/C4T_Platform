@@ -81,8 +81,26 @@ export function outlineShape(ariaOutline: string): string {
     return collapse(root.children).join(",");
 }
 
-/** `<path pattern>|<16 hex of sha256 of the outline shape>`: the path stays readable in the action log. */
+/** 16 hex of sha256 of the outline shape. */
+export function outlineDigest(ariaOutline: string): string {
+    return createHash("sha256").update(outlineShape(ariaOutline)).digest("hex").slice(0, 16);
+}
+
+/** `<path pattern>|<outline digest>`: the path stays readable in the action log. */
 export function stateFingerprint(url: string, ariaOutline: string): string {
-    const hash = createHash("sha256").update(outlineShape(ariaOutline)).digest("hex").slice(0, 16);
-    return `${pathPattern(url)}|${hash}`;
+    return `${pathPattern(url)}|${outlineDigest(ariaOutline)}`;
+}
+
+/**
+ * The address as the repeat guard tells states apart: the path pattern, plus a digest of the query's values, so page 2 and page 3 of a
+ * list (`?page=2`, `?page=3`) are two states while a record id in the path still folds to `:id`.
+ */
+export function addressState(url: string): string {
+    let search = "";
+    try {
+        search = new URL(url).search;
+    } catch {
+        /* not an address: the pattern alone */
+    }
+    return search.length > 1 ? `${pathPattern(url)}=${createHash("sha256").update(search).digest("hex").slice(0, 8)}` : pathPattern(url);
 }

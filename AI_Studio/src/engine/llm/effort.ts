@@ -6,10 +6,10 @@
  *   - OpenRouter (an OpenAI-compatible address on openrouter.ai), by what its public model list says of the model: one that may think or
  *     not gets `reasoning: { enabled: false }`; one that must think gets its lowest effort (models that must think refuse "none"); one the
  *     list does not know, or does not think, gets nothing. A fixed effort would turn thinking on for models that are off by default.
- *   - Anthropic's Messages API: `output_config.effort: "low"`, only for models known to take it: Claude from 5 on, and MiniMax's M3,
- *     M3.1-Flash and M2.7 (measured on MiniMax's gateway, 2026-12-06). Claude 3 and 4 think only when asked, and the older ones refuse the
- *     field; other gateways speaking the API (Kimi, GLM, DeepSeek) may refuse it too. `thinking: { type: "disabled" }` is not sent: models
- *     that must think (MiniMax-M3.1-Flash, Claude Opus 5.5) refuse it.
+ *   - Anthropic's Messages API: `output_config.effort: "low"`, only for Claude from 5 on. Claude 3 and 4 think only when asked, and the older
+ *     ones refuse the field; other gateways speaking the API (Kimi, GLM, DeepSeek) may refuse it too. MiniMax takes it but answered worse
+ *     with it (owner's benchmark, c4t-scratch/minimax/effort-bench, 2026-12-11), so it gets nothing. `thinking: { type: "disabled" }` is not
+ *     sent: models that must think (MiniMax-M3.1-Flash, Claude Opus 5.5) refuse it.
  *   - Other OpenAI-compatible addresses and Google: nothing (an unknown field could be refused).
  */
 import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
@@ -38,7 +38,7 @@ export function lowEffortOptions(provider: LlmProviderId, modelName: string, bas
             // The SDK sends it as `reasoning_effort`: only a marker here, openRouterReasoningFetch sends what the model takes.
             return isOpenRouter(baseURL) ? { openai: { reasoningEffort: "low" } } : undefined;
         case "anthropic":
-            return /^minimax-m(?:3|2\.7)/i.test(modelName) || (/^claude-/i.test(modelName) && !/claude-(?:[a-z]+-)?[34](?![0-9])/i.test(modelName)) ? { anthropic: { effort: "low" } } : undefined;
+            return /^claude-/i.test(modelName) && !/claude-(?:[a-z]+-)?[34](?![0-9])/i.test(modelName) ? { anthropic: { effort: "low" } } : undefined;
         case "google":
             // shortcut: Gemini's thinkingConfig differs per model generation (budget vs level, 2.5 Pro cannot turn it off); add when triage runs on Gemini.
             return undefined;

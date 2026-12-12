@@ -46,6 +46,8 @@ export const BANDS: { min: number; priority: TriagePriority }[] = [
 
 /** The AI's severity, priority and category count only at this confidence or above. */
 export const AI_MIN_CONFIDENCE = 50
+/** An AI impact flag, or an AI security label, makes an issue Critical only at this confidence or above (owner). */
+export const AI_CRITICAL_CONFIDENCE = 80
 
 export const CONFIDENCE_START = 50
 export const CONFIDENCE_REPRO = 15
@@ -158,7 +160,11 @@ function severityOf(f: PriorityFacts): SeverityResult {
   // A report filed without a type reads as the AI's confident classification.
   const aiType = confidentAiCategory(f)
   const typeOf = (m: MemberFacts) => m.type ?? aiType
-  const securityBugs = f.members.filter((m) => typeOf(m) === 'SECURITY')
+  // A person's acceptance counts at any confidence, as accepting the category does in AI Studio.
+  const aiSecurity =
+    aiType === 'SECURITY' &&
+    (f.aiCategory!.state === 'ACCEPTED' || f.aiCategory!.confidence >= AI_CRITICAL_CONFIDENCE)
+  const securityBugs = f.members.filter((m) => m.type === 'SECURITY' || (!m.type && aiSecurity))
   const securityFlag = flagOf(f, 'SECURITY')
   const dataLossFlag = flagOf(f, 'DATA_LOSS')
   const blockFlag = flagOf(f, 'BLOCKS_WORKFLOW')

@@ -54,22 +54,70 @@ const CONTROLS = 'button, a[href], input:not([type="hidden"]), select, textarea,
 
 type DomRead = Omit<PageSnapshot, "url" | "title">;
 
+/** The id of a form that is a group of fields outside any `<form>` element (a single-page app's settings panel); listed after the real ones. */
+export const FORMLESS_ID = "(no form element)";
+/** The attribute `tagFormless` puts on each field outside a form: the number of its group. */
+export const FORMLESS_ATTR = "data-aitp-formless";
+/** The containers that make one group of fields outside any form: the closest of these around a field, else the page body. */
+const FORMLESS_CONTAINER = "fieldset, [role=form], section, main";
+/** Field types a person types into: a group of loose fields is a form only when it has one (a lone language select or theme switch is not). */
+const TYPED_INPUT = /^(text|email|number|password|search|tel|url|date|datetime-local|month|week|time|textarea)$/;
+
+/**
+ * Marks every field outside a `<form>` (inputs that are not hidden, selects, text areas) with `FORMLESS_ATTR`: the number
+ * of its group, one group per container (`FORMLESS_CONTAINER`), numbered in document order, only groups with a typed field. The page's
+ * n-th form, as the crawl counts them, is `document.forms[n]`, then group `n - document.forms.length`. Returns how many groups there are.
+ */
+export async function tagFormless(page: Page): Promise<number> {
+    return page
+        .evaluate(
+            ({ attr, container, typed }) => {
+                const roots: Element[] = [];
+                const groups: Element[][] = [];
+                for (const el of Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea"))) {
+                    el.removeAttribute(attr);
+                    if (el.form || el.type === "hidden") continue;
+                    const root = el.closest(container) ?? document.body;
+                    let k = roots.indexOf(root);
+                    if (k < 0) k = roots.push(root) - 1;
+                    (groups[k] ??= []).push(el);
+                }
+                let n = 0;
+                for (const g of groups) {
+                    if (!g.some((el) => new RegExp(typed).test((el as HTMLInputElement).type))) continue;
+                    for (const el of g) el.setAttribute(attr, String(n));
+                    n++;
+                }
+                return n;
+            },
+            { attr: FORMLESS_ATTR, container: FORMLESS_CONTAINER, typed: TYPED_INPUT.source },
+        )
+        .catch(() => 0);
+}
+
 export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
     const url = page.url();
     const title = await page.title().catch(() => "");
+    const loose = await tagFormless(page);
     const read = await page
         .evaluate(
-            ({ limits, controls }): DomRead => {
+            ({ limits, controls, loose, attr, formless }): DomRead => {
                 const links: DomRead["links"] = [];
                 for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
                     if (links.length >= limits.links) break;
-                    const text = (a.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, limits.linkTextChars);
+                    // An icon link is named by its label, title or image's alt text, as a person using a screen reader hears it.
+                    const text = (a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || a.querySelector("img[alt]")?.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, limits.linkTextChars);
                     if (text && !/^javascript:/i.test(a.href)) links.push({ text, href: a.href });
                 }
 
-                const forms: DomRead["forms"] = Array.from(document.forms).map((form) => {
+                // The page's forms, then each group of fields outside any form (tagFormless) as one form more.
+                const groups: Array<{ form: HTMLFormElement | null; els: Element[] }> = [
+                    ...Array.from(document.forms).map((form) => ({ form, els: Array.from(form.elements) })),
+                    ...Array.from({ length: loose }, (_, k) => ({ form: null, els: Array.from(document.querySelectorAll(`[${attr}="${k}"]`)) })),
+                ];
+                const forms: DomRead["forms"] = groups.map(({ form, els }) => {
                     const fields: FormField[] = [];
-                    for (const el of Array.from(form.elements)) {
+                    for (const el of els) {
                         if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) continue;
                         if (el instanceof HTMLInputElement && el.type === "hidden") continue;
                         const label = Array.from(el.labels ?? []).map((l) => l.textContent ?? "").join(" ").replace(/\s+/g, " ").trim() || (el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim();
@@ -98,6 +146,8 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
                                     : undefined,
                         });
                     }
+                    // No form element: what the fields send is up to the page's script, so it counts as a form that changes data.
+                    if (!form) return { id: formless, action: document.URL, method: "post", fields };
                     // Attributes, not properties: a field named "action", "method" or "id" shadows the form's own property.
                     let action = form.getAttribute("action") || document.URL;
                     try {
@@ -126,7 +176,7 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
 
                 return { text: (document.body?.innerText ?? "").slice(0, limits.textChars), links, forms, interactiveElements };
             },
-            { limits: SNAPSHOT_LIMITS, controls: CONTROLS },
+            { limits: SNAPSHOT_LIMITS, controls: CONTROLS, loose, attr: FORMLESS_ATTR, formless: FORMLESS_ID },
         )
         .catch((): DomRead => ({ text: "", links: [], forms: [], interactiveElements: [] }));
     return { url, title, ...read };

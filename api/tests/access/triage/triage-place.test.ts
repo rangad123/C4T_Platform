@@ -5,6 +5,7 @@ import { resetDatabase, seedWorld, type World } from '../../helpers/fixtures.js'
 import {
   classifyWithAi,
   findCandidates,
+  mergeConfidentDuplicates,
   placeReport,
   recordMatches,
   type CompareAi,
@@ -578,7 +579,10 @@ describe('classifyWithAi', () => {
             kind: 'LIKELY_DUPLICATE',
             confidence: 80,
             explanation: 'Both hang on Pay.',
-            evidence: [{ type: 'bug', id: a, field: 'title', quote: 'Checkout hangs' }],
+            evidence: [
+              { type: 'bug', id: b, field: 'title', quote: 'Pay button spins forever' },
+              { type: 'bug', id: a, field: 'title', quote: 'Checkout hangs' },
+            ],
           },
         ]
         return Promise.resolve(
@@ -657,5 +661,57 @@ describe('classifyWithAi', () => {
     const b = await report('B', STEPS, {})
     await placeReport(b)
     expect(await classifyWithAi(b, [], scripted(null), world.admin.id, buildInput)).toEqual([])
+  })
+})
+
+describe('mergeConfidentDuplicates', () => {
+  async function aiPair() {
+    const a = await report(
+      'Pay does nothing',
+      STEPS,
+      {},
+      { createdAt: new Date(Date.now() - 60_000) },
+    )
+    const b = await report('The pay button is dead', STEPS, {})
+    const issueA = (await placeReport(a)).issueId
+    const issueB = (await placeReport(b)).issueId
+    await recordMatches(b, [
+      {
+        candidateBugId: a,
+        kind: 'LIKELY_DUPLICATE',
+        method: 'AI',
+        confidence: 87,
+        signals: [],
+        explanation: 'Same dead pay button.',
+      },
+    ])
+    return { b, issueA, issueB }
+  }
+
+  it('merges two untouched NEW issues the AI is sure of', async () => {
+    const { b, issueA } = await aiPair()
+    expect(await mergeConfidentDuplicates(b)).toBe(issueA)
+    expect(await issueOf(b)).toBe(issueA)
+  })
+
+  it('leaves the pair a proposal when a person already set a value on either issue', async () => {
+    const { b, issueB } = await aiPair()
+    await prisma.triageIssue.update({ where: { id: issueB }, data: { severity: 'CRITICAL' } })
+    await prisma.triageDecision.create({
+      data: {
+        projectId: world.projectA.id,
+        issueId: issueB,
+        action: 'SET_SEVERITY',
+        source: 'HUMAN',
+        actorId: world.admin.id,
+        toValue: { severity: 'CRITICAL' },
+      },
+    })
+    expect(await mergeConfidentDuplicates(b)).toBeNull()
+    expect(await issueOf(b)).toBe(issueB)
+    expect(await prisma.triageIssue.findUnique({ where: { id: issueB } })).toMatchObject({
+      status: 'NEW',
+      severity: 'CRITICAL',
+    })
   })
 })

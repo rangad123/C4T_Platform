@@ -243,12 +243,12 @@ const RULES: Record<SecurityCheck, Rule[]> = {
     ],
     corsPolicy: [
         {
-            re: /^(\S+) allows any website to send logged-in requests/i,
+            re: /^(\S+) sends Allow-Origin \* together with Allow-Credentials/i,
             rule: () => "any-origin-credentials",
-            title: () => "Any website can make signed-in requests (CORS)",
+            title: () => "Allow-Origin * is sent together with Allow-Credentials (CORS)",
             category: "cors",
             scope: "path",
-            impact: "Any website a signed-in visitor opens can call this address with their session.",
+            impact: "Browsers refuse this pair for signed-in requests, so no other website can read signed-in answers today. It shows the cross-origin policy is not what was meant, and a small change to it (echoing the origin) would open it.",
             repro: (url) => corsRepro(url, "Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true"),
         },
         {

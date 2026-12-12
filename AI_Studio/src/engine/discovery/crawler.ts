@@ -20,7 +20,7 @@ import type { ComponentModel, FormFieldModel, FormModel, PageModel, PageType, Na
 import { ariaSnapshot, BrowserSession, settle } from "./browser.js";
 import { hasPasswordField } from "./auth.js";
 import type { NetworkInterceptor } from "./network.js";
-import { captureSnapshot, mergeStructures, readStructures, type FormSnapshot, type PageStructures } from "./snapshot.js";
+import { captureSnapshot, FORMLESS_ATTR, FORMLESS_ID, mergeStructures, readStructures, tagFormless, type FormSnapshot, type PageStructures } from "./snapshot.js";
 import { readFrameElements } from "../web/frame-elements.js";
 import { captchaMessage, detectCaptcha } from "../auth/captcha.js";
 import type { CrawlTransition } from "../screenmap/map.js";
@@ -74,7 +74,12 @@ export interface CrawlResult {
 }
 
 const ASSET_EXT = /\.(png|jpe?g|gif|svg|webp|ico|css|js|mjs|map|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|xml|json|txt|csv|xlsx?|docx?)(\?|$)/i;
-const DANGEROUS = /(log-?out|sign-?out|signoff|delete|remove|destroy|unsubscribe|deactivate|cancel-account|\/pay\b|checkout\/confirm|purchase)/i;
+// Links the crawler never opens. Looser than UNSAFE_GET (security probes) on purpose, owner decision 1: delete, remove and destroy as the
+// action only (/admin/removed-users and /deleted-items are lists, /items/3/delete, /deleteUser and /deleteDraft are not: "d", "s" or "ed" lets
+// the word through only when no letter follows, as the `i` flag also reads the D of deleteDraft as a d), and a purchase list (/purchases)
+// is only read; checkout/confirm is what buys. Every sign-out address UNSAFE_GET knows stays refused.
+export const DANGEROUS =
+    /log[-_]?out|sign[-_]?out|signoff|(delete|remove|destroy)(?!(?:d|s|ed)(?![a-z]))|unsubscribe|deactivate|cancel-account|\/pay\b|checkout\/confirm|(?:^|[/_.-])(?:log[-_]?off|sign[-_]off|end[-_]?session|clear)(?:[/_.?;-]|$)/i;
 
 /** Fragments that look like client-side routes (#/active, #!/item/3); plain anchors (#top) do not. */
 const HASH_ROUTE = /^#!?\//;
@@ -108,6 +113,16 @@ export function urlPattern(url: string): string {
     const params = [...u.searchParams.keys()].sort().join("&");
     const route = routeHash(u.hash).split("?")[0]!.split("/").map(idSegment).join("/");
     return `${path}${params ? "?" + params : ""}${route}`;
+}
+
+/**
+ * A second pattern key for slug addresses (/blog/how-to-test, /product/blue-cotton-shirt): the parent with `{slug}` when the last path
+ * segment has a hyphen and the parent is not the root, so a catalogue or blog of slugs shares one cap. Undefined for any other address.
+ */
+export function slugPattern(url: string): string | undefined {
+    const segments = new URL(url).pathname.split("/").filter(Boolean);
+    const last = segments.pop();
+    return last?.includes("-") && segments.length ? `/${segments.map(idSegment).join("/")}/{slug}` : undefined;
 }
 
 /** Path shown for a page: path + query, plus the hash route when there is one. */
@@ -237,13 +252,12 @@ const CONDITIONAL_FORMS = 3;
 const CONDITIONAL_CONTROLS = 4;
 const CONDITIONAL_CHOICES = 4;
 
-/** The labels of the fields a person can see in the page's n-th form now. */
-async function visibleFields(page: Page, n: number): Promise<string[]> {
+/** The labels of the fields a person can see in the page's n-th form now, or (`group` 0 or more) in that group of fields outside any form. */
+async function visibleFields(page: Page, n: number, group: number): Promise<string[]> {
     return page
-        .evaluate((i) => {
-            const form = document.forms[i];
-            if (!form) return [];
-            return Array.from(form.elements)
+        .evaluate(({ i, k, attr }) => {
+            const els = k >= 0 ? Array.from(document.querySelectorAll(`[${attr}="${k}"]`)) : Array.from(document.forms[i]?.elements ?? []);
+            return els
                 .filter((el) => (el instanceof HTMLInputElement && el.type !== "hidden" && el.type !== "submit" && el.type !== "button") || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)
                 .filter((el) => (el as HTMLElement).getClientRects().length > 0)
                 .map((el) => {
@@ -251,7 +265,7 @@ async function visibleFields(page: Page, n: number): Promise<string[]> {
                     const label = Array.from(e.labels ?? []).map((l) => l.textContent ?? "").join(" ") || e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.name || e.type;
                     return label.replace(/\s+/g, " ").trim().slice(0, 60);
                 });
-        }, n)
+        }, { i: n, k: group, attr: FORMLESS_ATTR })
         .catch(() => []);
 }
 
@@ -262,18 +276,24 @@ async function visibleFields(page: Page, n: number): Promise<string[]> {
  */
 async function probeConditionalFields(page: Page, forms: FormModel[], refuse?: Refuse): Promise<void> {
     const start = page.url();
+    // Groups of fields outside any form come after the page's forms (snapshot.ts); tagged again, as a probe before may have reloaded the page.
+    const firstLoose = forms.findIndex((f) => f.id === FORMLESS_ID);
+    if (firstLoose >= 0) await tagFormless(page);
     for (let i = 0, probed = 0; i < forms.length && probed < CONDITIONAL_FORMS; i++) {
         const f = forms[i]!;
         if (f.purpose === "search" || f.purpose === "login" || !f.fields.some((x) => ["select", "radio", "checkbox"].includes(x.type))) continue;
         probed++;
-        const form = page.locator("form").nth(i);
+        const group = firstLoose >= 0 && i >= firstLoose ? i - firstLoose : -1;
+        const within = (sel: string) => (group >= 0 ? page.locator(sel).and(page.locator(`[${FORMLESS_ATTR}="${group}"]`)) : page.locator("form").nth(i).locator(sel));
         const found: Array<{ when: string; shows: string[] }> = [];
         const try1 = async (when: string, act: () => Promise<unknown>, undo: () => Promise<unknown>, before: string[]) => {
             if (UNSAFE_NAME.test(when) || refuse?.({ name: when, url: page.url() })) return true;
             await act();
             await page.waitForTimeout(150);
             if (page.url() !== start) return false;
-            const now = await visibleFields(page, i);
+            // A field the app rendered just now has no group tag yet: tag again, or a form-less group never shows a new field.
+            if (group >= 0) await tagFormless(page);
+            const now = await visibleFields(page, i, group);
             const shows = now.filter((x) => !before.includes(x));
             if (shows.length && found.length < 8) found.push({ when, shows });
             await undo();
@@ -281,13 +301,13 @@ async function probeConditionalFields(page: Page, forms: FormModel[], refuse?: R
             return page.url() === start;
         };
         try {
-            const before = await visibleFields(page, i);
+            const before = await visibleFields(page, i, group);
             const label = async (el: import("playwright").Locator) =>
                 (await el.evaluate((e) => {
                     const x = e as HTMLInputElement;
                     return (Array.from(x.labels ?? []).map((l) => l.textContent ?? "").join(" ") || x.getAttribute("aria-label") || x.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
                 })) || "choice";
-            const selects = form.locator("select:visible");
+            const selects = within("select:visible");
             for (let s = 0; s < Math.min(await selects.count(), CONDITIONAL_CONTROLS); s++) {
                 const sel = selects.nth(s);
                 const original = await sel.inputValue();
@@ -296,7 +316,7 @@ async function probeConditionalFields(page: Page, forms: FormModel[], refuse?: R
                 for (const o of options) if (!(await try1(`${name} = ${o.text || o.value}`, () => sel.selectOption(o.value, { timeout: 1_000 }), () => sel.selectOption(original, { timeout: 1_000 }), before))) return;
             }
             // Handles taken once: ticking one radio unticks another, which would shift a live `:not(:checked)` list.
-            const boxes = (await form.locator("input[type=radio]:visible:not(:checked), input[type=checkbox]:visible:not(:checked)").elementHandles()).slice(0, CONDITIONAL_CONTROLS * 2);
+            const boxes = (await within("input[type=radio]:visible:not(:checked), input[type=checkbox]:visible:not(:checked)").elementHandles()).slice(0, CONDITIONAL_CONTROLS * 2);
             for (const box of boxes) {
                 const info = await box.evaluate((e) => {
                     const x = e as HTMLInputElement;
@@ -442,6 +462,7 @@ async function probeValidation(session: BrowserSession, url: string, forms: Form
         await gotoOnceMore(probePage, url);
         await settle(probePage, 3_000);
         if (normalizeUrl(probePage.url(), url) !== normalizeUrl(url, url)) return;
+        const loose = await tagFormless(probePage);
         await context.route("**/*", refuseAll);
         context.on("page", closeOthers);
         shut = true;
@@ -449,17 +470,18 @@ async function probeValidation(session: BrowserSession, url: string, forms: Form
             // The same place as in the snapshot when the field there has the same name and type; else the first field of that name and type.
             const el = (
                 await probePage.evaluateHandle(
-                    ([fi, fj, name, type]) =>
-                        Array.from(document.forms)
-                            .flatMap((form, n) =>
-                                Array.from(form.elements)
+                    ([fi, fj, name, type, attr, groups]) =>
+                        // The page's forms, then the groups of fields outside any form (snapshot.ts), counted the same way.
+                        [...Array.from(document.forms).map((form) => Array.from(form.elements)), ...Array.from({ length: groups }, (_, k) => Array.from(document.querySelectorAll(`[${attr}="${k}"]`)))]
+                            .flatMap((els, n) =>
+                                els
                                     .filter((e) => (e instanceof HTMLInputElement && e.type !== "hidden") || e instanceof HTMLSelectElement || e instanceof HTMLTextAreaElement)
                                     .map((e, m) => ({ e, here: n === fi && m === fj })),
                             )
                             .filter(({ e }) => (e.getAttribute("name") ?? "") === name && (e instanceof HTMLInputElement ? e.type : e.tagName.toLowerCase()) === type)
                             .sort((a, b) => Number(b.here) - Number(a.here))
                             .find(({ here }) => here || name !== "")?.e ?? null,
-                    [w.i, w.j, w.f.name ?? "", w.f.type] as const,
+                    [w.i, w.j, w.f.name ?? "", w.f.type, FORMLESS_ATTR, loose] as const,
                 )
             ).asElement();
             if (!el) continue;
@@ -505,7 +527,8 @@ async function probeValidation(session: BrowserSession, url: string, forms: Form
 }
 
 const SAFE_TOGGLE = '[aria-haspopup]:visible, [aria-expanded="false"]:visible, [role="tab"]:visible, summary:visible';
-const UNSAFE_NAME = /delete|remove|pay|buy|order|submit|confirm|log\s?out|sign\s?out|send|publish|save|reset|clear all|unsubscribe/i;
+/** Controls never clicked: whole words, so "Pay now", "Place order" and "Save" are refused while "Orders", "Payments" and "Saved" are not. */
+export const UNSAFE_NAME = /\b(delete|remove|pay|buy|order|submit|confirm|log\s?out|sign\s?out|send|publish|save|reset|clear all|unsubscribe)\b/i;
 /** Menu entries that open a submenu on hover (no click needed, nothing is changed). */
 const HOVER_TARGETS = "nav li:visible, header li:visible, [role=menubar] > *:visible";
 const LOAD_MORE = /^(load|show|see|view) more\b/i;
@@ -513,13 +536,14 @@ const TOGGLES_PER_PAGE = 8;
 const INTERACTIONS_PER_PAGE = 30;
 const HOVERS_PER_PAGE = 8;
 const LOAD_MORE_CLICKS = 2;
+const SCROLLS = 2;
 
 /** Every link in the document now (a link in a closed menu still has its text: innerText falls back to textContent). */
 async function readLinks(page: Page): Promise<Array<{ text: string; href: string }>> {
     return page
         .evaluate(() =>
             Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))
-                .map((a) => ({ text: (a.innerText || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80), href: a.href }))
+                .map((a) => ({ text: (a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || a.querySelector("img[alt]")?.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, 80), href: a.href }))
                 .filter((l) => l.text && !/^javascript:/i.test(l.href)),
         )
         .catch(() => []);
@@ -552,13 +576,12 @@ async function exploreSafeInteractions(
             }
         }
     };
-    const toggles = page.locator(SAFE_TOGGLE);
-    const count = Math.min(await toggles.count().catch(() => 0), TOGGLES_PER_PAGE);
-    for (let i = 0; i < count; i++) {
+    // Handles taken once: an opened accordion leaves the [aria-expanded="false"] match, which would shift a live list past the next one.
+    const toggles = (await page.locator(SAFE_TOGGLE).elementHandles().catch(() => [])).slice(0, TOGGLES_PER_PAGE);
+    for (const el of toggles) {
         try {
-            const el = toggles.nth(i);
-            const name = ((await el.getAttribute("aria-label")) ?? (await el.innerText({ timeout: 1000 }))).trim();
-            if (UNSAFE_NAME.test(name) || refuse?.({ name, url: pageUrl }) || (await el.evaluate((e) => !!e.closest("form")))) continue;
+            const name = ((await el.getAttribute("aria-label")) ?? (await el.innerText())).trim();
+            if (UNSAFE_NAME.test(name) || refuse?.({ name, url: pageUrl }) || (await el.evaluate((e) => !!(e as Element).closest("form")))) continue;
             const before = await ariaSnapshot(page, 6_000);
             understanding?.network.beginInteraction(name);
             await el.click({ timeout: 2_000 }).finally(() => page.waitForTimeout(250).then(() => caused(name || "toggle")));
@@ -610,6 +633,18 @@ async function exploreSafeInteractions(
             break;
         }
     }
+    // Lazy and infinite-scroll content loads only when it comes into view: scroll to the bottom a couple of times, then back to the top.
+    for (let i = 0; i < SCROLLS; i++) {
+        try {
+            understanding?.network.beginInteraction("Scroll to the bottom");
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).finally(() => page.waitForTimeout(300).then(() => caused("Scroll to the bottom")));
+            if (page.url() !== pageUrl) break;
+            await collect();
+        } catch {
+            break;
+        }
+    }
+    await page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
     return { revealed: [...revealed], links };
 }
 
@@ -815,14 +850,21 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
     for (const seed of opts.seedUrls ?? []) enqueue(seed, 0);
     // The pages the last exploration knew, at the depth it found them: deep pages without walking the menus again.
     for (const k of known?.seeds() ?? []) enqueue(k.url, k.depth, k.via?.from, k.via?.label, undefined, "known");
-    // Half the budget at most, so a big sitemap (a blog, a catalogue) cannot crowd out what the app links to.
-    for (const u of await sitemapUrls(session, origin, Math.max(15, Math.floor(opts.maxPages / 2)))) enqueue(u, 1, undefined, undefined, undefined, "sitemap");
+    // Half the budget at most, so a big sitemap (a blog, a catalogue) cannot crowd out what the app links to; queued after the start page's
+    // own links (below), so the pages the app links to come first.
+    let sitemap: string[] | undefined = await sitemapUrls(session, origin, Math.max(15, Math.floor(opts.maxPages / 2)));
+    const queueSitemap = () => {
+        for (const u of sitemap ?? []) enqueue(u, 1, undefined, undefined, undefined, "sitemap");
+        sitemap = undefined;
+    };
+    if (!queue.length) queueSitemap();
 
     while (queue.length && pages.length < opts.maxPages) {
         throwIfAborted(ctx.signal);
         const next = queue.shift()!;
         const pat = urlPattern(next.url);
-        if ((patternCount.get(pat) ?? 0) >= opts.maxPerPattern) {
+        const slug = slugPattern(next.url);
+        if ((patternCount.get(pat) ?? 0) >= opts.maxPerPattern || (slug && (patternCount.get(slug) ?? 0) >= opts.maxPerPattern * 2)) {
             skipped++;
             continue;
         }
@@ -914,6 +956,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             }
 
             patternCount.set(pat, (patternCount.get(pat) ?? 0) + 1);
+            if (slug) patternCount.set(slug, (patternCount.get(slug) ?? 0) + 1);
             pages.push(model);
             if (next.source) foundBy[next.source]++;
             if (next.from) navigation.push({ from: next.from, to: model.path, label: next.label ?? "" });
@@ -961,6 +1004,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
         } finally {
             page.off("console", onConsole);
             page.off("framenavigated", onNavigated);
+            queueSitemap();
         }
     }
     skipped += queue.length;

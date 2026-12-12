@@ -68,6 +68,9 @@ async function drive(s: RecorderSession, c: Extract<RecordCommand, { type: "act"
     }
 }
 
+/** The step the page meant is no longer at that place (an earlier delete moved it): the edit is dropped, never made to a neighbour. */
+export const stepMoved = (s: Pick<RecorderSession, "state">, c: { index: number; at?: string }): boolean => c.at !== undefined && s.state().steps[c.index]?.at !== c.at;
+
 async function apply(c: RecordCommand): Promise<void> {
     const s = session;
     if (!s) return;
@@ -81,9 +84,11 @@ async function apply(c: RecordCommand): Promise<void> {
                 await s.setInspect({ on: c.on, ...(c.mode ? { mode: c.mode } : {}), ...(c.check ? { check: c.check } : {}) });
                 break;
             case "patch":
+                if (stepMoved(s, c)) break;
                 await s.patchStep(c.index, { ...(c.locator ? { locator: c.locator } : {}), ...(c.value !== undefined ? { value: c.value } : {}), ...(c.assert ? { assert: c.assert } : {}) });
                 break;
             case "delete":
+                if (stepMoved(s, c)) break;
                 s.deleteStep(c.index);
                 break;
             case "stop":

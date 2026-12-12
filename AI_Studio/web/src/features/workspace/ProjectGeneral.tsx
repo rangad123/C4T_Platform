@@ -162,11 +162,15 @@ function AppSection({ id, platforms, canEdit }: { id: string; platforms: Platfor
         setBusy(true);
         setNote(null);
         try {
-            for (const pl of platforms) await saveAppDraft(id, pl, draft);
+            const notices: string[] = [];
+            for (const pl of platforms) {
+                const n = await saveAppDraft(id, pl, draft);
+                if (n) notices.push(n);
+            }
             setDraft(EMPTY_APP_DRAFT);
             await details.reload();
             announceProjectChanged(id);
-            setNote({ tone: "success", text: "Saved." });
+            setNote({ tone: "success", text: ["Saved.", ...notices].join(" ") });
         } catch (e) {
             setNote({ tone: "danger", text: appErrorText(e, "The app was not saved. Try again.") });
         } finally {
@@ -206,6 +210,8 @@ function C4tLink({ id, project, canEdit, onSaved }: { id: string; project: Proje
     const options = useFetch<{ available: boolean; projects: C4tProjectRow[]; message?: string }>(canEdit && project.organization_id ? `/projects/${id}/c4t-projects` : null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // The chosen project, sent only with Save: an arrow key on a closed select changes its value, and must not save a link.
+    const [pick, setPick] = useState<string | null>(null);
     const linked = project.c4tProject ?? null;
     const set = async (c4tProjectId: string | null) => {
         setBusy(true);
@@ -213,6 +219,7 @@ function C4tLink({ id, project, canEdit, onSaved }: { id: string; project: Proje
         try {
             await api(`/projects/${id}`, { method: "PATCH", body: { c4tProjectId } });
             await onSaved();
+            setPick(null);
         } catch (e) {
             setError(e instanceof ApiError ? e.message : "The link was not saved. Try again.");
         } finally {
@@ -241,7 +248,7 @@ function C4tLink({ id, project, canEdit, onSaved }: { id: string; project: Proje
                 <p className="t-meta">{options.data.message ?? "Linking is not available for this project."}</p>
             ) : (
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <select className="input" aria-label="Crowd4Test project" disabled={busy || options.loading} value={linked?.id ?? ""} onChange={(e) => void set(e.target.value || null)} style={{ maxWidth: 420 }}>
+                    <select className="input" aria-label="Crowd4Test project" disabled={busy || options.loading} value={pick ?? linked?.id ?? ""} onChange={(e) => setPick(e.target.value)} style={{ maxWidth: 420 }}>
                         <option value="">Not linked</option>
                         {(options.data?.projects ?? []).map((c) => (
                             <option key={c.id} value={c.id}>
@@ -249,6 +256,9 @@ function C4tLink({ id, project, canEdit, onSaved }: { id: string; project: Proje
                             </option>
                         ))}
                     </select>
+                    <Button disabled={busy || pick === null || pick === (linked?.id ?? "")} onClick={() => void set(pick || null)}>
+                        Save
+                    </Button>
                 </div>
             )}
             {error && <Callout tone="danger">{error}</Callout>}

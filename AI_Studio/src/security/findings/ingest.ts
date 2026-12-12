@@ -20,13 +20,15 @@
  *    marked `fixed` that is seen again is reopened as `needs-review`, with a history note);
  * 4. for a retest (`assessment.retestOf`): the original assessment's open findings that were not seen again become `fixed` (history names
  *    the retest), the ones seen again get a "still present" note. Pass `{ retestComplete: false }` when the retest could not look at every
- *    location (cancelled, partly failed): nothing is then marked fixed, and the history says why.
+ *    location (cancelled, partly failed): nothing is then marked fixed, and the history says why. Only findings of the checks the retest
+ *    ran again (`rechecked`) can be marked fixed: a scanner's finding nobody looked at again stays open.
  *
  * Calling it twice for the same assessment never duplicates a finding (the second call only refreshes last-seen and evidence).
  */
 import type { Db } from "../../platform/db/db.js";
 import type { SecurityAssessment, Severity } from "../contract.js";
 import { SEVERITIES } from "../contract.js";
+import { SECURITY_CHECKS } from "../../engine/security/checks.js";
 import { SecurityStore, securityStoreFor } from "../store.js";
 import { normalize, type FindingDraft, type RawResult } from "./normalize.js";
 import { redactEvidence } from "./redact.js";
@@ -41,6 +43,11 @@ export const MAX_SEEN_ON = 20;
 export interface IngestOptions {
     /** For a retest: false when it could not re-check every location, so no finding is marked fixed. Default true. */
     retestComplete?: boolean;
+    /**
+     * For a retest: the check ids it ran again (a finding's checkId). Only their findings can be marked fixed; an external scanner's or a
+     * cross-account finding the retest did not look at again stays open. Default: the platform's own passive checks.
+     */
+    rechecked?: readonly string[];
     now?: Date;
 }
 
@@ -130,7 +137,7 @@ export async function ingest(target: Db | SecurityStore, assessment: IngestAsses
         else summary.updated++;
         if (outcome.reopened) summary.reopened++;
     }
-    if (assessment.retestOf) retest(store, assessment, seenIds, options.retestComplete !== false, summary);
+    if (assessment.retestOf) retest(store, assessment, seenIds, options.retestComplete !== false, new Set(options.rechecked ?? SECURITY_CHECKS), summary);
     return summary;
 }
 
@@ -175,7 +182,7 @@ function upsertDraft(store: SecurityStore, a: IngestAssessment, d: FindingDraft,
     return { id: finding.id, created, reopened: false };
 }
 
-function retest(store: SecurityStore, a: IngestAssessment, seen: Set<string>, complete: boolean, s: IngestSummary): void {
+function retest(store: SecurityStore, a: IngestAssessment, seen: Set<string>, complete: boolean, rechecked: Set<string>, s: IngestSummary): void {
     for (const id of store.findingIdsSeenIn(a.retestOf!)) {
         const f = store.getFinding(id);
         if (!f || f.applicationId !== a.applicationId) continue;
@@ -189,6 +196,10 @@ function retest(store: SecurityStore, a: IngestAssessment, seen: Set<string>, co
         if (!isOpen(f.validation)) continue;
         if (!complete) {
             store.addFindingNote(id, `Not seen in retest ${a.id}, but the retest did not finish checking every location, so it is not marked fixed.`, a.id);
+            continue;
+        }
+        if (!f.checkId || !rechecked.has(f.checkId)) {
+            store.addFindingNote(id, `Not re-checked by retest ${a.id}: the check that found it (${f.checkId ?? "unknown"}) did not run again, so it stays open. A full assessment checks it again.`, a.id);
             continue;
         }
         store.setValidation(id, "fixed", { comment: `Not seen again in retest ${a.id}.`, assessmentId: a.id });

@@ -2,7 +2,8 @@
  * P1-#1: a candidate finding is the same finding by stable facts (objective, page, source, the check), never by the model's wording, so a
  * reworded scenario title lands on the stored row and keeps its "Not a bug" verdict. Migration 83: a database at 82 opens to 83, each
  * finding whose stored facts allow it gets the new fingerprint, findings of a project that now share one become one (the strongest
- * verdict stays, seen counts add up, history kept); the rest keep their old fingerprint. Opening again re-runs nothing.
+ * verdict stays, seen counts add up, history kept); the rest keep their old fingerprint, as do observed-only findings with no failed
+ * request or console error (their page alone does not make them one). Opening again re-runs nothing.
  */
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -43,6 +44,32 @@ describe("a finding's fingerprint", () => {
         expect(seen("Cart total", ["POST /api/cart/12 answered 500"])).toBe(seen("Sum of cart", ["POST /api/cart/97 answered 502", "GET /api/cart answered 200"]));
         expect(seen("Cart total", ["POST /api/cart/12 answered 500"])).not.toBe(seen("Cart total", ["POST /api/coupon answered 500"]));
     });
+
+    it("of two observed-only bugs on one page with no failed request or console error is not the page alone", () => {
+        const seen = (title: string, expected: string) =>
+            defectFinding({ scenario: { ...scenario(title, expected), startPath: "/" }, rules: [], outcome: { ...outcome("expected:2"), capture: "observed_only" }, capture: "observed_only", independence: notRun, stepCount: 1, modelVersion: null }).finding!.fingerprint;
+        expect(seen("Search returns nothing", "Results for mug are listed")).not.toBe(seen("Cart badge does not update", "The badge shows 1"));
+    });
+
+    it("names the checked value: one alert expecting two messages is two findings, a total that depends on the data is one", () => {
+        const alert = (expected: string) => ({ action: "assert", check: "containsText", locator: { by: "role", role: "alert", value: "" }, expected, source: "expected:2" }) as never;
+        const signup = (title: string, step: never, source = "expected:2") =>
+            defectFinding({
+                scenario: { ...scenario(title, "An error is shown (source: R-TOTAL)"), startPath: "/signup" },
+                rules: [RULE],
+                outcome: { ...outcome(source), steps: [{ ...(step as object), source } as never] },
+                capture: "captured",
+                independence: notRun,
+                stepCount: 1,
+                modelVersion: null,
+            }).finding!.fingerprint;
+        expect(signup("No e-mail", alert("E-mail is required"))).not.toBe(signup("Short password", alert("Password too short")));
+        // A rule source too: two ways of breaking one rule.
+        expect(signup("No e-mail", alert("E-mail is required"), "R-TOTAL")).not.toBe(signup("Short password", alert("Password too short"), "R-TOTAL"));
+        expect(fp("Cart total", "The total is $25.00 (source: R-TOTAL)", "expected:2")).toBe(
+            defectFinding({ scenario: scenario("Cart total", "The total is $31.50 (source: R-TOTAL)"), rules: [RULE], outcome: { ...outcome("expected:2"), steps: [{ ...(total("expected:2") as object), expected: "$31.50" } as never] }, capture: "captured", independence: notRun, stepCount: 1, modelVersion: null }).finding!.fingerprint,
+        );
+    });
 });
 
 const finding = (o: { objective?: CandidateFindingInput["objective"]; source: string | null; title: string; requests?: string[] }): CandidateFindingInput => ({
@@ -62,6 +89,7 @@ const OBJ = { id: "OBJ-0123456789abcdef", kind: "rule" as const, source: "R-TOTA
 const LAYOUT_FP = "ab".repeat(32);
 const OBJ2 = { id: "OBJ-fedcba9876543210", kind: "workflow" as const, source: "wf-cart" };
 const OBJ3 = { id: "OBJ-0011223344556677", kind: "rule" as const, source: "R-SHIP" };
+const OBJ4 = { id: "OBJ-8899aabbccddeeff", kind: "workflow" as const, source: "wf-shop" };
 
 describe("migration 83", () => {
     it("takes a database at 82 to 83, merging findings that are now one and keeping the rest", async () => {
@@ -83,6 +111,9 @@ describe("migration 83", () => {
             // An older candidate and a later wording that verification reproduced: the engine's verdict is not lost to the older row.
             h: { project: "p1", f: finding({ objective: OBJ3, source: "R-SHIP", title: "Shipping" }), state: "candidate", seen: 1, at: 7 },
             i: { project: "p1", f: finding({ objective: OBJ3, source: "R-SHIP", title: "Delivery charge" }), state: "reproduced", seen: 1, at: 8 },
+            // Observed only on one objective with no failed request or console error: two different bugs, never merged.
+            j: { project: "p1", f: finding({ objective: OBJ4, source: null, title: "Search returns nothing" }), state: "confirmed", seen: 1, at: 9 },
+            k: { project: "p1", f: finding({ objective: OBJ4, source: null, title: "Cart badge does not update" }), state: "not_a_bug", seen: 1, at: 10 },
         };
         {
             const raw = new (createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")).DatabaseSync(file);
@@ -102,7 +133,7 @@ describe("migration 83", () => {
         const db = new Db(file);
         expect(db.all("SELECT version FROM schema_version WHERE version = 83")).toHaveLength(1);
         const got = db.all("SELECT id, project_id, fingerprint, state, seen_count, first_seen_at, last_seen_at FROM candidate_findings ORDER BY id");
-        expect(got.map((r) => r.id)).toEqual(["a", "c", "e", "f", "g", "i", "r"]);
+        expect(got.map((r) => r.id)).toEqual(["a", "c", "e", "f", "g", "i", "j", "k", "r"]);
         const byId = Object.fromEntries(got.map((r) => [r.id, r]));
         expect(byId.i).toMatchObject({ state: "reproduced", seen_count: 2, first_seen_at: t(7) });
         expect(byId.a).toMatchObject({ state: "not_a_bug", seen_count: 5, first_seen_at: t(0), last_seen_at: t(11) });
@@ -110,6 +141,8 @@ describe("migration 83", () => {
         expect(byId.c.fingerprint).toBe(byId.a.fingerprint);
         expect(byId.f.fingerprint).toBe(rows.f.f.fingerprint);
         expect(byId.g.fingerprint).toBe(rows.g.f.fingerprint);
+        expect(byId.j).toMatchObject({ state: "confirmed", fingerprint: rows.j.f.fingerprint });
+        expect(byId.k).toMatchObject({ state: "not_a_bug", fingerprint: rows.k.f.fingerprint });
         expect(byId.r).toMatchObject({ fingerprint: LAYOUT_FP, state: "not_a_bug", seen_count: 1 });
         expect(JSON.parse(db.get("SELECT finding_json FROM candidate_findings WHERE id = 'a'")!.finding_json).fingerprint).toBe(byId.a.fingerprint);
         // The merged finding's history: its own, then the other's.

@@ -4,7 +4,7 @@
  *     dropped expected value) or moves it before the step it depended on; an unsourced check may still change or go;
  *   - repairWeb refuses such a re-written test, and a failure *at* a check of a STATED source (author.ts statedSource: a usable rule
  *     given to the scenario, or an expected result tied to one, to an objective or to a requirement of the job) is a stated expectation
- *     not met (app_defect), never a re-authored test, even when triage calls it fixable. A check of the planner's own expected result is
+ *     not met (app_defect), never a re-authored test, whatever triage's fixable flag says. A check of the planner's own expected result is
  *     not stated: triage's verdict stands and a fixable failure is repaired (queue row 182, C1c's WEB-037).
  */
 import { describe, expect, it, vi } from "vitest";
@@ -106,6 +106,21 @@ describe("repairWeb keeps sourced checks", () => {
             expect(r.spec).toBeUndefined();
         }
         expect(authoring.calls).toBe(0);
+    });
+
+    it("a failure at a check of a stated source goes to review when triage calls it not fixable or environment, or cannot run", async () => {
+        const notFixable = { ...fixable, fixable: false };
+        const environment = { category: "environment", fixable: false, reason: "the server answered 500" };
+        expect((await repair(ctxWith(notFixable), failedAt(4), { rules: [RULE] })).verdict).toBe("app_defect");
+        expect((await repair(ctxWith(environment), failedAt(4), { rules: [RULE] })).verdict).toBe("app_defect");
+        const failing = { emit: () => undefined, llm: { object: async () => Promise.reject(new Error("the AI answer was not usable")) } } as unknown as EngineContext;
+        const r = await repair(failing, failedAt(4), { rules: [RULE] });
+        expect(r.verdict).toBe("app_defect");
+        expect(r.reason).toMatch(/a stated expectation is not met \(R-1\); the failure was not analysed/);
+        // An unsourced check keeps triage's word, and a failed triage call fails as before.
+        expect((await repair(ctxWith(notFixable), failedAt(5))).verdict).toBe("unfixable");
+        expect((await repair(ctxWith(environment), failedAt(5))).verdict).toBe("unfixable");
+        await expect(repair(failing, failedAt(5))).rejects.toThrow(/not usable/);
     });
 
     it("a failure at an unsourced check or an action is still repaired", async () => {

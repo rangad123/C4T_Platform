@@ -113,7 +113,9 @@ describe("rendering", () => {
         // Round 24 (RUN), on purpose: every phone test now starts the launcher activity the runner resolved on the phone (`mobile: startActivity`, not
         // Taqwright's launchApp / activateApp) and watches system dialogs (mobile/device/start-script.ts: the hooks block and its `import type { Mobile }`).
         // Putting the old hooks back and dropping that import gives exactly the previous hash 000063767178af83…126ea: nothing else of the output changed.
-        expect(crypto.createHash("sha256").update(r.content).digest("hex")).toBe("50e96632a35518cf06fab2fd90c618f110622f95379c1a77d4335a64513ab3b8");
+        // Quality round 2026-12-11 (mobile), on purpose: a system "has stopped" or "isn't responding" dialog no longer fails the test by itself
+        // (start-script.ts watchSystemDialogs, its stop() and afterEach); the previous hash was 50e96632…13ab3b8.
+        expect(crypto.createHash("sha256").update(r.content).digest("hex")).toBe("8dd468c7327b507c2c58946b63739eae212322e6d96c11c5ed57847e9549dca7");
         expect(r.framework).toBe("taqwright");
     });
 

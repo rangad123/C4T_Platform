@@ -8,6 +8,7 @@ import type { Sql } from "../db/sql.js";
 import type { MemberHistory } from "./analyse.js";
 import { extractErrorSignature, parseEnvironment } from "./extract.js";
 import { CONTEXT_MAX, HOT_AREA_MIN, REPEAT_ENV_MIN, SAME_EVENT_MS, SIMILAR_MAX, WINDOW_DAYS } from "./history-constants.js";
+import { BARE_STATUS } from "./score.js";
 import type { HistorySignal } from "./store.js";
 import { bugRef, type BugStatus, type Category } from "./types.js";
 
@@ -97,7 +98,9 @@ export async function historySignals(sql: Sql, projectId: string, bug: Row, now 
     }
 
     // Similar root causes: an earlier bug with a root cause that shows the same error, or is in the same area.
-    const signature = extractErrorSignature(bug.actual as string | null, bug.description as string | null, bug.steps as string | null, bug.title as string);
+    const found = extractErrorSignature(bug.actual as string | null, bug.description as string | null, bug.steps as string | null, bug.title as string);
+    // A bare HTTP status ("http 500") is shared by unrelated causes, so it is not the same error.
+    const signature = found && !BARE_STATUS.test(found) ? found : null;
     let similar = 0;
     for (const b of all) {
         if (similar >= SIMILAR_MAX) break;

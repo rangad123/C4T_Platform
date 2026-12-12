@@ -65,7 +65,7 @@ export function registerSecurityRoutes(ctx: RouteCtx): void {
     const activity = new UserStore(ctx.p.db);
 
     void ctx.app.register(async (scoped: FastifyInstance) => {
-        const sctx = makeSecurityRouteCtx({ app: scoped, p: ctx.p, repo: ctx.repo, project: ctx.project, store, settings });
+        const sctx = makeSecurityRouteCtx({ app: scoped, root: ctx.app, p: ctx.p, repo: ctx.repo, project: ctx.project, store, settings });
 
         scoped.addHook("onRequest", async (req) => {
             if (!settings.enabled && req.routeOptions?.url !== `${SECURITY_API}/status`) throw new HttpError(404, SECURITY_OFF_MESSAGE);

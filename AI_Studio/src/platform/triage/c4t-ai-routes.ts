@@ -19,6 +19,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { JobMeter } from "../../engine/llm/metered.js";
 import { isLlmCallError } from "../../engine/llm/errors.js";
+import { capMessage, isBudgetExceeded } from "../../engine/llm/usage.js";
 import { CUT_OFF_DETAIL, repairNote } from "../../engine/llm/provider.js";
 import type { Config } from "../../config.js";
 import { AI_NO_ANSWER, AI_NOT_AVAILABLE, AI_REFUSED, aiConfigStore, clientOfConfiguration, jobSentenceOf, NO_AI_KEY, resolveAiFor, usableKeysOf } from "../ai/config.js";
@@ -26,7 +27,7 @@ import { subjectOf } from "../auth/crowd4test.js";
 import { HttpError } from "../http/http-error.js";
 import { maskText, maskValue } from "../secrets/redact-text.js";
 import { TRIAGE_PROMPTS as PROMPTS } from "./prompts.js";
-import { aiSkipReason, usageStoreFor } from "../ai/usage-store.js";
+import { usageStoreFor } from "../ai/usage-store.js";
 import type { RouteCtx } from "../routes/types.js";
 
 export const TRIAGE_AI_PATH = "/api/internal/c4t/triage-ai";
@@ -36,6 +37,7 @@ export const TRIAGE_USAGE_PROJECT = "c4t-triage";
 /** Calls one person's key may make per minute. */
 export const TRIAGE_CALLS_PER_MINUTE = 30;
 const MIN_TOKEN_LENGTH = 32;
+const RAISE_LIMIT = "Raise the limit in AI Studio's Settings, AI usage.";
 /** Crowd4Test gives up on a triage call after 120 s (api …/triage/ai/client.ts): the model call ends before that, so no paid answer is thrown away. */
 export const TRIAGE_CALL_DEADLINE_MS = 100_000;
 
@@ -127,8 +129,8 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
         if (ai.source !== "configuration") return refuse("KEY_UNUSABLE", AI_NOT_AVAILABLE);
 
         const usage = usageStoreFor(p.db, p.config);
-        const skip = aiSkipReason(usage, TRIAGE_USAGE_PROJECT);
-        if (skip) return refuse("PROVIDER_FAILED", skip);
+        const block = usage.monthlyBlock(TRIAGE_USAGE_PROJECT, undefined, ai.billing);
+        if (block) return refuse("PROVIDER_FAILED", `${capMessage(block.cap)}. ${RAISE_LIMIT}`);
         const meter = new JobMeter({ backend: usage, jobId: `c4t-triage-${randomUUID()}`, projectId: TRIAGE_USAGE_PROJECT, billing: ai.billing });
         const llm = meter.wrap(clientOfConfiguration({ sql: p.sql, config: triageConfig(p.config) }, ai));
         // The fence cannot be closed from inside the data; repeated, so a nested "</rep</reports>orts>" cannot rebuild a tag.
@@ -148,6 +150,8 @@ export function registerC4tTriageAiRoutes(ctx: RouteCtx): void {
             // Cut off: what came may already hold the whole object (a model that then repeats it); Crowd4Test reads it, and asks for a shorter answer if not.
             if (isLlmCallError(e) && e.cls === "bad_output" && e.info.detail === CUT_OFF_DETAIL)
                 return { ok: true, model, promptVersion: body.promptVersion, text: e.partial ?? "", cutOff: true };
+            // A limit stopped it before any provider call: say which, not that the provider did not answer.
+            if (isBudgetExceeded(e)) return refuse("PROVIDER_FAILED", `${e.message}. ${RAISE_LIMIT}`);
             // Only the class of failure: the provider's own text could carry anything.
             const refused = isLlmCallError(e) && (e.cls === "auth" || e.cls === "credit" || e.cls === "model");
             return refuse(refused ? "KEY_UNUSABLE" : "PROVIDER_FAILED", refused ? AI_REFUSED : AI_NO_ANSWER);

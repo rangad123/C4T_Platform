@@ -285,6 +285,13 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                 notices.push({ projectId: pid, bugId, event: "reopened", actorId, targetUserId: (bug.assignee_id as string | null) ?? null });
             } else if (action === "UNDO") {
                 set.duplicate_of = null;
+                // The accepted match behind the duplicate link is open to decide again.
+                const was = bug.duplicate_of as string | null;
+                if (was)
+                    await t.run(
+                        "UPDATE triage_matches SET state = 'proposed', decided_by = NULL, decided_at = NULL WHERE state = 'accepted' AND ((bug_id = ? AND candidate_id = ?) OR (bug_id = ? AND candidate_id = ?))",
+                        bugId, was, was, bugId,
+                    );
             }
 
             // Whoever a decision makes the assignee is told, whichever decision it was.

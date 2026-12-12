@@ -1,6 +1,7 @@
 /**
  * A browser test with generated data, run for real: the page's own requests create records in a local sample site, the script
- * writes down only those made with the run's tag, and the platform removes them afterwards through the site's delete endpoint.
+ * writes down only those made with the run's tag and, with no API token, removes them through the page's own cookie session (the
+ * platform's DELETE would carry none).
  * A record whose kind has no delete endpoint is left and said with its tag.
  *
  * Browser-launching: node scripts/with-lock.mjs browser -- npx vitest run tests/engine/steps/testdata-web.test.ts
@@ -46,6 +47,8 @@ beforeAll(async () => {
         req.on("data", (c) => (body += c));
         req.on("end", () => {
             const del = /^\/api\/courses\/([^/]+)$/.exec(req.url ?? "");
+            // A cookie session: the page sets it, and a delete without it is refused (preflight-env-2).
+            if (req.method === "DELETE" && del && !/(^|;\s*)sid=web-session(;|$)/.test(req.headers.cookie ?? "")) return void res.writeHead(401).end();
             if (req.method === "DELETE" && del) return void res.writeHead(courses.delete(decodeURIComponent(del[1]!)) ? 204 : 404).end();
             if (req.method === "POST" && (req.url === "/api/courses" || req.url === "/api/notes")) {
                 const id = `r${next++}`;
@@ -53,7 +56,7 @@ beforeAll(async () => {
                 res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id }));
                 return;
             }
-            res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
+            res.writeHead(200, { "content-type": "text/html", "set-cookie": "sid=web-session; Path=/; HttpOnly" }).end(PAGE);
         });
     });
     await new Promise<void>((r) => server.listen(PORT, "127.0.0.1", r));
@@ -87,7 +90,10 @@ describe("a browser test with generated data", () => {
         // The untagged save is not written down; the tagged course and the tagged note are.
         expect(created.map((l) => l.path).sort()).toEqual(["/api/courses", "/api/notes"]);
         expect(created.every((l) => l.k === "created" && l.tag === data.tag)).toBe(true);
-        expect(courses.size).toBe(2);
+        // The run has no API token: the test removed its tagged course itself, through the page's cookie session, and wrote that down.
+        expect([...courses.values()]).toEqual([JSON.stringify({ title: "plain" })]);
+        const courseId = (created.find((l) => l.path === "/api/courses") as { id: string }).id;
+        expect(run!.created?.filter((l) => l.k === "deleted").map((l) => l.path)).toEqual([`/api/courses/${courseId}`]);
 
         const collector = new CleanupCollector(["/api/courses/{id}"]);
         collector.addRun(spec, run!);
@@ -95,7 +101,8 @@ describe("a browser test with generated data", () => {
         const ctx = { config: loadConfig({}), llm: {} as LlmClient, emit: (e: EngineEvent) => void events.push(e) } as EngineContext;
         const done = await finishCleanup(ctx, collector, { enabled: true, apiBaseUrl: BASE });
         expect([...courses.values()]).toEqual([JSON.stringify({ title: "plain" })]);
-        expect(done.find((i) => i.path === "/api/courses")!.status).toBe("removed");
+        // The run has no API token, so the test removed the course through the page's signed-in session; the platform sent nothing.
+        expect(done.find((i) => i.path === "/api/courses")).toMatchObject({ status: "removed", reason: "The test deleted it itself." });
         expect(done.find((i) => i.path === "/api/notes")!.status).toBe("no-delete-operation");
         expect(events.at(-1)!.message).toContain(`1 record with tag ${data.tag} was left in the app.`);
     }, 120_000);

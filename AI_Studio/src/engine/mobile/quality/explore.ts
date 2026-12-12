@@ -23,13 +23,21 @@ import { DEFAULT_LIMITS, depthLimits, type MobileAppModel, type PhonePlan, type 
 import { DEPTHS } from "../phone-settings.js";
 import { checkScreenA11y, NOT_CHECKED } from "./a11y.js";
 import type { AppFileResult } from "./app-file.js";
-import { a11yReason, appFileReason, budgetTag, crashHeadline, exploreCrashReason, slowStartReason, TAG_A11Y, TAG_APP_FILE, TAG_CRASH, TAG_STARTUP } from "./findings.js";
+import { a11yReason, appFileReason, budgetTag, crashHeadline, crashReason, exploreCrashReason, slowStartReason, TAG_A11Y, TAG_APP_FILE, TAG_CRASH, TAG_STARTUP } from "./findings.js";
 import { clampBudget, formatMs } from "./startup.js";
 import type { ExploreCrash, PhoneQualityPlan, QualityTest, QualityTestKind, ScreenA11y } from "./types.js";
 
 /** Most distinct crashes kept from one exploration (an app that crashes on every screen says enough after five). */
 export const MAX_EXPLORE_CRASHES = 5;
-export const ON_RUNNER = "Crashes, freezes and the start-up time are checked during exploration only when the phone is connected to the computer that runs the platform. This phone is on a runner, so they were not checked while exploring; tests that run there are still checked.";
+export const ON_RUNNER = "Crashes, freezes and the start-up time are checked during exploration only when the phone is connected to the computer that runs the platform. This phone is on a runner or a device farm, so they were not checked while exploring; tests that run on a runner are still checked.";
+
+/** Thrown by the explorer when the app never opened because it crashed as it started. The message is the crash finding. */
+export class AppStartCrash extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "AppStartCrash";
+    }
+}
 
 /** What the explorer calls. All optional: an exploration without them is exactly as before. */
 export interface ExploreQualityHooks {
@@ -39,6 +47,8 @@ export interface ExploreQualityHooks {
     onNewScreen?(snap: ScreenSnapshot, screen: { id: string; title: string }): void;
     /** After every action the AI chose. "restart": the app crashed or froze, the explorer starts it again from its first screen. */
     afterAction?(info: { before: ScreenSnapshot; screen: { id: string; title: string }; path: readonly string[]; prelude: readonly RecordedAction[]; action?: RecordedAction }): Promise<"restart" | undefined>;
+    /** The app did not open: the crash that kept it closed, when the phone logged one. */
+    startCrash?(): Promise<AppStartCrash | undefined>;
 }
 
 export class QualityCollector {
@@ -119,6 +129,11 @@ export class QualityCollector {
                 }
                 this.since = info.path.length + 1;
                 return "restart";
+            },
+            startCrash: async () => {
+                if (health) for (const crash of await health.crashes()) this.record({ crash, screen: { id: "", title: "App start", texts: [] }, steps: ["Started the app"] });
+                const c = this.crashes.find((x) => x.screen.id === "");
+                return c ? new AppStartCrash(crashReason(c.crash, { seenWhile: "The app crashed each time it was opened, so it could not be explored." })) : undefined;
             },
         };
     }

@@ -40,13 +40,17 @@ The `ai-test` CLI files crashes as `app-crash` (SARIF rule `AppCrash`), a slow s
   before the tests, when a start-up check test is among them; the project's budget wins over the one written into the test.
 - **Accessibility** (`quality/a11y.ts`), from the UI Automator description: something touchable with no text, no content description and no text inside
   it (medium); an image button with no content description (medium); a touch target under 48 × 48 dp, unless it sits inside a larger touchable row or
-  is cut by the screen's or a list's edge (low); several touchable things with the same label (low). Sizes use the density from
-  `getprop ro.sf.lcd_density`; without it they are estimated (the screen taken as 400 dp wide) and the finding says so.
+  is cut by the screen's or a list's edge (low); several touchable things with the same label (low). Sizes use the density in use from
+  `wm density` (its override first: a changed Display size or a lower resolution), else `getprop ro.sf.lcd_density`; without it they are estimated (the screen taken as 400 dp wide) and the finding says so.
 - **Check tests** carry a tag (`phone-crash`, `phone-check-startup` with `startup-budget:<ms>`, `phone-check-a11y`); the Taqwright generator adds one
-  marker line for the last two (`// phone-check: start-up budget=5000`, `// phone-check: accessibility`), which the mobile runner reads. Every other
-  phone script renders byte for byte as before (tested). An accessibility check test runs on its own, then the runner reads the screen it ended on.
-- **Which test a crash belongs to** in a run of several tests: the tests that did not pass; when all passed, the last one, and the finding says it
-  could not be told which. Check tests always run alone.
+  marker line for each (`// phone-check: crash`, `// phone-check: start-up budget=5000`, `// phone-check: accessibility`), which the mobile runner
+  reads; a device farm refuses marked tests. Every other phone script renders byte for byte as before (tested). An accessibility check test runs on
+  its own, then the runner reads the screen it ended on. A crash check test fails when the crash log could not be read, instead of passing unchecked.
+- **Which test a crash belongs to** in a run of several tests: the one test that did not pass. When several did not pass, each runs again on its own
+  and the crash lands on the one where it happens again; the others keep their own error. When all passed, or the crash did not happen again, the
+  last one, and the finding says it could not be told which (keeping that test's own error under it).
+- **An app that crashes as it starts** cannot be explored: the plan has no screens, says that the app crashed each time it was opened, and keeps the
+  crash as the check test "The app does not crash when it starts".
 
 Code: `src/engine/mobile/quality/` (`logcat.ts`, `startup.ts`, `a11y.ts`, `findings.ts` (prefixes, severity, markers), `monitor.ts`, `explore.ts`,
 `create.ts`, `run-checks.ts`). Hooks: `DeviceSession.health` (optional, `device/types.ts`, set by the local session), `ExploreOptions.quality`,
@@ -65,7 +69,7 @@ in `severity.ts`, the families in `planning/preview.ts`, `phone.quality` in `exp
   Password fields are not checked for a label (their hint is never read).
 - Whether Taqwright leaves the app on the screen it ended on after a test (needed by the accessibility re-check) is unverified on a real device; if the
   phone does not show the app, the check fails with that reason instead of passing.
-- Crash attribution in a run of several tests is by result, not by time (see above).
+- Crash attribution in a run of several tests is by result and by running failed tests again, not by time (see above).
 - Native crash stacks are only the `#NN pc` lines the crash dumper logs within 10 s; no symbolisation. ANRs of other apps, system crashes and
   out-of-memory kills without a log entry are not reported.
 - No Setup screen field for the start-up budget yet (API only).

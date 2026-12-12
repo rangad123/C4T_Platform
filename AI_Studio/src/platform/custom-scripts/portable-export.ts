@@ -109,6 +109,8 @@ export default defineConfig({
         video: "retain-on-failure",
         actionTimeout: 10_000,
         navigationTimeout: 30_000,
+        // As on the platform: a service worker would answer some requests itself, and the test's routes would not see them.
+        serviceWorkers: "block",
     },
     projects: [
         {

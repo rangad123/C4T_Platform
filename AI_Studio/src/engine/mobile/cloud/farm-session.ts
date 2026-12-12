@@ -97,6 +97,14 @@ class FarmSession implements DeviceSession {
         opts.signal?.addEventListener("abort", () => void this.close(), { once: true });
     }
 
+    /** The caps of this session: the explorer stops before them. */
+    get actionLimit(): number {
+        return this.maxActions;
+    }
+    get minuteLimit(): number {
+        return Math.round(this.maxMs / 60_000);
+    }
+
     async start(): Promise<void> {
         await this.guarded(async () => {
             await this.s.mobile("activateApp", { appId: this.opts.appPackage });

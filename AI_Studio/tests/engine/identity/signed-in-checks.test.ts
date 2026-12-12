@@ -293,7 +293,7 @@ describe("signed-in speed and visual checks on a real app", () => {
         for (const spec of [perf[0]!, anonymous[0]!]) {
             const at = spec.steps.findIndex((s) => s.action === "assert" && s.check === "pageSpeed");
             const open = spec.steps.findLast((s) => s.action === "navigate") as Extract<Step, { action: "navigate" }>;
-            expect(spec.steps[at - 1]).toMatchObject({ action: "assert", check: "url", expected: open.url });
+            expect(spec.steps[at - 1]).toMatchObject({ action: "assert", check: "urlPattern", expected: `${open.url}[/?#]**` });
         }
         expect(JSON.stringify([perf, visual])).not.toMatch(/pw-member|pw-admin|JBSWY|member@example|admin@example/);
     });

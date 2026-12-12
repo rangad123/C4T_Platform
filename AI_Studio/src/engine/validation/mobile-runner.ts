@@ -248,6 +248,15 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
 async function prepareDevice(env: MobileRunEnv, source: NodeJS.ProcessEnv, signal: AbortSignal | undefined, facts: AdbDevice): Promise<{ problem?: string; launch?: { component: string; user: number } }> {
     const adb = Adb.locate({ env: source, ...(signal ? { signal } : {}) });
     if (!adb) return {};
+    // Appium installs nothing when the app is already on the device (noReset), so a re-uploaded build would not be tested: it is installed here,
+    // over the old one, keeping the app's data (`adb install -r`, as the exploration does).
+    if (env.target.apkPath) {
+        try {
+            await adb.forSerial(facts.serial).install(env.target.apkPath);
+        } catch (e) {
+            return { problem: e instanceof Error ? e.message : String(e) };
+        }
+    }
     const pf = await preflight(preflightCall(adb.forSerial(facts.serial)), { device: facts, appPackage: env.target.appPackage, apkGiven: Boolean(env.target.apkPath) });
     for (const n of pf.notes) env.log?.(n);
     if (!pf.ok) return { problem: pf.problem ?? "The phone is not ready to run tests." };

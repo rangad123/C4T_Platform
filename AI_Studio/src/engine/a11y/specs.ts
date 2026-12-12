@@ -8,6 +8,7 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { PAGE_END } from "../web/checks.js";
 import { signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, WCAG_TAGS, type A11yImpact } from "./audit.js";
 import { A11Y_KEYBOARD_TAG } from "./keyboard.js";
@@ -151,14 +152,27 @@ export function generateA11ySpecs(model: AppModel, opts: A11yGenOptions): DraftS
 /** First words of the step that proves the page opened as itself; notReachedReason keys on it. */
 export const STAYED_PREFIX = "Still on ";
 
+// shortcut: a fixed pause, not "until the network is quiet" (no such wait step yet); an app slower than this to ask for its session still slips through.
+const STAYED_PAUSE_MS = 1_000;
+
 /**
  * After opening a page: the address still names it. A page behind a sign-in sends a visitor to the sign-in page, and a check run there
  * would report the sign-in page under this page's name (MM-LIVE a11yB/uxB: /cart and /orders "clean"). None for "/": every address has it.
+ * The path is matched from its start and only "/", "?…" or "#…" may follow it (web/checks.ts PAGE_END), so /login?redirect=/cart is not
+ * /cart and /admin/login/?next=/admin/ is not /admin, after a pause for an app that asks for the session once loaded and only then moves
+ * to its sign-in page.
  */
 export function stayedStep(path: string): Step[] {
     const pathname = (path.split(/[?#]/)[0] ?? "/").replace(/\/+$/, "");
-    return pathname ? [{ action: "assert", check: "url", expected: pathname, description: `${STAYED_PREFIX}${pathname}: the page was not left for a sign-in page` }] : [];
+    if (!pathname) return [];
+    return [
+        { action: "wait", ms: STAYED_PAUSE_MS, description: "Let the page finish loading: a page behind a sign-in may still move to the sign-in page" },
+        { action: "assert", check: "urlPattern", expected: `${pathname}${PAGE_END}`, description: `${STAYED_PREFIX}${pathname}: the page was not left for a sign-in page` },
+    ];
 }
+
+/** The page a "still on" pattern names: without its end (PAGE_END, or the `**` of steps written before it). */
+const pageOf = (pattern: string) => (pattern.endsWith(PAGE_END) ? pattern.slice(0, -PAGE_END.length) : pattern.replace(/\*+$/, ""));
 
 /**
  * A check that failed at its stayedStep never reached its page: "not checked, needs a sign-in", a plain failure, never a finding and
@@ -168,8 +182,9 @@ export function notReachedReason(spec: TestSpec, run: ScriptRun): string | undef
     if (run.status === "passed" || run.status === "skipped") return undefined;
     const failed = run.steps.find((s) => s.status === "failed");
     const step = failed ? spec.steps[failed.index] : undefined;
-    if (step?.action !== "assert" || step.check !== "url" || !step.description?.startsWith(STAYED_PREFIX)) return undefined;
-    return `Not checked: needs a sign-in. Opening ${String(step.expected)} as a visitor led to another page, most likely the sign-in page, so this page was not checked. Add the project's sign-in details or a test account to check it signed in.`;
+    // "url": address steps written before the path was matched from its start.
+    if (step?.action !== "assert" || (step.check !== "url" && step.check !== "urlPattern") || !step.description?.startsWith(STAYED_PREFIX)) return undefined;
+    return `Not checked: needs a sign-in. Opening ${pageOf(String(step.expected))} as a visitor led to another page, most likely the sign-in page, so this page was not checked. Add the project's sign-in details or a test account to check it signed in.`;
 }
 
 /** Audits of the pages behind a login: sign in as the account, open the page, audit it (same rules as the anonymous audits). */

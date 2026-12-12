@@ -18,7 +18,7 @@ import { launchChromium, settle } from "../../engine/discovery/browser.js";
 import { normalizeApiPath } from "../../engine/discovery/network.js";
 import { urlPattern } from "../../engine/discovery/crawler.js";
 import { captureSnapshot } from "../../engine/discovery/snapshot.js";
-import type { SecurityCall } from "../../engine/security/checks.js";
+import { UNSAFE_GET, type SecurityCall } from "../../engine/security/checks.js";
 import { excludedBy } from "../scope.js";
 import type { StorageState } from "../../engine/auth/storage-state.js";
 import { isSignOut, judgeSignedInPage, SIGN_OUT_REASON } from "../signin-rules.js";
@@ -62,8 +62,6 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const SKIP_TYPES = new Set(["image", "media", "font"]);
 /** Header on the stand-in page a refused page load gets. */
 const NOT_REQUESTED = "x-passive-assessment-not-requested";
-/** Links that are never loaded even when in scope: they sign out or change data on a GET (bad practice, but common). */
-const DANGEROUS = /(log-?out|sign-?out|signoff|delete|remove|destroy|unsubscribe|deactivate|cancel-account|\/pay\b|checkout\/confirm|purchase)/i;
 const ASSET_EXT = /\.(png|jpe?g|gif|svg|webp|ico|css|js|mjs|map|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|xml|json|txt|csv|xlsx?|docx?)$/i;
 /** Most bytes of one answer handed to the browser (larger answers are cut, and the page may then look broken: noted as a failure). */
 const BROWSER_MAX_BYTES = 5_000_000;
@@ -291,7 +289,7 @@ export async function discover(guard: Guard, opts: DiscoverOptions, partial: Dis
                 dangerous++;
                 return;
             }
-            if (DANGEROUS.test(u.pathname + u.search)) {
+            if (UNSAFE_GET.test(u.pathname + u.search)) {
                 dangerous++;
                 return;
             }

@@ -4,7 +4,9 @@ What exploration finds is shown inside the run's existing results, in the **Find
 tab for findings.
 
 After each run the platform verifies the run's new candidate findings in the background: it runs the test again, 3 attempts in fresh
-browsers. This is on by default; set `VERIFY_FINDINGS=false` on the server to switch it off.
+browsers. This is on by default; set `VERIFY_FINDINGS=false` on the server to switch it off. An Unconfirmed finding that a later run
+finds again is verified again; a Flaky, Environment issue or Automation issue finding is not. A finding the attempts reproduced below
+high confidence goes to Needs manual review.
 
 Re-judging a screen-review (AI vision) finding costs about 3 image inputs per finding: the model judges each attempt's screenshot again,
 never reusing the saved verdict for an identical screenshot, and these calls count in the verification job's AI usage.

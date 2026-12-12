@@ -119,6 +119,10 @@ export type TextField = (typeof TEXT_FIELDS)[number];
 export type BugText = { title: string } & Partial<Record<Exclude<TextField, "title">, string | null>>;
 export const MAX_TITLE = 300;
 
+/** A run with no progress for this long has stopped (a restart ends the loop, which lives in memory); the next run takes it over. */
+export const STALE_MS = 10 * 60_000;
+export const STALE_MESSAGE = "Stopped: no progress for 10 minutes.";
+
 /** The usage rows of a run's AI calls are kept under this job id (ai_usage). */
 export const runJobId = (runId: string) => `triage-${runId}`;
 
@@ -134,8 +138,9 @@ export interface Run {
     startedBy: Person | null;
     /** The model the run asked for. */
     model: string | null;
-    /** Tokens its AI calls used so far, complete once the run ends (ai_usage under runJobId). */
-    tokens: { input: number; output: number };
+    /** Tokens its AI calls used so far, complete once the run ends (ai_usage under runJobId); named as in COST_FIELDS, so only people with usage.view get them. */
+    inputTokens: number;
+    outputTokens: number;
     /** While it is going: the bugs being worked on and the last problem (live.ts); null otherwise, or after a restart. */
     live: { working: { ref: string; title: string; step: LiveStep }[]; problem: string | null } | null;
 }
@@ -381,7 +386,7 @@ export class TriageStore {
         return true;
     }
 
-    private cleanText(input: Partial<BugText>): Partial<Record<TextField, string | null>> {
+    cleanText(input: Partial<BugText>): Partial<Record<TextField, string | null>> {
         const out: Partial<Record<TextField, string | null>> = {};
         for (const f of TEXT_FIELDS) if (input[f] !== undefined) out[f] = clean(input[f], f === "title" ? MAX_TITLE : undefined);
         return out;
@@ -490,18 +495,20 @@ export class TriageStore {
         const by = r.started_by ? (await this.people([r.started_by as string])).get(r.started_by as string) : undefined;
         const used = await this.sql.get<{ i: number | null; o: number | null }>("SELECT SUM(input_tokens) AS i, SUM(output_tokens) AS o FROM ai_usage WHERE job_id = ?", runJobId(r.id as string));
         const live = liveRun(r.id as string);
+        const stale = r.status === "running" && Date.now() - Date.parse((r.heartbeat_at ?? r.created_at) as string) >= STALE_MS;
         return {
             id: r.id as string,
-            status: r.status as RunStatus,
+            status: stale ? "failed" : (r.status as RunStatus),
             total: Number(r.total),
             done: Number(r.done),
             failed: Number(r.failed),
-            message: (r.message as string | null) ?? null,
+            message: stale ? STALE_MESSAGE : ((r.message as string | null) ?? null),
             startedAt: r.created_at as string,
             finishedAt: (r.finished_at as string | null) ?? null,
             startedBy: by ?? null,
             model: (r.model as string | null) ?? null,
-            tokens: { input: Number(used?.i ?? 0), output: Number(used?.o ?? 0) },
+            inputTokens: Number(used?.i ?? 0),
+            outputTokens: Number(used?.o ?? 0),
             live: live ? { working: live.working.map(({ ref, title, step }) => ({ ref, title, step })), problem: live.problem } : null,
         };
     }

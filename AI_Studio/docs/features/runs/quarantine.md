@@ -40,13 +40,14 @@ is used by every place below (`quarantineGate` in `src/platform/quality/quaranti
 ## Who can be quarantined
 
 **Eligible** means: the platform's flaky detection flags the test (it passed on an immediate re-run, or the results of its current
-script flip at least twice within its last 20 runs) **and** it is not a check-family test **and** it did not fail every one of its
-last 5 runs. The reason is given in plain words when a quarantine is refused (HTTP 409); there is no override.
+script flip at least twice within its last 20 runs) **and** it is not a check-family test **and** it carries no confirmed bug **and** it
+did not fail every one of its last 5 runs. The reason is given in plain words when a quarantine is refused (HTTP 409); there is no override.
 
 - **Never**: security, page-health, accessibility, API-contract, access-control, input-handling, page-speed and AI-judgement checks,
   tests of type security/accessibility/health/performance/input/vision, tests tagged compliance, and any test whose latest failure
   is a finding of one of those families. These failures are findings about the application, not unreliability.
 - **Never**: a consistent failure (failed on each of the last 5 runs). That is a defect or a broken test.
+- **Never**: a test whose finding is Confirmed, Classified or Reported. An intermittent bug that verification confirmed is still a bug.
 - A quarantine whose test later becomes one of those cases stops gating at the next read ("It counts again") even though the
   entry is still there. A person can release it.
 

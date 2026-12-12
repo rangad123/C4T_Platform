@@ -33,6 +33,8 @@ import {
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { QuarantineStore, quarantineGate } from "../../../src/platform/quality/quarantine-store.js";
+import { eligibilityOf, quarantineTest } from "../../../src/platform/quality/quarantine-service.js";
+import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { addTest, seedProject, seedRun, type Seed } from "../../fixtures/dashboard-seed.js";
 
 const DAY = 86_400_000;
@@ -293,6 +295,23 @@ describe("the store", () => {
         expect(() => platform.db.run("UPDATE quarantine_history SET reason = 'x' WHERE id = ?", id)).toThrow(/cannot be changed/);
         expect(Object.getOwnPropertyNames(QuarantineStore.prototype).filter((m) => /delete|remove|update/i.test(m))).toEqual([]);
         expect(store.history(seed.projectId, { testId: t.id })[0]!.reason).toBe("Passed and failed on identical runs 3 times");
+    });
+
+    it("refuses to quarantine a flaky test whose finding is a confirmed bug, in plain words", async () => {
+        const t = fresh("race");
+        for (let i = 0; i < 2; i++) await seedRun(platform, seed, { [`race${n}`]: "flaky" });
+        const test = platform.repo.getTest(t.id)!;
+        expect(eligibilityOf(platform.repo, test).eligibility.eligible).toBe(true);
+        const finding = {
+            objective: null, actions: { stepCount: 2 }, expected: { text: "The order is placed once", source: "R-1" }, observed: "Two orders were placed",
+            evidence: { screenshots: [], requests: [], console: [] }, capture: "captured", independence: "independent", confidence: "high",
+            fingerprint: "e".repeat(64), modelVersion: null, replays: [],
+        };
+        const { finding: row } = await new CandidateFindingStore(platform.sql).upsert({ projectId: seed.projectId, testId: t.id, finding });
+        platform.db.run("UPDATE candidate_findings SET state = 'confirmed' WHERE id = ?", row.id);
+        expect(() => quarantineTest(platform.repo, store, seed.projectId, { testId: t.id, by: "Dana" })).toThrow("Its failure is a confirmed bug. Fix the bug or close the finding first; a confirmed bug cannot be put in quarantine.");
+        expect(eligibilityOf(platform.repo, test).eligibility.code).toBe("confirmed-finding");
+        expect(store.activeFor(t.id)).toBeUndefined();
     });
 
     it("drops a quarantine from the gate when its test now fails every run", async () => {

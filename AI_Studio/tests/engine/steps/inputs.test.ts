@@ -117,10 +117,11 @@ describe("which forms are probed (model level)", () => {
         const model = { origin: BASE, authentication: { loggedIn: false, required: false, mechanisms: [] }, pages: [page("/s", [form("search", "get")]), page("/c", [form("contact", "post", [field("message", "textarea")])]), page("/l", [form("login", "post", [field("password", "password")])])] } as never;
         const safe = generateInputSpecs(model, { maxPages: 5, allowMutating: false });
         expect(safe.map((s) => s.steps[0]!.action === "navigate" && s.steps[0]!.url)).toEqual(["/s"]);
-        expect(safe[0]!.steps[1]).toMatchObject({ check: "inputHandling", expected: "safe" });
+        // Opened, still on the page (not sent to a sign-in page), then checked.
+        expect(safe[0]!.steps.slice(1)).toMatchObject([{ action: "wait" }, { check: "urlPattern", expected: "/s[/?#]**" }, { check: "inputHandling", expected: "safe" }]);
         const all = generateInputSpecs(model, { maxPages: 5, allowMutating: true });
         expect(all.map((s) => s.steps[0]!.action === "navigate" && s.steps[0]!.url)).toEqual(["/s", "/c"]);
-        expect(all[1]!.steps[1]).toMatchObject({ expected: "all" });
+        expect(all[1]!.steps[3]).toMatchObject({ expected: "all" });
         expect(generateInputSpecs(model, { maxPages: 1, allowMutating: true })).toHaveLength(1);
     });
 });

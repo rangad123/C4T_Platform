@@ -2,15 +2,16 @@
  * API latency checks: how long do a few safe GET endpoints take to answer? (no LLM)
  *
  * This is a latency check, NOT load testing. Requests go out strictly one at a time (never concurrently): one warm-up
- * request that is discarded, then `runs` measured ones (default 10). The endpoint is left alone at once if it answers
+ * request that is discarded, then `runs` measured ones (default 20). The endpoint is left alone at once if it answers
  * HTTP 429 (rate limited) or 5xx — it is reported, never hammered.
  *
  * `LATENCY_HELPER_SOURCE` is plain JavaScript pasted into every script containing a `latency` response check (so a
  * downloaded script runs on its own) and compiled for tests from the same text. The step's `expected` is an optional
- * list of overrides: "p95:1000 p50:400 max:3000 runs:10". Only p95 has a default budget (1 s).
+ * list of overrides: "p95:1000 p50:400 max:3000 runs:20". Only p95 has a default budget (1 s).
  *
  * Severity per line: over budget by less than 1.5x -> low; at least 1.5x -> medium; at least 3x -> high.
- * Measured values are attached as "metrics" (p50, p95, max) so the history is kept like page speed.
+ * Measured values are attached as "metrics" (p50, p95, max) so the history is kept like page speed. With fewer than 20 requests there
+ * is no p95 (the 95th of fewer than 20 answers is the slowest one): the median and the slowest are reported, rated by the median.
  */
 import type { DraftSpec } from "../api/test-specs.js";
 import { fillPath, queryFor } from "../api/test-specs.js";
@@ -22,7 +23,8 @@ import type { ScriptRun } from "../validation/runner.js";
 export const LATENCY_FAILURE_PREFIX = "API speed check failed:";
 
 export const LATENCY_DEFAULT_P95_MS = 1000;
-export const LATENCY_DEFAULT_RUNS = 10;
+/** 20: the fewest answers whose 95th percentile is not simply the slowest one (one slow answer then does not decide). */
+export const LATENCY_DEFAULT_RUNS = 20;
 
 export const LATENCY_HELPER_SOURCE = String.raw`const LATENCY_PREFIX = ${JSON.stringify(LATENCY_FAILURE_PREFIX)};
 function latencyParse(spec) {
@@ -51,11 +53,11 @@ async function latencyAssert(send, spec, attach) {
         const s = times.slice().sort((x, y) => x - y);
         const out = [
             { metric: "p50", value: Math.round(latencyPercentile(s, 50)), unit: "ms" },
-            { metric: "p95", value: Math.round(latencyPercentile(s, 95)), unit: "ms", budget: b.p95 },
+            ...(s.length >= 20 ? [{ metric: "p95", value: Math.round(latencyPercentile(s, 95)), unit: "ms", budget: b.p95 }] : []),
             { metric: "max", value: Math.round(s[s.length - 1]), unit: "ms" },
         ];
         if (b.p50 !== undefined) out[0].budget = b.p50;
-        if (b.max !== undefined) out[2].budget = b.max;
+        if (b.max !== undefined) out[out.length - 1].budget = b.max;
         await attach("metrics", JSON.stringify(out));
     };
     for (let i = 0; i <= b.runs; i++) {
@@ -79,7 +81,8 @@ async function latencyAssert(send, spec, attach) {
     const max = sorted[sorted.length - 1];
     const sev = (v, budget) => (v >= budget * 3 ? "high" : v >= budget * 1.5 ? "medium" : "low");
     const lines = [];
-    if (p95 > b.p95) lines.push("- [" + sev(p95, b.p95) + "] 95% of responses arrive within " + latencyTime(p95) + " (budget " + latencyTime(b.p95) + "); typically " + latencyTime(p50) + ", slowest " + latencyTime(max));
+    if (sorted.length >= 20 && p95 > b.p95) lines.push("- [" + sev(p95, b.p95) + "] 95% of responses arrive within " + latencyTime(p95) + " (budget " + latencyTime(b.p95) + "); typically " + latencyTime(p50) + ", slowest " + latencyTime(max));
+    else if (sorted.length < 20 && max > b.p95) lines.push("- [" + sev(p50, b.p95) + "] The slowest of " + sorted.length + " requests took " + latencyTime(max) + " and the typical (median) one " + latencyTime(p50) + " (budget " + latencyTime(b.p95) + " for 95% of responses); " + sorted.length + " requests are too few to tell how fast 95% of responses are");
     if (b.p50 !== undefined && p50 > b.p50) lines.push("- [" + sev(p50, b.p50) + "] The typical (median) response takes " + latencyTime(p50) + " (budget " + latencyTime(b.p50) + ")");
     if (b.max !== undefined && max > b.max) lines.push("- [" + sev(max, b.max) + "] The slowest of " + b.runs + " requests took " + latencyTime(max) + " (budget " + latencyTime(b.max) + ")");
     if (lines.length === 0) return;

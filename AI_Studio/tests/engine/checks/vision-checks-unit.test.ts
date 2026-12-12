@@ -3,14 +3,15 @@
  *  - both kinds of check prove they stayed on their page before judging or comparing it, so a redirect is "not checked", never mislabelled;
  *  - "Everything" makes no more screen reviews than the job may send pictures for;
  *  - the judge is told the page's address path, title and script-error count;
- *  - an identical picture with the same question in the same project is answered from the response cache, never across projects.
+ *  - an identical picture with the same question in the same project is answered from the response cache, never across projects;
+ *  - a not-ok verdict that names no problem is a note, not a finding; a long list of problems is still a verdict.
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
 import { generateVisionSpecs } from "../../../src/engine/vision/specs.js";
-import { judgePrompt, PAGE_FACTS_MARK, VISION_MAX_IMAGES_PER_JOB } from "../../../src/engine/vision/verdict.js";
+import { judgePrompt, PAGE_FACTS_MARK, VerdictSchema, VISION_MAX_IMAGES_PER_JOB, weigh } from "../../../src/engine/vision/verdict.js";
 import { generateVisualSpecs } from "../../../src/engine/visual/baseline.js";
 import { JobResponseCache, type ResponseCacheStore } from "../../../src/platform/ai/llm-response-cache.js";
 
@@ -30,9 +31,9 @@ describe("checks stay on their page", () => {
         for (const s of [...vision, ...visual]) {
             const path = (s.steps[0] as { url: string }).url;
             const checks = s.steps.map((x) => (x.action === "assert" ? x.check : x.action));
-            expect(checks).toEqual(path === "/" ? ["navigate", s.type === "vision" ? "looksRight" : "screenshot"] : ["navigate", "url", s.type === "vision" ? "looksRight" : "screenshot"]);
+            expect(checks).toEqual(path === "/" ? ["navigate", s.type === "vision" ? "looksRight" : "screenshot"] : ["navigate", "wait", "urlPattern", s.type === "vision" ? "looksRight" : "screenshot"]);
         }
-        expect(vision.some((s) => s.steps.length === 3)).toBe(true);
+        expect(vision.some((s) => s.steps.length === 4)).toBe(true);
     });
 
     it("all pages (Everything) still means no more screen reviews than the job may send pictures for", () => {
@@ -84,5 +85,14 @@ describe("screen review answers are kept by picture", () => {
         expect(calls).toBe(3);
         await client("p1").imageObject!(ask([1, 2, 3]));
         expect(calls).toBe(4);
+    });
+});
+
+describe("the verdict's shape", () => {
+    it("a not-ok verdict without a problem is a note; 13 problems, or one long one, are still a usable verdict", () => {
+        expect(weigh(VerdictSchema.parse({ ok: false, confidence: "high" }))).toEqual({ kind: "note" });
+        expect(weigh(VerdictSchema.parse({ ok: false, confidence: "high", problems: ["The banner covers the total"] }))).toEqual({ kind: "finding", severity: "medium" });
+        expect(VerdictSchema.safeParse({ ok: false, confidence: "high", problems: Array.from({ length: 13 }, (_, i) => `Problem ${i + 1}`) }).success).toBe(true);
+        expect(VerdictSchema.safeParse({ ok: false, confidence: "high", problems: ["x".repeat(501)] }).success).toBe(true);
     });
 });

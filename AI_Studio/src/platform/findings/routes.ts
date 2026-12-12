@@ -121,8 +121,8 @@ export function registerFindingRoutes(ctx: RouteCtx): void {
         const actor = { id: currentActor().id ?? null, label: actorLabel() };
         const move = async (to: FindingState) => {
             try {
-                // A confirmed finding carries its severity, from the rules the card shows, unless it has one already.
-                const severity = to === "confirmed" && !r.severity ? { set: { severity: severityOf(fromCandidate(r, testOf(r))).severity } } : {};
+                // A confirmed finding carries its severity, from the rules the card shows, scored again on each confirmation.
+                const severity = to === "confirmed" ? { set: { severity: severityOf(fromCandidate(r, testOf(r))).severity } } : {};
                 return (await store.transition(id, fid, { to, by: "person", actor, reason: b.data.reason ?? null, ...severity }))!;
             } catch (e) {
                 throw new HttpError(409, (e as Error).message);

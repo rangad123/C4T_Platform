@@ -10,6 +10,7 @@
  * FAILED_VALIDATION is a broken *test*, not an application defect, and gets no severity. Neither does a captcha that stopped the run:
  * it needs a person (a saved session, or the site turning it off for tests) but says nothing about the application's behaviour.
  */
+import { A11Y_NEEDS_REVIEW_PREFIX } from "../a11y/audit.js";
 import { CAPTCHA_FINDING_START } from "../auth/captcha.js";
 import type { Priority, TestSpec } from "../spec/schema.js";
 import { HEALTH_BASIS } from "../health/checks.js";
@@ -91,8 +92,10 @@ export function assessSeverity(spec: TestSpec, validationStatus: string, reason:
 
     // Accessibility: map the worst axe impact reported in the failure message.
     if (spec.type === "accessibility" || /accessibility audit failed/i.test(r)) {
-        if (/\[critical\]/.test(r)) return { severity: "high", basis: "critical accessibility violation (blocks some users)" };
-        if (/\[serious\]/.test(r)) return { severity: "medium", basis: "serious accessibility violation" };
+        // What axe could not decide is never a failure, so it never raises the score.
+        const found = r.split(A11Y_NEEDS_REVIEW_PREFIX)[0]!;
+        if (/\[critical\]/.test(found)) return { severity: "high", basis: "critical accessibility violation (blocks some users)" };
+        if (/\[serious\]/.test(found)) return { severity: "medium", basis: "serious accessibility violation" };
         return { severity: "low", basis: "minor/moderate accessibility violation" };
     }
 

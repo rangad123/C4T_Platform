@@ -587,6 +587,12 @@ export class Repo {
      */
     beforeRequeue?: (jobId: string, o: { giveUp: boolean; handedOver: boolean }) => void;
 
+    /**
+     * Called for a job ended here rather than by its run (a stop while queued, a queue limit, a give-up after lost workers), so it gets the
+     * same finished-job hook as a run that ended (schedule-services.ts onJobFinished: the deploy callback, alerts, the run summary).
+     */
+    onJobEnded?: (jobId: string) => void;
+
     /** Async because its gates are (POSTGRES_S3_MIGRATION.md 3.2): they will read asynchronous stores; the insert itself is unchanged. */
     async createJob(projectId: string, applicationId: string, options: JobOptions): Promise<JobRow> {
         // An archived project starts no run, whoever asks (a person, a schedule, a deploy trigger): project-folders.ts.
@@ -667,8 +673,9 @@ export class Repo {
         const list = modes.map((m) => `'${m.replace(/[^a-z]/g, "")}'`).join(",");
         const rows = this.db.all<{ id: string }>(`SELECT id FROM generation_jobs WHERE status = 'QUEUED' AND (${modes.includes("generate") ? "" : `${mode} IS NULL OR `}${mode} NOT IN (${list}))`);
         for (const { id } of rows) {
-            this.db.run("UPDATE generation_jobs SET status = 'FAILED', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'QUEUED'", reason, now(), now(), id);
+            const r = this.db.run("UPDATE generation_jobs SET status = 'FAILED', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'QUEUED'", reason, now(), now(), id);
             eventBus.publish(id);
+            if (Number(r.changes) > 0) this.onJobEnded?.(id);
         }
         return rows.length;
     }
@@ -676,7 +683,10 @@ export class Repo {
     /** Ends a job that is still queued (it never started) with `reason`. False when it was no longer queued. */
     failQueuedJob(id: string, reason: string): boolean {
         const r = this.db.run("UPDATE generation_jobs SET status = 'FAILED', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'QUEUED'", reason, now(), now(), id);
-        if (Number(r.changes) > 0) eventBus.publish(id);
+        if (Number(r.changes) > 0) {
+            eventBus.publish(id);
+            this.onJobEnded?.(id);
+        }
         return Number(r.changes) > 0;
     }
 
@@ -721,6 +731,7 @@ export class Repo {
             }
             // A graceful restart handed over an exploration whose runner task carries on (explore-dispatch.ts picks it up): what it saved is kept.
             const keepsWork = handedOver && !!this.db.get("SELECT 1 FROM agent_tasks WHERE job_id = ? AND adapter_id = 'explore' AND status IN ('queued','running','done') AND cancel_requested = 0", s.id);
+            let gaveUp = false;
             this.db.tx(() => {
                 if (s.mode === "validate") {
                     // Losing the worker is not a verdict on any test, the third time either: tests without a result go back to not run yet
@@ -731,7 +742,16 @@ export class Repo {
                     this.db.run("DELETE FROM test_cases WHERE job_id = ?", s.id);
                 }
                 if (giveUp) {
-                    this.db.run("UPDATE generation_jobs SET status='FAILED', error=?, finished_at=?, updated_at=? WHERE id=?", WORKER_LOST_GIVE_UP, now(), now(), s.id);
+                    // Only while still lost: another worker may have given it up (or a worker taken it) since the read above.
+                    const r = this.db.run(
+                        "UPDATE generation_jobs SET status='FAILED', error=?, finished_at=?, updated_at=? WHERE id=? AND status IN ('DISCOVERING','ANALYZING','PLANNING','GENERATING','VALIDATING') AND lease_until < ?",
+                        WORKER_LOST_GIVE_UP,
+                        now(),
+                        now(),
+                        s.id,
+                        Date.now(),
+                    );
+                    gaveUp = Number(r.changes) > 0;
                 } else {
                     this.db.run(
                         "UPDATE generation_jobs SET status='QUEUED', progress_json=?, counters_json=?, lease_until=NULL, lease_owner=NULL, updated_at=? WHERE id=?",
@@ -742,6 +762,7 @@ export class Repo {
                     );
                 }
             });
+            if (gaveUp) this.onJobEnded?.(s.id);
         }
         return stale.length;
     }
@@ -809,7 +830,8 @@ export class Repo {
     requestCancel(jobId: string): boolean {
         const r = this.db.run("UPDATE generation_jobs SET cancel_requested = 1, updated_at = ? WHERE id = ? AND status NOT IN ('COMPLETED','PARTIALLY_COMPLETED','FAILED')", now(), jobId);
         // A job that has not started can be cancelled immediately.
-        this.db.run("UPDATE generation_jobs SET status='FAILED', error='Cancelled', finished_at=?, updated_at=? WHERE id=? AND status='QUEUED'", now(), now(), jobId);
+        const queued = this.db.run("UPDATE generation_jobs SET status='FAILED', error='Cancelled', finished_at=?, updated_at=? WHERE id=? AND status='QUEUED'", now(), now(), jobId);
+        if (Number(queued.changes) > 0) this.onJobEnded?.(jobId);
         return Number(r.changes) > 0;
     }
 

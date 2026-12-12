@@ -197,16 +197,25 @@ describe("operatorApplied", () => {
         expect(operatorApplied([nav("/cart"), click("Pay"), click("Pay")], "repeat")).toBe(false);
     });
 
-    it("refresh: the address just opened is opened again after something was done on it", () => {
-        expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "refresh")).toBe(true);
+    it("refresh: the page's own address is opened again after something was done", () => {
+        expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "refresh", { addresses: ["/cart", "/cart", "/cart"] })).toBe(true);
         expect(operatorApplied([nav("/cart"), nav("/cart")], "refresh")).toBe(false);
         expect(operatorApplied([nav("/cart"), click("Pay"), nav("/orders")], "refresh")).toBe(false);
+        // A click that moved the page, then its new address opened again: a reload of the page the click led to.
+        expect(operatorApplied([nav("/cart"), click("Checkout"), nav("/checkout")], "refresh", { addresses: ["/cart", "/checkout", "/checkout"] })).toBe(true);
+        // Without the addresses only navigate steps move the page.
+        expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "refresh")).toBe(true);
     });
 
-    it("back (by address): an earlier address opened again after a different one", () => {
+    it("back (by address): an address the page was on is opened again from a different one", () => {
         expect(operatorApplied([nav("/cart"), click("Next"), nav("/checkout"), click("Pay"), nav("/cart")], "back")).toBe(true);
         expect(operatorApplied([nav("/cart"), click("Next"), nav("/checkout")], "back")).toBe(false);
-        expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "back")).toBe(false);
+        expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "back", { addresses: ["/cart", "/cart", "/cart"] })).toBe(false);
+        // Workflows move by clicks: the click took the page to /checkout, and /cart was opened again by its address.
+        const steps = [nav("/cart"), click("Checkout"), nav("/cart")];
+        const addresses = ["https://shop.test/cart", "https://shop.test/checkout", "https://shop.test/cart"];
+        expect(operatorApplied(steps, "back", { addresses })).toBe(true);
+        expect(operatorApplied(steps, "refresh", { addresses })).toBe(false);
     });
 
     it("direct URL: the later page is the first address opened, before any other action", () => {
@@ -215,10 +224,16 @@ describe("operatorApplied", () => {
         expect(operatorApplied([nav("/checkout/pay")], "direct_url")).toBe(false);
     });
 
-    it("cancel: a cancel-like control is clicked or Escape pressed", () => {
+    it("cancel: a cancel-like control is clicked or Escape pressed as the last action, after a step of the workflow", () => {
+        const escape = { action: "press", key: "Escape" } as Step;
         expect(operatorApplied([nav("/cart"), click("Cancel order")], "cancel")).toBe(true);
-        expect(operatorApplied([nav("/cart"), { action: "press", key: "Escape" } as Step], "cancel")).toBe(true);
+        expect(operatorApplied([nav("/cart"), escape], "cancel")).toBe(true);
+        expect(operatorApplied([nav("/checkout"), fill("Name", "Ann"), click("Cancel"), nav("/orders"), assertText("No orders")], "cancel")).toBe(true);
         expect(operatorApplied([nav("/cart"), click("Pay")], "cancel")).toBe(false);
+        // Closing a cookie banner or a tooltip on the way, then completing the flow, cancels nothing.
+        expect(operatorApplied([nav("/checkout"), click("Close"), fill("Name", "Ann"), click("Place order"), assertText("Thank you")], "cancel")).toBe(false);
+        expect(operatorApplied([nav("/wizard"), escape, click("Finish")], "cancel")).toBe(false);
+        expect(operatorApplied([click("Cancel")], "cancel")).toBe(false);
     });
 
     it("input operators: a listed value is filled and then submitted", () => {

@@ -134,6 +134,9 @@ export function objectiveInputsOf(
 ): ObjectiveInputs {
     const L = OBJECTIVE_INPUT_LIMITS;
     let fieldsLeft = 0;
+    // The same form on many pages (a footer newsletter box, a sign-in dialog, a header search) is kept once, on the first page by address:
+    // its copies would otherwise fill the objective cap and crowd out the forms found on one page only.
+    const seenForm = new Set<string>();
     const withForms = [...model.pages]
         .sort((a, b) => byKey(a.path, b.path) || byKey(a.id, b.id))
         .map((p) => ({
@@ -144,7 +147,12 @@ export function objectiveInputsOf(
                     name: f.name,
                     fields: f.fields.map(({ message: _shown, ...field }): ObjectiveField => field).filter(constrained),
                 }))
-                .filter((f) => f.fields.length),
+                .filter((f) => {
+                    const key = JSON.stringify([f.name, f.fields]);
+                    if (!f.fields.length || seenForm.has(key)) return false;
+                    seenForm.add(key);
+                    return true;
+                }),
         }))
         .filter((p) => p.forms.length);
     const pages = withForms.slice(0, L.pages).map((p) => {

@@ -39,7 +39,7 @@ export interface MatchFacts {
 
 const MIN_STEPS_CHARS = 15;
 /** An error signature that is only an HTTP status, as extract.ts writes it. */
-const BARE_STATUS = /^http [45]\d\d\b/i;
+export const BARE_STATUS = /^http [45]\d\d\b/i;
 
 /**
  * The reproduction pattern with wording noise removed: numbering, bullets,
@@ -157,7 +157,7 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
     const extra = (used: number) => Math.max(0, signals.length - used) * 2;
     let kind: MatchKind;
     let confidence: number;
-    // A bare HTTP status ("http 500") is shared by many causes: it never makes an exact duplicate on its own.
+    // A bare HTTP status ("http 500") is shared by many causes: alone it only makes the pair related; on the same endpoint or page, likely.
     const sigNamesCause = sigEq && !BARE_STATUS.test(sigA);
     if (sigNamesCause && (endpoints.length > 0 || stackEq || (urls.length > 0 && stepsEq))) {
         kind = "exact";
@@ -168,7 +168,7 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
     } else if (!sigConflict && (stackEq || (stepsEq && (urls.length > 0 || endpoints.length > 0)))) {
         kind = "likely";
         confidence = Math.min(90, 80 + extra(2));
-    } else if (sigEq) {
+    } else if (sigNamesCause || (sigEq && (endpoints.length > 0 || urls.length > 0))) {
         kind = "likely";
         confidence = Math.min(85, 72 + extra(1));
     } else {

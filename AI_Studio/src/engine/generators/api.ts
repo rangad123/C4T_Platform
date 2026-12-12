@@ -43,7 +43,7 @@ async function call(
     request: APIRequestContext,
     method: string,
     path: string,
-    opts: { query?: Record<string, string>; headers?: Record<string, string>; body?: unknown; auth: boolean },
+    opts: { query?: Record<string, string>; headers?: Record<string, string>; body?: unknown; auth: boolean; tpl?: string },
 ): Promise<Call> {
     const headers: Record<string, string> = { ...(opts.headers ?? {}) };
     const target = await allowedAddress(path, API_BASE_URL);
@@ -69,7 +69,8 @@ async function call(
     let json: unknown;
     try { json = JSON.parse(text); } catch { json = undefined; }
     // Drift: only the SHAPE of a successful GET body (types, never values) is attached; other methods report their status alone.
-    responses.push({ method, path, status: res.status(), ...(DRIFT_OBSERVE ? { obs: method.toUpperCase() === "GET" && res.status() >= 200 && res.status() < 300 ? driftObserve(json) : null } : {}) });
+    // tpl: the path as the test wrote it ("/products/{{productId}}"), so drift keys a slug or code id as the same operation each run.
+    responses.push({ method, path, ...(opts.tpl ? { tpl: opts.tpl } : {}), status: res.status(), ...(DRIFT_OBSERVE ? { obs: method.toUpperCase() === "GET" && res.status() >= 200 && res.status() < 300 ? driftObserve(json) : null } : {}) });
     const out: Call = {
         status: res.status(),
         headers: res.headers(),
@@ -177,13 +178,6 @@ function withHooks(helpers: string, o: { cleanup: boolean; signs: boolean }): st
     return o.cleanup ? withCleanupHook(signed) : signed;
 }
 
-/** Records a signed-in script created are removed through the same signed-in session (a DELETE without it would be refused). */
-function withSignedInCleanup(source: string): string {
-    const anchor = "const res = await request.fetch(new URL(rec.deletePath, API_BASE_URL)";
-    if (!source.includes(anchor)) throw new Error("The cleanup helper changed: update the signed-in cleanup in generators/api.ts");
-    return source.replace(anchor, () => "const res = await ((await apiSignedIn().catch(() => undefined)) ?? request).fetch(new URL(rec.deletePath, API_BASE_URL)");
-}
-
 /** A named test account to sign in as (testData.signInAs, an account name as the project's accounts have), or "" for the project's own. */
 function signInAs(spec: TestSpec): string {
     const name = spec.testData.signInAs ?? "";
@@ -242,25 +236,31 @@ const isRuntimeVar = (name: string, declared: Set<string>) => name !== "unique" 
 
 /** The `call(...)` expression of a request step (also used to repeat it for latency measurements). */
 function callExpr(step: Extract<Step, { action: "request" }>): string {
-    return `call(request, ${lit(step.method)}, ${expr(step.path)}, { query: ${recordExpr(step.query)}, headers: ${recordExpr(step.headers)}, body: ${step.body === undefined ? "undefined" : jsonExpr(step.body)}, auth: ${step.auth === "default"} })`;
+    const tpl = step.path.includes("{{") ? `, tpl: ${lit(step.path)}` : "";
+    return `call(request, ${lit(step.method)}, ${expr(step.path)}, { query: ${recordExpr(step.query)}, headers: ${recordExpr(step.headers)}, body: ${step.body === undefined ? "undefined" : jsonExpr(step.body)}, auth: ${step.auth === "default"}${tpl} })`;
 }
 
-/** `declared` = the spec's testData keys (always present in `data`); `prev` = the nearest earlier request step. */
+/**
+ * `declared` = the spec's testData keys (always present in `data`); `prev` = the nearest earlier request step. A value nothing captured
+ * stops the step (need) instead of becoming "": a request to /things/undefined, or a check that "contains" the empty string.
+ */
 function renderStep(step: Step, declared: Set<string>, prev?: Extract<Step, { action: "request" }>): string {
+    const strings = step.action === "request" ? requestStrings(step) : step.action === "assertResponse" && typeof step.expected === "string" ? [step.expected] : [];
+    const uses = [...new Set(strings.flatMap(placeholdersIn))].filter((n) => isRuntimeVar(n, declared));
+    return `${uses.length ? `need(${uses.map(lit).join(", ")});\n        ` : ""}${stepLine(step, prev)}`;
+}
+
+function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): string {
     switch (step.action) {
         case "request": {
-            const uses = [...new Set(requestStrings(step).flatMap(placeholdersIn))].filter((n) => isRuntimeVar(n, declared));
-            const guard = uses.length ? `need(${uses.map(lit).join(", ")});\n        ` : "";
             const extract = Object.entries(step.extract ?? {})
                 .map(([name, path]) => `\n        data[${lit(name)}] = capture(last, ${lit(name)}, ${lit(path)});`)
                 .join("");
             if (step.parallel !== undefined) {
                 if (step.extract) throw new Error("A request sent several times at once cannot remember values (its answer is a summary)");
-                return `${guard}last = await parallelCall(${Number(step.parallel)}, () => ${callExpr(step)});`;
+                return `last = await parallelCall(${Number(step.parallel)}, () => ${callExpr(step)});`;
             }
-            return `${guard}last = await call(request, ${lit(step.method)}, ${expr(step.path)}, { query: ${recordExpr(step.query)}, headers: ${recordExpr(step.headers)}, body: ${
-                step.body === undefined ? "undefined" : jsonExpr(step.body)
-            }, auth: ${step.auth === "default"} });${extract}`;
+            return `last = await ${callExpr(step)};${extract}`;
         }
         case "assertResponse": {
             const exp = step.expected;
@@ -354,8 +354,7 @@ export const apiGenerator: ScriptGenerator = {
         // Not a load check: its requests go through loadCall, which takes the token only.
         const signs = !hasLoad && spec.steps.some((s) => s.action === "request" && s.auth === "default");
         const helpers = withHooks(HELPERS, { cleanup, signs });
-        const cleanupScript = cleanup ? cleanupScriptSource({ testId: spec.testId, ops: mergeOperations(ctx.deleteOps, deleteOperationsOfSpec(spec)) }) : "";
-        const cleanupSource = signs && cleanup ? withSignedInCleanup(cleanupScript) : cleanupScript;
+        const cleanupSource = cleanup ? cleanupScriptSource({ testId: spec.testId, ops: mergeOperations(ctx.deleteOps, deleteOperationsOfSpec(spec)), signedIn: signs }) : "";
         const content = `${fileHeader(spec, "Playwright API")}
 import { test, expect, ${signs ? "chromium, type Browser, type BrowserContext, " : ""}type APIRequestContext } from "@playwright/test";
 ${RUN_ADDRESS_IMPORT}${security ? 'import * as tls from "node:tls";\n' : ""}${cleanup ? 'import * as cleanupFs from "node:fs";\nimport * as cleanupPath from "node:path";\n' : ""}

@@ -220,7 +220,7 @@ export interface MobileAppModel {
 }
 
 /** Why a map exploration ended. */
-export type StopKind = "explored" | "plateau" | "screens" | "actions" | "time" | "ai-limit" | "outside-app" | "app-closed";
+export type StopKind = "explored" | "plateau" | "screens" | "actions" | "time" | "ai-limit" | "outside-app" | "app-closed" | "device";
 
 /** How much of the app an exploration saw: the numbers the job and the plan show. */
 export interface ExploreCoverage {

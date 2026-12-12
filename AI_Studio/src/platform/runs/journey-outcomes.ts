@@ -28,15 +28,15 @@ const sentence = (s: string) => {
 /** Undefined when the job planned no journey to write (a check-only agent, an API-only run). `mask` hides the run's secrets. */
 export function journeyOutcomes(repo: Repo, jobId: string, mask: (s: string) => string): JourneyOutcomes | undefined {
     const rows = repo.db.all<Row>("SELECT kind, data_json FROM agent_events WHERE job_id = ? AND kind IN ('scenarios_queued', 'scenario_failed', 'scenario_skipped') ORDER BY id", jobId);
-    const queued = rows.filter((r) => r.kind === "scenarios_queued").pop();
-    if (!queued) return undefined;
-    const planned = (parse(queued.data_json).scenarios as Array<{ scenarioId: string; title: string }> | undefined) ?? [];
+    // The latest plan only: an attempt after a crash plans again, and an earlier attempt's failures say nothing about this one.
+    const last = rows.map((r) => r.kind).lastIndexOf("scenarios_queued");
+    if (last < 0) return undefined;
+    const planned = (parse(rows[last]!.data_json).scenarios as Array<{ scenarioId: string; title: string }> | undefined) ?? [];
     const failed = new Map<string, JourneyOutcomes["failed"][number]>();
-    for (const r of rows) {
-        if (r.kind === "scenarios_queued") continue;
+    for (const r of rows.slice(last + 1)) {
         const d = parse(r.data_json);
         const id = String(d.scenarioId ?? "");
-        if (!id || failed.has(id)) continue;
+        if (!id || failed.has(id) || !planned.some((p) => p.scenarioId === id)) continue;
         const title = String(d.title ?? planned.find((p) => p.scenarioId === id)?.title ?? id);
         failed.set(id, { scenarioId: id, title: mask(title), reason: mask(sentence(String(d.reason ?? "The test script could not be written."))) });
     }

@@ -12,11 +12,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { parseRequirements, parseRequirementsDeterministic, type Requirement as ParsedRequirement } from "../../engine/requirements/parse.js";
+import { parseRequirements, parseRequirementsDeterministic, storedRequirementsText, type Requirement as ParsedRequirement } from "../../engine/requirements/parse.js";
 import type { EngineContext } from "../../engine/context.js";
 import { currentActor } from "../auth/actor.js";
 import type { Db, Row } from "../db/db.js";
 import type { Sql } from "../db/sql.js";
+import type { Repo } from "../repo.js";
+import { REQUIREMENTS_MAX_CHARS } from "../../engine/requirements/extract.js";
 
 export const REQUIREMENT_STATUSES = ["draft", "active", "retired"] as const;
 export const REQUIREMENT_PRIORITIES = ["critical", "high", "medium", "low"] as const;
@@ -324,11 +326,11 @@ export class RequirementStore {
         return out;
     }
 
-    /** Each manual case's most recent result in any release of the project (not-run rows say nothing). */
+    /** Each manual case's most recent result in any release of the project (not-run and skipped rows say nothing). */
     private async latestManual(projectId: string): Promise<Map<string, { result: string; at: string; release: string }>> {
         const rows = await this.sql.all<{ case_id: string; result: string; at: string; name: string }>(
             `SELECT r.case_id, r.result, r.at, rel.name FROM release_results r JOIN releases rel ON rel.id = r.release_id
-             WHERE rel.project_id = ? AND r.result <> 'not_run' ORDER BY r.at DESC`,
+             WHERE rel.project_id = ? AND r.result NOT IN ('not_run', 'skipped') ORDER BY r.at DESC`,
             projectId,
         );
         const out = new Map<string, { result: string; at: string; release: string }>();
@@ -462,11 +464,15 @@ export class RequirementStore {
         });
     }
 
-    /** Unlinks one test (automated or manual, by its id) from a requirement. */
+    /** Unlinks one test (automated or manual, by its id) from a requirement. A manual case that came from it no longer does. */
     async unlink(projectId: string, id: string, testId: string): Promise<boolean> {
-        const r = await this.sql.run("DELETE FROM requirement_links WHERE requirement_id = ? AND project_id = ? AND (test_case_id = ? OR manual_case_id = ?)", id, projectId, testId, testId);
-        if (r.changes > 0) await this.sql.run("UPDATE requirements SET updated_at = ?, updated_by = ? WHERE id = ? AND project_id = ?", now(), actorName(), id, projectId);
-        return r.changes > 0;
+        return this.sql.tx(async (t) => {
+            const r = await t.run("DELETE FROM requirement_links WHERE requirement_id = ? AND project_id = ? AND (test_case_id = ? OR manual_case_id = ?)", id, projectId, testId, testId);
+            if (r.changes === 0) return false;
+            await t.run("UPDATE manual_cases SET requirement_id = NULL WHERE id = ? AND project_id = ? AND requirement_id = ?", testId, projectId, id);
+            await t.run("UPDATE requirements SET updated_at = ?, updated_by = ? WHERE id = ? AND project_id = ?", now(), actorName(), id, projectId);
+            return true;
+        });
     }
 
     /** The requirements one test (automated or manual) covers. */
@@ -546,6 +552,45 @@ export function linkGeneratedTest(db: Db, projectId: string, testId: string, ref
         made++;
     }
     return made;
+}
+
+// ── explorations ───────────────────────────────────────────────────────────────
+
+/**
+ * Gives an exploration's options the project's active requirements as a document's text (none when it has none). Written in the
+ * stored-requirements form (requirements/parse.ts storedRequirements), so the exploration reads them as they are, with their references
+ * as ids, and no AI reads them again. Only whole requirements go in, as many as fit a document's limit: a cut one would be planned
+ * with a wrong rule. Returns the references of those left out.
+ */
+export async function addProjectRequirements(sql: Sql, projectId: string, options: { requirementsText?: string; requirementsName?: string }): Promise<string[]> {
+    const active = (await new RequirementStore(sql).list(projectId)).filter((r) => r.status === "active");
+    if (!active.length) return [];
+    const empty = storedRequirementsText([]).length;
+    // The heading, then each block after a blank line.
+    let size = empty - 2;
+    const kept: RequirementSummary[] = [];
+    const left: string[] = [];
+    for (const r of active) {
+        const cost = storedRequirementsText([r]).length - empty + 2;
+        if (size + cost > REQUIREMENTS_MAX_CHARS) left.push(r.ref);
+        else {
+            kept.push(r);
+            size += cost;
+        }
+    }
+    if (kept.length) {
+        options.requirementsText = storedRequirementsText(kept);
+        options.requirementsName = "The project's requirements";
+    }
+    return left;
+}
+
+/** Says on the job which of the project's requirements did not fit its exploration. */
+export function noteRequirementsLeftOut(repo: Pick<Repo, "addEvent">, jobId: string, left: readonly string[]): void {
+    if (!left.length) return;
+    const named = left.length > 20 ? `${left.slice(0, 20).join(", ")} and ${left.length - 20} more` : left.join(", ");
+    const message = `${left.length} ${left.length === 1 ? "requirement" : "requirements"} did not fit in what one exploration reads and ${left.length === 1 ? "was" : "were"} not planned: ${named}.`;
+    repo.addEvent(jobId, { stage: "planning", kind: "requirements_left_out", level: "warn", message, data: { left } });
 }
 
 // ── backup ─────────────────────────────────────────────────────────────────────

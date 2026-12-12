@@ -22,7 +22,12 @@ export class JiraProvider implements IssueProvider {
     async verify(): Promise<string> {
         // /myself proves the email + token pair; the project lookup proves the key exists and is visible.
         const me = (await this.call("GET", "/rest/api/3/myself")).json as { displayName?: string } | undefined;
-        const project = (await this.call("GET", `/rest/api/3/project/${encodeURIComponent(this.cfg.projectKey)}`)).json as { name?: string } | undefined;
+        const project = (await this.call("GET", `/rest/api/3/project/${encodeURIComponent(this.cfg.projectKey)}`)).json as { name?: string; issueTypes?: Array<{ name?: unknown }> } | undefined;
+        // The issue type too: a project without it (a business project has no "Bug") refuses every issue.
+        const types = (project?.issueTypes ?? []).map((t) => t.name).filter((n): n is string => typeof n === "string");
+        if (types.length && !types.some((n) => n.toLowerCase() === this.cfg.issueType.toLowerCase())) {
+            throw new TrackerError("rejected", `Jira project ${this.cfg.projectKey} has no issue type “${this.cfg.issueType}”. Use one of: ${types.join(", ")}.`);
+        }
         return `Connected to Jira project ${project?.name ?? this.cfg.projectKey}${me?.displayName ? ` as ${me.displayName}` : ""}.`;
     }
 
@@ -30,7 +35,8 @@ export class JiraProvider implements IssueProvider {
         const { json } = await this.call("POST", "/rest/api/3/issue", {
             fields: {
                 project: { key: this.cfg.projectKey },
-                summary: draft.title.slice(0, 250),
+                // Jira refuses a summary with a line break (a spreadsheet title cell can hold one).
+                summary: draft.title.replace(/\s+/g, " ").trim().slice(0, 250),
                 issuetype: { name: this.cfg.issueType },
                 description: toAdf(draft.blocks),
                 // Jira labels cannot contain spaces.

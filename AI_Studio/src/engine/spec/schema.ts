@@ -258,8 +258,8 @@ export const RESPONSE_CHECKS = [
     "matchesSchema",
     /**
      * API latency (deterministic, see ../performance/latency.ts): repeats the PRECEDING request step one at a time (one warm-up,
-     * then 10 measured; never concurrently; stops at HTTP 429 / 5xx) and compares p95 (default 1 s) with a budget.
-     * `expected` optionally overrides: "p95:1000 p50:400 max:3000 runs:10".
+     * then 20 measured; never concurrently; stops at HTTP 429 / 5xx) and compares p95 (default 1 s) with a budget.
+     * `expected` optionally overrides: "p95:1000 p50:400 max:3000 runs:20".
      */
     "latency",
     /**

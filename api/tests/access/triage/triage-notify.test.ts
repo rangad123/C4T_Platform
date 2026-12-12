@@ -28,6 +28,7 @@ import { prisma } from '../../../src/lib/prisma.js'
 import { deliverTriage, runEvents } from '../../../src/modules/triage/notify/index.js'
 import { handleBugStatusChanged } from '../../../src/modules/triage/lifecycle/hooks.js'
 import { scheduleRun } from '../../../src/modules/triage/lifecycle/runs.js'
+import { attachReport, withProjectLock } from '../../../src/modules/triage/triage.service.js'
 import { resetDatabase, seedWorld, type World } from '../../helpers/fixtures.js'
 import { Client } from '../../helpers/client.js'
 import { makeBug, makeIssue, makeManagerOfA } from '../../helpers/triage-fixtures.js'
@@ -597,6 +598,57 @@ describe('what a finished run sends (events 1, 2, 3, 7)', () => {
     expect(events).toContainEqual({ kind: 'duplicates', issueId, attached: 1, proposed: 0 })
     expect(events).toContainEqual({ kind: 'reopened', issueId, via: 'newReport' })
     expect(events.some((e) => e.kind === 'awaitingReview')).toBe(false)
+  })
+
+  it('the person who ran triage is not told about their own run; reports the AI merged in are announced on the issue they joined', async () => {
+    const { issueId, bug } = await makeIssue(w)
+    await prisma.triageIssue.update({ where: { id: issueId }, data: { severity: 'CRITICAL' } })
+    const startedAt = new Date(Date.now() - 1000)
+    // During the run the AI merged another lone report (its issue becomes MERGED) into this issue.
+    const other = await makeIssue(w)
+    const match = await prisma.triageMatch.create({
+      data: {
+        projectId: w.projectA.id,
+        bugId: other.bug.id,
+        candidateBugId: bug.id,
+        kind: 'LIKELY_DUPLICATE',
+        method: 'AI',
+        confidence: 90,
+        signals: [],
+        explanation: 'Same defect.',
+        state: 'ACCEPTED',
+        decidedAt: new Date(),
+      },
+    })
+    await withProjectLock(w.projectA.id, (tx) =>
+      attachReport(tx, other.bug.id, issueId, { source: 'SYSTEM', matchId: match.id }),
+    )
+    for (const runIssue of [issueId, other.issueId]) {
+      const r = await prisma.triageRun.create({
+        data: {
+          projectId: w.projectA.id,
+          kind: 'ANALYSE',
+          issueId: runIssue,
+          status: 'DONE',
+          startedAt,
+          finishedAt: new Date(),
+          requestedById: pm.id,
+        },
+      })
+      const events = await runEvents(r.id)
+      expect(events).toContainEqual({
+        kind: 'duplicates',
+        issueId,
+        attached: 1,
+        proposed: 0,
+        actorId: pm.id,
+      })
+      const critical = events.find((e) => e.kind === 'critical')!
+      expect(critical).toEqual({ kind: 'critical', issueId, actorId: pm.id })
+    }
+    const d = await deliverTriage({ kind: 'critical', issueId, actorId: pm.id })
+    expect(d.skipped).toContainEqual({ userId: pm.id, rule: 'R1' })
+    expect(d.sent).toContain(w.customerA.id)
   })
 
   it('new PROPOSED likely duplicates since the run started count; older or decided ones do not', async () => {

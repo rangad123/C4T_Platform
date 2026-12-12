@@ -1,8 +1,8 @@
 /**
  * FIND routes of the Security Assessment module: findings, validation, manual entry, the overview and the reports.
  * Permissions (src/platform/auth/roles.ts): reading needs access, report downloads reports.export; validating and entering findings
- * needs security.use; marking a finding an accepted risk is a business decision and needs tests.approve (checked here: owners only
- * on a local install). Every object is checked against the project it belongs to.
+ * needs security.use; marking a finding an accepted risk is a business decision and needs tests.approve in the finding's project (checked
+ * here: owners only on a local install). Every object is checked against the project it belongs to.
  *
  *   GET   /api/v1/security/projects/:id/findings            ?application&severity&category&validation&from&to&location&q&limit&offset
  *                                                           (severity/category/validation: one value or a comma list)  { findings, total, limit, offset }
@@ -16,7 +16,7 @@
  */
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { isCrowd4TestActor, permissionRefusal, permissionsOf, type Actor } from "../../platform/auth/actor.js";
+import { isCrowd4TestActor, permissionRefusal, type Actor } from "../../platform/auth/actor.js";
 import { HttpError } from "../../platform/http/http-error.js";
 import { toPdf } from "../../platform/reports/pdf.js";
 import { CATEGORIES, SEVERITIES, VALIDATION_STATES, type SecurityFinding } from "../contract.js";
@@ -137,8 +137,8 @@ export function registerSecurityFindingRoutes(ctx: SecurityRouteCtx): void {
     app.patch(`${SECURITY_API}/findings/:fid`, async (req) => {
         const f = ctx.finding((req.params as { fid: string }).fid, req);
         const patch = ctx.body(ValidationPatch, req.body);
-        if (patch.validation === "accepted-risk" && f.validation !== "accepted-risk" && !mayAcceptRisk(ctx.actor(req))) {
-            throw new HttpError(403, riskRefusal(ctx.actor(req), "Accepting a risk is a decision for an owner of this platform. Ask an owner, or choose another state."));
+        if (patch.validation === "accepted-risk" && f.validation !== "accepted-risk" && !ctx.holdsIn(req, f.projectId, "ai_studio.tests.approve")) {
+            throw new HttpError(403, riskRefusal(ctx.actor(req), "Accepting a risk is a decision for an owner of this project. Ask an owner, or choose another state."));
         }
         const updated = wrap(() => changeValidation(store, f, patch));
         if (updated.validation !== f.validation) {
@@ -157,8 +157,8 @@ export function registerSecurityFindingRoutes(ctx: SecurityRouteCtx): void {
     app.post(`${SECURITY_API}/applications/:appId/findings`, async (req, reply) => {
         const application = ctx.application((req.params as { appId: string }).appId, req);
         const input = ctx.body(ManualFinding, req.body);
-        if (input.validation === "accepted-risk" && !mayAcceptRisk(ctx.actor(req))) {
-            throw new HttpError(403, riskRefusal(ctx.actor(req), "Accepting a risk is a decision for an owner of this platform. Enter the finding as needs review, and ask an owner."));
+        if (input.validation === "accepted-risk" && !ctx.holdsIn(req, application.projectId, "ai_studio.tests.approve")) {
+            throw new HttpError(403, riskRefusal(ctx.actor(req), "Accepting a risk is a decision for an owner of this project. Enter the finding as needs review, and ask an owner."));
         }
         const finding = wrap(() => createManualFinding(store, application, input));
         ctx.audit({
@@ -244,6 +244,5 @@ function sightingsOf(store: SecurityStore, findingId: string, projectId: string)
         .map((a) => ({ assessmentId: a.id, createdAt: a.createdAt, state: a.state }));
 }
 
-/** Accepting a risk is a sign-off: tests.approve, which on a local install only owners hold (so this reads as before for them). */
-const mayAcceptRisk = (actor: Actor) => permissionsOf(actor).has("ai_studio.tests.approve");
+/** The refusal when someone without tests.approve in the project tries to accept a risk. */
 const riskRefusal = (actor: Actor, local: string) => (isCrowd4TestActor(actor) ? permissionRefusal(actor, "ai_studio.tests.approve") : local);

@@ -12,6 +12,8 @@ import {
     parseEnvironment,
     type TriageBugText,
 } from "../../../src/platform/triage/extract.js";
+import { matchFactsOf, type TriageBugInput } from "../../../src/platform/triage/analyse.js";
+import { scoreDeterministic } from "../../../src/platform/triage/score.js";
 
 function bug(over: Partial<TriageBugText> = {}): TriageBugText {
     return {
@@ -155,9 +157,34 @@ describe("stack frames", () => {
             "applyCoupon (/static/js/main.<hash>.js)",
             "onClick (/static/js/main.<hash>.js)",
             "HTMLButtonElement.dispatch (/static/js/vendor.<hash>.js)",
-            "/static/js/vendor.<hash>.js",
             "invokeGuarded (react-dom.js)",
+            "batchedUpdates (react-dom.js)",
         ]);
+    });
+
+    it("two different crashes in one minified bundle are not exact duplicates", () => {
+        const crash = (id: string, page: string, steps: string, col: number) =>
+            ({
+                ...bug({
+                    id,
+                    steps,
+                    actual: [
+                        `Broken on https://shop.example.com/${page}`,
+                        "Uncaught TypeError: Cannot read properties of undefined (reading 'price')",
+                        `    at https://shop.example.com/static/js/main.3f9a1c2b.js:2:${col}`,
+                        `    at a (https://shop.example.com/static/js/main.3f9a1c2b.js:2:${col + 500})`,
+                        "    at Object.e (https://shop.example.com/static/js/vendor.88aa77bb.js:1:4800)",
+                    ].join("\n"),
+                }),
+                duplicateOf: null,
+            }) as unknown as TriageBugInput;
+        const a = crash("a", "cart", "1. Open the cart\n2. Change the quantity of an item", 11873);
+        const b = crash("b", "profile", "1. Open the profile\n2. Upload a new photo and save", 20411);
+        const fa = extractFacts(a);
+        expect(fa.stackFrames).toEqual([]);
+        expect(fa.urls).toEqual(["https://shop.example.com/cart"]);
+        expect(fa.components).toEqual(["cart"]);
+        expect(scoreDeterministic(matchFactsOf(a), matchFactsOf(b))?.kind).not.toBe("EXACT_DUPLICATE");
     });
 
     it("reads Java and Python frames, from one trace only", () => {

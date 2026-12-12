@@ -114,6 +114,24 @@ describe("mergeAiVerdicts", () => {
         ).toEqual([]);
     });
 
+    it("lowers to related a likely raised only from the same page and steps, when the AI says it is a different defect; never one with a stack", () => {
+        const steps = stepsFingerprint("1. Open https://shop.example.com/checkout\n2. Look at the order summary");
+        const page = { urls: ["https://shop.example.com/checkout"], stepsKey: steps };
+        const pageOnly = scoreDeterministic(facts({ bugId: "a", ...page }), facts({ bugId: "b", ...page }))!;
+        expect(pageOnly.kind).toBe("likely");
+        const stack = { ...pageOnly, candidateBugId: "s", signals: [...pageOnly.signals, { signal: "stack" as const, detail: "Cart.sum" }] };
+        const out = mergeAiVerdicts(
+            [pageOnly, stack],
+            [
+                { candidateBugId: "b", kind: "independent", confidence: 95, explanation: "One is the Pay button covering the total, the other a wrong tax rate." },
+                { candidateBugId: "s", kind: "independent", confidence: 95, explanation: "Different." },
+            ],
+        );
+        expect(out).toHaveLength(1);
+        expect(out[0]).toMatchObject({ candidateBugId: "b", kind: "related", method: "ai" });
+        expect(out[0]!.confidence).toBeLessThanOrEqual(60);
+    });
+
     it("clamps confidence and caps the model text", () => {
         const [v] = mergeAiVerdicts([placeholder("b")], [{ candidateBugId: "b", kind: "related", confidence: 250, explanation: "x".repeat(5000) }]);
         expect(v!.confidence).toBe(60);

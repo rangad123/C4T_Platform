@@ -32,6 +32,7 @@ const { loadConfig } = await import("../../../src/config.js");
 const { bootstrap } = await import("../../../src/platform/bootstrap.js");
 const { runJob } = await import("../../../src/platform/runs/job-runner.js");
 const { DEFAULT_JOB_OPTIONS } = await import("../../../src/platform/repo.js");
+const { journeyOutcomes } = await import("../../../src/platform/runs/journey-outcomes.js");
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-journeys-"));
 for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "LLM_API_KEY"]) process.env[k] = "";
@@ -75,5 +76,20 @@ describe("the journeys a job planned", () => {
         expect(job.status).toBe("FAILED");
         expect(job.error).toBe("None of the 14 user journeys could be turned into a test script: The page /p0 did not load in 30 s.");
         expect(((job.progress as Record<string, unknown>).journeys as { failed: unknown[] }).failed).toHaveLength(14);
+    });
+
+    it("a retry after a crash plans again: only the latest attempt's failures count, and only journeys of its plan", async () => {
+        const owner = platform.db.get<{ id: string }>("SELECT id FROM users LIMIT 1")!.id;
+        const at = new Date().toISOString();
+        platform.db.run("INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES (?,?,?,?,?)", "pj-retry", owner, "Journeys", at, at);
+        const job = await platform.repo.createJob("pj-retry", platform.repo.createApplication("pj-retry", "https://shop.test", {}), { ...DEFAULT_JOB_OPTIONS, mode: "generate", startedBy: { kind: "key" } } as never);
+        const queued = { stage: "generation" as const, kind: "scenarios_queued", message: "2 test idea(s) to write", data: { scenarios: [{ scenarioId: "S-1", title: "One" }, { scenarioId: "S-2", title: "Two" }] } };
+        const failed = (id: string) => ({ stage: "generation" as const, kind: "scenario_failed", level: "error" as const, message: `${id}: boom`, data: { scenarioId: id, reason: "Boom." } });
+        // Attempt 1 fails S-2 (and an id outside any plan), then its worker dies; attempt 2 plans again and writes both.
+        for (const e of [queued, failed("S-2"), failed("S-9"), queued]) platform.repo.addEvent(job.id, e);
+        expect(journeyOutcomes(platform.repo, job.id, (t) => t)).toEqual({ total: 2, failed: [] });
+        // A failure of the latest attempt counts; one naming a journey outside its plan does not.
+        for (const e of [failed("S-1"), failed("S-7")]) platform.repo.addEvent(job.id, e);
+        expect(journeyOutcomes(platform.repo, job.id, (t) => t)).toEqual({ total: 2, failed: [{ scenarioId: "S-1", title: "One", reason: "Boom." }] });
     });
 });

@@ -36,7 +36,8 @@ import { answeredSlot } from "../../engine/llm/resilience.js";
 import { configuredFastModel, configuredPlanningModel } from "../../engine/llm/routing.js";
 import { isResponseCacheCall, RESPONSE_CACHE_CALLS, type ResponseCacheCall } from "../../engine/llm/response-cache-calls.js";
 import { envSwitch } from "../../engine/llm/without-ai.js";
-import type { UsageBilling } from "../../engine/llm/usage.js";
+import { estimateTokens, type UsageBilling } from "../../engine/llm/usage.js";
+import { IMAGE_TOKENS } from "../../engine/llm/metered.js";
 import type { WorkAi } from "./config.js";
 import type { Db } from "../db/db.js";
 import { maskValue } from "../secrets/redact-text.js";
@@ -273,7 +274,27 @@ const structuredLosses = (u: LlmClient["usage"]) => {
 export class JobResponseCache {
     readonly counts = { lookups: 0, hits: 0, kept: 0, notKept: { masking: 0, salvaged: 0, fallback: 0, tooBig: 0, unreadable: 0 } as Record<NotKept, number> };
 
+    /** Calls of this cache's client in flight, and how many have started (measured). */
+    private inflight = 0;
+    private starts = 0;
+
     constructor(private readonly o: JobResponseCacheOptions) {}
+
+    /**
+     * Runs one model call. `alone`: no other call of this client ran at any moment of it, so the change of the shared usage counters is
+     * this call's own; otherwise another call's tokens would be counted in, and the caller keeps an estimate (as the meter does).
+     */
+    private async measured<T>(run: () => Promise<T>): Promise<{ value: T; alone: boolean }> {
+        const overlapped = this.inflight > 0;
+        const startNo = ++this.starts;
+        this.inflight++;
+        try {
+            const value = await run();
+            return { value, alone: !overlapped && this.starts === startNo };
+        } finally {
+            this.inflight--;
+        }
+    }
 
     key(call: ResponseCacheCall, kind: "client" | "runner", question: unknown): string {
         // The models, in no particular order: the same models through another key share the answer.
@@ -392,10 +413,10 @@ export class JobResponseCache {
             get model() {
                 return inner.model;
             },
-            text: (args) => inner.text(args),
+            text: async (args) => (await cache.measured(() => inner.text(args))).value,
             object: (async (args: ObjectArgs) => {
                 const call = args.cacheAs;
-                if (!isResponseCacheCall(call)) return inner.object(args);
+                if (!isResponseCacheCall(call)) return (await cache.measured(() => inner.object(args))).value;
                 let key: string;
                 try {
                     key = cache.key(call, "client", { system: args.system, prompt: args.prompt, schema: z.toJSONSchema(args.schema, { unrepresentable: "any", io: "output" }), maxOutputTokens: args.maxOutputTokens ?? null });
@@ -412,7 +433,7 @@ export class JobResponseCache {
                 return cache.once(key, hit, async (answered) => {
                     const before = { input: inner.usage.inputTokens, output: inner.usage.outputTokens, lost: structuredLosses(inner.usage) };
                     // A failed or refused call throws here and keeps nothing.
-                    const answer = await inner.object(args);
+                    const { value: answer, alone } = await cache.measured(() => inner.object(args));
                     // An answer json-tolerance.ts salvaged, made partial or dropped items from is not the whole answer: not kept.
                     if (structuredLosses(inner.usage) !== before.lost) {
                         cache.skip("salvaged");
@@ -432,7 +453,7 @@ export class JobResponseCache {
                     }
                     if (again === undefined || canonicalJson(again) !== canonicalJson(answer)) cache.skip("unreadable");
                     else if (!cache.clean(answer)) cache.skip("masking");
-                    else await cache.keep(key, call, answer, { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output });
+                    else await cache.keep(key, call, answer, alone ? { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output } : { input: estimateTokens(args.system + args.prompt), output: estimateTokens(JSON.stringify(answer)) });
                     return answer;
                 });
             }) as LlmClient["object"],
@@ -440,7 +461,7 @@ export class JobResponseCache {
         // A screenshot review: the same picture (by its sha256) with the same question in the same project gets the kept verdict.
         if (typeof inner.imageObject === "function")
             wrapped.imageObject = (async (args: ImageArgs) => {
-                if (args.cacheAs !== "vision") return inner.imageObject!(args);
+                if (args.cacheAs !== "vision") return (await cache.measured(() => inner.imageObject!(args))).value;
                 let key: string;
                 try {
                     key = cache.key("vision", "client", { system: args.system, prompt: args.prompt, images: args.images.map((i) => sha256Bytes(i.data)), schema: z.toJSONSchema(args.schema, { unrepresentable: "any", io: "output" }), maxOutputTokens: args.maxOutputTokens ?? null });
@@ -456,11 +477,11 @@ export class JobResponseCache {
                 };
                 return cache.once(key, hit, async (answered) => {
                     const before = { input: inner.usage.inputTokens, output: inner.usage.outputTokens };
-                    const answer = await inner.imageObject!(args);
+                    const { value: answer, alone } = await cache.measured(() => inner.imageObject!(args));
                     if (!cache.answeredByOwnModel(answered.model)) cache.skip("fallback");
                     else if (!args.schema.safeParse(answer).success) cache.skip("unreadable");
                     else if (!cache.clean(answer)) cache.skip("masking");
-                    else await cache.keep(key, "vision", answer, { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output });
+                    else await cache.keep(key, "vision", answer, alone ? { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output } : { input: estimateTokens(args.system + args.prompt) + args.images.length * IMAGE_TOKENS, output: estimateTokens(JSON.stringify(answer)) });
                     return answer;
                 });
             }) as LlmClient["imageObject"];

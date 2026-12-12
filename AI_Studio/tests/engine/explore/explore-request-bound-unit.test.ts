@@ -220,7 +220,8 @@ describe("the state after a submit", () => {
         const t = actionTracker(START);
         t.before(click("Tab", "t1", null));
         t.after({ tool: "click", args: {}, ok: true, url: START });
-        const previous = createHash("sha256").update('click button "Tab" @t1').digest("hex").slice(0, 12);
+        // The digest: the previous action, the address with its query values, the page's outline (none here); no "#sent" part.
+        const previous = createHash("sha256").update('click button "Tab" @t1|/order|').digest("hex").slice(0, 12);
         expect(t.before(click("Tab", "t1", null)).state).toBe(`/order|${previous}`);
     });
 });

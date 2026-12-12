@@ -150,6 +150,8 @@ describe("a11y audit execution", () => {
         loopKeys: a11ySpec("WEB-017", "/trap-loop", {}, ["a11y", A11Y_KEYBOARD_TAG]),
         modalKeys: a11ySpec("WEB-018", "/modal", {}, ["a11y", A11Y_KEYBOARD_TAG]),
         trapPlain: a11ySpec("WEB-019", "/trap"),
+        // Filled in after "load" (a single-page app's data): audited once it is there.
+        late: a11ySpec("WEB-020", "/late"),
         missingPage: TestSpecSchema.parse({
             testId: "WEB-010", title: "page never loads", kind: "web", type: "accessibility",
             steps: [{ action: "navigate", url: "/" }, { action: "assert", check: "visible", expected: "Text that is not there" }, { action: "assert", check: "a11y" }],
@@ -195,6 +197,21 @@ describe("a11y audit execution", () => {
         expect(msg).toContain('2 WCAG rules violated at "critical" impact or above');
         expect(msg).not.toContain("color-contrast");
     });
+
+    it("audits what a single-page app renders after load, in the script and in the live interpreter", async () => {
+        expect(runs.late.status).toBe("failed");
+        expect(runs.late.steps[1]!.error).toMatch(/- image-alt \[critical\]/);
+        const context = await browser.newContext();
+        try {
+            const p = await context.newPage();
+            const data = runtimeData(cases.late.testData);
+            await executeStep(p, cases.late.steps[0]!, data, BASE);
+            const live = await executeStep(p, cases.late.steps[1]!, data, BASE).then(() => undefined, (e: Error) => e.message);
+            expect(live).toMatch(/- image-alt \[critical\]/);
+        } finally {
+            await context.close();
+        }
+    }, 60_000);
 
     it("scopes the audit to a css selector or a Playwright locator", () => {
         const css = runs.scopedCss.steps[1]!.error!;

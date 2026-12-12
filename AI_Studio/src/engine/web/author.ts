@@ -41,6 +41,7 @@ import { executeStep, locate, rememberPopup, runtimeData, type RuntimeData } fro
 import { sampleName, sampleTypeFor, SAMPLE_TYPES } from "./interruptions.js";
 import { notesFor, refusalText, refusedBy, type SiteNote } from "../memory/notes.js";
 import { knowledgeBlock, usableRules, type KnowledgeRule } from "../planning/planner.js";
+import { checksTypedValue } from "../quality/rules.js";
 import { maskObservedText, observedTextSecrets } from "../evidence/observed-text.js";
 import { HIDDEN, redactText } from "../../shared/redact-text.js";
 import { TEST_DATA_AUTHORING_NOTE, testValueTool, type TestData } from "../testdata/generate.js";
@@ -48,6 +49,7 @@ import { findLeftoverUse, LEFTOVER_REDO, leftoverReason, scenarioWords, starting
 import { elementSender, requestTarget, STATE_CHANGING_METHODS } from "../explore/request-target.js";
 import { engineWordingIn } from "../explore/perturb.js";
 import { failsAsCaptured } from "../explore/independence.js";
+import { outlineDigest } from "../explore/state.js";
 import { CALLS_MAX, CAPTURE_MAX, displayedCheck, errorShown, readBackCheck, readBackOf, type CapturedCall, type Disagreement, type LayerSays, type RawCall, type ShownValue } from "./correlation.js";
 
 export interface AuthorInput {
@@ -119,6 +121,8 @@ export interface GateAction {
     url: string;
     /** The action only reads the page (a wait or a check). */
     read: boolean;
+    /** The page's outline digest (explore/state.ts outlineDigest), so the repeat guard sees a page that changed at the same address. */
+    outline?: string;
     /**
      * What the request bound knows the target by (CP3b R-2), when it was found: `anchor`, the digest of its form and landmark ancestry and
      * its own tag, type and (a field's) name (never its accessible name, which the page controls); `form`, the request target its form would send;
@@ -306,12 +310,15 @@ const runSecretsOf = (input: Pick<AuthorInput, "credentials" | "secrets">): stri
 /**
  * `calls`: the own-origin API answers the test's actions caused while it was written (C4 capture), masked and cut, each tied to its step.
  * `layers` (a defect): which layers disagreed (the page, the API, the stored data read through the API), when a UI–API check found it.
+ * `addresses`: the page's address after each of `steps` ("" where it is not known: a step the writer did not perform itself, such as a
+ * captured check), so a click that moved the page can be told from one that did not (explore/perturb.ts operatorApplied).
  */
 export type AuthorOutcome =
-    | { status: "complete"; steps: Step[]; testData: Record<string, string>; explanation: string; observations?: string[]; calls?: CapturedCall[] }
+    | { status: "complete"; steps: Step[]; testData: Record<string, string>; explanation: string; observations?: string[]; calls?: CapturedCall[]; addresses?: string[] }
     | {
           status: "defect";
           steps: Step[];
+          addresses?: string[];
           testData: Record<string, string>;
           explanation: string;
           observations?: string[];
@@ -332,7 +339,7 @@ export type AuthorOutcome =
            */
           correlation?: Extract<AuthorOutcome, { status: "defect" }>;
       }
-    | { status: "blocked"; steps: Step[]; testData: Record<string, string>; explanation: string; observations?: string[]; /** The session's Playwright trace (passwords masked), kept as evidence of what blocked it. */ trace?: string };
+    | { status: "blocked"; steps: Step[]; testData: Record<string, string>; explanation: string; observations?: string[]; addresses?: string[]; /** The session's Playwright trace (passwords masked), kept as evidence of what blocked it. */ trace?: string };
 
 export type Capture = "captured" | "observed_only";
 
@@ -711,7 +718,7 @@ async function confirmDefect(input: AuthorInput, out: Extract<AuthorOutcome, { s
     }
     if (no > yes) {
         ctx.emit({ stage: "generation", kind: "defect_unconfirmed", level: "warn", message: `${scenario.scenarioId}: not reported as a bug: ${no} of ${VERDICT_TRIES} reviews said it is not a real application bug` });
-        return { status: "blocked", steps: out.steps, testData: out.testData, explanation: `Not reported as a bug (${no} of ${VERDICT_TRIES} reviews said it is not a real application bug): ${out.explanation}`, ...(out.observations ? { observations: out.observations } : {}) };
+        return { status: "blocked", steps: out.steps, testData: out.testData, explanation: `${NOT_A_BUG} (${no} of ${VERDICT_TRIES} reviews said it is not a real application bug): ${out.explanation}`, ...(out.observations ? { observations: out.observations } : {}) };
     }
     if (yes > no) ctx.emit({ stage: "generation", kind: "defect_confirmed", message: `${scenario.scenarioId}: ${yes} of ${VERDICT_TRIES} reviews said this is a real application bug` });
     else ctx.emit({ stage: "generation", kind: "defect_unreviewed", level: "warn", message: `${scenario.scenarioId}: reported without a review verdict: ${VERDICT_TRIES - yes - no} of ${VERDICT_TRIES} reviews gave no clear yes or no (yes ${yes}, no ${no})` });
@@ -719,6 +726,8 @@ async function confirmDefect(input: AuthorInput, out: Extract<AuthorOutcome, { s
 }
 
 const OUTCOME_PUSHBACKS = 2;
+/** The start of why a defect the reviews judged not a real bug was not reported: the only "blocked" ending of a test the writer finished. */
+export const NOT_A_BUG = "Not reported as a bug";
 const NO_OUTCOME = "Authoring finished without recording any assertion on the expected outcome";
 /** Why a test was not written when the test writer replied without a tool call (no finish) while it still had steps left. */
 export const WRITER_STOPPED = "The test writer stopped before finishing the test";
@@ -740,7 +749,7 @@ export function hasOutcomeAssertion(steps: readonly Step[]): boolean {
     const lastAction = steps.findLastIndex((s) => INTERACTIONS.has(s.action));
     // A download step checks its own outcome (the file arrived, named as expected, not empty).
     if (steps[lastAction]?.action === "download") return true;
-    return steps.slice(lastAction + 1).some((s) => s.action === "assert" && !(s.check === "visible" && s.locator && touched.has(key(s.locator))));
+    return steps.some((s, i) => i > lastAction && s.action === "assert" && !(s.check === "visible" && s.locator && touched.has(key(s.locator))) && !checksTypedValue(steps, i));
 }
 
 const REVIEW_SYSTEM = `You review ONE automatically written end-to-end web test against the scenario it must prove.
@@ -858,6 +867,8 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
     const evidence: string[] = [];
 
     const recorded: Step[] = [];
+    /** Where the page was after each recorded step (AuthorOutcome.addresses). */
+    const addressAfter = new Map<Step, string>();
     /** UI–API disagreements found after actions (C4), each with the recorded step it came at. */
     const disagreements: Array<Disagreement & { action: Step }> = [];
     /** Sourced checks that ran and failed (with what the page showed instead); the last one still failing ends a defect test. */
@@ -875,13 +886,21 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
     // Smaller page snapshots (setting LLM_COMPACT_SNAPSHOTS, on by default): off = exactly the snapshots, tools and instructions of before.
     const view = compactSnapshotsOn(ctx.config) ? new SnapshotView() : undefined;
     /** The page as the model gets it: the whole snapshot cut at `max`, or (smaller snapshots on) the compact one or what changed. */
-    const snapshotFor = async (max: number) => (view ? view.show(here().url(), await ariaSnapshot(here(), RAW_SNAPSHOT_MAX), max) : await ariaSnapshot(here(), max));
+    /** The outline digest of the page last shown to the model, at its address: the next action's state reuses it instead of a second snapshot. */
+    let shown: { url: string; outline: string } | undefined;
+    const snapshotFor = async (max: number) => {
+        const raw = await ariaSnapshot(here(), RAW_SNAPSHOT_MAX);
+        if (input.gate) shown = { url: here().url(), outline: outlineDigest(raw) };
+        if (view) return view.show(here().url(), raw, max);
+        // As ariaSnapshot(page, max) cuts it.
+        return raw.length > max ? `${raw.slice(0, max)}\n…(truncated)` : raw;
+    };
     // The session is traced; the trace is kept only when the scenario ends blocked (keepBlockedTrace).
     const traced = await session.context.tracing.start({ snapshots: true, screenshots: true }).then(() => true, () => false);
     let finished: AuthorOutcome | undefined;
 
     try {
-        return (finished = await (async (): Promise<AuthorOutcome> => {
+        const out = await (async (): Promise<AuthorOutcome> => {
         const run = async (step: Step): Promise<{ ok: boolean; error?: string; /** The whole message up to Playwright's call log (it holds what was received). */ full?: string }> => {
             try {
                 await executeStep(page, step, data, baseUrl);
@@ -918,6 +937,7 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
             return { status: "blocked", steps: [], testData, explanation: `Could not open ${scenario.startPath}: ${first.error}` };
         }
         recorded.push(open);
+        addressAfter.set(open, here().url());
         const seenPaths = new Set<string>([pathOf(page.url())]);
         const show = async (step: Step, secrets: readonly string[] = []) => {
             seenPaths.add(pathOf(page.url()));
@@ -932,13 +952,15 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                 const { description: _d, ...args } = step as Step & { description?: string };
                 const read = READ_TOOLS.has(step.action);
                 const { target, anchor } = input.gate ? await stepTarget(here(), step, data, input.gate) : {};
-                const verdict = input.gate?.before({ tool: step.action, args, url: here().url(), read, ...(target ? { target } : {}), ...(anchor ? { anchor } : {}) });
+                const outline = input.gate ? outlineDigest(await ariaSnapshot(here(), RAW_SNAPSHOT_MAX)) : undefined;
+                const verdict = input.gate?.before({ tool: step.action, args, url: here().url(), read, ...(outline ? { outline } : {}), ...(target ? { target } : {}), ...(anchor ? { anchor } : {}) });
                 if (verdict && !verdict.allowed) {
                     return { status: "blocked", steps: recorded, testData, explanation: `Replay of previous steps was refused at "${describeStep(step)}": ${verdict.reason}` };
                 }
                 const at = here().url();
                 const done = acting(read);
                 const r = await run(step);
+                shown = undefined;
                 // As after the model's own steps: the requests a replayed step started finish before the next step, or a slow answer's
                 // navigation (an Add to cart that then opens the cart) lands on top of the next step's page.
                 await session.quiet(10_000);
@@ -949,6 +971,7 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                     return { status: "blocked", steps: recorded, testData, explanation: `Replay of previous steps failed at "${describeStep(step)}": ${r.error}` };
                 }
                 recorded.push(step);
+                addressAfter.set(step, here().url());
             }
         }
 
@@ -1027,7 +1050,8 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
             const read = READ_TOOLS.has(step.action);
             const { target, anchor } = input.gate ? await stepTarget(here(), step, data, input.gate) : {};
             if (input.gate) {
-                const verdict = input.gate.before({ tool: toolName, args, url: here().url(), read, ...(target ? { target } : {}), ...(anchor ? { anchor } : {}) });
+                const outline = shown?.url === here().url() ? shown.outline : outlineDigest(await ariaSnapshot(here(), RAW_SNAPSHOT_MAX));
+                const verdict = input.gate.before({ tool: toolName, args, url: here().url(), read, outline, ...(target ? { target } : {}), ...(anchor ? { anchor } : {}) });
                 if (!verdict.allowed) {
                     input.onAction?.({ tool: toolName, args, ok: false, observation: `${NOT_PERFORMED} ${verdict.reason}` });
                     return { success: false, error: `${NOT_PERFORMED} ${verdict.reason} Do not try it again; call finish.`, url: here().url() };
@@ -1039,6 +1063,8 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
             const filledAt = here().url();
             const done = acting(read);
             const r = await run(step);
+            // The page shown before this action is not the page after it.
+            shown = undefined;
             input.gate?.after({ tool: toolName, args, ok: r.ok, url: here().url(), read, ...(target ? { target } : {}) });
             if (r.ok) noteSignIn(input.gate, step, anchor, filledAt);
             await session.quiet();
@@ -1058,6 +1084,7 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                 // A click that opened a new tab is recorded as one that waits for it, so a replay and the script follow it too.
                 const saved = { ...step, ...(told.popup && step.action === "click" ? { opensPopup: true } : {}), description: step.description || describeStep(step) } as Step;
                 recorded.push(saved);
+                addressAfter.set(saved, here().url());
                 if (!read) await correlate(saved, recorded.length - 1);
                 await show(step, credentials ? [credentials.password] : []);
             } else if (recorded.at(-1)?.action === "dialog") {
@@ -1235,6 +1262,8 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                         }
                     }
                     if (NEEDS_EXPECTED.has(check) && (expected === undefined || expected === "")) return refuse(`"${check}" needs a non-empty expected value`);
+                    // With a target, these checks ignore the expected text, while the step reads as if it were checked.
+                    if (["visible", "hidden", "enabled", "disabled"].includes(check) && t && String(expected ?? "").trim() !== "") return refuse(`"${check}" with a target does not compare text: use a text check to compare text`);
                     const extra = { ...(name ? { name } : {}), ...(check === "remembered" ? { compare: compare ?? "equals" } : {}), ...(source ? { source } : {}) };
                     // An empty expectation makes url/title/text/value checks vacuous (e.g. toHaveURL(/(?:)/i)
                     // always passes) yet would still satisfy the "has an assertion" rule — refuse it.
@@ -1248,7 +1277,7 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                     return record({ action: "assert", check, locator: t as Locator | undefined, expected, ...extra, description: why ?? "" }, "assert", { check, target: t, expected, ...extra });
                 },
             }),
-            ...(input.vision ? { lookAtScreen: makeLookAtScreen({ ctx, browser, page, scenarioId: scenario.scenarioId, observations, onAction: input.onAction }) } : {}),
+            ...(input.vision ? { lookAtScreen: makeLookAtScreen({ ctx, browser, page, scenarioId: scenario.scenarioId, observations, secrets: runSecretsOf(input), onAction: input.onAction }) } : {}),
             ...(input.testData ? { testValue: testValueTool(input.testData, testData, input.onAction) } : {}),
             ...(view
                 ? {
@@ -1372,7 +1401,8 @@ ${snapshot}`;
             return correlated(input, pruned.dropped > 0 ? { ...result, steps: pruned.steps } : result, recorded, calls, disagreements, masks);
         }
         return result;
-        })());
+        })();
+        return (finished = { ...out, addresses: out.steps.map((s) => addressAfter.get(s) ?? "") });
     } finally {
         if (traced) await keepBlockedTrace(input, session, finished);
         await session.close();

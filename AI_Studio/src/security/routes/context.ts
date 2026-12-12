@@ -10,11 +10,13 @@
  *   assessment(aid, req?) · finding(fid, req?) · authorization(authId, req?)   same, each 404 when unknown or of another project
  *   audit(event)         recordSecurityEvent (security trail + Activity, with who)
  *   actorName(req)       the plain name of who is calling ("Ana", "Access key")
+ *   holdsIn(req, projectId, code)   whether the caller holds the permission inside that project (their role there, not platform-wide)
  *   body(schema, req)    zod parse with the first problem as a plain 400 message
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
-import { actorOf } from "../../platform/auth/access.js";
+import { accessControlOf, actorOf } from "../../platform/auth/access.js";
+import type { Permission } from "../../platform/auth/permissions.js";
 import { currentActor, type Actor } from "../../platform/auth/actor.js";
 import type { Platform } from "../../platform/bootstrap.js";
 import type { Row } from "../../platform/db/db.js";
@@ -41,6 +43,7 @@ export interface SecurityRouteCtx {
     audit(e: SecurityAuditEvent): void;
     actor(req: FastifyRequest): Actor;
     actorName(req: FastifyRequest): string;
+    holdsIn(req: FastifyRequest, projectId: string, code: Permission): boolean;
     body<S extends z.ZodTypeAny>(schema: S, value: unknown): z.infer<S>;
 }
 
@@ -50,15 +53,16 @@ const projectFilter = (req?: FastifyRequest): string | undefined => {
     return typeof q.projectId === "string" && q.projectId ? q.projectId : undefined;
 };
 
-export function makeSecurityRouteCtx(base: { app: FastifyInstance; p: Platform; repo: Repo; project(id: string): Row; store: SecurityStore; settings: SecuritySettings }): SecurityRouteCtx {
+export function makeSecurityRouteCtx(base: { app: FastifyInstance; root: FastifyInstance; p: Platform; repo: Repo; project(id: string): Row; store: SecurityStore; settings: SecuritySettings }): SecurityRouteCtx {
     const { store } = base;
     const guard = <T extends { projectId: string }>(x: T | undefined, what: string, req?: FastifyRequest): T => {
         const want = projectFilter(req);
         if (!x || (want && x.projectId !== want)) throw new HttpError(404, `${what} not found`);
         return x;
     };
+    const { root, ...rest } = base;
     return {
-        ...base,
+        ...rest,
         application: (appId, req) => guard(store.getApplication(appId), "Application", req),
         assessment: (aid, req) => guard(store.getAssessment(aid), "Assessment", req),
         finding: (fid, req) => guard(store.getFinding(fid), "Finding", req),
@@ -70,6 +74,7 @@ export function makeSecurityRouteCtx(base: { app: FastifyInstance; p: Platform; 
         audit: (e) => recordSecurityEvent(base.p.db, e),
         actor: (req) => actorOf(req) ?? currentActor(),
         actorName: (req) => (actorOf(req) ?? currentActor()).name,
+        holdsIn: (req, projectId, code) => Boolean(accessControlOf(root).projects.permissionsIn(actorOf(req) ?? currentActor(), projectId)?.has(code)),
         body: (schema, value) => {
             const r = schema.safeParse(value ?? {});
             if (!r.success) {

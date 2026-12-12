@@ -363,6 +363,13 @@ describe('shared-cause issues', () => {
     expect((await loadImpact(a.issueId)).sharedCause).toEqual([])
   })
 
+  it('the same bare HTTP status alone is no edge', async () => {
+    const { a, b, projectId } = await twoIssues()
+    for (const x of [a, b])
+      await profile(x.bug.id, projectId, { errorSignature: 'http 500 internal server error' })
+    expect(await loadSharedCauseEdges(projectId)).toEqual([])
+  })
+
   it('an equal error signature, an equal top stack frame and an equal accepted component are edges', async () => {
     const { a, b, projectId } = await twoIssues()
     const c = await makeIssue(w)

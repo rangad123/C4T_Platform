@@ -9,8 +9,8 @@ import { CandidateFindingStore } from "./candidate-finding-store.js";
 import type { Repo } from "../repo.js";
 import type { Sql } from "../db/sql.js";
 
-/** "POST /api/cart -> 500" → method, address and status. */
-const REQUEST = /^([A-Z]{3,7})\s+(\S+)(?:\s*->\s*(\d{3}))?/;
+/** "POST /api/cart -> 500" or exploration's "POST /api/cart?x=1 answered 500: …" / "… answered HTTP 500" → method, path without its query, and status. */
+const REQUEST = /^([A-Z]{3,7})\s+([^\s?#]+)\S*(?:\s*(?:->|answered(?:\s+HTTP)?)\s*(\d{3}))?/;
 
 export async function pastFindings(sql: Sql, repo: Repo, projectId: string): Promise<PastFinding[]> {
     const out: PastFinding[] = [];

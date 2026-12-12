@@ -32,6 +32,9 @@ describe("sensitive fields in captured answers", () => {
         // A field that only shares a name with a credential word, holding a number, is not a secret: a food label's salt.
         expect(sensitiveFields([call([{ name: "Sea salt crisps", salt: 1.3 }])])).toEqual([]);
         expect(sensitiveFields([call({ passwordSalt: "k3P9x0aZ" })])).toEqual([{ method: "GET", path: "/api/profile", fields: ["passwordSalt"], status: 200, shape: "object" }]);
+        // The app's own placeholder for a secret it did not send is no secret (security-checks-8).
+        expect(sensitiveFields([call({ user: "mailer", password: "********" }, { path: "/api/settings/smtp" })])).toEqual([]);
+        expect(sensitiveFields([call({ apiSecret: "••••••" })])).toEqual([]);
     });
     it("hash and secret names anywhere in the answer, and hash values under any name, one hit per method and path", () => {
         const bcrypt = `$2b$12$${"a".repeat(53)}`;
@@ -59,14 +62,20 @@ describe("sensitive fields in captured answers", () => {
         const answers: Record<string, unknown> = { "/api/profile": { name: "Alice", password: "Password1!" }, "/api/notes": [{ id: 1 }] };
         const http = { send: async (method: string, path: string) => (sent.push(`${method} ${path}`), { status: 200, json: answers[path] }) };
         const many = Array.from({ length: SENSITIVE_READS_MAX + 5 }, (_, i) => `/api/items/${i}`);
-        const calls = await readAnswers(http, ["/api/notes", "/api/logout", "/auth/sign-out", ...many, "/api/profile", "/api/profile"]);
+        const unsafe = ["/api/logout", "/auth/sign-out", "/api/account/deactivate", "/api/auth/signoff", "/api/notifications/clear", "/api/users/7/delete", "/api/session/log_off"];
+        const calls = await readAnswers(http, ["/api/notes", ...unsafe, ...many, "/api/profile", "/api/profile"]);
         expect(sent).toHaveLength(SENSITIVE_READS_MAX);
         expect(sent.every((s) => s.startsWith("GET "))).toBe(true);
-        expect(sent.some((s) => /logout|sign-out/.test(s))).toBe(false);
+        // Never a sign-out or an address that changes data on a GET (security-checks-4).
+        expect(sent.filter((s) => unsafe.includes(s.slice(4)))).toEqual([]);
         expect(sent[0]).toBe("GET /api/profile");
         // Only answers that are JSON are kept; the hit then becomes the same saved test as one captured while writing.
         expect(calls.map((c) => c.path)).toEqual(["/api/profile", "/api/notes"]);
         expect(sensitiveFields(calls)).toEqual([{ method: "GET", path: "/api/profile", fields: ["password"], status: 200, shape: "object" }]);
+        // A plain list named after an action word is only read, as the crawler reads it.
+        sent.length = 0;
+        await readAnswers(http, ["/api/purchases", "/api/admin/removed-users"]);
+        expect(sent).toEqual(["GET /api/admin/removed-users", "GET /api/purchases"]);
         // An answer that cannot be read is no verdict.
         expect(await readAnswers({ send: async () => Promise.reject(new Error("refused")) }, ["/api/me"])).toEqual([]);
     });
@@ -80,8 +89,10 @@ const signInApis = [
 
 describe("rate limit: only from a stated limit, bounded, on a throwaway account", () => {
     it("reads the stated limit (number or word), and nothing from a requirement without one", () => {
-        expect(statedSignInLimit([R_86, R_214])).toEqual({ req: R_214, fails: 5, status: 429, rightPassword: true });
-        expect(statedSignInLimit([{ id: "9", text: "After three wrong passwords the account is locked." }])).toMatchObject({ fails: 3, status: 429, rightPassword: false });
+        expect(statedSignInLimit([R_86, R_214])).toEqual({ req: R_214, fails: 5, status: 429 });
+        // No status named: none is assumed (security-checks-3).
+        expect(statedSignInLimit([{ id: "9", text: "After three wrong passwords the account is locked." }])).toEqual({ req: expect.anything(), fails: 3 });
+        expect(statedSignInLimit([{ id: "8", text: "A wrong password is answered with 401. After 5 failed sign-ins the account is locked and further attempts get 423." }])).toEqual({ req: expect.anything(), fails: 5, status: 423 });
         expect(statedSignInLimit([{ id: "1", text: "Failed sign-ins are refused with a message." }, { id: "2", text: "Sign-in should be rate limited." }])).toBeUndefined();
     });
     it("no stated limit, no gate, a limit past the cap, no sign-up: no check, and the reason", () => {
@@ -103,6 +114,12 @@ describe("rate limit: only from a stated limit, bounded, on a throwaway account"
         expect(signIns.slice(0, 5).every((s) => s.body!.password !== steps[0]!.body!.password)).toBe(true);
         expect(steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "status", expected: 429, source: "2.14" }));
         expect(JSON.stringify(spec)).not.toMatch(/credentials\.|"auth":"default"/);
+    });
+    it("a lockout that names no status: the last attempt uses the right password and any 4xx refusal passes (security-checks-3)", () => {
+        const { spec } = rateLimitSpec({ apis: signInApis, requirements: [{ id: "4.2", text: "After 5 failed login attempts the account is locked for 15 minutes." }], gate: true });
+        const steps = spec!.steps as Array<Step & { path?: string; body?: Record<string, string> }>;
+        expect(steps.filter((s) => s.action === "request" && s.path === "/api/login").at(-1)!.body!.password).toBe(steps[0]!.body!.password);
+        expect(steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "statusClass", expected: 4, source: "4.2" }));
     });
     it("in the Security agent's run, only a sign-in the application itself called is tried, never one the document merely lists", () => {
         expect(rateLimitSpec({ apis: signInApis, requirements: [R_214], gate: true, calledOnly: true })).toEqual({ skipped: expect.stringMatching(/not seen calling a sign-in endpoint/) });
@@ -145,11 +162,11 @@ describe("stored injection: the written workflow with a marker", () => {
     it("marks the free-text fields filled before the first successful write, keeps the write and its waits, then looks for the element", () => {
         const spec = storedInjectionSpec({ title: "New note", steps: workflow, calls: [call({ ok: 1 }, { step: 3, method: "POST", path: "/login", status: 401 }), created], requirements: [R_315], dataChanges: true })!;
         const fills = spec.steps.filter((s): s is Extract<Step, { action: "fill" }> => s.action === "fill").map((s) => s.value);
-        expect(fills).toEqual(["{{credentials.username}}", "{{credentials.password}}", 'C4T <i data-c4t-probe="1">probe</i> {{unique}}', "x@example.test", 'C4T <i data-c4t-probe="2">probe</i> {{unique}}']);
+        expect(fills).toEqual(["{{credentials.username}}", "{{credentials.password}}", 'C4T <i data-c4t-probe="1" onmouseover="void 0">probe</i> {{unique}}', "x@example.test", 'C4T <i data-c4t-probe="2" onmouseover="void 0">probe</i> {{unique}}']);
         expect(spec.steps.slice(0, 10)).toEqual(expect.arrayContaining([workflow[8], workflow[9]]));
         // The writer's own check of the old value is gone; the last check is the marker's, sourced from 3.15.
         expect(spec.steps.some((s) => s.action === "assert" && s.check === "visible")).toBe(false);
-        expect(spec.steps.at(-1)).toEqual(expect.objectContaining({ action: "assert", check: "count", locator: { by: "css", value: "[data-c4t-probe]" }, expected: 0, source: "3.15" }));
+        expect(spec.steps.at(-1)).toEqual(expect.objectContaining({ action: "assert", check: "count", locator: { by: "css", value: "[data-c4t-probe][onmouseover]" }, expected: 0, source: "3.15" }));
     });
     it("nothing without data changes, without a successful write, or without a free-text field before it", () => {
         expect(storedInjectionSpec({ title: "t", steps: workflow, calls: [created], dataChanges: false })).toBeUndefined();

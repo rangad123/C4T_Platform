@@ -250,11 +250,37 @@ describe("Bug page", () => {
     it("changing the priority and assigning the suggested person send SET_PRIORITY and ASSIGN", async () => {
         const { page, decisions } = await open(bug());
         await page.getByLabel("Change priority").selectOption("P1");
+        await page.locator("[data-column=Priority]").getByRole("button", { name: "Change" }).click();
         await page.getByRole("button", { name: "Assign suggested" }).click();
         expect(decisions).toEqual([
             { action: "SET_PRIORITY", value: "P1" },
             { action: "ASSIGN", assigneeId: DEV.id },
         ]);
+        await page.context().close();
+    });
+
+    it("an arrow key on Change severity records nothing and keeps the focus there; Change sends the chosen value (audit web-ui-5)", async () => {
+        const { page, decisions } = await open(bug());
+        const col = page.locator("[data-column=Severity]");
+        const select = col.getByLabel("Change severity");
+        await select.focus();
+        await page.keyboard.press("ArrowDown");
+        await page.waitForTimeout(300);
+        expect(decisions).toEqual([]);
+        await pwExpect(select).toBeFocused();
+        await select.selectOption("low");
+        await col.getByRole("button", { name: "Change" }).click();
+        expect(decisions).toEqual([{ action: "SET_SEVERITY", value: "low" }]);
+        await page.context().close();
+    });
+
+    it("on a 390 px phone, a refusal of a control high up the page is brought into view (audit web-ui-6)", async () => {
+        const { page, decisions } = await open(bug(), (d) => (d.action === "REJECT_MATCH" ? "This match was already decided by someone else." : bug()), { width: 390, height: 844 });
+        const duplicates = page.locator("section", { has: page.getByRole("heading", { level: 2, name: "Duplicate detection", exact: true }) });
+        await duplicates.getByRole("button", { name: "Reject" }).click();
+        expect(decisions).toEqual([{ action: "REJECT_MATCH", matchId: "m-1" }]);
+        await pwExpect(bar(page).getByRole("alert")).toHaveText("This match was already decided by someone else.");
+        await pwExpect(bar(page).getByRole("alert")).toBeInViewport();
         await page.context().close();
     });
 

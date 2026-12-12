@@ -17,7 +17,6 @@ import {
     decodeBytes,
     encodeBytes,
     EXPLORE_LLM_MAX_BYTES,
-    EXPLORE_LLM_MAX_CALLS,
     ExploreLlmRequestSchema,
     TEMPERATURE_DETAIL,
     type ExploreLlmAnswer,
@@ -31,12 +30,22 @@ import { LlmNotConfiguredError, type LlmClient } from "../../engine/llm/provider
 import type { ModelV3 } from "../../engine/llm/resilience.js";
 import { currentRoute, ROUTE_TABLE, withRoute, type RouteScope, type RouteTask } from "../../engine/llm/routing.js";
 import { isBudgetExceeded, PURPOSES, type LlmPurpose } from "../../engine/llm/usage.js";
+import { effectiveLimits, levelSettings } from "../../engine/levels.js";
 import { AI_NO_ANSWER, AI_NOT_AVAILABLE, AI_REFUSED, type WorkAi } from "../ai/config.js";
 import type { ExploreTaskRef } from "./task.js";
 import { HttpError } from "../http/http-error.js";
 import { jobLlm, type JobLlmDeps } from "../runs/job-runner.js";
 import type { JobResponseCache } from "../ai/llm-response-cache.js";
 import { runnerCall, type RunnerCallOptions } from "../ai/llm-response-cache-runner.js";
+
+/**
+ * Model calls one task attempt may make: every test its level may write, each with its repairs, plus the objective exploration's own calls
+ * and room for reviews and screen checks. Only a runaway loop goes past it; a deep or everything exploration never does.
+ */
+export function exploreLlmMaxCalls(options: { level?: unknown; maxScenarios?: number }): number {
+    const lv = levelSettings(options);
+    return effectiveLimits(options).maxScenarios * lv.authoringMaxSteps * (1 + lv.repairAttempts) + lv.exploration.aiCalls + 1000;
+}
 
 /** Said when the server has no AI set up at all (the engine's own reason names the provider's key variable). */
 export const AI_NOT_SET_UP = "AI is not set up on this platform, so the exploration cannot use it.";
@@ -58,6 +67,8 @@ interface TaskState {
     scopes: Map<string, RouteScope>;
     built: Promise<Built>;
     calls: number;
+    /** `exploreLlmMaxCalls` of the job's options. */
+    maxCalls: number;
     /** Provider names in provider metadata, as the runner sees them ("p1"), and back. */
     aliases: Map<string, string>;
     /** Writes an event to the task's job (best effort). */
@@ -153,6 +164,7 @@ function stateFor(p: JobLlmDeps, task: ExploreTaskRef): TaskState {
         scopes: new Map(),
         built,
         calls: 0,
+        maxCalls: exploreLlmMaxCalls(job.options),
         aliases: loadAliases(p, task),
         emit,
     };
@@ -172,7 +184,7 @@ export async function handleExploreLlm(p: JobLlmDeps, task: ExploreTaskRef, body
     const parsed = ExploreLlmRequestSchema.safeParse(body);
     if (!parsed.success) throw new HttpError(400, "This AI call could not be read.");
     const state = stateFor(p, task);
-    if (++state.calls > EXPLORE_LLM_MAX_CALLS) throw new HttpError(429, `This exploration made more than ${EXPLORE_LLM_MAX_CALLS} AI calls, the most one exploration may make.`);
+    if (++state.calls > state.maxCalls) throw new HttpError(429, `This exploration made more than ${state.maxCalls} AI calls, the most one exploration at its level may make.`);
     const { ai, llm, responseCache } = await state.built;
     if (ai.blocked) return { ok: false, error: { kind: "unavailable", message: ai.blocked } };
     if (llm.modelName === "unavailable")

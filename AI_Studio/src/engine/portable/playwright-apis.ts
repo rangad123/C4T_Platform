@@ -52,7 +52,7 @@ export const PLAYWRIGHT_METHODS: Readonly<Record<string, string>> = {
     locator: "1.14", frameLocator: "1.17", getByRole: "1.27", getByText: "1.27", getByLabel: "1.27", getByPlaceholder: "1.27", getByTestId: "1.27", getByAltText: "1.27", getByTitle: "1.27",
     // Locator
     click: "1.14", dblclick: "1.14", fill: "1.14", clear: "1.28", selectOption: "1.14", setChecked: "1.15", check: "1.14", uncheck: "1.14", hover: "1.14", dragTo: "1.18", press: "1.14", pressSequentially: "1.38", type: "1.14",
-    nth: "1.14", first: "1.14", last: "1.14", or: "1.33", and: "1.34", filter: "1.22", all: "1.29", count: "1.14", waitFor: "1.16", evaluateAll: "1.14", getAttribute: "1.14", innerText: "1.14", innerHTML: "1.14", textContent: "1.14",
+    nth: "1.14", first: "1.14", last: "1.14", or: "1.33", and: "1.34", filter: "1.22", all: "1.29", count: "1.14", waitFor: "1.16", evaluateAll: "1.14", getAttribute: "1.14", innerText: "1.14", allInnerTexts: "1.14", innerHTML: "1.14", textContent: "1.14",
     inputValue: "1.13", isVisible: "1.14", isHidden: "1.14", isEnabled: "1.14", isDisabled: "1.14", isEditable: "1.14", isChecked: "1.14", setInputFiles: "1.14", focus: "1.14", blur: "1.28", scrollIntoViewIfNeeded: "1.14", boundingBox: "1.14",
     // Dialogs, downloads, drop zones, overlays (../web/interruptions.ts)
     addLocatorHandler: "1.42", message: "1.0", accept: "1.0", dismiss: "1.0", suggestedFilename: "1.0", createReadStream: "1.0", dispatchEvent: "1.0", evaluateHandle: "1.0",

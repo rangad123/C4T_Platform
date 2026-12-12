@@ -236,7 +236,8 @@ export async function runExploration<O extends LoopObjective, R = unknown>(input
         const share = objective.share ?? objective.id;
         const shareFull = budgets.objectiveActions !== undefined ? `The objective's share of ${budgets.objectiveActions} actions was used.` : null;
         if (shareFull && (shareUsed.get(share) ?? 0) >= budgets.objectiveActions!) {
-            outcomes.push({ objectiveId, status: "stopped", reason: `${shareFull} Its other pursuits leave the rest of the session to other objectives.`, actions: 0 });
+            // Never started: not run (explore/coverage.ts), so the next session does not take it as explored.
+            outcomes.push({ objectiveId, status: "not_reached", reason: `${shareFull} Its other pursuits leave the rest of the session to other objectives.`, actions: 0 });
             continue;
         }
 

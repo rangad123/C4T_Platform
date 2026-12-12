@@ -82,8 +82,7 @@ export async function judgeImage(ctx: EngineContext, browser: Browser | undefine
 
 /** The lines of one verdict as they appear in a finding. */
 export function problemLines(step: number, verdict: Verdict, severity: VisionSeverity): string[] {
-    const problems = verdict.problems.length ? verdict.problems : ["The model says something looks wrong but did not say what"];
-    return problems.slice(0, 5).map((p) => `- [${severity}] Step ${step + 1} (${verdict.confidence} confidence): ${clipProblem(p)}`);
+    return verdict.problems.slice(0, 5).map((p) => `- [${severity}] Step ${step + 1} (${verdict.confidence} confidence): ${clipProblem(p)}`);
 }
 
 function failStep(run: ScriptRun, step: number, message: string): void {
@@ -133,8 +132,12 @@ export async function applyVisionJudgement(ctx: EngineContext, browser: Browser 
         if (w.kind === "finding") {
             findings.push({ step: shot.step, severity: w.severity, confidence: res.verdict.confidence, lines: problemLines(shot.step, res.verdict, w.severity) });
         } else if (w.kind === "note") {
-            const what = res.verdict.problems.length ? res.verdict.problems.slice(0, 3).map((p) => clipProblem(p, 120)).join("; ") : "something";
-            notes.push(`AI judgement note (not sure): step ${shot.step + 1} — the model thought this might look wrong (${what}) but was not confident, so the test still passes.`);
+            const what = res.verdict.problems.slice(0, 3).map((p) => clipProblem(p, 120)).join("; ");
+            notes.push(
+                what
+                    ? `AI judgement note (not sure): step ${shot.step + 1} — the model thought this might look wrong (${what}) but was not confident, so the test still passes.`
+                    : `AI judgement note: step ${shot.step + 1} — the model said this might look wrong but named no problem, so the test still passes.`,
+            );
         }
     }
 

@@ -183,10 +183,14 @@ export async function analyseWithAi(llm: LlmClient, input: AiInput, kinds: AiKin
 export async function compareWithAi(llm: LlmClient, bug: AiInput, candidates: AiInput[]): Promise<AiVerdict[]> {
     const prompt = `${fenced(JSON.stringify({ report: bug, candidates }))}\nAnswer with the JSON object now.`;
     const answer = await ask(llm, TRIAGE_PROMPTS.compare[PROMPT_VERSIONS.compare]!, prompt, compareAnswer, 1);
-    const ids = new Set(candidates.flatMap((c) => c.reports.map((r) => r.bugId)));
-    const rows = rowsOf(bug, ...candidates);
-    return answer.verdicts
-        .filter((v) => ids.has(v.candidateBugId))
-        .map((v) => ({ ...v, evidence: verifiedEvidence(rows, v.evidence) }))
-        .filter((v) => v.evidence.length > 0);
+    const ownRows = rowsOf(bug);
+    // Only verdicts about a candidate that was sent that quote that candidate; a duplicate claim must quote the bug too.
+    return answer.verdicts.flatMap((v) => {
+        const candidate = candidates.find((c) => c.reports.some((r) => r.bugId === v.candidateBugId));
+        if (!candidate) return [];
+        const own = verifiedEvidence(ownRows, v.evidence);
+        const theirs = verifiedEvidence(rowsOf(candidate), v.evidence);
+        if (!theirs.length || ((v.kind === "exact" || v.kind === "likely") && !own.length)) return [];
+        return [{ ...v, evidence: [...own, ...theirs] }];
+    });
 }

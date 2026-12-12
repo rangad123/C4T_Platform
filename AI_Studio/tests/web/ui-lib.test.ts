@@ -1,5 +1,5 @@
 /** The UI's plain-language layer: URL entry, status wording, errors, steps, time. */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { codeSpans } from "../../web/src/components/code-spans.js";
@@ -7,6 +7,7 @@ import { duration, plural, relativeTime } from "../../web/src/lib/format.js";
 import { cleanReason, friendlyError, friendlyJobErrors, jobLabel, phaseText, progressPercent, stepSentence } from "../../web/src/lib/labels.js";
 import { normalizeUrl } from "../../web/src/lib/url.js";
 import { pollDelay } from "../../web/src/lib/hooks.js";
+import { api } from "../../web/src/api.js";
 
 const counters = { pagesDiscovered: 6, apisDiscovered: 4, journeysIdentified: 8, scenariosPlanned: 10, testsGenerated: 16, testsValidated: 14, testsFailedValidation: 0, testsNeedingReview: 2, scenariosSkipped: 0 };
 
@@ -141,5 +142,17 @@ describe("polling after a failed look (lib/hooks.ts useFetch)", () => {
     it("waits longer after each failed look in a row, at most 8 times the usual delay", () => {
         expect([0, 1, 2, 3, 4, 9].map((f) => pollDelay(whileRunning, { running: true }, f))).toEqual([3000, 6000, 12000, 24000, 24000, 24000]);
         expect(pollDelay(undefined, { running: true }, 2)).toBeUndefined();
+    });
+});
+
+describe("a refusal with no words of its own (api.ts, audit web-ui-2)", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    it("a proxy's HTML error page over HTTP/2 (no status text) still gives a sentence to show", async () => {
+        vi.stubGlobal("fetch", async () => new Response("<html><body><h1>502 Bad Gateway</h1></body></html>", { status: 502, statusText: "", headers: { "content-type": "text/html" } }));
+        await expect(api("/projects/p1/triage/bugs/b1/decisions", { method: "POST", body: { action: "APPROVE" } })).rejects.toMatchObject({ status: 502, message: "The server could not answer (502). Try again in a moment." });
+    });
+    it("keeps the server's own sentence", async () => {
+        vi.stubGlobal("fetch", async () => Response.json({ error: "The bug moved on." }, { status: 409 }));
+        await expect(api("/projects/p1/triage/bugs/b1/decisions", { method: "POST", body: { action: "APPROVE" } })).rejects.toMatchObject({ status: 409, message: "The bug moved on." });
     });
 });

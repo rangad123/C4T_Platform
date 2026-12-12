@@ -71,6 +71,13 @@ describe("explainGroup", () => {
         expect(llm.seen.prompts).toHaveLength(1);
     });
 
+    it("keeps the explanation of an answer with a null class or a stray key", async () => {
+        const r = await explainGroup(scripted(() => ({ ...says(undefined)(), class: null, confidence: "high" })), [OPEN()]);
+        expect(r.explanation).toBe("The total adds one line twice.");
+        expect(r.class).toBe("open");
+        expect(r.warnings).toEqual([]);
+    });
+
     it("ignores a class outside the open set, with a warning, and stays open", async () => {
         const f = OPEN();
         expect(classify(f)).toMatchObject({ class: "open", candidates: ["app_defect", "network"] });

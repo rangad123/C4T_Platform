@@ -209,7 +209,7 @@ describe("eng-fix3: the budget's leftovers, the expectation check before the vot
         await verifyAfterJob(platform, s.job, { execute, harvested: true, budget: { findingsPerRun: 1, minutesEach: 10 } });
         const waiting = [];
         for (const f of s.findings) if ((await store.get(s.projectId, f.id))!.state === "candidate") waiting.push((await store.history(s.projectId, f.id)).at(-1)?.reason);
-        expect(waiting).toEqual([expect.stringMatching(/^Not verified: budget used\. The verification budget of 1 finding per run was used/)]);
+        expect(waiting).toEqual([expect.stringMatching(/^Not verified yet\. The verification budget of 1 finding per run was used.* It waits for a later run's verification\.$/)]);
     });
 
     it("an amount the rule does not state, with no API answer, waits for a person; its attempts carry the failing step's requests (V1, V7)", async () => {

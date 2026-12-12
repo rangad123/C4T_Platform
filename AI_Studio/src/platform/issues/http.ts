@@ -2,7 +2,7 @@ import { guardedFetch } from "../http/guarded-fetch.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 
 /** Why an outbound call to an issue tracker (or GitHub) failed, in terms a user can act on. */
-export type TrackerErrorCode = "unauthorized" | "forbidden" | "not_found" | "rate_limited" | "rejected" | "unreachable" | "blocked";
+export type TrackerErrorCode = "unauthorized" | "forbidden" | "not_found" | "rate_limited" | "rejected" | "unreachable" | "blocked" | "uncertain";
 
 export class TrackerError extends Error {
     constructor(
@@ -33,6 +33,8 @@ export interface TrackerResponse {
 }
 
 const TIMEOUT_MS = 10_000;
+/** A create can be slow (Jira Cloud under load), and one cut off may have happened anyway: it gets longer, and a timeout says so. */
+const WRITE_TIMEOUT_MS = 30_000;
 
 /**
  * One outbound JSON call with an SSRF check, a short timeout and plain-language errors.
@@ -58,7 +60,7 @@ export async function trackerRequest(req: TrackerRequest): Promise<TrackerRespon
                 ...req.headers,
             },
             body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
-            signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+            signal: AbortSignal.timeout(req.timeoutMs ?? (req.method === "GET" ? TIMEOUT_MS : WRITE_TIMEOUT_MS)),
             // A redirect would resend the Authorization header to wherever it points: guardedFetch refuses it.
             redirect: "manual",
         });
@@ -67,6 +69,7 @@ export async function trackerRequest(req: TrackerRequest): Promise<TrackerRespon
         if (cause instanceof Error && /redirect/i.test(cause.message)) throw new TrackerError("rejected", `${req.service} redirected the request; check the address you entered.`, (cause as { status?: number }).status);
         if (cause instanceof Error && cause.name === "BlockedAddressError") throw new TrackerError("blocked", cause.message);
         const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+        if (timedOut && req.method !== "GET") throw new TrackerError("uncertain", `${req.service} did not answer in time and may have done it anyway. Check ${req.service} before trying again, so nothing is created twice.`);
         throw new TrackerError("unreachable", timedOut ? `${req.service} did not answer in time. Try again in a moment.` : `We couldn’t reach ${req.service}. Check the address and your network.`);
     }
     const text = await res.text().catch(() => "");

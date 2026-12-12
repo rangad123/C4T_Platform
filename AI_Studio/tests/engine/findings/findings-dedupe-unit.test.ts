@@ -12,7 +12,7 @@ import { FindingViewSchema, type FindingView, type FindingViewInput } from "../.
 const ERROR = "Error: expect(locator).toHaveValue(expected) failed";
 type AttemptIn = NonNullable<FindingViewInput["attempts"]>[number];
 
-function finding(id: string, day: number, o: { source?: string | null; target?: string; endpoint?: string; steps?: string[]; stack?: string[]; issue?: string; requirements?: string[] }): FindingView {
+function finding(id: string, day: number, o: { source?: string | null; target?: string; endpoint?: string; steps?: string[]; stack?: string[]; issue?: string; requirements?: string[]; value?: string }): FindingView {
     const steps = (o.steps ?? ["navigate:/account", "fill:Default delivery address", "click:Save", "assert:Default delivery address"]).map((s) => {
         const [action, target] = s.split(":") as [string, string];
         return action === "navigate" ? { action, url: target } : { action, target };
@@ -22,6 +22,7 @@ function finding(id: string, day: number, o: { source?: string | null; target?: 
         failedStep: steps.length,
         check: "value",
         target: o.target ?? "Default delivery address",
+        ...(o.value ? { value: o.value } : {}),
         error: ERROR,
         page: `http://shop.test/account?run=${day}`,
         requests: o.endpoint ? [{ method: o.endpoint.split(" ")[0]!, path: o.endpoint.split(" ")[1]!, status: 500, own: true }] : [],
@@ -123,6 +124,14 @@ describe("dedupe", () => {
         const l2 = finding("l2", 2, { target: "Address line 2" });
         expect(dedupe([l1, l2])).toHaveLength(2);
         expect(signatureOf(finding("c3", 1, { target: "Cart (3)" })).check).toBe(signatureOf(finding("c12", 1, { target: "Cart (12)" })).check);
+    });
+
+    it("keeps two negative-input bugs of one form apart: the same alert expecting different messages", () => {
+        const signup = { requirements: ["REQ-SIGNUP"], source: "expected:2", target: "alert", steps: ["navigate:/signup", "fill:E-mail", "fill:Password", "click:Create account", "assert:alert"] };
+        const a = finding("a", 1, { ...signup, value: "E-mail is required" });
+        const b = finding("b", 1, { ...signup, value: "Password must be at least 8 characters" });
+        expect(dedupe([a, b])).toHaveLength(2);
+        expect(dedupe([a, finding("a2", 2, { ...signup, value: "E-mail is required" })])).toHaveLength(1);
     });
 
     it("takes the signature from the application failures, not from replays the environment or the test's own step broke", () => {

@@ -19,7 +19,7 @@ const STEP_WORDS = { comparing: "Comparing with possible duplicates", analysing:
 /** "Model x, 1 min 5 s" while going; "Model x, took 2 min 0 s, 12,345 tokens" afterwards. */
 function runFacts(run: Run): string {
     const ms = (run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt);
-    const tokens = run.tokens.input + run.tokens.output;
+    const tokens = (run.inputTokens ?? 0) + (run.outputTokens ?? 0);
     return [
         run.model && `Model ${run.model}`,
         Number.isFinite(ms) && (run.finishedAt ? `took ${duration(Math.max(0, ms))}` : `${duration(Math.max(0, ms))} so far`),

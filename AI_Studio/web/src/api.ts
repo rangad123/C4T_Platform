@@ -397,7 +397,8 @@ async function refused<T>(res: Response, data: unknown, again: (() => Promise<T>
     // Never a page change from here: this may be a background read (a poll, a stream's ticket) while the person is mid-form. The
     // sign-in gate checks once more and, only when the session really ended, says so over the page (features/auth/AuthGate.tsx).
     if (c4t && (c4t.crowd4test === "sign-in" || c4t.crowd4test === "renew")) noteSignInEnded(c4t);
-    throw new ApiError(res.status, (typeof body.error === "string" && body.error) || res.statusText, body.details, body);
+    // A proxy's own page (a 502, 504 or 413 in HTML) has no error, and over HTTP/2 no status text either: never an empty message.
+    throw new ApiError(res.status, (typeof body.error === "string" && body.error) || res.statusText || `The server could not answer (${res.status}). Try again in a moment.`, body.details, body);
 }
 
 export async function api<T = any>(path: string, init?: { method?: string; body?: unknown }, renewed = false): Promise<T> {
@@ -438,8 +439,11 @@ export async function downloadFrom(path: string, fallbackName: string, renewed =
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Send an Android app file as the raw request body (it can be large, so it is not wrapped in JSON). */
-export async function uploadApk(projectId: string, file: File): Promise<void> {
+/**
+ * Send an Android app file as the raw request body (it can be large, so it is not wrapped in JSON). The server reads the app's package from it:
+ * `apkPackage` when it could, and `notice` when that replaced a different saved package.
+ */
+export async function uploadApk(projectId: string, file: File): Promise<{ apkPackage?: string; notice?: string }> {
     let res: Response;
     try {
         res = await fetch(`/api/projects/${projectId}/mobile-app/apk?filename=${encodeURIComponent(file.name)}`, {
@@ -456,6 +460,7 @@ export async function uploadApk(projectId: string, file: File): Promise<void> {
         const data = await res.json().catch(() => ({}));
         throw new ApiError(res.status, (data as { error?: string }).error || res.statusText);
     }
+    return (await res.json().catch(() => ({}))) as { apkPackage?: string; notice?: string };
 }
 
 /** Round 37: the app a project tests, by platform (GET /api/projects/:id/app-details). */

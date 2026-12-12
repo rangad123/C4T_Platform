@@ -7,6 +7,10 @@
  *   - "Tree": Node, Parent, Page (one row per tree node).
  * A code project's Import reads the "Test cases" sheet back (src/engine/manual/xlsx-read.ts), so the headers are part of the contract.
  *
+ * The Requirement cell names each cited requirement with its title, one per line (`REQ-1: Reset the password`): the Import links a case
+ * only to a requirement of that reference and title, since another project numbers its requirements its own way. Earlier versions wrote
+ * the references alone (`REQ-1, REQ-2`); the Import still reads those, by reference.
+ *
  * Steps are written for every case (sheet item 32), one per line as `n. action => expected` (read back by src/engine/manual/workbook-import.ts
  * stepsFromCell), or the action alone when it has no expected result. Preconditions and expected results are one per line. Test data is
  * one value per line as `Kind: field = value`, a value that cannot be known written as MISSING (sheet item 31); Check is what the check
@@ -22,6 +26,7 @@
 import type { ManualCase } from "../../engine/manual/cases.js";
 import type { CaseOutcome, CaseOutcomeCase } from "./outcome-types.js";
 import { buildXlsx, type XlsxSheet } from "../../shared/xlsx.js";
+import { REF_PATTERN, refKey } from "./requirement-store.js";
 // The most test case rows a code project's Import reads: the reader's own limit, so the note below and the Import never disagree.
 import { XLSX_MAX_ROWS as CASE_IMPORT_MAX_ROWS } from "../../engine/manual/xlsx-read.js";
 
@@ -65,13 +70,37 @@ function stepsCell(c: CaseOutcomeCase): string {
 
 const dataCell = (c: CaseOutcomeCase): string => (c.testData ?? []).map((d) => `${word(d.kind)}: ${oneLine(d.field)} = ${d.missing ? MISSING_VALUE : oneLine(d.value) || EMPTY_VALUE}`).join("\n");
 
+/**
+ * The requirements a Requirement cell names: `REF: title` lines (this version's workbook) or references alone, one or comma-separated
+ * (earlier versions; `title` is then ""). Free text names none.
+ */
+export function requirementsInCell(cell: string): Array<{ ref: string; title: string }> {
+    const out: Array<{ ref: string; title: string }> = [];
+    for (const line of cell.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+        const m = /^([^\s:,;]+)\s*:\s*(.+)$/.exec(line);
+        if (m && REF_PATTERN.test(m[1]!)) out.push({ ref: m[1]!, title: m[2]!.trim() });
+        else {
+            const refs = line.split(/\s*[,;]\s*/).filter(Boolean);
+            if (refs.every((r) => REF_PATTERN.test(r))) out.push(...refs.map((ref) => ({ ref, title: "" })));
+        }
+    }
+    return out;
+}
+
+/** A case's cited references (`REQ-1, REQ-2`) as the Requirement cell, each with its title from `titles` (by refKey). Free text stays. */
+export function requirementCell(requirement: string, titles: ReadonlyMap<string, string>): string {
+    const named = requirementsInCell(requirement);
+    if (!named.some((n) => titles.has(refKey(n.ref)))) return requirement;
+    return named.map(({ ref }) => (titles.has(refKey(ref)) ? `${ref}: ${oneLine(titles.get(refKey(ref))!)}` : ref)).join("\n");
+}
+
 function sheet(name: (typeof CASE_WORKBOOK_SHEETS)[number], rows: string[][], widths: number[]): XlsxSheet {
     return { name, rows: [[...CASE_WORKBOOK_HEADERS[name]], ...rows.slice(0, ROW_MAX - 1)], header: true, wrap: true, widths };
 }
 
-/** The outcome as the three-sheet .xlsx of SPEC R9. */
-export function buildCaseWorkbook(o: CaseOutcome): Uint8Array {
-    const cases = o.cases.slice(0, ROW_MAX - 2).map((c) => [c.id, c.title, word(c.type), word(c.priority), c.page, lines(c.preconditions), stepsCell(c), lines(c.expected), c.requirement, dataCell(c), lines(c.flags ?? [])]);
+/** The outcome as the three-sheet .xlsx of SPEC R9. `titles`: the project's requirement titles by refKey, for the Requirement cell. */
+export function buildCaseWorkbook(o: CaseOutcome, titles: ReadonlyMap<string, string> = new Map()): Uint8Array {
+    const cases = o.cases.slice(0, ROW_MAX - 2).map((c) => [c.id, c.title, word(c.type), word(c.priority), c.page, lines(c.preconditions), stepsCell(c), lines(c.expected), requirementCell(c.requirement, titles), dataCell(c), lines(c.flags ?? [])]);
     if (o.cases.length > CASE_IMPORT_MAX_ROWS) cases.push([tooManyCasesNote(o.cases.length), "", "", "", "", "", "", "", "", "", ""]);
     const pages = o.pages.map((p) => [p.path, p.url, p.purpose]);
     const pagePaths = new Set(o.pages.map((p) => p.path));
@@ -91,8 +120,8 @@ export function buildCaseWorkbook(o: CaseOutcome): Uint8Array {
  * A code project's test cases as the same workbook (owner decision 2026-11-20, FX16), so the download imports into another code project.
  * Pages and Tree name each page the cases are on once, with no address, purpose or parent: a code project keeps no more than that.
  */
-/** `refOf`: requirement record id → its REQ-n reference, so a case linked to a record names it in the Requirement cell (FX23). */
-export function manualCaseWorkbook(cases: readonly ManualCase[], refOf: ReadonlyMap<string, string> = new Map()): Uint8Array {
+/** `records`: requirement record id → the record, so a case linked to one names it in the Requirement cell (FX23). */
+export function manualCaseWorkbook(cases: readonly ManualCase[], records: ReadonlyMap<string, { ref: string; title: string }> = new Map()): Uint8Array {
     const pages = [...new Set(cases.map((c) => c.page).filter(Boolean))];
     return buildCaseWorkbook({
         caseAgent: false,
@@ -101,6 +130,11 @@ export function manualCaseWorkbook(cases: readonly ManualCase[], refOf: Readonly
         missing: [],
         pages: pages.map((path) => ({ path, url: "", title: "", purpose: "" })),
         tree: pages.map((node) => ({ node, parent: null, page: node, title: "", cases: 0 })),
-        cases: cases.map((c) => ({ id: c.ref, title: c.title, type: c.automation, priority: c.priority, page: c.page, preconditions: c.preconditions, steps: c.steps, expected: c.expected.split("\n"), requirement: (c.requirementId && refOf.get(c.requirementId)) || c.requirement })),
+        cases: cases.map((c) => ({ id: c.ref, title: c.title, type: c.automation, priority: c.priority, page: c.page, preconditions: c.preconditions, steps: c.steps, expected: c.expected.split("\n"), requirement: linkedCell(c, records) })),
     });
+}
+
+function linkedCell(c: ManualCase, records: ReadonlyMap<string, { ref: string; title: string }>): string {
+    const r = c.requirementId ? records.get(c.requirementId) : undefined;
+    return r ? `${r.ref}: ${oneLine(r.title)}` : c.requirement;
 }

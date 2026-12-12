@@ -30,6 +30,8 @@ const fakes = vi.hoisted(() => ({
   activeAnalyses: 0,
   maxActiveAnalyses: 0,
   stored: [] as string[],
+  /** How many recommendations storeRecommendations says it kept (0: every item lost its evidence). */
+  storedCount: 1,
   aiReply: 'ok',
   /** What the rule matcher finds, and what was saved as matches. */
   candidates: [] as { candidateBugId: string; kind: string }[],
@@ -103,13 +105,13 @@ vi.mock('../../../src/modules/triage/ai/index.js', async (importOriginal) => {
     ...actual,
     storeRecommendations: (runId: string) => {
       fakes.stored.push(runId)
-      return Promise.resolve(1)
+      return Promise.resolve(fakes.storedCount)
     },
   }
 })
 
 const { setTriageAiForTests } = await import('../../../src/modules/triage/ai/index.js')
-const { scheduleRun } = await import('../../../src/modules/triage/lifecycle/runs.js')
+const { scheduleRun, NOTHING_CITED } = await import('../../../src/modules/triage/lifecycle/runs.js')
 const { onIssueStatusChanged } = await import('../../../src/modules/triage/lifecycle/propagate.js')
 
 let world: World
@@ -160,6 +162,7 @@ beforeEach(() => {
   fakes.ingestFails = false
   fakes.sharedIssue = false
   fakes.aiReply = 'ok'
+  fakes.storedCount = 1
   fakes.analyseCalls.length = 0
   fakes.stored.length = 0
   fakes.maxActiveAnalyses = 0
@@ -258,6 +261,43 @@ describe('a started triage', () => {
     expect(analyse.status).toBe(TriageRunStatus.BLOCKED)
     expect(analyse.message).toBe('Add an AI key in AI Studio settings first.')
     expect(fakes.stored).toHaveLength(0)
+  })
+
+  it('an answer that cited nothing in the reports fails the analysis with a reason, so the next run asks again', async () => {
+    fakes.storedCount = 0
+    const bugId = await submit('Model paraphrased everything')
+    const runs = await settledRuns(bugId, [TriageRunKind.INGEST, TriageRunKind.ANALYSE])
+    const analyse = runs.find((r) => r.kind === TriageRunKind.ANALYSE)!
+    expect(analyse).toMatchObject({ status: TriageRunStatus.FAILED, message: NOTHING_CITED })
+    // No input hash: the next analysis is not "unchanged".
+    expect(analyse.inputHash).toBeNull()
+  })
+
+  it('a second analysis of an issue waits while one runs, whoever pays for it', async () => {
+    const { issueId } = await prisma.triageIssueReport.findFirstOrThrow({
+      where: { projectId: world.projectA.id },
+      select: { issueId: true },
+    })
+    const running = await prisma.triageRun.create({
+      data: {
+        projectId: world.projectA.id,
+        kind: TriageRunKind.ANALYSE,
+        issueId,
+        payerId: world.subAdminFull.id,
+        status: TriageRunStatus.RUNNING,
+        startedAt: new Date(),
+      },
+    })
+    const second = await scheduleRun(TriageRunKind.ANALYSE, {
+      projectId: world.projectA.id,
+      issueId,
+      payerId: world.admin.id,
+    })
+    await new Promise((r) => setTimeout(r, 300))
+    expect((await prisma.triageRun.findUniqueOrThrow({ where: { id: second.id } })).status).toBe(
+      TriageRunStatus.QUEUED,
+    )
+    await prisma.triageRun.deleteMany({ where: { id: { in: [running.id, second.id] } } })
   })
 
   it('a triage failure leaves the bug as it was and the API running', async () => {

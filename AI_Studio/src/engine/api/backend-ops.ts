@@ -3,16 +3,17 @@
  * mutating workflows, see generateApiWorkflowSpecs).
  *
  * Duplicate: repeat the identical write. A write that documents 409 expects it the second time; one that documents an Idempotency-Key
- * header sends the same key twice and expects the same id. Either way the list read back holds exactly one record more.
+ * header sends the same key twice and expects the same id. Either way the list read back holds exactly one record more (not checked
+ * on a paged list, whose length is a page).
  * Transaction: a valid write first (so there is state to keep), then the same write with one documented rule broken. It must be
  * refused with the documented status, and the affected record (the write's own path or its nearest parent with a GET) reads the same
  * before and after.
  */
 import type { Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
-import { repeatAdds } from "./stated-source.js";
+import { refusesRepeat } from "./stated-source.js";
 import { freshAccountSteps, signUpOf, violations } from "./test-specs.js";
-import { AUTH_PATH, draft, listItemIdPath, okSchemas, propsOf, queryFor, req, resourceName, resp, setupFor, slug, trimSlash, writeBody, type Chain } from "./workflows.js";
+import { AUTH_PATH, draft, listItemIdPath, okSchemas, pagedList, propsOf, queryFor, req, resourceName, resp, setupFor, slug, trimSlash, writeBody, type Chain } from "./workflows.js";
 
 type Schema = Record<string, any>;
 const SIGN_UP = /\/(?:register|sign-?up)(?:\/|$)/i;
@@ -23,8 +24,6 @@ const MAX_TRANSACTIONS = 6;
 const MAX_FIELDS = 12;
 
 const documents = (ep: ApiEndpointModel, status: string) => ep.spec?.responses.some((r) => r.status === status) ?? false;
-/** A documented 409 that refuses a repeat: not when the document says a repeat adds to what is there (the cart's "adds to the line"). */
-const refusesRepeat = (ep: ApiEndpointModel) => documents(ep, "409") && !repeatAdds(ep.summary);
 const writable = (ep: ApiEndpointModel) => ["POST", "PUT", "PATCH"].includes(ep.method) && !ep.path.includes("{") && !AUTH_PATH.test(ep.path) && !SIGN_UP.test(ep.path);
 const relation = (expression: string, description: string): Step => ({ action: "assertResponse", check: "relation", expression, description });
 
@@ -52,6 +51,7 @@ function duplicateChains(endpoints: ApiEndpointModel[], fresh: Step[]): Chain[] 
         const idPath = okSchemas(ep).map((s) => (propsOf(s)[idField] ? idField : undefined)).find(Boolean);
         const { before, body } = writeBody(ep, endpoints);
         const headers = keyParam ? { [keyParam.name]: "c6-{{unique}}" } : undefined;
+        const counted = !pagedList(list);
         const write = (description: string, extract?: Record<string, string>) => req("POST", base, { query: queryFor(ep), ...(headers ? { headers } : {}), ...(body !== undefined ? { body } : {}), ...(extract ? { extract } : {}) }, description);
         const again: Step[] = refusesRepeat(ep)
             ? [resp("status", 409, undefined, "The repeat is refused with the documented HTTP 409")]
@@ -62,22 +62,25 @@ function duplicateChains(endpoints: ApiEndpointModel[], fresh: Step[]): Chain[] 
             spec: draft(
                 [ep, list],
                 `Backend: the same write twice makes one record (POST ${ep.path})`,
-                `Sends the identical POST ${ep.path} twice; the second is ${refusesRepeat(ep) ? "refused as documented (409)" : "answered with the same id (idempotency key)"}, and GET ${list.path} holds one record more, not two.`,
+                `Sends the identical POST ${ep.path} twice; the second is ${refusesRepeat(ep) ? "refused as documented (409)" : "answered with the same id (idempotency key)"}${counted ? `, and GET ${list.path} holds one record more, not two` : ""}.`,
                 "high",
                 ["Mutating API tests are allowed — this test creates data"],
                 [
                     ...fresh,
                     ...setupFor(ep, endpoints),
                     ...before,
-                    req("GET", base, { query: queryFor(list), extract: { listBefore: listed.extract } }, `Read GET ${list.path} before`),
-                    resp("statusClass", "2xx", undefined, "The list is readable"),
+                    ...(counted ? [req("GET", base, { query: queryFor(list), extract: { listBefore: listed.extract } }, `Read GET ${list.path} before`), resp("statusClass", "2xx", undefined, "The list is readable")] : []),
                     write("Send the write", idPath ? { firstId: idPath } : undefined),
                     resp("statusClass", "2xx", undefined, "The first one is accepted"),
                     write("Send the identical write again"),
                     ...again,
-                    req("GET", base, { query: queryFor(list) }, `Read GET ${list.path} after`),
-                    resp("statusClass", "2xx", undefined, "The list is readable"),
-                    relation(`count(${listed.expr}) == count($listBefore) + 1`, "Exactly one record was added"),
+                    ...(counted
+                        ? [
+                              req("GET", base, { query: queryFor(list) }, `Read GET ${list.path} after`),
+                              resp("statusClass", "2xx", undefined, "The list is readable"),
+                              relation(`count(${listed.expr}) == count($listBefore) + 1`, "Exactly one record was added"),
+                          ]
+                        : []),
                 ],
                 ["A repeated identical write makes no second record"],
                 ["backend", "duplicate", "mutating"],

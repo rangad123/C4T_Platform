@@ -13,7 +13,7 @@ import { ON_SERVER_REFUSED, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, runnerRefusal } f
 import { cleanAgentSnapshot, LIVE_LIMITS, type LiveAction, type LiveSnapshot } from "../../engine/recorder/act.js";
 import { describeRecStep } from "../../engine/recorder/describe.js";
 import { hasSavableSteps, reindex } from "../../engine/recorder/normalise.js";
-import { clip, locatorKey, REC_LIMITS, SECRET_PLACEHOLDERS, type RecAssertCheck, type RecStep, type SecretKind } from "../../engine/recorder/model.js";
+import { capExpected, clip, locatorKey, REC_LIMITS, SECRET_PLACEHOLDERS, type RecAssertCheck, type RecStep, type SecretKind } from "../../engine/recorder/model.js";
 import { checkPatch, describeStep, type ActOutcome, type StepPatch } from "../../engine/recorder/session.js";
 import { ownerIdOfActor, type AgentRecord, type AgentTokenRecord, type RunnerSetting } from "../runners/agent-store.js";
 import { RateLimiter, scrubSecrets } from "../runners/agent-routing.js";
@@ -157,7 +157,7 @@ export function cleanStep(raw: RecStepWire): RecStep | undefined {
         if (step.value !== undefined) step.value = clip(step.value, REC_LIMITS.maxValue);
         step.describe = clip(step.describe, REC_LIMITS.maxDescribe);
     }
-    if (step.assert && typeof step.assert.expected === "string") step.assert = { ...step.assert, expected: clip(step.assert.expected, REC_LIMITS.maxAssertText) };
+    if (step.assert && typeof step.assert.expected === "string") step.assert = { ...step.assert, expected: capExpected(step.assert.check, step.assert.expected) };
     return step;
 }
 
@@ -502,6 +502,7 @@ export class RemoteDriver implements RecorderDriver {
         this.send({
             type: "patch",
             index,
+            at: cur.at,
             ...(patch.locator ? { locator: patch.locator } : {}),
             ...(patch.value !== undefined ? { value: clip(patch.value, 1000) } : {}),
             ...(patch.assert ? { assert: patch.assert } : {}),
@@ -597,7 +598,7 @@ export class RemoteDriver implements RecorderDriver {
             this.steps = reindex(this.steps.filter((_, i) => i !== index));
             return;
         }
-        this.send({ type: "delete", index });
+        this.send({ type: "delete", index, at: this.steps[index]!.at });
     }
 
     setRef(index: number, name: string): void {

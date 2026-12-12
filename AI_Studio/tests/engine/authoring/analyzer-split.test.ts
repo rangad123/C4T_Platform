@@ -77,6 +77,17 @@ describe("split understanding", () => {
         expect(LinkedAnalysisSchema.safeParse({ siteType: out.siteType, purpose: out.purpose, features: out.features, pagePurposes: out.pages.map((p) => ({ path: p.path, type: p.type, purpose: p.purpose })), journeys: out.journeys.map((j) => ({ ...j, steps: j.steps })), authenticationMechanisms: [] }).success).toBe(true);
     });
 
+    it("asks about the pages only another test account reached too, and a journey may go through them", async () => {
+        const prompts: string[] = [];
+        const llm = scriptedClient(splitModel("/admin/refunds"), prompts);
+        const out = await analyzeApplication(ctxWith(llm, []), { ...base(), rolePages: [{ ...page("/admin/refunds"), reachedBy: ["admin@shop.test"] }] });
+        const parts = prompts.filter((p) => p.includes("Describe the application and these pages only"));
+        expect(parts.filter((p) => listed(p).includes("/admin/refunds"))).toHaveLength(1);
+        expect(prompts.find((p) => p.includes("Give the journeys only"))).toMatch(/\/admin\/refunds .*reached only by/);
+        expect(out.rolePages?.[0]?.purpose).toBe("About /admin/refunds");
+        expect(out.journeys[0]?.pages).toEqual(["/", "/admin/refunds"]);
+    });
+
     it("refuses a part that names a page the crawl does not have, instead of dropping it", async () => {
         const llm = scriptedClient(splitModel("/checkout"), []);
         const err = await analyzeApplication(ctxWith(llm, []), base()).catch((e) => e);

@@ -26,6 +26,7 @@ import type { CleanupRequest } from "./cleanup/run.js";
 import type { GenerationSink, GenerationSummary, PhaseName, JobStatusName, TestHandle } from "./orchestrator.js";
 import type { Scenario, TestSpec } from "./spec/schema.js";
 import { dataSetNameOf, resolveRows, truncationNote } from "./testdata/dataset.js";
+import { makeRunTag } from "./testdata/generate.js";
 import type { AppModel } from "./understanding/app-model.js";
 import { validateBatch, type TestUnderValidation, type ValidationOutcome } from "./validation/validator.js";
 import { signupPathOf } from "./explore/clean-account.js";
@@ -96,7 +97,7 @@ export async function runValidationOnly(ctx: EngineContext, req: ValidationOnlyR
 
     const origin = new URL(req.url).origin;
     const model = req.model && req.model.origin === origin ? req.model : stubModel(req.url, origin);
-    const renderCtx: RenderContext = { baseUrl: origin, apiBaseUrl: apiBase(req, model, origin), ...(req.dataSets ? { dataSets: req.dataSets } : {}), ...(req.knownBugs ? { knownBugs: req.knownBugs } : {}), ...(req.knownBugFailures ? { knownBugFailures: req.knownBugFailures } : {}), ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}), deleteOps: mergeOperations(deleteOperationsOf(model.apis), req.deleteOps, ...tests.map((t) => deleteOperationsOfSpec(t.spec))) };
+    const renderCtx: RenderContext = { baseUrl: origin, apiBaseUrl: apiBase(req, model, origin), ...(req.dataSets ? { dataSets: req.dataSets } : {}), ...(req.knownBugs ? { knownBugs: req.knownBugs } : {}), ...(req.knownBugFailures ? { knownBugFailures: req.knownBugFailures } : {}), ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}), deleteOps: mergeOperations(deleteOperationsOf(model.apis), req.deleteOps, ...tests.map((t) => deleteOperationsOfSpec(t.spec))), runTag: makeRunTag() };
     const creds = req.credentials?.username && req.credentials.password ? { username: req.credentials.username, password: req.credentials.password, ...(req.credentials.totpSecret ? { totpSecret: req.credentials.totpSecret } : {}) } : undefined;
 
     const mobile = resolveMobile(ctx, req.mobile, undefined, phoneMemoryOf(sink, req.mobile));

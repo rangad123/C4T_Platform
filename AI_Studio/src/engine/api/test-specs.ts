@@ -18,7 +18,7 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import { endsSession } from "../validation/risky.js";
 import { answersJson, happyStatus, streamingReason } from "./documented-status.js";
-import { repeatAdds } from "./stated-source.js";
+import { refusesRepeat } from "./stated-source.js";
 import { resourceName, stripIdSuffix } from "./workflows.js";
 
 export type DraftSpec = Omit<TestSpec, "testId">;
@@ -316,7 +316,11 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         const required: string[] = bodySchema?.required ?? [];
         const validBody = bodySchema ? (sample(bodySchema) as Record<string, unknown>) : ep.sampleRequestBody;
         const hasBody = ep.method !== "GET" && ep.method !== "HEAD" && validBody !== undefined;
-        const filledPath = ep.source === "openapi" ? fillPath(ep.path, ep) : (ep.examplePath ?? ep.path);
+        const pathParams = [...ep.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
+        // Owner 2026-12-11: a change or delete goes only to a record the test created (the CRUD chain); here a record path gets only
+        // the cases with an id that does not exist, never the document's example id (often a real record, such as user 1).
+        const recordWrite = ["PUT", "PATCH", "DELETE"].includes(ep.method) && pathParams.length > 0;
+        const filledPath = recordWrite ? null : ep.source === "openapi" ? fillPath(ep.path, ep) : (ep.examplePath ?? ep.path);
         const queryObj = queryFor(ep);
         const make = (title: string, type: TestSpec["type"], priority: TestSpec["priority"], steps: Step[], expected: string[], tags: string[]): DraftSpec => ({
             title: `${label}: ${title}`,
@@ -343,6 +347,9 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         // A record path only for reads: a write would change (or delete) a record this test did not create.
         const listed = filledPath || !SAFE.has(ep.method) ? undefined : pathFromList(ep, endpoints);
         const happyPath = filledPath ?? listed?.path;
+        const target = pathParams[0];
+        const targetSpec = ep.spec?.parameters.find((p) => p.name === target);
+        const missing = target ? fillPath(ep.path, ep, (n) => (n === target ? (targetSpec?.type === "string" ? "does-not-exist-000" : "999999999") : undefined)) : null;
 
         // 1 ── Happy path
         if (happyPath) {
@@ -381,7 +388,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         }
 
         // 2 ── Unauthenticated access
-        if (ep.requiresAuth && filledPath) {
+        // Never on a made-up record id: an API without the check answers 404 there, which the "4xx" step would pass.
+        if (ep.requiresAuth && happyPath) {
             add(
                 "auth",
                 make(
@@ -389,7 +397,9 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     "security",
                     "high",
                     [
-                        req(ep, filledPath, { auth: "none", query: queryObj, ...(hasBody ? { body: validBody } : {}) }, "Send the request without credentials"),
+                        // A record path from the list: the list is read with credentials, then the record without them.
+                        ...(listed ? [listed.step] : []),
+                        req(ep, happyPath, { auth: "none", query: queryObj, ...(hasBody ? { body: validBody } : {}) }, "Send the request without credentials"),
                         resp("statusClass", "4xx", undefined, "Request is rejected"),
                     ],
                     ["401/403 style rejection when no credentials are supplied"],
@@ -398,10 +408,14 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             );
         }
 
+        // 3 and 4 send real reference ids: a made-up one is refused as unknown, so the test would pass whatever the API validates.
+        const validates = hasBody && filledPath && !unresolved.length && typeof realBody === "object" && realBody;
+        const refSteps = refs.map((r) => r.step);
+
         // 3 ── Missing required body fields
-        if (hasBody && filledPath && required.length && typeof validBody === "object" && validBody) {
+        if (validates && required.length) {
             for (const field of required.slice(0, 2)) {
-                const partial = { ...(validBody as Record<string, unknown>) };
+                const partial = { ...(realBody as Record<string, unknown>) };
                 delete partial[field];
                 add(
                     "missing",
@@ -409,7 +423,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                         `rejects a body missing required field "${field}"`,
                         "negative",
                         "medium",
-                        [req(ep, filledPath, { query: queryObj, body: partial }, `Omit "${field}"`), resp("statusClass", "4xx", undefined, "Validation error")],
+                        [...refSteps, req(ep, filledPath!, { query: queryObj, body: partial }, `Omit "${field}"`), resp("statusClass", "4xx", undefined, "Validation error")],
                         ["Validation error (4xx) when a required field is absent"],
                         ["validation"],
                     ),
@@ -418,7 +432,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         }
 
         // 4 ── Wrong types
-        if (hasBody && filledPath && typeof validBody === "object" && validBody) {
+        if (validates) {
             const typed = Object.entries(props).filter(([, s]) => s.type).slice(0, 2);
             for (const [field, schema] of typed) {
                 add(
@@ -428,7 +442,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                         "negative",
                         "medium",
                         [
-                            req(ep, filledPath, { query: queryObj, body: { ...(validBody as object), [field]: wrongTypeFor(schema) } }, `Send ${JSON.stringify(wrongTypeFor(schema))} for ${field}`),
+                            ...refSteps,
+                            req(ep, filledPath!, { query: queryObj, body: { ...(realBody as object), [field]: wrongTypeFor(schema) } }, `Send ${JSON.stringify(wrongTypeFor(schema))} for ${field}`),
                             resp("statusClass", "4xx", undefined, "Validation error"),
                         ],
                         ["Type validation error (4xx)"],
@@ -484,11 +499,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         }
 
         // 6 ── Unknown / malformed path ids
-        const pathParams = [...ep.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
-        if (pathParams.length) {
-            const target = pathParams[0]!;
-            const pSpec = ep.spec?.parameters.find((p) => p.name === target);
-            const missing = fillPath(ep.path, ep, (n) => (n === target ? (pSpec?.type === "string" ? "does-not-exist-000" : "999999999") : undefined));
+        if (target) {
             if (missing) {
                 add(
                     "notFound",
@@ -502,7 +513,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     ),
                 );
             }
-            if (pSpec && (pSpec.type === "integer" || pSpec.type === "number")) {
+            if (targetSpec && (targetSpec.type === "integer" || targetSpec.type === "number")) {
                 const bad = fillPath(ep.path, ep, (n) => (n === target ? "abc" : undefined));
                 if (bad) {
                     add(
@@ -552,7 +563,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             }
         }
         // A write whose document says a repeat adds to what is there (the cart's "adds to the line") accepts the repeat: no duplicate case.
-        const conflict = ep.method === "POST" && !unresolved.length && !repeatAdds(ep.summary) ? documentedStatus(ep, "409") : undefined;
+        const conflict = ep.method === "POST" && !unresolved.length && refusesRepeat(ep) ? "409" : undefined;
         if (conflict) {
             const first = [req(ep, filledPath, { query: queryObj, body: realBody }, "Send a valid request"), resp("statusClass", "2xx", undefined, "The first one is accepted")];
             documentedCases.push(documentedCase("rejects the same request twice (a duplicate)", conflict, [...first, req(ep, filledPath, { query: queryObj, body: realBody }, "Send the same request again")]));

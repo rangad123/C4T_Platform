@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-84 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 84;
+-- Equal to SQLite migration slots 1-86 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 86;
 -- later slots are written in the portable subset. tests/migrations/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -363,6 +363,47 @@ CREATE TABLE integrations (
 );
 CREATE INDEX idx_integrations_project ON integrations (project_id);
 
+CREATE TABLE finding_groups (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    signature_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_finding_groups_project ON finding_groups (project_id);
+
+CREATE TABLE candidate_findings (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    first_job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
+    last_job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
+    test_id TEXT REFERENCES test_cases(id) ON DELETE SET NULL,
+    fingerprint TEXT NOT NULL,
+    status TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    capture TEXT NOT NULL,
+    finding_json TEXT NOT NULL,
+    seen_count BIGINT NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'candidate',
+    class TEXT,
+    severity TEXT,
+    confidence_json TEXT,
+    group_id TEXT REFERENCES finding_groups(id) ON DELETE SET NULL,
+    attempts_json TEXT NOT NULL DEFAULT '[]',
+    app_version TEXT,
+    root_cause_json TEXT
+);
+CREATE INDEX idx_cand_find_first_job ON candidate_findings (first_job_id);
+CREATE UNIQUE INDEX idx_cand_find_fp ON candidate_findings (project_id, fingerprint);
+CREATE INDEX idx_cand_find_group ON candidate_findings (group_id);
+CREATE INDEX idx_cand_find_last ON candidate_findings (project_id, last_seen_at);
+CREATE INDEX idx_cand_find_last_job ON candidate_findings (last_job_id);
+CREATE INDEX idx_cand_find_state ON candidate_findings (project_id, state);
+
 CREATE TABLE issue_links (
     id TEXT PRIMARY KEY,
     test_case_id TEXT NOT NULL REFERENCES test_cases(id) ON DELETE CASCADE,
@@ -371,9 +412,11 @@ CREATE TABLE issue_links (
     external_id TEXT NOT NULL,
     url TEXT NOT NULL,
     title TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    finding_id TEXT REFERENCES candidate_findings(id) ON DELETE SET NULL
 );
-CREATE UNIQUE INDEX idx_issue_links_once ON issue_links (test_case_id, integration_id) WHERE integration_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_issue_links_finding ON issue_links (finding_id, integration_id) WHERE finding_id IS NOT NULL AND integration_id IS NOT NULL;
+CREATE INDEX idx_issue_links_finding_id ON issue_links (finding_id);
 CREATE INDEX idx_issue_links_test ON issue_links (test_case_id);
 
 CREATE TABLE perf_metrics (
@@ -1893,47 +1936,6 @@ CREATE TABLE app_workflow_decisions (
     decided_at TEXT NOT NULL,
     PRIMARY KEY (project_id, fingerprint)
 );
-
-CREATE TABLE finding_groups (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    signature_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE INDEX idx_finding_groups_project ON finding_groups (project_id);
-
-CREATE TABLE candidate_findings (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    first_job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
-    last_job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
-    test_id TEXT REFERENCES test_cases(id) ON DELETE SET NULL,
-    fingerprint TEXT NOT NULL,
-    status TEXT NOT NULL,
-    confidence TEXT NOT NULL,
-    capture TEXT NOT NULL,
-    finding_json TEXT NOT NULL,
-    seen_count BIGINT NOT NULL DEFAULT 1,
-    first_seen_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'candidate',
-    class TEXT,
-    severity TEXT,
-    confidence_json TEXT,
-    group_id TEXT REFERENCES finding_groups(id) ON DELETE SET NULL,
-    attempts_json TEXT NOT NULL DEFAULT '[]',
-    app_version TEXT,
-    root_cause_json TEXT
-);
-CREATE INDEX idx_cand_find_first_job ON candidate_findings (first_job_id);
-CREATE UNIQUE INDEX idx_cand_find_fp ON candidate_findings (project_id, fingerprint);
-CREATE INDEX idx_cand_find_group ON candidate_findings (group_id);
-CREATE INDEX idx_cand_find_last ON candidate_findings (project_id, last_seen_at);
-CREATE INDEX idx_cand_find_last_job ON candidate_findings (last_job_id);
-CREATE INDEX idx_cand_find_state ON candidate_findings (project_id, state);
 
 CREATE TABLE llm_response_cache (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

@@ -6,7 +6,7 @@
 import type { Browser } from "playwright";
 import { describe, expect, it } from "vitest";
 import { CheckedTaskOffer, Capabilities, HeartbeatResponse, RecordCommand, RecordingPush, RecStepWire, TaskOffer } from "../../../src/agent-protocol/schema.js";
-import { webOnlyGuard } from "../../../src/agent/record-child.js";
+import { stepMoved, webOnlyGuard } from "../../../src/agent/record-child.js";
 import { toPush } from "../../../src/agent/record-task.js";
 import { hasDisplay as agentHasDisplay } from "../../../src/agent/capabilities.js";
 import { REC_ASSERT_CHECKS, REC_STEP_KINDS, REC_STRATEGIES, SECRET_PLACEHOLDERS, type RecStep } from "../../../src/engine/recorder/model.js";
@@ -119,7 +119,8 @@ describe("what an agent pushes is untrusted input", () => {
         });
         const c = cleanPush(push, { maxSteps: 3, secrets: [] });
         expect(c.steps.map((s) => [s.index, s.kind])).toEqual([[0, "goto"], [1, "fill"], [2, "click"]]);
-        expect(c.steps[1]!.value!.length).toBeLessThanOrEqual(500);
+        // A typed value within the protocol's limit is kept whole: a cut one would type something else.
+        expect(c.steps[1]!.value).toBe("x".repeat(900));
     });
 
     it("the project's known credentials are scrubbed from every text", () => {
@@ -188,6 +189,22 @@ describe("the remote driver", () => {
         push({ acked: [beat.commands[0]!.id, beat.commands[1]!.id], inspect: { on: true, mode: "assertion", check: "text" } });
         expect(driver.snapshot()).toMatchObject({ pendingCommands: 1, inspect: { on: true, mode: "assertion", assertCheck: "text" } });
         expect(driver.onHeartbeat().commands.map((c) => c.type)).toEqual(["delete"]);
+    });
+
+    it("two deletes sent before the agent applies either never remove the wrong step: one whose step moved is dropped", () => {
+        const { driver, push } = driverFixture();
+        push({ steps: [wireGoto(), ...[1, 2, 3, 4, 5].map(wireClick)] });
+        driver.deleteStep(2);
+        driver.deleteStep(3); // the list still shows the old steps, so this means old step 4
+        // The agent's copy, applied the way record-child does. A copy of its loop: record-child's `apply` is module-private, so this does not
+        // fail if that loop stops calling stepMoved; it pins what stepMoved and the driver's commands give together.
+        let steps = driver.snapshot().steps.map((x) => ({ ...x }));
+        const agent = { state: () => ({ steps }) as unknown as RecState };
+        for (const c of driver.onHeartbeat().commands) {
+            if (c.type !== "delete" || stepMoved(agent, c)) continue;
+            steps = steps.filter((_, i) => i !== c.index);
+        }
+        expect(steps.map((x) => x.at)).toEqual([wireGoto(), ...[1, 3, 4, 5].map(wireClick)].map((x) => x.at));
     });
 
     it("refuses an edit the page could not make before it is queued, with the recorder's own sentences", async () => {

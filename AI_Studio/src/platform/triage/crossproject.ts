@@ -6,7 +6,7 @@ import type { Row } from "../db/db.js";
 import type { Sql } from "../db/sql.js";
 import { matchFactsOf } from "./analyse.js";
 import { NORMALISER_VERSION, type ReportFacts } from "./extract.js";
-import { compareVerdicts, scoreDeterministic, type MatchFacts, type Verdict } from "./score.js";
+import { BARE_STATUS, compareVerdicts, scoreDeterministic, type MatchFacts, type Verdict } from "./score.js";
 import { bugInputOf, parseJson, type BugDetail } from "./store.js";
 import { bugRef, type BugStatus } from "./types.js";
 
@@ -40,7 +40,8 @@ export async function seenElsewhere(sql: Sql, projectId: string, bug: Row, visib
     for (const r of rows) {
         // A duplicate link never crosses projects; only the technical facts count here.
         const v = scoreDeterministic({ ...mine, duplicateOfId: null }, { ...factsOf(r), duplicateOfId: null });
-        if (v && (v.kind === "exact" || v.kind === "likely" || v.signals.some((s) => s.signal === "errorSignature"))) hits.push(v);
+        // A bare HTTP status ("http 500") alone is shared by unrelated bugs, so it does not count.
+        if (v && (v.kind === "exact" || v.kind === "likely" || v.signals.some((s) => s.signal === "errorSignature" && !BARE_STATUS.test(s.detail)))) hits.push(v);
     }
     return hits
         .sort(compareVerdicts)

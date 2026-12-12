@@ -7,6 +7,8 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, FormModel, PageModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { INPUT_ADVICE, INPUT_FAILURE_PREFIX, worstInputTag } from "./checks.js";
+import { stayedStep } from "../a11y/specs.js";
+import { FORMLESS_ID } from "../discovery/snapshot.js";
 
 export interface InputGenOptions {
     maxPages: number;
@@ -20,7 +22,8 @@ const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "textarea",
 
 /** Does the crawler's model say this form can be probed under the given rules? (The page-side helper re-checks in the live page.) */
 export function formIsProbeable(f: FormModel, allowMutating: boolean): boolean {
-    if (SENSITIVE_PURPOSE.has(f.purpose)) return false;
+    // The check sends a <form> (checks.ts): fields outside one have no submit it can find, and the page would pass without being tried.
+    if (SENSITIVE_PURPOSE.has(f.purpose) || f.id === FORMLESS_ID) return false;
     if (f.fields.some((x) => x.type === "password" || SENSITIVE_FIELD.test(`${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`))) return false;
     // A file field is probed (one harmless upload) only when data changes are allowed.
     if (!f.fields.some((x) => TEXT_TYPES.has(x.type) || (allowMutating && x.type === "file"))) return false;
@@ -47,6 +50,8 @@ export function generateInputSpecs(model: AppModel, opts: InputGenOptions): Draf
         const name = page.title?.trim() || path;
         const steps: Step[] = [
             { action: "navigate", url: path, description: `Open ${path}` },
+            // A page behind a sign-in sends a visitor to the sign-in page, whose form this check skips: the run would pass without trying a form.
+            ...stayedStep(path),
             { action: "assert", check: "inputHandling", expected: opts.allowMutating ? "all" : "safe", description: "Forms handle unusual input without errors and without showing it as page markup" },
         ];
         out.push({

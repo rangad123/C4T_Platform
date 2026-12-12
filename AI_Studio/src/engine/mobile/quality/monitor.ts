@@ -86,16 +86,4 @@ export class AppMonitor {
             return undefined;
         }
     }
-
-    /** The phone's clock minus this computer's, in ms (to place a logged crash among the tests of a run), or undefined. */
-    async clockOffsetMs(): Promise<number | undefined> {
-        try {
-            const before = Date.now();
-            const s = await this.adb.deviceSeconds();
-            if (s === undefined) return undefined;
-            return s * 1000 - (before + Date.now()) / 2;
-        } catch {
-            return undefined;
-        }
-    }
 }

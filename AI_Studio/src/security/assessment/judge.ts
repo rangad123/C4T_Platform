@@ -16,10 +16,20 @@ export function lineKey(check: string, line: string): string {
     return `${check}|${text.split(/[.,(]/)[0]!.toLowerCase().replace(/\d+/g, "#").trim()}`;
 }
 
+/** The check's failure message for one answer; undefined when it passed or could not judge it (a redirect is not the page). */
+async function judgeOne(check: SecurityCheck, call: SecurityCall, expected?: string): Promise<string | undefined> {
+    try {
+        return await evaluateSecurity(check, [call], expected);
+    } catch (e) {
+        if (e instanceof Error && /answered with a redirect/.test(e.message)) return undefined;
+        throw e;
+    }
+}
+
 async function judgeEach(check: SecurityCheck, calls: SecurityCall[], expected?: (c: SecurityCall) => string | undefined): Promise<RawResult[]> {
     const out: RawResult[] = [];
     for (const call of calls) {
-        const message = await evaluateSecurity(check, [call], expected?.(call));
+        const message = await judgeOne(check, call, expected?.(call));
         if (message?.startsWith(SECURITY_FAILURE_PREFIX)) out.push(...fromCheckFailure(check, message, call));
     }
     return out;
@@ -41,7 +51,7 @@ export async function judgeCookies(calls: SecurityCall[]): Promise<RawResult[]> 
             const name = raw.split(";")[0]!.split("=")[0]!.trim();
             if (!name || seen.has(name)) continue;
             const single = { ...call, setCookies: [raw] };
-            const message = await evaluateSecurity("cookieFlags", [single], /^https:/i.test(call.url) ? "httponly,secure,samesite" : "httponly,samesite");
+            const message = await judgeOne("cookieFlags", single, /^https:/i.test(call.url) ? "httponly,secure,samesite" : "httponly,samesite");
             if (!message) continue;
             seen.add(name);
             out.push(...fromCheckFailure("cookieFlags", message, single));

@@ -41,7 +41,7 @@ const { runJob } = await import("../../../src/platform/runs/job-runner.js");
 const { DEFAULT_JOB_OPTIONS } = await import("../../../src/platform/repo.js");
 const { agentRunOptions } = await import("../../../src/platform/testing-agents/agents.js");
 const { accessContextOf, KnowledgeStore } = await import("../../../src/platform/knowledge/store.js");
-const { knownPagesOf } = await import("../../../src/engine/memory/probe-reuse.js");
+const { forgetMemory } = await import("../../../src/platform/knowledge/memory-store.js");
 const { RESPONSIVE_VIEWPORT_IDS } = await import("../../../src/engine/validation/variants.js");
 const { testPerson } = await import("../../helpers/personal-runner.js");
 import type { AgentId } from "../../../src/platform/testing-agents/agents.js";
@@ -198,13 +198,15 @@ describe("one project, one knowledge, whoever runs", () => {
     });
 });
 
-describe("without shared knowledge the run is as before", () => {
-    it("a project with no rows gets exactly its latest model's known pages", async () => {
+describe("without shared knowledge nothing is known", () => {
+    it("after Forget what we learned, the latest model does not bring the forgotten pages back", async () => {
         const { projectId, appId } = project();
         const latest = modelOf(["/", "/cart"]);
+        await knowledge.recordCrawl(projectId, latest, { jobId: "earlier", access: visitor, secrets: [] });
         platform.repo.setAppModel(appId, latest);
+        forgetMemory(platform.db, projectId);
         const { req } = await run(projectId, appId, "accessibility");
-        expect(req.knownPages).toEqual(knownPagesOf(latest));
+        expect(req.knownPages).toBeUndefined();
     });
 
     it("rows of another sign-in only: the latest model is not stood in for them, nothing is known", async () => {

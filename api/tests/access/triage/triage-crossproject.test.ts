@@ -205,6 +205,14 @@ describe('tier A: the same organisation, named', () => {
     }
   })
 
+  it('does not list an issue that only shares the same bare HTTP status', async () => {
+    const bare = 'http 500 internal server error'
+    const mineBare = await issueIn(projectA(), { signature: bare }, world.testerActive.id)
+    await issueIn(projectA2, { signature: bare })
+    const { elsewhere: e } = await elsewhere(pmBoth.email, mineBare.issueId)
+    expect(e.sameOrganisation).toEqual([])
+  })
+
   it('a reader of only one project sees no row from the other', async () => {
     const { elsewhere: e } = await elsewhere(pmAOnly.email, mine.issueId)
     expect(e.sameOrganisation).toEqual([])

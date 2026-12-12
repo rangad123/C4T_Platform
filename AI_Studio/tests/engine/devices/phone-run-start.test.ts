@@ -276,12 +276,12 @@ describe("a generated phone test", () => {
         expect(starts.slice(1)).toEqual([{ component: COMPONENT, flags: "0x10200000", wait: true }]);
     }, 240_000);
 
-    it("\"isn't responding\": waits once; when it comes back the test fails saying so (the freeze itself is reported from the phone's log)", async () => {
+    it("\"isn't responding\" shown by Android (it may be another app's): waits once, then closes it, and the dialog alone never fails the test", async () => {
+        // A freeze or crash of the app under test is reported from the phone's log (run-checks.ts), not from a dialog whose app is not named.
         appium.reset({ anrShows: 2 });
         const script = renderWithAdapter({ ...spec, steps: spec.steps.slice(0, 1) }, "taqwright", { baseUrl: `android-app://${PKG}` }).content;
         const run = await runReal(script, { MOBILE_APP_COMPONENT: COMPONENT, MOBILE_APP_USER: "0" });
-        expect(run.status).toBe("failed");
-        expect(`${run.error}`).toMatch(/The app stopped responding: Android showed that it isn't responding, the test waited once, and it happened again\./);
+        expect(run.status, `${run.error}`).toBe("passed");
         expect(appium.log.filter((l) => l.cmd === "click").map((l) => l.body)).toEqual(["android:id/aerr_wait", "android:id/aerr_close"]);
     }, 240_000);
 });

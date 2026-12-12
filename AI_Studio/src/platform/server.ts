@@ -22,6 +22,7 @@ import { MobileTargetBase, MobileTargetSchema, type MobileTarget } from "../engi
 import { keptStartState, preparationProblem } from "../engine/mobile/state/clean-start.js";
 import { keptPhoneSettings, phoneSettingsProblem, publicPhoneSettings } from "../engine/mobile/phone-settings.js";
 import { AAB_REFUSAL, bundleSupport, convertBundle, looksLikeBundle } from "../engine/mobile/state/bundle.js";
+import { apkPackage } from "../engine/mobile/quality/app-file.js";
 import { mobileAvailability } from "../engine/mobile/toolchain.js";
 import { localPhoneRunsProblem } from "../engine/mobile/device/choose.js";
 import { DESKTOP_APP_URL, isAppUri } from "../engine/desktop/target.js";
@@ -49,7 +50,8 @@ import { registerFeatureRoutes } from "./routes/index.js";
 import { checkedAgentChoice, testingAgentsOf, withAgentChoice } from "./testing-agents/routes.js";
 import { agentRunOptions, caseRunOptions, runAgentOf } from "./testing-agents/agents.js";
 import { CASE_AGENT_PLAN_REFUSED, caseAgentOptions, refuseTestsInCaseAgentProject, requirementsOnlyRun } from "./cases/agent.js";
-import { capturedApisFor, missingForExploration, missingInputsMessage, projectRequirementsDocument, savedInputsForExploration } from "./testing-agents/inputs-routes.js";
+import { addProjectRequirements, noteRequirementsLeftOut } from "./cases/requirement-store.js";
+import { capturedApisFor, missingForExploration, missingInputsMessage, savedInputsForExploration } from "./testing-agents/inputs-routes.js";
 import { adoptSignIn, assertMaySaveSignIn } from "./environments/project-sign-in-routes.js";
 import { JobVariantsSchema, projectCompat, SIZES_ARE_RESPONSIVE_UI, testCompatibility, variantsConfig } from "./runs/variants-routes.js";
 import { isSizeVariant } from "../engine/validation/variants.js";
@@ -517,14 +519,9 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
                 if (e instanceof RequirementsDocumentError) throw new HttpError(400, e.message);
                 throw e;
             }
-        } else {
-            // No document: the project's own active requirements, as the text a document gives.
-            const doc = await projectRequirementsDocument(p, id);
-            if (doc) {
-                options.requirementsText = doc.text;
-                options.requirementsName = doc.name;
-            }
         }
+        // No document: the project's own active requirements, as the text a document gives.
+        const left = body.requirements ? [] : await addProjectRequirements(p.db.sql, id, options);
         // The application keeps the generation settings, minus the (possibly large) requirements text.
         // Evaluation only, for this job only: never kept on the application, so no later job inherits it.
         if (body.runTestCases) options.runTestCases = true;
@@ -539,6 +536,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         // The choice made when generating also becomes the project's switch for every later run (see environments/cleanup-routes.ts).
         if (body.cleanupAfter !== undefined) new CleanupStore(repo.db).setEnabled(id, body.cleanupAfter);
         const job = await repo.createJob(id, appId, options);
+        noteRequirementsLeftOut(repo, job.id, left);
         return reply.code(202).send({ jobId: job.id, status: job.status, ...(options.planOnly ? { plan: true } : {}) });
     });
 
@@ -856,6 +854,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             throw new HttpError(400, "That doesn't look like an Android app (.apk) file.");
         }
         const rel = path.posix.join(id, "_apps", "app.apk");
+        let apkBytes: Uint8Array = data;
         // An Android App Bundle: turned into one universal APK when this computer has Java and bundletool, refused in plain words otherwise (engine/mobile/state/bundle.ts).
         if (/\.aab$/i.test(filename) || looksLikeBundle(data)) {
             if (!bundleSupport().ok) throw new HttpError(400, AAB_REFUSAL);
@@ -871,6 +870,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
                     throw new HttpError(400, e instanceof Error ? e.message : String(e));
                 }
                 await p.store.putFile(rel, apk, { contentType: "application/vnd.android.package-archive" });
+                apkBytes = await fs.promises.readFile(apk);
             } finally {
                 await fs.promises.rm(work, { recursive: true, force: true }).catch(() => undefined);
             }
@@ -881,7 +881,12 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         // Phone runs on this machine install the app from a path: the stored file on local disk (another store keeps the key; see agent-services.ts).
         const full = localPathOf(p.store, rel) ?? rel;
         const cur = latestMobile(id);
-        return saveMobile(id, { appPackage: cur?.appPackage, avd: cur?.avd, apkPath: full, iosBundleId: cur?.iosBundleId, simulator: cur?.simulator, ...keptStartState(cur, {}), ...(cur?.startupBudgetMs !== undefined ? { startupBudgetMs: cur.startupBudgetMs } : {}), ...keptPhoneSettings(cur), ...(cur?.appActivity ? { appActivity: cur.appActivity } : {}) });
+        // The package the app file declares (owner 2026-12-11): it fills an empty package, and replaces a different typed one, which the person is told.
+        const fromApk = await apkPackage(apkBytes);
+        const appPackage = fromApk ?? cur?.appPackage;
+        const notice = fromApk && cur?.appPackage && fromApk !== cur.appPackage ? `The app file is ${fromApk}, not ${cur.appPackage}, so the app package is now ${fromApk}.` : undefined;
+        const saved = await saveMobile(id, { appPackage, avd: cur?.avd, apkPath: full, iosBundleId: cur?.iosBundleId, simulator: cur?.simulator, ...keptStartState(cur, {}), ...(cur?.startupBudgetMs !== undefined ? { startupBudgetMs: cur.startupBudgetMs } : {}), ...keptPhoneSettings(cur), ...(cur?.appActivity && appPackage === cur.appPackage ? { appActivity: cur.appActivity } : {}) });
+        return { ...saved, ...(fromApk ? { apkPackage: fromApk } : {}), ...(notice ? { notice } : {}) };
     });
 
     // The app by platform (round 37): the web address, the Google Play link and the iOS bundle id (projects/app-routes.ts). Create project uses `apply` too.

@@ -586,8 +586,9 @@ export type RecordTask = z.infer<typeof RecordTask>;
 /** A command from the web page, delivered in the heartbeat reply. */
 export const RecordCommand = z.discriminatedUnion("type", [
     z.object({ id: CommandId, type: z.literal("inspect"), on: z.boolean(), mode: z.enum(["locator", "assertion"]).optional(), check: RecAssertWire.shape.check.optional() }),
-    z.object({ id: CommandId, type: z.literal("patch"), index: z.number().int().min(0), locator: RecLocatorWire.optional(), value: z.string().max(1000).optional(), assert: RecAssertWire.optional() }),
-    z.object({ id: CommandId, type: z.literal("delete"), index: z.number().int().min(0) }),
+    // `at` (additive, optional): the step's own time, so a command whose step moved before it arrived is dropped, not applied to a neighbour.
+    z.object({ id: CommandId, type: z.literal("patch"), index: z.number().int().min(0), at: z.string().max(64).optional(), locator: RecLocatorWire.optional(), value: z.string().max(1000).optional(), assert: RecAssertWire.optional() }),
+    z.object({ id: CommandId, type: z.literal("delete"), index: z.number().int().min(0), at: z.string().max(64).optional() }),
     z.object({ id: CommandId, type: z.literal("stop") }),
     z.object({ id: CommandId, type: z.literal("discard") }),
     // Only sent to an agent that reports `capabilities.liveSession`. `secret` is the value of a `{{credentials...}}` placeholder the platform resolved for a fill:

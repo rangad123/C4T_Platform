@@ -160,6 +160,10 @@ describe("the Playwright APIs generated code uses", () => {
         expect(late).toEqual([]);
     });
 
+    it("the exported project blocks service workers as the platform does, so a kept answer is seen there too", () => {
+        expect(playwrightConfig({ desktopFiles: [] })).toContain('serviceWorkers: "block"');
+    });
+
     it("finds the newest API on purpose: the test details' tags are what makes 1.42 the oldest version", () => {
         const uses = scanPlaywrightApis(scripts[0]!.content).uses;
         expect(uses.some((u) => u.api === "test({ tag })" && u.since === "1.42")).toBe(true);

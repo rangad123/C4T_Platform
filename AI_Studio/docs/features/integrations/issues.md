@@ -23,10 +23,12 @@ click. The issue already contains what failed, how severe it is and why, the ste
    one that needs manual review. The row then shows "Filed as GitHub #12". Until the project has a tracker, the card says where to connect
    one, and there is no File issue button.
 5. **File from a test:** open a test that found something (*Needs a look*) or that could not be validated and choose **Create issue**.
-   With several connections you pick one. The link to the new issue (for example *GitHub #12*, *Jira SHOP-7*) appears as a chip on the
+   When the test has a confirmed finding (or one that needs manual review), this files that finding's full report, the same as its
+   **File issue**. With several connections you pick one. The link to the new issue (for example *GitHub #12*, *Jira SHOP-7*) appears as a chip on the
    test page.
 
-Asking again never creates a duplicate: if the finding or test already has an issue in that tracker, the existing link is returned. A
+Asking again never creates a duplicate: if the finding (or its group) or test already has an issue in that tracker, the existing link is
+returned. A second bug found by the same test is its own finding and is filed as its own issue. A
 passing or never-run test has nothing to report, so there is no button for it.
 
 ### What the issue contains
@@ -43,11 +45,13 @@ passing or never-run test has nothing to report, so there is no button for it.
 ## How it works
 
 * **Storage** (migration slot 5): table `integrations` (project, kind, name, non-secret settings as JSON, `secret_enc`) and table
-  `issue_links` (test, integration, provider, external id/key, url, title, created time; at most one link per test and integration).
+  `issue_links` (test, the finding it was filed for (slot 86; empty for a link filed from a test with no finding, or one from before
+  slot 86 whose test had several findings), integration, provider, external id/key, url, title, created time; at most one link per
+  finding and integration). A link without a finding counts for every finding of its test.
   The token is stored **encrypted with the platform's `SecretBox`** (AES-256-GCM, same key as stored test credentials) and is **never
   returned by the API**, never put into an issue, an error message or a log line. Removing an integration keeps its links.
 * **Outbound calls** go through the platform's address guard (`net-guard.ts`: with `BLOCK_PRIVATE_TARGETS=true`, private and loopback
-  addresses are refused when saving *and* on every call), with a 10 s timeout, and **never follow a redirect** (the credentials would
+  addresses are refused when saving *and* on every call), with a 10 s timeout (30 s for a create), and **never follow a redirect** (the credentials would
   travel with it).
 * **Code**: `src/platform/issues/` (`http.ts` shared outbound call and error wording, `content.ts` the issue text and its two renderings,
   `github.ts`, `jira.ts`, `store.ts`), routes in `src/platform/issues/routes.ts`, UI in `web/src/features/integrations/`.
@@ -66,7 +70,9 @@ passing or never-run test has nothing to report, so there is no button for it.
 
 Failures from the tracker are `502` with `{ error: <plain sentence>, details: { code, upstreamStatus } }`, where `code` is one of
 `unauthorized` (401), `forbidden` (403), `not_found` (404), `rate_limited` (429, or 403 with an exhausted limit), `rejected`,
-`unreachable` (network, timeout, 5xx) or `blocked` (address guard).
+`unreachable` (network, timeout, 5xx), `uncertain` (a create that timed out: it may exist, so check the tracker before trying again)
+or `blocked` (address guard). Text that leaves AI Studio is masked as a finding's report is, and GitHub gets it inert (no @mention, #n
+cross-link, link or formatting from what the app showed). Saving a Jira connection also checks that the project has the issue type.
 
 ## Limits
 

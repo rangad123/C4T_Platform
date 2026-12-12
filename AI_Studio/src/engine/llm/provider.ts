@@ -104,6 +104,8 @@ export function countStructured(usage: Usage, kind: keyof StructuredCounts, n = 
 export interface StructuredItems {
     key: string;
     onDropped?: (count: number) => void;
+    /** Every item is needed (a requirements list): a cut-off answer is never asked again for fewer items. */
+    allNeeded?: boolean;
 }
 
 export interface LlmClient {
@@ -574,7 +576,8 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
             const cutOff = badAnswer(err).cutOff;
             const problem = cutOff ? "it was cut off before the end (too long)" : describeBadOutput(err);
             try {
-                return await once(repairNote(problem, cutOff));
+                // Fewer items only for a list whose caller can do with fewer: anything else would lose the rest silently.
+                return await once(repairNote(problem, cutOff && !!items && !items.allNeeded));
             } catch (err2) {
                 if (!isBadOutput(err2)) throw err2;
                 const fixed2 = usable(err2, true);
@@ -629,7 +632,7 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
                     ],
                 },
             ];
-            const providerOptions = callOptions({ cacheKeyHint });
+            const providerOptions = callOptions({ cacheKeyHint, lowEffort: isShort(maxOutputTokens) });
             const output = await withTemperature(temperature, (t) =>
                 structured(schema, undefined, purpose ?? "vision", (note) =>
                     retry(() =>

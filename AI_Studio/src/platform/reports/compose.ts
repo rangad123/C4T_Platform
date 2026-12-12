@@ -131,7 +131,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
         jobId: job.id,
         agentId: ctx.agentId,
         label: `Run ${number} (${runWord(job)}${job.startedAt ? `, started ${job.startedAt.slice(0, 16).replace("T", " ")} UTC` : ""})`,
-        href: `#/projects/${ctx.projectId}/workspace/${ctx.agentId}/runs/${job.id}`,
+        href: `#/projects/${ctx.projectId}/agents/${ctx.agentId}/runs/${job.id}`,
     }));
     const runIds = runRefs.map((r) => r.id);
 
@@ -144,8 +144,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     const keys = (f: ReportFinding) => [f.id, f.findingId && `f:${f.findingId}`, f.testId && `t:${f.testId}`].filter(Boolean) as string[];
     const builtKeys = new Set(built.flatMap(keys));
     const missed = floor.findings.filter((f) => !keys(f).some((k) => builtKeys.has(k)));
-    const rawFindings = built.length >= floor.findings.length ? built : [...built, ...missed];
-    const { findings: deduped } = dedupeFindings([...rawFindings].sort(byPriority));
+    const { findings: deduped } = dedupeFindings([...built, ...missed].sort(byPriority));
     const findings = deduped.sort(byPriority);
     const verdict = verdictOf(builder?.verdict(outcome), findings, covered, floor.findings.length);
     scope.objective = (builder?.objective(outcome, scope) ?? "").trim() || defaultObjective(ctx.agentId);
@@ -153,7 +152,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     const builderSections = builder?.sections(outcome, ev) ?? [];
     const folded = foldTopLevel(builderSections);
     const checked = checkedItems(ctx.agentId, outcome);
-    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length, checked), ...reducedCoverage(covered, runRefs), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
+    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length, checked), ...reducedCoverage(covered, runRefs), ...signInFailures(covered, runRefs), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
 
     const draft: AgentReport = {
         version: AGENT_REPORT_VERSION,
@@ -367,6 +366,14 @@ function reducedCoverage(covered: Array<{ job: JobRow; number: number }>, runRef
     });
 }
 
+/** A run whose sign-in failed explored only what a visitor sees (repo-sink.ts saveModel keeps the failure on the job). */
+function signInFailures(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[]): Claim[] {
+    return covered.flatMap(({ job, number }, i) => {
+        const why = (job.progress as { signInFailed?: string } | undefined)?.signInFailed;
+        return why ? [claim("fact", `Run ${number} could not sign in (${oneLine(why).replace(/[.\s]+$/, "")}), so only pages a visitor sees were checked.`, [runRefs[i]!.id], "rules")] : [];
+    });
+}
+
 /**
  * Why a run did not start, whose problem it is and what to do: from the stored preflight's first failing required item when there is one,
  * else from the run's error. Never an application problem.
@@ -382,7 +389,7 @@ function notStartedLimitation(job: JobRow, number: number, why: string): string 
 
 /** The report of one run that did not start: what was missing and what to do, no findings, nothing tested. */
 function notStartedReport(ctx: AgentOutcomeCtx, job: JobRow, number: number, now: Date, single: boolean): AgentReport {
-    const ref: EvidenceRef = { id: `run:${job.id}`, kind: "run", jobId: job.id, agentId: ctx.agentId, label: `Run ${number} (did not start)`, href: `#/projects/${ctx.projectId}/workspace/${ctx.agentId}/runs/${job.id}` };
+    const ref: EvidenceRef = { id: `run:${job.id}`, kind: "run", jobId: job.id, agentId: ctx.agentId, label: `Run ${number} (did not start)`, href: `#/projects/${ctx.projectId}/agents/${ctx.agentId}/runs/${job.id}` };
     const why = oneLine(notStartedWhy(job.error ?? ""));
     const scope: AgentReport["scope"] = { projectName: projectNameOf(ctx), application: applicationOf(ctx), runs: [{ jobId: job.id, number, status: job.status, startedAt: job.startedAt ?? job.createdAt }], single, objective: defaultObjective(ctx.agentId) };
     const notTested = claim("fact", `Not tested: ${why}`, [ref.id], "rules");

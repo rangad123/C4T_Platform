@@ -14,6 +14,7 @@ import { runScheduledRetention } from "../retention/runner.js";
 import { getRunbookServices } from "./runbook-runner.js";
 import { AiLimitSkip, isRunbookStart, Scheduler, startScheduledJob, type RunbookStart } from "./scheduler.js";
 import { aiSkipReason, usageStoreFor } from "../ai/usage-store.js";
+import { resolveAiFor } from "../ai/config.js";
 import { ScheduleStore, type Schedule } from "./schedule-store.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { saveRunSummary, summarizeJob, type RunSummary } from "../quality/trends.js";
@@ -68,7 +69,9 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
     // An analysis needs the AI model: when the month's AI limit is already used up it is skipped with a reason instead of creating a job that cannot run.
     const plainStart = async (s: Schedule): Promise<JobRow | RunbookStart> => {
         if (s.kind === "generate") {
-            const why = aiSkipReason(usageStoreFor(p.db, p.config, opts.clock), s.projectId);
+            // Whose key the job will use decides which monthly caps apply (capsFor): a personal key is not held to Crowd4Test's.
+            const { billing } = await resolveAiFor(p, s.createdBy, s.projectId);
+            const why = aiSkipReason(usageStoreFor(p.db, p.config, opts.clock), s.projectId, billing);
             if (why) throw new AiLimitSkip(why);
         }
         return startPlain(s);
@@ -185,5 +188,10 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
         },
     };
     cache.set(p, services);
+    // A job ended outside its run (a stop while queued, the queue limit, a give-up) gets the same hook as one its worker ended (repo.ts).
+    p.repo.onJobEnded = (jobId) => {
+        const job = p.repo.getJob(jobId);
+        if (job) track(services.onJobFinished(job));
+    };
     return services;
 }

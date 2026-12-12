@@ -145,6 +145,7 @@ describe('triage golden cases', () => {
       aiCategory: facts.aiCategory && {
         category: up(facts.aiCategory.category),
         confidence: facts.aiCategory.confidence,
+        state: 'PROPOSED',
       },
       aiConfidences: [],
       human: { severity: null, priority: null, status: 'NEW', confirmed: false },

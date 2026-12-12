@@ -244,16 +244,22 @@ export function aimedCases(plan: Pick<Plan, "write" | "refs" | "numbers" | "othe
         return { path: plan.write.path, body, vars: body };
     };
     const out: ProbeWrite[][] = [];
+    const inRange = (q: number) => Number.isInteger(q) && q >= qty.min && q <= qty.max;
+    // The loop runs synchronously (Stop cannot break in): a documented maximum such as 2147483647 must not set its length.
+    const pairMax = Math.min(qty.max, qty.min + 999);
     for (const c of constants) {
         let found: ProbeWrite[] | undefined;
         for (const key of amountKeys) {
-            for (const r of records) for (let q = qty.min; q <= qty.max && !found; q++) if ((r[key] as number) * q === c) found = [write(r, q)];
+            for (const r of records) {
+                const q = Math.round(c / (r[key] as number));
+                if (!found && inRange(q) && (r[key] as number) * q === c) found = [write(r, q)];
+            }
             for (let i = 0; i < records.length && !found; i++)
                 for (let j = i + 1; j < records.length && !found; j++)
-                    for (let a = qty.min; a <= qty.max && !found; a++) {
+                    for (let a = qty.min; a <= pairMax && !found; a++) {
                         const rest = c - (records[i]![key] as number) * a;
                         const b = rest / (records[j]![key] as number);
-                        if (Number.isInteger(b) && b >= qty.min && b <= qty.max) found = [write(records[i]!, a), write(records[j]!, b)];
+                        if (inRange(b)) found = [write(records[i]!, a), write(records[j]!, b)];
                     }
             if (found) break;
         }

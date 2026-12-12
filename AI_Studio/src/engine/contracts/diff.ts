@@ -49,8 +49,13 @@ function collect(doc: Json): Map<string, Op> {
             const key = `${m.toUpperCase()} ${template(rawPath)}`;
             const params = new Map<string, Json>();
             const allParams = [...(item.parameters ?? []), ...(op.parameters ?? [])].map((x: unknown) => resolveObj(doc, x));
+            // A path parameter is keyed by its place in the path (else its order among the path parameters): a client never sends its
+            // name, so a rename changes nothing for it.
+            const places = [...rawPath.matchAll(/\{([^}]*)\}/g)].map((x) => x[1]);
+            const pathNames = [...new Set(allParams.filter((p) => p.in === "path").map((p) => p.name))];
             for (const p of allParams) {
-                if (p.name && p.in && p.in !== "body") params.set(`${p.in}:${p.name}`, { ...p, schema: deref(doc, p.schema ?? { type: p.type, enum: p.enum, format: p.format }) });
+                const place = places.includes(p.name) ? places.indexOf(p.name) : pathNames.indexOf(p.name);
+                if (p.name && p.in && p.in !== "body") params.set(p.in === "path" ? `path:#${place}` : `${p.in}:${p.name}`, { ...p, schema: deref(doc, p.schema ?? { type: p.type, enum: p.enum, format: p.format }) });
             }
             let body: Op["body"];
             const rb = op.requestBody ? resolveObj(doc, op.requestBody) : undefined;

@@ -155,6 +155,14 @@ function verdicts(db: Db, job: JobRow, tests: TestRow[]): Map<string, Verdict> {
         (byTest.get(r.test_case_id) ?? byTest.set(r.test_case_id, []).get(r.test_case_id)!).push(r);
     }
     const out = new Map<string, Verdict>();
+    // What this run recorded: its saved per-test results (kept for the newest runs), else a candidate finding it first or last saw.
+    let saved: Map<string, string> | undefined;
+    const foundThen = (testId: string): boolean => {
+        saved ??= new Map((JSON.parse(db.get<Row>("SELECT results_json FROM run_summaries WHERE job_id = ?", job.id)?.results_json ?? "[]") as Array<{ id: string; s: string }>).map((r) => [r.id, r.s]));
+        const s = saved.get(testId);
+        if (s) return s === "r";
+        return Boolean(db.get("SELECT 1 AS ok FROM candidate_findings WHERE test_id = ? AND (first_job_id = ? OR last_job_id = ?) LIMIT 1", testId, job.id, job.id));
+    };
     for (const t of tests) {
         const mine = byTest.get(t.id);
         if (!mine?.length) continue;
@@ -180,11 +188,11 @@ function verdicts(db: Db, job: JobRow, tests: TestRow[]): Map<string, Verdict> {
             out.set(t.id, { state: "passed", executionId: String(last.id), durationMs: last.duration_ms ?? undefined, ...(ran.some((r) => r.status !== "passed") ? { flaky: true } : {}) });
             continue;
         }
-        // A failure is a finding when the test says so now and this run is the newest run of the test (an older run cannot know).
+        // A failure is a finding when the test says so now and this run is the newest run of the test; an older run keeps what it recorded.
         const newest = db.get<Row>("SELECT job_id FROM test_executions WHERE test_case_id = ? AND variant IS NULL AND environment IS NULL ORDER BY COALESCE(finished_at, started_at) DESC, attempt DESC LIMIT 1", t.id);
         const latest = newest?.job_id === job.id;
         out.set(t.id, {
-            state: latest && t.validationStatus === "NEEDS_REVIEW" ? "finding" : "failed",
+            state: (latest ? t.validationStatus === "NEEDS_REVIEW" : foundThen(t.id)) ? "finding" : "failed",
             executionId: String(last.id),
             reason: oneLine(latest ? (t.validationReason ?? last.error) : last.error),
             durationMs: last.duration_ms ?? undefined,

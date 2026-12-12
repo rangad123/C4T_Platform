@@ -32,11 +32,14 @@ export const VISION_MAX_OUTPUT_TOKENS = 600;
 export const CONFIDENCES = ["low", "medium", "high"] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
 
-/** What the model must answer. `problems` may be left out when everything is fine. */
+/**
+ * What the model must answer. `problems` may be left out when everything is fine. No cap on their number or length: a badly broken page
+ * may have many, and what is shown is cut anyway (problemLines, clipProblem).
+ */
 export const VerdictSchema = z.object({
     ok: z.boolean().describe("true when nothing is visibly wrong on this screen"),
     confidence: z.enum(CONFIDENCES).describe("how sure you are of ok: high = clearly visible, medium = probably, low = unsure or the picture is unclear"),
-    problems: z.array(z.string().min(1).max(500)).max(12).default([]).describe("each concrete visible problem, one short plain sentence each, saying where on the screen"),
+    problems: z.array(z.string().min(1)).default([]).describe("each concrete visible problem, one short plain sentence each, saying where on the screen"),
 });
 export type Verdict = z.infer<typeof VerdictSchema>;
 
@@ -44,7 +47,7 @@ export type VisionSeverity = "medium" | "low";
 
 export type Weighed =
     | { kind: "pass" }
-    /** Not ok, but the model is not sure: recorded as a note, never fails the test. */
+    /** Not ok, but the model is not sure or names no problem: recorded as a note, never fails the test. */
     | { kind: "note" }
     /** Not ok and the model is fairly or fully sure: an application finding (high -> medium severity, medium -> low). */
     | { kind: "finding"; severity: VisionSeverity };
@@ -52,6 +55,8 @@ export type Weighed =
 /** The confidence rules in one place. */
 export function weigh(v: Verdict): Weighed {
     if (v.ok) return { kind: "pass" };
+    // Nothing to look at is nothing a person can act on.
+    if (!v.problems.length) return { kind: "note" };
     if (v.confidence === "high") return { kind: "finding", severity: "medium" };
     if (v.confidence === "medium") return { kind: "finding", severity: "low" };
     return { kind: "note" };

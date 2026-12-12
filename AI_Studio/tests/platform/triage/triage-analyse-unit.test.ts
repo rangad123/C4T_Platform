@@ -86,6 +86,13 @@ describe("analyseBug", () => {
         expect(r.recommendations.find((x) => x.kind === "impact")!.value).toMatchObject({ flags: ["data_loss"] });
     });
 
+    it("an impact flag the AI is less than 80% sure of makes nothing Critical (owner)", async () => {
+        const { llm } = scripted([], { ...ANALYSIS, IMPACT: { ...ANALYSIS.IMPACT, confidence: 79 } });
+        const r = await analyseBug(input({ llm }));
+        expect(r.severity).toBe("high");
+        expect(r.recommendations.find((x) => x.kind === "impact")!.value).toMatchObject({ flags: ["data_loss"] });
+    });
+
     it("a severity or priority the AI's view decided shows the AI's own confidence; one the rules decided shows the rules' confidence", async () => {
         // No flags: the filed Medium is moved to High by the AI (80%), and 40 points give P2, which the AI (60%) agrees with.
         const { IMPACT: _impact, ...noFlags } = ANALYSIS;
@@ -128,7 +135,10 @@ describe("analyseBug", () => {
                 kind: "EXACT_DUPLICATE",
                 confidence: 99,
                 explanation: "Both say paying does nothing.",
-                evidence: [{ type: "bug", id: "b2", field: "description", quote: "button is dead" }],
+                evidence: [
+                    { type: "bug", id: "b1", field: "description", quote: "does nothing" },
+                    { type: "bug", id: "b2", field: "description", quote: "button is dead" },
+                ],
             },
         ]);
         const r = await analyseBug(input({ llm, others: [other] }));

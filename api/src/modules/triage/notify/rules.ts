@@ -4,8 +4,8 @@
  */
 export type TriageEvent =
   | { kind: 'critical'; issueId: string; actorId?: string }
-  | { kind: 'duplicates'; issueId: string; attached: number; proposed: number }
-  | { kind: 'awaitingReview'; issueId: string }
+  | { kind: 'duplicates'; issueId: string; attached: number; proposed: number; actorId?: string }
+  | { kind: 'awaitingReview'; issueId: string; actorId?: string }
   | { kind: 'assigned'; issueId: string; assigneeId: string; actorId: string }
   | {
       kind: 'retestFailed'
@@ -118,13 +118,14 @@ export function applyRules(input: {
 /** Title (what happened) and body (what to do) of each event. */
 export function copyOf(
   e: TriageEvent,
-  f: { reference: string; title: string; projectTitle: string },
+  f: { reference: string; title: string; projectTitle: string; severity?: string | null },
 ): { title: string; body?: string } {
   const ref = f.reference
   switch (e.kind) {
     case 'critical':
       return {
-        title: `Critical issue ${ref}: ${f.title}`,
+        // The event also fires for a P0 that is not Critical.
+        title: `${f.severity === 'CRITICAL' ? 'Critical' : 'Urgent'} issue ${ref}: ${f.title}`,
         body: `It needs attention first in ${f.projectTitle}.`,
       }
     case 'duplicates': {

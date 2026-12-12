@@ -36,14 +36,14 @@ const plan: SignedInPlan = {
 
 const spec = (d: unknown, n: number): TestSpec => TestSpecSchema.parse({ ...(d as object), testId: `WEB-${String(n).padStart(3, "0")}` });
 const byPath = (specs: unknown[], p: string) => specs.find((d) => (d as TestSpec).title.includes(`(${p})`))!;
-const stepIndex = (s: TestSpec) => s.steps.findIndex((x) => x.action === "assert" && x.check === "url");
+const stepIndex = (s: TestSpec) => s.steps.findIndex((x) => x.action === "assert" && x.check === "urlPattern");
 /** The run of a visitor sent to the sign-in page: the address step fails. */
 const redirected = (s: TestSpec): ScriptRun => ({
     testId: s.testId,
     status: "failed",
     durationMs: 900,
     failedStepIndex: stepIndex(s),
-    error: 'expect(page).toHaveURL(expected)\nExpected pattern: /\\/cart/i\nReceived string: "http://127.0.0.1:7743/login?next=%2Fcart"',
+    error: 'expect(page).toHaveURL(expected)\nExpected pattern: /^[a-z][a-z0-9+.-]*:\\/\\/[^\\/]+\\/cart.*$/i\nReceived string: "http://127.0.0.1:7743/login?next=%2Fcart"',
     steps: [
         { index: 0, title: "Open /cart", status: "passed" },
         { index: stepIndex(s), title: s.steps[stepIndex(s)]!.description!, status: "failed", error: "Received string: http://127.0.0.1:7743/login?next=%2Fcart" },
@@ -55,7 +55,7 @@ const redirected = (s: TestSpec): ScriptRun => ({
 describe("a visitor's check of a page behind a sign-in", () => {
     it("is 'not checked: needs a sign-in' (no repair, no finding) for the accessibility audit and the health check", () => {
         for (const s of [spec(byPath(generateA11ySpecs(model, { maxPages: 10 }), "/cart"), 1), spec(byPath(generateHealthSpecs(model, { maxPages: 10 }), "/cart"), 2)]) {
-            expect(stepIndex(s)).toBe(1);
+            expect(stepIndex(s)).toBe(2);
             const c = classifyFailedRun(s, redirected(s));
             expect(c?.status).toBe("FAILED_VALIDATION");
             expect(c?.reason).toMatch(/^Not checked: needs a sign-in\. Opening \/cart as a visitor led to another page/);

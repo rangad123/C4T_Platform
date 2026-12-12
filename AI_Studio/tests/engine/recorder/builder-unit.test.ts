@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { blankSpec, checkSpecInput, errorsOf, normalised, secretProblems, type EditContext } from "../../../src/engine/builder/index.js";
 import { renderWithAdapter } from "../../../src/engine/frameworks/index.js";
+import { unknownPlaceholders } from "../../../src/engine/testdata/dataset.js";
 import { ASSERT_CHECKS, RESPONSE_CHECKS, StoredStepSchema, TestSpecSchema, type Step as SpecStep } from "../../../src/engine/spec/schema.js";
 import {
     ASSERT_INFO,
@@ -227,6 +228,41 @@ describe("what an edited test may contain", () => {
         expect(ok.spec!.steps[1]).toMatchObject({ locator: { ref: "Cart / Buy" } });
         const defined = checkSpecInput(web([nav, { action: "fill", locator: { by: "label", value: "Name" }, value: "{{who}}" }], { testData: { who: "Ada" } }), ctx());
         expect(defined.diagnostics).toEqual([]);
+    });
+
+    it("refuses a check whose expected value is a placeholder nothing provides (it would check for the empty string)", () => {
+        const text = checkSpecInput(web([nav, { action: "assert", check: "text", locator: { by: "css", value: "#msg" }, expected: "{{orderId}}" }]), ctx());
+        expect(text.spec).toBeUndefined();
+        expect(errorsOf(text.diagnostics)[0]).toMatchObject({ stepIndex: 1, message: expect.stringMatching(/Step 2: \{\{orderId\}\} is not defined/) });
+        const api = (check: string) => ({ title: "Orders", kind: "api", steps: [{ action: "request", method: "GET", path: "/o" }, { action: "assertResponse", check, path: check === "header" ? "x-order" : undefined, expected: "{{orderID}}" }] });
+        for (const check of ["header", "bodyContains"]) {
+            expect(checkSpecInput(api(check), ctx({ kind: "api" })).spec, check).toBeUndefined();
+            // A script that still has one (imported, generated) stops at the check instead of looking for "".
+            const script = renderWithAdapter(TestSpecSchema.parse({ testId: "API-001", ...api(check) }), "playwright-api", { baseUrl: "http://127.0.0.1:1" });
+            expect(script.content, check).toMatch(/need\("orderID"\);\s+expect\(last\./);
+        }
+        // A remembered value is provided, by the step that keeps it.
+        expect(unknownPlaceholders({ testData: {}, steps: [{ action: "remember", name: "price" }, { action: "assert", expected: "{{price}} {{other}}" }] }, [])).toEqual(["other"]);
+    });
+
+    it("refuses a state check on an element with an expected text it would ignore", () => {
+        const status = { by: "role", role: "status" };
+        const r = checkSpecInput(web([nav, { action: "click", locator: { by: "role", role: "button", value: "Place order" } }, { action: "assert", check: "visible", locator: status, expected: "Order placed" }]), ctx());
+        expect(r.spec).toBeUndefined();
+        expect(errorsOf(r.diagnostics)[0]!.message).toMatch(/Step 3: .*use a text check to compare text/);
+        // Without an element the text is what is looked for, so it stays allowed.
+        expect(errorsOf(checkSpecInput(web([nav, { action: "assert", check: "visible", expected: "Order placed" }]), ctx()).diagnostics)).toEqual([]);
+    });
+
+    it("the newer check rules judge only steps the person added or changed: an older test can still be edited", () => {
+        const old = [nav, { action: "assert", check: "visible", locator: { by: "role", role: "status" }, expected: "Order placed" }, { action: "assert", check: "text", locator: { by: "css", value: "#msg" }, expected: "{{orderId}}" }];
+        const current = TestSpecSchema.parse({ testId: "WEB-001", title: "Old test", kind: "web", steps: old });
+        const renamed = checkSpecInput(web(old, { title: "Old test, renamed" }), ctx({ current }));
+        expect(errorsOf(renamed.diagnostics)).toEqual([]);
+        expect(renamed.diagnostics.find((d) => d.severity === "warning")).toMatchObject({ stepIndex: 2, message: expect.stringMatching(/\{\{orderId\}\} is not defined/) });
+        // A changed step is judged again.
+        const edited = checkSpecInput(web([nav, { ...old[1]!, expected: "Order sent" }, old[2]]), ctx({ current }));
+        expect(errorsOf(edited.diagnostics).map((d) => d.stepIndex)).toEqual([1]);
     });
 
     it("a spec built from nothing is valid and renders", () => {

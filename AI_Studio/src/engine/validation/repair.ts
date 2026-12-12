@@ -87,7 +87,19 @@ export async function repairWeb(args: {
     allowPurchases?: boolean;
 }): Promise<Repair> {
     const { ctx, spec, run } = args;
-    const t = await triage(ctx, spec, run);
+    // A failing check of a STATED source is a stated expectation the app does not meet: never "fixed" by re-writing the test (roadmap 2.4),
+    // and a finding for review whatever triage says of it, "environment" and "not fixable" included, or when triage cannot run (owner,
+    // 2026-12-11). Stated as the author decides it (statedSource, queue row 182): a check of the planner's own expected result is not, so
+    // triage's verdict stands and a fixable failure is repaired (C1c's WEB-037: wrong test data reported as an app defect).
+    const failedStep = run.failedStepIndex >= 0 ? spec.steps[run.failedStepIndex] : undefined;
+    const stated = failedStep?.action === "assert" && failedStep.source && statedSource(failedStep.source, args.scenario, args.rules, args.requirementIds) ? failedStep.source : undefined;
+    let t: z.infer<typeof TriageSchema>;
+    try {
+        t = await triage(ctx, spec, run);
+    } catch (e) {
+        if (!stated || ctx.signal?.aborted) throw e;
+        return { verdict: "app_defect", reason: `a stated expectation is not met (${stated}); the failure was not analysed (${e instanceof Error ? e.message : String(e)})` };
+    }
     ctx.emit({
         stage: "validation",
         kind: "failure_analyzed",
@@ -95,30 +107,25 @@ export async function repairWeb(args: {
         message: `${spec.testId} failed (${t.category}): ${t.reason}`,
         data: { testId: spec.testId, category: t.category, fixable: t.fixable },
     });
-    if (t.category === "app_defect" || t.category === "environment" || !t.fixable) {
-        return { verdict: t.category === "app_defect" ? "app_defect" : "unfixable", reason: t.reason };
-    }
-    // A failing check of a STATED source is a stated expectation the app does not meet: never "fixed" by re-writing the test (roadmap 2.4).
-    // Stated as the author decides it (statedSource, queue row 182): a check of the planner's own expected result is not, so triage's
-    // verdict stands and a fixable failure is repaired (C1c's WEB-037: wrong test data reported as an app defect).
-    const failedStep = run.failedStepIndex >= 0 ? spec.steps[run.failedStepIndex] : undefined;
-    if (failedStep?.action === "assert" && failedStep.source && statedSource(failedStep.source, args.scenario, args.rules, args.requirementIds)) {
+    if (t.category === "app_defect") return { verdict: "app_defect", reason: t.reason };
+    if (stated && failedStep?.action === "assert") {
         // Row 229 (1c): when triage says the test's data or expectation is wrong and the check expects an amount or a record id its stated
         // source does not give (a total or an order number read from what the account held), the value is the test's, not the source's:
         // triage's verdict stands and the test is repaired like any other (row 227: WEB-055, 056, 060 and C1e's WEB-028).
-        const computed = TEST_FAULTS.has(t.category) ? unstatedComputedValue(failedStep, statedSourceText(failedStep.source, args.scenario, args.rules)) : undefined;
+        const computed = TEST_FAULTS.has(t.category) ? unstatedComputedValue(failedStep, statedSourceText(stated, args.scenario, args.rules)) : undefined;
         // Triage read the test's data or expectation as wrong (WEB-002: "the app is sorting correctly"): still a finding of the stated
         // check, but its reason says so, and verification never confirms it on the vote alone (verify-service.ts).
         const disputed = TEST_FAULTS.has(t.category) ? `, but ${ANALYSIS_BLAMES_TEST} (${t.category})` : "";
-        if (computed === undefined) return { verdict: "app_defect", reason: `a stated expectation is not met (${failedStep.source})${disputed}: ${t.reason}` };
+        if (computed === undefined) return { verdict: "app_defect", reason: `a stated expectation is not met (${stated})${disputed}: ${t.reason}` };
         ctx.emit({
             stage: "validation",
             kind: "computed_value_test_fault",
             level: "warn",
-            message: `${spec.testId}: the failing check of ${failedStep.source} expects ${computed}, which its stated source does not give, so the test is repaired, not reported as a defect`,
-            data: { testId: spec.testId, source: failedStep.source, category: t.category },
+            message: `${spec.testId}: the failing check of ${stated} expects ${computed}, which its stated source does not give, so it is the test's fault, not a defect`,
+            data: { testId: spec.testId, source: stated, category: t.category },
         });
     }
+    if (t.category === "environment" || !t.fixable) return { verdict: "unfixable", reason: t.reason };
 
     // Keep the steps before the first *wrong* one — which can be earlier than the failing step (a stray
     // navigation that still "works" only breaks a later assertion). If a resumed repair already failed,
@@ -232,7 +239,7 @@ export async function repairApi(ctx: EngineContext, spec: TestSpec, run: ScriptR
         message: `${spec.testId} failed (${t.category}): ${t.reason}`,
         data: { testId: spec.testId, category: t.category, fixable: t.fixable },
     });
-    // As repairWeb: once triage blames the application or calls the test unfixable, a repair call would only re-judge it.
+    // As repairWeb (bar its stated-check rule): once triage blames the application or calls the test unfixable, a repair call would only re-judge it.
     if (t.category === "app_defect" || t.category === "environment" || !t.fixable) {
         return { verdict: t.category === "app_defect" ? "app_defect" : "unfixable", reason: t.reason };
     }

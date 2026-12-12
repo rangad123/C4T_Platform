@@ -14,7 +14,7 @@ const SECRET_STYLE = { overflowWrap: "anywhere", padding: "var(--space-2) var(--
  * Azure DevOps in a Bug Triage project's Settings (docs/features/integrations/azure-devops-triage.md): connect an organisation and project, get the
  * Service Hook address and secret once, set up the AI Triage Status field and queries, and see the latest triaged work items.
  */
-/** `canEdit`: change project settings (connect, set up, remove). `canTriage`: start AI triage, which Retry and Re-triage do with the connection owner's AI key. */
+/** `canEdit`: manage keys and connections (connect, set up, remove). `canTriage`: start AI triage, which Retry and Re-triage do with the connection owner's AI key. */
 export function AzureDevOpsPanel({ id, canEdit, canTriage }: { id: string; canEdit: boolean; canTriage: boolean }) {
     const list = useFetch<{ connections: AdoConnection[] }>(adoPath(id));
     const [orgUrl, setOrgUrl] = useState("");
@@ -102,7 +102,7 @@ export function AzureDevOpsPanel({ id, canEdit, canTriage }: { id: string; canEd
                     </div>
                 )
             )}
-            {!canEdit && list.data && connections.length === 0 && <p className="t-meta">No Azure DevOps project is connected. Connecting one needs “Change project settings”.</p>}
+            {!canEdit && list.data && connections.length === 0 && <p className="t-meta">No Azure DevOps project is connected. Connecting one needs the permission to manage keys and connections.</p>}
             {error && <Callout tone="danger">{error}</Callout>}
         </div>
     );

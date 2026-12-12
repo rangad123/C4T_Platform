@@ -39,6 +39,15 @@ export const MESSAGES = {
     cannotStart: "The Android tools (adb) on this computer could not be started. If the runner fetched them, delete the phone-tools folder in its work folder so it fetches them again.",
 } as const;
 
+/** What to do about the install refusals people meet most. */
+const INSTALL_HINTS: Record<string, string> = {
+    INSTALL_FAILED_UPDATE_INCOMPATIBLE: "A copy of the app signed with another key is already on the phone. Uninstall it from the phone, then try again.",
+    INSTALL_FAILED_VERSION_DOWNGRADE: "The phone has a newer version of the app. Uninstall it from the phone, or upload a build with a higher version code.",
+    INSTALL_FAILED_NO_MATCHING_ABIS: "The app file has no native code for this phone's processor. Upload a build made for it, for example a universal APK.",
+    INSTALL_FAILED_INSUFFICIENT_STORAGE: "The phone does not have enough free storage. Free some space on it, then try again.",
+    INSTALL_FAILED_USER_RESTRICTED: "The phone refused an install over USB. Accept the prompt on the phone; on a Xiaomi phone turn on Install via USB in Developer options.",
+};
+
 export interface AdbDevice {
     serial: string;
     /** adb's state: "device" is ready; "offline", "unauthorized" and others are not. */
@@ -95,15 +104,14 @@ export function allowedCommand(a: readonly string[]): boolean {
     const [s0, s1, s2] = rest;
     if (s0 === "getprop") return rest.length === 2 && SAFE_PROPS.has(s1 ?? "");
     if (s0 === "dumpsys") return rest.length === 2 && (s1 === "window" || s1 === "input_method");
-    // Phone quality checks: the phone's clock, the app's launcher activity, and a measured cold start of THAT activity (see mobile/quality).
-    if (s0 === "date") return rest.length === 2 && s1 === "+%s";
+    // Phone quality checks: the screen density in use (`wm density`, read only), the app's launcher activity, and a measured cold start of THAT activity (see mobile/quality).
+    // `wm dismiss-keyguard` dismisses an emulator's default swipe keyguard. On a secured lock this only shows the PIN prompt — it cannot bypass it — so it is safe.
+    if (s0 === "wm") return rest.length === 2 && (s1 === "density" || s1 === "dismiss-keyguard");
     if (s0 === "cmd") return rest.length === 7 && s1 === "package" && s2 === "resolve-activity" && rest[3] === "--brief" && rest[4] === "-c" && rest[5] === "android.intent.category.LAUNCHER" && SAFE_PACKAGE.test(rest[6] ?? "");
     if (s0 === "am" && s1 === "start") return rest.length === 6 && rest[2] === "-S" && rest[3] === "-W" && rest[4] === "-n" && /^'[^']*'$/.test(rest[5] ?? "") && isComponent(rest[5]!.slice(1, -1));
     if (s0 === "pm") return rest.length === 3 && s1 === "list" && s2 === "packages"; // the list is filtered here, never by an argument
     if (s0 === "am" && s1 === "broadcast") return adbKeyboardOk(rest);
     if (s0 === "am") return rest.length === 3 && s1 === "force-stop" && SAFE_PACKAGE.test(s2 ?? "");
-    // Dismiss an emulator's default swipe keyguard. On a secured lock this only shows the PIN prompt — it cannot bypass it — so it is safe.
-    if (s0 === "wm") return rest.length === 2 && s1 === "dismiss-keyguard";
     if (s0 === "monkey") return monkeyOk(rest);
     if (s0 === "input") {
         if (s1 === "tap") return rest.length === 4 && INT.test(rest[2]!) && INT.test(rest[3]!);
@@ -237,7 +245,7 @@ export class Adb {
                         if (typeof e.code === "string" && ["EACCES", "ENOEXEC", "EFTYPE", "UNKNOWN", "EPERM", "EBADEXEC", "EBADARCH"].includes(e.code)) return reject(new AdbError("not-installed", MESSAGES.cannotStart));
                         if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return reject(new AdbError("too-large", MESSAGES.tooLarge));
                         if (e.killed || e.code === "ETIMEDOUT") return reject(new AdbError("timeout", MESSAGES.timeout));
-                        const detail = text.replace(/\s+/g, " ").trim().slice(0, 200);
+                        const detail = text.replace(/\s+/g, " ").trim().slice(0, 600);
                         if (/unauthorized|insufficient permissions|no permissions/i.test(text)) return reject(new AdbError("unauthorized", MESSAGES.unauthorized, detail));
                         if (/device offline|offline/i.test(text)) return reject(new AdbError("offline", MESSAGES.offline, detail));
                         if (/no devices\/emulators found|device '.*' not found|no devices found|device not found|more than one device/i.test(text)) return reject(new AdbError("no-device", MESSAGES.noDevice, detail));
@@ -307,14 +315,12 @@ export class Adb {
         return this.text(["logcat", "-d", "-b", "crash", "-b", "system", "-v", "epoch", "-t", since], { timeoutMs: 15_000 });
     }
 
-    /** The phone's clock, in seconds since 1970. */
-    async deviceSeconds(): Promise<number | undefined> {
-        const n = Number((await this.text(["shell", "date", "+%s"], { timeoutMs: 8000 })).trim());
-        return Number.isFinite(n) && n > 0 ? n : undefined;
-    }
-
     /** The screen density in dpi (160 = one pixel per dp), or undefined when the phone does not say. */
     async densityDpi(): Promise<number | undefined> {
+        // The density in use: a phone running below its native resolution, or a changed "Display size", overrides the factory value.
+        const wm = await this.text(["shell", "wm", "density"], { timeoutMs: 8000 }).catch(() => "");
+        const used = Number((/Override density:\s*(\d+)/.exec(wm) ?? /Physical density:\s*(\d+)/.exec(wm))?.[1]);
+        if (used >= 80 && used <= 1000) return used;
         for (const name of ["ro.sf.lcd_density", "qemu.sf.lcd_density"]) {
             const v = Number((await this.text(["shell", "getprop", name], { timeoutMs: 8000 }).catch(() => "")).trim());
             if (Number.isFinite(v) && v >= 80 && v <= 1000) return v;
@@ -367,8 +373,18 @@ export class Adb {
     }
 
     async install(apkFile: string): Promise<void> {
-        const out = await this.text(["install", "-r", apkFile], { timeoutMs: 180_000 });
-        if (!/Success/i.test(out)) throw new AdbError("failed", "The app file could not be installed on the phone.", out.slice(0, 200));
+        let out: string;
+        try {
+            out = await this.text(["install", "-r", apkFile], { timeoutMs: 180_000 });
+        } catch (e) {
+            // Newer adb exits with an error on a refused install: the reason is in its output.
+            if (!(e instanceof AdbError) || e.code !== "failed") throw e;
+            out = e.detail ?? "";
+        }
+        if (/Success/i.test(out)) return;
+        const code = /\b(INSTALL_(?:PARSE_)?FAILED_[A-Z_]{1,60})\b/.exec(out)?.[1];
+        const hint = code ? INSTALL_HINTS[code] : undefined;
+        throw new AdbError("failed", `The app file could not be installed on the phone${code ? ` (${code})` : ""}.${hint ? ` ${hint}` : ""}`, out.slice(0, 200));
     }
 
     /** Types text through the ADBKeyboard keyboard (any characters): the caller has checked that it is the phone's current keyboard. */

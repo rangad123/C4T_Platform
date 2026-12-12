@@ -93,6 +93,8 @@ function camel(s: string): string {
 
 /** Query parameters that page a list. */
 const PAGING = /^(page|page_?number|page_?size|per_?page|limit|size|cursor|after|before|offset|skip|start)$/i;
+/** A list that documents a paging parameter: a new record may sit on a later page, so its length is no count of the records. */
+export const pagedList = (list: ApiEndpointModel) => (list.spec?.parameters ?? []).some((p) => p.location === "query" && PAGING.test(p.name));
 export const varFor = (resource: string) => `${camel(resource)}Id`;
 const pathParams = (path: string) => [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
 export const trimSlash = (p: string) => p.replace(/\/+$/, "");
@@ -522,7 +524,7 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
         if (list && ids) {
             const v2 = `${v}2`;
             // A paged list may hold the new records on a later page: each is then read by its own address instead (no list check).
-            const paged = (list.spec?.parameters ?? []).some((p) => p.location === "query" && PAGING.test(p.name));
+            const paged = pagedList(list);
             const readIdPath = read && first(okSchemas(read.ep), (s) => idPathIn(s, resource, read.param));
             if (paged && read && readIdPath) {
                 steps.push(...create("b", v2));
@@ -533,7 +535,7 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
             } else if (!paged)
                 steps.push(
                     ...create("b", v2),
-                    req("GET", base, { query: queryFor(list) }, `List ${resource} items`),
+                    req("GET", trimSlash(createPath), { query: queryFor(list) }, `List ${resource} items`),
                     resp("statusClass", "2xx", undefined, "List request succeeds"),
                     { action: "assertResponse", check: "relation", expression: `contains(${ids}, $${v}) and contains(${ids}, $${v2})`, description: `The list holds both new ${resource} records` },
                 );
@@ -542,8 +544,10 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
         if (update && updatePath) {
             used.push(update.ep);
             // An update that documents no body of its own takes the create's fields (a bodiless PUT is refused by any app that validates it).
-            const body = marked(bodyFor(update.ep) ?? bodyFor(creator), "u");
+            // Its reference fields get real ids too, else the app refuses the made-up one and the read-back never runs.
+            const { before, body } = writeBody(bodyFor(update.ep) !== undefined ? update.ep : creator, endpoints, "u");
             steps.push(
+                ...before,
                 req(update.ep.method, updatePath, { query: queryFor(update.ep), ...(body !== undefined ? { body } : {}) }, `Update the created ${resource}`),
                 resp("statusClass", "2xx", undefined, `${resource} is updated`),
             );
@@ -696,8 +700,10 @@ function nestedChains(endpoints: ApiEndpointModel[]): Chain[] {
                 ok = false;
                 break;
             }
+            const write = writeBody(creator, endpoints);
             steps.push(
-                req("POST", creatorPath, { query: queryFor(creator), body: bodyFor(creator), extract: { [v]: idPath } }, `Create a ${resource} and capture its id as {{${v}}}`),
+                ...write.before,
+                req("POST", creatorPath, { query: queryFor(creator), body: write.body, extract: { [v]: idPath } }, `Create a ${resource} and capture its id as {{${v}}}`),
                 resp("statusClass", "2xx", undefined, `${resource} is created`),
             );
             used.push(creator);
@@ -705,8 +711,9 @@ function nestedChains(endpoints: ApiEndpointModel[]): Chain[] {
         }
         if (!ok || used.length < 2) continue;
         const finalPath = fillPath(ep.path, Object.fromEntries(Object.entries(vars).map(([p, name]) => [p, `{{${name}}}`])))!;
-        const body = hasBody(ep.method) ? bodyFor(ep) : undefined;
+        const { before, body } = hasBody(ep.method) ? writeBody(ep, endpoints) : { before: [], body: undefined };
         steps.push(
+            ...before,
             req(ep.method, finalPath, { query: queryFor(ep), ...(body !== undefined ? { body } : {}) }, `${ep.method} the nested resource using the captured ids`),
             resp("statusClass", "2xx", undefined, "Nested request succeeds"),
         );

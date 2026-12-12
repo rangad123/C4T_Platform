@@ -83,6 +83,10 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
             window.__perfLongTasks = [];
             try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__perfLongTasks.push([e.startTime, e.duration]); }).observe({ type: "longtask" }); } catch (e) { /* unsupported */ }
         });
+        // Bytes and requests as the browser fetched them: resource timing reports 0 bytes for another host's file sent without
+        // Timing-Allow-Origin (images on a CDN) and keeps only 250 entries.
+        const sizes = [];
+        p.on("requestfinished", (r) => sizes.push(r.sizes().then((z) => z.responseBodySize + z.responseHeadersSize, () => 0)));
         await p.goto(url, { waitUntil: "load", timeout: 60000 });
         await p.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
         await p.waitForTimeout(800);
@@ -90,7 +94,7 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
         if (state && !ownPageHasSignInForm && (await p.locator("input[type=password]:visible").count()) > 0) {
             throw new Error("The signed-in session was not accepted in a fresh browser (it showed the sign-in form instead of the page), so the speed of the page could not be measured.");
         }
-        return await p.evaluate(() => new Promise((resolve) => {
+        const timings = await p.evaluate(() => new Promise((resolve) => {
             let lcp = 0, cls = 0;
             const o1 = new PerformanceObserver((l) => { for (const e of l.getEntries()) lcp = e.startTime; });
             const o2 = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) cls += e.value; });
@@ -99,7 +103,6 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
             // Buffered entries are delivered asynchronously; give them a moment.
             setTimeout(() => {
                 const nav = performance.getEntriesByType("navigation")[0];
-                const res = performance.getEntriesByType("resource");
                 const fcp = performance.getEntriesByName("first-contentful-paint")[0];
                 // Each long task's time over 50 ms, after the first content is shown (Lighthouse's TBT, up to this moment instead of TTI).
                 const tasks = window.__perfLongTasks;
@@ -111,11 +114,11 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
                     cls: cls,
                     tbt: tbt,
                     load: nav && nav.loadEventEnd > 0 ? nav.loadEventEnd : null,
-                    weight: (nav ? nav.transferSize || 0 : 0) + res.reduce((n, r) => n + (r.transferSize || 0), 0),
-                    requests: res.length + 1,
                 });
             }, 150);
         }));
+        const bytes = await Promise.all(sizes);
+        return Object.assign(timings, { weight: bytes.reduce((n, b) => n + b, 0), requests: bytes.length });
     } finally {
         await p.close().catch(() => undefined);
         if (browser) await ctx.close().catch(() => undefined);

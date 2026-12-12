@@ -199,9 +199,10 @@ describe("objective inputs: what the platform hands to objectives", () => {
         const { pages: maxPages, fieldsPerPage } = OBJECTIVE_INPUT_LIMITS;
         expect(maxPages).toBe(60);
         expect(fieldsPerPage).toBe(40);
-        const fields = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `f${i}`, required: true }));
+        // Each page's fields are its own (the same form on many pages is kept once).
+        const fields = (n: number, page: number) => Array.from({ length: n }, (_, i) => ({ name: `p${page}f${i}`, required: true }));
         const model = AppModelSchema.parse({
-            pages: Array.from({ length: maxPages + 5 }, (_, i) => ({ id: `p${String(i).padStart(3, "0")}`, path: `/p/${i}`, forms: [{ name: "a", fields: fields(i === 0 ? 30 : 1) }, { name: "b", fields: fields(i === 0 ? 25 : 1) }] })),
+            pages: Array.from({ length: maxPages + 5 }, (_, i) => ({ id: `p${String(i).padStart(3, "0")}`, path: `/p/${i}`, forms: [{ name: "a", fields: fields(i === 0 ? 30 : 1, i) }, { name: "b", fields: fields(i === 0 ? 25 : 1, i) }] })),
         });
         const inputs = objectiveInputsOf(model, []);
         expect(inputs.pages).toHaveLength(maxPages);

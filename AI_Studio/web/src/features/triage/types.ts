@@ -191,7 +191,9 @@ export interface Run {
     finishedAt: string | null;
     startedBy: Person | null;
     model: string | null;
-    tokens: { input: number; output: number };
+    /** Left out for people who may not see AI usage (auth/cost-hiding.ts). */
+    inputTokens?: number;
+    outputTokens?: number;
     /** While the run is going: the bugs being worked on, each with its step, and the last problem. Null otherwise. */
     live: { working: { ref: string; title: string; step: "comparing" | "analysing" }[]; problem: string | null } | null;
 }

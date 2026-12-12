@@ -446,6 +446,7 @@ export function registerLocatorRoutes(ctx: RouteCtx): void {
         if (!loc) throw new HttpError(409, "That step does not look for an element.");
         if (refOf(loc) !== undefined) throw new HttpError(409, `That step already uses the shared element '${refOf(loc)}'.`);
         if (!(ELEMENT_KINDS as readonly string[]).includes(t.spec.kind)) throw new HttpError(409, "Only web, mobile and desktop tests have elements to share.");
+        if (loc.within || loc.frame?.length || loc.filter) throw new HttpError(409, "This element is found inside a container or a frame, or by a filter, which a shared element can't keep. It stays as it is.");
         const kind = t.spec.kind as ElementKind;
 
         const same = proposals(t.projectId, 1).find((x) => x.kind === kind && locatorKey(kind, x.locator) === locatorKey(kind, loc));

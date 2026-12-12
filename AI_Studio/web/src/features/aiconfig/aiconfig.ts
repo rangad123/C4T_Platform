@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { api } from "../../api";
-import type { Tone } from "../../lib/labels";
+import { api } from "../../api.js";
+import type { Tone } from "../../lib/labels.js";
+import { RULE_BASED_AGENTS } from "../../../../src/platform/testing-agents/rule-based.js";
 
 /**
  * AI keys (docs/features/ai/ai-keys.md): two kinds only. A personal key belongs to one person, who alone sees and uses it. An organisational
@@ -151,6 +152,15 @@ export function aiReadyOf(a: MyAiAnswer | undefined): boolean | undefined {
 export function aiProblemOf(a: MyAiAnswer | undefined): string {
     if (a?.openServer && !a.openServer.configured) return OPEN_SERVER_NO_KEY;
     return a?.problem ?? NO_AI_KEY;
+}
+
+/**
+ * What an exploration started without a usable AI key does (job-runner.ts): a rule-based agent's run goes on as it is, an unnamed
+ * exploration explores the API only, and any other run needs the key. Narrowing an agent's run to the API is refused (agents.ts applyAgentChoice).
+ */
+export function keylessRun(agentId: string | null | undefined, caseAgent: boolean): "as-is" | "api-only" | "needs-key" {
+    if (agentId && RULE_BASED_AGENTS.has(agentId)) return "as-is";
+    return !agentId && !caseAgent ? "api-only" : "needs-key";
 }
 
 /** Whether the person's AI is ready, for start controls. Until the answer is in, nothing is blocked (the server decides at the click). */

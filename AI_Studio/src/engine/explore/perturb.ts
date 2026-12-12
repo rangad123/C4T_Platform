@@ -129,6 +129,11 @@ export interface PerturbOptions {
 export interface OperatorCheck {
     url?: string;
     values?: string[];
+    /**
+     * The page's address after each recorded step (the test writer's `AuthorOutcome.addresses`, "" where it is not known): a click that
+     * moved the page counts for refresh and back. Absent: only navigate steps move the page.
+     */
+    addresses?: readonly string[];
 }
 
 export type PerturbResult =
@@ -371,12 +376,14 @@ const CANCEL_WORDS = /\b(?:cancel|close|discard|abort|dismiss|never ?mind)\b/i;
  * - as_stated: anything was recorded;
  * - double_submit: the same control clicked twice in a row;
  * - repeat: a run of two or more steps (looks left out) done again right after itself;
- * - refresh: the address last opened is opened again after something was done on it;
- * - back: an address opened before is opened again after a different one;
+ * - refresh: the page's own address is opened again after something was done since the last address was opened;
+ * - back: an address the page was on before is opened again while the page is on a different one;
  * - direct_url: `check.url` is the first address opened, before any other action;
- * - cancel: a click on a control named cancel / close / discard / abort / dismiss, or Escape pressed;
+ * - cancel: a click on a control named cancel / close / discard / abort / dismiss, or Escape pressed, as the last action after an earlier
+ *   one (only checks and a navigate to read the result may follow), so closing a banner on the way does not count;
  * - invalid_input / boundary_input: a value from `check.values` is filled (as written, or as the value its {{repeat.<c>.<n>}} placeholders
  *   render) and then a click or key press follows.
+ * The page's address after each step comes from `check.addresses` where known, else from the navigate steps.
  */
 export function operatorApplied(steps: readonly Step[], op: ObjectiveOperator, check: OperatorCheck = {}): boolean {
     const all = steps.slice(0, MAX_STEPS);
@@ -393,20 +400,21 @@ export function operatorApplied(steps: readonly Step[], op: ObjectiveOperator, c
         }
         case "refresh":
         case "back": {
-            let previous: string | undefined;
-            const seen = new Set<string>();
+            /** Where the page is before the step at hand. */
+            let here: string | undefined;
+            const before = new Set<string>();
             let acted = false;
-            for (const s of all) {
-                if (s.action !== "navigate") {
-                    if (!LOOKS.has(s.action)) acted = true;
-                    continue;
-                }
-                const at = addressOf(s.url);
-                if (op === "refresh" && previous === at && acted) return true;
-                if (op === "back" && previous !== undefined && previous !== at && seen.has(at)) return true;
-                if (previous !== undefined) seen.add(previous);
-                previous = at;
-                acted = false;
+            for (const [i, s] of all.entries()) {
+                if (s.action === "navigate") {
+                    const at = addressOf(s.url);
+                    if (op === "refresh" && here === at && acted) return true;
+                    if (op === "back" && here !== undefined && here !== at && before.has(at)) return true;
+                    acted = false;
+                } else if (!LOOKS.has(s.action)) acted = true;
+                const known = check.addresses?.[i];
+                const after = known ? addressOf(known) : s.action === "navigate" ? addressOf(s.url) : here;
+                if (here !== undefined && after !== here) before.add(here);
+                here = after;
             }
             return false;
         }
@@ -415,11 +423,13 @@ export function operatorApplied(steps: readonly Step[], op: ObjectiveOperator, c
             const first = all.find((s) => !LOOKS.has(s.action));
             return first?.action === "navigate" && addressOf(first.url) === addressOf(check.url);
         }
-        case "cancel":
-            return all.some(
-                (s) =>
-                    (s.action === "click" && CANCEL_WORDS.test(String((s.locator as { value?: unknown }).value ?? ""))) || (s.action === "press" && /^esc(?:ape)?$/i.test(s.key.trim())),
-            );
+        case "cancel": {
+            const at = all.findLastIndex((s) => !LOOKS.has(s.action) && s.action !== "navigate");
+            const last = all[at];
+            const cancels = last?.action === "click" ? CANCEL_WORDS.test(String((last.locator as { value?: unknown }).value ?? "")) : last?.action === "press" && /^esc(?:ape)?$/i.test(last.key.trim());
+            // After a step of the workflow: the opening load counts as one.
+            return cancels === true && all.slice(0, at).some((s) => !LOOKS.has(s.action));
+        }
         case "invalid_input":
         case "boundary_input": {
             const values = new Set(check.values ?? []);

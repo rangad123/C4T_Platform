@@ -2,6 +2,8 @@
  * Fixed / Reproduced given partial, mixed or dirty-account attempts. Real platform, scripted executor.
  */
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,7 +14,9 @@ import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
-import { checkFix, claimFix } from "../../../src/platform/findings/regression-service.js";
+import { checkFix, claimFix, STILL_REPRODUCES } from "../../../src/platform/findings/regression-service.js";
+import { ResetHookStore } from "../../../src/platform/environments/test-data-reset-store.js";
+import { SecretBox } from "../../../src/platform/secrets/secrets.js";
 import { harvestExecutionFindings, type VerifyDeps } from "../../../src/platform/findings/verify-service.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 
@@ -45,9 +49,9 @@ const run = (outcome: "pass" | "fail", note: string, at = 1): ScriptRun => ({
     notes: [note],
 });
 
-async function confirmedFinding(name: string, steps: unknown[] = [{ action: "navigate", url: "/cart" }, check]) {
+async function confirmedFinding(name: string, steps: unknown[] = [{ action: "navigate", url: "/cart" }, check], appUrl = "http://127.0.0.1:5591") {
     const projectId = String(platform.repo.createProject({ name }).id);
-    const appId = platform.repo.createApplication(projectId, "http://127.0.0.1:5591", { ...DEFAULT_JOB_OPTIONS });
+    const appId = platform.repo.createApplication(projectId, appUrl, { ...DEFAULT_JOB_OPTIONS });
     const suiteId = platform.repo.getOrCreateSuite(projectId, "Cart", "cart");
     const spec = TestSpecSchema.parse({ testId: "WEB-001", title: "Cart total", kind: "web", category: "Cart", source: { origin: "browser-agent", requirements: ["R-2"] }, steps });
     const bug = platform.repo.insertTest({ projectId, suiteId, jobId: null, spec, framework: "playwright", validationStatus: "VALIDATED" });
@@ -85,6 +89,39 @@ describe("check the fix", () => {
         const out = await checkFix(platform, s.job, { execute });
         const state = (await store.get(s.projectId, s.findingId))!.state;
         expect(state).not.toBe("fixed");
+    });
+});
+
+describe("check the fix: reset and what counts as still reproducing", () => {
+    it("sends the project's reset request before each attempt, as verification does (verify-5)", async () => {
+        let resets = 0;
+        const server = http.createServer((req, res) => {
+            if (req.method === "POST" && req.url === "/reset") resets++;
+            res.writeHead(200).end();
+        });
+        await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+        try {
+            const app = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            const s = await confirmedFinding("Reset fix shop", undefined, app);
+            new ResetHookStore(platform.repo.db, new SecretBox(platform.config.dataDir, platform.config.SECRET_KEY)).save(s.projectId, "", { enabled: true, method: "POST", url: "/reset", expectedStatus: 200, headers: [] });
+            const asked: number[] = [];
+            const execute: VerifyDeps["execute"] = async (_a, _b, _e, opts) => (asked.push(opts.attempts ?? 1), [run("pass", "")]);
+            await checkFix(platform, s.job, { execute });
+            expect(resets).toBe(3);
+            expect(asked).toEqual([1, 1, 1]);
+        } finally {
+            server.close();
+        }
+    });
+
+    it("attempts that only crashed checked nothing: not checked, never still reproduces (verify-6)", async () => {
+        const s = await confirmedFinding("Crashed fix shop");
+        const crashed: ScriptRun = { ...run("fail", ""), steps: [{ index: 0, title: "1. step", status: "passed" }, { index: 1, title: "2. check", status: "failed", error: "Error: Target page, context or browser has been closed" }] };
+        const out = await checkFix(platform, s.job, { execute: async () => [crashed, crashed, crashed] });
+        expect(out).toMatchObject([{ fixed: false }]);
+        expect(out[0]!.reason).toMatch(/^Fix claimed — not checked: /);
+        expect(out[0]!.reason).not.toContain(STILL_REPRODUCES);
+        expect((await store.get(s.projectId, s.findingId))!.state).toBe("confirmed");
     });
 });
 

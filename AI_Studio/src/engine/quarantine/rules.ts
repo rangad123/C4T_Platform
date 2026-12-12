@@ -93,7 +93,7 @@ export interface FlakyEvidence {
     flakyPasses: number;
 }
 
-export type EligibilityCode = "eligible" | "protected-family" | "consistent-failure" | "not-flaky";
+export type EligibilityCode = "eligible" | "protected-family" | "confirmed-finding" | "consistent-failure" | "not-flaky";
 
 export interface Eligibility {
     eligible: boolean;
@@ -123,13 +123,15 @@ export function autoReason(e: FlakyEvidence): string {
 }
 
 /**
- * Eligible = the platform flags the test as flaky AND it is not a check-family test AND it did not fail every one of its
- * last runs. `recent` are the statuses of the test's latest executions of its current script, oldest to newest.
+ * Eligible = the platform flags the test as flaky AND it is not a check-family test AND it carries no confirmed finding (owner,
+ * 2026-12-11: an intermittent bug verification confirmed is still a bug) AND it did not fail every one of its last runs. `recent` are
+ * the statuses of the test's latest executions of its current script, oldest to newest.
  * Order of the checks is the order of the most useful explanation.
  */
-export function assessEligibility(i: FamilyInput & { evidence: FlakyEvidence | null; recent: readonly string[] }): Eligibility {
+export function assessEligibility(i: FamilyInput & { evidence: FlakyEvidence | null; recent: readonly string[]; confirmedFinding?: boolean }): Eligibility {
     const family = protectedFamily(i);
     if (family) return { eligible: false, code: "protected-family", why: `This is a ${family} check. Its failures are findings about the application, so it cannot be put in quarantine.` };
+    if (i.confirmedFinding) return { eligible: false, code: "confirmed-finding", why: "Its failure is a confirmed bug. Fix the bug or close the finding first; a confirmed bug cannot be put in quarantine." };
     if (isConsistentFailure(i.recent)) return { eligible: false, code: "consistent-failure", why: `It failed on each of its last ${CONSISTENT_RUNS} runs. That is a real problem, not flakiness, so it cannot be put in quarantine.` };
     if (!i.evidence) return { eligible: false, code: "not-flaky", why: "It has not shown a mix of passes and failures on the same script, so it is not flaky. Only unreliable tests can be put in quarantine." };
     return { eligible: true, code: "eligible", why: `It is flaky: ${evidenceText(i.evidence)}.` };

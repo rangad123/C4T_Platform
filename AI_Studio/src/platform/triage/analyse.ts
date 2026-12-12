@@ -16,7 +16,7 @@ import type { AiInput, AiReport, EvidenceRef } from "./evidence.js";
 import { extractFacts, type ReportFacts, type TriageBugText } from "./extract.js";
 import { CONTEXT_MAX, CONTEXT_TEXT_MAX } from "./history-constants.js";
 import type { LiveStep } from "./live.js";
-import { AI_MIN_CONFIDENCE, assessPriority } from "./priority.js";
+import { AI_CRITICAL_CONFIDENCE, AI_MIN_CONFIDENCE, assessPriority } from "./priority.js";
 import { compareVerdicts, scoreDeterministic, stepsFingerprint, type MatchFacts, type MatchSignalName, type Verdict } from "./score.js";
 import { closest } from "./similar.js";
 import { bugRef, type BugStatus, type Category, type MatchKind, type Person, type Priority, type RecommendationKind, type Severity, type TriageOption, type TriageSettings } from "./types.js";
@@ -296,7 +296,7 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
         category: bug.category,
         missingInfo: profile.missingInfo,
         recurrenceCount: input.recurrenceCount ?? 0,
-        aiFlags: (items.impact?.value.flags ?? []).map((f) => ({ flag: f.flag, evidence: [f.evidence] })),
+        aiFlags: items.impact && items.impact.confidence >= AI_CRITICAL_CONFIDENCE ? (items.impact.value.flags ?? []).map((f) => ({ flag: f.flag, evidence: [f.evidence] })) : [],
         aiSeverity: items.severity ? { severity: items.severity.value.severity, confidence: items.severity.confidence } : null,
         aiPriority: items.priority ? { priority: items.priority.value.priority, confidence: items.priority.confidence } : null,
         aiCategory: items.classification ? { category: items.classification.value.category, confidence: items.classification.confidence } : null,

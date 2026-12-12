@@ -8,10 +8,12 @@
  *  - Accessibility: a phone accessibility check test (marker `// phone-check: accessibility`) runs on its own; then the screen it ended on is read
  *    and checked (labels, touch targets, duplicate labels).
  *  - App file: for an app file check test (marker `// phone-check: app-file`), the run's .apk is checked again (app-file.ts).
+ *  - Crash check (marker `// phone-check: crash`): it fails when the crash log could not be read, as it would otherwise pass unchecked.
  *
- * Which test a crash belongs to: the only test of its run when it ran alone (check tests always do); otherwise the tests of that run that did not
- * pass (a crash usually makes the running test fail); when all of them passed, the last one, saying that the test could not be told. A phone that
- * cannot be read (no adb, several phones and none named) never fails a test that does not need it: the run log says what was not checked.
+ * Which test a crash belongs to: the only test of its run when it ran alone (check tests always do), or the one test of that run that did not
+ * pass (a crash usually makes the running test fail). When several did not pass, each runs again on its own; when all of them passed (or the crash
+ * did not happen again), the last one, saying that the test could not be told. A phone that cannot be read (no adb, several phones and none named)
+ * never fails a test that does not need it: the run log says what was not checked.
  */
 import { Adb } from "../device/adb.js";
 import { parseHierarchy } from "../device/uiautomator.js";
@@ -26,6 +28,7 @@ import { clampBudget, formatMs } from "./startup.js";
 import type { AppCrash, StartupMeasure } from "./types.js";
 
 export const NO_PHONE_LINK = "The phone could not be reached through adb on this computer";
+const CRASH_LOG_UNREAD = "The crash check could not read the phone's crash log";
 
 export interface PhoneRunChecks {
     scripts: ScriptInput[];
@@ -68,10 +71,18 @@ export async function withPhoneChecks(o: PhoneRunChecks, runBatch: (scripts: Scr
     const opened = await openRunMonitor(o, pkg);
     const monitor = opened.monitor;
     let watching = false;
+    /** Why crashes could not be read in this run: a crash check test cannot pass then. */
+    let crashLogProblem: string | undefined;
     if (monitor) {
         watching = await monitor.start();
-        if (!watching) log(LOG_UNREADABLE);
-    } else log(`Crashes and freezes are not checked in this run. ${opened.why ?? NO_PHONE_LINK}.`);
+        if (!watching) {
+            log(LOG_UNREADABLE);
+            crashLogProblem = `${CRASH_LOG_UNREAD}.`;
+        }
+    } else {
+        log(`Crashes and freezes are not checked in this run. ${opened.why ?? NO_PHONE_LINK}.`);
+        crashLogProblem = `${CRASH_LOG_UNREAD}: ${opened.why ?? NO_PHONE_LINK}.`;
+    }
 
     // Start-up time: measured once, before the tests, when a start-up check is among them.
     let startup: { measure?: StartupMeasure; problem?: string } | undefined;
@@ -84,33 +95,59 @@ export async function withPhoneChecks(o: PhoneRunChecks, runBatch: (scripts: Scr
     const alone = o.scripts.filter((s) => checks.get(s.testId)!.accessibility);
     const results = new Map<string, ScriptRun>();
 
-    const attribute = (batch: ScriptInput[], runs: ScriptRun[], crashes: AppCrash[]) => {
-        if (!crashes.length) return runs;
+    /** Puts a crash on one test: the only one of its run, else the one that did not pass, else (`unsure`) the last that did not pass or the last. */
+    const attribute = (runs: ScriptRun[], crashes: AppCrash[], unsure: string) => {
         const out = [...runs];
         const notPassed = out.map((r, i) => (r.status !== "passed" ? i : -1)).filter((i) => i >= 0);
-        const targets = batch.length === 1 ? [0] : notPassed.length ? notPassed : [out.length - 1];
-        const unsure = batch.length > 1 && notPassed.length === 0;
+        const sure = out.length === 1 || notPassed.length === 1;
+        const i = out.length === 1 ? 0 : (notPassed.at(-1) ?? out.length - 1);
         const first = crashes[0]!;
         const more = crashes.length > 1 ? `\n(${crashes.length - 1} more crash${crashes.length > 2 ? "es" : ""} or freeze${crashes.length > 2 ? "s" : ""} logged in the same run.)` : "";
-        for (const i of targets) {
-            const r = out[i]!;
-            const where = r.status !== "passed" && r.failedStepIndex >= 0 ? `while step ${r.failedStepIndex + 1} ran` : undefined;
-            const text = crashReason(first, {
-                seenWhile: unsure ? `Logged by the phone while ${batch.length} tests ran one after another; it could not be told which one, so it is reported on the last.` : "Logged by the phone while this test ran.",
-                ...(where ? { where } : {}),
-            });
-            out[i] = { ...failWith(r, `${text}${more}`), ...(r.status === "passed" ? { failedStepIndex: -1 } : {}) };
-        }
+        const r = out[i]!;
+        const where = r.status !== "passed" && r.failedStepIndex >= 0 ? `while step ${r.failedStepIndex + 1} ran` : undefined;
+        const text = crashReason(first, { seenWhile: sure ? "Logged by the phone while this test ran." : unsure, ...(where ? { where } : {}) });
+        // The test's own error is kept under the crash: it may be a separate problem.
+        out[i] = { ...failWith(r, `${text}${more}${r.error ? `\nThe test's own error: ${r.error}` : ""}`), ...(r.status === "passed" ? { failedStepIndex: -1 } : {}) };
         log(`The app ${first.kind === "anr" ? "stopped responding" : "crashed"} during the run: ${first.exception}`);
         return out;
     };
 
-    const runAndWatch = async (batch: ScriptInput[], after?: (runs: ScriptRun[]) => Promise<ScriptRun[]>) => {
+    /** Reads the crash log after a run; a log that cannot be read is remembered for the crash checks. */
+    const readCrashes = async () => {
+        if (!watching || !monitor) return [];
+        const found = await monitor.crashes();
+        if (monitor.unavailable) crashLogProblem ??= `${CRASH_LOG_UNREAD}.`;
+        return found;
+    };
+
+    /** Runs a batch and puts a logged crash on the test that caused it. Returns how many crashes were logged. */
+    const runAndWatch = async (batch: ScriptInput[], after?: (runs: ScriptRun[]) => Promise<ScriptRun[]>): Promise<number> => {
         let runs = await runBatch(batch);
         if (after) runs = await after(runs);
-        const crashes = watching && monitor ? await monitor.crashes() : [];
-        runs = attribute(batch, runs, crashes);
+        const crashes = await readCrashes();
         runs.forEach((r) => results.set(r.testId, r));
+        if (!crashes.length) return 0;
+        const failed = batch.filter((s) => results.get(s.testId)?.status !== "passed");
+        if (batch.length === 1 || failed.length <= 1) {
+            attribute(runs, crashes, `Logged by the phone while ${batch.length} tests ran one after another; it could not be told which one, so it is reported on the last.`).forEach((r) => results.set(r.testId, r));
+            return crashes.length;
+        }
+        // Several tests failed: each runs again on its own, so the crash lands only on the test that causes it and the others keep their own error.
+        let again = 0;
+        for (const s of failed) {
+            if (o.signal?.aborted) break;
+            const first = results.get(s.testId)!;
+            again += await runAndWatch([s]);
+            // A pass alone does not erase the first failure: it may be an intermittent bug of its own.
+            const alone = results.get(s.testId)!;
+            const why = first.error?.split("\n")[0]?.trim() || first.status;
+            if (alone.status === "passed") results.set(s.testId, { ...alone, notes: [...(alone.notes ?? []), `It failed in the run where the app crashed (${why}) and passed when run alone.`] });
+        }
+        if (!again && !o.signal?.aborted) {
+            const reruns = failed.map((s) => results.get(s.testId)!);
+            attribute(reruns, crashes, `Logged by the phone while ${batch.length} tests ran one after another; it did not happen again when the ${failed.length} failed tests ran on their own, so it is reported on the last of them.`).forEach((r) => results.set(r.testId, r));
+        }
+        return crashes.length;
     };
 
     if (plain.length) await runAndWatch(plain);
@@ -123,6 +160,11 @@ export async function withPhoneChecks(o: PhoneRunChecks, runBatch: (scripts: Scr
         });
     }
 
+    // Crash checks: a pass proves nothing when the crash log could not be read.
+    for (const s of o.scripts) {
+        const r = results.get(s.testId);
+        if (crashLogProblem && checks.get(s.testId)!.crash && r?.status === "passed") results.set(s.testId, failWith(r, crashLogProblem));
+    }
     // Start-up checks: the measurement decides, on a test that otherwise passed.
     for (const s of o.scripts) {
         const c = checks.get(s.testId)!;

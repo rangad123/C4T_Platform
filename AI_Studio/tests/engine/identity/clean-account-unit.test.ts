@@ -52,6 +52,17 @@ describe("cleanReplayPlan", () => {
     });
 });
 
+describe("an API test that sends the project's token or sign-in (verify-3, owner item 3)", () => {
+    const api = (auth?: "default" | "none") => [{ action: "request", method: "GET", path: "/api/cart", ...(auth ? { auth } : {}) } as Step];
+    it("acts as the project's test account and says so, never 'signed out'", () => {
+        for (const steps of [api("default"), api()])
+            expect(cleanReplayPlan({ ...base, steps })).toEqual({ register: false, clean: true, why: "as the project's test account (its API requests send the project's token or sign-in)", testAccount: true });
+    });
+    it("one that sends no credentials stays signed out", () => {
+        expect(cleanReplayPlan({ ...base, steps: api("none") })).toEqual({ register: false, clean: true, why: "signed out in a fresh browser" });
+    });
+});
+
 describe("signupPathOf", () => {
     const model = (auth: Partial<AppModel["authentication"]>, pages: Array<{ path: string; type: string }>) => ({ authentication: { required: true, mechanisms: [], loggedIn: true, ...auth }, pages }) as unknown as AppModel;
     it("takes the model's sign-up path, else the first page the crawl classed as registration (the bench model has only the page)", () => {

@@ -24,7 +24,7 @@ import { projectCoverage } from "../selection/facts.js";
 import { previewSelection, readChanges, RECOMMENDATION_NOTE } from "../selection/preview.js";
 import { SuiteStore } from "../runs/suite-store.js";
 import { pastFindings } from "./past.js";
-import { attemptsSetting, VERIFY_BUDGET, withinBudget } from "../../engine/findings/reproduce.js";
+import { attemptsSetting, resetHookProblem, VERIFY_BUDGET, withinBudget } from "../../engine/findings/reproduce.js";
 import { attemptsOn, verifyDepsOf, type VerifyDeps, type VerifyTest } from "./verify-service.js";
 
 /** States a fix is checked from: a bug a person or the engine stands behind. */
@@ -44,18 +44,21 @@ export function fixReferences(text: string): string[] {
 /** The issue address is one of this repository's issues (GitHub numbers issues per repository). */
 const sameRepo = (url: string, repo: { owner: string; repo: string }) => url.toLowerCase().includes(`/${repo.owner}/${repo.repo}/issues/`.toLowerCase());
 
-/** The findings a text links a fix to: those whose test carries a GitHub issue it names (with the issue's group mates), in a fixable state. */
+/**
+ * The findings a text links a fix to: the finding each GitHub issue it names was filed for (a test-level link: every finding of its test),
+ * with their group mates, in a fixable state.
+ */
 export async function findingsFixedBy(p: Platform, projectId: string, text: string, repo?: { owner: string; repo: string }): Promise<CandidateFindingRecord[]> {
     const refs = fixReferences(text);
     if (!refs.length) return [];
-    const links = p.db.all<{ test_case_id: string; url: string }>(
-        `SELECT l.test_case_id, l.url FROM issue_links l JOIN test_cases t ON t.id = l.test_case_id WHERE t.project_id = ? AND l.provider = 'github' AND l.external_id IN (${refs.map(() => "?").join(",")})`,
+    const links = p.db.all<{ test_case_id: string; finding_id: string | null; url: string }>(
+        `SELECT l.test_case_id, l.finding_id, l.url FROM issue_links l JOIN test_cases t ON t.id = l.test_case_id WHERE t.project_id = ? AND l.provider = 'github' AND l.external_id IN (${refs.map(() => "?").join(",")})`,
         projectId,
         ...refs,
     );
-    const tests = new Set(links.filter((l) => !repo || sameRepo(l.url, repo)).map((l) => l.test_case_id));
+    const ours = links.filter((l) => !repo || sameRepo(l.url, repo));
     const all = await new CandidateFindingStore(p.sql).inStates(projectId, FINDING_STATES);
-    const named = all.filter((f) => f.testId && tests.has(f.testId));
+    const named = all.filter((f) => ours.some((l) => (l.finding_id ? l.finding_id === f.id : f.testId === l.test_case_id)));
     const groups = new Set(named.map((f) => f.groupId).filter(Boolean));
     return all.filter((f) => (named.includes(f) || (f.groupId && groups.has(f.groupId))) && FIX_STATES.includes(f.state));
 }
@@ -108,11 +111,15 @@ export interface FixOutcome {
 }
 
 /** A verification job with a fix check: each finding's test runs again; Fixed only when every attempt passes. */
-export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDeps["execute"]; signal?: AbortSignal; ranOn?: string; emit?: VerifyDeps["emit"] }): Promise<FixOutcome[]> {
+export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDeps["execute"]; signal?: AbortSignal; ranOn?: string; emit?: VerifyDeps["emit"]; savedSignIn?: boolean }): Promise<FixOutcome[]> {
     const claim = job.options.fixCheck;
     if (!claim) return [];
     const store = new CandidateFindingStore(p.sql);
-    const deps = verifyDepsOf(p, job, { execute: o.execute, ...(o.ranOn ? { ranOn: o.ranOn } : {}), ...(o.emit ? { emit: o.emit } : {}) });
+    const deps = { ...verifyDepsOf(p, job, { execute: o.execute, ...(o.ranOn ? { ranOn: o.ranOn } : {}), ...(o.emit ? { emit: o.emit } : {}) }), savedSignIn: o.savedSignIn === true };
+    // As verification: the project's reset request before each attempt, when its address is allowed (else none, and the job says why).
+    const resetWhy = deps.reset ? resetHookProblem(deps.reset.hook, deps.appUrl) : undefined;
+    if (resetWhy) deps.emit(`The fix check does not reset the application: ${resetWhy}`, "warn");
+    const reset = resetWhy ? undefined : deps.reset;
     const signal = o.signal ?? new AbortController().signal;
     const on = claim.headSha ? `on the build of ${claim.headSha.slice(0, 7)}` : "on the application as it is now";
     const out: FixOutcome[] = [];
@@ -133,16 +140,17 @@ export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDep
     const run = await withinBudget(ready, async ({ f, test }, each): Promise<void> => {
         let r: Awaited<ReturnType<typeof attemptsOn>>;
         try {
-            r = await attemptsOn(deps, f, test, each, asked);
+            r = await attemptsOn(deps, f, test, each, asked, reset);
         } catch (e) {
             if (each.aborted) throw e;
             return void (await note(f, `Fix claimed — not checked: ${redactText(e instanceof Error ? e.message.split("\n")[0]! : String(e), 600)}`));
         }
         const n = r.tried.length;
-        const failed = r.tried.filter((a) => a.outcome !== "passed").length;
-        if (n === 0 || failed > 0) {
-            return void (await note(f, n === 0 ? `Fix claimed — not checked: no attempt ran ${on}.` : `${STILL_REPRODUCES}: it failed in ${failed} of ${n} attempts ${on} (${claim.source}). ${r.verdict.reason}`));
-        }
+        if (n === 0) return void (await note(f, `Fix claimed — not checked: no attempt ran ${on}.`));
+        // Still reproduces only when an attempt failed on the application's answer; a crash, a skip or the test's own step checked nothing.
+        const appFailed = r.verdict.classification.reproduced.same;
+        if (appFailed > 0) return void (await note(f, `${STILL_REPRODUCES}: it failed the same way in ${appFailed} of ${n} attempts ${on} (${claim.source}). ${r.verdict.reason}`));
+        if (r.tried.some((a) => a.outcome !== "passed")) return void (await note(f, `Fix claimed — not checked: ${r.verdict.reason}`));
         // Never assumed fixed: every asked attempt ran, on clean state (leftovers on the shared account can make a pass as well as a failure).
         if (n < asked) return void (await note(f, `Fix claimed — not checked: only ${n} of ${asked} attempts ran ${on}.`));
         if (!r.account.clean) return void (await note(f, `Fix claimed — not checked on clean state: it passed in ${n} of ${n} attempts, but ${r.account.note}.`));

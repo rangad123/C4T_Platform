@@ -92,7 +92,9 @@ const clip = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").tr
 /** Per-test results of one job, from the executions it recorded and the tests' resulting status. */
 export function collectResults(repo: Repo, job: JobRow, gate: QuarantineGate = NO_GATE): TestResult[] {
     const mode = job.options.mode ?? "generate";
-    const execs = repo.db.all<Row>("SELECT test_case_id, attempt, status, script_id FROM test_executions WHERE job_id = ? ORDER BY test_case_id, COALESCE(finished_at, started_at), attempt", job.id);
+    // Extra-browser and environment rows share the job id; only the rows of the job's own kind are its results (as run-view.ts).
+    const rowsOfJob = mode === "environment" ? "environment IS NOT NULL" : mode === "variants" ? "variant IS NOT NULL" : "variant IS NULL AND environment IS NULL";
+    const execs = repo.db.all<Row>(`SELECT test_case_id, attempt, status, script_id FROM test_executions WHERE job_id = ? AND ${rowsOfJob} ORDER BY test_case_id, COALESCE(finished_at, started_at), attempt`, job.id);
     const byTest = new Map<string, Row[]>();
     for (const e of execs) (byTest.get(e.test_case_id) ?? byTest.set(e.test_case_id, []).get(e.test_case_id)!).push(e);
 

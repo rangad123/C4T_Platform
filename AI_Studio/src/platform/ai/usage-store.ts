@@ -393,9 +393,9 @@ export class UsageStore {
      * Is AI work for this project already barred for the rest of the month? (Used by schedules, which must not create jobs that
      * cannot run.) Only the monthly caps count here; a per-job cap never bars a whole job from starting.
      */
-    monthlyBlock(projectId: string, now: number = this.clock()): CapHit | null {
+    monthlyBlock(projectId: string, now: number = this.clock(), billing?: UsageBilling): CapHit | null {
         const month = monthOf(now);
-        const { caps, warnPercent } = this.capsFor(projectId);
+        const { caps, warnPercent } = this.capsFor(projectId, billing);
         const used: Used = { job: 0, project: this.monthTokens(month, projectId), month: this.monthTokens(month) };
         const d = decideBudget(used, { project: caps.project, month: caps.month }, { warnPercent });
         return d.blocked ?? null;
@@ -450,10 +450,10 @@ export function meterFor(repo: { db: Db; addEvent(jobId: string, e: EngineEvent)
 
 /**
  * The plain reason a run that needs the AI model should not start, or null when it may. Only the monthly limits bar a whole run
- * (a per-job limit only bounds one job), and runs that only re-run existing tests never ask.
+ * (a per-job limit only bounds one job), and runs that only re-run existing tests never ask. `billing`: who pays (capsFor).
  */
-export function aiSkipReason(store: UsageStore, projectId: string): string | null {
-    const hit = store.monthlyBlock(projectId);
+export function aiSkipReason(store: UsageStore, projectId: string, billing?: UsageBilling): string | null {
+    const hit = store.monthlyBlock(projectId, undefined, billing);
     if (!hit) return null;
     const scope = hit.cap === "project" ? "this project" : "this month";
     return `Skipped: the AI token limit for ${scope} was reached, so a new analysis could not run. Raise the limit in Settings or wait until next month. Runs that only re-run existing tests are not affected.`;

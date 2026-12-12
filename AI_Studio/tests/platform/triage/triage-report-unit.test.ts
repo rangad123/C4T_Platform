@@ -105,6 +105,10 @@ describe("the triage report workbook", () => {
         const st = "Bugs added in this period, by status";
         expect([cell(rows, st, "Verified"), cell(rows, st, "Reopened"), cell(rows, st, "New"), cell(rows, st, "In review"), cell(rows, st, "Duplicate")]).toEqual(["1", "1", "1", "1", "0"]);
 
+        // The dashboard's tiles: b2 is critical (not counted under its priority), b3 low, b5 awaits approval; b4 is a duplicate.
+        const now = "Now, as on the dashboard";
+        expect(["Total bugs", "Critical (fix immediately)", "High priority", "Medium priority", "Low priority", "Possible duplicates", "Awaiting approval"].map((l) => cell(rows, now, l))).toEqual(["4", "1", "0", "0", "1", "0", "1"]);
+
         // Open now: b2, b3, b5 (verified and duplicate are done).
         expect([cell(rows, "Open bugs by priority", "P0"), cell(rows, "Open bugs by priority", "P1"), cell(rows, "Open bugs by priority", "P3"), cell(rows, "Open bugs by priority", "Not set")]).toEqual(["1", "0", "1", "1"]);
         expect([cell(rows, "Open bugs by severity", "Critical"), cell(rows, "Open bugs by severity", "High"), cell(rows, "Open bugs by severity", "Low")]).toEqual(["1", "0", "1"]);
@@ -135,5 +139,17 @@ describe("the triage report workbook", () => {
         }
         expect((await download("?days=366")).status).toBe(200);
         expect((await app.inject({ method: "GET", url: `/api/projects/${testingPid}/triage/report.xlsx` })).statusCode).toBe(404);
+    });
+
+    it("a retest sent again before a result is its own line, so the retest lines add up to the retests sent", async () => {
+        const made = await app.inject({ method: "POST", url: "/api/projects", payload: { name: "Resent", projectType: "triage" } });
+        const id = JSON.parse(made.body).id as string;
+        platform.db.run("INSERT INTO triage_bugs (id, project_id, number, source, title, content_hash, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)", "r1", id, 1, "manual", "Bug 1", "h", "verified", ago(5), ago(5));
+        for (const [n, action, daysAgo] of [[1, "SEND_RETEST", 4], [2, "SEND_RETEST", 3], [3, "VERIFY", 2]] as const)
+            platform.db.run("INSERT INTO triage_decisions (id, project_id, bug_id, action, created_at) VALUES (?,?,?,?,?)", `r1-${n}`, id, "r1", action, ago(daysAgo));
+        const res = await app.inject({ method: "GET", url: `/api/projects/${id}/triage/report.xlsx` });
+        const rows = readSheet(res.rawPayload, "Bug triage report");
+        const lines = ["Retests sent", "Passed", "Reopened", "Waiting for a result", "Sent again before a result"].map((l) => cell(rows, "Retesting", l));
+        expect(lines).toEqual(["2", "1", "0", "0", "1"]);
     });
 });

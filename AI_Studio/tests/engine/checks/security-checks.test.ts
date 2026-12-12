@@ -206,13 +206,13 @@ describe("check helper on synthetic responses", () => {
         expect(await message("cookieFlags", [{ ...toLogin, setCookies: ["sid=1; Path=/; HttpOnly; SameSite=Lax"] }])).toBeUndefined();
     });
 
-    it("corsPolicy: wildcard / echoed origin with credentials is high, an echoed origin alone medium, a plain wildcard is fine", async () => {
+    it("corsPolicy: echoed origin with credentials is high, an echoed origin alone low, a wildcard with credentials info (browsers refuse it), a plain wildcard is fine", async () => {
         const sent = { origin: "https://untrusted-origin.example" };
         const cors = (headers: Record<string, string>) => message("corsPolicy", [call({ url: "http://shop.example/api/x", sent, headers })]);
-        expect(await cors({ "access-control-allow-origin": "*", "access-control-allow-credentials": "true" })).toContain("- [high] /api/x allows any website to send logged-in requests");
+        expect(await cors({ "access-control-allow-origin": "*", "access-control-allow-credentials": "true" })).toContain("- [info] /api/x sends Allow-Origin * together with Allow-Credentials");
         expect(await cors({ "access-control-allow-origin": sent.origin, "access-control-allow-credentials": "true" })).toContain("- [high] /api/x echoes back any Origin and allows credentials");
         expect(await cors({ "access-control-allow-origin": "null", "access-control-allow-credentials": "true" })).toContain("'null' origin");
-        expect(await cors({ "access-control-allow-origin": sent.origin })).toContain("- [medium] /api/x echoes back any Origin");
+        expect(await cors({ "access-control-allow-origin": sent.origin })).toContain("- [low] /api/x echoes back any Origin");
         expect(await cors({ "access-control-allow-origin": "*" })).toBeUndefined();
         expect(await cors({ "access-control-allow-origin": "https://app.shop.example", "access-control-allow-credentials": "true" })).toBeUndefined();
         // a response to a request that carried no probe Origin says nothing about CORS

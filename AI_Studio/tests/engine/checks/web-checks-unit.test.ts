@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { describeStep, StepSchema, TestSpecSchema, type TestSpec } from "../../../src/engine/spec/schema.js";
 import { desktopSpecIssues } from "../../../src/engine/desktop/spec.js";
-import { ariaTemplate, classPattern, newerPlaywrightNeeded, numberIn, urlPatternRegex, webOnlyProblem, webRequestProblems, WEB_REQUEST_RULE } from "../../../src/engine/web/checks.js";
+import { ariaTemplate, classPattern, newerPlaywrightNeeded, numberIn, PAGE_END, urlPatternRegex, webOnlyProblem, webRequestProblems, WEB_REQUEST_RULE } from "../../../src/engine/web/checks.js";
 import { locatorCall } from "../../../src/engine/generators/render-utils.js";
 
 const BASE = "https://shop.example.test";
@@ -192,6 +192,9 @@ describe("ARIA snapshot templates", () => {
         expect(urlPatternRegex("/orders/*").test("https://x.test/orders/12")).toBe(true);
         expect(urlPatternRegex("/orders/*").test("https://x.test/orders/12/edit")).toBe(false);
         expect(urlPatternRegex("**/edit").test("https://x.test/orders/12/edit")).toBe(true);
+        // A page's own end: only "/", "?…" or "#…" after the path.
+        for (const at of ["/admin", "/admin/", "/admin?x=1", "/admin/?x=1", "/admin#a"]) expect(urlPatternRegex(`/admin${PAGE_END}`).test(`https://x.test${at}`), at).toBe(true);
+        for (const at of ["/admin/login/?next=/admin/", "/adminx", "/admin/users"]) expect(urlPatternRegex(`/admin${PAGE_END}`).test(`https://x.test${at}`), at).toBe(false);
         expect(classPattern("big").test("btn big")).toBe(true);
         expect(classPattern("big").test("bigger")).toBe(false);
     });

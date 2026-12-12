@@ -205,10 +205,29 @@ async function readElement(page: Page, locator: Locator | undefined, data: Runti
                 formMethod: form?.getAttribute("method") ?? "",
                 formHasPassword: Boolean(form?.querySelector("input[type=password]")),
                 formIsSearch: Boolean(form?.matches("[role=search]") || form?.querySelector("input[type=search]") || e.closest("[role=search]")),
+                formSubmitText: Array.from(form?.querySelectorAll("button:not([type]), button[type=submit], input[type=submit]") ?? [])
+                    .map((b) => (b as HTMLInputElement).value || (b as HTMLElement).innerText || "")
+                    .join(" ")
+                    .slice(0, 200),
                 facts: { tag, type, autocomplete: attr("autocomplete") ?? "", name: attr("name") ?? "", id: attr("id") ?? "", ariaLabel: attr("aria-label") ?? "", placeholder: attr("placeholder") ?? "" },
             };
         }, undefined, { timeout: 1_500 })
         .catch(() => undefined);
+}
+
+/**
+ * Is `address` on the application's own site: the same host and port as `baseUrl`, by the same scheme, or by https for an http base (a site
+ * that sends http to https is still the site; the browser session allows the same host either way, discovery/browser.ts). An https base
+ * never counts plain http as its own. An address that cannot be read is not the own site.
+ */
+export function sameSite(baseUrl: string, address: string): boolean {
+    try {
+        const base = new URL(baseUrl);
+        const u = new URL(address);
+        return u.host === base.host && (u.protocol === base.protocol || (base.protocol === "http:" && u.protocol === "https:"));
+    } catch {
+        return false;
+    }
 }
 
 export function pursueObjective(input: ObjectiveInput): Promise<ObjectiveOutcome> {
@@ -217,7 +236,6 @@ export function pursueObjective(input: ObjectiveInput): Promise<ObjectiveOutcome
 
 async function pursue(input: ObjectiveInput): Promise<ObjectiveOutcome> {
     const { ctx, browser, baseUrl, limits, watch, credentials } = input;
-    const ownOrigin = new URL(baseUrl).origin;
     const fence = fenceFor(randomBytes(9).toString("hex"));
     const usage: Usage = { inputTokens: 0, outputTokens: 0 };
     const usedTokens = () => usage.inputTokens + usage.outputTokens;
@@ -301,7 +319,7 @@ async function pursue(input: ObjectiveInput): Promise<ObjectiveOutcome> {
             const decided = decideFill(step.value, field ? secretKindOfField(field.facts) : "");
             if (!decided.ok) return decided.error;
             // The field's own document counts, not only the page: a frame from another site inside the page is another site.
-            if (decided.slot && (new URL(page.url()).origin !== ownOrigin || field?.origin !== ownOrigin)) return `${CREDENTIAL_ORIGIN_RULE}: ${field ? "this field is on another site" : "the field could not be read"}, so nothing was typed.`;
+            if (decided.slot && (!sameSite(baseUrl, page.url()) || !field || !sameSite(baseUrl, field.origin))) return `${CREDENTIAL_ORIGIN_RULE}: ${field ? "this field is on another site" : "the field could not be read"}, so nothing was typed.`;
             if (decided.slot === "totp") {
                 // The code that is typed now shows in the field: it is hidden like any other secret.
                 const code = data["credentials.totp"];
@@ -314,7 +332,7 @@ async function pursue(input: ObjectiveInput): Promise<ObjectiveOutcome> {
             if (placeholderCanMoveAddress(step.url)) return `${RUN_ADDRESS_RULE}: a {{placeholder}} must come after the site's address.`;
             try {
                 const finished = await checkedAddress(interpolate(step.url, data), baseUrl);
-                if (new URL(finished).origin !== ownOrigin) return `${RUN_ADDRESS_RULE}: an agent run stays on the application's own site.`;
+                if (!sameSite(baseUrl, finished)) return `${RUN_ADDRESS_RULE}: an agent run stays on the application's own site.`;
             } catch (e) {
                 return line(e instanceof Error ? e.message : String(e));
             }
@@ -358,11 +376,7 @@ async function pursue(input: ObjectiveInput): Promise<ObjectiveOutcome> {
     const leftOwnSite = (): string | undefined => {
         const u = page.url();
         if (u === "about:blank") return undefined;
-        try {
-            if (new URL(u).origin === ownOrigin) return undefined;
-        } catch {
-            // an address that cannot be read is not the own site
-        }
+        if (sameSite(baseUrl, u)) return undefined;
         return `The page left the application's own site (it is now on ${line(safeAddress(u) || "an address that cannot be shown", 200)}), so the run stopped.`;
     };
 

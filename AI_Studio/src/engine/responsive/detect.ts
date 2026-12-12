@@ -52,6 +52,18 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
     const vh = window.innerHeight;
     const TOL = 1;
     const [cs] = [(el: Element) => getComputedStyle(el)];
+    const clipsX = [doc, document.body].some((e) => /hidden|clip/.test(cs(e).overflowX));
+    const all = Array.from(document.body.querySelectorAll("*")).filter((e) => !/^(script|style|noscript|template|br|head|meta|link)$/i.test(e.tagName));
+    // Boxes placed wholly off the screen on purpose: a skip link's left:-9999px until it is focused (MM-LIVE B5), a closed off-canvas
+    // drawer parked past the right or bottom edge. They and everything in them are hidden, not cut off. An absolute box past the right
+    // edge of a page that scrolls sideways is reachable, and stays for detector 1.
+    const parked = all.filter((el) => {
+        const p = cs(el).position;
+        if (p !== "fixed" && p !== "absolute") return false;
+        const r = el.getBoundingClientRect();
+        if (p === "fixed") return r.right <= 0 || r.bottom <= 0 || r.left >= cw || r.top >= vh;
+        return r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0 || (clipsX && r.left + window.scrollX >= cw);
+    });
 
     const [visible] = [(el: Element): boolean => {
         if (!(el as HTMLElement).checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true })) return false;
@@ -60,27 +72,28 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
         if (r.width <= 1 || r.height <= 1) return false; // screen-reader-only
         const s = cs(el);
         if (/inset\(50%\)/.test(s.clipPath) || s.clip === "rect(0px, 0px, 0px, 0px)") return false;
-        // Placed wholly off the screen on purpose until it is focused (a skip link's left:-9999px): hidden, not cut off (MM-LIVE B5).
-        if (/absolute|fixed/.test(s.position) && (r.right + (s.position === "fixed" ? 0 : window.scrollX) <= 0 || r.bottom + (s.position === "fixed" ? 0 : window.scrollY) <= 0)) return false;
+        if (parked.some((p) => p.contains(el))) return false;
         return true;
     }];
+    /** A selector that matches `el` alone, so the outline, the picture and the reported selector all point at the culprit. */
     const [selectorOf] = [(el: Element): string => {
         if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) return `#${el.id}`;
         const tid = el.getAttribute("data-testid");
-        if (tid) return `[data-testid="${tid}"]`;
+        if (tid && document.querySelectorAll(`[data-testid="${CSS.escape(tid)}"]`).length === 1) return `[data-testid="${CSS.escape(tid)}"]`;
         const parts: string[] = [];
         let cur: Element | null = el;
-        while (cur && cur !== document.body && parts.length < 5) {
+        while (cur && cur !== document.body) {
             if (cur.id && /^[A-Za-z][\w-]*$/.test(cur.id)) {
                 parts.unshift(`#${cur.id}`);
-                break;
+                return parts.join(" > ");
             }
             const tag = cur.tagName.toLowerCase();
             const sib = cur.parentElement ? Array.from(cur.parentElement.children).filter((c) => c.tagName === cur!.tagName) : [];
             parts.unshift(sib.length > 1 ? `${tag}:nth-of-type(${sib.indexOf(cur) + 1})` : tag);
             cur = cur.parentElement;
+            if (document.querySelectorAll(parts.join(" > ")).length === 1) return parts.join(" > ");
         }
-        return parts.join(" > ");
+        return `body > ${parts.join(" > ")}`;
     }];
     const [nameOf] = [(el: Element): string => {
         const t = (el.getAttribute("aria-label") || (el as HTMLElement).innerText || el.getAttribute("alt") || el.getAttribute("placeholder") || el.getAttribute("name") || "").replace(/\s+/g, " ").trim();
@@ -92,7 +105,6 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
         return null;
     }];
     const [outermost] = [(els: Element[]) => els.filter((e) => !els.some((o) => o !== e && o.contains(e)))];
-    const all = Array.from(document.body.querySelectorAll("*")).filter((e) => !/^(script|style|noscript|template|br|head|meta|link)$/i.test(e.tagName));
     const shown = all.filter(visible);
     const [offX] = [(r: DOMRect, tol: number) => r.right > cw + tol || r.left < -tol];
     const [hasText] = [(el: Element) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0)];
@@ -107,7 +119,7 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
     if (doc.scrollWidth > cw + TOL) {
         window.scrollTo(100000, sy);
         // A phone-class browser may shrink a too-wide page instead of scrolling it: wider than the screen and not clipped is overflow too.
-        scrolls = window.scrollX > 0 || ![doc, document.body].some((e) => /hidden|clip/.test(cs(e).overflowX));
+        scrolls = window.scrollX > 0 || !clipsX;
         window.scrollTo(sx, sy);
     }
     const sticking = shown.filter((e) => offX(e.getBoundingClientRect(), TOL) && !xContainer(e));
@@ -181,7 +193,8 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
             const r = e.getBoundingClientRect();
             const top = Math.max(0, r.top);
             const bottom = Math.min(vh, r.bottom);
-            if (bottom - top < 4 || r.right <= 0 || r.left >= cw) continue;
+            // A narrow box (a side navigation, a share bar) leaves the content beside it in view: only bars across most of the width count.
+            if (bottom - top < 4 || Math.min(cw, r.right) - Math.max(0, r.left) < cw * 0.5) continue;
             if (cs(e).position === "sticky" && r.top > parseFloat(cs(e).top || "0") + 2) continue; // not stuck yet
             spans.push([top, bottom]);
             els.push(e);
@@ -233,7 +246,8 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
                 const natural = e.naturalWidth / e.naturalHeight;
                 const err = Math.abs(r.width / r.height - natural) / natural;
                 if (err > 0.05) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "medium", confidence: "high", detail: `${nameOf(e)} is drawn ${Math.round(r.width)}×${Math.round(r.height)}, ${Math.round(err * 100)}% off its own ${e.naturalWidth}×${e.naturalHeight} shape, so it looks stretched or squashed.` });
-                else if (r.width * devicePixelRatio > e.naturalWidth * 1.5 && r.width >= 200) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "low", confidence: "medium", detail: `${nameOf(e)} is ${e.naturalWidth}px wide but shown at ${Math.round(r.width * devicePixelRatio)} device pixels, so it looks blurred.` });
+                // With srcset or <picture> the browser picked the file for this screen and reports its width per CSS pixel, not per device pixel.
+                else if (!e.srcset && !e.closest("picture") && r.width * devicePixelRatio > e.naturalWidth * 1.5 && r.width >= 200) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "low", confidence: "medium", detail: `${nameOf(e)} is ${e.naturalWidth}px wide but shown at ${Math.round(r.width * devicePixelRatio)} device pixels, so it looks blurred.` });
             }
         }
     }
@@ -343,7 +357,8 @@ export async function inventory(page: Page): Promise<Inventory> {
             ...Array.from(document.querySelectorAll("input[name]:not([type=hidden]),select[name],textarea[name]")).filter(vis).map((f) => `field:${f.getAttribute("name")}`),
         ].filter((k) => !k.endsWith(":"));
         const toggle = Array.from(document.querySelectorAll("button,[role=button],a[aria-controls],a[aria-expanded]")).find((b) => vis(b) && (b.hasAttribute("aria-expanded") || b.hasAttribute("aria-controls") || /menu|navigation|\bnav\b/i.test(`${b.getAttribute("aria-label") ?? ""} ${(b as HTMLElement).innerText ?? ""} ${b.className}`)) && !b.closest("form") && b.getAttribute("aria-haspopup") !== "dialog");
-        const [sel] = [(el: Element) => (el.id ? `#${el.id}` : el.getAttribute("aria-label") ? `${el.tagName.toLowerCase()}[aria-label="${el.getAttribute("aria-label")}"]` : null)];
+        // Escaped: React's useId ids (":r1:") are not valid in a bare #id selector.
+        const [sel] = [(el: Element) => (el.id ? `#${CSS.escape(el.id)}` : el.getAttribute("aria-label") ? `${el.tagName.toLowerCase()}[aria-label="${CSS.escape(el.getAttribute("aria-label")!)}"]` : null)];
         return { navLinks, keyContent: [...new Set(keyContent)], ...(toggle && sel(toggle) ? { toggle: sel(toggle)! } : toggle ? { toggle: "__first-toggle__" } : {}) };
     });
 }
@@ -355,7 +370,7 @@ export async function hiddenOnPurpose(page: Page, key: string): Promise<boolean>
         const els = type === "heading" ? Array.from(document.querySelectorAll("h1,h2,h3")).filter((h) => (h.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80) === value) : Array.from(document.querySelectorAll(`[name="${CSS.escape(value)}"]`));
         if (!els.length) return false; // gone from the page altogether at this size
         return els.some((el) => {
-            if (el.closest("details:not([open]),[role=tabpanel],nav,[role=navigation],[role=menu],dialog")) return true;
+            if (el.closest("details:not([open]),[role=tabpanel],nav,[role=navigation],[role=menu],dialog,[role=dialog],[aria-modal=true],[popover]")) return true;
             for (let a: Element | null = el; a; a = a.parentElement) if (a.id && document.querySelector(`[aria-controls~="${CSS.escape(a.id)}"][aria-expanded=false]`)) return true;
             return false;
         });

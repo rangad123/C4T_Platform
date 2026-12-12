@@ -1,6 +1,6 @@
 import "./bug-page.css";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Pencil } from "lucide-react";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Disclosure, ErrorState, ListSkeleton } from "../../components/ui";
 import { Modal } from "../../components/Modal";
 import { friendlyError, SEVERITY } from "../../lib/labels";
@@ -362,6 +362,8 @@ const LEAD = {
 
 function ResultSection({ detail, can, busy, decide }: Part) {
     const o = detail.settings.options;
+    // A choice is sent only with Change: an arrow key on a closed select changes its value, and must not record a decision.
+    const [picks, setPicks] = useState<Record<string, string>>({});
     const cls = latest(detail, "classification");
     const sev = latest(detail, "severity");
     const pri = latest(detail, "priority");
@@ -425,19 +427,29 @@ function ResultSection({ detail, can, busy, decide }: Part) {
                             </AiNote>
                         )}
                         {can.has(c.action) && (
-                            <label className="field">
-                                <span className="label">Change {c.label.toLowerCase()}</span>
-                                <select className="input" value={c.value ?? ""} disabled={busy} onChange={(e) => e.target.value && void decide({ action: c.action, value: e.target.value })}>
-                                    <option value="" disabled>
-                                        Choose
-                                    </option>
-                                    {c.options.map(([v, w]) => (
-                                        <option key={v} value={v}>
-                                            {w}
+                            <div className="field">
+                                <label className="label" htmlFor={`bug-change-${c.action}`}>
+                                    Change {c.label.toLowerCase()}
+                                </label>
+                                <div className="bug-change">
+                                    <select id={`bug-change-${c.action}`} className="input" value={picks[c.action] || c.value || ""} disabled={busy} onChange={(e) => setPicks((p) => ({ ...p, [c.action]: e.target.value }))}>
+                                        <option value="" disabled>
+                                            Choose
                                         </option>
-                                    ))}
-                                </select>
-                            </label>
+                                        {c.options.map(([v, w]) => (
+                                            <option key={v} value={v}>
+                                                {w}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <Button
+                                        disabled={busy || !picks[c.action] || picks[c.action] === c.value}
+                                        onClick={() => void decide({ action: c.action, value: picks[c.action] }).then((ok) => ok && setPicks((p) => ({ ...p, [c.action]: "" })))}
+                                    >
+                                        Change
+                                    </Button>
+                                </div>
+                            </div>
                         )}
                     </div>
                 ))}
@@ -802,10 +814,15 @@ function DecisionBar({ detail, team, busy, failure, decide }: { detail: BugDetai
     const [ask, setAsk] = useState<DecisionAction | null>(null);
     const actions = BAR.filter(([a]) => detail.allowedActions.includes(a));
     const missing = detail.approveMissing;
+    // On a phone the bar is not sticky, so a refusal of a control higher up would sit unseen at the page's end: bring it into view.
+    const failureRef = useRef<HTMLParagraphElement>(null);
+    useEffect(() => {
+        if (failure) failureRef.current?.scrollIntoView({ block: "nearest" });
+    }, [failure]);
     return (
         <div className="bug-bar" data-testid="decision-bar">
             {failure && (
-                <p className="error-text bug-failure" role="alert">
+                <p ref={failureRef} className="error-text bug-failure" role="alert">
                     {failure}
                 </p>
             )}

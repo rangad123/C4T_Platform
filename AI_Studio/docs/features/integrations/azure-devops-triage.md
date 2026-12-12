@@ -91,8 +91,10 @@ them), and is counted against their usage like any triage run.
 3. Create the Service Hook (below).
 4. Choose **Set up field and queries** (below).
 
-Connecting needs the "Change project settings" permission in AI Studio. **Retry** and **Re-triage** need the permission to run AI
-triage ("Generate tests"), since they spend the connection owner's AI key. One AI Studio project can have several Azure DevOps
+Connecting, setting up and removing a connection need the permission to manage keys and connections in AI Studio, since the connection
+holds a personal access token. **Retry** and **Re-triage** need the permission to run AI triage ("Generate tests"), since they spend the
+connection owner's AI key. When that person can no longer use the project, new Bugs end Failed with a plain reason; remove the connection
+and connect it again. One AI Studio project can have several Azure DevOps
 connections (other organisations or projects); each is triaged with that AI Studio project's triage options. An Azure DevOps project can
 be connected to only one AI Studio project, so no Bug is triaged twice.
 

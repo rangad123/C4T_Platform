@@ -121,6 +121,8 @@ export function formatA11yAllRules(violations: A11yViolationLike[], needsReview:
 export async function runA11yAudit(page: Page, minImpact: A11yImpact, scope?: string | PwLocator, timeout = 8_000): Promise<void> {
     // The interpreter navigates with waitUntil "domcontentloaded"; audit the fully loaded page like the script does.
     await page.waitForLoadState("load", { timeout }).catch(() => undefined);
+    // A single-page app fills the page after "load": audit what it renders, as the health checks wait for it (health/checks.ts healthSettle).
+    await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
     const { AxeBuilder } = await import("@axe-core/playwright");
     const builder = new AxeBuilder({ page }).withTags([...WCAG_TAGS]);
     if (typeof scope === "string") {

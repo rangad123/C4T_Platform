@@ -26,6 +26,7 @@ import { assertEnvironmentTargets } from "../environments/run.js";
 import { findEnvironment } from "../environments/store.js";
 import { HttpError } from "../http/http-error.js";
 import { caseAgentOptions, refuseTestsInCaseAgentProject, requirementsOnlyRun } from "../cases/agent.js";
+import { addProjectRequirements, noteRequirementsLeftOut } from "../cases/requirement-store.js";
 import { savedAgentRun, TestingAgentStore } from "../testing-agents/agents.js";
 import { loadTargetProblem } from "../http/load-guard.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
@@ -116,6 +117,9 @@ interface Ctx {
     lastJob: JobRow | undefined;
     firstFailure: { title: string; reason: string } | undefined;
 }
+
+/** What a step's job is started with; `left`: the project's requirements that did not fit the exploration (said on the job). */
+type Build = () => Promise<{ applicationId: string; options: JobOptions; left?: string[] }>;
 
 export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}): RunbookServices {
     const hit = cache.get(p);
@@ -224,12 +228,13 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
      * Create the job once the project is free. A job somebody else started (a person, a schedule) is waited for until the
      * step's deadline; the check and the insert happen with nothing awaited between them.
      */
-    async function createJobWhenFree(run: RunbookRun, build: () => Promise<{ applicationId: string; options: JobOptions }>, signal: AbortSignal, deadlineAt: number): Promise<JobRow | "timeout" | "cancelled"> {
+    async function createJobWhenFree(run: RunbookRun, build: Build, signal: AbortSignal, deadlineAt: number): Promise<JobRow | "timeout" | "cancelled"> {
         for (;;) {
-            const { applicationId, options } = await build();
-            if (!(await activeJobOf(repo, run.projectId))) {
+            const { applicationId, options, left = [] } = await build();
+            if (!(await activeJobOf(repo, run.projectId, { verifyYields: true }))) {
                 const created = await repo.createJob(run.projectId, applicationId, labelOptions(run, options));
                 await noteCustomSkipped(repo, created.id, run.projectId);
+                noteRequirementsLeftOut(repo, created.id, left);
                 if (options.mode === "validate" || options.mode === "environment") await notePluginSkipped(repo, created.id, run.projectId, options.mode);
                 return created;
             }
@@ -325,13 +330,15 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
                 const refused = await loadTargetProblem(p.db, run.projectId, [options.apiBaseUrl, app.url as string]);
                 if (refused) throw new StepProblem(refused);
             }
-            return { applicationId: app.id as string, options };
+            // The saved settings never keep the requirements' text: the project's active requirements now, as the Explore route reads them.
+            const left = await addProjectRequirements(repo.db.sql, run.projectId, options);
+            return { applicationId: app.id as string, options, left };
         };
         return jobStep(run, index, step, ctx, build, signal, deadlineAt);
     }
 
     /** Shared by the two steps that start a job: start it, remember it, wait for it. */
-    async function jobStep(run: RunbookRun, index: number, step: Step, ctx: Ctx, build: () => Promise<{ applicationId: string; options: JobOptions }>, signal: AbortSignal, deadlineAt: number): Promise<Outcome> {
+    async function jobStep(run: RunbookRun, index: number, step: Step, ctx: Ctx, build: Build, signal: AbortSignal, deadlineAt: number): Promise<Outcome> {
         let job: JobRow | "timeout" | "cancelled";
         try {
             job = await createJobWhenFree(run, build, signal, deadlineAt);
@@ -567,7 +574,7 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
             // From here to the insert only the check below is awaited, which yields to nothing else while the stores are synchronous: no other job or run can slip in between the checks and the create.
             const activeRun = store.activeRun(runbook.projectId);
             if (activeRun) throw new RunbookOverlapError(activeRun.id, activeRun.runbookName);
-            const busy = await activeJobOf(repo, runbook.projectId);
+            const busy = await activeJobOf(repo, runbook.projectId, { verifyYields: true });
             if (busy) throw new OverlapError(busy.id, busy.status);
             const trigger: RunTrigger = by.kind;
             let run: RunbookRun;

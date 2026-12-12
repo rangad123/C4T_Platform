@@ -94,12 +94,12 @@ describe("text({ effort: 'low' })", () => {
             },
         },
         {
-            name: "Anthropic's API (a MiniMax gateway model): output_config.effort low, never thinking disabled",
+            name: "Anthropic's API (a MiniMax gateway model): nothing, it answered worse at low effort (owner's benchmark)",
             provider: "anthropic",
-            model: "MiniMax-M3.1-Flash",
+            model: "MiniMax-M2.7-highspeed",
             base: () => `${fake.url}/anthropic/v1`,
             low: (b) => {
-                expect(b.output_config).toEqual({ effort: "low" });
+                expect(b.output_config).toBeUndefined();
                 expect(b.thinking).toBeUndefined();
             },
         },
@@ -203,12 +203,14 @@ describe("a short answer limit", () => {
         const llm = client("openai-compatible", "example/must-think", OPENROUTER);
         const schema = z.object({ ok: z.boolean() });
         const ok = { text: '{"ok":true}' };
-        fake.queue("example/must-think", ok, ok, ok, ok);
+        fake.queue("example/must-think", ok, ok, ok, ok, ok);
         await llm.text({ system: "s", prompt: "p", maxOutputTokens: SHORT_ANSWER_TOKENS });
         await llm.text({ system: "s", prompt: "p", maxOutputTokens: SHORT_ANSWER_TOKENS + 1 });
         await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 300, purpose: "repair" });
         await llm.object({ system: "s", prompt: "p", schema, maxOutputTokens: 8000, purpose: "repair" });
-        expect(fake.seen.map((r) => r.body.reasoning)).toEqual([{ effort: "low" }, undefined, { effort: "low" }, undefined]);
+        // The vision judge's short limit too, as `object` with the same limit.
+        await llm.imageObject!({ system: "s", prompt: "p", images: [{ data: new Uint8Array([137, 80, 78, 71]), mediaType: "image/png" }], schema, maxOutputTokens: 600 });
+        expect(fake.seen.map((r) => r.body.reasoning)).toEqual([{ effort: "low" }, undefined, { effort: "low" }, undefined, { effort: "low" }]);
     });
 });
 

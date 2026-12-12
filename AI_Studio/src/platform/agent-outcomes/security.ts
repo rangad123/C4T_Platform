@@ -143,15 +143,15 @@ export function testsOfRuns(p: Platform, projectId: string, runIds: readonly str
 }
 
 /**
- * Each test's newest finding among these (CandidateFindingStore.list answers newest seen first), a verified one before a newer one not
+ * Each test's newest finding among these (CandidateFindingStore.ofTests answers newest seen first), a verified one before a newer one not
  * verified (a confirmed finding is never hidden by a later candidate of the same test); with `run`, only one that run found first or last.
  */
 export async function findingsOfTests(p: Platform, projectId: string, testIds: ReadonlySet<string>, run?: string): Promise<Map<string, CandidateFindingRecord>> {
     const out = new Map<string, CandidateFindingRecord>();
     const verified = (r: CandidateFindingRecord) => VERIFIED_STATES.includes(r.state);
-    for (const r of await new CandidateFindingStore(p.sql).list(projectId, run ? { jobId: run } : {})) {
+    for (const r of await new CandidateFindingStore(p.sql).ofTests(projectId, [...testIds], run)) {
         const had = r.testId ? out.get(r.testId) : undefined;
-        if (r.testId && testIds.has(r.testId) && (!had || (!verified(had) && verified(r)))) out.set(r.testId, r);
+        if (r.testId && (!had || (!verified(had) && verified(r)))) out.set(r.testId, r);
     }
     return out;
 }

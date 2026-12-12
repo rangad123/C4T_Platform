@@ -64,6 +64,13 @@ describe("history signals", () => {
         db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, confidence, state, created_at) VALUES ('m1','p1',?,?,'exact','system',95,'proposed',?)", me, open, T0);
         expect(await historySignals(db.sql, "p1", row(me))).toEqual([]);
     });
+
+    it("does not call a bug with only the same bare HTTP status a similar cause", async () => {
+        const { bug, db, row } = await setup();
+        await bug("p1", { title: "Saving the profile fails", area: "Profile", status: "closed", root_cause: "Avatar upload too large", actual: "500 Internal Server Error" });
+        const me = await bug("p1", { title: "Applying a coupon fails", area: "Checkout", actual: "500 Internal Server Error" });
+        expect(await historySignals(db.sql, "p1", row(me))).toEqual([]);
+    });
 });
 
 describe("member history", () => {

@@ -51,6 +51,12 @@ describe("bands and weights", () => {
         expect(assessPriority(facts({ category: "crash" })).recommended.severity).toBe("high");
     });
 
+    it("the AI's security label makes a bug filed without a category Critical only at 80% or more (owner)", () => {
+        const ai = (confidence: number) => facts({ category: null, severity: "low", aiCategory: { category: "security", confidence } });
+        expect(assessPriority(ai(79)).recommended.severity).toBe("low");
+        expect(assessPriority(ai(80)).recommended.severity).toBe("critical");
+    });
+
     it("a UI defect not rated High is Low; a workaround takes 10 but not when Critical", () => {
         expect(assessPriority(facts({ category: "ui", severity: "medium" })).recommended.severity).toBe("low");
         expect(assessPriority(facts({ category: "ui", severity: "high" })).recommended.severity).toBe("high");

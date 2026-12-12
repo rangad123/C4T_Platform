@@ -1,6 +1,6 @@
 /**
- * C6 backend operations (Phase 4 T15), generated from bench-shop's own API document. Duplicate: POST /api/orders twice after what its
- * 409 names (cart, address); the repeat is refused (409, req 5.7) and the order list holds one more. Transaction: after a valid write,
+ * C6 backend operations (Phase 4 T15), generated from bench-shop's own API document. Duplicate: none for POST /api/orders, whose 409
+ * ("Cart empty or no address") is not about a repeat (owner 2026-12-11). Transaction: after a valid write,
  * the same write with one documented rule broken is refused and the cart (or profile) reads as before (req 3.6, 4.7). Nothing is
  * generated with data changes off. Expected values come from the API document and the requirements, not from a run of the shop.
  */
@@ -26,14 +26,8 @@ const titled = (t: string) => {
 };
 
 describe("C6 duplicate operation", () => {
-    it("POST /api/orders twice on a fresh account: the repeat gets the documented 409, the list one more", () => {
-        const s = titled("Backend: the same write twice makes one record (POST /api/orders)");
-        expect(line(s)).toEqual(["POST /api/register", "GET /api/products", "POST /api/cart/items", "POST /api/checkout/address", "GET /api/orders", "POST /api/orders", "POST /api/orders", "GET /api/orders"]);
-        const [first, second] = requests(s).filter((r) => r.method === "POST" && r.path === "/api/orders");
-        expect(second!.body).toEqual(first!.body);
-        expect(requests(s)[4]!.extract).toEqual({ listBefore: "orders" });
-        expect(checks(s)).toContainEqual(expect.objectContaining({ check: "status", expected: 409 }));
-        expect(checks(s).at(-1)).toMatchObject({ check: "relation", expression: "count(orders) == count($listBefore) + 1" });
+    it("POST /api/orders gets no duplicate chain: its 409 names an empty cart or a missing address, not a repeat", () => {
+        expect(chains.filter((c) => c.title.startsWith("Backend: the same write twice"))).toEqual([]);
     });
     it("sign-up and sign-in writes get no duplicate chain (C2 covers the sign-up's own 409)", () => {
         expect(chains.filter((c) => /register|login/.test(c.title))).toEqual([]);

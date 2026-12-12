@@ -2,8 +2,9 @@
  * C8 controlled concurrency (Phase 4 T24): writes that create or consume (a documented create endpoint, or a workflow step such as
  * pay, place or book) are sent k times at once, identically, in a saved API script (the request step's `parallel`).
  *
- * Oracle: documented uniqueness. The write documents 409, so exactly one of the k succeeds and the others are refused. Then a read-back:
- * the list holds one record more, or the record the step acted on still reads.
+ * Oracle: documented uniqueness. The write documents a 409 for a repeat (stated-source.ts refusesRepeat), so exactly one of the k succeeds
+ * and the others are refused. Then a read-back: the list holds one record more (not on a paged list), or the record the step acted on
+ * still reads.
  *
  * Guards, all of them hard:
  *   - the gate: data changes on, and either a current client authorization, or a bench or fixture application on this computer
@@ -14,8 +15,9 @@
  */
 import type { Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
+import { refusesRepeat } from "./stated-source.js";
 import { freshAccountSteps, signUpOf, type DraftSpec } from "./test-specs.js";
-import { draft, idPathIn, listItemIdPath, okSchemas, queryFor, req, resourceName, resp, setupFor, trimSlash, varFor, writeBody } from "./workflows.js";
+import { draft, idPathIn, listItemIdPath, okSchemas, pagedList, queryFor, req, resourceName, resp, setupFor, trimSlash, varFor, writeBody } from "./workflows.js";
 
 export const CONCURRENCY_DEFAULT_K = 3;
 export const PARALLEL_MAX = 5;
@@ -78,7 +80,6 @@ export function concurrencyAllowed(o: { dataChanges: boolean; appUrl: string; ga
 }
 
 const ACTION = /^(pay|place|book|reserve|purchase|redeem|checkout|claim|confirm|submit)$/i;
-const documents409 = (ep: ApiEndpointModel) => ep.spec?.responses.some((r) => r.status === "409") ?? false;
 const relation = (expression: string, description: string): Step => ({ action: "assertResponse", check: "relation", expression, description });
 
 /**
@@ -101,7 +102,7 @@ export function generateConcurrencySpecs(
     // Workflow steps on a record: create the record first, then send the step k times at once.
     for (const ep of endpoints) {
         const m = /^(.*)\/\{([^}/]+)\}\/([A-Za-z-]+)$/.exec(trimSlash(ep.path));
-        if (specs.length >= CONCURRENCY_MAX_CHECKS || ep.method !== "POST" || !m || m[1]!.includes("{") || !ACTION.test(m[3]!) || !documents409(ep)) continue;
+        if (specs.length >= CONCURRENCY_MAX_CHECKS || ep.method !== "POST" || !m || m[1]!.includes("{") || !ACTION.test(m[3]!) || !refusesRepeat(ep)) continue;
         const base = m[1]!;
         const resource = resourceName(base);
         const creator = endpoints.find((e) => e.method === "POST" && trimSlash(e.path) === base);
@@ -140,7 +141,7 @@ export function generateConcurrencySpecs(
     for (const ep of endpoints) {
         if (specs.length >= CONCURRENCY_MAX_CHECKS) break;
         const base = trimSlash(ep.path);
-        if (ep.method !== "POST" || base.includes("{") || !documents409(ep) || signUpOf([ep]) === ep || /\/(auth|login|signin|sign-in|token|oauth|session)(\/|$)/i.test(base)) continue;
+        if (ep.method !== "POST" || base.includes("{") || !refusesRepeat(ep) || signUpOf([ep]) === ep || /\/(auth|login|signin|sign-in|token|oauth|session)(\/|$)/i.test(base)) continue;
         const resource = resourceName(base);
         const list = endpoints.find((e) => e.method === "GET" && trimSlash(e.path) === base);
         const item = list && listItemIdPath(okSchemas(list)[0], resource);
@@ -149,24 +150,28 @@ export function generateConcurrencySpecs(
         if (!list || at < 0 || parts.slice(0, at).some((p) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(p))) continue;
         const listPath = parts.slice(0, at).join(".");
         const { before, body } = writeBody(ep, endpoints);
+        const counted = !pagedList(list);
         specs.push(
             draft(
                 [ep, list],
                 `Concurrency: ${k} identical creates at once make one record (POST ${ep.path})`,
-                `Sends the identical POST ${ep.path} ${k} times at the same moment: one succeeds, the others get the documented 409, and GET ${list.path} holds one record more.`,
+                `Sends the identical POST ${ep.path} ${k} times at the same moment: one succeeds, the others get the documented 409${counted ? `, and GET ${list.path} holds one record more` : ""}.`,
                 "critical",
                 ["Mutating API tests are allowed", "A bench or fixture application, or the client's current authorization (concurrency checks)"],
                 [
                     ...fresh,
                     ...setupFor(ep, endpoints),
                     ...before,
-                    req("GET", base, { query: queryFor(list), extract: { listBefore: listPath } }, `Read GET ${list.path} before`),
-                    resp("statusClass", "2xx", undefined, "The list is readable"),
+                    ...(counted ? [req("GET", base, { query: queryFor(list), extract: { listBefore: listPath } }, `Read GET ${list.path} before`), resp("statusClass", "2xx", undefined, "The list is readable")] : []),
                     req("POST", base, once(ep, body), `Send POST ${ep.path} ${k} times at once`),
                     uniqueness,
-                    req("GET", base, { query: queryFor(list) }, `Read GET ${list.path} after`),
-                    resp("statusClass", "2xx", undefined, "The list is readable"),
-                    relation(`count(${listPath || "[*]"}) == count($listBefore) + 1`, "Exactly one record was added"),
+                    ...(counted
+                        ? [
+                              req("GET", base, { query: queryFor(list) }, `Read GET ${list.path} after`),
+                              resp("statusClass", "2xx", undefined, "The list is readable"),
+                              relation(`count(${listPath || "[*]"}) == count($listBefore) + 1`, "Exactly one record was added"),
+                          ]
+                        : []),
                 ],
                 [`Exactly one of ${k} identical POST ${ep.path} sent at once succeeds`],
                 ["concurrency", "mutating"],

@@ -49,7 +49,8 @@ export function resolveObj(spec: Json, obj: any): Json {
 /** Fully dereference a schema to a bounded depth (guards circular refs), keeping `required`. */
 export function deref(spec: Json, schema: any, depth = 0): Json {
     if (!schema || typeof schema !== "object") return {};
-    if (depth > 4) return { type: schema.type ?? "object" };
+    // Cut to "anything": keeping only a type would drop nullable/enum/format and turn a $ref into "object", which the checker then flags.
+    if (depth > 4) return {};
     const s = resolveObj(spec, schema);
     const out: Json = { ...s };
     delete out.$ref;
@@ -184,7 +185,8 @@ export function parseOpenApi(spec: Json, specUrl: string): ParsedOpenApi {
                 origin,
                 statuses: detail.responses.map((r) => Number(r.status)).filter((n) => Number.isFinite(n)),
                 queryParams: detail.parameters.filter((p) => p.location === "query").map((p) => p.name),
-                requiresAuth: detail.security.length > 0,
+                // An empty requirement ({}) means anonymous calls are allowed too (as contracts/diff.ts reads it).
+                requiresAuth: detail.security.length > 0 && !(op.security ?? spec.security ?? []).some((r: any) => r && typeof r === "object" && Object.keys(r).length === 0),
                 source: "openapi",
                 summary: op.summary ?? op.description,
                 spec: detail,

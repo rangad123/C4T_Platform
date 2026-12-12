@@ -34,7 +34,8 @@ function flakyById(repo: Repo, projectId: string): Map<string, FlakyTest> {
 export function eligibilityOf(repo: Repo, test: TestRow, flaky: Map<string, FlakyTest> = flakyById(repo, test.projectId)): { eligibility: Eligibility; evidence: FlakyEvidence | null } {
     const evidence = toEvidence(flaky.get(test.id));
     const recent = (recentExecutions(repo.db, [test.id]).get(test.id) ?? []).map((p) => p.status);
-    return { eligibility: assessEligibility({ spec: test.spec, reason: test.validationReason, evidence, recent }), evidence };
+    const confirmedFinding = !!repo.db.get("SELECT 1 AS x FROM candidate_findings WHERE project_id = ? AND test_id = ? AND state IN ('confirmed', 'classified', 'reported') LIMIT 1", test.projectId, test.id);
+    return { eligibility: assessEligibility({ spec: test.spec, reason: test.validationReason, evidence, recent, confirmedFinding }), evidence };
 }
 
 export interface Suggestion {

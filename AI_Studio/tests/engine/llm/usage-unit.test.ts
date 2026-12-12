@@ -342,6 +342,37 @@ describe("the meter enforces budgets before each call", () => {
         expect(meter.stop?.cap).toBe("job");
     });
 
+    it("calls running at the same time count each other's input: three of 4,000 under a 10,000 job cap, only two start", async () => {
+        const { store, meterFor } = setup();
+        store.setPlatformBudget({ jobTokens: 10_000 });
+        const usage = { inputTokens: 0, outputTokens: 0 };
+        let started = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        const client: LlmClient = {
+            modelName: "scripted-model",
+            model: new MockLanguageModelV3({}),
+            usage,
+            text: async () => "",
+            object: (async () => {
+                started++;
+                await gate;
+                usage.inputTokens += 4_000;
+                usage.outputTokens += 4_000;
+                return { answer: "ok" };
+            }) as LlmClient["object"],
+        };
+        const llm = meterFor("job-parallel").wrap(client);
+        const prompt = "x".repeat(4 * (4_000 - SCHEMA_TOKENS) - 4); // about 4,000 tokens with the system text and schema
+        const calls = [0, 1, 2].map(() => llm.object({ system: "s", prompt, schema }).then(() => "ok", (e) => e));
+        await new Promise((r) => setTimeout(r, 10));
+        expect(started).toBe(2);
+        release();
+        const out = await Promise.all(calls);
+        expect(out.filter((o) => o instanceof BudgetExceeded)).toHaveLength(1);
+        expect(store.jobTokens("job-parallel")).toBe(16_000);
+    });
+
     it("warns once per cap when the threshold is crossed", async () => {
         const { store, events, meterFor } = setup();
         store.setPlatformBudget({ jobTokens: 600 });
@@ -590,6 +621,18 @@ describe("settings and schedule skipping", () => {
         expect(aiSkipReason(s, "p1")).toBeNull();
         clock.now = Date.parse("2026-11-02T00:00:00Z"); // next month everyone is free again
         expect(aiSkipReason(s, "p3")).toBeNull();
+    });
+
+    it("work on a person's own key is not barred by Crowd4Test's monthly cap; its project's cap still bars it", () => {
+        const s = new UsageStore(new Db(":memory:"));
+        s.setPlatformBudget({ monthlyTokens: 1000 });
+        s.addUsage({ jobId: "org", projectId: "other", purpose: "analysis", model: "m", at: new Date(), calls: 1, failedCalls: 0, inputTokens: 1500, outputTokens: 0, images: 0, estimatedCalls: 0 });
+        const personal = { owner: "personal" as const, personId: "u" };
+        expect(aiSkipReason(s, "p")).toMatch(/limit for this month was reached/);
+        expect(aiSkipReason(s, "p", personal)).toBeNull();
+        s.setProjectBudget("p", { monthlyTokens: 10 });
+        s.addUsage({ jobId: "mine", projectId: "p", purpose: "analysis", model: "m", at: new Date(), calls: 1, failedCalls: 0, inputTokens: 10, outputTokens: 0, images: 0, estimatedCalls: 0, billing: personal });
+        expect(aiSkipReason(s, "p", personal)).toMatch(/limit for this project was reached/);
     });
 
     it("prices: set, replace, remove, and the currency label", () => {

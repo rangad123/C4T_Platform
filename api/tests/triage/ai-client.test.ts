@@ -347,6 +347,7 @@ describe('compare through AI Studio', () => {
       JSON.stringify({
         verdicts: [
           verdict('bug-2', [
+            { type: 'bug', id: 'bug-1', field: 'actualResult', quote: 'cart not found' },
             { type: 'bug', id: 'bug-2', field: 'actualResult', quote: 'cart not found again' },
           ]),
           verdict('bug-99', [{ type: 'bug', id: 'bug-1' }]),
@@ -357,7 +358,27 @@ describe('compare through AI Studio', () => {
     const r = await ai().compare(inputOf(), [candidate], { userId: 'pm-1' })
     expect(r.ok && r.output.verdicts.map((v) => v.candidateBugId)).toEqual(['bug-2'])
     expect(seen[0]!.body.task).toBe('compare')
-    expect(seen[0]!.body.promptVersion).toBe('triage-compare/1')
+    expect(seen[0]!.body.promptVersion).toBe('triage-compare/3')
+  })
+
+  it('drops a verdict that does not quote the candidate, and a duplicate claim that does not quote the report', async () => {
+    const subjectOnly = [
+      { type: 'bug', id: 'bug-1', field: 'actualResult', quote: 'Error 500: cart not found' },
+    ]
+    const candidateOnly = [
+      { type: 'bug', id: 'bug-2', field: 'actualResult', quote: 'cart not found again' },
+    ]
+    reply = okText(
+      JSON.stringify({
+        verdicts: [
+          { ...verdict('bug-2', subjectOnly), confidence: 95 },
+          verdict('bug-2', candidateOnly),
+          { ...verdict('bug-2', candidateOnly), kind: 'RELATED' },
+        ],
+      }),
+    )
+    const r = await ai().compare(inputOf(), [candidate], { userId: 'pm-1' })
+    expect(r.ok && r.output.verdicts.map((v) => v.kind)).toEqual(['RELATED'])
   })
 })
 
