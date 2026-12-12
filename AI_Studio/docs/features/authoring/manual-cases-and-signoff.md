@@ -87,7 +87,13 @@ delete an entry through the API, and the database refuses an `UPDATE` of an audi
   refused as a whole. Text up to 2,000,000 characters. A case with the same title as an existing one and either the same ID (the
   workbook's ID or the case's own TC-nnn) or the same area and requirement is left out, so importing the same file twice, or a
   project's own download back, adds nothing. An ID alone is no match: every workbook numbers its cases from TC-001.
-* **Export**: JSON, with the type, steps, requirement, related tests, page, preconditions, expected result and workbook ID.
+* **Export**: JSON, with the type, steps, requirement, related tests, page, preconditions, expected result, workbook ID and test data.
+
+**Test data.** A case the AI writes for a requirement of a code project keeps the values it proposed: per input, the kind (valid,
+invalid or boundary), the field and the value, or a mark that the value cannot be known (a real account, an existing order number),
+at most 30 rows (`manual_cases.test_data_json`, migration slot 87; older cases have none). An edit that sends no test data keeps
+what the case has. The JSON export carries it and the test case workbook shows it in its Test data column; importing a workbook
+does not read that column.
 
 ## Issues for failed checks
 

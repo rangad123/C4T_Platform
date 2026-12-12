@@ -24,14 +24,21 @@ When a project has test accounts, an analysis also asks: *can someone open a pag
 1. **Survey.** The app is crawled briefly (12 pages) as a visitor and as each account, noting which pages each can reach and each page's heading.
 2. **Checks.** A page that a more privileged account (one that reaches more pages) reached but a lesser account — or a visitor — did not becomes a check: *"the 'user' account cannot open /reports"*.
    Pages whose address sounds privileged (`/admin`, `/users`, `/billing`, `/settings`, `/reports`…) come first and are rated **high**; others are rated **low** and capped at 3.
-3. **Execution.** In a fresh browser, the test signs in as that account (including a one-time code), opens the page directly by its address and decides. *Denied* = HTTP 401/403/404, a redirect to a sign-in or error page, a sign-in form, an "access denied" message, or
-   the page's heading not shown. *Open* = the heading is shown. Only page addresses are requested (GET); nothing is changed.
+3. **Execution.** In a fresh browser, the test signs in as that account (including a one-time code), opens the page directly by its address and decides. *Denied* = HTTP 401/403/404, any redirect away from the page's path (by the server or the app), a sign-in form, an "access denied" message, or
+   the page's heading not shown. *Open* = the browser stayed on the page and one of its `h1`–`h3` headings (or its title) holds the heading the survey recorded; text elsewhere on the page does not count. Only page addresses are requested (GET); nothing is changed.
+
+**Accounts signed in by hand.** An account with a working saved sign-in ([hard-sign-ins.md](../authoring/hard-sign-ins.md)) starts the
+survey and its checks from that sign-in instead of typing the password (the run gives it to the script as `TEST_<NAME>_STORAGE_STATE`).
+If the page still shows a password field, the account signs in with its password when it has one; otherwise the check fails with "The
+saved sign-in for the test account … no longer works". A check of what happens at the end of a session always types the password.
+**A password is typed only on the application's own address** (the same host; https also for an http address): a sign-in form a link or
+redirect led to on another host stops the check with a plain failure.
 
 A finding reads: *"A signed-in 'user' user can open /reports and see 'Quarterly reports'. It is normally reached only by 'admin', so this is **possible** broken access control: check that this page is meant to be open to them."*
 
 ## API endpoints
 Give an account an **API token** (a bearer token, in the same panel) and the analysis also checks the API. Up to 12 **GET** endpoints whose address sounds privileged
-(`/admin`, `/users`, `/billing`, `/settings`, `/reports`…) are called once as a visitor and once per account with a token, one request at a time. For each such endpoint that the
+(`/admin`, `/users`, `/billing`, `/settings`, `/reports`…), leaving out any address that signs out or changes data on a GET (the crawler's rule), are called once as a visitor and once per account with a token, one request at a time. For each such endpoint that the
 most privileged account can call, every other viewer gets a check: *"the 'user' account cannot call GET /api/admin/reports"*. The check sends that one GET (with the account's token
 from `TEST_<NAME>_API_TOKEN`, never the project's default credential) and passes when the answer is a refusal — HTTP 401, 403, 404 or a redirect. A success answer is a finding, rated **high**:
 *"A caller with the 'user' account's token can call GET /api/admin/reports (HTTP 200). It is normally reached only by 'admin', so this is possible broken access control."*

@@ -6,7 +6,8 @@ The device session is the layer the AI phone explorer stands on. It opens the ap
 ## What a session can do
 
 - **Open:** find a connected phone or emulator (or the one you name by serial); if none is connected, start the project's emulator through the platform's own
-  emulator helper; install the APK when one is given; start the app.
+  emulator helper; install the APK when one is given (`adb install -r`; when the phone keeps its own copy, signed with another key or newer, the
+  session uses that copy and its log says so, as phone test runs do: [phone-test-runs.md](phone-test-runs.md)); start the app.
 - **Read** (`snapshot`): the things on the screen a person could see or touch, numbered 0, 1, 2 in reading order (at most 120), with text, label, id, and flags
   (tappable, text field, password, scrollable, checked, enabled, focused), a fingerprint of the screen (equal for the same screen), whether the keyboard shows,
   and whether the screen is **outside the app** (a permission question, a system dialog, another app). Optionally a small picture (JPEG, at most 640 px wide

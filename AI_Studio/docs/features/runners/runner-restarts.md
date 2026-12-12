@@ -19,8 +19,8 @@ A deploy therefore takes a second or two instead of up to `SHUTDOWN_GRACE_SECOND
 ## When the platform starts again
 
 - Every running runner task gets one full task lease (`AGENT_LEASE_SECONDS`) from the start before it can count as lost. While the platform was away, runners could not report, and they reconnect within their back-off (30 s at most).
-- A handed-over job goes back to the queue straight away, whatever its attempt count. The `runner_job_resumed` event says so.
-- A job whose platform process died without stopping (a crash) is re-queued when its 60 s job lease runs out, as before. Its runner task is **kept** if it is still alive (`runner_attempt_kept`). It is cancelled only when the job is given up (the third loss) or the project no longer runs on runners.
+- A handed-over job goes back to the queue straight away, whatever its attempt count. The `runner_job_resumed` event says so. Its time limit (`JOB_MAX_MINUTES`) counts from when it first started, not from the new attempt, and it keeps that start time, so the 30-minute wait for a schedule's or trigger's runner (which ends only a job that never started) does not end it while the runner reconnects.
+- A job whose platform process died without stopping (a crash) is re-queued when its 60 s job lease runs out, as before. Its runner task is **kept** if it is still alive (`runner_attempt_kept`). It is cancelled only when the job is given up (the third loss) or the project no longer runs on runners. An exploration's task is not kept after a crash: it is stopped, and a finished one's stored result is not used, because the re-queue removed the tests it saved; the next attempt explores again.
 - The job runs again. When it reaches the scripts it had sent, its executor **picks up the earlier runner task** instead of sending a new one (`runner_task_resumed`). The earlier task matches only when what would be sent now is exactly what was sent (`batchKey` in `agent-services.ts`, made from the task offer on both sides):
   - the same framework;
   - for each script: the same test, file name and content (sha256), the same code-script and signed-in flags, and the same baseline images and test files (sha256);
@@ -35,7 +35,8 @@ A deploy therefore takes a second or two instead of up to `SHUTDOWN_GRACE_SECOND
   - finished with its result stored (that result is used, and its cleanup ledger is not stored a second time).
 - The task keeps its id and its protocol-2 attempt id, so fencing is unchanged, and protocol-1 runners see no difference.
 - When the new attempt sends tests that an earlier task it did not pick up still holds (for example, a script changed in between), that earlier task is stopped first, and the new attempt waits until it has really stopped before it sends anything: a test never runs twice at once. Earlier tasks that hold none of these tests are left alone: the attempt picks them up when it gets to their tests, and any it never gets to are stopped when the job ends (the sweep's rule for a finished job).
-- A task that is really lost (no heartbeat for a full lease after the start) follows the usual rules: it is offered once more, then fails.
+- A task that is really lost (no heartbeat for a full lease after the start) follows the usual rules: it is offered once more, then fails. If its runner comes back and posts the finished result before another runner took it, that result is used (`runner-protocol-2.md`, "Durable results").
+- A run of more than 500 scripts (or 500 results) goes to the runner as several tasks, one after the other; each is picked up on its own as above.
 
 ## When a test can run a second time
 

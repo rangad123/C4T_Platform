@@ -11,6 +11,7 @@ its normal status and still runs.
 | No checks at all | Open the shop, click *Add to cart*, stop | Passes even if the cart is broken |
 | Only checks that a page loaded | Only the address, the title, or "the page body is visible" | Passes even if the feature is missing from the page |
 | Checks happen before the actions | Check the cart is empty, then click *Add*, never look again | The result of the action is never verified |
+| Only checks what the test typed | Type "Ada" into *Name*, click *Save*, check *Name* still holds "Ada" | The field keeps the typed value whether or not saving worked |
 | API call only checked for success | `GET /products` expects 200 and nothing about the data | Passes with wrong or empty data |
 | Duplicate | Same steps as an earlier test | Checks nothing new (the later test is flagged, naming the earlier one) |
 

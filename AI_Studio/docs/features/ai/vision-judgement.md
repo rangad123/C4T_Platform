@@ -14,6 +14,8 @@ saves screenshots but only sends accessibility text to its model, so sending the
    **observation** on the test: a job event, `visionObservations` in the test's creation notes (shown on the test page: "The AI
    reviewer noticed something while this test was being created"), and the agent's action log. It never becomes a step and never
    silently disappears. If the model cannot look, the tool says so once and authoring carries on from text snapshots as before.
+   Before the picture is taken, password fields and the run's stored secrets on the page are covered, as in the Explorer view's picture;
+   a page whose secret fields cannot be covered is not shown to the model. What the model says is masked with the run's secrets too.
 2. **As a replayable check.** A test step *"AI judgement: the page looks right"* (spec assertion `looksRight`, optional `expected` =
    what to look for, for example "the cart total is visible and not overlapped"; optional locator = judge that element only).
    With the switch on, key pages (up to 3) get such a check automatically; you can also add the step to your own specs.
@@ -29,6 +31,10 @@ schema is treated as "the model could not judge", never as a pass.
 | `ok = false`, **high** confidence | **Finding** (needs review), severity **medium** |
 | `ok = false`, **medium** confidence | **Finding**, severity **low** |
 | `ok = false`, **low** confidence | **Still passes**, with a plain note kept on the test ("AI judgement note (not sure): ...") |
+| `ok = false` with no problem named, at any confidence | **Still passes**, with the note "the model said this might look wrong but named no problem": nothing a person could act on |
+
+The list of problems has no cap on its number or length (a badly broken page may have many); what is shown is cut: five problems per
+screenshot in a finding, three in a note.
 
 A finding is always labelled **"AI judgement — please look"**, lists each problem (with the step and the confidence), carries the
 screenshot the model looked at as evidence (*What the AI reviewer looked at*), and ends with "A vision model judged the attached

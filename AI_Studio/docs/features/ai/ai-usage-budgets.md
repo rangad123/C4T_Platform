@@ -21,6 +21,8 @@ The platform uses the AI model to understand an application, plan tests, write w
 
 Before every model call the platform checks the job, the project's month and the whole month against their limits. A call that would pass a limit is refused with a typed `BudgetExceeded` error and never reaches the model. Nothing is truncated or cut short.
 
+The limits are those of **whoever pays** for the work ([ai-keys.md](ai-keys.md)). Work Crowd4Test pays for (an organisational key or the server's own key) meets the platform's monthly and job limits and the project's. Work on a personal key meets only the project's month and job limits: the platform's limits count what Crowd4Test pays for, so they never stop it. The checks made before starting work (schedules, Run now, writing test cases or scripts, proposing suites, Bug Triage, application analysis) judge the same way, by who would pay.
+
 - **Analysis and planning:** the job stops with the message above. Deterministic work that does not need the model (API tests from an OpenAPI description, checks) still happens, and tests already made are kept and validated.
 - **Writing web tests:** scenarios that were already authored are kept, run and validated; scenarios still waiting are skipped, with one line in the log. The job ends "partially completed".
 - **Repair:** a failing test is left as it failed, and its reason says "automatic repair skipped: The AI token limit for this month was reached" (the same way it does when no model is configured).
@@ -70,7 +72,7 @@ All behind the normal API key.
 
 ## Limits of this feature (be aware)
 
-- **A limit can be passed by one call.** The check happens before a call, and a call's answer size is unknown until it ends. A call that starts under a limit finishes, so a limit can be exceeded by about one call per running process. A call whose own estimated input would not fit is refused up front.
+- **A limit can be passed by the answers in flight.** The check happens before a call, and a call's answer size is unknown until it ends. The estimated input of every call of the job still running counts against the limits until it ends, so several calls started at once cannot each fit under the same remaining room: a call is refused up front when its own estimated input, plus that of the calls in flight, would not fit. What can still pass a limit is the answers (output tokens) of the calls in flight, and calls of other processes until the counters are read again (below).
 - **Other processes are seen after a few calls.** Counters are read from the database at the first call and again every 5 calls (and when the month changes), so a worker and the API process, or two workers, see each other's spending with a small delay.
 - **Tokens, not money.** Limits are in tokens. Cost is only a display, from prices you typed in.
 - **Cached input counts at its weight** ([prompt-caching.md](prompt-caching.md)): a token read from the provider's prompt cache counts as 0.1 of a token toward the limits, a token written to it as 1.25. Without caching, limits count input + output as before.

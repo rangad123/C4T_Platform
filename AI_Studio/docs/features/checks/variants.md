@@ -38,7 +38,7 @@ Each (test, browser/size) result is one of:
 
 A test that passes in Chrome but fails on another variant is a **compatibility finding** (medium severity): it works for some visitors and not for others.
 
-Which tests are repeated: web tests that are `VALIDATED`, except accessibility audits, visual tests (any test with a screenshot assertion, because baselines are per browser and size) and security / health checks. Everything excluded is reported with a reason, never silently dropped. API tests have no browser and are ignored.
+Which tests are repeated: web tests that are `VALIDATED`, except accessibility audits, visual tests (any test with a screenshot assertion, because a baseline belongs to one browser and size, and to one machine type: operating system plus browser channel, such as `win32-chrome`) and security / health checks. Everything excluded is reported with a reason, never silently dropped. API tests have no browser and are ignored.
 
 ### Where to find it
 
@@ -51,7 +51,7 @@ Which tests are repeated: web tests that are `VALIDATED`, except accessibility a
 ## How it works
 
 - `src/engine/validation/variants.ts` is the single definition of the variants (ids `chromium-desktop`, `firefox`, `webkit`, `mobile-chrome`, `tablet`, labels, Playwright device profile and viewport), the eligibility rules, `detectBrowsers()`, the classification of a run (`passed` / `failed` / `unavailable`) and `runVariantChecks()`.
-- `runScripts` in `runner.ts` accepts `projects`. The generated Playwright config then has one project per variant, so one run covers all scripts × variants. Results are parsed per (script, project) and each `ScriptRun` carries its `variant`. Without `projects` the config and results are exactly what they were before.
+- `runScripts` in `runner.ts` accepts `projects`. The generated Playwright config then has one project per variant, so one run covers all scripts × variants. Results are parsed per (script, project) and each `ScriptRun` carries its `variant`. Without `projects` the config and results are those of a normal run.
 - Timeouts, allow-listed child environment and artifacts (screenshot / video / trace kept on failure) are the same as the normal run. At most two workers are used because Firefox and WebKit are heavy.
 - A run that fails before any step started with a browser launch error ("Executable doesn't exist" …) is classified `unavailable`, not `failed`.
 - Installed browsers are detected by looking for each Playwright executable. `INSTALLED_BROWSERS_OVERRIDE` (comma list, e.g. `chromium,firefox`) replaces the check. The platform's tests use it to simulate a machine like the Docker image, which only has Chromium. `runVariantChecks` also takes an injectable `detect` function.
@@ -72,7 +72,7 @@ Which tests are repeated: web tests that are `VALIDATED`, except accessibility a
 
 - Results come from the Playwright browsers on the computer that runs the platform. "Safari" is Playwright's WebKit build, not Safari itself, and "Phone" / "Tablet" are emulated profiles in Chromium (screen size, touch, user agent), not real devices or other mobile engines.
 - The Docker image ships Chromium only, so Firefox and Safari show as unavailable there until `npx playwright install firefox webkit` is added to the image.
-- Visual and accessibility tests are not repeated. A visual check per browser would need a baseline per browser and size.
+- Visual and accessibility tests are not repeated. A visual check per browser would need a baseline per browser and size; baselines are already kept per machine type (see Visual regression in [AI_TESTING_ARCHITECTURE.md](../../AI_TESTING_ARCHITECTURE.md)).
 - A result can go out of date when a test changes; the matrix says so ("checked before the test's latest run").
 - Tests run once per variant (no retries), so a flaky page can show a one-off failure. Use "Check again".
 - The generation-job option (`variants` on `test-generation`) only has an effect for web tests, which need an AI model to be generated. The automated tests exercise the same step through a validation job and the on-demand routes against a local fixture app.

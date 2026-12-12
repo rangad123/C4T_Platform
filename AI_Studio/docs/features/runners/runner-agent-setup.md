@@ -84,7 +84,7 @@ Exit codes: 0 stopped normally, 1 failed (for example the work folder is unusabl
 
 - Prefer the environment variable or `--token-file` (keep that file readable by you only). A token on the command line is visible to other users of the computer in the process list; the agent warns when you do that.
 - The agent never prints or logs the token, never puts it in its process title, and does not hand it to the test processes.
-- The credentials a run needs (the test accounts, API token) arrive with each task, live only in memory and in the environment of the test process, and are never written to disk by the agent or printed. As a second line of defence every log line and every error text sent back has these values masked.
+- The credentials a run needs (the test accounts, API token) arrive with each task, live only in memory and in the environment of the test process, and are never written to disk by the agent or printed. A saved sign-in (the project's, or a test account's signed in by hand) is the exception: it is written to a file in the task's folder that only your user can read, for the length of the run. As a second line of defence every log line and every error text sent back has these values masked.
 
 ## Firewalls and proxies
 

@@ -51,16 +51,33 @@ Source layout (`src/`):
 ## 2. AI workflow
 
 1. **Discovery** (no LLM). Chromium opens the URL; if credentials were supplied it logs in first.
-   A same-origin BFS crawl (limits from the exploration level, `src/engine/levels.ts`: thorough 60 pages, depth 4, 3 pages per URL pattern; sitemap-seeded)
+   A same-origin BFS crawl (limits from the exploration level, `src/engine/levels.ts`: thorough 60 pages, depth 4, 3 pages per URL pattern;
+   addresses whose last segment is a slug, such as `/blog/how-to-test`, also share one cap of twice that per parent; sitemap pages, at most
+   half the page budget, are queued after the start page's own links)
    records for each page: accessibility snapshot, headings, forms (classified login/signup/search/…),
-   controls, links, API calls, console errors, screenshot. It performs *safe* interactions only
-   (menus/tabs/accordions) and never follows or clicks logout/delete/pay-style links. Network traffic
+   controls, links (an icon link is named by its label, title or image alt text), API calls, console errors, screenshot. Fields outside any
+   `<form>` element (a single-page app's settings panel) count as one more form per container (`fieldset`, `[role=form]`, `section` or
+   `main`) when the group has a field a person types into; such a form counts as one that changes data (`discovery/snapshot.ts`,
+   `tagFormless`). It performs *safe* interactions only (menus, tabs, accordions, hover menus, "load more", two scrolls to the bottom for
+   lazy content) and probes conditional fields, in forms and in those groups alike, by choosing list options and ticking boxes.
+   It never opens a link that signs out or acts on a GET (`DANGEROUS` in `discovery/crawler.ts`: sign-out and log-off addresses, delete,
+   remove or destroy as the action (`/items/3/delete`, `/deleteUser`), `/pay`, `checkout/confirm`, unsubscribe, deactivate; a list such as
+   `/purchases` or `/deleted-items` is read) and never clicks a control named with one of the whole words delete, remove, pay, buy,
+   order, submit, confirm, save, send, publish, reset, unsubscribe, log out or sign out ("Place order" is refused, "Orders" and
+   "Payments" are clicked). The API access surveys and the Security agent's own reads use the same `DANGEROUS`; the passive security
+   assessment's discovery uses the wider `UNSAFE_GET` (`security/checks.ts`), which also refuses any address containing delete, remove,
+   destroy or purchase. Network traffic
    is captured (secrets redacted) and well-known OpenAPI/Swagger URLs are probed; if none match,
    spec-looking URLs the app itself fetched (e.g. Swagger UI loading `/api/v3/openapi.json`) are
    tried. API-only jobs load the start page once so this traffic is observed. The spec document
    itself is never turned into a test.
 2. **Understanding** (LLM). One structured call over the whole crawl produces site type, purpose,
-   features, page purposes and 4–12 prioritised user journeys → persisted `AppModel`.
+   features, page purposes and 4–12 prioritised user journeys → persisted `AppModel`. What more than half of the sent pages show (the
+   navigation bar, header, footer) is listed once at the top under "On most pages", up to 3,000 characters, and left out of each page's
+   own lines, so a large menu does not crowd out a page's own buttons; a shared line past that cut stays on each page
+   (`understanding/analyzer.ts`). When the whole answer is unusable even after a re-ask (too long, as a rule), it is asked again in parts:
+   one call per area of pages, one for the pages only some test accounts reached, then one for the journeys, joined by page path. The prompt carries no dates, so the same crawl gives the same prompt and
+   the AI response cache can answer it ([prompt-caching.md](features/ai/prompt-caching.md)).
 3. **Planning** (LLM). Scenarios (title, category, type, priority, preconditions, expected results,
    required data) including negative/validation cases; irreversible real-world actions are excluded.
 4. **Generation.**
@@ -74,13 +91,23 @@ Source layout (`src/`):
      The pruned version is kept only if every assertion still passes, so pruning cannot mask a failure.
    - *API*: deterministic from OpenAPI (preferred) or observed traffic: happy path + contract
      checks, missing/invalid fields, no-credentials, unknown/malformed ids, boundary strings,
-     SQL-injection/XSS payloads.
+     SQL-injection/XSS payloads. Rules (`api/test-specs.ts`): the no-credentials test is made only where the document requires sign-in
+     (an empty security requirement `{}` makes it optional) and only on a real path, never a made-up record id; PUT, PATCH and DELETE
+     on a record path get only the unknown-id cases, so a change or delete goes only to a record a test created itself (the CRUD
+     chain), never to the document's example id; the missing-field and wrong-type cases first read real ids for the body's reference
+     fields from the API (a made-up one is refused as unknown, so the test would prove nothing) and are not made when one cannot be read.
+     A "same request twice" case is made only when the write refuses a repeat as the document states it (`api/stated-source.ts`,
+     `refusesRepeat`): its 409 is described as a duplicate or something that already exists ("Email already used"), or its summary says
+     it acts once ("Pay a placed order (once)", "once per account"), and the document does not say a repeat adds to what is there. A
+     409 about stock or funds is not a duplicate refusal.
 5. **Validation.** Every script is executed by Playwright. Pass → `VALIDATED`. Fail → an LLM
    triages (locator / timing / data / assertion / app defect / environment). Fixable failures are
    regenerated (web: authoring agent resumes from the last working step with the failure text; API:
    corrected request/assertions) and re-run, up to `MAX_REPAIR_ATTEMPTS` (default 2). Application
-   defects → `NEEDS_REVIEW`; everything else unresolved → `FAILED_VALIDATION`. Self-healing is
-   intentionally minimal.
+   defects → `NEEDS_REVIEW`; everything else unresolved → `FAILED_VALIDATION`. A failing web check of a stated source (a rule or a
+   requirement) is never repaired away: it goes to review whatever triage says of it, "environment" and "not fixable" included, and
+   also when triage cannot run (`validation/repair.ts`); only when that check expects a computed value its source does not give is it
+   the test's fault. Self-healing is intentionally minimal.
 
 ## 3. Repository reuse and decisions
 
@@ -269,11 +296,21 @@ staging environments can be tested).
 - **Accessibility audits** (`engine/a11y/`): one deterministic `accessibility` test per key page
   (`assert check:"a11y"`, WCAG 2.0/2.1 A+AA via axe-core, `expected` = minimum failing impact,
   default `serious`). Violations are an application finding → `NEEDS_REVIEW` with rule ids, impact
-  and targets as the reason. Toggle with `accessibility` (default on).
+  and targets as the reason. Toggle with `accessibility` (default on). The audit waits for the network to go quiet (at most 5 s), so a
+  single-page app is audited as rendered. A page a visitor cannot open is not audited as its sign-in page: after a 1 s pause the test
+  checks the address is still the page's own path (`urlPattern` with the `PAGE_END` ending `[/?#]**`: only `/`, `?…` or `#…` may follow,
+  so `/login?redirect=/cart` is not `/cart`) and otherwise reports "Not checked: needs a sign-in" (`a11y/specs.ts`, shared by the health
+  checks).
 - **Requirements documents** (`engine/requirements/`): upload txt/md/pdf/docx as
   `requirements: {filename, contentBase64}` on test generation. Text is extracted at submit time
   (bad files → 400), requirements are parsed (document ids preserved; LLM refinement optional), the
-  planner covers them and cites ids per scenario (`scenario.requirements` → `spec.source.requirements`),
+  planner covers them. The refinement may reword a parsed requirement but never change its numbers: wording, description or acceptance
+  criteria whose numbers the parsed candidate does not have are replaced by the candidate's own, and a requirement the model added is kept
+  only when the document says it (its numbers, and most of its longer words). Every item is needed, so a cut-off answer is not re-asked for
+  fewer: the candidates after the last one it reached keep the parser's form, and the job's event says how many were kept that way and
+  how many added ones were left out (`requirements/parse.ts`). An exploration without its own document reads the project's active
+  requirements as one (whole requirements only, as many as fit the document limit; a `requirements_left_out` event names the rest). The
+  planner and cites ids per scenario (`scenario.requirements` → `spec.source.requirements`),
   and coverage is recorded: counters `requirementsTotal/Covered`, a `requirement_uncovered` event per
   gap, and a `requirements-coverage.json` artifact. Unmappable requirements stay uncovered — never faked.
 - **User-supplied specs**: import canonical specs; they are rendered, executed and validated by a
@@ -287,7 +324,8 @@ accessibility audits): navigate + `assert check:"screenshot"` (full page or a lo
 tolerated differing pixels, default 100; animations disabled, caret hidden).
 
 1. **First validation captures the baseline.** Playwright writes the missing screenshot; the validator
-   stores it (`_baselines/<TEST-ID>/<TEST-ID>-<step>.png`, artifact kind `baseline`) and re-runs once.
+   re-runs once against it and stores it only when that re-run passes (`_baselines/<TEST-ID>/<TEST-ID>-<step>.<machine>.png`, artifact
+   kind `baseline`).
 2. **Stability check.** If the page differs between two consecutive loads (clocks, carousels, ads) it
    cannot be baselined → `FAILED_VALIDATION` ("not visually stable"), not a finding.
 3. **Later validations compare** against the approved baseline. A difference is an application change
@@ -295,14 +333,18 @@ tolerated differing pixels, default 100; animations disabled, caret hidden).
 4. **Accept as new baseline** (`POST /tests/:id/baseline`, or the button) when the change is intended;
    the acceptance is confirmed by an automatic re-validation.
 
-Baselines are per browser/OS rendering: one captured on Windows will differ from Linux CI renders, so
-capture and compare on the same kind of host (e.g. always in the Docker image).
+Baselines are kept per machine type, the operating system and the browser (`machineType` in `visual/baseline.ts`, for example
+`win32-chrome` or `linux-chromium`), because fonts and anti-aliasing differ between them. A run compares only with its own machine
+type's baseline, or with one stored before machine types existed (no machine in its name); another machine type's baseline is never
+used. A run on a machine type with no baseline captures its own as a first validation does. A new screenshot is named for its machine
+type too, so accepting it replaces only that machine type's baseline.
 
 ## Reviewing results
 
 - **Severity** (`engine/validation/severity.ts`): every `NEEDS_REVIEW` finding gets
   critical/high/medium/low plus its basis, computed on read from facts already stored — auth bypass →
-  critical; 5xx → high (critical on a critical journey); accessibility by worst axe impact; functional
+  critical; 5xx → high (critical on a critical journey); accessibility by the worst axe impact among the violations found (what axe
+  could not decide and lists for review never raises it); functional
   defects by journey priority (one step higher for security tests). `FAILED_VALIDATION` (a broken
   test) gets none. Written independently (autonomous-qa-agent's scorer is unlicensed).
 - **Artifacts of failed runs**: screenshot, Playwright trace and **video** (`retain-on-failure`).
@@ -358,20 +400,20 @@ engine and tests from the same text), a spec generator, a classifier that turns 
 
 | Feature | Where | Notes |
 |---|---|---|
-| Weak-test detection | `engine/quality/rules.ts` | Computed on read, never stored; advice only. Exempts single-purpose families. |
-| API response contracts | `engine/contracts/check.ts`, `specs.ts` | Dependency-free JSON-Schema-subset validator in the script; `oneOf`/`anyOf` nodes arrive marked `x-aitp-lossy` and are skipped (no false alarms). The schema step replaces the generic "contains key" steps on those tests. |
+| Weak-test detection | `engine/quality/rules.ts` | Computed on read, never stored; advice only. Exempts single-purpose families. A value check of a field against what the test itself typed into it, with no page load in between (`checksTypedValue`), proves nothing and is not counted as a check of the outcome, here and when the authoring agent decides whether a test checks its outcome (`web/author.ts`, `hasOutcomeAssertion`). |
+| API response contracts | `engine/contracts/check.ts`, `specs.ts` | Dependency-free JSON-Schema-subset validator in the script; `oneOf`/`anyOf` nodes arrive marked `x-aitp-lossy` (the first form copied in for readers that need one shape) with all their forms: the response must match one form, else the nearest form's worst difference is reported; an older stored node without its forms is skipped. The schema step replaces the generic "contains key" steps on those tests. |
 | OpenAPI diff / `ai-test api-diff` | `engine/contracts/diff.ts`, `cli/api-diff.ts` | Breaking vs non-breaking, direction-aware (request vs response). |
-| Page and API speed | `engine/performance/{checks,latency,specs}.ts`, `platform/quality/perf-store.ts` (migration 6) | Median of 3 cold loads; API latency is one warm-up + 10 sequential requests, stops at 429/5xx. Measured values travel as a `metrics` attachment and are stored per run. Opt-in. |
+| Page and API speed | `engine/performance/{checks,latency,specs}.ts`, `platform/quality/perf-store.ts` (migration 6) | Median of 3 cold loads; page weight and request count from the requests the browser finished (body and headers, other hosts included). API latency is one warm-up + 20 sequential requests, stops at 429/5xx; with fewer than 20 answers there is no p95 (the slowest and the median are reported, rated by the median). Measured values travel as a `metrics` attachment and are stored per run. Opt-in. |
 | Form input checks | `engine/inputs/` | Fixed harmless probes; GET/search forms only unless data-changing tests are enabled; login, sign-up, payment forms and password/card/OTP fields are never probed. |
 | Shareable report | `platform/reports/project-report.ts`, `reports/routes.ts` | One escaped, self-contained HTML page; PDF via the platform's Chromium with scripts disabled. |
-| API drift | `engine/contracts/drift.ts`, `platform/quality/drift-store.ts` (migration 9) | Shape-only snapshots (values never stored; script-side shapes are re-validated by `sanitizeShape`); noise rules: empty lists, errored operations and partial re-runs are never reported as removals. Alerts are opt-in per channel. |
-| Signed-in speed and visual | `engine/identity/signed-in.ts` | Sign-in steps prefixed to the spec; the speed helper carries `storageState` into its fresh contexts only with the `signed-in` token. A failed sign-in is a plain failure, never a finding. |
+| API drift | `engine/contracts/drift.ts`, `platform/quality/drift-store.ts` (migration 9) | Shape-only snapshots (values never stored; script-side shapes are re-validated by `sanitizeShape`); an operation is keyed by the path as the test wrote it when a captured value went into it (`/products/{{productId}}`), so a slug or code id is the same operation every run; noise rules: empty lists, errored operations and partial re-runs are never reported as removals. Alerts are opt-in per channel. |
+| Signed-in speed and visual | `engine/identity/signed-in.ts` | Sign-in steps prefixed to the spec; the speed helper carries `storageState` into its fresh contexts only with the `signed-in` token. A test account signed in by hand starts from its saved sign-in instead (tag `saved-sign-in:<name>`; the script opens its browser with `TEST_<NAME>_STORAGE_STATE`, without a trace) and checks that no sign-in form is shown. A failed sign-in is a plain failure, never a finding. |
 | Form limits | `engine/inputs/checks.ts` | `inputLimits` reads validity state and types into the field; never clicks submit. |
 | Two-step sign-in | `engine/identity/totp.ts` | RFC 6238 with `node:crypto`, verified against the RFC vectors; the script computes codes from `TEST_TOTP_SECRET` at run time. |
 | Environments and test data | `engine/environments/`, `engine/testdata/dataset.ts`, `platform/environments/store.ts` (migration 11) | Executions carry an `environment` column (NULL = default, like `variant`). Production environments are read-only (mutating tests skipped with a reason) and need an explicit confirm. Environment secrets are `SecretBox`-encrypted and write-only. Data sets render one test per row (cap 25). |
 | Site memory | `engine/memory/*`, `platform/knowledge/memory-store.ts` (migration 10) | Structural facts only (fingerprints of headings and field names, never text), size-capped, versioned; informs prompts and a deterministic change summary, never suppresses discovery. |
-| Vision judgement | `engine/vision/*`, `llm/provider.ts` (`imageObject`) | `looksRight` check: structured verdict, a finding only at medium/high confidence, unavailable model → FAILED_VALIDATION; downloaded scripts save a screenshot only. |
-| Repair suggestions | `engine/healing/*`, `platform/reviews/healing-store.ts` (migration 12) | Deterministic, unique-candidate-only, approve-to-apply; refuses assertion failures and non-locator failures. |
+| Vision judgement | `engine/vision/*`, `llm/provider.ts` (`imageObject`) | `looksRight` check: structured verdict, a finding only at medium/high confidence and only with a named problem (a "not ok" that names none is a note), unavailable model → FAILED_VALIDATION; downloaded scripts save a screenshot only. |
+| Repair suggestions | `engine/healing/*`, `platform/reviews/healing-store.ts` (migration 12) | Deterministic, unique-candidate-only, approve-to-apply; only a step whose element was not found at all. A check is repaired only when it is about one element's state (`visible`, `enabled`, `disabled`, `text`, `value`) and finds it by test id, label, placeholder or a control's role, never by the text, markup or heading name it claims; other checks (count, hidden, address, title, page text) are claims about the app and are refused. Also refused: a step picked by position, steps in a popup or a frame (a repair replays on the main page only). A missing control (a button, link, field or other control role) is never replaced by plain text that reads the same: that would hide the bug. |
 | Deploy triggers | `platform/trigger-*.ts` (migration 12) | Hashed tokens, constant-time compare; `isTriggerTokenRoute` is the only API-key exemption (anchored, exact, decoded path). |
 | Load check | `engine/performance/load.ts`, `platform/http/load-guard.ts` | Caps live in the script (10 users, 300 requests, GET only, no retries); generator and helper both clamp; early stop on >20% errors or any 429; half-load re-run before a finding; skipped on production; one load check at a time per application address (lock folder). Schedules and triggers never run it. |
 | Test data cleanup | `engine/cleanup/*`, `platform/environments/cleanup-store.ts` (migration 13) | Ledger of ids captured at creation; one party deletes per run (`AITP_CLEANUP`: unset = the script, `platform`, `off`); platform re-derives DELETE paths, same-origin only, `assertAllowedTarget`, no redirects; failures never change test status; ids and paths only. |
@@ -385,7 +427,7 @@ engine and tests from the same text), a spec generator, a classifier that turns 
 | Manual cases and sign-off | `engine/manual/*`, `platform/manual-{case-store,releases}.ts` (migration 15) | Automated state comes from `buildDashboard` (no duplicated rules); sign-off rules are a pure function returned with the API; audit trail is append-only (no update or delete method, plus a database trigger); report HTML is escaped with a no-script CSP. |
 | Notion and Sentry | `platform/issues/notion.ts`, `platform/sentry/*` | Notion is another tracker provider (2000-char block split, 100-block cap). Sentry is stored as integration kind `sentry` but selected out of every tracker path; a zod schema drops everything except id, title, level, counts, times and link; matching by time window and address with a pinned score table; never claims causation. |
 | Storage, retention and backup | `engine/retention/*`, `platform/{retention-store,retention-runner,storage-usage,backup}.ts` (migration 16) | Retention off by default; preview and run share one planning function; only artifact files of known evidence kinds are removable, row kept with `pruned_at`; executions and trends untouched. Backups never contain secrets (leak-tested in plain, base64 and UTF-16); restore always creates a new project from a streamed, size- and entry-capped, zod-validated zip. |
-| AI usage and budgets | `engine/llm/{usage,metered}.ts`, `platform/ai/usage-store.ts` (migration 17) | A metered `LlmClient` wrapper checks job, project and month caps before every call and refuses with a typed `BudgetExceeded` (jobs stop cleanly and keep their work); counts and labels only; no built-in prices; small overshoot possible from one in-flight call. |
+| AI usage and budgets | `engine/llm/{usage,metered}.ts`, `platform/ai/usage-store.ts` (migration 17) | A metered `LlmClient` wrapper checks job, project and month caps before every call and refuses with a typed `BudgetExceeded` (jobs stop cleanly and keep their work); the estimated input of the calls still in flight counts against the caps until they end, so the overshoot left is their answers; the caps are those of whoever pays (work on a personal key has the project's caps only, not the platform's); counts and labels only; no built-in prices. |
 | Quarantine | `engine/quarantine/rules.ts`, `platform/quarantine-{store,service}.ts` (migration 18) | One gate (`quarantineGate`) used by summaries, readiness, runbooks, sign-off, CLI/JUnit/SARIF and trigger status, each reporting what it ignored; only flaky, non-check-family tests qualify, no override; append-only history enforced by a trigger. |
 | Framework adapters | `engine/frameworks/*` | `FrameworkAdapter` (id, kinds, runtime, `needs`, traits, `render`, `execute`) with a registry; the three built-ins wrap the existing generators and runners unchanged; `ScriptExecutor` is the only way callers run scripts, `LocalExecutor` the default. Adding a framework is an addition: see `docs/features/integrations/framework-adapters.md`. |
 | Runner agent (platform) | `platform/agent-{store,routing,services}.ts`, `runners/agents-routes.ts` (migration 19), `src/agent-protocol/schema.ts` | `RemoteExecutor` installed through `setExecutorResolver`; one token per project and per connected agent (hashed, revocable, 404 when revoked); atomic task claim, lease with one re-offer, only the claimer may touch a task; exact-match auth exemption for the six `/api/agent/*` routes (Bearer token, never the API key); task payload and result encrypted at rest; an infrastructure failure is never a test verdict; for agent runs private targets are allowed because the agent, not the platform, connects to them; cleanup runs on the agent. |
@@ -396,7 +438,7 @@ engine and tests from the same text), a spec generator, a classifier that turns 
 | Framework settings | `engine/frameworks/settings.ts`, `platform/projects/framework-settings-store.ts` (migration 21), `projects/frameworks-routes.ts` | Schema with clamping and defaults equal to today's behaviour; applied in one place where a run is built (also carried to agents as additive optional task fields); headed only on an agent; no retries by design; the Windows allow-list stays machine-side. |
 | Custom tests | `engine/custom/*`, `platform/custom-scripts/store.ts` (migration 22), `platform/custom-scripts/service.ts`, `platform/custom-scripts/policy.ts`, `custom-scripts/routes.ts` | Take over archives the spec and makes the script the source of truth; versions (100 kept, generated v0 never pruned); AST guard as an accident guard; the run policy at job creation is the real boundary (`ALLOW_CUSTOM_SCRIPTS` or an agent started with `--allow-custom-scripts`); every re-render path skips custom tests; web code editor is a lazy CodeMirror chunk. |
 | Git import | `engine/gitimport/*`, `platform/git-import/service.ts`, `git-import/runner.ts`, `git-import/routes.ts` | System `git` via argument arrays, https only, files read from the object store (no checkout), token via process environment only, limits, work folder always removed; each file becomes one custom test, guarded; refresh adds versions only for changed files. |
-| Visual builder | `engine/builder/index.ts`, `platform/authoring/spec-edit-service.ts`, `spec-version-store.ts` (migration 23), `authoring/spec-edit-routes.ts` | The spec stays the source of truth: validated with the import rules, re-rendered for every framework the test has, saved all-or-nothing, history kept; custom tests are refused (take over instead). |
+| Visual builder | `engine/builder/index.ts`, `platform/authoring/spec-edit-service.ts`, `spec-version-store.ts` (migration 23), `authoring/spec-edit-routes.ts` | The spec stays the source of truth: validated with the import rules, re-rendered for every framework the test has, saved all-or-nothing, history kept; custom tests are refused (take over instead). Rules newer than the saved tests (a state check with an element and expected text, stored secrets typed in, an undefined `{{name}}` in a check's expected value) judge only steps someone added or changed, so editing an older test never fails on a step nobody touched. |
 | Step blocks | `engine/blocks/*`, `platform/authoring/block-store.ts` (migration 25), `authoring/blocks-routes.ts` | A `useBlock` step is expanded in one place before any generator sees the spec (generators throw if they do); the stored spec keeps the small step; a change is validated against every user (credential-origin rule included) before anything is saved, then propagates like shared-element changes; nesting depth 3, cycles refused. |
 | Text tests | `engine/dsl/*`, `platform/authoring/dsl-service.ts`, `authoring/dsl-routes.ts` | One grammar table drives parser, printer, phrase list and doc; every step action must have a phrase (a test fails otherwise); the printer reads back what it writes and a test it cannot express fully is read-only, so saving can never lose data; saves reuse the step editor's validation, history and re-render. |
 | Adapter plug-ins | `engine/frameworks/plugin*.ts`, `platform/custom-scripts/plugin-gate.ts`, `examples/adapter-plugin/` | Off unless `ALLOW_ADAPTER_PLUGINS` and `API_KEY`; loaded from env paths only, never imported when off; manifest and adapter shape validated, every call wrapped and results rebuilt with caps; a vanished plug-in fails runs early without deleting data. Host only, not a sandbox. |
@@ -404,7 +446,9 @@ engine and tests from the same text), a spec generator, a classifier that turns 
 | Live session | `engine/recorder/act.ts`, `platform/recorder/live-session-service.ts`, `live-session-store.ts` (migration 24), `recorder/live-session-routes.ts`, MCP tools | act and snapshot on the shared recorder session (local or on an agent through heartbeat commands); secrets only as placeholders, filled on the machine that owns the browser and only on the project's own origin. |
 | Live updates | `platform/stream/event-bus.ts`, `stream/routes.ts`, `web/src/lib/stream.ts` | Server-sent events (no WebSocket: one-way is enough, no dependency, proxy-friendly). The database is the source of truth so a worker in another process still streams; `Last-Event-ID` resumes without gaps; single-use, path-bound stream tickets keep the API key out of URLs; caps and cleanup of timers and listeners. |
 | Recorder and inspector | `engine/recorder/*`, `platform/recorder/service.ts`, `recorder/routes.ts` | The platform launches its own Chromium (one session per project) and injects a recorder that reports through a private random binding; password, one-time-code and card fields are never read in the page; locators are ranked and their match counts checked with Playwright's own locators; the start URL and every redirect hop go through the address guard; the browser pid is verified ended on every exit path; saving goes through the normal spec import and a real validation run (origin `recorded`). Sessions live in memory. | Recording can also run **on a runner agent**: a shared core (`engine/recorder/session.ts`) runs in the platform (local driver) or in the agent's own forked process (record task, `platform/recorder/agent-record.ts`, `agent/record-*.ts`); the agent pushes state, the platform queues page commands into the heartbeat reply, and every push is validated as untrusted input.
-| Test accounts and access control | `engine/identity/access.ts`, `platform/environments/identity-store.ts` (migration 8) | Accounts encrypted with SecretBox, write-only. A small survey as visitor and each account feeds "lesser account cannot open page" checks; a heuristic, rated by how privileged the address sounds. |
+| Test accounts and access control | `engine/identity/access.ts`, `platform/environments/identity-store.ts` (migration 8) | Accounts encrypted with SecretBox, write-only. A small survey as visitor and each account feeds "lesser account cannot open page" checks; a heuristic, rated by how privileged the address sounds. A page counts as shown only when the browser stayed at its address and one of its h1–h3 headings (or its title) holds the survey's marker. An account signed in by hand starts the surveys and checks from its saved sign-in (passed to runners as `WireRunEnv.roles[].storageState`, an additive optional field; an older runner drops it and the account types its password); a password is typed only on the application's own host. GET reads skip the crawler's `DANGEROUS` addresses. |
+| Responsive checks | `engine/responsive/*` | Each key page at each chosen size: DOM detectors measured twice and kept only when both agree, then presses of the menu, dropdowns, dialogs, tabs and fields at a phone and a tablet size. Not defects: a box parked wholly off the screen on purpose (a skip link, a closed off-canvas drawer) and everything in it; a fixed box less than half the screen wide, as a cover (the content beside it stays in view); an image with `srcset` or in a `<picture>`, as scaled (the browser chose its file); a field under a fixed or sticky bar, as unusable (it is the cover detector's, as the field scrolls from under it); key content hidden at a size inside a closed `details`, a tab panel, navigation, a menu, a dialog, a `[popover]` or an `aria-modal` element. An interaction defect is pictured when it is seen (menu open, dialog shown), with the culprit outlined; selectors are made unique and ids escaped. Infrastructure problems are "not tested" entries, never findings. |
+| Agent runs (objective agent) | `engine/agent/{objective,high-impact}.ts`, `platform/testing-agents/run.ts` | The AI pursues one objective in a real browser with fixed tools and limits counted in code. Verdicts need a check: "passed" needs at least one check of the page that passed and none that failed (a run the agent calls reached, with any failed check, is Inconclusive); "failed" needs a failed check; otherwise Inconclusive. High-impact actions wait for a person: deleting or ending something, paying, sending (also Enter in a text area, or in a message or comment box outside a form), submitting a real form (a password form is a sign-in only when the control or its submit button says so), and any control whose own words save or change stored data or an account (save, update, archive, approve, a role choice); unreadable elements pause. The run stays on the application's own site (`sameSite`: same host and port, same scheme, or https for an http address), and stand-ins for secrets go only into fields there. A draft test from a passed run keeps the steps that worked; one from a failed run keeps them up to its last failed check and ends with that check, so it fails while the bug is there (a failed run that kept no failed check makes no draft). Navigate steps on the own site keep only their path. |
 
 ## Mobile testing
 

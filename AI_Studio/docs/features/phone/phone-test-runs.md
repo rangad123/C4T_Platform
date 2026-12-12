@@ -46,6 +46,14 @@ copies run by the platform. The resolved screen is kept with the project's app (
 
 ## Pre-flight
 
+With an uploaded `.apk`, the run first installs it over the app on the device (`adb install -r`, which keeps the app's data; `Adb.install`
+in `engine/mobile/device/adb.ts`), because Appium installs nothing when the app is already there. When the phone refuses because its own
+copy is signed with another key (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`, a store build) or is newer (`INSTALL_FAILED_VERSION_DOWNGRADE`),
+the run never uninstalls (that would wipe the app's data): it runs the app already on the phone, says so in its log, and every result
+carries the note "The uploaded app file was not installed, because … This run uses the app already on the phone." Any other refusal stops
+the run with the reason, with a hint for the common ones (no native code for the phone's processor, not enough storage, installs over USB
+refused).
+
 Before a run on a known device: online and authorized, the screen on (woken once if off) and not locked, the app installed for the current user, its
 launcher resolvable, the test helper (UiAutomator2) present (a note when not yet installed, with the Xiaomi switch), and the battery (stop below 10%
 without a charger, a note below 20%). A failed pre-flight stops the run before any test starts; every test gets "The phone could not run the test:

@@ -31,7 +31,9 @@ Nothing to turn on: API tests (the "API" target of an analysis, or imported API 
 ## What is recorded — shapes only
 
 For each operation (`GET /api/users/{}`; `/users/42`, `/users/{id}` and `/users/7f3c…` are the same endpoint, like in the OpenAPI
-comparison) a run keeps:
+comparison) a run keeps what is listed below. When the test wrote the path with a value it captured earlier (`/products/{{productId}}`),
+the operation is keyed by that written path, so an id that does not look like one (a slug such as `blue-shirt`, a code such as
+`ORD-0042`) is still the same operation every run; otherwise the id is recognised in the path that was sent. A run keeps:
 
 * the **HTTP statuses** it answered (every method, so a `POST` that starts failing is noticed);
 * for **successful `GET` requests only**, the **shape** of the JSON body: field names and inferred types

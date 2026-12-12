@@ -14,9 +14,12 @@ context each time, so nothing is cached) and takes the **median** of each value,
 | First content appears (FCP) | Time until anything is drawn | 1.8 s |
 | Main content appears (LCP) | Time until the biggest element is drawn | 2.5 s |
 | Layout stability (CLS) | How much the page jumps while loading | 0.1 |
-| Page size | Bytes downloaded | 3 MB |
-| Requests made | Number of requests | 100 |
+| Page size | Bytes of every request the browser finished (bodies and headers), other hosts included | 3 MB |
+| Requests made | Number of requests the browser finished | 100 |
 | Page finished loading | The load event | (recorded, no budget) |
+
+Size and requests are counted from the requests the browser finished, not from the page's resource timing list, which reports 0 bytes
+for a file another host sends without `Timing-Allow-Origin` (images on a CDN) and keeps only 250 entries.
 
 The first four defaults are Google's "good" Core Web Vitals thresholds. A measurement over its budget is a **finding** ("Needs
 review") that says what it measured and what to aim for, e.g. *"Main content appears after 3.4 s (aim for under 2.5 s)"*, plus how to fix it.
@@ -67,4 +70,5 @@ as a `metrics` attachment and are stored in `perf_metrics` (migration 6).
 ## Limits
 - Timings from one machine are indicative. Compare a page with itself over time rather than across machines.
 - **Not built:** a UI field for budgets (use the API or an imported spec), and latency checks for endpoints that change data.
-- Only anonymous pages are measured; the first load of a freshly started server can be slower than later ones.
+- Pages are measured as a visitor; pages behind a sign-in only through the signed-in checks ([role-aware-checks.md](role-aware-checks.md)).
+  The first load of a freshly started server can be slower than later ones.

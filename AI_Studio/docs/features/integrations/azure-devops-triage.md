@@ -265,7 +265,8 @@ is being triaged (Processing), Re-triage answers that it is busy; try again when
 
 * Only work items of type **Bug**. (The Basic process has no Bug type; it uses Issue, which is not triaged.)
 * Only bugs **created after** the Service Hook was added. Earlier bugs are not triaged automatically.
-* Duplicate matching looks at the same Azure DevOps project's 500 most recent Bugs, not other projects.
+* Duplicate matching looks at the same Azure DevOps project's 500 most recent Bugs, not other projects. A Bug joins that list as soon
+  as its own triage starts, so Bugs saved close together are compared with each other.
 * No assignee is suggested for Azure DevOps bugs in this version.
 * One AI Studio project's triage options apply to every connection of that project.
 * Removing a connection stops triage for new bugs; work items already updated keep their changes. Remove the Service Hook in Azure

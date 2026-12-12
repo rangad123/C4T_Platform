@@ -121,7 +121,9 @@ POST /api/triggers/<token>/run
 { "commit": "9b1f0c2", "environment": "staging", "callbackUrl": "https://ci.example.com/hooks/qa", "url": "https://pr-42.example.com" }
 ```
 
-All four fields are optional. `commit` and `environment` are labels (shown, never interpreted). Answers:
+All four fields are optional. `environment` is a label (shown, never interpreted). `commit` is shown too, and when it
+is a pull request's head commit (at least its first 7 characters) in a project with GitHub feedback on, the run's result
+goes back to that pull request as a comment and a check ([change-aware-testing.md](change-aware-testing.md)). Answers:
 
 | Status | Meaning |
 |---|---|
@@ -145,7 +147,8 @@ GET /api/triggers/<token>/status/<jobId>
 20), `error` (the run could not complete; `message` says why) or `cancelled`. `passed` is `null` until the run has
 finished. A token can only read the runs it started (anything else is `404`).
 
-**Callback.** With `callbackUrl`, when the run ends the platform POSTs a JSON body with `event:
+**Callback.** With `callbackUrl`, when the run ends (also when it is stopped while queued, or ends at the 30-minute
+wait for its owner's runner) the platform POSTs a JSON body with `event:
 "deploy_run_finished"`, the same fields as the status answer, the project name and a link to its runs. It goes through
 the same delivery as alerts: the address must pass the platform's address rules (and is checked again at delivery),
 redirects are not followed, and temporary failures (5xx, 429, network) are retried with a short backoff. Whether it
@@ -181,8 +184,9 @@ control.
 
 ### Limits
 
-- A trigger always re-runs **all** runnable tests of the project (the same job a schedule starts). There is no
-  per-suite or per-environment selection.
+- A trigger re-runs **all** runnable tests of the project (the same job a schedule starts), unless the request sets
+  `selection: "focused"` with the changed `pages` and `endpoints`; then it runs only the tests the selection preview
+  proposes for them (see [change-aware testing](change-aware-testing.md)). There is no per-suite or per-environment selection.
 - The deploy `environment` is a label. It does not select one of the project's named environments.
 - Callbacks are delivered by the process that runs the job; if that process stops before delivering, the callback
   may not be delivered (the status endpoint still gives the result).

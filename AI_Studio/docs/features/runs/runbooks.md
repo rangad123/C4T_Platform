@@ -109,7 +109,8 @@ channel escapes it its own way (Slack markup, Teams markdown, HTML in email, JSO
    step (`pending`).
 2. Steps run **in order, following the routes**. A `run` or `analyze` step creates the job and waits for it. If the
    project is busy with another job (a person's or a schedule's), the step **waits** for it (up to its time cap) and
-   never starts a second job at the same time.
+   never starts a second job at the same time. The platform's own findings verification does not count as busy: it gives
+   way, and the step's job waits only for a verification already running.
 3. Every step ends as `passed`, `failed`, `skipped`, `stopped` or `timed_out`, with the job it started, its timings, a
    reason in plain words and, for a check, what it measured. Steps the run never reached are `skipped` with the reason.
 4. The run ends as:

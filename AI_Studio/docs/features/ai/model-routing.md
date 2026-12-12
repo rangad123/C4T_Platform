@@ -82,6 +82,22 @@ judgement, and nothing here may change what is judged.
   - `GET /api/llm/fast-model`: `{ provider, model, entry, images, source: app|environment|none, environment, ready, reason?, configured, mainModel, active, fastFor[], mainFor[], limits }`
   - `PUT /api/llm/fast-model` `{ model: string | null, images?: boolean }`: `""` = no fast model, `null` = follow `LLM_MODEL_FAST` again.
 
+## Little thinking for short answers
+
+A thinking model asked for a short answer (classifying a bug report) can spend most of its answer limit thinking. So a call whose answer
+limit is at most 1,500 tokens (`SHORT_ANSWER_TOKENS` in `provider.ts`), and a text call that asks for low effort (Bug Triage), is tagged
+low-effort, and each model of the client's chain turns the tag into what its provider accepts (`src/engine/llm/effort.ts`):
+
+| Provider | Sent |
+|---|---|
+| OpenAI direct | `reasoningEffort: "low"` (the SDK sends it to reasoning models only) |
+| OpenRouter | by its public model list: thinking off for a model that may think or not, its lowest effort for one that must think, nothing for a model the list does not know or that does not think |
+| Anthropic's Messages API | `output_config.effort: "low"` for Claude 5 and later only; Claude 3 and 4 think only when asked |
+| MiniMax (through the Anthropic API) | nothing: it takes the field but answered worse with it in a benchmark |
+| Other OpenAI-compatible addresses, Google | nothing (an unknown field could be refused) |
+
+`thinking: { type: "disabled" }` is never sent: models that must think refuse it. Calls without the tag go out unchanged.
+
 ## Settings (server environment)
 
 | Variable | Default | Meaning |

@@ -76,9 +76,9 @@ Which task a runner is offered (`offerTo`, `agent-services.ts:199-235`): the old
 
 - `taskId`, `jobId`, `adapterId`, `leaseSeconds`, `workers` (1-8), `timeoutMs`, `testTimeoutMs`, `startTimeoutMs`, `projects` (cross-browser).
 - `kind`: `run` (default), `record` or `device`.
-- `scripts`: `WireScript` (`:305-315`): `testId`, `filename`, `content`, `baselines`, `custom` (hand-written), `session` (start signed in).
+- `scripts`: `WireScript` (`:305-315`): `testId`, `filename`, `content`, `baselines`, `custom` (hand-written), `session` (start signed in). At most 500 per offer; the platform splits a bigger run into several tasks (`JOB_EXECUTION_LIFECYCLE.md`, step 6).
 - `helpers`: up to 20 shared modules of at most 100 KB.
-- `env`: `WireRunEnv` (`:289-302`): `baseUrl`, `apiBaseUrl`, `credentials`, `roles`, `apiToken`, `apiAuthHeader`, `vars`, `cleanup`, `headless`, `storageState`.
+- `env`: `WireRunEnv` (`:289-302`): `baseUrl`, `apiBaseUrl`, `credentials`, `roles`, `apiToken`, `apiAuthHeader`, `vars`, `cleanup`, `headless`, `storageState`. Each of `roles` is `name`, `username`, `password`, optional `totpSecret`, `apiToken` and `storageState`: the account's saved sign-in ("Signed in by hand", at most 1 MB, a secret like the project's `storageState`), sent only for a run of that sign-in's own address.
 - `mobile`, `ios`, `record`, `device` for those task kinds.
 
 The offer carries the run's secrets (accounts, tokens, saved sign-in). It travels only over the authenticated connection. The backend keeps it encrypted at rest. The agent never logs it and never writes it to disk outside the test process's environment (`schema.ts:19-21`).
@@ -116,6 +116,7 @@ Only files registered for this task, only while it runs, only for the agent that
 |---|---|
 | Request | `ResultRequest` (`schema.ts:715-724`): `ok`, `error` (at most 500 characters), `runs` (`WireRun`, at most 500), `browser` |
 | `WireRun` (`:696-712`) | `testId`, `status` (`passed`, `failed`, `timedOut`, `skipped`, `error`), `durationMs`, `error` (2000), `failedStepIndex`, `steps` (title, status, error 800), `artifacts` (kind and uploaded name), `vision`, `notes`, `newBaselines`, `responses`, `metrics`, `variant`, `created` (cleanup ledger) |
+| Upload names | Most files are named `<test>[-<variant>]-<kind>`. A visual test's new screenshot (`visual-actual`) and a new baseline keep their own names, which carry the machine type (`WEB-001-3.win32-chrome-actual.png`, `WEB-001-3.win32-chrome.png`; `src/agent/mapping.ts` `planUploads`), so accepting the screenshot replaces only that machine type's baseline. |
 | Meaning of `ok: false` | The agent could not run the task (tools missing, cancelled, crashed). It is a problem with the run, never a test verdict. |
 | Backend | Only the claiming agent. A cancelled task answers `{ ok: true }`. A task no longer running answers 409 "already received". The result is masked against the run's secrets and stored encrypted (`agent-services.ts:335-350`). Cap 8 MB (`runners/agents-routes.ts:31`). |
 | Agent | 6 attempts, waiting 1, 2, 4, 8 and 8 s, about 23 s in all (`task-runner.ts:614-628`). It stops early when the backend refuses. Timeout 60 s (`client.ts:292`). |
@@ -127,6 +128,7 @@ Files named in a result but never uploaded were dropped without an event at `e34
 
 - `POST /api/agent/tasks/:id/recording` with `RecordingPush` (`schema.ts:484-497`), and `POST /api/agent/tasks/:id/device` with `DevicePush` (`:610-618`). Each is capped at 1 MB.
 - Commands from the web page arrive in the heartbeat answer. The agent applies each command, then reports its id in `acked` or answers it in `results`.
+- A recording's `patch` and `delete` commands carry the step's index and, optionally, `at`: the step's own time. When the step at that index no longer has that time (an earlier delete moved it), the agent drops the command instead of changing a neighbour (`stepMoved`, `src/agent/record-child.ts`). An agent without this check uses the index alone.
 - Phone commands are repeated until answered; the agent runs each id once.
 - These tasks are never offered to another computer.
 
@@ -222,6 +224,7 @@ The website side (`POST /api/runners/enroll`, `GET /api/runners/enrollments/:id`
 - Uploads (header `x-attempt-id`) and results carry the `attemptId`. A new attempt starts with no uploaded files. Upload budgets are reserved while an upload streams.
 - A repeated result for the same attempt answers 200 with `alreadyReceived`, not 409.
 - A result for an older attempt answers 409 with `superseded`; a result for a task the platform already ended (timed out, lost) answers 410.
+- A late result: when the runner was offline past the lease and the sweep put the task back in the queue, an `ok: true` result for the same attempt is still accepted while no runner took the task again (the attempt id is unchanged until the next hand-out), and only from a runner of the task's owner. A late `ok: false` is answered 404 and the task stays queued.
 - The agent writes the finished result to `<work folder>/outbox/<task>.json` (readable only by its user, never the task's credentials) before posting it, and removes it only when the backend answers 2xx, 404, 409 or 410. It retries with growing waits (2 s up to a minute), sends kept results first after every reconnect, keeps them across a restart, and drops one older than a day (`src/agent/outbox.ts`).
 
 ### 4.10 Phases
@@ -244,8 +247,20 @@ The website side (`POST /api/runners/enroll`, `GET /api/runners/enrollments/:id`
 
 - The deploy signs the update manifest (version, a sequence number, every file and part with size and SHA-256) with Ed25519 (`scripts/sign-runner-update.mjs`). The offer carries the manifest and signature unchanged (`signed` in `RunnerUpdateOffer`; older runners ignore it).
 - The runner checks the signature against the keys pinned in its bundle (`PINNED_UPDATE_KEYS`), that every offered file is in the manifest with the same size and SHA-256, and that the sequence is newer than its own, before downloading anything. An update that does not check is refused; the runner keeps running and reports `update.state: "needs-manual"`.
-- Without a valid signature the platform offers no update. No key is pinned yet, so today no runner updates itself.
+- Without a valid signature the platform offers no update. One key is pinned (`src/agent/update-keys.ts`).
 - A runner from before this round cannot check signatures. It accepts the first signed update through its old checksum check.
+
+### 4.13 Additive fields and runner updates
+
+Every field below is optional, so an older runner drops it (section 1) and keeps its earlier behaviour. The new behaviour reaches a person's computer only with a runner that has the code, which arrives through the signed update (section 4.12) or a new download.
+
+| Field | What the platform sends | A runner without the update |
+|---|---|---|
+| `RecordCommand.at` (patch, delete) | The step's own time with each edit of a recording | Applies the edit by index alone, so an edit sent just after an earlier delete can land on the neighbouring step |
+| `WireRunEnv.roles[].storageState` | A test account's saved sign-in, for the checks that sign in as that account | Drops it: the account types its user name and password |
+| Upload names of `visual-actual` and new baselines (no new field: the runner's own naming) | Nothing new; the runner names the files per machine type | Stores a first baseline without a machine type (used by every machine type that has none of its own) and uploads a new screenshot as `<test>-visual-actual.png`, a name that accepting it does not turn into the test's baseline |
+
+Splitting a run into tasks of at most 500 runs is done on the platform alone and needs no runner update.
 
 ## 5. Timings and limits
 

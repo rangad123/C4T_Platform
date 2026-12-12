@@ -103,6 +103,11 @@ growing waits (2 s up to a minute) while it runs, sends kept results first after
 agent. A result older than a day is dropped. The same result posted again for the same attempt is answered 200 `alreadyReceived`; a result
 for a task the platform already ended (timed out, lost) gets 410. The file holds the masked runs, never the task's credentials.
 
+A result that arrives after the runner was offline past its lease (`AGENT_LEASE_SECONDS`, 60 s) is still used: when the sweep put the task back
+in the queue and no runner took it again, the attempt id is unchanged, and the platform accepts that attempt's `ok: true` result from a runner
+of the task's owner (`AgentService.result`, `AgentStore.finish`). The tests are not run a second time. A late `ok: false` kept no work: it is
+answered 404 and the task stays queued for a runner to run it.
+
 ## Stopping
 
 SIGINT/SIGTERM, or a file named `stop.request` in the agent's work folder (`--work-dir`; for a downloaded runner `.agent-work` in its
@@ -118,10 +123,10 @@ folder), stops the agent gracefully: running tasks are cancelled and reported "T
 
 ## Limits
 
-- A failure trace keeps what was typed into the page, the password included: a check with Playwright's own trace (a password typed into a
-  password field, then a failing assertion) found the value in the trace's action log and in one of its attachments. Traces (and videos)
-  are kept only for failed tests, stored like a local run's, and shown only to people of the project; they are not masked.
-- If the platform restarts while a run is going, the job is claimed again and creates a new task; the old task's result is no longer
-  collected (the runner's kept result is refused with 409 and dropped). The run is not reported as passed.
+- A failure trace holds what was typed into the page, the password included. Traces are kept only for failed tests and are masked with the
+  run's secrets on the runner and again on the platform before they are kept (`docs/runner-implementation/SECURITY_DESIGN.md`, T10); a trace that cannot be cleaned is
+  not kept.
+- If the platform restarts while a run is going, the next attempt picks up the same task, or its stored result, when what it would send is
+  unchanged (`runner-restarts.md`). The run is not reported as passed.
 - The upload reservation is per platform process; the agent routes are served by one process.
 - Not verified on Windows or macOS in this round: the protocol code is the same on every system; the tests ran on Linux.

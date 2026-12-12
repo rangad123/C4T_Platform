@@ -79,7 +79,9 @@ run, as page text already is; the memory section tells the model the crawl is th
    the crawl is reported as missing.
 3. **Exploration reuse** (on by default, see [repair-and-reuse-without-ai.md](../ai/repair-and-reuse-without-ai.md) and the next section): a
    crawled page whose two fingerprints match the notes, whichever AI model wrote its purpose, is given to the understanding
-   step as one line with its remembered purpose instead of its snapshot.
+   step as one line with its remembered purpose instead of its snapshot ("unchanged since the last exploration").
+   Neither that line nor the memory section carries a date: the prompt is part of the AI response cache's key, so a date would make every
+   day's prompt new ([prompt-caching.md](../ai/prompt-caching.md)).
 4. After validation the platform distils the new notes, compares them with the old and stores both (the notes and the change summary).
    Notes are only saved when the understanding step succeeded and the job ran to the end (a cancelled or crashed job leaves the old notes).
 

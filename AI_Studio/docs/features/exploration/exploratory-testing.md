@@ -37,6 +37,9 @@ found twice is kept once.
 | State change | change of state (for example an order going from "placed" to "shipped") that a source states | the stated change |
 | Coverage gap | change of state that the application showed, or the AI guessed, but no source states | nothing: no check is run |
 
+A form that appears on many pages with the same name and the same limited fields (a footer newsletter box, a sign-in dialog, a header
+search) gives form-field objectives once, on the first of those pages by address, so its copies do not fill the objective limit.
+
 Rules that are only inferred and wait for a person, rejected rules, and rules whose evidence is gone are not used. A coverage gap is
 listed so someone can say which document answers it; it never becomes a test, because nothing states what should happen.
 
@@ -77,7 +80,12 @@ above each limit, one character past the maximum length, and a few unicode value
 are typed in. A pattern that could make the check hang is ignored, and no value is longer than 10,000 characters.
 
 After a pursuit, the platform checks the recorded steps to see whether the operator was really applied (for example, two clicks on the
-same control in a row for a double submit). If it was not, no test is saved for it and the activity says so.
+same control in a row for a double submit). It knows where the page was after each step, so a click that moved the page counts for
+refresh and back like an opened address. Cancel counts only as the last action, after an earlier step of the workflow (closing a banner
+on the way does not count). If the operator was not applied, no test is saved for it, the activity says so, and the pursuit is not
+finished. A test that found a defect is kept even then (its failing check is a stated result, and a bug found before the operator's
+step is still a bug), except for invalid and boundary input: their expected results are about the listed values, so a failing check
+without one of them typed shows nothing.
 
 ### What is skipped, and why
 
@@ -130,7 +138,9 @@ finished, saying the steps done so far were not saved. Objectives beyond the ses
 
 The session also avoids going round in circles:
 
-- the same action on the same screen is not done twice in one pursuit;
+- the same action on the same state is not done twice in one pursuit. The state is the address with its query values (page 2 and page 3
+  of a list, `?page=2` and `?page=3`, are two states; a record id in the path is not) plus the page's outline when the test writer read
+  it, so a "Next" on step 2 of a wizard that keeps one address is a new state, not a repeat;
 - a screen visited more often than the level allows ends the pursuit (a screen is its address with record numbers ignored, plus its
   layout of buttons, fields and headings, so the same screen with other data counts as the same);
 - each pursuit starts in a fresh browser session;
@@ -150,8 +160,12 @@ Every session ends with exactly one stop reason, the first that applied:
 | Safety | a pursuit reported an unsafe action |
 | Cancelled | a person stopped the exploration |
 
-Each pursuit's own outcome is kept too: completed, stopped (it repeated itself or went too deep), interrupted by the session's stop,
-an environment failure, unsafe, skipped as already done, or not reached.
+Each pursuit's own outcome is kept too: completed, stopped (it repeated itself or went too deep), not finished, interrupted by the
+session's stop, an environment failure, unsafe, skipped as already done, or not reached. A pursuit is completed only when its test was
+finished: a saved test, a test the loop ended, or a defect the reviews judged not a real bug. It is not finished when the test writer
+stopped before the end (its steps or time ran out, a page did not open, it gave up) or its steps did not apply the operator; its
+objective then counts as not explored in the coverage record. A pursuit that never started because its objective's share of actions was
+used counts as not reached.
 
 ## Candidate findings
 
@@ -184,11 +198,19 @@ after the quantity changed. The failing check is of rule R-3; both fresh replays
 Each candidate finding records the objective and operator it came from, the steps (the saved test is the way to reproduce it), the
 expected result and its source, what was observed, the request and console lines noted as evidence, up to three screenshots of
 the page where a fresh replay stopped (password fields and stored secrets covered), the two replays, its confidence
-and the analysis version the objective came from. Text is cleaned of secrets and cut to a fixed length before it is stored. The same
-source, expected result and scenario make the same finding, so a project keeps one record for it across runs.
+and the analysis version the objective came from. Text is cleaned of secrets and cut to a fixed length before it is stored.
 
-Confidence is a stated rule, not a judgement, and no candidate finding is marked confirmed. A person reviews it like any other test
-saved for review.
+A project keeps one record for a finding across runs. Two findings are the same when they come from the same place (the objective and
+operator, else the start page), the same stated source, and the same check: its kind, its target and its expected value, with digits
+blanked (`explore/finding.ts`, `explorationFingerprint`, `checkOf`). So one alert expecting two different messages is two findings, while
+a total that depends on the test's data stays one. The scenario title and the expected-result wording, which a new plan may reword, take
+no part. A finding seen but not kept as a check is matched by its failed requests and console errors instead; one with neither (and a
+finding without those facts) is matched by its source, expected result and scenario, so it is never one record with every other bug on
+its page. Migration slot 85 recomputes the stored findings' fingerprints this way (no schema change).
+
+Confidence is a stated rule, not a judgement, and exploration itself marks no finding confirmed. A person reviews it like any other
+test saved for review. After the run, bug verification replays each new candidate in fresh browsers and gives it its state
+([bug-verification.md](../runs/bug-verification.md)).
 
 ## Coverage
 
@@ -235,7 +257,8 @@ The job also keeps the session's limits, each objective with its priority, the s
 - With the project's "Include API tests that change data" off (the default), nothing that submits a form is tried: no rule or workflow as stated, no invalid or boundary
   values, no double submits, repeats or cancels.
 - The browser's back button is not tested.
-- Confirming a finding (more clean replays, merging the same finding across runs) is not part of this; findings stay candidates.
+- Exploration only finds candidates. Confirming them (clean replays after the run) is bug verification's job
+  ([bug-verification.md](../runs/bug-verification.md)); the same finding in a later run is the same record by its fingerprint (above).
 - Exploring by objectives uses AI calls on the starter's key, within the AI budgets that apply to every exploration
   ([ai-usage-budgets.md](../ai/ai-usage-budgets.md)).
 

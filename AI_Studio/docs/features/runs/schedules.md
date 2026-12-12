@@ -121,7 +121,9 @@ also works with other tools that accept Slack-style webhooks.
   passed, failed or found something, and what changed compared with what was last known about each test — newly
   failing, fixed, still failing, new findings, flaky passes. A test is compared with its own latest earlier
   result, even if that came from a smaller run. Re-runs compare tests by their key; fresh analyses (whose tests get
-  new keys each time) compare by test title. Browser-variant checks and cancelled jobs are not summarized.
+  new keys each time) compare by test title. Browser-variant checks and cancelled jobs are not summarized. A job that
+  ended without running (the 30-minute wait for a schedule's or trigger's runner, or the give-up after the worker was lost
+  three times) is summarized and alerted like any run that could not complete (`Repo.onJobEnded`).
 * **Retrying failures.** Scheduled re-runs run a failing test once more straight away with the very same script
   (`retryFailures`, default 1; set per schedule in the API, a checkbox in the UI). Both executions are recorded.
   A test that fails and then passes is a **flaky pass**: the test is marked passed, listed as unreliable, and not

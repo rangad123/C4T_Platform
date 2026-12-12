@@ -108,6 +108,7 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | Odd-input classes | Partial | exercised 0 times in all 10 ladder records. Offline re-judge, not yet measured in a paid run: constraint goals inside the cap in 8/10 stored trials (was 5/10) |
 | Screenshots on exploration findings | Tested | a finding keeps the picture of its own-steps replay where one ran (browser test); not yet measured in a paid run |
 | A test written as a newly registered account runs as one again | Tested | unit tests; an offline replay of 145 ladder findings removed 5 false positives, and no seed was lost |
+| Repeat states and unfinished pursuits | Tested | unit tests; not yet measured in a paid run. A state is the address with its query values and the page outline, so a filter or a dialog is a new state; a pursuit that never saved, or whose operator was never applied, ends "not finished" instead of a verdict |
 
 ### Checks across layers (Phase 4)
 
@@ -120,7 +121,7 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | Each fixed-rule seed caught in ≥ 4 of 5 trials | Verified in benchmark | re-check: BR-10 5/5, BS-05 4/5, every other 5/5 |
 | Calculation and relation checks (invariants) | Verified in benchmark | re-check: BS-01 4/5, BS-02 5/5, BS-11 4/5, BS-13 4/5, BS-14 5/5. A value's letter case now comes from the API document (tests) |
 | Displayed-value check | Partial | in the ladder BS-13 was always found by AI-written page tests, never by this check; not re-analysed in the re-check |
-| Read-only database checks | Verified in benchmark | re-check: BS-06, BS-17, BS-18, BR-11 5/5 each through a database check. Later, unsourced whole-table key checks run last again and a documented 409's duplicate check keeps its source and place (tests). Those whole-table checks can still fail on rows other tests write at the same time |
+| Read-only database checks | Verified in benchmark | re-check: BS-06, BS-17, BS-18, BR-11 5/5 each through a database check. Later, unsourced whole-table key checks run last again and a documented 409's duplicate check keeps its source and place (tests). A 409 counts as a documented repeat refusal only when its description says duplicate, or the operation says it can be done once, and not when repeating adds more (tests). Those whole-table checks can still fail on rows other tests write at the same time |
 | Response schema checks (built-in checker, no ajv) | Tested | schema tests green; no ajv by decision |
 | Request caps and the risky-write gate | Verified in benchmark | caps kept; gate-off trials: 0 risky writes |
 | Layer report in every trial | Verified in benchmark | 10/10 |
@@ -139,12 +140,12 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | False alarms classed "not an app bug" | Partial | re-check 62.5% / 66.7% (target ≥ 80%); labelled set 78.0% |
 | Duplicates grouped, never mixed | Verified in benchmark | 0 mixed groups, 1 group per bug |
 | "Confirmed" only at high confidence | Verified in benchmark | 0 below high |
-| Cause at the right function, none invented | Verified in benchmark | re-check 93.8% / 80.0% (target ≥ 60%), 0 invented |
+| Cause at the right function, none invented | Verified in benchmark | re-check 93.8% / 80.0% (target ≥ 60%), 0 invented. An AI-cited line is "Strongly supported" only when it is in the error's stack (the failing statement, or inside a function a frame names); otherwise it is "Possible" (unit tests; not yet measured in a paid run) |
 | 13-field report on every Confirmed finding | Verified on real applications | 100%; 10 Confirmed reports on the practice store |
 | No secret test values in evidence | Tested | 0 canary values over 7 kinds |
 | A fresh reviewer reproduces from the report | Verified in benchmark | 10/10 (8 from the report alone; target ≥ 8 of 10) |
 | Added cost and time | Verified in benchmark | re-check: cost +1.7% / +0.8%, time +11.7% / +10.6% |
-| Check the fix | Tested | a button on a finding with a saved test queues a check of its test; the finding is Fixed only when every attempt passes, and the check has its own run page with its verdict. Tests green |
+| Check the fix | Tested | a button on a finding with a saved test queues a check of its test; the finding is Fixed only when every attempt passes, and the check has its own run page with its verdict. A check asked for while the project is busy waits for its turn; one that cannot run leaves a note on the finding. Tests green |
 | A fresh run tag in the replays made when a finding is found | Not implemented | built and held out by a decision of 2026-11-28: in an offline re-judge it Confirmed 7 more false alarms (`QUALITY_GAPS.md` section 6) |
 
 ### Change-aware testing and triggers (Phase 6)
@@ -154,7 +155,8 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | Tests a pull request reaches, with a reason each | Verified in benchmark | recall 100% in all 5 repeats; 11.1% of tests, 33.3% of time |
 | Unmapped change or decoy → full run | Verified in benchmark | both cases |
 | Full suite from the pull-request view; fixed-bug regression; history | Verified in benchmark | 36/36, 29/29; 31/31, 0 wrong; history exact |
-| Webhook and token security | Tested | tests green |
+| Webhook and token security | Tested | tests green. A delivery whose work failed (a pull request's analysis, a deployment's fix check) is released, so GitHub's Redeliver acts again |
+| A deploy run of a pull request's head reports back | Tested | the run posts its result as a check on that pull request; tests green |
 | AI calls per pull request | Verified in benchmark | 0 |
 | A real pull request | Partial | recommends a full run, for valid reasons (failing and unmapped tests); offline replay would focus 72 of 261 tests |
 | A deploy token runs a chosen agent (AI agent projects) | Tested | the token names its agent; the pipeline call starts that agent's run; a focused run is refused; a pull request offers "Run the agent". An old token with no agent says how to make a new one. Tests green |

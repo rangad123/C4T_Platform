@@ -25,7 +25,8 @@ What the AI writes follows the project's platform.
 
 * **Web** (and a project made before round 37 with both web and a phone app): the script is built exactly as **Test scripts, New test
   script, Describe it** builds a test, by the same code (`plainStarter` in `src/platform/authoring/routes.ts`). The case's title, steps
-  and expected results become the description; the AI does the steps in a real browser on the application, signs in with the
+  and expected results become the description (with its test data as `Test data: Kind: field = value` lines, so the script uses
+  those exact values); the AI does the steps in a real browser on the application, signs in with the
   project's sign-in (Settings, Sign-in) through `{{credentials.*}}`, keeps only the steps that worked and the checks it saw hold on the
   page, and the script is run once. So a check after signing in is what the application really shows (an "Account" page), never a page
   name guessed from the case ("Dashboard"). Each case is one run, one after the other: when a case's run ends, its test is linked to

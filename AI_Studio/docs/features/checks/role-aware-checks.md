@@ -1,8 +1,8 @@
 # Speed and visual checks as a signed-in account
 
-Page-speed and visual-baseline tests used to cover only pages **anyone** can open: a page that is reachable only when logged in
-would send a fresh browser to the sign-in page, so the old rule skipped it. They now also cover pages behind a login, as the
-project's **default account** or as a **named test account** (see `identity.md`). There is **no new option**: signed-in checks
+Page-speed and visual-baseline tests cover pages **anyone** can open and also pages behind a login, as the project's **default
+account** or as a **named test account** (see `identity.md`): a fresh browser would be sent to the sign-in page, so these tests sign
+in first. There is **no separate option**: signed-in checks
 appear when **Page speed checks** (*Speed*) and/or **Visual changes** is on **and** someone can sign in.
 
 ## What a user sees
@@ -12,8 +12,8 @@ Next to the anonymous tests, the Tests page lists extra ones whose titles say wh
 - *Content page looks the same as its approved baseline (/reports) (signed in as admin)*
 
 They keep their category (**Performance** / **Visual**), findings, severity, speed history and baselines exactly like the anonymous ones.
-A page behind a login is tested **once per account, never also as a visitor** (a visitor test of it would measure the sign-in page, which
-is what used to make these pages unreliable). A test that opens with the sign-in steps shows them in its step list, so what it does is visible.
+A page behind a login is tested **once per account, never also as a visitor** (a visitor test of it would measure the sign-in page, so its
+result would be unreliable). A test that opens with the sign-in steps shows them in its step list, so what it does is visible.
 
 **When the sign-in does not work** the test is a plain **Failed validation**, never a finding, with a reason that says so:
 
@@ -35,7 +35,7 @@ After discovery (and the access survey, when the project has test accounts), the
 
 The same visitor pass reads the sign-in form at the address discovery learned (`/login` and friends when none was learned) so the sign-in
 steps use that form's real field names. If no sign-in form can be found, the signed-in checks are skipped with a warning event
-(*"Speed and visual checks as a signed-in account were skipped: the sign-in form could not be found as a visitor"*), and everything else is as before.
+(*"Speed and visual checks as a signed-in account were skipped: the sign-in form could not be found as a visitor"*), and everything else runs normally.
 
 ## How a test signs in
 A signed-in test starts with ordinary steps, rendered into plain Playwright like any other test:
@@ -49,12 +49,19 @@ and, when that account's login asks for an authenticator code, 6. fill `{{creden
 The generated script holds **only environment-variable names** (`TEST_USERNAME`, `TEST_PASSWORD`, `TEST_<NAME>_USERNAME`, `TEST_<NAME>_TOTP_SECRET`…),
 never a secret; the platform supplies them when it runs the test, and the test also runs under plain Playwright with those variables set.
 
+**A test account signed in by hand** (a saved sign-in under the account, [hard-sign-ins.md](../authoring/hard-sign-ins.md)) types nothing.
+Its checks (speed, visual and accessibility) carry the tag `saved-sign-in:<name>`; the script opens its browser with the file named by
+`TEST_<NAME>_STORAGE_STATE`, which the run writes and removes, and with no trace (a trace would hold the session's cookies). Its steps
+are: open the page, then **check that no sign-in form is shown**, then the speed, screenshot or accessibility step. When the saved
+sign-in no longer works, or the run did not get it, that check fails with "Could not start signed in as …: a sign-in form was shown, so
+its saved sign-in no longer works or was not given to this run", a plain failure. The access survey that picks the account's pages
+starts from the saved sign-in too.
+
 ## Speed: carrying the session into fresh browsers
 The speed test loads a page three times, each in a **brand-new browser context** (that is what keeps the cache out of the measurement).
 A new context has no cookies, so it would be turned away from a signed-in page. Signed-in speed tests therefore have `signed-in` in the speed
 step's `expected` text (for example `ttfb:500 signed-in`): the helper then captures the test page's session with `context.storageState()`
-(cookies and local storage) and starts each measurement context with it. Without that word the measurements are made as a visitor, exactly as
-before, so existing tests are unchanged. A guard fails the test with a plain message (no finding) if a fresh context is shown the sign-in form
+(cookies and local storage) and starts each measurement context with it. Without that word the measurements are made as a visitor. A guard fails the test with a plain message (no finding) if a fresh context is shown the sign-in form
 instead of the page ("The signed-in session was not accepted in a fresh browser …"), so a lost session is never measured as if it were the page.
 
 ## Visual
@@ -71,11 +78,11 @@ with changing data…) is **not visually stable** and fails validation instead o
   the default account gets signed-in checks).
 - The survey and the visitor pass are small (12 pages per account, 30 probes): pages beyond them are not considered. At most 3 pages for 2 accounts.
 - Whether a page "needs a sign-in" is judged from what a visitor is shown; an app that answers visitors with the page but hides the data in it would
-  be treated as public (and tested anonymously, as before).
+  be treated as public (and tested anonymously).
 - A landing page that legitimately contains a password field (a "change password" form shown right after signing in) is read as a failed sign-in.
 - Per-user dynamic content that changes between loads makes a visual test *not visually stable*, as for any dynamic page; there is no way to mask regions yet.
-- The cross-browser/screen-size checks leave visual tests alone, as before. The browser-and-screen-size job now also receives the project's test accounts
-  (it did not before), so any test that signs in as a named account can sign in there too.
+- The cross-browser/screen-size checks leave visual tests alone. The browser-and-screen-size job receives the project's test accounts,
+  so any test that signs in as a named account can sign in there too.
 
 ## How it is built
 `src/engine/identity/signed-in.ts` (planning, sign-in steps, failure wording), `generateSignedInPerformanceSpecs` in `performance/specs.ts`,

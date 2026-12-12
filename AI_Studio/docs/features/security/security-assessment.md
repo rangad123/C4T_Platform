@@ -218,7 +218,8 @@ judging and the wording are the same as in functional testing. Ingest then:
 ### Validation states and history
 `PATCH /api/v1/security/findings/:fid` with `{ validation, comment }` (editor). Every change is kept with who, when, from, to and
 the comment, and recorded in the security trail and Activity. Marking a finding *false positive* or *accepted risk* needs a
-comment; *accepted risk* also needs an owner (a business decision). The same state again with a comment adds a note.
+comment; *accepted risk* also needs the permission to approve tests (`ai_studio.tests.approve`) in the finding's project, an
+owner's on a local install (a business decision). The same state again with a comment adds a note.
 `aiNote` exists in the contract but stays empty: no AI model is called in this module.
 
 ### Manual findings
@@ -229,8 +230,10 @@ Stored as `source: "manual"`, redacted the same way, never merged with another f
 ### Retests
 A retest (`retestOf`) re-checks the original assessment's open findings (`retestTargets()` gives RUN their addresses). After it,
 the original's open findings that were not seen again become *fixed* (the history names the retest); the ones seen again get a
-"Still present" note. If the retest could not finish checking (cancelled, partly failed), nothing is marked fixed and the
-history says why.
+"Still present" note. If the retest could not finish checking (cancelled, partly failed, or a page that did not answer 2xx), nothing
+is marked fixed and the history says why. Only findings of the checks the retest ran again can become *fixed* (`rechecked`: the
+platform's own passive checks, and the cross-account step when it ran); an external scanner's finding gets the note "Not re-checked by
+retest …" and stays open until a full assessment.
 
 ### Overview and risk rules
 `GET /api/v1/security/projects/:id/overview`: applications (with their last assessment and state), assessments completed, open
@@ -281,7 +284,7 @@ All under `/api/v1/security`, JSON unless stated.
 |---|---|---|
 | `GET /projects/:id/findings` | viewer | `{ findings, total, limit, offset }`; filters `application`, `severity`, `category`, `validation` (one value or a comma list), `from`, `to` (a bare day includes the whole day), `location`, `q`, `limit` (≤ 1000), `offset` |
 | `GET /findings/:fid` | viewer | `{ finding, history, application: { id, name, targetUrl }, sightings: [{ assessmentId, createdAt, state }] }` |
-| `PATCH /findings/:fid` | editor (owner for *accepted risk*) | `{ finding, history }`; body `{ validation, comment? }` |
+| `PATCH /findings/:fid` | editor (`ai_studio.tests.approve` in the project for *accepted risk*) | `{ finding, history }`; body `{ validation, comment? }` |
 | `POST /applications/:appId/findings` | editor | 201 `{ finding }` (manual entry) |
 | `GET /projects/:id/overview` | viewer | `{ risk: { level, label, reason, openBySeverity, rules }, counts, applications, needsAttention, fixedRecently }` |
 | `GET /assessments/:aid/report` | viewer | `?format=html` (default) \| `pdf` \| `csv` \| `xlsx` (round 20, see "Excel export"), `&download=1` for an HTML file |
@@ -318,7 +321,10 @@ route, no secret in any answer or in Activity).
    are blocked and listed; WebSockets are closed; service workers and downloads are blocked; pictures, video and fonts are not
    requested. Recorded: pages (address, status, title), forms (field names and types only), API calls the pages made, technology
    banners, out-of-scope and excluded addresses seen, and the API document at `apiSpecUrl` (read, operations counted, none called).
-   Links that look like sign-out or delete are never loaded.
+   Links that look like sign-out or delete are never loaded (`UNSAFE_GET` in `src/engine/security/checks.ts`: sign-out, delete,
+   remove, destroy, unsubscribe, deactivate, pay, purchase, clear and similar). This rule is stricter than the crawler's: the API access
+   surveys and the Security agent's own reads use the crawler's (`DANGEROUS` in `src/engine/discovery/crawler.ts`), which opens a plain
+   list such as `/purchases` or `/deleted-items` and refuses only the action.
 3. **Scanning.** The same read-only requests the platform's security checks make (`src/engine/security/specs.ts`): the sensitive-file
    paths (first 4 KB only), the folder-listing paths, an ordinary GET with a made-up Origin to the home page and up to three API
    addresses, and one TLS handshake with the site (https only, to the address the guard checked). Then the existing checks' own judging
@@ -338,7 +344,9 @@ could not be loaded, checks that failed, and what passive checks cannot find. It
 
 `{ retestOf }` (a finished assessment of the same application) requests again only the addresses where the original's open findings
 were seen (FIND's `retestTargets`), judges them with the same checks, and lets `ingest` mark the ones not seen again as fixed. A retest
-that could not finish every location marks nothing fixed.
+that could not finish every location marks nothing fixed; a page that answered with a redirect or another non-2xx status (a lapsed
+sign-in, an outage) counts as not looked at, so the retest is incomplete. An answer that is a redirect is never judged as if it were the
+page.
 
 ### Stopping
 

@@ -47,6 +47,18 @@ their database steps with a note in the test's result.
   (`src/engine/database/checks.ts`, `withDatabaseChecks`). A documented refusal of a repeat (HTTP 409) gets only the duplicate checks over
   the fields it sends. A record that is stored correctly but missing from a list fails at the list check: the database check before it
   passes, because the stored data is right.
+- **What counts as a documented refusal of a repeat.** The duplicate, double-submit and concurrency checks expect a repeated write to be
+  refused only when the document says so (`src/engine/api/stated-source.ts`, `refusesRepeat`): its 409 is described as a duplicate or
+  as something that already exists ("Email already used", "already taken"), or the endpoint's summary says it acts once ("Pay a placed
+  order (once)", "once per account"). A 409 about something else (out of stock, not enough funds, an empty cart) is not one, and a
+  summary that says a repeat adds to what is there ("adds to the line") never is.
+- **A paged list is not counted.** When the list endpoint documents a paging parameter, its length is one page, so the "one record more,
+  not two" read-back is left out (`src/engine/api/workflows.ts`, `pagedList`).
+- **Sign-in limit checks.** At most one a run, made only when a requirement states the limit with a number ("after 5 failed sign-ins
+  ... refused"), the risky-check gate is open and the API documents a sign-up and a sign-in. The check makes a fresh account, signs in
+  that many times with a wrong password, then once with the right one, and expects that last one refused: with the status the requirement
+  names (a lock or rate-limit status, 423 or 429, wins; a 401 or 403 counts only when named after the limit), else any 4xx
+  (`src/engine/security/functional.ts`, `rateLimitSpec`). The right password tells a limit apart from a plain wrong-password refusal.
 - **Sign-in limit checks are recognised by their tag.** A test counts as a sign-in limit check (and needs the risky-check gate) when it
   carries the tag `rate-limiting`, as the generated check does (`src/engine/validation/risky.ts`). A hand-written test that repeats
   sign-ins without that tag runs without the gate.

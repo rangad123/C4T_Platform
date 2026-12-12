@@ -25,7 +25,7 @@ a page with a script error and a broken link shows both.
 
 | Check | What it looks for | Severity |
 |---|---|---|
-| Script errors | Uncaught JavaScript errors and `console.error` messages | Medium |
+| Script errors | Uncaught JavaScript errors and `console.error` messages from your site's own scripts | Medium |
 | Failed requests | Requests to your own site that failed or answered an error. A server error (HTTP 5xx) or a network failure is more serious than a "not found" (4xx) | High (5xx / network), Medium (4xx) |
 | Broken links | Links on the page to your own site's pages that answer "not found" (404 / 410), a server error or nothing | Medium |
 | Insecure content | `http://` images, scripts, styles or frames on an `https://` page | Medium |
@@ -33,17 +33,30 @@ a page with a script error and a broken link shows both.
 
 The finding takes the severity of its worst problem.
 
+**Your own site** is the page's host without `www.` and, for a domain name, its last two labels (three under suffixes such as
+`co.uk`), by either scheme: `api.shop.example`, `www.shop.example` and `https://shop.example` are all the site of
+`http://shop.example`. An IP address or `localhost` keeps its port. A script counts as your site's own when it is on your site, or on a
+host that the page's HTML (as served) loads a `<script src>` from, such as your bundle on a CDN. An error thrown where none of your own
+scripts take part (an embedded video player, a chat widget a snippet adds later, a frame's scripts) is not your page's error. An error
+with no script address is counted.
+
+**A page behind a sign-in is not checked.** After opening the page the test waits a second, then checks that the address is still the
+page's own path (only `/`, `?…` or `#…` may follow it, so `/login?redirect=/cart` is not `/cart`). If the page moved to a sign-in page,
+the test says "Not checked: needs a sign-in" instead of reporting that page's problems.
+
 **What is ignored (known noise).** Requests for the favicon and touch icons, browser-extension scripts, the
 browser's own "Failed to load resource" lines (failed requests are reported by their own check), and common
 analytics and tag-manager services (Google Analytics / Tag Manager, Hotjar, Sentry, Segment, Mixpanel and
-similar). Requests to other websites are never counted as failures of yours.
+similar). Requests to other websites are never counted as failures of yours, and neither is a background request (fetch or XHR) your
+site refuses with 401 or 403: a visitor asking for `/api/me` is meant to be refused (access is the Security agent's question).
 
 **How links are checked.** Only links to your own site, de-duplicated and at most 40 per page. Anchors
 (`#top`), `mailto:`, `tel:` and `javascript:` links are skipped, and so are links that look like they change
-something when opened (anything containing `logout`, `sign-out`, `delete`, `remove`, `destroy`, `unsubscribe`,
+something when opened (a path segment such as `logout`, `sign-out`, `delete`, `remove`, `destroy`, `unsubscribe`,
 `cancel` or `reset`). Each link gets a lightweight `HEAD` request; anything suspicious is confirmed with one
-`GET`. Redirects count as fine (they are not followed), as do 401 and 403 (the page exists, you just can't
-open it). Nothing is clicked or submitted.
+`GET`. A redirect is followed, at most 5 hops, while it stays on your site and does not lead to such a path; a redirect that leaves the
+site, or the hop limit, counts as fine. 401 and 403 are fine too (the page exists, you just can't open it). Nothing is clicked or
+submitted.
 
 **Single-page apps.** The check waits for the page to load and for the network to go quiet (at most five
 seconds), not for a fixed delay.
@@ -55,9 +68,9 @@ no credentials sent, no attack payloads, nothing created or changed.
 
 | Test | What it checks | Severity |
 |---|---|---|
-| Browser security headers are set | `Content-Security-Policy`; protection against being shown in a frame (`X-Frame-Options` or CSP `frame-ancestors`); `X-Content-Type-Options: nosniff`; `Referrer-Policy`; on https sites also `Strict-Transport-Security` (at least six months) | Medium if the Content-Security-Policy is missing, otherwise Low |
-| Session cookies are protected | Cookies the site sets that look like session cookies (name contains `sess`, `sid`, `auth`, `token`, `jwt`, `login`, `sso`) must have `HttpOnly`, `Secure` (https only) and `SameSite`. CSRF cookies are skipped because scripts must read them | Medium (HttpOnly / Secure), Low (SameSite) |
-| Cross-origin access (CORS) is not wide open | Sends a harmless made-up `Origin` and checks the site does not echo it back or trust every website, especially together with credentials | High with credentials, Medium without |
+| Browser security headers are set | `Content-Security-Policy` (a `<meta http-equiv>` policy in the page counts too; framing is read from the header only, as browsers ignore `frame-ancestors` in a meta tag); protection against being shown in a frame (`X-Frame-Options` or CSP `frame-ancestors`); `X-Content-Type-Options: nosniff`; `Referrer-Policy`; on https sites also `Strict-Transport-Security` (at least six months) | Medium if the Content-Security-Policy is missing, otherwise Low |
+| Session cookies are protected | Cookies the site sets that look like session cookies (name contains `sess`, `sid`, `auth`, `token`, `jwt`, `login`, `sso`) must have `HttpOnly`, `Secure` (https only) and `SameSite`. CSRF cookies are skipped because scripts must read them, and so is a `Set-Cookie` that deletes the cookie (no value, or already expired by `Max-Age` or `Expires`) | Medium (HttpOnly / Secure), Low (SameSite) |
+| Cross-origin access (CORS) is not wide open | Sends a harmless made-up `Origin` and checks the site does not echo it back or trust every website. `null` or the echoed origin together with credentials lets another site read signed-in answers; an echoed origin without credentials reaches what `*` reaches; `*` with credentials is refused by browsers, so it is only a policy that is not what was meant | High (`null` or echoed, with credentials), Low (echoed, without), Info (`*` with credentials) |
 | Secret and source-control files cannot be downloaded | `/.env`, `/.git/HEAD`, `/.git/config`, `/.svn/entries`, `/wp-config.php.bak`, `/.htpasswd` | Critical (`.svn` and `.htpasswd`: High) |
 | Backups and server diagnostic pages cannot be downloaded | `/backup.zip`, `/.DS_Store`, `/server-status`, `/phpinfo.php` | High, Medium or Low by file |
 | The server does not reveal software versions or list folders | `Server` / `X-Powered-By` banners that include a version, and "Index of /" directory listings of common folders (`/uploads/`, `/files/`, `/backup/`, `/images/`, `/assets/`) | Medium for a listing, Low for banners |

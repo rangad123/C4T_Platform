@@ -16,7 +16,12 @@ On with the project's **API** testing agent (Settings → General → Testing ag
 Each finding lists the differences by path, worst first (`response.items[].id: expected integer, got string`), says the same problem in a list once, and
 says how to fix it. The check replaces the generic "is an object" / "contains <key>" steps on those tests, so you get the whole picture in one finding.
 
-**Never a false alarm from `oneOf` / `anyOf`:** the parser keeps only the first alternative of those, so that part of the schema is skipped instead of judged.
+**`oneOf` / `anyOf`:** the response passes when it matches any one of the documented forms; when it matches none, the finding
+names the nearest form's worst difference. (The parser marks such a node `x-aitp-lossy` and keeps the first form as its one shape
+for readers that need one, such as request bodies and the API comparison below; an older stored node without its forms is skipped.)
+`allOf`: every part must hold.
+**Nor from deep schemas:** schemas are read five levels deep through `$ref`s (which also stops circular ones); a part nested deeper is
+read as "anything", never as a bare type that would turn a nullable, enum or referenced value into a false difference.
 The validator is a small dependency-free helper that is pasted into the generated script, so a downloaded script runs on its own. Schemas over 20 KB are not attached.
 
 ## 2. API changes: what would break existing clients
@@ -41,7 +46,8 @@ application, so it fits before a release or in a pull request.
 | Inputs (what clients send) | a new required parameter or field; a parameter/field became required; a parameter was removed; a type changed; an enum value is no longer accepted | a new optional parameter or field; a field was dropped from the request; an enum now accepts more |
 | Outputs (what clients read) | a field was removed or changed type; a field is no longer always present; a success status (2xx) is no longer documented; an enum can now take a new value | a new field; a new status; an enum can no longer take some value |
 
-`/users/{id}` and `/users/{userId}` are the same endpoint. Schemas are compared a few levels deep, through `$ref`s.
+`/users/{id}` and `/users/{userId}` are the same endpoint, and a path parameter is compared by its place in the path, not its name, so
+renaming it changes nothing for a client (it never sends the name). Schemas are compared a few levels deep, through `$ref`s.
 
 ## Limits
 - It compares **descriptions**, not live behaviour: an application that stops matching its own description is not detected here.

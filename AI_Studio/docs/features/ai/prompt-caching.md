@@ -83,15 +83,20 @@ other id):
 | `rules` | the business rules read from a source (`intel/extract/rules.ts`) |
 | `docs` | a documentation page read during discovery (`discovery/docs.ts`) |
 | `requirements` | the requirements read from a document (`requirements/parse.ts`) |
+| `vision` | a screenshot verdict (`imageObject`): only for the identical picture with the same question, as a temperature-0 verdict would only repeat itself |
 
 **Never cached**, whatever their inputs: test plans and suite proposals (planning), test authoring and every agent tool loop (they are tied
-to the live browser), vision, review and oracle verdicts, repairs, and anything that judges a result. A verdict is never served from the
-cache. On a runner only a structured call without tools and without images can be answered from it.
+to the live browser), review and oracle verdicts, repairs, and anything else that judges a result. On a runner only a structured call
+without tools and without images can be answered from it.
 
 **The key** is a sha256 over the project, the call and its version, the system text, the prompt, the answer's schema and the answer
-size. Any byte different misses by construction. Which AI asks is not in the key: every AI key and model of a project shares its stored
-answers, whoever runs it, on any provider, endpoint or gateway (owner decision 2026-12-07). Rows are read and written by project id: one
-project never reads another's answer, even for the same bytes.
+size; for `vision`, the sha256 of each picture instead of the picture. Any byte different misses by construction. Which AI asks is not
+in the key: every AI key and model of a project shares its stored answers, whoever runs it, on any provider, endpoint or gateway. Rows are read and written by project id: one project never reads another's answer, even for the same bytes.
+
+**Versions.** Each call has a version in `RESPONSE_CACHE_CALLS` (`response-cache-calls.ts`), part of the key. It is raised when what an
+answer means changes while the prompt and schema stay the same, so answers kept under the old meaning are never given again. Today
+`understanding` is at 2 (its prompt carries no dates of the earlier exploration and analysis, so the same unchanged application gives
+the same prompt from day to day) and the others at 1.
 
 **What is kept**: only a whole answer that passed its schema, never a failed, refused, cut or empty one, never one a fallback model gave,
 and only when the run's secrets and the shared redaction patterns find nothing in it. An answer that would need masking is not kept at all, so a stored answer is always
@@ -100,7 +105,9 @@ exactly what the model said. Each answer is kept for **14 days** from when it wa
 
 **How it is counted**: the cache sits around the job's model client outside the usage meter (`jobLlm` in `platform/runs/job-runner.ts`), so a
 stored answer is never a model call and never counts against a limit. It adds a row with `cached_calls` and the tokens it saved
-(`ai_usage.cached_calls`, `saved_input_tokens`, `saved_output_tokens`), never `calls`. Each use writes a `response_cache_hit` event. The
+(`ai_usage.cached_calls`, `saved_input_tokens`, `saved_output_tokens`), never `calls`. The tokens an answer saves are what its first
+call used, read from the client's counters when no other call of the job ran at any moment of it; when calls overlapped, the counters
+hold others' tokens too, so an estimate is kept instead (characters divided by 4, plus 1,500 tokens per picture). Each use writes a `response_cache_hit` event. The
 run's **What the explorer knows** view shows "AI calls saved" and "Tokens saved" to people who may see AI usage
 ([explorer-knowledge.md](../exploration/explorer-knowledge.md)); like the other cost fields, they are hidden from everyone else (`auth/cost-hiding.ts`).
 
