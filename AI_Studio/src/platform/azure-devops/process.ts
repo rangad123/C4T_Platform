@@ -184,7 +184,10 @@ export async function triageWorkItem(deps: AdoDeps, connection: AdoConnection, w
     if (meter.stop) throw new AdoTriageFailure(LIMIT_REACHED);
 
     const candidates = new Map(others.map((o) => [o.id, { id: o.number, title: o.title }]));
-    const plan = (wi: AdoWorkItem, r: BugRewrite | null) => planUpdate({ item: wi, analysis, rewrite: r, candidates, api, statusField: connection.statusField, model: llm.modelName });
+    // The revision the AI read: on a newer one, a Severity or Priority a person changed meanwhile is theirs (writeback.fieldSets).
+    const analysed = item;
+    const plan = (wi: AdoWorkItem, r: BugRewrite | null) =>
+        planUpdate({ item: wi, analysis, rewrite: r, candidates, api, statusField: connection.statusField, model: llm.modelName, setFields: connection.aiSetsFields, analysedItem: analysed });
     let p = plan(item, rewrite);
     await lease.renew();
     try {

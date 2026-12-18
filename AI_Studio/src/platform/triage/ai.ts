@@ -89,7 +89,8 @@ const values = {
     severity: z.object({ severity: SEVERITY }),
     priority: z.object({ priority: word(["P0", "P1", "P2", "P3"]) }),
     missing_info: z.object({ items: z.array(z.string().max(300)) }),
-    investigation: z.object({ steps: z.array(z.string().max(500)) }),
+    // hours (analyse/5): optional, and an unusable one is dropped without losing the steps.
+    investigation: z.object({ steps: z.array(z.string().max(500)), hours: z.number().positive().max(1000).optional().catch(undefined) }),
 };
 export type AiKind = keyof typeof values;
 

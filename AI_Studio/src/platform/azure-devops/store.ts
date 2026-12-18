@@ -1,6 +1,6 @@
 /**
  * Azure DevOps bug triage: the connections (one Azure DevOps project for one Bug Triage project, PAT and hook secret SecretBox-encrypted)
- * and the queue of work items to triage, one row per work item (migration slot 82). No bug text is stored here: the work item stays in
+ * and the queue of work items to triage, one row per work item (migration slots 82 and 88). No bug text is stored here: the work item stays in
  * Azure DevOps. Portable SQL on the async `Sql`.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -38,6 +38,13 @@ CREATE TABLE ado_triage_items (
 );
 CREATE INDEX idx_ado_items_due ON ado_triage_items(status, next_attempt_at);`;
 
+/**
+ * Slot 88: whether the AI may set Severity and Priority (off until a person turns it on), and whether the last setup found no Bug type in
+ * the project's process (the Basic process), so the panel can warn that nothing there can be triaged.
+ */
+export const ADO_FIELDS_MIGRATION = `ALTER TABLE ado_connections ADD COLUMN ai_sets_fields INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ado_connections ADD COLUMN bug_type_missing INTEGER NOT NULL DEFAULT 0;`;
+
 /** A worker holds a claimed row this long; after it the row is taken again (a process that died mid-way). */
 export const LEASE_MS = 5 * 60_000;
 export const MAX_ATTEMPTS = 5;
@@ -51,6 +58,10 @@ export interface AdoConnection {
     orgUrl: string;
     adoProject: string;
     statusField: string | null;
+    /** The AI sets Severity and Priority on the work item (writeback.fieldSets); off by default. */
+    aiSetsFields: boolean;
+    /** The last setup found no Bug type in the project's process (Basic): no work item there can be triaged. */
+    bugTypeMissing: boolean;
     createdBy: string | null;
     createdAt: string;
     updatedAt: string;
@@ -101,6 +112,8 @@ const toConnection = (r: Row): AdoConnection => ({
     orgUrl: r.org_url,
     adoProject: r.ado_project,
     statusField: r.status_field ?? null,
+    aiSetsFields: Boolean(Number(r.ai_sets_fields ?? 0)),
+    bugTypeMissing: Boolean(Number(r.bug_type_missing ?? 0)),
     createdBy: r.created_by ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -156,8 +169,13 @@ export class AdoStore {
         return (await this.sql.run("DELETE FROM ado_connections WHERE id = ? AND project_id = ?", id, projectId)).changes > 0;
     }
 
-    async setStatusField(id: string, field: string | null): Promise<void> {
-        await this.sql.run("UPDATE ado_connections SET status_field = ?, updated_at = ? WHERE id = ?", field, nowIso(), id);
+    /** What a setup found: the status field in use, and whether the process has no Bug type. */
+    async setSetup(id: string, field: string | null, bugTypeMissing: boolean): Promise<void> {
+        await this.sql.run("UPDATE ado_connections SET status_field = ?, bug_type_missing = ?, updated_at = ? WHERE id = ?", field, bugTypeMissing ? 1 : 0, nowIso(), id);
+    }
+
+    async setAiSetsFields(id: string, on: boolean): Promise<void> {
+        await this.sql.run("UPDATE ado_connections SET ai_sets_fields = ?, updated_at = ? WHERE id = ?", on ? 1 : 0, nowIso(), id);
     }
 
     /** The decrypted target of a connection, for the Azure DevOps client only. */

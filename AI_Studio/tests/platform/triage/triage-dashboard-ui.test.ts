@@ -3,7 +3,7 @@
  * triage routes are scripted with page.route (the contract's shapes), so this checks the page, not the server: the tiles come from
  * the summary; the tabs, filters and pages live in the address and reach the list request; rows link to the bug with that query;
  * the import modal's column mapping; manual add; quick actions follow `can` and the sources; the empty state; only the Bug Triage
- * and Settings tabs; triage Settings; axe; 390 px with no sideways scroll. Requires `web/dist` (vite build).
+ * and Settings tabs; triage Settings, its Azure DevOps panel (scripted too); axe; 390 px with no sideways scroll. Requires `web/dist` (vite build).
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -355,6 +355,49 @@ describe("Bug Triage dashboard", () => {
         await section.getByRole("button", { name: "Save changes" }).click();
         await pwExpect.poll(() => posts.patch?.length ?? 0).toBe(1);
         expect(posts.patch![0]).toEqual({ triageSettings: { sources: ["import", "manual"], options: { ...ALL_ON, closure: false } } });
+    });
+
+    it("the Azure DevOps panel: warns when the process has no Bug type, turns on the AI setting Severity and Priority, and says Updated", async () => {
+        let conn = { id: "c1", orgUrl: "https://dev.azure.com/acme", adoProject: "Shop", statusField: null as string | null, aiSetsFields: false, bugTypeMissing: true, createdAt: "2026-12-01T10:00:00Z", createdBy: null, webhookUrl: "/api/hooks/azure-devops/c1" };
+        const changes: unknown[] = [];
+        const ado = `**/api/projects/${pid}/azure-devops**`;
+        await page.route(ado, async (route) => {
+            const req = route.request();
+            const tail = new URL(req.url()).pathname.split("/azure-devops")[1];
+            if (tail === "" && req.method() === "GET") return json(route, { connections: [conn] });
+            if (tail === "/c1/items") return json(route, { items: [] });
+            if (tail === "/c1" && req.method() === "PATCH") {
+                changes.push(req.postDataJSON());
+                conn = { ...conn, ...req.postDataJSON() };
+                return json(route, { connection: conn });
+            }
+            if (tail === "/c1/setup") {
+                conn = { ...conn, statusField: "Custom.AITriageStatus", bugTypeMissing: false };
+                return json(route, { statusField: conn.statusField, bugTypeMissing: false, queries: [{ name: "Bugs", result: "existed" }, { name: "Triaged Bugs", result: "updated" }], manualSteps: [], connection: conn });
+            }
+            return json(route, { error: "Not scripted." }, 404);
+        });
+        try {
+            await page.goto("about:blank");
+            await page.goto(`${BASE}/#/projects/${pid}/settings`);
+            const panel = page.getByTestId("ado-panel");
+            const row = panel.getByTestId("ado-connection");
+            await pwExpect(row.getByText("Nothing in this project can be triaged")).toBeVisible();
+            const r = await new AxeBuilder({ page }).include('[data-testid="ado-panel"]').analyze();
+            expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((x) => x.target.join(" ")).join(", ")}`)).toEqual([]);
+
+            const box = row.getByRole("checkbox", { name: "Let the AI set Severity and Priority" });
+            await pwExpect(box).not.toBeChecked();
+            await box.check();
+            await pwExpect.poll(() => changes).toEqual([{ aiSetsFields: true }]);
+            await pwExpect(box).toBeChecked();
+
+            await row.getByRole("button", { name: "Set up field and queries" }).click();
+            await pwExpect(row.getByTestId("ado-setup-result")).toContainText("Triaged Bugs: Updated");
+            await pwExpect(row.getByText("Nothing in this project can be triaged")).toHaveCount(0);
+        } finally {
+            await page.unroute(ado);
+        }
     });
 
     it("passes axe and fits 390 px with no sideways page scroll", async () => {

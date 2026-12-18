@@ -3,7 +3,8 @@
  * the repro steps give the steps and, when they have "Expected"/"Actual" sections, the expected and actual results. Every text goes
  * through the shared redaction before it can reach a model.
  *
- * Severity "1 - Critical" .. "4 - Low" → critical .. low. Priority 1 .. 4 → P0 .. P3 (Azure DevOps 1 is the most urgent, like P0).
+ * Severity "1 - Critical" .. "4 - Low" → critical .. low. Priority 1 .. 4 → P0 .. P3 (Azure DevOps 1 is the most urgent, like P0); ADO_SEVERITY
+ * and ADO_PRIORITY map back.
  * State: New/Active and the other open states → new, Resolved/Done → fixed, Closed → closed, Removed → not_a_bug.
  */
 import { redactText } from "../../shared/redact-text.js";
@@ -108,6 +109,9 @@ const plain = (v: unknown): string | null => {
 
 const SEVERITY: Record<string, Severity> = { "1": "critical", "2": "high", "3": "medium", "4": "low" };
 const PRIORITY: Record<string, Priority> = { "1": "P0", "2": "P1", "3": "P2", "4": "P3" };
+/** The other way, for writing a value the AI set (writeback.ts): Azure DevOps' exact Severity strings and Priority numbers. */
+export const ADO_SEVERITY: Record<Severity, string> = { critical: "1 - Critical", high: "2 - High", medium: "3 - Medium", low: "4 - Low" };
+export const ADO_PRIORITY: Record<Priority, number> = { P0: 1, P1: 2, P2: 3, P3: 4 };
 const STATUS: Record<string, BugStatus> = {
     new: "new",
     proposed: "new",

@@ -1,7 +1,7 @@
 -- AI Studio: PostgreSQL baseline schema (POSTGRES_S3_MIGRATION.md §5.3).
 --
--- Equal to SQLite migration slots 1-87 plus the schema changes made outside them (§1.3: addActorColumns,
--- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 87;
+-- Equal to SQLite migration slots 1-88 plus the schema changes made outside them (§1.3: addActorColumns,
+-- addCacheColumns, ensureScannerTables). A PostgreSQL database starts here and records schema_version 88;
 -- later slots are written in the portable subset. tests/migrations/pg-baseline-unit.test.ts compares this file with a fresh SQLite database,
 -- so a new SQLite migration without a change here fails the fast tier.
 --
@@ -2203,6 +2203,8 @@ CREATE TABLE ado_connections (
     created_by TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    ai_sets_fields BIGINT NOT NULL DEFAULT 0,
+    bug_type_missing BIGINT NOT NULL DEFAULT 0,
     UNIQUE (org_url, ado_project)
 );
 

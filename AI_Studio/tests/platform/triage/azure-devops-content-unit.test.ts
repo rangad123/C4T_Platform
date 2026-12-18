@@ -5,12 +5,13 @@
  * HTML into the description or the comment.
  */
 import { describe, expect, it } from "vitest";
-import { BUG_FIELDS, htmlToText, originalPart, ORIGINAL_REPORT, ORIGINAL_STEPS, originalTitle, toBugInput } from "../../../src/platform/azure-devops/mapping.js";
+import { ADO_PRIORITY, ADO_SEVERITY, BUG_FIELDS, htmlToText, originalPart, ORIGINAL_REPORT, ORIGINAL_STEPS, originalTitle, toBugInput } from "../../../src/platform/azure-devops/mapping.js";
 import { ADO_STATUS_FIELD, type AdoWorkItem } from "../../../src/platform/azure-devops/types.js";
-import { commentMarkdown, planUpdate, statusOps, type PlanInput } from "../../../src/platform/azure-devops/writeback.js";
+import { AI_SET_MIN_CONFIDENCE, commentMarkdown, planUpdate, statusOps, type PlanInput } from "../../../src/platform/azure-devops/writeback.js";
 import type { AnalyseResult } from "../../../src/platform/triage/analyse.js";
 import { extractFacts } from "../../../src/platform/triage/extract.js";
 import type { BugRewrite } from "../../../src/platform/triage/rewrite.js";
+import { PRIORITIES, SEVERITIES } from "../../../src/platform/triage/types.js";
 
 const API = "https://dev.azure.com/acme/0f1e/_apis/wit/workItems";
 const DESCRIPTION =
@@ -228,7 +229,7 @@ describe("planUpdate", () => {
         expect(c).toMatch(/Priority: P1 \(confidence 75%\)/);
         expect(c).toMatch(/Category: Functional/);
         expect(c).toContain("- Check the pay click handler.");
-        expect(c).toContain("added \"Chrome\"".replace(/"/g, "&quot;"));
+        expect(c).toContain('added "Chrome"');
         expect(c).toMatch(/A person decides/);
     });
 
@@ -251,6 +252,81 @@ describe("planUpdate", () => {
         const item = workItem();
         expect(statusOps("Processing", item, ADO_STATUS_FIELD)).toEqual([{ op: "add", path: `/fields/${ADO_STATUS_FIELD}`, value: "Processing" }]);
         expect(statusOps("Failed", workItem({ fields: { "System.Tags": "x; AI Triage: Processing" } }), null)).toEqual([{ op: "add", path: "/fields/System.Tags", value: "x; AI Triage: Failed" }]);
+    });
+});
+
+describe("the comment's text", () => {
+    it("shows quotes and apostrophes as written, and still escapes HTML", () => {
+        const said = `The AI's view: "Pay" fails <script>alert(1)</script> & more`;
+        const a = analysis();
+        const c = plan({ analysis: { ...a, recommendations: [{ ...a.recommendations[0]!, value: { text: said } }, ...a.recommendations.slice(1)] } }).out.comment;
+        expect(c).toContain(`The AI's view: "Pay" fails &lt;script&gt;alert\\(1\\)&lt;/script&gt; &amp; more`);
+        expect(c).not.toMatch(/&#39;|&quot;|<script/);
+    });
+
+    it("suggests an effort from the AI's estimate in the comment only, never in a field", () => {
+        const a = analysis();
+        const withHours = (hours: unknown) => ({ ...a, recommendations: a.recommendations.map((r) => (r.kind === "investigation" ? { ...r, value: { ...r.value, hours } } : r)) });
+        const { out } = plan({ analysis: withHours(3.6), setFields: true });
+        expect(out.comment).toContain("- Suggested effort: about 4 hours (AI estimate)");
+        for (const o of out.ops) expect(o.path).not.toMatch(/Scheduling|Effort|Estimate|RemainingWork/);
+        expect(plan({ analysis: withHours(0.4) }).out.comment).toContain("about 1 hour (AI estimate)");
+        expect(plan().out.comment).not.toContain("Suggested effort");
+    });
+});
+
+describe("letting the AI set Severity and Priority", () => {
+    // Filed Medium / 3; the AI suggests High (severity) and P1 (= 2), each with the confidence given.
+    const filed = () => workItem({ fields: { "Microsoft.VSTS.Common.Severity": "3 - Medium", "Microsoft.VSTS.Common.Priority": 3 } });
+    const sure = (severity: number, priority: number) => {
+        const a = analysis();
+        return { ...a, recommendations: a.recommendations.map((r) => (r.kind === "severity" ? { ...r, confidence: severity } : r.kind === "priority" ? { ...r, confidence: priority } : r)) };
+    };
+    const SEV = "/fields/Microsoft.VSTS.Common.Severity";
+    const PRI = "/fields/Microsoft.VSTS.Common.Priority";
+
+    it("maps back to Azure DevOps' exact values: severity strings and priority 1 to 4", () => {
+        for (const sev of SEVERITIES) expect(toBugInput(workItem({ fields: { "Microsoft.VSTS.Common.Severity": ADO_SEVERITY[sev] } })).severity).toBe(sev);
+        for (const p of PRIORITIES) expect(toBugInput(workItem({ fields: { "Microsoft.VSTS.Common.Priority": ADO_PRIORITY[p] } })).priority).toBe(p);
+        expect([ADO_SEVERITY.high, ADO_PRIORITY.P0, ADO_PRIORITY.P3]).toEqual(["2 - High", 1, 4]);
+    });
+
+    it("is off unless the connection allows it: then nothing but suggestions", () => {
+        const { out } = plan({ item: filed(), analysis: sure(95, 95) });
+        expect([opAt(out.ops, SEV), opAt(out.ops, PRI)]).toEqual([undefined, undefined]);
+        expect(out.comment).toMatch(/A person decides on severity, priority/);
+    });
+
+    it("sets a field only at 80% or more, says the old value in the comment, and never sets State", () => {
+        expect(AI_SET_MIN_CONFIDENCE).toBe(80);
+        const { out } = plan({ item: filed(), analysis: sure(80, 79), setFields: true });
+        expect(opAt(out.ops, SEV)).toBe("2 - High");
+        expect(opAt(out.ops, PRI)).toBeUndefined();
+        expect(out.comment).toContain("- Severity: 3 - Medium → 2 - High (set by the AI, 80%)");
+        expect(out.comment).toContain("- Priority: P1 (confidence 79%)");
+        expect(out.comment).toContain("set by the AI” was changed on the work item");
+        const both = plan({ item: filed(), analysis: sure(90, 90), setFields: true }).out;
+        expect(both.ops.find((o) => o.path === PRI)?.value).toBe(2);
+        expect(both.comment).toContain("- Priority: 3 → 2 (set by the AI, 90%)");
+        for (const o of both.ops) expect(o.path).not.toMatch(/System\.State/);
+    });
+
+    it("leaves a field that already has the value, or that the work item does not have", () => {
+        // workItem() is filed High / 1; the AI suggests High: no change. Priority 1 → P1 (2) would change.
+        const same = plan({ analysis: sure(90, 90), setFields: true }).out;
+        expect(opAt(same.ops, SEV)).toBeUndefined();
+        expect(same.ops.find((o) => o.path === PRI)?.value).toBe(2);
+        const none = plan({ item: workItem({ fields: { "Microsoft.VSTS.Common.Severity": undefined, "Microsoft.VSTS.Common.Priority": undefined } }), analysis: sure(90, 90), setFields: true }).out;
+        expect([opAt(none.ops, SEV), opAt(none.ops, PRI)]).toEqual([undefined, undefined]);
+    });
+
+    it("a person's change made while the AI worked wins: that field is left alone, the other is still set", () => {
+        const analysedItem = filed();
+        const edited = workItem({ rev: 4, fields: { ...analysedItem.fields, "Microsoft.VSTS.Common.Severity": "1 - Critical" } });
+        const { out } = plan({ item: edited, analysedItem, analysis: sure(90, 90), setFields: true });
+        expect(opAt(out.ops, SEV)).toBeUndefined();
+        expect(out.ops.find((o) => o.path === PRI)?.value).toBe(2);
+        expect(out.comment).toContain("- Severity: High (confidence 90%)");
     });
 });
 

@@ -127,20 +127,20 @@ describe("the priority card's sentences", () => {
         expect(a.factors.map((x) => x.points)).toEqual([40, -20, 15, 10, -10]);
         expect(named(a)).toEqual([40, -20, 15, 10, -10]);
         expect(a.recommended.score).toBe(35);
-        expect(a.priorityReasons).toEqual(["35 points give P2."]);
+        expect(a.priorityReasons).toEqual(["The priority model suggests P2 from the severity, the blocked workflow, its return after a fix and the workaround."]);
     });
 
-    it("says what the points give and what moved the priority from there", () => {
+    it("says what the priority model suggests, in plain words, and what moved the priority from there", () => {
         const ai = assessPriority(facts({ severity: "high", aiFlags: [flag("WORKAROUND")], aiPriority: { priority: "P1", confidence: 70 } }));
         expect(ai.recommended).toMatchObject({ score: 30, priority: "P1" });
-        expect(ai.priorityReasons).toEqual(["30 points give P2.", "The AI's view (70%) makes it P1."]);
+        expect(ai.priorityReasons).toEqual(["The priority model suggests P2 from the severity and the workaround.", "The AI's view (70%) makes it P1."]);
         // The card lists the factors, then the reasons: an override is said once, as a reason.
         expect(ai.factors.map((x) => x.code)).toEqual(["SEVERITY_BASE", "WORKAROUND"]);
         const floor = assessPriority(facts({ severity: "high", aiFlags: [flag("DATA_LOSS")], aiSeverity: { severity: "low", confidence: 90 } }));
         expect(floor.recommended).toMatchObject({ severity: "critical", priority: "P1", score: 60 });
-        expect(floor.priorityReasons).toEqual(["60 points give P1."]);
+        expect(floor.priorityReasons).toEqual(["The priority model suggests P1 from the severity."]);
         const raised = assessPriority(facts({ severity: "low", aiFlags: [flag("SECURITY")], aiPriority: { priority: "P3", confidence: 90 } }));
-        expect(raised.priorityReasons).toEqual(["60 points give P1.", "The AI's view (90%) makes it P3.", "A security risk keeps it at P1 or above."]);
+        expect(raised.priorityReasons).toEqual(["The priority model suggests P1 from the severity.", "The AI's view (90%) makes it P3.", "A security risk keeps it at P1 or above."]);
         expect(raised.factors.filter((x) => raised.priorityReasons.includes(x.sentence))).toEqual([]);
     });
 

@@ -94,14 +94,14 @@ describe("analyseBug", () => {
     });
 
     it("a severity or priority the AI's view decided shows the AI's own confidence; one the rules decided shows the rules' confidence", async () => {
-        // No flags: the filed Medium is moved to High by the AI (80%), and 40 points give P2, which the AI (60%) agrees with.
+        // No flags: the filed Medium is moved to High by the AI (80%), and the priority model suggests P2, which the AI (60%) agrees with.
         const { IMPACT: _impact, ...noFlags } = ANALYSIS;
         const agreed = await analyseBug(input({ llm: scripted([], { ...noFlags, SEVERITY: item({ severity: "HIGH" }, 80), PRIORITY: item({ priority: "P2" }, 60) }).llm, bug: bug({ id: "b1", number: 1, severity: "medium" }) }));
         const rec = (r: typeof agreed, kind: string) => r.recommendations.find((x) => x.kind === kind)!;
         expect([agreed.severity, agreed.priority]).toEqual(["high", "P2"]);
         expect(rec(agreed, "severity").confidence).toBe(80);
         expect(rec(agreed, "priority").confidence).toBe(60);
-        expect(rec(agreed, "priority").rationale).toBe("40 points give P2. The AI said: Because.");
+        expect(rec(agreed, "priority").rationale).toBe("The priority model suggests P2 from the severity. The AI said: Because.");
         // DATA_LOSS keeps it Critical against the AI's High: the rules decided, so the AI's 80% is not shown as the suggestion's.
         const kept = await analyseBug(input({ llm: scripted().llm }));
         expect(kept.severity).toBe("critical");
@@ -111,8 +111,8 @@ describe("analyseBug", () => {
         // The card names who decided: the AI where its view gave the value, the triage rules where they overruled it.
         expect([rec(agreed, "severity").model, rec(agreed, "priority").model]).toEqual(["scripted", "scripted"]);
         expect([rec(kept, "severity").model, rec(kept, "priority").model]).toEqual([null, null]);
-        // 60 points give P1; the AI's P2 (80%) moves it, then data loss keeps it at P1.
-        expect(rec(kept, "priority").rationale).toBe("60 points give P1. The AI's view (80%) makes it P2. Data loss keeps it at P1 or above. The AI said: Because.");
+        // The model suggests P1; the AI's P2 (80%) moves it, then data loss keeps it at P1.
+        expect(rec(kept, "priority").rationale).toBe("The priority model suggests P1 from the severity. The AI's view (80%) makes it P2. Data loss keeps it at P1 or above. The AI said: Because.");
     });
 
     it("an option that is off is not asked of the AI and not returned", async () => {

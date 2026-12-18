@@ -8,8 +8,9 @@
  *   GET    /api/projects/:id/azure-devops                        { connections } with their webhook addresses
  *   POST   /api/projects/:id/azure-devops                        { orgUrl, project, pat } → 201 { connection, webhookUrl, hookSecret };
  *                                                                409 when any project is already connected to that Azure DevOps project
+ *   PATCH  /api/projects/:id/azure-devops/:cid                   { aiSetsFields } → { connection }: whether the AI sets Severity and Priority
  *   DELETE /api/projects/:id/azure-devops/:cid                   204
- *   POST   /api/projects/:id/azure-devops/:cid/setup             { statusField?, hook? } → { statusField, queries, manualSteps, connection } (setup.ts)
+ *   POST   /api/projects/:id/azure-devops/:cid/setup             { statusField?, hook? } → { statusField, bugTypeMissing, queries, manualSteps, connection } (setup.ts)
  *   GET    /api/projects/:id/azure-devops/:cid/items             { items }: recent queue rows with the work item's address, no bug text
  *   POST   /api/projects/:id/azure-devops/:cid/work-items/:wid/retriage   202 { item }: queued again from the start (409 while it is
  *                                                                          being triaged)
@@ -48,6 +49,7 @@ export function allowedOrgUrl(raw: string): string | undefined {
 
 const CreateBody = z.object({ orgUrl: z.string().min(1).max(300), project: z.string().trim().min(1).max(128), pat: z.string().trim().min(1).max(500) }).strict();
 const SetupBody = z.object({ statusField: z.boolean().optional(), hook: z.boolean().optional() }).strict();
+const ChangeBody = z.object({ aiSetsFields: z.boolean() }).strict();
 
 /** The password of a Basic Authorization header, or undefined. */
 function basicPassword(header: unknown): string | undefined {
@@ -123,6 +125,14 @@ export function registerAzureDevOpsRoutes(ctx: RouteCtx): void {
         return reply.code(201).send({ connection: shown(connection), webhookUrl: hookUrl(connection.id), hookSecret });
     });
 
+    app.patch("/api/projects/:id/azure-devops/:cid", async (req) => {
+        const { id: pid, cid } = req.params as { id: string; cid: string };
+        await connectionOf(pid, cid);
+        const b = parsePlain(ChangeBody, req.body);
+        await store.setAiSetsFields(cid, b.aiSetsFields);
+        return { connection: shown((await store.get(cid))!) };
+    });
+
     app.delete("/api/projects/:id/azure-devops/:cid", async (req, reply) => {
         const { id: pid, cid } = req.params as { id: string; cid: string };
         await connectionOf(pid, cid);
@@ -142,7 +152,8 @@ export function registerAzureDevOpsRoutes(ctx: RouteCtx): void {
         } catch (e) {
             upstream(e);
         }
-        await store.setStatusField(cid, setup.statusField);
+        // A process that could not be read this time keeps what the last setup found.
+        await store.setSetup(cid, setup.statusField, setup.bugTypeMissing ?? c.bugTypeMissing);
         return { ...setup, connection: shown((await store.get(cid))!) };
     });
 

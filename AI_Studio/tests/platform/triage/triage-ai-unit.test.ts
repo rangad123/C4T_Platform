@@ -73,6 +73,23 @@ describe("analyseWithAi", () => {
         expect(r).toMatchObject({ model: "scripted", promptVersion: PROMPT_VERSIONS.analyse });
     });
 
+    it("reads the optional effort estimate of the next steps; an answer without it, or with an unusable one, keeps the steps", async () => {
+        const steps = ["Check the pay handler."];
+        const sent: string[] = [];
+        const read = async (value: unknown) => {
+            const s = scripted([JSON.stringify({ INVESTIGATION: item(value) })]);
+            const r = await analyseWithAi(s.llm, input, ["investigation"]);
+            sent.push(s.prompts[0]!.system!);
+            return r.items.investigation!.value;
+        };
+        expect(await read({ steps, hours: 3.5 })).toEqual({ steps, hours: 3.5 });
+        expect(await read({ steps })).toEqual({ steps });
+        for (const hours of ["lots", -2, 0, 5000]) expect((await read({ steps, hours })).hours, String(hours)).toBeUndefined();
+        expect((await read({ steps, hours: "lots" })).steps).toEqual(steps);
+        // The analysis AI Studio runs asks for it.
+        expect(sent[0]).toContain('"hours"?: number');
+    });
+
     it("asks once more when the first answer cannot be used, and not a third time", async () => {
         const once = scripted(["Sorry, no JSON.", JSON.stringify(good)]);
         expect((await analyseWithAi(once.llm, input, ["severity"])).items.severity).toBeDefined();

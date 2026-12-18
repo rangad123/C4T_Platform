@@ -54,7 +54,8 @@ export function AzureDevOpsPanel({ id, canEdit, canTriage }: { id: string; canEd
             </h3>
             <p className="t-secondary">
                 Each new Bug saved in Azure DevOps is triaged here and the results are written back to the same work item: a clearer title and
-                description, missing information, possible duplicates and suggestions. State, Severity and Priority are never changed.{" "}
+                description, missing information, possible duplicates and suggestions. State is never changed, and Severity and Priority only where a
+                connection allows it.{" "}
                 <a href={DOCS_URL} target="_blank" rel="noreferrer">
                     How it works
                 </a>
@@ -162,6 +163,10 @@ function ConnectionRow({ pid, c, canEdit, canTriage, onRemoved }: { pid: string;
     const [error, setError] = useState("");
     const [setup, setSetup] = useState<AdoSetupResult | null>(null);
     const fieldReady = Boolean(setup?.statusField ?? c.statusField);
+    const noBugType = setup?.bugTypeMissing ?? c.bugTypeMissing;
+    // Shown at once; put back when the change is refused.
+    const [setsFields, setSetsFields] = useState(c.aiSetsFields);
+    const setsHint = `ado-sets-hint-${c.id}`;
 
     async function act(what: string, go: () => Promise<unknown>) {
         setBusy(what);
@@ -206,6 +211,43 @@ function ConnectionRow({ pid, c, canEdit, canTriage, onRemoved }: { pid: string;
                     </Button>
                 </div>
             )}
+            {noBugType && (
+                <Callout tone="warning" title="Nothing in this project can be triaged">
+                    Its process has no Bug type (the Basic process uses Issue), and only Bugs are triaged. Move the project to a process with Bugs,
+                    such as one inherited from Agile, then choose Set up field and queries again. The steps are in{" "}
+                    <a href={DOCS_URL} target="_blank" rel="noreferrer">
+                        How it works
+                    </a>
+                    .
+                </Callout>
+            )}
+            <div className="field">
+                <label className="check">
+                    <input
+                        type="checkbox"
+                        checked={setsFields}
+                        disabled={!canEdit || busy === "fields"}
+                        aria-describedby={setsHint}
+                        onChange={(e) => {
+                            const on = e.target.checked;
+                            setSetsFields(on);
+                            void act("fields", async () => {
+                                try {
+                                    await adoApi.change(pid, c.id, { aiSetsFields: on });
+                                } catch (err) {
+                                    setSetsFields(!on);
+                                    throw err;
+                                }
+                            });
+                        }}
+                    />
+                    <span className="title">Let the AI set Severity and Priority</span>
+                </label>
+                <span className="hint" id={setsHint}>
+                    Only when the AI is at least 80% sure and a person has not changed the field meanwhile. The old value is kept in the comment.
+                    State is never changed.{!canEdit && " Changing this needs the permission to manage keys and connections."}
+                </span>
+            </div>
             {setup && <SetupResult r={setup} />}
             {error && <Callout tone="danger">{error}</Callout>}
             <ItemList items={items.data?.items} loadError={items.error ? describeApiError(items.error) : ""} busy={busy} canTriage={canTriage}
@@ -216,7 +258,7 @@ function ConnectionRow({ pid, c, canEdit, canTriage, onRemoved }: { pid: string;
 }
 
 function SetupResult({ r }: { r: AdoSetupResult }) {
-    const word = { created: "Created", existed: "Already there", manual: "Do by hand" } as const;
+    const word = { created: "Created", existed: "Already there", updated: "Updated", manual: "Do by hand" } as const;
     return (
         <div className="stack-sm" role="status" data-testid="ado-setup-result">
             <p className="t-meta">

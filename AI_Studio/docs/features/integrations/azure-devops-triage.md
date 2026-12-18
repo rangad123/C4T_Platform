@@ -15,8 +15,8 @@ This page is for the Azure DevOps administrator who connects a project and for t
 5. It writes a clearer title, description and repro steps to the work item, keeping the original text (the original title included)
    underneath, adds tags and Related links, and posts one comment with everything it found.
 6. The AI Triage Status becomes **Triaged**, or **Needs Information** when the report is missing something a developer needs.
-7. People review the work item in Azure DevOps and decide: they set State, Severity and Priority themselves, follow up with the reporter
-   or mark a duplicate. The AI only suggests.
+7. People review the work item in Azure DevOps and decide: they set State themselves, follow up with the reporter or mark a duplicate.
+   Severity and Priority are suggestions too, unless the connection lets the AI set them (see below).
 
 ## What is written to the work item
 
@@ -28,20 +28,38 @@ This page is for the Azure DevOps administrator who connects a project and for t
 | Empty fields | Never filled with AI text. Anything missing is listed in the comment as missing information. |
 | Tags | `AI Triaged`, plus `AI: Possible Duplicate` and `AI: Needs Information` when they apply. Every existing tag is kept. |
 | Links | A **Related** link to each exact, likely or related match, with a comment such as "AI triage: exact duplicate (95%)". |
-| Comment | One Markdown comment: summary, suggested severity, priority, category, impact, confidence, next action, possible duplicates, missing information, and the original title when it was changed. Its last line, `AI Studio triage reference: ai-studio-triage-<id>-<key>`, names the triage so it is never posted twice (see below). |
+| Severity, Priority | Only when the connection's **Let the AI set Severity and Priority** is on (see below). Otherwise unchanged; the suggestion is in the comment. |
+| Comment | One Markdown comment: summary, suggested severity, priority, category, impact, a rough effort estimate ("Suggested effort: about 4 hours (AI estimate)", when the root cause option is on and the AI gave one; no effort field is written), confidence, next action, possible duplicates, missing information, and the original title when it was changed. Its last line, `AI Studio triage reference: ai-studio-triage-<id>-<key>`, names the triage so it is never posted twice (see below). |
 | AI Triage Status | The `Custom.AITriageStatus` field when it is set up; otherwise a tag `AI Triage: <status>`. |
 
 ### What is never changed
 
-* **State**, **Severity** and **Priority** are never changed. The AI's opinion on severity and priority is in the comment only.
+* **State** is never changed.
+* **Severity** and **Priority** are not changed either, unless the connection's switch below is on. With it off (the default), the AI's
+  opinion on severity and priority is in the comment only.
 * A work item is never closed, merged, deleted, or linked with the Duplicate link type.
 * No original text is dropped: the original title, description and repro steps stay on the work item.
 * Each update starts with a check of the work item's revision. If a person edited it in the meantime, AI Studio reads it again and
   builds the update on top of their change, so a person's edit is never overwritten. That second update leaves the title, description
   and repro steps as they are (the clearer wording was made from the text before their edit); tags, links, the status and the comment
   still go. If they save once more in between, the work item is tried again later.
+* An effort field (Original Estimate, Remaining Work, Effort) is never written. The AI's rough estimate, when it gives one, is in the
+  comment only.
 * Text hidden for privacy before the AI saw the report (for example an e-mail address shown to the AI as `[email hidden]`) is never
   written back: a reworded field that holds such a mask is left as the reporter wrote it, with a note in the comment.
+
+### Letting the AI set Severity and Priority
+
+Each connection in AI Studio's panel has the switch **Let the AI set Severity and Priority**. It is off for a new connection; changing it
+needs the permission to manage keys and connections. When it is on, a triage (and a re-triage) sets:
+
+* **Severity** (`Microsoft.VSTS.Common.Severity`) to the suggested `1 - Critical`, `2 - High`, `3 - Medium` or `4 - Low`, and
+* **Priority** (`Microsoft.VSTS.Common.Priority`) to the suggested 1 to 4 (P0 is 1, P1 is 2, P2 is 3, P3 is 4),
+
+each only when the AI is at least 80% sure of that suggestion, only when it differs from the current value, and only when the work item
+has that field. The comment then says what changed, for example `Severity: 3 - Medium → 2 - High (set by the AI, 90%)`, so the old
+value is kept there. A person's edit wins: when someone saved the work item while the AI worked and changed Severity or Priority in
+between, that field is left as they set it. State is never set.
 
 ## AI Triage Status and Bug State
 
@@ -91,7 +109,8 @@ them), and is counted against their usage like any triage run.
 3. Create the Service Hook (below).
 4. Choose **Set up field and queries** (below).
 
-Connecting, setting up and removing a connection need the permission to manage keys and connections in AI Studio, since the connection
+Connecting, setting up, switching **Let the AI set Severity and Priority** and removing a connection need the permission to manage
+keys and connections in AI Studio, since the connection
 holds a personal access token. **Retry** and **Re-triage** need the permission to run AI triage ("Generate tests"), since they spend the
 connection owner's AI key. When that person can no longer use the project, new Bugs end Failed with a plain reason; remove the connection
 and connect it again. One AI Studio project can have several Azure DevOps
@@ -123,11 +142,27 @@ The hook must reach AI Studio's address over HTTPS from Azure DevOps. A wrong or
 * add the picklist field **AI Triage Status** (`Custom.AITriageStatus`) to the Bug type of the project's process, and
 * create five shared queries in **Shared Queries / AI Triage**.
 
-Each item is reported as **Created**, **Already there** or **Do by hand**. Running it again is safe: when Azure DevOps refuses the process
-calls on a later run (a token with fewer rights), a field that already works stays in use. Until the field exists, the status is kept as
-an `AI Triage: <status>` tag, so everything works without the field.
+Each item is reported as **Created**, **Updated**, **Already there** or **Do by hand**. Running it again is safe: when Azure DevOps refuses
+the process calls on a later run (a token with fewer rights), a field that already works stays in use. Until the field exists, the status is
+kept as an `AI Triage: <status>` tag, so everything works without the field. Each run reads the existing AI Triage queries and rewrites any
+whose WIQL is out of date (for example the tag form, after the field was added), reported as **Updated**; when Azure DevOps refuses that,
+the new WIQL is listed as a manual step.
+
+When the project's process has no **Bug** type (the **Basic** process, which uses Issue instead), nothing in that project can be
+triaged: only Bugs are. Setup says so, and AI Studio's panel shows a warning on that connection until setup finds a Bug type. Move the
+project first (see the manual steps below), then run setup again.
 
 ### Manual steps when setup is refused
+
+**A project on the Basic process** (no Bug type):
+
+1. **Organization settings → Boards → Process**. On **Agile** (or Scrum or CMMI), open the **…** menu and choose **Create inherited
+   process**, for example "Agile with AI triage".
+2. In the new process, open the **Bug** work item type and add the **AI Triage Status** field (steps 3 to 5 below).
+3. On the new process choose **Change team projects to use …** and pick the project.
+4. Map the board columns to the new states (**Boards → Board → Configure board settings → Columns**): To Do to New, Doing to Active,
+   Done to Closed. Azure DevOps shows "column configurations are not valid" until this is done.
+5. Back in AI Studio, choose **Set up field and queries** again.
 
 **The field** (needs process edit rights):
 
@@ -263,7 +298,7 @@ is being triaged (Processing), Re-triage answers that it is busy; try again when
 
 ## Limits
 
-* Only work items of type **Bug**. (The Basic process has no Bug type; it uses Issue, which is not triaged.)
+* Only work items of type **Bug**. (The Basic process has no Bug type; it uses Issue, which is not triaged. Setup warns about it.)
 * Only bugs **created after** the Service Hook was added. Earlier bugs are not triaged automatically.
 * Duplicate matching looks at the same Azure DevOps project's 500 most recent Bugs, not other projects. A Bug joins that list as soon
   as its own triage starts, so Bugs saved close together are compared with each other.

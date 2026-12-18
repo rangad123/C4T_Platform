@@ -38,6 +38,10 @@ export interface AdoConnection {
     adoProject: string;
     /** "Custom.AITriageStatus" once setup made the field; null means the status is kept as a tag. */
     statusField: string | null;
+    /** The AI sets Severity and Priority on the work item (only when at least 80% sure); off by default. */
+    aiSetsFields: boolean;
+    /** The last setup found no Bug type in the project's process (Basic): nothing there can be triaged. */
+    bugTypeMissing: boolean;
     createdAt: string;
     createdBy: string | null;
 }
@@ -53,7 +57,8 @@ export interface AdoItem {
 }
 export interface AdoSetupResult {
     statusField: string | null;
-    queries: Array<{ name: string; result: "created" | "existed" | "manual" }>;
+    bugTypeMissing: boolean | null;
+    queries: Array<{ name: string; result: "created" | "existed" | "updated" | "manual" }>;
     manualSteps: string[];
 }
 
@@ -62,6 +67,7 @@ export const adoPath = (pid: string, cid?: string) => `/projects/${encodeURIComp
 export const adoApi = {
     connect: (pid: string, body: { orgUrl: string; project: string; pat: string }) =>
         api<{ connection: AdoConnection; webhookUrl: string; hookSecret: string }>(adoPath(pid), { method: "POST", body }),
+    change: (pid: string, cid: string, body: { aiSetsFields: boolean }) => api<{ connection: AdoConnection }>(adoPath(pid, cid), { method: "PATCH", body }),
     remove: (pid: string, cid: string) => api(adoPath(pid, cid), { method: "DELETE" }),
     setup: (pid: string, cid: string) => api<AdoSetupResult>(`${adoPath(pid, cid)}/setup`, { method: "POST" }),
     retriage: (pid: string, cid: string, workItemId: number) => api(`${adoPath(pid, cid)}/work-items/${workItemId}/retriage`, { method: "POST" }),

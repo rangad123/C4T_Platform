@@ -2,7 +2,8 @@
  * One-off setup of an Azure DevOps project for AI triage: the AI Triage Status picklist field on the Bug type (inherited processes
  * only), the "AI Triage" shared query folder with its 5 queries, and optionally the service hook. Whatever Azure DevOps refuses
  * (a system process, missing rights) becomes plain manual steps; setup never fails a connection for that. Running it again creates
- * nothing new.
+ * nothing new, and brings a query whose WIQL is out of date (the tag form after the field was added) up to date. A process with no Bug
+ * type (Basic) is reported as such: only Bugs are triaged.
  */
 import { AdoError, ADO_STATUS_FIELD, ADO_TAGS, ADO_TRIAGE_STATUSES, type AdoTarget, type AdoTriageStatus } from "./types.js";
 import type { AdoRest } from "./client.js";
@@ -13,7 +14,9 @@ export type AdoQueryName = (typeof ADO_QUERY_NAMES)[number];
 
 export interface AdoSetupResult {
     statusField: string | null;
-    queries: Array<{ name: AdoQueryName; result: "created" | "existed" | "manual" }>;
+    /** The project's process has no Bug type (Basic), so nothing there can be triaged; null when the process could not be read. */
+    bugTypeMissing: boolean | null;
+    queries: Array<{ name: AdoQueryName; result: "created" | "existed" | "updated" | "manual" }>;
     serviceHook?: "created" | "existed" | "manual";
     manualSteps: string[];
 }
@@ -40,6 +43,9 @@ export function wiqlFor(name: AdoQueryName, statusField: string | null): string 
     };
     return `SELECT ${cols} FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'Bug'${filter[name]} ORDER BY [System.Id] DESC`;
 }
+
+/** Azure DevOps may give a saved WIQL back with other spacing or keyword case; only a real difference counts. */
+const sameWiql = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 /** The body of a service hook subscription that sends new Bugs to AI Studio with Basic auth (password = the hook secret). */
 export function serviceHookSubscription(projectId: string, hookUrl: string, secret: string) {
@@ -75,8 +81,12 @@ export async function createServiceHook(rest: AdoRest, target: AdoTarget, projec
     }
 }
 
+type WitType = { referenceName: string; name: string; customization: string; inherits?: string | null; color?: string; icon?: string; description?: string };
+/** The process's own Bug type (inherited from the system one) first, else the system Bug type; undefined when it has none (Basic). */
+const bugTypeOf = (types: WitType[]) => types.find((t) => t.referenceName !== BUG_SYSTEM_REF && t.inherits === BUG_SYSTEM_REF) ?? types.find((t) => t.referenceName === BUG_SYSTEM_REF);
+
 /** Makes sure the Bug type of an inherited process carries the AI Triage Status picklist field. */
-async function ensureStatusField(rest: AdoRest, processId: string): Promise<void> {
+async function ensureStatusField(rest: AdoRest, processId: string, found: WitType): Promise<void> {
     if (!(await rest.org("GET", `/_apis/wit/fields/${ADO_STATUS_FIELD}`, { notFoundOk: true }))) {
         const list = await rest.org<{ id: string }>("POST", "/_apis/work/processes/lists", {
             body: { name: `${FIELD_NAME} values`, type: "String", items: [...ADO_TRIAGE_STATUSES], isSuggested: false },
@@ -85,12 +95,7 @@ async function ensureStatusField(rest: AdoRest, processId: string): Promise<void
             body: { name: FIELD_NAME, referenceName: ADO_STATUS_FIELD, description: "Set by AI Studio bug triage.", type: "string", usage: "workItem", isPicklist: true, picklistId: list?.id, readOnly: false, isQueryable: true },
         });
     }
-    const types = await rest.org<{ value: Array<{ referenceName: string; name: string; customization: string; inherits?: string | null; color?: string; icon?: string; description?: string }> }>(
-        "GET",
-        `/_apis/work/processes/${processId}/workitemtypes`,
-    );
-    let bug = types?.value.find((t) => t.referenceName !== BUG_SYSTEM_REF && t.inherits === BUG_SYSTEM_REF) ?? types?.value.find((t) => t.referenceName === BUG_SYSTEM_REF);
-    if (!bug) throw new AdoError("Azure DevOps process has no Bug type", 404, false);
+    let bug: WitType | undefined = found;
     // A system Bug type cannot take fields; the process first needs its own inherited copy.
     if (bug.customization === "system") {
         bug = await rest.org("POST", `/_apis/work/processes/${processId}/workitemtypes`, {
@@ -101,6 +106,15 @@ async function ensureStatusField(rest: AdoRest, processId: string): Promise<void
     const witPath = `/_apis/work/processes/${processId}/workItemTypes/${encodeURIComponent(bug.referenceName)}/fields`;
     if (!(await rest.org("GET", `${witPath}/${ADO_STATUS_FIELD}`, { notFoundOk: true }))) await rest.org("POST", witPath, { body: { referenceName: ADO_STATUS_FIELD, required: false } });
 }
+
+/** The Basic process has Issue instead of Bug: the project has to move to a process that has Bugs before anything is triaged. */
+const noBugSteps = (target: AdoTarget, processName: string | null) => [
+    `The project "${target.project}" uses the process "${processName ?? "unknown"}", which has no Bug type (the Basic process uses Issue), so none of its work items can be triaged: AI triage reads only Bugs.`,
+    `In Organization settings > Boards > Process, open the Agile process's … menu and choose Create inherited process (Scrum or CMMI work too). In the new process, open the Bug type and add a new field "${FIELD_NAME}" (Picklist (string)) with the values ${ADO_TRIAGE_STATUSES.join(", ")}.`,
+    `On the new process choose "Change team projects to use …" and move "${target.project}" to it.`,
+    `Then map the board columns to the new states (Boards > Board > Configure board settings > Columns): To Do to New, Doing to Active, Done to Closed. Azure DevOps shows "column configurations are not valid" until this is done.`,
+    "Then run setup again.",
+];
 
 const fieldSteps = (processName: string | null, system: boolean) => [
     ...(system
@@ -123,6 +137,7 @@ export async function setupAdoProject(
     const manualSteps: string[] = [];
     let statusField: string | null = null;
     let projectId: string | null = null;
+    let bugTypeMissing: boolean | null = null;
 
     let processName: string | null = null;
     try {
@@ -138,8 +153,12 @@ export async function setupAdoProject(
             const process = await rest.org<{ name: string; customizationType: string }>("GET", `/_apis/work/processes/${processId}`);
             processName = process?.name ?? processName;
             const kind = String(process?.customizationType ?? "").toLowerCase();
-            if (kind === "inherited") {
-                await ensureStatusField(rest, processId);
+            const types = await rest.org<{ value: WitType[] }>("GET", `/_apis/work/processes/${processId}/workitemtypes`);
+            const bug = bugTypeOf(types?.value ?? []);
+            bugTypeMissing = !bug;
+            if (!bug) manualSteps.push(...noBugSteps(target, processName));
+            else if (kind === "inherited") {
+                await ensureStatusField(rest, processId, bug);
                 statusField = ADO_STATUS_FIELD;
                 manualSteps.push(`Optional: to see "${FIELD_NAME}" on the Bug form, open the process's Bug type > Layout > Add field > use the existing field.`);
             } else manualSteps.push(...fieldSteps(processName, kind === "system"));
@@ -153,24 +172,42 @@ export async function setupAdoProject(
 
     const queries: AdoSetupResult["queries"] = [];
     const folderPath = `/_apis/wit/queries/Shared%20Queries/${encodeURIComponent(ADO_QUERY_FOLDER)}`;
-    let existing = new Set<string>();
+    let existing = new Map<string, { id: string; wiql?: string }>();
     let canCreate = true;
     try {
-        const folder = await rest.project<{ children?: Array<{ name: string }> }>("GET", `${folderPath}?$depth=1`, { notFoundOk: true });
-        if (folder) existing = new Set((folder.children ?? []).map((c) => c.name.toLowerCase()));
+        const folder = await rest.project<{ children?: Array<{ id: string; name: string; wiql?: string }> }>("GET", `${folderPath}?$depth=1&$expand=wiql`, { notFoundOk: true });
+        if (folder) existing = new Map((folder.children ?? []).map((c) => [c.name.toLowerCase(), c]));
         else await rest.project("POST", "/_apis/wit/queries/Shared%20Queries", { body: { name: ADO_QUERY_FOLDER, isFolder: true } });
     } catch (e) {
         if (!refused(e)) throw e;
         canCreate = false;
     }
     for (const name of ADO_QUERY_NAMES) {
-        if (existing.has(name.toLowerCase())) {
-            queries.push({ name, result: "existed" });
+        const wiql = wiqlFor(name, statusField);
+        const old = existing.get(name.toLowerCase());
+        if (old) {
+            // Out of date (the tag form after the field came, or an older text): written again. A WIQL not returned is left alone.
+            if (old.wiql === undefined || sameWiql(old.wiql, wiql)) {
+                queries.push({ name, result: "existed" });
+                continue;
+            }
+            if (canCreate) {
+                try {
+                    await rest.project("PATCH", `/_apis/wit/queries/${encodeURIComponent(old.id)}`, { body: { wiql } });
+                    queries.push({ name, result: "updated" });
+                    continue;
+                } catch (e) {
+                    if (!refused(e)) throw e;
+                    canCreate = false;
+                }
+            }
+            queries.push({ name, result: "manual" });
+            manualSteps.push(`Change the shared query "Shared Queries/${ADO_QUERY_FOLDER}/${name}" to this WIQL: ${wiql}`);
             continue;
         }
         if (canCreate) {
             try {
-                await rest.project("POST", folderPath, { body: { name, wiql: wiqlFor(name, statusField) } });
+                await rest.project("POST", folderPath, { body: { name, wiql } });
                 queries.push({ name, result: "created" });
                 continue;
             } catch (e) {
@@ -179,7 +216,7 @@ export async function setupAdoProject(
             }
         }
         queries.push({ name, result: "manual" });
-        manualSteps.push(`Create the shared query "Shared Queries/${ADO_QUERY_FOLDER}/${name}" with this WIQL: ${wiqlFor(name, statusField)}`);
+        manualSteps.push(`Create the shared query "Shared Queries/${ADO_QUERY_FOLDER}/${name}" with this WIQL: ${wiql}`);
     }
 
     let serviceHook: AdoSetupResult["serviceHook"];
@@ -194,5 +231,5 @@ export async function setupAdoProject(
         }
     }
 
-    return { statusField, queries, ...(serviceHook ? { serviceHook } : {}), manualSteps };
+    return { statusField, bugTypeMissing, queries, ...(serviceHook ? { serviceHook } : {}), manualSteps };
 }

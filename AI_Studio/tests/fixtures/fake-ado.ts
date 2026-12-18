@@ -1,7 +1,8 @@
 /**
  * A local stand-in for the Azure DevOps REST endpoints the integration calls (client.ts and setup.ts): work items (get, batch get,
  * WIQL, JSON Patch update with a `test` of /rev, comments: add and list) and the setup calls (project + process lookup, picklist + field creation,
- * Bug type inheritance, shared query folder + queries, service hook subscriptions). It listens on 127.0.0.1 on a free port; nothing
+ * Bug type inheritance, shared query folder + queries (a folder's children carry their WIQL only with $expand=wiql, as in Azure DevOps; a
+ * query is changed with PATCH by id or path), service hook subscriptions). `process: "basic"` is the Basic process: Issue, no Bug type. It listens on 127.0.0.1 on a free port; nothing
  * here ever reaches dev.azure.com.
  *
  * Paths are matched case-insensitively, as Azure DevOps does. Every request is recorded (method, path, query, parsed body, whether an
@@ -65,11 +66,12 @@ const adoError = (message: string, typeKey: string) => ({
     eventId: 3200,
 });
 
-export async function createFakeAdo(opts: { pat?: string; project?: string; process?: "system" | "inherited" | "custom" } = {}): Promise<FakeAdo> {
+export async function createFakeAdo(opts: { pat?: string; project?: string; process?: "system" | "inherited" | "custom" | "basic" } = {}): Promise<FakeAdo> {
     const pat = opts.pat ?? "fake-pat-0123456789abcdefghijklmnopqrstuvwxyz";
     const project = opts.project ?? "Fabrikam Web";
     const org = "fabrikam";
-    const kind = opts.process ?? "inherited";
+    const basic = opts.process === "basic";
+    const kind: FakeAdo["process"]["customizationType"] = opts.process === "basic" ? "system" : (opts.process ?? "inherited");
     const requests: FakeAdoRequest[] = [];
     const items = new Map<number, AdoWorkItem>();
     const comments = new Map<number, Array<{ text: string; format: string }>>();
@@ -80,11 +82,13 @@ export async function createFakeAdo(opts: { pat?: string; project?: string; proc
     let failures: { n: number; status: number; retryAfterSec?: number } = { n: 0, status: 503 };
     let slow = { n: 0, ms: 0 };
     const process = {
-        typeId: kind === "system" ? "adcc42ab-9882-485e-a3ed-7678f01f66bc" : "4bab314e-358e-4bf3-9508-806ba6ac0c30",
-        name: kind === "system" ? "Agile" : "Fabrikam Agile",
+        typeId: basic ? "b8a3a935-7e91-48b8-a94c-606d37c3e9f2" : kind === "system" ? "adcc42ab-9882-485e-a3ed-7678f01f66bc" : "4bab314e-358e-4bf3-9508-806ba6ac0c30",
+        name: basic ? "Basic" : kind === "system" ? "Agile" : "Fabrikam Agile",
         customizationType: kind,
     };
-    const witTypes: FakeAdo["witTypes"] = new Map([[SYSTEM_BUG, { name: "Bug", customization: "system", inherits: null, fields: new Set<string>() }]]);
+    const witTypes: FakeAdo["witTypes"] = new Map([
+        basic ? ["Microsoft.VSTS.WorkItemTypes.Issue", { name: "Issue", customization: "system", inherits: null, fields: new Set<string>() }] : [SYSTEM_BUG, { name: "Bug", customization: "system", inherits: null, fields: new Set<string>() }],
+    ]);
     const projectId = "6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c";
     queries.set("Shared Queries", { id: randomUUID(), name: "Shared Queries", path: "Shared Queries", isFolder: true });
     const expectedAuth = (h: string | undefined) => {
@@ -241,11 +245,21 @@ export async function createFakeAdo(opts: { pat?: string; project?: string; proc
                 // ---- shared queries
                 if ((mm = rest.match(/^wit\/queries\/(.+)$/i))) {
                     const p = mm[1]!.replace(/\/+$/, "");
-                    const found = [...queries.values()].find((q) => q.path.toLowerCase() === p.toLowerCase());
+                    const found = [...queries.values()].find((q) => q.path.toLowerCase() === p.toLowerCase() || q.id === p);
                     if (m === "GET") {
                         if (!found) return send(404, adoError(`TF401243: The query ${p} does not exist, or you do not have permission to read it.`, "QueryItemNotFoundException"));
-                        const children = [...queries.values()].filter((q) => q.path.toLowerCase().startsWith(found.path.toLowerCase() + "/") && !q.path.slice(found.path.length + 1).includes("/"));
+                        const expand = (u.searchParams.get("$expand") ?? "").toLowerCase();
+                        const withWiql = expand === "wiql" || expand === "all";
+                        const children = [...queries.values()]
+                            .filter((q) => q.path.toLowerCase().startsWith(found.path.toLowerCase() + "/") && !q.path.slice(found.path.length + 1).includes("/"))
+                            .map(({ wiql, ...q }) => ({ ...q, ...(withWiql && wiql ? { wiql } : {}) }));
                         return send(200, { ...found, hasChildren: children.length > 0, isPublic: true, ...(found.isFolder ? { children } : {}) });
+                    }
+                    if (m === "PATCH") {
+                        if (deny("queries")) return;
+                        if (!found || found.isFolder) return send(404, adoError(`TF401243: The query ${p} does not exist, or you do not have permission to read it.`, "QueryItemNotFoundException"));
+                        if (typeof body?.wiql === "string") found.wiql = body.wiql;
+                        return send(200, { ...found, isPublic: true, hasChildren: false });
                     }
                     if (m === "POST") {
                         if (deny("queries")) return;

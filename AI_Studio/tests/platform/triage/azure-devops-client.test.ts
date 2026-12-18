@@ -221,6 +221,55 @@ describe("Azure DevOps project setup", () => {
         expect(r.manualSteps.join("\n")).not.toContain("hook-secret-xyz");
     });
 
+    it("on the Basic process (no Bug type) says nothing can be triaged and gives the steps to move to a process with Bugs", async () => {
+        fake = await createFakeAdo({ process: "basic" });
+        const r = await setupAdoProject(rest(fake), fake.target);
+        expect([r.statusField, r.bugTypeMissing]).toEqual([null, true]);
+        const steps = r.manualSteps.join("\n");
+        expect(steps).toMatch(/no Bug type/);
+        expect(steps).toMatch(/inherited process.*Agile|Agile.*inherited process/);
+        expect(steps).toContain("Change team projects to use");
+        expect(steps).toContain("To Do to New, Doing to Active, Done to Closed");
+        expect(steps).toMatch(/run setup again/i);
+        // Not the steps for a process that has a Bug type: Basic has none to open.
+        expect(steps).not.toContain("create an inherited process from it");
+        expect(fake.fields.size).toBe(0);
+        expect(fake.requests.filter((q) => q.method === "POST" && q.path.includes("/work/processes"))).toHaveLength(0);
+        // A process with a Bug type is not flagged.
+        await fake.close();
+        fake = await createFakeAdo({ process: "system" });
+        expect((await setupAdoProject(rest(fake), fake.target)).bugTypeMissing).toBe(false);
+    });
+
+    it("a rerun brings out-of-date queries up to date (the tag form after the field came), and leaves current ones alone", async () => {
+        fake = await createFakeAdo({ process: "inherited" });
+        const tags = await setupAdoProject(rest(fake), fake.target, { statusField: false });
+        expect(tags.statusField).toBeNull();
+        expect(fake.queries.get("Shared Queries/AI Triage/Triaged Bugs")?.wiql).toBe(wiqlFor("Triaged Bugs", null));
+        // Azure DevOps may give a saved WIQL back in other spacing and case: that is the same query.
+        fake.queries.get("Shared Queries/AI Triage/Bugs")!.wiql = `  ${wiqlFor("Bugs", ADO_STATUS_FIELD).toLowerCase().replace(/ /g, "  ")}`;
+
+        const field = await setupAdoProject(rest(fake), fake.target);
+        expect(field.statusField).toBe(ADO_STATUS_FIELD);
+        expect(field.queries).toEqual(ADO_QUERY_NAMES.map((name) => ({ name, result: name === "Bugs" ? "existed" : "updated" })));
+        for (const n of ADO_QUERY_NAMES.filter((x) => x !== "Bugs")) expect(fake.queries.get(`Shared Queries/AI Triage/${n}`)?.wiql).toBe(wiqlFor(n, ADO_STATUS_FIELD));
+
+        const writes = () => fake!.requests.filter((r) => r.method !== "GET").length;
+        const before = writes();
+        expect((await setupAdoProject(rest(fake), fake.target)).queries.every((q) => q.result === "existed")).toBe(true);
+        expect(writes()).toBe(before);
+    });
+
+    it("an update Azure DevOps refuses becomes a manual step with the new WIQL", async () => {
+        fake = await createFakeAdo({ process: "inherited" });
+        await setupAdoProject(rest(fake), fake.target, { statusField: false });
+        fake.refuse("queries", 403);
+        const r = await setupAdoProject(rest(fake), fake.target);
+        expect(r.queries.find((q) => q.name === "Triage Failed")?.result).toBe("manual");
+        expect(r.manualSteps).toContain(`Change the shared query "Shared Queries/AI Triage/Triage Failed" to this WIQL: ${wiqlFor("Triage Failed", ADO_STATUS_FIELD)}`);
+        expect(fake.queries.get("Shared Queries/AI Triage/Triage Failed")?.wiql).toBe(wiqlFor("Triage Failed", null));
+    });
+
     it("creates the service hook once", async () => {
         fake = await createFakeAdo();
         const hook = { url: "https://studio.example/api/hooks/azure-devops/c1", secret: "hook-secret-xyz" };

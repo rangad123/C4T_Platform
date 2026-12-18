@@ -50,7 +50,7 @@ import { RESPONSE_CACHE_MIGRATION } from "../ai/llm-response-cache.js";
 import { DB_PROBE_MIGRATION } from "../environments/db-probe-store.js";
 import { KNOWLEDGE_MIGRATION } from "../knowledge/store.js";
 import { backfillFiledValues, TRIAGE_FILED_MIGRATION, TRIAGE_MIGRATION } from "../triage/store.js";
-import { ADO_MIGRATION } from "../azure-devops/store.js";
+import { ADO_FIELDS_MIGRATION, ADO_MIGRATION } from "../azure-devops/store.js";
 import { sqliteDialect, type Dialect } from "./sql-dialect.js";
 import { sqliteSql, type Sql } from "./sql.js";
 
@@ -357,6 +357,7 @@ DROP INDEX idx_issue_links_once;
 CREATE UNIQUE INDEX idx_issue_links_finding ON issue_links(finding_id, integration_id) WHERE finding_id IS NOT NULL AND integration_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_issue_links_finding_id ON issue_links(finding_id);`,
     /* 87: a written test case's test data (valid, invalid and boundary values) as the AI wrote it for a code project's requirement (manual-case-store.ts; JSON checked by ManualCaseInputSchema and read back by caseDataOf; existing cases have none) */ `ALTER TABLE manual_cases ADD COLUMN test_data_json TEXT;`,
+    /* 88: Azure DevOps: a connection's switch that lets the AI set Severity and Priority (off), and whether its process has no Bug type (azure-devops/store.ts; existing connections have the switch off and are not flagged until setup runs again) */ ADO_FIELDS_MIGRATION,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */

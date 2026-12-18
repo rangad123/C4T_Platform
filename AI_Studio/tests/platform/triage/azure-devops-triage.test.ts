@@ -57,8 +57,8 @@ class Browser {
 }
 
 // ── the scripted AI ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** Per work item: the compare verdicts, the rewrite answer and whether the AI lists missing information. */
-const script = new Map<string, { title?: string; verdicts?: unknown[]; rewrite?: Record<string, string | null>; missing?: string[] }>();
+/** Per work item: the compare verdicts, the rewrite answer, whether the AI lists missing information, and `sure`: the analysis quotes the title, so its items count. */
+const script = new Map<string, { title?: string; verdicts?: unknown[]; rewrite?: Record<string, string | null>; missing?: string[]; sure?: boolean }>();
 const prompts: string[] = [];
 const scripted: LlmClient = {
     modelName: "scripted-model",
@@ -71,7 +71,8 @@ const scripted: LlmClient = {
         const s = script.get(id) ?? {};
         if (args.system === TRIAGE_PROMPTS.compare[PROMPT_VERSIONS.compare]) return JSON.stringify({ verdicts: s.verdicts ?? [] });
         if (args.system === TRIAGE_PROMPTS.rewrite[PROMPT_VERSIONS.rewrite]) return JSON.stringify(s.rewrite ?? {});
-        const item = (value: unknown) => ({ value, rationale: "The report says so.", evidence: [{ type: "bug", id }], confidence: 85 });
+        const quote = s.sure ? { field: "title", quote: s.title } : {};
+        const item = (value: unknown) => ({ value, rationale: "The report says so.", evidence: [{ type: "bug", id, ...quote }], confidence: 85 });
         return JSON.stringify({
             SUMMARY: item({ text: "Placing an order fails." }),
             ...(s.missing ? { MISSING_INFO: item({ items: s.missing }) } : {}),
@@ -245,13 +246,42 @@ describe("connecting", () => {
         expect(r.body.queries.every((q: { result: string }) => q.result === "created")).toBe(true);
     });
 
+    it("a project whose process has no Bug type is flagged on the connection until setup finds one", async () => {
+        const kept = new Map(fake.witTypes);
+        fake.witTypes.clear();
+        fake.witTypes.set("Microsoft.VSTS.WorkItemTypes.Issue", { name: "Issue", customization: "system", inherits: null, fields: new Set() });
+        try {
+            const r = await me.call("POST", `/api/projects/${pid}/azure-devops/${cid}/setup`, {});
+            expect(r.status, r.text).toBe(200);
+            expect([r.body.bugTypeMissing, r.body.connection.bugTypeMissing]).toEqual([true, true]);
+            expect((await me.call("GET", `/api/projects/${pid}/azure-devops`)).body.connections[0].bugTypeMissing).toBe(true);
+        } finally {
+            fake.witTypes.clear();
+            for (const [k, v] of kept) fake.witTypes.set(k, v);
+        }
+        const again = await me.call("POST", `/api/projects/${pid}/azure-devops/${cid}/setup`, {});
+        expect([again.body.connection.bugTypeMissing, again.body.connection.statusField]).toEqual([false, "Custom.AITriageStatus"]);
+    });
+
+    it("the switch that lets the AI set Severity and Priority is off until a person turns it on", async () => {
+        const url = `/api/projects/${pid}/azure-devops/${cid}`;
+        expect((await me.call("GET", `/api/projects/${pid}/azure-devops`)).body.connections[0].aiSetsFields).toBe(false);
+        for (const body of [{}, { aiSetsFields: "yes" }, { aiSetsFields: true, statusField: "x" }]) expect((await me.call("PATCH", url, body)).status, JSON.stringify(body)).toBe(400);
+        const on = await me.call("PATCH", url, { aiSetsFields: true });
+        expect([on.status, on.body.connection.aiSetsFields]).toEqual([200, true]);
+        expect((await me.call("GET", `/api/projects/${pid}/azure-devops`)).body.connections[0].aiSetsFields).toBe(true);
+        expect((await me.call("PATCH", url, { aiSetsFields: false })).body.connection.aiSetsFields).toBe(false);
+        expect(ROUTE_PERMISSIONS["PATCH /api/projects/:id/azure-devops/:cid"]).toBe(ROUTE_PERMISSIONS["POST /api/projects/:id/azure-devops"]);
+    });
+
     it("connecting, setting up and removing need the permission to manage keys and connections: an editor gets 403", async () => {
         const users = new UserStore(platform.db);
         const token = users.createToken(users.create({ email: "ed@example.com", name: "Ed", role: "editor" }).id, { name: "t", role: "editor" }).token;
-        const as = (method: "GET" | "POST" | "DELETE", url: string, body?: object) => app.inject({ method, url, headers: { "x-api-key": token }, ...(body ? { payload: body } : {}) });
+        const as = (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: object) => app.inject({ method, url, headers: { "x-api-key": token }, ...(body ? { payload: body } : {}) });
         expect((await as("GET", `/api/projects/${pid}/azure-devops`)).statusCode).toBe(200);
         expect((await as("POST", `/api/projects/${pid}/azure-devops`, { orgUrl: fake.orgUrl, project: "Other", pat: fake.pat })).statusCode).toBe(403);
         expect((await as("POST", `/api/projects/${pid}/azure-devops/${cid}/setup`, {})).statusCode).toBe(403);
+        expect((await as("PATCH", `/api/projects/${pid}/azure-devops/${cid}`, { aiSetsFields: true })).statusCode).toBe(403);
         expect((await as("DELETE", `/api/projects/${pid}/azure-devops/${cid}`)).statusCode).toBe(403);
     });
 
@@ -663,6 +693,60 @@ describe("failures", () => {
         expect((await hook(cid, created(fake.seed({ id: 204, fields: { "System.Title": "Cart empty", "System.Description": "<p>The cart empties itself.</p>" } })))).statusCode).toBe(202);
         await noKey.runOnce();
         expect(row(204)).toMatchObject({ status: "Failed", attempts: 1, last_error: "You have no AI key." });
+    });
+
+    it("with the switch on, sets Severity and Priority the AI is sure of, says the old values, and never State", async () => {
+        script.set("220", { title: "Total wrong", sure: true });
+        await me.call("PATCH", `/api/projects/${pid}/azure-devops/${cid}`, { aiSetsFields: true });
+        try {
+            const bug = fake.seed({ id: 220, fields: { "System.Title": "Total wrong", "System.Description": "<p>The cart total ignores the discount.</p>", "Microsoft.VSTS.Common.Severity": "4 - Low", "Microsoft.VSTS.Common.Priority": 4 } });
+            expect((await hook(cid, created(bug))).statusCode).toBe(202);
+            await worker.runOnce();
+            // The scripted AI: High and P1, 85% each.
+            expect(fake.items.get(220)!.fields).toMatchObject({ "Microsoft.VSTS.Common.Severity": "2 - High", "Microsoft.VSTS.Common.Priority": 2, "System.State": "New" });
+            const text = fake.comments.get(220)![0]!.text;
+            expect(text).toContain("- Severity: 4 - Low → 2 - High (set by the AI, 85%)");
+            expect(text).toContain("- Priority: 4 → 2 (set by the AI, 85%)");
+        } finally {
+            await me.call("PATCH", `/api/projects/${pid}/azure-devops/${cid}`, { aiSetsFields: false });
+            drop(220);
+        }
+    });
+
+    it("with the switch on, a Severity a person changed while the AI worked stays theirs", async () => {
+        script.set("221", { title: "Search slow", sure: true });
+        await me.call("PATCH", `/api/projects/${pid}/azure-devops/${cid}`, { aiSetsFields: true });
+        try {
+            let updates = 0;
+            const editing = createAdoWorker({
+                ...deps,
+                apiFor: (t) => {
+                    const api = createAdoClient(t, { sleep: async () => {}, maxAttempts: 1 });
+                    return {
+                        ...api,
+                        async updateWorkItem(id, rev, ops) {
+                            // After the Processing write, a person sets Severity before the result is written.
+                            if (++updates === 2) {
+                                const wi = fake.items.get(id)!;
+                                fake.items.set(id, { ...wi, rev: wi.rev + 1, fields: { ...wi.fields, "Microsoft.VSTS.Common.Severity": "1 - Critical" } });
+                            }
+                            return api.updateWorkItem(id, rev, ops);
+                        },
+                    };
+                },
+            });
+            const bug = fake.seed({ id: 221, fields: { "System.Title": "Search slow", "System.Description": "<p>Search takes a long time.</p>", "Microsoft.VSTS.Common.Severity": "4 - Low", "Microsoft.VSTS.Common.Priority": 4 } });
+            expect((await hook(cid, created(bug))).statusCode).toBe(202);
+            await editing.runOnce();
+            expect(updates).toBe(3);
+            expect(fake.items.get(221)!.fields).toMatchObject({ "Microsoft.VSTS.Common.Severity": "1 - Critical", "Microsoft.VSTS.Common.Priority": 2 });
+            const text = fake.comments.get(221)![0]!.text;
+            expect(text).not.toContain("Severity: 4 - Low →");
+            expect(text).toContain("- Priority: 4 → 2 (set by the AI, 85%)");
+        } finally {
+            await me.call("PATCH", `/api/projects/${pid}/azure-devops/${cid}`, { aiSetsFields: false });
+            drop(221);
+        }
     });
 
     it("after the connection's creator loses the project: Failed with a plain reason, and their AI key is not used", async () => {

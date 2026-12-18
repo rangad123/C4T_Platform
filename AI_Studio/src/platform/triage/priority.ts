@@ -69,7 +69,7 @@ export interface PriorityAssessment {
     /** Points add up exactly to recommended.score; every factor with points names them in its sentence. */
     factors: PriorityFactor[];
     severityReasons: string[];
-    /** What the points give, then what moved the priority from there. */
+    /** What the priority model suggests (in plain words, no points), then what moved the priority from there. */
     priorityReasons: string[];
     /** The AI's classification when confident, else the bug's own category; null when neither exists. */
     category: Category | null;
@@ -91,6 +91,8 @@ const bugRef = (bugId: string, field: string): EvidenceRef => ({ type: "bug", id
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const flagOf = (f: PriorityFacts, flag: ImpactFlag) => f.aiFlags.find((x) => x.flag === flag) ?? null;
 const pts = (n: number) => `${n} ${Math.abs(n) === 1 ? "point" : "points"}`;
+/** What each factor beyond the severity adds to the priority, in the reason's words. */
+const BASIS_WORDS: Record<string, string> = { WORKFLOW_BLOCKED: "the blocked workflow", HISTORY_RETURNED: "its return after a fix", WORKAROUND: "the workaround" };
 
 // ─── Severity ────────────────────────────────────────────────────────────────
 
@@ -233,7 +235,9 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
 
     const score = factors.reduce((s, x) => s + x.points, 0);
     let priority = bandOf(score);
-    const priorityReasons = [`${pts(score)} give ${priority}.`];
+    // Plain words for what the points came from (the card lists the factors with their points).
+    const basis = ["the severity", ...factors.flatMap((x) => BASIS_WORDS[x.code] ?? [])];
+    const priorityReasons = [`The priority model suggests ${priority} from ${basis.length > 1 ? `${basis.slice(0, -1).join(", ")} and ${basis.at(-1)}` : basis[0]}.`];
     // The two overrides below set the priority instead of adding points, so they are reasons, not factors (the card shows both lists).
     const aiP = f.aiPriority;
     if (aiP && aiP.confidence >= AI_MIN_CONFIDENCE && aiP.priority !== priority) {

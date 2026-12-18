@@ -534,6 +534,7 @@ export default defineConfig({
             "tests/migrations/migration-85.test.ts",
             "tests/migrations/migration-86.test.ts",
             "tests/migrations/migration-87.test.ts",
+            "tests/migrations/migration-88.test.ts",
             "tests/platform/triage/triage-project-api.test.ts",
             "tests/platform/triage/triage-machine-unit.test.ts",
             "tests/platform/triage/triage-import-unit.test.ts",

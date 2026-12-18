@@ -738,6 +738,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionRule> = {
     "POST /api/hooks/azure-devops/:connectionId": "public",
     "GET /api/projects/:id/azure-devops": "read",
     "POST /api/projects/:id/azure-devops": "ai_studio.ai_keys.manage",
+    "PATCH /api/projects/:id/azure-devops/:cid": "ai_studio.ai_keys.manage",
     "DELETE /api/projects/:id/azure-devops/:cid": "ai_studio.ai_keys.manage",
     "POST /api/projects/:id/azure-devops/:cid/setup": "ai_studio.ai_keys.manage",
     "GET /api/projects/:id/azure-devops/:cid/items": "read",

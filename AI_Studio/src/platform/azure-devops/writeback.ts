@@ -1,12 +1,13 @@
 /**
  * What one triage writes back to the Azure DevOps work item: a JSON patch (the client tests /rev first) and one Markdown comment. People stay in
  * control: the original title, description and repro steps are kept verbatim under the improved ones (the title in the description), a field the reporter left empty is only
- * listed as missing, existing tags and links are kept, and State, Severity and Priority are never touched (suggestions go in the comment).
+ * listed as missing, existing tags and links are kept, and State is never touched. Severity and Priority are suggestions in the comment, unless
+ * the connection lets the AI set them (fieldSets: only when it is sure enough, and never over a person's change).
  */
 import type { AnalyseResult, AnalysedMatch, AnalysedRecommendation } from "../triage/analyse.js";
 import type { BugRewrite } from "../triage/rewrite.js";
 import type { MatchKind } from "../triage/types.js";
-import { linkedId, ORIGINAL_REPORT, ORIGINAL_STEPS, ORIGINAL_TITLE, originalPart, originalTitle } from "./mapping.js";
+import { ADO_PRIORITY, ADO_SEVERITY, linkedId, ORIGINAL_REPORT, ORIGINAL_STEPS, ORIGINAL_TITLE, originalPart, originalTitle } from "./mapping.js";
 import { ADO_TAGS, type AdoApi, type AdoPatchOp, type AdoTriageStatus, type AdoUpdatePlan, type AdoWorkItem } from "./types.js";
 
 export interface PlanInput {
@@ -19,6 +20,13 @@ export interface PlanInput {
     /** The connection's status field (Custom.AITriageStatus), or null to keep the status as a tag. */
     statusField: string | null;
     model: string;
+    /** The connection lets the AI set Severity and Priority (store.AdoConnection.aiSetsFields). */
+    setFields?: boolean;
+    /**
+     * The work item as the AI read it, when `item` is a newer revision (a person saved it meanwhile): a Severity or Priority they changed
+     * in between is left alone, since the AI decided from the older value.
+     */
+    analysedItem?: AdoWorkItem;
 }
 
 const TITLE = "System.Title";
@@ -26,6 +34,10 @@ const DESCRIPTION = "System.Description";
 const REPRO = "Microsoft.VSTS.TCM.ReproSteps";
 const TAGS = "System.Tags";
 const RELATED = "System.LinkTypes.Related";
+const SEVERITY = "Microsoft.VSTS.Common.Severity";
+const PRIORITY = "Microsoft.VSTS.Common.Priority";
+/** The AI sets Severity or Priority (when the connection allows it) only when that suggestion's confidence is at least this: 0.8. */
+export const AI_SET_MIN_CONFIDENCE = 80;
 /** Azure DevOps refuses a longer title. */
 const TITLE_MAX = 255;
 
@@ -38,9 +50,14 @@ const MISSING_WORDS: Record<string, string> = {
     environment: "Environment (browser or device, operating system, version)",
 };
 
-export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-/** Text for the Markdown comment: no HTML and no Markdown link or emphasis can come from bug or AI text. */
-const md = (s: string) => escapeHtml(s.replace(/\s+/g, " ").trim()).replace(/([\\`*_[\]()#|~])/g, "\\$1");
+const escapeTags = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** For the HTML fields (description, repro steps): quotes too, since text may end up in an attribute. */
+export const escapeHtml = (s: string) => escapeTags(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+/**
+ * Text for the Markdown comment: no HTML and no Markdown link or emphasis can come from bug or AI text. Quotes stay as they are: Azure
+ * DevOps shows &quot; and &#39; in a comment as typed.
+ */
+const md = (s: string) => escapeTags(s.replace(/\s+/g, " ").trim()).replace(/([\\`*_[\]()#|~])/g, "\\$1");
 
 /** Plain text → HTML: "- " and "1. " lines become lists, blank lines paragraphs, other line breaks <br>. */
 export function textToHtml(text: string): string {
@@ -151,6 +168,36 @@ function titlePlan(input: PlanInput): { change: boolean; kept: string | null; ho
 const linkable = (input: PlanInput) =>
     input.analysis.matches.filter((m) => LINKED_KINDS.includes(m.kind) && input.candidates.has(m.candidateId) && input.candidates.get(m.candidateId)!.id !== input.item.id);
 
+interface FieldSet {
+    name: "Severity" | "Priority";
+    field: string;
+    from: string;
+    to: string | number;
+    confidence: number;
+}
+
+/**
+ * The Severity and Priority the AI sets, when the connection allows it: only a suggestion at AI_SET_MIN_CONFIDENCE or more, only a value
+ * that differs, only a field the work item has, and never a field a person changed since the AI read the work item. State is never set.
+ */
+export function fieldSets(input: PlanInput): FieldSet[] {
+    if (!input.setFields) return [];
+    const { analysis, item, analysedItem } = input;
+    const wanted = [
+        { name: "Severity" as const, field: SEVERITY, to: analysis.severity ? ADO_SEVERITY[analysis.severity] : null, confidence: rec(analysis, "severity")?.confidence },
+        { name: "Priority" as const, field: PRIORITY, to: analysis.priority ? ADO_PRIORITY[analysis.priority] : null, confidence: rec(analysis, "priority")?.confidence },
+    ];
+    const out: FieldSet[] = [];
+    for (const w of wanted) {
+        const current = item.fields[w.field];
+        if (w.to === null || current === undefined || current === null || (w.confidence ?? 0) < AI_SET_MIN_CONFIDENCE) continue;
+        if (String(current).trim() === String(w.to)) continue;
+        if (analysedItem && String(analysedItem.fields[w.field] ?? "") !== String(current)) continue;
+        out.push({ name: w.name, field: w.field, from: String(current).trim(), to: w.to, confidence: w.confidence! });
+    }
+    return out;
+}
+
 export function planUpdate(input: PlanInput): AdoUpdatePlan {
     const { item, analysis, rewrite, statusField } = input;
     const ops: AdoPatchOp[] = [];
@@ -194,6 +241,9 @@ export function planUpdate(input: PlanInput): AdoUpdatePlan {
         });
     }
 
+    const sets = fieldSets(input);
+    for (const f of sets) ops.push({ op: "add", path: `/fields/${f.field}`, value: f.to });
+
     const tags: string[] = [ADO_TAGS.triaged];
     if (links.some((m) => m.kind === "exact" || m.kind === "likely")) tags.push(ADO_TAGS.possibleDuplicate);
     if (missing.length) tags.push(ADO_TAGS.needsInfo);
@@ -202,7 +252,7 @@ export function planUpdate(input: PlanInput): AdoUpdatePlan {
         ops.push(statusOp(status, item, statusField, []));
     } else ops.push(statusOp(status, item, null, tags));
 
-    return { ops, comment: commentMarkdown(input, status, missing, links), status, linked };
+    return { ops, comment: commentMarkdown(input, status, missing, links, sets), status, linked };
 }
 
 /** The REST address of another work item of the same organisation (relations name targets by it). */
@@ -217,7 +267,13 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, 
 export const commentReference = (workItemId: number, attemptKey: string) => `AI Studio triage reference: ai-studio-triage-${workItemId}-${attemptKey}`;
 
 /** The one comment of a triage: what the AI found and suggests, for a person to decide on. */
-export function commentMarkdown(input: PlanInput, status: AdoTriageStatus, missing = missingInformation(input.analysis), links: AnalysedMatch[] = linkable(input)): string {
+export function commentMarkdown(
+    input: PlanInput,
+    status: AdoTriageStatus,
+    missing = missingInformation(input.analysis),
+    links: AnalysedMatch[] = linkable(input),
+    sets: FieldSet[] = fieldSets(input),
+): string {
     const { analysis, rewrite, item } = input;
     const out: string[] = [`**AI triage** (${md(input.model)}): ${md(status)}`, ""];
     const section = (name: string, lines: string[]) => {
@@ -248,14 +304,24 @@ export function commentMarkdown(input: PlanInput, status: AdoTriageStatus, missi
     section("Missing information", missing.map((m) => `- ${md(m)}`));
 
     const suggestions: string[] = [];
-    const severity = rec(analysis, "severity");
-    if (analysis.severity) suggestions.push(`- Severity: ${cap(analysis.severity)}${pct(severity?.confidence)}${severity?.rationale ? `. ${md(severity.rationale)}` : ""}`);
-    const priority = rec(analysis, "priority");
-    if (analysis.priority) suggestions.push(`- Priority: ${analysis.priority}${pct(priority?.confidence)}${priority?.rationale ? `. ${md(priority.rationale)}` : ""}`);
+    // A field the AI set says so, with the value it replaced; otherwise the suggestion as before.
+    const line = (name: FieldSet["name"], suggested: string, r: AnalysedRecommendation | undefined) => {
+        const set = sets.find((f) => f.name === name);
+        const head = set ? `- ${name}: ${set.from} → ${set.to} (set by the AI, ${set.confidence}%)` : `- ${name}: ${suggested}${pct(r?.confidence)}`;
+        return `${head}${r?.rationale ? `. ${md(r.rationale)}` : ""}`;
+    };
+    if (analysis.severity) suggestions.push(line("Severity", cap(analysis.severity), rec(analysis, "severity")));
+    if (analysis.priority) suggestions.push(line("Priority", analysis.priority, rec(analysis, "priority")));
     const category = rec(analysis, "classification");
     if (analysis.category) suggestions.push(`- Category: ${cap(analysis.category)}${pct(category?.confidence)}${category?.rationale ? `. ${md(category.rationale)}` : ""}`);
     const impact = rec(analysis, "impact");
     if (typeof impact?.value.text === "string") suggestions.push(`- Impact: ${md(impact.value.text)}${pct(impact.confidence)}`);
+    // An estimate for the comment only: no effort field is ever written.
+    const hours = rec(analysis, "investigation")?.value.hours;
+    if (typeof hours === "number" && hours > 0) {
+        const n = Math.max(1, Math.round(hours));
+        suggestions.push(`- Suggested effort: about ${n} ${n === 1 ? "hour" : "hours"} (AI estimate)`);
+    }
     section("Suggestions", suggestions);
 
     const next = list(rec(analysis, "investigation")?.value.steps).map((s) => `- ${md(s)}`);
@@ -264,6 +330,10 @@ export function commentMarkdown(input: PlanInput, status: AdoTriageStatus, missi
 
     section("Notes", (rewrite?.notes ?? []).map((n) => `- ${md(n)}`));
 
-    out.push("_These are AI suggestions. A person decides on severity, priority, duplicates and what happens next._");
+    out.push(
+        sets.length
+            ? "_A field marked “set by the AI” was changed on the work item; change it back at any time. The rest are AI suggestions: a person decides on duplicates and what happens next._"
+            : "_These are AI suggestions. A person decides on severity, priority, duplicates and what happens next._",
+    );
     return out.join("\n");
 }
