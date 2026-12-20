@@ -1,0 +1,16 @@
+{
+  "name": "@l10n/explorer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@l10n/core": "*",
+    "@l10n/browser": "*",
+    "@l10n/checks": "*",
+    "@l10n/linguistic-ai": "*",
+    "playwright": "1.65.0"
+  }
+}

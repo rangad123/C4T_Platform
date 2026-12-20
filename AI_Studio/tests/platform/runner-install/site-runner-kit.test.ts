@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript build script (no type declarations)
-import { buildRunner, BUNDLED_LICENCES } from "../../../scripts/build-runner.mjs";
+import { buildRunner, BUNDLED_LICENCES, L10N_BUNDLED_LICENCES } from "../../../scripts/build-runner.mjs";
 
 let tmp: string;
 let out: string;
@@ -29,8 +29,9 @@ describe("the runner kit's licences", () => {
         const bundled = bundledPackages(bundle());
         // @ai-sdk/provider-utils ships without a LICENSE file: it is part of the AI SDK, under the licence of "ai" (scripts/build-runner.mjs).
         bundled.delete("@ai-sdk/provider-utils");
-        expect([...BUNDLED_LICENCES].sort()).toEqual([...bundled].sort());
+        const listed = [...BUNDLED_LICENCES, ...L10N_BUNDLED_LICENCES] as string[];
+        expect([...listed].sort()).toEqual([...bundled].sort());
         const licences = fs.readFileSync(path.join(out, "LICENSES.txt"), "utf8");
-        for (const name of BUNDLED_LICENCES as string[]) expect(licences).toContain(`=== ${name} ===`);
+        for (const name of listed) expect(licences).toContain(`=== ${name} ===`);
     });
 });

@@ -8,6 +8,8 @@ import type { WorkspaceAnswer } from "./workspace";
 import "./workspace.css";
 import { LevelChoice, projectLevel, ScreenReviewChoice } from "../explore/ExploreLevel";
 import type { ExploreLevel } from "../../../../src/engine/levels";
+import type { LocalizationSettings } from "../../../../src/engine/localization/settings";
+import { LOCALIZATION_DEFAULT, LocalePicker, localizationProblem } from "./agents/localization";
 import { SIZE_DEFAULT, SizePicker } from "./agents/responsive-ui";
 
 interface ModelPick {
@@ -16,8 +18,8 @@ interface ModelPick {
 }
 /** GET /api/projects/:id/workspace/:agentId/settings (testing-agents.ts AgentSettings): the defaults this agent has, and the ones saved. */
 export interface AgentSettingsAnswer {
-    keys: Array<"level" | "model" | "variants" | "visionChecks">;
-    settings: { level?: ExploreLevel; model?: ModelPick; variants?: string[]; visionChecks?: boolean };
+    keys: Array<"level" | "model" | "variants" | "visionChecks" | "localizationSettings">;
+    settings: { level?: ExploreLevel; model?: ModelPick; variants?: string[]; visionChecks?: boolean; localizationSettings?: LocalizationSettings };
 }
 interface AiModelAnswer {
     selected: ModelPick | null;
@@ -45,6 +47,7 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
     const [model, setModel] = useState("");
     const [sizes, setSizes] = useState<string[]>(SIZE_DEFAULT);
     const [review, setReview] = useState<boolean | null>(null);
+    const [locales, setLocales] = useState<LocalizationSettings>(LOCALIZATION_DEFAULT);
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
     useEffect(() => {
@@ -53,6 +56,7 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
         setModel(valueOf(saved.model));
         setSizes(saved.variants ?? SIZE_DEFAULT);
         setReview(saved.visionChecks ?? null);
+        setLocales(saved.localizationSettings ?? LOCALIZATION_DEFAULT);
     }, [saved, project.data]);
 
     if (answer.loading || project.loading) return <ListSkeleton rows={3} />;
@@ -65,13 +69,15 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
     const savedNotMine = saved.model && !models.data?.choices.some((c) => valueOf(c) === valueOf(saved.model));
 
     async function save() {
+        const problem = keys.includes("localizationSettings") ? localizationProblem(locales) : null;
+        if (problem) return setNote({ tone: "danger", text: problem });
         setBusy(true);
         setNote(null);
         try {
             const m = pickOf(model);
             await api(agentSettingsPath(projectId, agentId), {
                 method: "PUT",
-                body: { level, ...(m ? { model: m } : {}), ...(keys.includes("variants") ? { variants: sizes } : {}), ...(keys.includes("visionChecks") && review !== null ? { visionChecks: review } : {}) },
+                body: { level, ...(m ? { model: m } : {}), ...(keys.includes("variants") ? { variants: sizes } : {}), ...(keys.includes("visionChecks") && review !== null ? { visionChecks: review } : {}), ...(keys.includes("localizationSettings") ? { localizationSettings: locales } : {}) },
             });
             await answer.reload();
             setNote({ tone: "success", text: "Saved. This agent’s next runs start from these." });
@@ -112,6 +118,7 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
                     </div>
                 )}
                 {keys.includes("variants") && <SizePicker value={sizes} onChange={(v) => (setSizes(v), edited())} />}
+                {keys.includes("localizationSettings") && <LocalePicker value={locales} onChange={(v) => (setLocales(v), edited())} />}
                 {keys.includes("visionChecks") && <ScreenReviewChoice level={level} canReadImages value={review} onChange={(v) => (setReview(v), edited())} />}
             </fieldset>
             {note && <Callout tone={note.tone}>{note.text}</Callout>}

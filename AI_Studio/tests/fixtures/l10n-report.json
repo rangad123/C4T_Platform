@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "tool": {
+    "name": "l10n-scan",
+    "version": "0.1.0"
+  },
+  "scan": {
+    "target": "http://127.0.0.1:4100/en/",
+    "startedAt": "2026-12-20T05:46:47.143Z",
+    "endedAt": "2026-12-20T05:46:48.560Z",
+    "config": {
+      "url": "http://127.0.0.1:4100/en/",
+      "scope": [
+        "127.0.0.1"
+      ],
+      "allowPrivate": [
+        "127.0.0.1:4100"
+      ],
+      "application": "garden",
+      "locales": [
+        "en",
+        "de"
+      ],
+      "baselineLocale": "en",
+      "localeStrategy": {
+        "kind": "path"
+      },
+      "pages": [
+        "/",
+        "/about"
+      ],
+      "viewports": [
+        {
+          "width": 1280,
+          "height": 900
+        }
+      ],
+      "scanChecks": [
+        "cross-locale-format",
+        "plural-render",
+        "resource-consistency",
+        "static-replay"
+      ],
+      "explore": false,
+      "dataChangingAllowed": false,
+      "maskSelectors": [],
+      "failOn": "major",
+      "minConfidence": 0.5
+    },
+    "environment": {},
+    "coverage": {
+      "pages": 4,
+      "dataChangingAllowed": false,
+      "explore": "off",
+      "staticReplay": {
+        "findings": 1,
+        "reproduced": 1,
+        "unconfirmed": []
+      }
+    },
+    "errors": []
+  },
+  "verdict": {
+    "exitCode": 1,
+    "result": "fail",
+    "policy": {
+      "failOn": "major",
+      "minConfidence": 0.5,
+      "reviewBelowConfidence": 0.5
+    },
+    "counts": {
+      "findings": 2,
+      "bySeverity": {
+        "critical": 0,
+        "major": 1,
+        "minor": 1,
+        "info": 0
+      },
+      "review": 1,
+      "failing": 1,
+      "newFailures": 1
+    }
+  },
+  "checkedScopes": [
+    "checks/overflow|de|http://127.0.0.1:4100/de/",
+    "checks/overflow|de|http://127.0.0.1:4100/de/about",
+    "checks/overflow|en|http://127.0.0.1:4100/en/",
+    "checks/overflow|en|http://127.0.0.1:4100/en/about",
+    "checks/page-language|de|http://127.0.0.1:4100/de/",
+    "checks/page-language|de|http://127.0.0.1:4100/de/about",
+    "checks/page-language|en|http://127.0.0.1:4100/en/",
+    "checks/page-language|en|http://127.0.0.1:4100/en/about",
+    "checks/text-leak|de|http://127.0.0.1:4100/de/",
+    "checks/text-leak|de|http://127.0.0.1:4100/de/about",
+    "checks/text-leak|en|http://127.0.0.1:4100/en/",
+    "checks/text-leak|en|http://127.0.0.1:4100/en/about"
+  ],
+  "findings": [
+    {
+      "evidence": [
+        {
+          "kind": "dom",
+          "summary": "html[lang]=(absent)",
+          "data": {
+            "attribute": null,
+            "expectedLocale": "de"
+          }
+        }
+      ],
+      "artifacts": [],
+      "reproduction": [
+        "Open a new browser context with locale de",
+        "Set the viewport to 1280x900",
+        "Go to http://127.0.0.1:4100/de/about"
+      ],
+      "sourceRefs": [],
+      "application": "garden",
+      "locale": "de",
+      "page": "http://127.0.0.1:4100/de/about",
+      "category": "language",
+      "method": "deterministic",
+      "detector": "checks/page-language@1",
+      "element": "html",
+      "confidence": 1,
+      "subcategory": "missing-lang",
+      "severity": "major",
+      "description": "The <html> element has no lang attribute.",
+      "expected": "lang=\"de\"",
+      "actual": "no lang attribute",
+      "id": "50c83a7c-5d7f-44e8-a6ab-9596fc14cd95",
+      "fingerprint": "021113d50c9f174c8de3502570784cc0",
+      "firstDetected": "2026-12-20T05:46:48.052Z",
+      "lastDetected": "2026-12-20T05:46:48.052Z",
+      "status": "reproduced",
+      "verifications": [
+        {
+          "at": "2026-12-20T05:46:48.536Z",
+          "by": "l10n-scan static replay",
+          "method": "deterministic",
+          "evidence": [
+            {
+              "kind": "text",
+              "summary": "re-checked in a fresh context: the finding reappeared"
+            }
+          ],
+          "result": "reproduced"
+        }
+      ],
+      "triage": {
+        "review": false,
+        "failing": true,
+        "newFailure": true
+      }
+    },
+    {
+      "evidence": [
+        {
+          "kind": "measurement",
+          "summary": "scrollWidth 158 px, clientWidth 120 px",
+          "data": {
+            "scrollWidth": 158,
+            "clientWidth": 120
+          }
+        },
+        {
+          "kind": "screenshot",
+          "summary": "the element in de"
+        }
+      ],
+      "artifacts": [
+        "screenshots/de-home-overflow.png"
+      ],
+      "reproduction": [
+        "Open a new browser context with locale de",
+        "Set the viewport to 1280x900",
+        "Go to http://127.0.0.1:4100/de/"
+      ],
+      "sourceRefs": [],
+      "application": "garden",
+      "locale": "de",
+      "page": "http://127.0.0.1:4100/de/",
+      "category": "layout",
+      "method": "deterministic",
+      "detector": "checks/overflow@1",
+      "element": "nav a.cta",
+      "confidence": 0.4,
+      "subcategory": "text-overflow",
+      "severity": "minor",
+      "description": "The text of nav a.cta is wider than its box in de.",
+      "expected": "the text fits its box",
+      "actual": "the text is 38 px wider than its box",
+      "id": "7a1c2f64-1d0b-4b85-9a53-0f4c6e2b9d10",
+      "fingerprint": "b3c1f0a2e9d84c7f8a6d5e4b3c2a1f00",
+      "firstDetected": "2026-12-20T05:46:48.052Z",
+      "lastDetected": "2026-12-20T05:46:48.052Z",
+      "status": "detected",
+      "verifications": [],
+      "triage": {
+        "review": true,
+        "failing": false,
+        "newFailure": false
+      }
+    }
+  ]
+}

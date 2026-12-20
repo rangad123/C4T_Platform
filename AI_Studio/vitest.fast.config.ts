@@ -186,6 +186,8 @@ export default defineConfig({
             "tests/platform/ops/retention-unit.test.ts",
             "tests/engine/steps/variants-store-unit.test.ts",
             "tests/platform/runner-install/runner-kit-unit.test.ts",
+            "tests/platform/runner-install/runner-kit-l10n-unit.test.ts",
+            "tests/platform/agents/localization-agent-unit.test.ts",
             "tests/platform/runner/runner-refused-unit.test.ts",
             "tests/platform/runner-install/runner-browsers-unit.test.ts",
             "tests/platform/runner-install/runner-kit-node-unit.test.ts",
@@ -485,11 +487,13 @@ export default defineConfig({
             "tests/platform/agents/agent-outcome-ux.test.ts",
             "tests/platform/agents/agent-outcome-security.test.ts",
             "tests/platform/agents/agent-outcome-responsive-ui.test.ts",
+            "tests/platform/agents/agent-outcome-localization.test.ts",
             "tests/engine/checks/responsive-sizes.test.ts",
             "tests/platform/preflight/preflight-e2e-agents-unit.test.ts",
             "tests/platform/preflight/preflight-framework.test.ts",
             "tests/engine/checks/responsive-engine-unit.test.ts",
             "tests/platform/reports/responsive-report.test.ts",
+            "tests/platform/reports/localization-report.test.ts",
             "tests/engine/findings/finding-evidence-detection-unit.test.ts",
             "tests/engine/findings/finding-severity-rated-unit.test.ts",
             "tests/engine/evidence/failure-facts-not-found-unit.test.ts",
@@ -596,5 +600,7 @@ export default defineConfig({
         // No file here may start a browser: the launch guard refuses every start, even when the caller holds the browser lock.
         setupFiles: ["tests/browser-lock.setup.ts"],
         env: { AITP_LOCK_HELD: "", TRIAGE_EMBEDDINGS: "off" },
+        // The vendored l10n engine (vendor/l10n-engine) is loaded by Node itself: it imports node:sqlite, which the test transform cannot resolve.
+        server: { deps: { external: [/vendor[\\/]l10n-engine/] } },
     },
 });

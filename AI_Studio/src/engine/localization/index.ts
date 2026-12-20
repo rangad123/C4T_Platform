@@ -1,0 +1,212 @@
+/**
+ * The Localization agent's engine: the key pages the crawl found, opened in each chosen language and compared (the vendored l10n engine,
+ * vendor/l10n-engine, run in-process through its runScan). Rules only: no AI model is called. The result is one `l10n-report` artifact (the
+ * engine's own report as JSON, its page text masked) plus the pictures its findings point at.
+ *
+ * The configuration is built here from the job and nothing else: no configuration file a person wrote, no pseudo-localization, no data
+ * changes, no exploration of its own (the crawl's pages are the pages), Chromium only, no AI review. A browser that cannot start or a page that
+ * does not open is an entry in the report's errors, never a finding about the application.
+ */
+import dns from "node:dns/promises";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { chromium } from "playwright";
+import { ConfigError, runScan, toJson, type ScanReport } from "@l10n/report";
+import { throwIfAborted, type EngineContext } from "../context.js";
+import { PNG_PICTURE_MAX_BYTES } from "../frames/shoot.js";
+import { privateTargetsBlocked } from "../discovery/guard-proxy.js";
+import { isPrivateHost } from "../../platform/http/net-guard.js";
+import { maskText } from "../../platform/secrets/redact-text.js";
+import type { StorageState } from "../auth/storage-state.js";
+import { checkLocalizationSettings, type LocalizationSettings } from "./settings.js";
+
+export * from "./settings.js";
+
+/** The artifact kind of the report and its file name. */
+export const L10N_REPORT_KIND = "l10n-report";
+export const L10N_REPORT_FILE = "l10n-report.json";
+/** Pictures kept at most (a finding whose picture is left out keeps its text); the size limit is the platform's (frames/shoot.ts PNG_PICTURE_MAX_BYTES). */
+export const MAX_PICTURES = 60;
+/** The platform takes a text artifact up to 4 000 000 characters (agent-protocol/explore-sink.ts); the report stays under this. */
+const MAX_REPORT_CHARS = 3_500_000;
+/** At most one progress event this often (a scan of many pages and languages reports each page). */
+const PROGRESS_GAP_MS = 2000;
+
+export interface LocalizationDeps {
+    /** The address the job tests: the scan starts here (its host is the whole scope). */
+    url: string;
+    /** Paths of the key pages, e.g. "/" and "/pricing", without a language prefix. */
+    paths: string[];
+    settings: unknown;
+    sink: {
+        saveTextArtifact(kind: string, name: string, content: string): Promise<void>;
+        saveImageArtifact?(kind: "screenshot", name: string, bytes: Uint8Array): Promise<string | undefined>;
+    };
+    /** The run's secrets (sign-in details): hidden wherever they appear in the report. */
+    secrets?: readonly string[];
+    /** The run's saved sign-in, used in every browser the scan opens. */
+    storageState?: StorageState;
+}
+
+const firstLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\u001b\[[0-9;]*m/g, "").split("\n").find((l) => l.trim())?.trim().slice(0, 300) ?? "unknown error";
+
+/** Exact "ip:port" entries for the target when this run may open private addresses; none when the guard is on (the engine then refuses them itself). */
+export async function allowPrivateFor(url: string): Promise<string[]> {
+    if (privateTargetsBlocked()) return [];
+    const u = new URL(url);
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    const port = u.port || (u.protocol === "https:" ? "443" : "80");
+    const addresses = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
+    return [...new Set(addresses.filter((a) => isPrivateHost(a)).map((a) => (net.isIPv6(a) ? `[${a}]:${port}` : `${a}:${port}`)))];
+}
+
+/**
+ * tsx (the server's and the CLI's loader) compiles with esbuild's keepNames, which wraps functions in `__name(...)`. The engine sends
+ * functions to the page as text, where `__name` does not exist, so every page would fail. Contexts opened by the scan get a stand-in.
+ * The runner kit is bundled without keepNames and does not need it; the stand-in is harmless there. Scans may overlap, so it is counted.
+ */
+const NAME_STAND_IN = "globalThis.__name = globalThis.__name || ((f) => f);";
+let standIns = 0;
+let launchBefore: typeof chromium.launch | undefined;
+async function withNameStandIn<T>(run: () => Promise<T>): Promise<T> {
+    if (standIns++ === 0) {
+        const original = chromium.launch;
+        launchBefore = original;
+        chromium.launch = async function (this: unknown, ...args: Parameters<typeof original>) {
+            const browser = await original.apply(chromium, args);
+            const open = browser.newContext.bind(browser);
+            browser.newContext = async (...a: Parameters<typeof open>) => {
+                const context = await open(...a);
+                await context.addInitScript(NAME_STAND_IN);
+                return context;
+            };
+            return browser;
+        } as typeof original;
+    }
+    try {
+        return await run();
+    } finally {
+        if (--standIns === 0 && launchBefore) chromium.launch = launchBefore;
+    }
+}
+
+/** The engine's configuration for a job: only what the job says (see the file's comment). */
+export async function localizationConfig(url: string, paths: readonly string[], s: LocalizationSettings): Promise<Record<string, unknown>> {
+    const u = new URL(url);
+    return {
+        url: u.href,
+        scope: [u.hostname.replace(/^\[|\]$/g, "")],
+        allowPrivate: await allowPrivateFor(url),
+        locales: s.locales,
+        baselineLocale: s.baselineLocale,
+        localeStrategy: s.localeStrategy === "query" ? { kind: "query", param: "lang" } : s.localeStrategy === "cookie" ? { kind: "cookie", name: "lang" } : { kind: "path" },
+        pages: paths.length ? [...paths] : ["/"],
+        explore: false,
+        dataChangingAllowed: false,
+    };
+}
+
+/** The report with every free text the page gave masked (e-mail addresses, tokens, the run's secrets); ids, fingerprints and numbers stay as they are. */
+export function maskedReport(report: ScanReport, secrets: readonly string[]): ScanReport {
+    const m = (s: string) => maskText(s, secrets);
+    const walk = (v: unknown): unknown => (typeof v === "string" ? m(v) : Array.isArray(v) ? v.map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+    return {
+        ...report,
+        scan: { ...report.scan, errors: report.scan.errors.map(m) },
+        findings: report.findings.map((f) => ({
+            ...f,
+            ...(f.page !== undefined ? { page: m(f.page) } : {}),
+            ...(f.element !== undefined ? { element: m(f.element) } : {}),
+            description: m(f.description),
+            expected: m(f.expected),
+            actual: m(f.actual),
+            reproduction: f.reproduction.map(m),
+            sourceRefs: f.sourceRefs.map(m),
+            evidence: f.evidence.map((e) => ({ ...e, summary: m(e.summary), ...(e.data !== undefined ? { data: walk(e.data) } : {}) })),
+        })),
+    };
+}
+
+/** The report as JSON within the platform's text limit: the last findings (least severe first to go) are left out, and the report says so. */
+export function reportJson(report: ScanReport): string {
+    let json = toJson(report);
+    let keep = report.findings.length;
+    while (json.length > MAX_REPORT_CHARS && keep > 0) {
+        keep = Math.floor(keep * 0.8);
+        const left = report.findings.length - keep;
+        json = toJson({ ...report, scan: { ...report.scan, errors: [...report.scan.errors, `${left} lower-ranked finding(s) were left out because the report grew too large.`] }, findings: report.findings.slice(0, keep) });
+    }
+    return json;
+}
+
+/** Keeps the pictures the findings point at (a name is the file's own, unique per finding). Returns how many were kept. */
+async function keepPictures(deps: LocalizationDeps, report: ScanReport, outDir: string): Promise<number> {
+    if (!deps.sink.saveImageArtifact) return 0;
+    const wanted = [...new Set(report.findings.flatMap((f) => f.artifacts))].filter((a) => /\.png$/i.test(a)).slice(0, MAX_PICTURES);
+    let kept = 0;
+    for (const rel of wanted) {
+        // The report's paths are relative to the scan's folder and stay inside it.
+        const file = path.resolve(outDir, rel);
+        if (path.relative(outDir, file).startsWith("..")) continue;
+        const bytes = await fs.readFile(file).catch(() => undefined);
+        if (!bytes || bytes.byteLength > PNG_PICTURE_MAX_BYTES) continue;
+        if (await deps.sink.saveImageArtifact("screenshot", path.basename(file), bytes).catch(() => undefined)) kept++;
+    }
+    return kept;
+}
+
+/**
+ * Runs the checks and keeps the report. Resolves with the report; throws with a plain sentence when the settings or the engine's input
+ * are not usable, and as a cancelled job when the run was stopped.
+ */
+export async function runLocalizationChecks(ctx: EngineContext, deps: LocalizationDeps): Promise<ScanReport> {
+    throwIfAborted(ctx.signal);
+    const checked = checkLocalizationSettings(deps.settings);
+    if (!checked.ok) throw new Error(`The localization checks did not run. ${checked.problem}`);
+    const settings = checked.settings;
+    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "aitp-l10n-"));
+    let last = 0;
+    try {
+        const config = await localizationConfig(deps.url, deps.paths, settings);
+        ctx.emit({ stage: "validation", kind: "localization_started", message: `Localization checks: ${(config.pages as string[]).length} page(s) in ${settings.locales.length} language(s), compared with ${settings.baselineLocale}.` });
+        let result;
+        try {
+            result = await withNameStandIn(() => runScan({
+                config,
+                outDir,
+                ...(ctx.signal ? { signal: ctx.signal } : {}),
+                includeEnvironment: false,
+                llm: null,
+                ...(deps.storageState ? { storageState: deps.storageState as { cookies?: unknown[]; origins?: unknown[] } } : {}),
+                onProgress: (e) => {
+                    const now = Date.now();
+                    if (now - last < PROGRESS_GAP_MS && e.done !== e.total) return;
+                    last = now;
+                    const where = [e.locale, e.page].filter(Boolean).join(" ");
+                    ctx.emit({ stage: "validation", kind: "localization_progress", message: e.total ? `Localization checks: ${e.done ?? 0} of ${e.total}${where ? ` (${where.slice(0, 120)})` : ""}` : `Localization checks: ${e.phase}`, data: { done: e.done, total: e.total } });
+                },
+            }));
+        } catch (e) {
+            // A stop is a cancelled job whatever reason the engine rejected with.
+            throwIfAborted(ctx.signal);
+            if (e instanceof ConfigError) throw new Error(`The localization checks could not start: ${e.problems.map((p) => maskText(p, deps.secrets ?? [])).join("; ").slice(0, 600)}`);
+            throw e;
+        }
+        const report = maskedReport(result.report, deps.secrets ?? []);
+        const pictures = await keepPictures(deps, report, outDir);
+        await deps.sink.saveTextArtifact(L10N_REPORT_KIND, L10N_REPORT_FILE, reportJson(report));
+        const errors = report.scan.errors.length;
+        ctx.emit({
+            stage: "validation",
+            kind: "localization_done",
+            level: report.findings.length || errors ? "warn" : "info",
+            message: `Localization checks: ${report.findings.length} finding(s) to review${errors ? `, ${errors} problem(s) opening pages` : ""}${pictures ? `, ${pictures} picture(s) kept` : ""}.`,
+            data: { findings: report.findings.length, errors, pictures, firstError: errors ? firstLine(report.scan.errors[0]) : undefined },
+        });
+        return report;
+    } finally {
+        await fs.rm(outDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+}

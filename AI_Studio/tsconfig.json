@@ -9,7 +9,8 @@
         "skipLibCheck": true,
         "resolveJsonModule": true,
         "noEmit": true,
-        "lib": ["ES2023", "DOM"],
+        "lib": ["ES2024", "DOM", "DOM.Iterable"],
+        "allowImportingTsExtensions": true,
         "types": ["node"]
     },
     "include": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"],

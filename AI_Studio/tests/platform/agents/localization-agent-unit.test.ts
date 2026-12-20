@@ -1,0 +1,160 @@
+/**
+ * The Localization agent on the server side, without a browser: its catalogue entry (rule-based, one switch, web only), the settings it
+ * keeps and how they are refused in words, what a run of it turns on, what preflight asks of it, and how the engine's configuration is built
+ * from a job (nothing from a person's own configuration; private addresses only when the platform allows them).
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { ConfigError, runScan } from "@l10n/report";
+import { L10N_REPORT_KIND, allowPrivateFor, localizationConfig, maskedReport, reportJson, runLocalizationChecks } from "../../../src/engine/localization/index.js";
+import { BASELINE_NOT_CHOSEN, NEEDS_TWO_LOCALES, checkLocalizationSettings } from "../../../src/engine/localization/settings.js";
+import { AGENT_REQUIREMENTS } from "../../../src/platform/preflight/requirements.js";
+import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
+import { agentById, agentRunOptions, agentSettingKeys, agentsMatching, applyAgentChoice, parseAgentSettings, switchesFor, switchNeedsAgent, TESTING_AGENTS } from "../../../src/platform/testing-agents/agents.js";
+import { ruleBasedRun, runsWithoutAi } from "../../../src/platform/testing-agents/rule-based.js";
+
+const GOOD = { locales: ["en", "de-DE"], baselineLocale: "en", localeStrategy: "path" };
+
+describe("the catalogue entry", () => {
+    const a = agentById("localization")!;
+
+    it("is a web agent that needs no AI model and turns on one switch", () => {
+        expect(a).toMatchObject({ name: "Localization Testing Agent", available: true, platforms: ["web"], turnsOn: ["localizationChecks"], allows: [] });
+        expect(a.checks.length).toBeGreaterThan(0);
+        expect(TESTING_AGENTS.map((x) => x.id)).toContain("localization");
+        expect(ruleBasedRun("localization")).toBe(true);
+        expect(runsWithoutAi("localization", ["web"])).toBe(true);
+        // A phone run still needs a model, as for every rule-based agent.
+        expect(runsWithoutAi("localization", ["mobile"])).toBe(false);
+        const ai = AGENT_REQUIREMENTS.localization.find((r) => r.id === "ai.provider")!;
+        expect(ai.level).toBe("conditional");
+    });
+
+    it("wording: whole plain sentences, findings called something to review, no exclamation marks", () => {
+        const text = [a.summary, a.description, ...a.checks, ...a.needs].join(" ");
+        expect(text).not.toMatch(/!/);
+        expect(a.description).toMatch(/something to review/);
+        expect(a.summary).toMatch(/\.$/);
+    });
+
+    it("its switch is on only when the agent is chosen, and asking for it without the agent is refused naming it", () => {
+        expect(switchesFor(["localization"]).localizationChecks).toBe("on");
+        expect(switchesFor(["accessibility"]).localizationChecks).toBe("off");
+        expect(applyAgentChoice({ ...DEFAULT_JOB_OPTIONS }, {}, ["localization"])).toMatchObject({ localizationChecks: true, functionalTests: false, accessibility: false });
+        expect(applyAgentChoice({ ...DEFAULT_JOB_OPTIONS }, {}, ["accessibility"]).localizationChecks).toBeUndefined();
+        expect(() => applyAgentChoice({ ...DEFAULT_JOB_OPTIONS }, { localizationChecks: true }, ["accessibility"])).toThrow(switchNeedsAgent("localizationChecks"));
+        expect(switchNeedsAgent("localizationChecks")).toMatch(/Localization Testing Agent/);
+    });
+
+    it("a run of the agent crawls and checks: no test plan, its own switch only, the settings it was given kept", () => {
+        const o = agentRunOptions("localization", { ...DEFAULT_JOB_OPTIONS, localizationSettings: GOOD as never }, {});
+        expect(o).toMatchObject({ agentId: "localization", localizationChecks: true, functionalTests: false, accessibility: false, healthChecks: false, securityChecks: false, localizationSettings: GOOD });
+        expect(o.planOnly).toBeUndefined();
+        expect(o.variants).toBeUndefined();
+    });
+
+    it("an older project matches it only when its last exploration asked for the checks", () => {
+        expect(agentsMatching({ localizationChecks: true }, ["web"])).toContain("localization");
+        expect(agentsMatching({}, ["web"])).not.toContain("localization");
+        expect(agentsMatching({ localizationChecks: true }, ["android"])).not.toContain("localization");
+    });
+});
+
+describe("the settings", () => {
+    it("are saved for this agent only, with the strategy defaulting to path", () => {
+        expect(agentSettingKeys("localization")).toContain("localizationSettings");
+        expect(agentSettingKeys("accessibility")).not.toContain("localizationSettings");
+        expect(parseAgentSettings("localization", { localizationSettings: { locales: ["en", "fr"], baselineLocale: "en" } }).localizationSettings).toEqual({ locales: ["en", "fr"], baselineLocale: "en", localeStrategy: "path" });
+        expect(() => parseAgentSettings("accessibility", { localizationSettings: GOOD })).toThrow(/no setting "localizationSettings"/);
+    });
+
+    it("refuse fewer than two languages and a source that is not among them, in plain sentences", () => {
+        expect(checkLocalizationSettings({ locales: ["en"], baselineLocale: "en" })).toEqual({ ok: false, problem: NEEDS_TWO_LOCALES });
+        expect(checkLocalizationSettings(undefined)).toEqual({ ok: false, problem: NEEDS_TWO_LOCALES });
+        expect(checkLocalizationSettings({ locales: ["en", "de"], baselineLocale: "fr" })).toEqual({ ok: false, problem: BASELINE_NOT_CHOSEN });
+        expect(checkLocalizationSettings({ locales: ["en", "EN"], baselineLocale: "en" })).toMatchObject({ ok: false, problem: "Each language can be chosen once." });
+        expect(checkLocalizationSettings({ locales: ["en", "not a tag"], baselineLocale: "en" })).toMatchObject({ ok: false, problem: expect.stringMatching(/tag such as en, de-DE or pt-BR/) });
+        expect(checkLocalizationSettings({ ...GOOD, localeStrategy: "selector" })).toMatchObject({ ok: false });
+        expect(checkLocalizationSettings({ ...GOOD, extra: 1 })).toMatchObject({ ok: false });
+        expect(checkLocalizationSettings(GOOD)).toMatchObject({ ok: true });
+        for (const bad of [NEEDS_TWO_LOCALES, BASELINE_NOT_CHOSEN]) expect(bad).not.toMatch(/!/);
+    });
+});
+
+describe("the engine configuration built from a job", () => {
+    const saved = process.env.BLOCK_PRIVATE_TARGETS;
+    afterEach(() => {
+        if (saved === undefined) delete process.env.BLOCK_PRIVATE_TARGETS;
+        else process.env.BLOCK_PRIVATE_TARGETS = saved;
+    });
+
+    it("carries the job's address, its host as the whole scope, and none of the engine's risky options", async () => {
+        delete process.env.BLOCK_PRIVATE_TARGETS;
+        const c = await localizationConfig("https://shop.example.test/en/?x=1", ["/", "/pricing"], { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" });
+        expect(c).toEqual({ url: "https://shop.example.test/en/?x=1", scope: ["shop.example.test"], allowPrivate: [], locales: ["en", "de"], baselineLocale: "en", localeStrategy: { kind: "path" }, pages: ["/", "/pricing"], explore: false, dataChangingAllowed: false });
+        for (const k of ["pseudo", "resources", "aiReview", "auth", "browsers", "canonicalOrigin"]) expect(c).not.toHaveProperty(k);
+        expect((await localizationConfig("https://shop.example.test/", [], { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "query" })).localeStrategy).toEqual({ kind: "query", param: "lang" });
+        expect((await localizationConfig("https://shop.example.test/", [], { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "cookie" })).localeStrategy).toEqual({ kind: "cookie", name: "lang" });
+    });
+
+    it("allows the target's private address only when the platform allows private targets", async () => {
+        delete process.env.BLOCK_PRIVATE_TARGETS;
+        expect(await allowPrivateFor("http://127.0.0.1:4321/en/")).toEqual(["127.0.0.1:4321"]);
+        expect(await allowPrivateFor("http://[::1]:8080/")).toEqual(["[::1]:8080"]);
+        expect(await allowPrivateFor("https://93.184.216.34/")).toEqual([]);
+        process.env.BLOCK_PRIVATE_TARGETS = "true";
+        expect(await allowPrivateFor("http://127.0.0.1:4321/en/")).toEqual([]);
+    });
+});
+
+describe("the report that is kept", () => {
+    const finding = (over: Record<string, unknown> = {}) => ({
+        id: "f1", fingerprint: "a".repeat(32), application: "x", category: "layout", subcategory: "overflow", method: "deterministic", detector: "checks/overflow@1", locale: "de", page: "https://x.test/de/?token=abc123def456ghi789",
+        element: "p.price", severity: "minor", confidence: 0.8, description: "Text is cut off. Contact maria@example.org about it.", expected: "fits", actual: "cut off with secret hunter2-pass", evidence: [{ kind: "text", summary: "saw hunter2-pass", data: { text: "mail maria@example.org" } }],
+        artifacts: [], reproduction: ["open the page, type hunter2-pass"], sourceRefs: [], firstDetected: "t", lastDetected: "t", status: "detected", verifications: [], triage: { review: true }, ...over,
+    });
+    const report = (findings: unknown[], errors: string[] = []) => ({ schemaVersion: 1, tool: { name: "l10n-scan", version: "0" }, scan: { target: "x", startedAt: "", endedAt: "", config: {}, environment: {}, coverage: {}, errors }, verdict: { counts: {} }, checkedScopes: [], findings }) as never;
+
+    it("hides the run's secrets and personal details in the page's text, and leaves ids and fingerprints alone", () => {
+        const r = maskedReport(report([finding()], ["page https://x.test/de/ failed for maria@example.org"]), ["hunter2-pass"]);
+        const text = JSON.stringify(r);
+        expect(text).not.toContain("hunter2-pass");
+        expect(text).not.toContain("maria@example.org");
+        expect(text).not.toContain("abc123def456ghi789");
+        expect(r.findings[0]).toMatchObject({ id: "f1", fingerprint: "a".repeat(32), severity: "minor", locale: "de", detector: "checks/overflow@1" });
+    });
+
+    it("stays within the platform's text limit by leaving out the last findings and saying so", () => {
+        const big = Array.from({ length: 400 }, (_, i) => finding({ id: `f${i}`, description: "x".repeat(20_000) }));
+        const json = reportJson(report(big));
+        expect(json.length).toBeLessThanOrEqual(3_500_000);
+        const parsed = JSON.parse(json);
+        expect(parsed.findings.length).toBeLessThan(400);
+        expect(parsed.findings[0].id).toBe("f0");
+        expect(parsed.scan.errors.join(" ")).toMatch(/left out because the report grew too large/);
+    });
+});
+
+describe("a run that cannot start", () => {
+    const events: string[] = [];
+    const ctx = (signal?: AbortSignal) => ({ config: { HEADLESS: true }, emit: (e: { kind: string }) => events.push(e.kind), llm: {}, ...(signal ? { signal } : {}) }) as never;
+    const sink = { saveTextArtifact: async () => { throw new Error("nothing may be saved"); } };
+
+    it("says in words that two languages are needed, before anything opens", async () => {
+        await expect(runLocalizationChecks(ctx(), { url: "http://127.0.0.1:9/", paths: ["/"], settings: { locales: ["en"], baselineLocale: "en" }, sink })).rejects.toThrow(`The localization checks did not run. ${NEEDS_TWO_LOCALES}`);
+    });
+
+    it("turns the engine's own refusal of the configuration into one sentence with every problem", async () => {
+        await expect(runLocalizationChecks(ctx(), { url: "ftp://127.0.0.1/", paths: ["/"], settings: GOOD, sink })).rejects.toThrow(/^The localization checks could not start: .*url/);
+    });
+
+    it("is a cancelled job when it was stopped before it began", async () => {
+        events.length = 0;
+        await expect(runLocalizationChecks(ctx(AbortSignal.abort()), { url: "http://127.0.0.1:9/", paths: ["/"], settings: GOOD, sink })).rejects.toThrow("Job cancelled");
+        expect(events).not.toContain("localization_started");
+    });
+
+    it("the engine rejects an invalid configuration with its own error type before it opens a browser", async () => {
+        await expect(runScan({ config: { url: "http://127.0.0.1:1/", locales: ["en"] }, outDir: "/nonexistent-l10n-out" })).rejects.toBeInstanceOf(ConfigError);
+        expect(L10N_REPORT_KIND).toBe("l10n-report");
+    });
+});

@@ -802,6 +802,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 ...(o.apiTests === false ? { apiTests: false } : {}),
                 performanceBudgets: o.performanceBudgets,
                 visual: o.visual,
+                ...(o.localizationChecks === true ? { localizationChecks: true, ...(o.localizationSettings ? { localizationSettings: o.localizationSettings } : {}) } : {}),
                 requirements: o.requirementsText ? { name: o.requirementsName ?? "requirements", text: o.requirementsText } : undefined,
                 variants: o.variants,
                 credentials: app.credentials,

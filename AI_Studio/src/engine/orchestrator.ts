@@ -63,6 +63,7 @@ import { analyzeApplication } from "./understanding/analyzer.js";
 import type { ApiEndpointModel, AppModel } from "./understanding/app-model.js";
 import { validateBatch, type TestUnderValidation, type ValidationOutcome } from "./validation/validator.js";
 import { isKeyTest, isSizeVariant, runVariantChecks, type VariantRecord } from "./validation/variants.js";
+import { runLocalizationChecks } from "./localization/index.js";
 import { runResponsiveChecks } from "./responsive/index.js";
 import type { BrowserLocale, ScriptRun } from "./validation/runner.js";
 import { authorWebSpec, NOT_A_BUG, statedSource, toSpec, type ActionGate, type AuthorOutcome } from "./web/author.js";
@@ -185,6 +186,9 @@ export interface GenerationRequest {
     performanceBudgets?: string;
     /** Generate visual-regression baselines for key pages (web target). Default false: noisy on dynamic pages. */
     visual?: boolean;
+    /** Compare each key page across languages (engine/localization). Default false; needs localizationSettings. */
+    localizationChecks?: boolean;
+    localizationSettings?: import("./localization/settings.js").LocalizationSettings;
     /** Requirements document (already converted to text) that planning must cover. */
     requirements?: { name: string; text: string };
     /** Extra browsers / screen sizes to re-run validated web tests on after the main validation (opt-in). */
@@ -325,7 +329,7 @@ export interface GenerationSink {
     /** Store one covered page thumbnail (a JPEG named `thumb-<n>.jpg`) with this job; answers its id, or null when the host did not keep it. */
     savePageThumbnail?(name: string, jpeg: Uint8Array): Promise<string | null>;
     /**
-     * Store one picture of the job (a JPEG of at most FRAME_LIMITS.maxBytes, its secret fields already covered) and answer its artifact
+     * Store one picture of the job (a JPEG of at most FRAME_LIMITS.maxBytes, or a PNG of at most PNG_PICTURE_MAX_BYTES under a .png name; its secret fields already covered) and answer its artifact
      * id, or undefined when it was not stored (a platform that refused it: the picture is simply left out, never the job's failure).
      * A candidate finding's screenshot, referenced by that id. Hosts without persistence may leave it out (no pictures are taken).
      */
@@ -2065,6 +2069,18 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             // Signed-in key pages: measured with the run's saved sign-in when there is one (no new sign-in), else named as not measured.
             const behindSignIn = [...(signedIn?.gated ?? []), ...(model.authentication.loggedIn ? model.pages.filter((p) => p.type === "account" || p.type === "dashboard").map((p) => p.path || "/") : [])];
             await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession || discoveryState ? { storageState: req.savedSession?.storageState ?? discoveryState } : {}) }, pressPlainButtons: dataChanges, ...(journeys.length ? { journeys } : {}) });
+        }
+
+        // Localization: the key pages opened in each chosen language and compared (engine/localization, rules only). The crawl supplies the
+        // pages; with the run's saved sign-in (or the one the exploration used) the pages behind it are included, else they are left out.
+        // A page reached only through a journey is left to the other agents (the scan cannot replay the journey).
+        if (wantWeb && req.localizationChecks && model.pages.length) {
+            throwIfAborted(ctx.signal);
+            const state = req.savedSession?.storageState ?? discoveryState;
+            const viaJourney = new Set(journeyPages.map((j) => j.path));
+            const keys = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => barePath(page.path || "/"));
+            const paths = [...new Set(keys)].filter((p) => !viaJourney.has(p) && (state || !signedIn?.gated.has(p)));
+            await runLocalizationChecks(ctx, { url: req.url, paths, settings: req.localizationSettings, sink, secrets: authoringSecretsOf(req), ...(state ? { storageState: state } : {}) });
         }
 
         // The screen map: which transitions the authored web tests follow (and the ones they took that the crawl did not see).

@@ -9,6 +9,7 @@ import type { AgentReport, Claim, ReportFinding, ReportSection, Verdict } from "
 import type { EvidenceIndex } from "../evidence.js";
 import { accessibilitySections } from "./accessibility.js";
 import { apiSections } from "./api.js";
+import { localizationSections } from "./localization.js";
 import { performanceSections } from "./performance.js";
 import { responsiveSections } from "./responsive-ui.js";
 import { securitySections } from "./security.js";
@@ -33,4 +34,5 @@ export const REPORT_SECTIONS: Record<AgentId, AgentSectionBuilder<any> | null> =
     ux: uxSections,
     performance: performanceSections,
     chatbot: null,
+    localization: localizationSections,
 };

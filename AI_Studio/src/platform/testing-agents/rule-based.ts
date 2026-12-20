@@ -3,7 +3,7 @@
  * orchestrator.ts aiReadingOptional) and needs no usable AI key unless it explores a phone app (job-runner.ts, preflight/requirements.ts).
  * Its own file so the web app can read it without the server's agent catalogue.
  */
-const RULE_BASED_AGENTS: ReadonlySet<string> = new Set(["accessibility", "security", "responsive-ui", "performance"]);
+const RULE_BASED_AGENTS: ReadonlySet<string> = new Set(["accessibility", "security", "responsive-ui", "localization", "performance"]);
 
 /**
  * A run of a rule-based agent, or of the UX agent without AI screen review asked for (owner 2026-12-18, bench-practice-11): its script

@@ -17,6 +17,7 @@ import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { AGENTS_NEED_AGENT_MODE, agentById, agentsMatching, applyAgentChoice, CHOOSE_AN_AGENT, droppedChecksNote, switchesFor, switchNeedsAgent, TESTING_AGENTS } from "../../../src/platform/testing-agents/agents.js";
 import { withAgentChoice } from "../../../src/platform/testing-agents/routes.js";
+import { startHeartbeat } from "../../../src/platform/ops/heartbeat.js";
 
 type App = Awaited<ReturnType<typeof buildServer>>;
 const KEY = "testing-agents-key-8c41e2";
@@ -68,7 +69,7 @@ afterAll(async () => {
 });
 
 describe("the agent list", () => {
-    it("lists the eight agents with Chatbot not available, and says what this server cannot do", async () => {
+    it("lists the nine agents with Chatbot not available, and says what this server cannot do", async () => {
         const r = await as("t-cora", "GET", "/api/testing-agents");
         expect(r.status).toBe(200);
         expect(r.body.agents.map((a: { name: string }) => a.name)).toEqual([
@@ -77,6 +78,7 @@ describe("the agent list", () => {
             "Security Testing Agent",
             "Chatbot Testing Agent",
             "Responsive UI Testing Agent",
+            "Localization Testing Agent",
             "UX Testing Agent",
             "Performance Testing Agent",
             "Test Case Generation Agent",
@@ -253,5 +255,35 @@ describe("the checks an exploration runs", () => {
             expect(owners.has(k), `${k} has two owners`).toBe(false);
             owners.set(k, a.id);
         }
+    });
+});
+
+describe("starting a Localization Testing Agent run", () => {
+    // A worker in another process says it is alive, so runs are queued (and nothing here runs them).
+    let stopBeat: (() => void) | undefined;
+    beforeAll(() => {
+        stopBeat = startHeartbeat(platform.db);
+    });
+    afterAll(() => stopBeat?.());
+    const GOOD = { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" };
+    let id = "";
+    const start = (body: object) => as("t-cora", "POST", `/api/projects/${id}/test-generation`, { url: "https://shop.example.test/", agentId: "localization", ...body });
+    const finish = () => platform.db.run("UPDATE generation_jobs SET status = 'FAILED' WHERE project_id = ?", id);
+
+    it("refuses fewer than two languages, and a source that is not one of them, with a plain sentence (422)", async () => {
+        id = (await as("t-cora", "POST", "/api/projects", { name: "Localised shop", platforms: ["web"], testingModes: ["agent"], agents: ["localization"] })).body.id;
+        expect(await start({})).toMatchObject({ status: 422, body: { error: "Choose at least two languages: the source language and one to compare it with." } });
+        expect(await start({ localizationSettings: { locales: ["en"], baselineLocale: "en" } })).toMatchObject({ status: 422 });
+        expect(await start({ localizationSettings: { locales: ["en", "de"], baselineLocale: "fr" } })).toMatchObject({ status: 422, body: { error: "The source language must be one of the chosen languages." } });
+        expect(platform.repo.listJobs(id)).toEqual([]);
+    });
+
+    it("queues a run with the switch on and the settings kept, from the request or from the agent's saved settings", async () => {
+        expect((await start({ localizationSettings: GOOD })).status).toBe(202);
+        expect(platform.repo.listJobs(id)[0]!.options).toMatchObject({ agentId: "localization", localizationChecks: true, localizationSettings: GOOD, functionalTests: false });
+        finish();
+        expect((await as("t-cora", "PUT", `/api/projects/${id}/workspace/localization/settings`, { localizationSettings: { locales: ["en", "fr"], baselineLocale: "en" } })).status).toBe(200);
+        expect((await start({})).status).toBe(202);
+        expect(platform.repo.listJobs(id)[0]!.options.localizationSettings).toEqual({ locales: ["en", "fr"], baselineLocale: "en", localeStrategy: "path" });
     });
 });

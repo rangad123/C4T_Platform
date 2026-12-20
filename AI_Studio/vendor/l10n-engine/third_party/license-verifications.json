@@ -1,0 +1,14 @@
+{
+  "@humanwhocodes/momoa": {
+    "license": "Apache-2.0",
+    "verifiedFrom": "https://github.com/humanwhocodes/momoa/blob/5f352b75895c4828964c67b0d6f9bfdf2e792ba0/LICENSE",
+    "date": "2026-11-16",
+    "note": "npm tarball ships no LICENSE file; repo LICENSE checked via GitHub API. No NOTICE file in repo root."
+  },
+  "@nodable/entities": {
+    "license": "MIT",
+    "verifiedFrom": "https://github.com/nodable/val-parsers/blob/b89ecb0d419969e2989b74c5304bc9b66931727e/LICENSE",
+    "date": "2026-11-16",
+    "note": "Transitive dependency of fast-xml-parser. npm tarball ships no LICENSE file; repo LICENSE checked via GitHub API."
+  }
+}

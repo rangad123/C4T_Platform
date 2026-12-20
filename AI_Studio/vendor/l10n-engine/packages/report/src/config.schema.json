@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "l10n.config.schema.json",
+  "title": "Localization scan configuration (l10n.config.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scope", "locales"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "url": { "type": "string", "description": "Start URL in the baseline locale, e.g. https://shop.example/en/. The CLI's --url overrides it." },
+    "scope": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Mandatory hostname allowlist: exact hosts or IPs, or *.example.com for strict subdomains. Nothing outside it is ever requested." },
+    "allowPrivate": { "type": "array", "items": { "type": "string", "pattern": "^(\\d{1,3}(\\.\\d{1,3}){3}|\\[[0-9a-fA-F:.]+\\]):\\d{1,5}$" }, "description": "Exact ip:port pairs of non-public servers (a local dev server) that may be scanned." },
+    "application": { "type": "string", "minLength": 1, "description": "Name stored in every finding; default: the start URL's hostname." },
+    "locales": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+    "baselineLocale": { "type": "string", "description": "Source locale other locales are compared with; default: the first locale." },
+    "localeFallbacks": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "Legitimate fallbacks per locale, e.g. {\"pt-BR\": [\"pt-PT\"]}." },
+    "localeStrategy": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["path", "query", "cookie", "selector", "context"] },
+        "param": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "pages": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^/" }, "description": "Paths checked in every locale, without the locale prefix; default [\"/\"]." },
+    "viewports": {
+      "type": "array", "minItems": 1, "description": "The first is the main viewport; the others re-run the width-sensitive checks. Default [{1280x900}].",
+      "items": { "type": "object", "additionalProperties": false, "required": ["width", "height"], "properties": { "width": { "type": "integer", "minimum": 200, "maximum": 4000 }, "height": { "type": "integer", "minimum": 200, "maximum": 4000 } } }
+    },
+    "checks": { "$ref": "#/$defs/checks", "description": "Page checks for the fixed pages; default: the default checks plus text-leak." },
+    "scanChecks": { "type": "array", "items": { "enum": ["cross-locale-format", "plural-render", "resource-consistency", "static-replay"] }, "description": "Checks across locales, pages or files, and the fresh-context replay of page findings; default all." },
+    "resources": {
+      "type": "object", "additionalProperties": false, "required": ["base", "files"],
+      "properties": {
+        "base": { "type": "string", "description": "Base-locale resource file, relative to the config file." },
+        "files": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Target files or globs, relative to the config file." },
+        "reference": { "type": "boolean", "description": "Also compare bilingual files (PO, XLIFF, CSV) with the base file's messages." },
+        "glossary": { "type": "string", "description": "Glossary file (CSV or TBX), relative to the config file." },
+        "untranslatedAllowlist": { "type": "array", "items": { "type": "string" } },
+        "bidiIsolation": { "type": "boolean", "description": "Opt-in (T29/T56): report LTR content (URLs, placeholders next to numbers or placeholders) not isolated with FSI…PDI or <bdi> in RTL targets, as review candidates (resource/bidi-isolation, info). Default false." }
+      }
+    },
+    "explore": {
+      "type": ["object", "boolean"], "additionalProperties": false, "description": "Exploration of interactive states; false skips it. Default on, with the 300-action budget.",
+      "properties": {
+        "maxActions": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "maxStates": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "deadlineMinutes": { "type": "number", "minimum": 1, "maximum": 60 },
+        "seed": { "type": "integer" },
+        "checks": { "$ref": "#/$defs/checks" },
+        "localeVariants": { "type": "array", "items": { "type": "string" }, "description": "Regional browser locales probed for negotiation (e.g. de-AT); counted in maxActions." },
+        "allowlist": { "type": "array", "items": { "type": "string" } },
+        "settle": { "enum": ["idle", "grace"], "description": "Wait after each exploration step. 'idle' (default) waits until fetch/XHR and the DOM have been quiet for 200 ms (at most 2 s), so fetch-rendered text is checked; 'grace' is the older fixed 100 ms wait (faster, can check loading states)." }
+      }
+    },
+    "pseudo": {
+      "type": "object", "additionalProperties": false, "required": ["files", "out"], "description": "Used only by `l10n-scan --pseudo`: the files to pseudo-localize and how the app loads them.",
+      "properties": {
+        "files": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Source-locale resource files or globs (JSON, ARB, YAML, PO), relative to the config file." },
+        "out": { "type": "string", "pattern": "\\{locale\\}", "description": "Where each pseudo file is written, relative to the config file; {locale} is the pseudo locale (en-XA), {name} the source file name. E.g. public/locales/{locale}/{name}." },
+        "build": { "type": "string", "minLength": 1, "description": "Shell command run in the config file's folder after the files are written and before the browser starts (a build, or a reload of your dev server). The app at url must then serve the pseudo locale." }
+      }
+    },
+    "dataChangingAllowed": { "type": "boolean", "description": "Allow form submits and other data-changing requests during exploration. Default false; only for test environments you own." },
+    "maskSelectors": { "type": "array", "items": { "type": "string" }, "description": "Extra selectors painted over in screenshots (editable fields are always masked)." },
+    "canonicalOrigin": { "type": "string", "description": "Origin used for finding identity instead of the scanned one. Unset: a fixed internal origin (T35), so a baseline matches across ports and hosts anyway; set it to record a real origin in the baseline." },
+    "volatileQueryParams": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Query parameter names (e.g. a search term \"q\") left out of the page identity of static-check findings, so the same page with another value matches. Default none." },
+    "auth": {
+      "type": "object", "additionalProperties": false, "required": ["storageState"], "description": "Opt-in signed-in scanning. Exploration still never logs in or out by itself.",
+      "properties": { "storageState": { "type": "string", "minLength": 1, "description": "Playwright storageState JSON file (cookies, localStorage), relative to the config file, loaded into every browser context. Its values are never written to reports or logs." } }
+    },
+    "aiReview": { "type": "boolean", "description": "Opt-in AI linguistic review (T33): resource source/target pairs go to the LLM configured in the environment (LLM_PROVIDER, LLM_MODEL, key, LLM_DAILY_REQUEST_CAP; LLM_RUN_REQUEST_CAP caps the run). Needs resources. Findings are review candidates. Default false." },
+    "browsers": { "type": "array", "minItems": 1, "items": { "enum": ["chromium", "firefox", "webkit"] }, "description": "Engines the fixed pages (and exploration, for chromium and firefox) are checked in, each separately. Findings from another engine carry it in their viewport (e.g. 1280x900@firefox), fingerprint and evidence. webkit is currently refused at launch on every platform: its web process has no verified OS sandbox (R27). Default [\"chromium\"]." },
+    "staticSettle": { "type": "boolean", "description": "Wait for SPA content before checking each fixed page (static pass and replays): fetch/XHR quiet for 200 ms and the DOM for 50 ms, at most 2 s. Default true; false checks each page at load (faster, can check loading states)." },
+    "failOn": { "enum": ["critical", "major", "minor", "info"], "description": "Lowest severity that fails the build. Default major." },
+    "minConfidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Findings below this confidence never fail the build. Default 0.5." }
+  },
+  "$defs": {
+    "checks": { "type": "array", "items": { "enum": ["page-language", "collation", "rtl", "overflow", "predictive-overflow", "locale-format", "overlap", "horizontal-scroll", "text-leak", "pseudo-hard-coded", "missing-glyph", "layout-diff", "mojibake"] } }
+  }
+}

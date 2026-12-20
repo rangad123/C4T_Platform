@@ -1,0 +1,14 @@
+{
+  "name": "@l10n/checks",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@l10n/core": "*",
+    "@medv/finder": "^4.0.2",
+    "playwright": "1.65.0"
+  }
+}

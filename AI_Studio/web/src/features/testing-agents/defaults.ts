@@ -1,7 +1,7 @@
 /** A new project's testing agents, apart from the picker (testing-agents.tsx) so the fast tests can read them without React. */
 import type { Platform } from "../../api.js";
 
-export type AgentId = "api" | "accessibility" | "security" | "chatbot" | "responsive-ui" | "ux" | "performance" | "test-generation";
+export type AgentId = "api" | "accessibility" | "security" | "chatbot" | "responsive-ui" | "ux" | "performance" | "test-generation" | "localization";
 
 /** What these read of an agent (TestingAgent in testing-agents.tsx). */
 interface Fit {

@@ -26,6 +26,9 @@ import { secretKindOfField, type FieldFacts } from "../recorder/act.js";
 import { namesSecretField } from "../../shared/secret-field.js";
 import { safeAddress } from "./activity.js";
 
+/** The largest PNG a job keeps as a picture (the Localization agent's finding pictures; every other picture is a small JPEG within FRAME_LIMITS). */
+export const PNG_PICTURE_MAX_BYTES = 1_500_000;
+
 export const FRAME_LIMITS = {
     /** Pictures are never wider than this (CSS pixels); a smaller page is not enlarged. */
     maxWidth: 640,

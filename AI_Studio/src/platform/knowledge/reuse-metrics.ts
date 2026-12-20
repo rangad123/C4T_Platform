@@ -139,6 +139,8 @@ export function freshChecksOf(agentId: string | undefined, casesGenerated?: numb
             return "Health checks and the screen review ran fresh.";
         case "responsive-ui":
             return "Every screen size was checked fresh.";
+        case "localization":
+            return "Every language was checked fresh.";
         case "security":
             return "Access checks, headers and cookies were checked fresh for each sign-in.";
         case "api":

@@ -1,0 +1,21 @@
+{
+  "name": "@l10n/report",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@l10n/browser": "*",
+    "@l10n/checks": "*",
+    "@l10n/core": "*",
+    "@l10n/explorer": "*",
+    "@l10n/linguistic-ai": "*",
+    "@l10n/resources": "*"
+  },
+  "devDependencies": {
+    "@types/sarif": "^2.1.7",
+    "fast-xml-parser": "^5.12.1"
+  }
+}

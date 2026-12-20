@@ -1,0 +1,21 @@
+{
+  "name": "@l10n/resources",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@formatjs/icu-messageformat-parser": "^3.5.23",
+    "@humanwhocodes/momoa": "^3.3.13",
+    "@l10n/core": "*",
+    "csv-parse": "^7.0.3",
+    "fast-xml-parser": "^5.12.1",
+    "gettext-parser": "^10.0.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/gettext-parser": "^9.0.0"
+  }
+}

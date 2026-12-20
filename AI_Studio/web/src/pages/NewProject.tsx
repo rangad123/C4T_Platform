@@ -17,6 +17,8 @@ import { LevelChoice, projectLevel, ScreenReviewChoice } from "../features/explo
 import { LEVEL_SETTINGS, type ExploreLevel } from "../../../src/engine/levels";
 import { projectAgentView } from "../features/testing-agents/case-agent";
 import type { AgentDetail, ProjectAgents } from "../features/testing-agents/testing-agents";
+import type { LocalizationSettings } from "../../../src/engine/localization/settings";
+import { LOCALIZATION_DEFAULT, LocalePicker, localizationProblem } from "../features/agent-workspace/agents/localization";
 import { SIZE_DEFAULT, SizePicker } from "../features/agent-workspace/agents/responsive-ui";
 import { agentSettingsPath, type AgentSettingsAnswer } from "../features/agent-workspace/AgentSettings";
 
@@ -69,6 +71,8 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     const [loadCheck, setLoadCheck] = useState(false);
     // A Responsive UI run: the screen sizes it checks beside desktop (the job's `variants`).
     const [sizes, setSizes] = useState<string[]>(SIZE_DEFAULT);
+    // A Localization run: the languages it compares and how the site picks its language (the job's `localizationSettings`).
+    const [locales, setLocales] = useState<LocalizationSettings>(LOCALIZATION_DEFAULT);
     // A run of one agent starts from that agent's saved settings (its Settings tab); what the person changes here is for this run only.
     const mine = useFetch<AgentSettingsAnswer>(agentId ? agentSettingsPath(projectId, agentId) : null).data?.settings;
     const prefilled = useRef(false);
@@ -77,6 +81,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
         prefilled.current = true;
         if (mine.level) setLevel(mine.level);
         if (mine.variants) setSizes(mine.variants);
+        if (mine.localizationSettings) setLocales(mine.localizationSettings);
         if (mine.visionChecks !== undefined) setScreenReview(mine.visionChecks);
     }, [mine]);
     // Hidden when the project's testing agents leave it off (no UX agent).
@@ -121,6 +126,8 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     async function begin() {
         setError(null);
         if (runnersOnly && blocked) return;
+        // The picker says why (two languages, the source among them).
+        if (agentId === "localization" && localizationProblem(locales)) return;
         if (missing.length) return setAskOpen(true);
         if (caseAgent && !url.trim() && !fromRequirements) return setUrlError(NO_ADDRESS_OR_REQUIREMENTS);
         let address: string | undefined;
@@ -137,7 +144,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
             // sign-in, API access, OpenAPI document and requirements are the ones kept on the Requirements tab.
             await api(`/projects/${id}/test-generation`, {
                 method: "POST",
-                body: { url: address, plan: true, ...(agentId ? { agentId } : {}), ...(aiMissing && keyless === "api-only" ? { targets: ["api"] } : {}), scope: scope.trim() || undefined, level: chosenLevel, ...(fullExploration && !first ? { fullExploration: true } : {}), ...(screenReview !== null && offerReview ? { visionChecks: screenReview } : {}), ...(agentId === "performance" && loadCheck ? { loadChecks: true } : {}), ...(agentId === "responsive-ui" ? { variants: sizes } : {}) },
+                body: { url: address, plan: true, ...(agentId ? { agentId } : {}), ...(aiMissing && keyless === "api-only" ? { targets: ["api"] } : {}), scope: scope.trim() || undefined, level: chosenLevel, ...(fullExploration && !first ? { fullExploration: true } : {}), ...(screenReview !== null && offerReview ? { visionChecks: screenReview } : {}), ...(agentId === "performance" && loadCheck ? { loadChecks: true } : {}), ...(agentId === "responsive-ui" ? { variants: sizes } : {}), ...(agentId === "localization" ? { localizationChecks: true, localizationSettings: locales } : {}) },
             });
             go(home);
         } catch (err) {
@@ -236,6 +243,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                     {urlField("The address of the website this agent checks.")}
                     {signInNote}
                     {agentId === "responsive-ui" && <SizePicker value={sizes} onChange={setSizes} />}
+                    {agentId === "localization" && <LocalePicker value={locales} onChange={setLocales} />}
                     {offerReview && <ScreenReviewChoice level={chosenLevel} canReadImages value={screenReview} onChange={setScreenReview} />}
                     {loadCheckBox}
                     {agentSettingsNote}
@@ -260,6 +268,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                 </div>
                 <LevelChoice value={chosenLevel} onChange={setLevel} caseAgent={caseAgent} />
                 {agentId === "responsive-ui" && <SizePicker value={sizes} onChange={setSizes} />}
+                    {agentId === "localization" && <LocalePicker value={locales} onChange={setLocales} />}
                 {offerReview && <ScreenReviewChoice level={chosenLevel} canReadImages value={screenReview} onChange={setScreenReview} />}
                 {loadCheckBox}
                 {agentSettingsNote}

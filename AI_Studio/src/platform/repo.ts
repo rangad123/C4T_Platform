@@ -127,6 +127,10 @@ export interface JobOptions {
     performanceBudgets?: string;
     /** Generate visual-regression baselines (web target). Default false. */
     visual?: boolean;
+    /** Compare each key page across languages (the Localization agent, engine/localization). Default false; needs localizationSettings. */
+    localizationChecks?: boolean;
+    /** The languages to compare, the source language and how the site picks a language (engine/localization/settings.ts). */
+    localizationSettings?: import("../engine/localization/settings.js").LocalizationSettings;
     /** Requirements document converted to text at submit time (bounded by the extractor). */
     requirementsName?: string;
     requirementsText?: string;

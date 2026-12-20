@@ -21,6 +21,7 @@ import { projectSetupOf, type ProjectPlatform } from "../projects/setup.js";
 import { z } from "zod";
 import { RESPONSIVE_VIEWPORT_IDS, SIZE_VARIANT_IDS } from "../../engine/validation/variants.js";
 import { effectiveLimits, LEVELS, type ExploreLevel } from "../../engine/levels.js";
+import { LocalizationSettingsSchema, type LocalizationSettings } from "../../engine/localization/settings.js";
 
 export const TESTING_AGENTS_MIGRATION = `
 CREATE TABLE project_testing_agents (
@@ -48,11 +49,11 @@ CREATE TABLE project_agent_settings (
 );
 `;
 
-export const AGENT_IDS = ["api", "accessibility", "security", "chatbot", "responsive-ui", "ux", "performance", "test-generation"] as const;
+export const AGENT_IDS = ["api", "accessibility", "security", "chatbot", "responsive-ui", "localization", "ux", "performance", "test-generation"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
 /** The switches of an exploration that agents own. `functionalTests` and `apiTests` (the "api" target) are not body switches of their own. */
-export const AGENT_SWITCHES = ["functionalTests", "inputChecks", "apiTests", "contractChecks", "accessibility", "securityChecks", "accessChecks", "visual", "variants", "healthChecks", "visionChecks", "performanceChecks", "loadChecks"] as const;
+export const AGENT_SWITCHES = ["functionalTests", "inputChecks", "apiTests", "contractChecks", "accessibility", "securityChecks", "accessChecks", "visual", "variants", "healthChecks", "visionChecks", "performanceChecks", "loadChecks", "localizationChecks"] as const;
 export type AgentSwitch = (typeof AGENT_SWITCHES)[number];
 
 /** What each switch is called on the page and in a refusal. */
@@ -70,6 +71,7 @@ export const SWITCH_WORDS: Record<AgentSwitch, string> = {
     visionChecks: "AI screen review",
     performanceChecks: "Page speed checks",
     loadChecks: "Load checks",
+    localizationChecks: "Localization checks",
 };
 
 export interface TestingAgent {
@@ -166,6 +168,18 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         allows: ["variants"],
     },
     {
+        id: "localization",
+        name: "Localization Testing Agent",
+        summary: "Opens each key page in every language you choose and flags text that was not translated, does not fit, or reads the wrong way.",
+        description: "Opens each key page in the source language and again in each other language you choose, and compares them. It looks for text left untranslated, text that no longer fits its box, text that runs in the wrong direction, and dates, numbers and prices written in another language's style. Each finding is something to review, not a verdict: the pages are measured by rules, and a person decides what to fix. Pages behind a sign-in are checked with the run's saved sign-in when there is one.",
+        checks: ["Text left untranslated or showing a missing-text marker", "Text cut off, overflowing or overlapping in a longer language", "Right-to-left languages that do not mirror the page", "Dates, numbers and prices written in the wrong style for the language"],
+        platforms: ["web"],
+        needs: [RULES_NEEDS, "At least two languages, and a website that shows its pages in each of them (by a language in the address, a query value or a cookie)."],
+        available: true,
+        turnsOn: ["localizationChecks"],
+        allows: [],
+    },
+    {
         id: "ux",
         name: "UX Testing Agent",
         summary: "Finds what spoils a visit: script errors, failed requests, broken links, and screens that do not look right.",
@@ -256,6 +270,7 @@ export function agentsMatching(config: Partial<JobOptions> | undefined, platform
         security: o.securityChecks !== false,
         chatbot: false,
         "responsive-ui": o.visual === true || Boolean(o.variants?.length),
+        localization: o.localizationChecks === true,
         ux: o.healthChecks !== false || o.visionChecks === true,
         performance: o.performanceChecks === true || o.loadChecks === true,
     };
@@ -283,6 +298,8 @@ export interface AgentSettings {
     variants?: string[];
     /** UX: the AI screen review on or off; none: the level decides. */
     visionChecks?: boolean;
+    /** Localization: the languages to compare, the source language and how the site picks a language. */
+    localizationSettings?: LocalizationSettings;
 }
 export type AgentSettingKey = keyof AgentSettings;
 
@@ -292,6 +309,7 @@ const AgentSettingsSchema = z
         model: z.object({ provider: z.string().min(1, "Choose an AI model.").max(64), model: z.string().min(1, "Choose an AI model.").max(200) }).strict().optional(),
         variants: z.array(z.enum(SIZE_VARIANT_IDS)).max(SIZE_VARIANT_IDS.length).optional(),
         visionChecks: z.boolean().optional(),
+        localizationSettings: LocalizationSettingsSchema.optional(),
     })
     .strict();
 
@@ -302,7 +320,7 @@ const AgentSettingsSchema = z
 export function agentSettingKeys(id: AgentId): AgentSettingKey[] {
     const a = agentById(id);
     if (!a?.available) return [];
-    return ["level", "model", ...(a.allows.includes("variants") ? (["variants"] as const) : []), ...(a.allows.includes("visionChecks") ? (["visionChecks"] as const) : [])];
+    return ["level", "model", ...(a.allows.includes("variants") ? (["variants"] as const) : []), ...(a.allows.includes("visionChecks") ? (["visionChecks"] as const) : []), ...(a.turnsOn.includes("localizationChecks") ? (["localizationSettings"] as const) : [])];
 }
 export const noSuchAgentSetting = (a: TestingAgent, key: string) => `The ${a.name} has no setting "${key.slice(0, 40)}".`;
 
@@ -321,7 +339,7 @@ export function parseAgentSettings(id: AgentId, raw: unknown): AgentSettings {
  */
 export function withAgentSettings(d: AgentSettings, options: JobOptions, asked: AskedSwitches): { options: JobOptions; asked: AskedSwitches } {
     return {
-        options: { ...options, ...(d.level ? { level: d.level, ...effectiveLimits({ level: d.level }) } : {}), ...(d.model ? { aiModel: d.model } : {}) },
+        options: { ...options, ...(d.level ? { level: d.level, ...effectiveLimits({ level: d.level }) } : {}), ...(d.model ? { aiModel: d.model } : {}), ...(d.localizationSettings && !options.localizationSettings ? { localizationSettings: d.localizationSettings } : {}) },
         asked: { ...(d.variants ? { variants: d.variants } : {}), ...(d.visionChecks !== undefined ? { visionChecks: d.visionChecks } : {}), ...asked },
     };
 }
@@ -433,7 +451,7 @@ export function applyAgentChoice(options: JobOptions, asked: AskedSwitches, agen
             if (value) bag[k] = true;
             else if (state[k] === "off" || want === false) bag[k] = false;
             else delete bag[k];
-        } else if (k === "loadChecks" || k === "visual" || k === "performanceChecks") {
+        } else if (k === "loadChecks" || k === "visual" || k === "performanceChecks" || k === "localizationChecks") {
             // Off-by-default switches are stored only when on, as before.
             if (value) bag[k] = true;
             else delete bag[k];

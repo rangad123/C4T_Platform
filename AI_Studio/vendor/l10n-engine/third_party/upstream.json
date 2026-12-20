@@ -1,0 +1,27 @@
+[
+  {
+    "name": "pangaea",
+    "repo": "https://github.com/docusign/pangaea",
+    "commit": "fb981c0d5211bfc6def0aa7ae9cc95d6931db710",
+    "license": "MIT",
+    "licenseFile": "LICENSE",
+    "use": "Primary reference: g11n/i18n audit analyzers (core) and Playwright plugin"
+  },
+  {
+    "name": "LocalePass",
+    "repo": "https://github.com/CodingRasi/LocalePass",
+    "commit": "fd4b1d9f7a9164fd96ad716f6a94e2237fdd31c6",
+    "license": "MIT",
+    "licenseFile": "LICENSE",
+    "use": "Reference: locale-file checks and CI/GitHub Action reporting"
+  },
+  {
+    "name": "shipi18n",
+    "repo": "https://github.com/Shipi18n/shipi18n",
+    "commit": "23a94eca58f072b44b1f46528e0eed21eafe4cf6",
+    "license": "Apache-2.0",
+    "licenseFile": "LICENSE",
+    "noticeFile": "NOTICE",
+    "use": "Reference: translation-file validation ideas"
+  }
+]

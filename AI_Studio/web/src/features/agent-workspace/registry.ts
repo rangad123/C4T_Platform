@@ -7,6 +7,7 @@ import type { AgentId } from "../testing-agents/testing-agents";
 import type { WorkspaceAgent } from "./workspace";
 import { view as accessibility } from "./agents/accessibility";
 import { view as api } from "./agents/api";
+import { view as localization } from "./agents/localization";
 import { view as performance } from "./agents/performance";
 import { view as responsiveUi } from "./agents/responsive-ui";
 import { view as security } from "./agents/security";
@@ -36,4 +37,5 @@ export const AGENT_VIEWS: Record<AgentId, AgentView | null> = {
     ux,
     performance,
     "test-generation": testGeneration,
+    localization,
 };

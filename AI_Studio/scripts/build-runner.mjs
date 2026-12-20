@@ -39,6 +39,32 @@ export const NODE_MIN = 24;
 // An exploration runs the engine on the runner (src/agent/explore-child.ts), which brings the AI SDK and what it imports.
 // @ai-sdk/provider-utils ships without a LICENSE file: it is part of the AI SDK, under the same Apache-2.0 licence as "ai" listed here.
 export const BUNDLED_LICENCES = ["zod", "yaml", "fflate", "ai", "@ai-sdk/gateway", "@ai-sdk/provider", "eventsource-parser", "@opentelemetry/api", "@vercel/oidc", "fast-check", "pure-rand"];
+// The vendored l10n engine (vendor/l10n-engine, the Localization agent) brings these, all MIT except momoa (Apache-2.0). Two ship no licence file:
+// their licence is recorded from the engine's own verification (third_party/license-verifications.json).
+export const L10N_BUNDLED_LICENCES = ["@formatjs/icu-messageformat-parser", "@formatjs/icu-skeleton-parser", "@humanwhocodes/momoa", "@nodable/entities", "anynum", "content-type", "csv-parse", "encoding", "fast-xml-parser", "gettext-parser", "iconv-lite", "ipaddr.js", "is-unsafe", "path-expression-matcher", "safer-buffer", "strnum", "xml-naming"];
+
+/**
+ * The vendored l10n engine (vendor/l10n-engine, the Localization agent) reads two files that sit beside its own source, with
+ * `new URL("./x", import.meta.url)`: the page helper `finder.js` and `config.schema.json`. A bundle has no such folder, so their text is put into
+ * the code where they are read. A change in how the engine reads them makes the build fail here, never the runner.
+ */
+const L10N_FILES = [
+    { file: /l10n-engine[\\/]packages[\\/]checks[\\/]src[\\/]shared\.ts$/, name: "finder.js" },
+    { file: /l10n-engine[\\/]packages[\\/]report[\\/]src[\\/]config\.ts$/, name: "config.schema.json" },
+];
+export const l10nFilesPlugin = {
+    name: "l10n-files",
+    setup(build) {
+        for (const { file, name } of L10N_FILES) {
+            build.onLoad({ filter: file }, (args) => {
+                const read = new RegExp(`readFileSync\\(new URL\\('\\./${name.replace(".", "\\.")}', import\\.meta\\.url\\), 'utf8'\\)`);
+                const code = fs.readFileSync(args.path, "utf8");
+                if (!read.test(code)) throw new Error(`The l10n engine no longer reads ${name} the way scripts/build-runner.mjs expects (${args.path.split(/[\\/]/).slice(-3).join("/")}). Update l10nFilesPlugin.`);
+                return { contents: code.replace(read, () => JSON.stringify(fs.readFileSync(path.join(path.dirname(args.path), name), "utf8"))), loader: "ts" };
+            });
+        }
+    },
+};
 
 /** A package's folder as Node finds it from `root`: root/node_modules first, then each parent folder's node_modules (as esbuild does). */
 function packageDir(name, root) {
@@ -145,6 +171,7 @@ export async function buildRunner({ root = ROOT, outDir = path.join(root, "dist"
         target: "node24",
         splitting: false,
         external: EXTERNAL,
+        plugins: [l10nFilesPlugin],
         // A few CommonJS packages call require() for Node's own modules; give the ES module bundle a require that works.
         banner: { js: 'import { createRequire as __aitpCreateRequire } from "node:module"; if (typeof globalThis.require === "undefined") globalThis.require = __aitpCreateRequire(import.meta.url);' + (versionOverride ? `\n// runner version ${String(versionOverride).replace(/[^A-Za-z0-9.+-]/g, "")}` : "") },
         logLevel: "warning",
@@ -175,6 +202,22 @@ export async function buildRunner({ root = ROOT, outDir = path.join(root, "dist"
     // installed from npm by the kit's own package.json and bring their own.)
     const NL = String.fromCharCode(10);
     const notices = BUNDLED_LICENCES.map((n) => ["=== " + n + " ===", fs.readFileSync(path.join(packageDir(n, root), "LICENSE"), "utf8").trim(), ""].join(NL));
+    // The l10n engine: its packages' licences, then the licences and notices of the code it adapted (its third_party folder).
+    const l10nDir = path.join(root, "vendor", "l10n-engine");
+    if (fs.existsSync(l10nDir)) {
+        const verified = readJson(path.join(l10nDir, "third_party", "license-verifications.json"));
+        for (const n of L10N_BUNDLED_LICENCES) {
+            const dir = packageDir(n, root);
+            const file = fs.readdirSync(dir).find((f) => /^licen[cs]e(\.md|\.txt)?$/i.test(f));
+            if (file) notices.push(["=== " + n + " ===", fs.readFileSync(path.join(dir, file), "utf8").trim(), ""].join(NL));
+            else if (verified[n]) notices.push(["=== " + n + " ===", `${verified[n].license}. The package ships no licence file; the licence was checked at ${verified[n].verifiedFrom}`, ""].join(NL));
+            else throw new Error(`${n} has no licence file and no recorded verification, so the kit cannot carry its notice.`);
+        }
+        const adapted = path.join(l10nDir, "third_party");
+        for (const d of fs.readdirSync(adapted, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+            for (const f of fs.readdirSync(path.join(adapted, d)).sort()) notices.push(["=== l10n engine, adapted code: " + d + " (" + f + ") ===", fs.readFileSync(path.join(adapted, d, f), "utf8").trim(), ""].join(NL));
+        }
+    }
     fs.writeFileSync(path.join(outDir, "LICENSES.txt"), ["This runner contains code from these open source packages.", "", ...notices].join(NL) + NL);
 
     const names = [...Object.keys(ENTRIES).map((e) => `${e}.mjs`), "package.json", "LICENSES.txt", ...(lock ? ["package-lock.json"] : [])].sort();

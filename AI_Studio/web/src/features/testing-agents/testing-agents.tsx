@@ -1,4 +1,4 @@
-import { Accessibility, Braces, Gauge, ListChecks, MessagesSquare, MonitorSmartphone, MousePointerClick, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Accessibility, Braces, Gauge, Languages, ListChecks, MessagesSquare, MonitorSmartphone, MousePointerClick, ShieldCheck, type LucideIcon } from "lucide-react";
 import { PLATFORM_WORDS, type Platform } from "../../api";
 import { fitsPlatforms, type AgentId } from "./defaults";
 import "./testing-agents.css";
@@ -22,7 +22,8 @@ export type AgentSwitch =
     | "healthChecks"
     | "visionChecks"
     | "performanceChecks"
-    | "loadChecks";
+    | "loadChecks"
+    | "localizationChecks";
 export type SwitchState = "on" | "allowed" | "off";
 
 export interface AgentProjectRef {
@@ -78,6 +79,7 @@ const ICONS: Record<AgentId, LucideIcon> = {
     ux: MousePointerClick,
     performance: Gauge,
     "test-generation": ListChecks,
+    localization: Languages,
 };
 
 export function AgentAvatar({ id, available = true, size = "md" }: { id: AgentId; available?: boolean; size?: "sm" | "md" | "lg" }) {

@@ -52,6 +52,7 @@ import { CASE_AGENT_PLAN_REFUSED, caseAgentOptions, refuseTestsInCaseAgentProjec
 import { addProjectRequirements, noteRequirementsLeftOut } from "./cases/requirement-store.js";
 import { capturedApisFor, missingForExploration, missingInputsMessage, savedInputsForExploration } from "./testing-agents/inputs-routes.js";
 import { adoptSignIn, assertMaySaveSignIn } from "./environments/project-sign-in-routes.js";
+import { checkLocalizationSettings } from "../engine/localization/settings.js";
 import { JobVariantsSchema, projectCompat, SIZES_ARE_RESPONSIVE_UI, testCompatibility, variantsConfig } from "./runs/variants-routes.js";
 import { isSizeVariant } from "../engine/validation/variants.js";
 import { dataDrivenSpecIssues, dataSetsFor, EnvironmentChoice, startEnvironmentRun, testEnvironmentInfo } from "./environments/routes.js";
@@ -168,6 +169,9 @@ const GenerateSchema = z.object({
     performanceBudgets: z.string().max(200).regex(/^[\w:.\s,;=-]*$/, "budgets look like lcp:3000 cls:0.1 slow-4g").optional(),
     /** Capture visual-regression baselines for key pages (default false). */
     visual: z.boolean().optional(),
+    /** Compare each key page across languages (the Localization agent; needs localizationSettings, checked below with a plain sentence). */
+    localizationChecks: z.boolean().optional(),
+    localizationSettings: z.unknown().optional(),
     /** Also re-run the tests that validate on these browsers / screen sizes (default none). */
     variants: JobVariantsSchema.optional(),
     /** Whose run this is, in a project with the Agent Workspace (testing-agents.ts runAgentOf): one of the project's chosen agents. */
@@ -474,7 +478,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         // saved credentials never go to an API address or OpenAPI document nobody saved them for (409). A sign-in the request brings
         // becomes the project's saved sign-in below (Settings wins); nothing else saved changes.
         const saved = savedInputsForExploration(p, id, (body0.url ?? phoneUrl)!, body0);
-        const body = { ...body0, level: body0.level ?? mine.level, variants: body0.variants ?? mine.variants, visionChecks: body0.visionChecks ?? mine.visionChecks, url: (body0.url ?? phoneUrl)!, credentials: body0.credentials ?? saved.credentials, openApiUrl: body0.openApiUrl ?? saved.openApiUrl, allowMutatingApiTests: body0.allowMutatingApiTests ?? saved.allowMutatingApiTests };
+        const body = { ...body0, level: body0.level ?? mine.level, variants: body0.variants ?? mine.variants, localizationSettings: body0.localizationSettings ?? mine.localizationSettings, visionChecks: body0.visionChecks ?? mine.visionChecks, url: (body0.url ?? phoneUrl)!, credentials: body0.credentials ?? saved.credentials, openApiUrl: body0.openApiUrl ?? saved.openApiUrl, allowMutatingApiTests: body0.allowMutatingApiTests ?? saved.allowMutatingApiTests };
         if (!phoneOnly) await assertAllowedTarget(body.url);
         if (body.openApiUrl) await assertAllowedTarget(body.openApiUrl);
         if (body.apiBaseUrl) await assertAllowedTarget(body.apiBaseUrl);
@@ -491,11 +495,18 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             ...(body.plan ? { planOnly: true } : {}),
             ...(body.level ? { level: body.level } : {}),
             ...effectiveLimits(body),
-            ...Object.fromEntries(Object.entries({ scope: body.scope, includePaths: body.includePaths, targets: body.targets, allowMutatingApiTests: body.allowMutatingApiTests, openApiUrl: body.openApiUrl, apiBaseUrl: body.apiBaseUrl, accessibility: body.accessibility, healthChecks: body.healthChecks, securityChecks: body.securityChecks, performanceChecks: body.performanceChecks, loadChecks: body.loadChecks, loadBudgets: body.loadBudgets, inputChecks: body.inputChecks, visionChecks: body.visionChecks,contractChecks: body.contractChecks, accessChecks: body.accessChecks, useMemory: body.useMemory, fullExploration: body.fullExploration, responseCache: body.responseCache, understandingBaseline: body.understandingBaseline, cleanupAfter: body.cleanupAfter, performanceBudgets: body.performanceBudgets, visual: body.visual, variants: body.variants?.length ? body.variants : undefined }).filter(([, v]) => v !== undefined)),
+            ...Object.fromEntries(Object.entries({ scope: body.scope, includePaths: body.includePaths, targets: body.targets, allowMutatingApiTests: body.allowMutatingApiTests, openApiUrl: body.openApiUrl, apiBaseUrl: body.apiBaseUrl, accessibility: body.accessibility, healthChecks: body.healthChecks, securityChecks: body.securityChecks, performanceChecks: body.performanceChecks, loadChecks: body.loadChecks, loadBudgets: body.loadBudgets, inputChecks: body.inputChecks, visionChecks: body.visionChecks,contractChecks: body.contractChecks, accessChecks: body.accessChecks, useMemory: body.useMemory, fullExploration: body.fullExploration, responseCache: body.responseCache, understandingBaseline: body.understandingBaseline, cleanupAfter: body.cleanupAfter, performanceBudgets: body.performanceBudgets, visual: body.visual, localizationChecks: body.localizationChecks, variants: body.variants?.length ? body.variants : undefined }).filter(([, v]) => v !== undefined)),
         } as JobOptions;
         // The project's chosen testing agents decide which checks run (testing-agents/routes.ts); a project with none saved runs as asked.
         // A run of one agent turns on that agent's switches only (testing-agents.ts agentRunOptions).
         let options = agentId ? { ...agentRunOptions(agentId, asked, body), ...aiModel } : await withAgentChoice(p, project(id), asked, body);
+        // The Localization agent compares languages: at least two, one of them the source (422, in words, before anything is queued).
+        if (options.localizationChecks === true) {
+            const l10n = checkLocalizationSettings(body.localizationSettings);
+            if (l10n.ok) options.localizationSettings = l10n.settings;
+            else if (agentId === "localization" || body.localizationChecks === true) throw new HttpError(422, l10n.problem);
+            else delete options.localizationChecks; // a project that chose the agent but never set its languages: its other runs go on as before
+        }
         // The chosen agents' mandatory inputs (testing-agents/inputs-routes.ts): refused in the words the Explore page's pop-up uses. No saved choice, no refusal.
         const missing = await missingForExploration(p, project(id), { openApiUrl: body.openApiUrl, capturedApis: options.targets.includes("api") && capturedApisFor(repo, id, body.url) }, options.targets, agentId);
         if (missing.length) throw new HttpError(409, missingInputsMessage(missing));

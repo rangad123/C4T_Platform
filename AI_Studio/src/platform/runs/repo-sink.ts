@@ -25,7 +25,7 @@ import type { VersionSource } from "../reviews/store.js";
 import { isJpeg, THUMBNAIL_LIMITS, THUMBNAIL_NAME, THUMBNAIL_RUN_LIMITS } from "../../engine/discovery/thumbnails.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import { CandidateFindingSchema } from "../../engine/explore/finding.js";
-import { FRAME_LIMITS } from "../../engine/frames/shoot.js";
+import { FRAME_LIMITS, PNG_PICTURE_MAX_BYTES } from "../../engine/frames/shoot.js";
 import { saveExploration } from "../explore/store.js";
 import { accessContextOf, KnowledgeStore } from "../knowledge/store.js";
 import { KNOWLEDGE_RECORDED, type KnowledgeRecordedData } from "../knowledge/reuse-metrics.js";
@@ -44,13 +44,18 @@ export async function storeScript(repo: Repo, store: ArtifactStore, projectId: s
 }
 
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
 /**
  * Why a finding's screenshot is not kept, or undefined when it is: it must be a JPEG (its first bytes say so, whatever the name), under a
- * .jpg/.jpeg name (so it cannot take the place of the job's other files in the same folder), and within the size a finding keeps.
+ * .jpg/.jpeg name (so it cannot take the place of the job's other files in the same folder), and within the size a finding keeps. A PNG under
+ * a .png name is kept too (the Localization agent's pictures), up to PNG_PICTURE_MAX_BYTES.
  */
 export function screenshotProblem(name: string, bytes: Uint8Array): string | undefined {
-    if (bytes.byteLength > FRAME_LIMITS.maxBytes) return "A screenshot larger than a finding keeps was not saved.";
-    if (!/\.jpe?g$/i.test(path.posix.basename(name))) return "A finding's screenshot is saved only under a .jpg name.";
+    const png = /\.png$/i.test(path.posix.basename(name));
+    if (bytes.byteLength > (png ? PNG_PICTURE_MAX_BYTES : FRAME_LIMITS.maxBytes)) return "A screenshot larger than a finding keeps was not saved.";
+    if (png) return bytes.byteLength >= 8 && PNG_SIGNATURE.every((b, i) => bytes[i] === b) ? undefined : "A finding's screenshot that is not a PNG picture was not saved.";
+    if (!/\.jpe?g$/i.test(path.posix.basename(name))) return "A finding's screenshot is saved only under a .jpg or .png name.";
     if (bytes.byteLength < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return "A finding's screenshot that is not a JPEG picture was not saved.";
     return undefined;
 }
@@ -524,7 +529,7 @@ export class RepoSink implements GenerationSink {
         const problem = screenshotProblem(name, jpeg);
         if (problem) throw new Error(problem);
         const rel = path.posix.join(this.job.projectId, "_artifacts", this.job.id, path.posix.basename(name));
-        const saved = await this.store.put(rel, jpeg, { contentType: "image/jpeg" });
+        const saved = await this.store.put(rel, jpeg, { contentType: /\.png$/i.test(rel) ? "image/png" : "image/jpeg" });
         return this.repo.addArtifact({ projectId: this.job.projectId, jobId: this.job.id, kind, path: rel, size: saved.size });
     };
 
