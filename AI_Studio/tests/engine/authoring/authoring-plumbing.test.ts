@@ -45,10 +45,12 @@ type Call = { tool: string; input: Record<string, unknown> };
 function scripted(calls: Call[]) {
     let i = 0;
     const seen: string[] = [];
+    const prompts: string[] = [];
     const model = new MockLanguageModelV3({
         doGenerate: async (options) => {
             const next = calls[i++];
             seen.push(JSON.stringify(options.prompt).slice(-300));
+            prompts.push(JSON.stringify(options.prompt));
             if (!next) {
                 return {
                     content: [{ type: "text" as const, text: "done" }],
@@ -65,7 +67,7 @@ function scripted(calls: Call[]) {
             };
         },
     });
-    return { model, seen };
+    return { model, seen, prompts };
 }
 
 const ctxFor = (model: MockLanguageModelV3): EngineContext => ({
@@ -175,7 +177,7 @@ describe("authoring agent plumbing", () => {
     }, 90_000);
 
     it("resumes from a replayed prefix when repairing", async () => {
-        const { model } = scripted([
+        const { model, prompts } = scripted([
             { tool: "click", input: { target: { by: "role", role: "button", value: "Log in" } } },
             { tool: "assert", input: { check: "url", expected: "/account" } },
             { tool: "finish", input: { result: "complete", explanation: "fixed" } },
@@ -191,6 +193,8 @@ describe("authoring agent plumbing", () => {
         const out = await authorWebSpec({ ctx: ctxFor(model), browser, baseUrl: BASE, model: emptyModel, scenario, credentials: creds, resume: { prefix, failure: "Failed step: 4. Click button 'Sign in'" } });
         expect(out.status).toBe("complete");
         expect(out.steps.map((s) => s.action)).toEqual(["navigate", "fill", "fill", "click", "assert"]);
+        // The failure message holds the page's text, so it goes inside the page-content fence (review engine-a 4).
+        expect(prompts[0]).toMatch(/standalone script:\\n<<<PAGE-CONTENT [0-9a-f]+>>>\\nFailed step: 4/);
     }, 60_000);
 });
 

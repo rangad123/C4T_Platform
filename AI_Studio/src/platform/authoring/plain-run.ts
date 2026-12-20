@@ -67,12 +67,14 @@ export async function runPlainJob(args: PlainJobArgs): Promise<GenerationSummary
     return runPlainAuthoring(args.ctx, await plainRequestOf(args), args.sink);
 }
 
-/** The engine's request for a plain-English job, resolved now. Round 52: also what goes to the starter's runner in runners mode. */
+export const PLAIN_NOT_MOBILE = "Plain-English tests are built for web and API applications, not mobile apps.";
+
+/** The engine's request for a plain-English job, resolved now. Also what goes to the starter's runner in runners mode. */
 export async function plainRequestOf(args: Omit<PlainJobArgs, "ctx" | "sink">): Promise<PlainRequest> {
     const { repo, job, app } = args;
     const o = job.options;
     if (!o.plainDescription) throw new Error("This job has no description to build a test from.");
-    if (app.url.startsWith("android-app://") || app.url.startsWith("ios-app://")) throw new Error("Plain-English tests are built for web and API applications, not mobile apps.");
+    if (app.url.startsWith("android-app://") || app.url.startsWith("ios-app://")) throw new Error(PLAIN_NOT_MOBILE);
 
     let url = app.url;
     let apiBaseUrl: string | undefined = app.config.apiBaseUrl ?? undefined;

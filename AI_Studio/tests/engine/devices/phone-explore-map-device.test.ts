@@ -131,7 +131,9 @@ describe("a map exploration through the local session", () => {
         }
         expect(model.stats.stop).toBe("explored");
         expect(model.signedIn).toBe(true);
-        expect(p.app().app.loggedIn).toBe(true);
+        // The fake shop keeps nothing: the fresh start that looks for a signed-in start screen (decision mobile-2) opens it signed out.
+        expect(model.signedInStart).toBeUndefined();
+        expect(p.app().app.loggedIn).toBe(false);
         expect(p.app().app.deleted).toBeFalsy();
         expect(model.coverage).toMatchObject({ depth: "quick", activitiesListed: 6, stop: "explored" });
         const skipped = model.skipped.map((x) => x.message);

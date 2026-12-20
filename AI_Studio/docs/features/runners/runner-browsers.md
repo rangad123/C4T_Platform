@@ -2,7 +2,7 @@
 
 ## What it does for a tester
 
-A runner (see `runner-agent.md`) needs a Chromium-family browser for web tests. It no longer has to download one when the computer already has a good one, and the start scripts and installers no longer download a browser at all: the runner program decides when it starts.
+A runner (see `runner-agent.md`) needs a Chromium-family browser for web tests. It uses a good one the computer already has instead of downloading one, and the start scripts and installers download no browser: the runner program decides when it starts.
 
 - At start the runner says what it looked for and what it chose, one line per step, for example:
   - `Looking for a browser for web tests (setting: auto, the default).`
@@ -31,18 +31,18 @@ A runner (see `runner-agent.md`) needs a Chromium-family browser for web tests. 
 - **Caps:** a download is stopped after 15 minutes (`AITP_BROWSER_DOWNLOAD_MINUTES`, 1 to 120); only the installer process the runner started is stopped, by its handle. On failure the reason is the installer's own line that names the cause (a server answer, a proxy, a certificate), with any `user:password@` in addresses replaced by `***:***@` and secrets the runner knows masked: "Chromium could not be downloaded: Download failed: server returned code 407 ...".
 - **Firefox and WebKit** are needed only by "Ran on other browsers" runs. When such a run arrives the runner reads Playwright's device list to see which engines its variants use, downloads a missing one once (runs that need it at the same time wait for the same download), and runs. If it cannot be downloaded the run ends as a runner problem: "This run needs WebKit, and the runner could not download it (...). Check this computer's internet connection or proxy, then run it again. Runs in Chromium are not affected." It is never a failing test.
 - **Using the choice everywhere the runner opens a browser:**
-  - Task runs of generated and code tests: the run's Playwright config (written next to the scripts, never the test file a person sees) gets `channel: "msedge"` and `launchOptions: { executablePath: "<the exact program found>" }`. The exact program wins over the channel, so the test process does not depend on seeing the same environment variables as the runner. With variants, only Chromium-based device profiles get it; Firefox and WebKit variants keep their own engine. With Playwright's own Chromium the config is byte-for-byte what it was before (the channel-less path).
+  - Task runs of generated and code tests: the run's Playwright config (written next to the scripts, never the test file a person sees) gets `channel: "msedge"` and `launchOptions: { executablePath: "<the exact program found>" }`. The exact program wins over the channel, so the test process does not depend on seeing the same environment variables as the runner. With variants, only Chromium-based device profiles get it; Firefox and WebKit variants keep their own engine. With Playwright's own Chromium the config sets neither (the channel-less path).
   - Recordings and live sessions (the recording process, `record-child.ts`) open the same browser.
   - API-only tasks open no browser and report none.
   - The platform server keeps its own Chromium; nothing changes there.
-- **Fixed on the way:** a "Ran on other browsers" run on a runner used to be refused by the runner itself ("The test runner returned 2 results for 1 scripts."), because it expected one result per script, not one per script and variant. It now expects one per script and variant.
+- A "Ran on other browsers" run on a runner returns one result per script and variant, and the runner expects exactly that.
 
-## Preflight: the browser checks before a run (2026-11-29)
+## Preflight: the browser checks before a run
 
 `src/engine/preflight/browser.ts` judges the browser a run will really launch, on the computer that runs the agent (the runner, or the
 server in local mode): the runner's choice (`useChromium`, read back with `chromiumChoice()`) when there is one, otherwise Playwright's
 Chromium of the expected revision — the **headless shell** for a headless run, the full browser for a visible one — in
-`playwrightBrowsersDir(env)` (now in `choice.ts`, the one folder rule for checks, installer and runs).
+`playwrightBrowsersDir(env)` (in `choice.ts`, the one folder rule for checks, installer and runs).
 
 | Check | Passes when | Fixed automatically? |
 |---|---|---|
@@ -83,8 +83,8 @@ really works: launch headless, open a page, read it back, close; it exits 1 with
 - `Capabilities.installedBrowsers?: Array<{ name: "chrome" | "msedge", version?, usable, reason? }>` (at most 4; never a path).
 - `Capabilities.browserNote?: string`: one sentence while no browser is ready.
 - `ResultRequest.browser?`: the same shape as `Capabilities.browser`, for web runs.
-- `Capabilities.browsers` now contains `chromium` when an installed Chrome or Edge is used, and leaves it out when the setting asks for a browser the computer does not have. The platform's refusal then reads "it has no browser ready (<the note>)".
-- Platform: the result's browser becomes a run event (kind `agent_browser`, data `{ browser }`), and job objects' `ranOn` gains `browser` for agent runs (read from that event, so it outlives the task, which is pruned after 24 hours). `GET /api/projects/:id/agents` passes `browser`, `installedBrowsers` and `browserNote` through. An older runner reports none of these and every answer stays as it was.
+- `Capabilities.browsers` contains `chromium` when an installed Chrome or Edge is used, and leaves it out when the setting asks for a browser the computer does not have. The platform's refusal then reads "it has no browser ready (<the note>)".
+- Platform: the result's browser becomes a run event (kind `agent_browser`, data `{ browser }`), and job objects' `ranOn` gains `browser` for agent runs (read from that event, so it outlives the task, which is pruned after 24 hours). `GET /api/projects/:id/agents` passes `browser`, `installedBrowsers` and `browserNote` through. An older runner reports none of these, and the answers then leave them out.
 
 ## Tested here (Windows 11 laptop)
 
@@ -106,9 +106,8 @@ really works: launch headless, open a page, read it back, close; it exits 1 with
 ## Failure videos in an installed browser
 
 Playwright records a failure video with its own small video tool (ffmpeg), whatever the browser. A runner that uses the computer's
-installed Chrome or Edge has never downloaded Playwright's browsers, so that tool is usually missing, and without it every test failed
-at its first page ("Executable doesn't exist at …/ffmpeg-…"). Now the runner checks for the tool when it chooses an installed browser
+installed Chrome or Edge has never downloaded Playwright's browsers, so that tool is usually missing, and without it every test fails
+at its first page ("Executable doesn't exist at …/ffmpeg-…"). So the runner checks for the tool when it chooses an installed browser
 (`ffmpegReady` in `src/engine/browsers/choice.ts`). When it is missing, tests run without failure videos (`video: "off"` in the run's
-config; screenshots and traces are kept as before), the runner says so, and it fetches the tool in the background (about 2 MB, once).
-From the next run on, failure videos are kept again. Found by the first run of `.github/workflows/runner-matrix.yml` on GitHub's
-Windows and macOS machines.
+config; screenshots and traces are kept), the runner says so, and it fetches the tool in the background (about 2 MB, once).
+From the next run on, failure videos are kept. `.github/workflows/runner-matrix.yml` covers this on GitHub's Windows and macOS machines.

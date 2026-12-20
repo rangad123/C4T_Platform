@@ -21,6 +21,9 @@
  *     (high) when the site then links that file from its own origin, answers it as text/html without "attachment", and the marker
  *     renders when it is opened: an upload could run in visitors' browsers. Notes (low) a field whose accept list excludes .html
  *     taking it: no error answer, and the site links the file back.
+ *     A field whose accept list names images also gets one c4t-image-probe.svg (a marker element, no script, no links), judged the
+ *     same way when served as image/svg+xml: an SVG opened from the site's own origin runs any script it holds.
+ *     A served file with a sandboxing Content-Security-Policy is not active content and passes.
  * Each form is reloaded fresh before every probe. Nothing else on the site is touched.
  */
 import type { Page } from "@playwright/test";
@@ -28,7 +31,8 @@ import type { Page } from "@playwright/test";
 /** First words of every input-handling failure; the finding classifier keys on it. */
 export const INPUT_FAILURE_PREFIX = "Input handling check failed:";
 
-export const INPUT_MARKER = '<i data-aitp-probe="1">aitp</i>';
+/** The handler is what makes it a finding: an allow-list sanitizer (DOMPurify) keeps <i data-*> but strips it. It does nothing. */
+export const INPUT_MARKER = '<i data-aitp-probe="1" onmouseover="void 0">aitp</i>';
 /** Forms probed per page and probes per form: bounded so the check stays quick and polite. */
 export const INPUT_MAX_FORMS = 2;
 /** Largest declared maxlength the limit check will really type out (N+10 characters are typed). */
@@ -51,6 +55,8 @@ const INPUT_PROBES = [
 ];
 const UPLOAD_NAME = "c4t-probe.html";
 const UPLOAD_MARKER = ${JSON.stringify(UPLOAD_MARKER)};
+/** Inert apart from the marker: no script, no event handler, no link. Its name does not contain the .html probe's name. */
+const UPLOAD_SVG = { name: "c4t-image-probe.svg", mimeType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="20"><text x="0" y="15" ' + UPLOAD_MARKER + '="1">c4t upload probe</text></svg>' };
 
 /** The forms on the page that are safe to probe (see the module comment for the rules). */
 async function inputForms(page, mode) {
@@ -168,19 +174,23 @@ async function inputLimits(page, forms) {
     return out;
 }
 
-/** The first link or source on the site's own origin that names the uploaded file (absolute), or "": a mailto: link echoing the probe's e-mail is not it. */
-async function uploadLink(page, origin) {
+/**
+ * The first link or source on the site's own origin that names the uploaded file in its address, or a link whose text names it (an app
+ * that stores uploads as <uuid>.html), absolute, or "": a mailto: link echoing the probe's e-mail is not it.
+ */
+async function uploadLink(page, origin, file) {
     return page.evaluate((a) => {
         for (const el of document.querySelectorAll("a[href],[src]")) {
             const v = el.href || el.src;
-            if (typeof v === "string" && v.indexOf(a.origin + "/") === 0 && v.indexOf(a.name) >= 0) return v;
+            if (typeof v !== "string" || v.indexOf(a.origin + "/") !== 0) continue;
+            if (v.indexOf(a.name) >= 0 || (el.tagName === "A" && (el.textContent || "").indexOf(a.file) >= 0)) return v;
         }
         return "";
-    }, { name: UPLOAD_NAME.replace(/\.html$/, ""), origin: origin });
+    }, { name: (file || UPLOAD_NAME).replace(/\.\w+$/, ""), file: file || UPLOAD_NAME, origin: origin });
 }
 
-/** Upload the probe file through the form (rule 4 of the module comment); returns [{ kind, severity, text }]. */
-async function inputUpload(page, url, form) {
+/** Upload the probe file (the SVG when svg is true) through the form (rule 4 of the module comment); returns [{ kind, severity, text }]. */
+async function inputUpload(page, url, form, svg) {
     const origin = new URL(url).origin;
     const out = [];
     let sent = 0;
@@ -196,6 +206,8 @@ async function inputUpload(page, url, form) {
     const f = page.locator("form").nth(form.index);
     const file = f.locator("input[type=file]").first();
     const accept = ((await file.getAttribute("accept")) || "").trim();
+    if (svg && !/image\/|\.(svg|png|jpe?g|gif|webp|avif|bmp|ico)\b/i.test(accept)) return out;
+    const probe = svg ? UPLOAD_SVG : { name: UPLOAD_NAME, mimeType: "text/html", body: "<p " + UPLOAD_MARKER + ">c4t upload probe</p>" };
     // Other fields get a plain valid value, so a required one does not stop the upload.
     const fields = f.locator(INPUT_TEXT_FIELDS);
     const n = Math.min(await fields.count(), 6);
@@ -203,7 +215,7 @@ async function inputUpload(page, url, form) {
         const type = await fields.nth(i).getAttribute("type");
         await fields.nth(i).fill(type === "email" ? "c4t-probe@example.test" : type === "url" ? "https://example.test/" : type === "tel" ? "5550100" : "C4T upload probe", { timeout: 5000 }).catch(() => undefined);
     }
-    await file.setInputFiles({ name: UPLOAD_NAME, mimeType: "text/html", buffer: Buffer.from("<p " + UPLOAD_MARKER + ">c4t upload probe</p>") }, { timeout: 5000 });
+    await file.setInputFiles({ name: probe.name, mimeType: probe.mimeType, buffer: Buffer.from(probe.body) }, { timeout: 5000 });
     page.on("response", onResponse);
     try {
         const btn = f.locator("button[type=submit],input[type=submit],button:not([type])").first();
@@ -217,21 +229,22 @@ async function inputUpload(page, url, form) {
     }
     if (!sent || refused) return out;
     // The page the form led to, else the form's page again (a list of uploads).
-    let href = await uploadLink(page, origin);
+    let href = await uploadLink(page, origin, probe.name);
     if (!href) {
         await page.goto(url, { waitUntil: "load", timeout: 30000 });
-        href = await uploadLink(page, origin);
+        href = await uploadLink(page, origin, probe.name);
     }
     if (!href) return out;
     // Only a file the site links back was taken: many apps answer a refused upload with 200 and an error on the form's page.
-    const takesHtml = !accept || accept.split(",").some((t) => /^(\.html?|text\/html|text\/\*|\*\/\*)$/i.test(t.trim()));
-    if (!takesHtml) out.push({ kind: "accept", severity: "low", text: "it accepted a file type the field says it does not take (an .html file; the field says “" + accept + "”)" });
+    const takes = !accept || accept.split(",").some((t) => (svg ? /^(\.svg|image\/svg\+xml|image\/\*|\*\/\*)$/i : /^(\.html?|text\/html|text\/\*|\*\/\*)$/i).test(t.trim()));
+    if (!takes) out.push({ kind: "accept", severity: "low", text: "it accepted a file type the field says it does not take (an ." + (svg ? "svg" : "html") + " file; the field says “" + accept + "”)" });
     const res = await page.request.get(href, { timeout: 15000 });
     const type = (res.headers()["content-type"] || "").toLowerCase();
     const disposition = (res.headers()["content-disposition"] || "").toLowerCase();
-    if (!res.ok() || new URL(res.url()).origin !== origin || type.indexOf("text/html") < 0 || disposition.indexOf("attachment") >= 0) return out;
+    const sandboxed = /\bsandbox\b/i.test(res.headers()["content-security-policy"] || "");
+    if (!res.ok() || new URL(res.url()).origin !== origin || type.indexOf(svg ? "image/svg+xml" : "text/html") < 0 || disposition.indexOf("attachment") >= 0 || sandboxed) return out;
     await page.goto(href, { waitUntil: "load", timeout: 30000 });
-    if (await page.locator("[" + UPLOAD_MARKER + "]").count()) out.push({ kind: "upload", severity: "high", text: new URL(href).pathname });
+    if (await page.locator("[" + UPLOAD_MARKER + "]").count()) out.push({ kind: svg ? "svg" : "upload", severity: "high", text: new URL(href).pathname });
     return out;
 }
 
@@ -280,7 +293,7 @@ async function inputAssert(page, mode) {
                     await page.waitForLoadState("load", { timeout: 10000 }).catch(() => undefined);
                     await page.waitForTimeout(400);
                     const state = await page.evaluate(() => ({
-                        markup: !!document.querySelector("[data-aitp-probe]"),
+                        markup: !!document.querySelector("[data-aitp-probe][onmouseover]"),
                         blank: ((document.body && document.body.innerText) || "").trim().length === 0,
                     }));
                     if (probe.id === "markup" && state.markup) note("markup", "high", form, probe, "");
@@ -297,10 +310,12 @@ async function inputAssert(page, mode) {
     }
     for (const form of forms) {
         if (!form.upload) continue;
-        try {
-            for (const u of await inputUpload(page, url, form)) note(u.kind, u.severity, form, { id: u.kind, words: "" }, u.text);
-        } catch (e) {
-            // An upload that could not be carried out (no submit, navigation timed out) says nothing about the app.
+        for (const svg of [false, true]) {
+            try {
+                for (const u of await inputUpload(page, url, form, svg)) note(u.kind, u.severity, form, { id: u.kind + (svg ? "-svg" : ""), words: "" }, u.text);
+            } catch (e) {
+                // An upload that could not be carried out (no submit, navigation timed out) says nothing about the app.
+            }
         }
     }
     if (found.length === 0) return;
@@ -309,6 +324,7 @@ async function inputAssert(page, mode) {
     const where = (f) => "the form with the “" + f.form.label + "” field";
     const lines = found.slice(0, 6).map((f) => {
         if (f.kind === "maxlength" || f.kind === "required" || f.kind === "type" || f.kind === "accept") return "- [" + f.severity + "] In " + where(f) + ", " + f.text;
+        if (f.kind === "svg") return "- [high] In " + where(f) + ", an uploaded SVG image is served back from your site as a document (" + f.text + "), where any script it holds would run in visitors’ browsers. Serve uploads as downloads or from a separate domain, or refuse SVG.";
         if (f.kind === "upload") return "- [high] In " + where(f) + ", an uploaded .html file is served back as a web page from your site (" + f.text + "), so an upload could run in visitors’ browsers. Serve uploads as downloads or from a separate domain.";
         if (f.kind === "markup") return "- [high] " + where(f) + " shows what you type as page markup instead of plain text (possible cross-site scripting)";
         if (f.kind === "server") return "- [high] " + where(f) + " makes the server fail (" + f.text + ") when " + f.probe.words;
@@ -345,9 +361,3 @@ export const INPUT_ADVICE =
     "Show what visitors type as text, never as HTML (escape it before putting it on the page). Validate and limit input on the server and handle empty, very long and unusual characters without crashing. Check the server log for the failing request. If a field has a size limit, enforce it on the server too and keep the page's maxlength correct; only mark a field required where the form really checks it (no novalidate). Serve uploaded files as downloads (Content-Disposition: attachment) or from a separate domain, and check their type on the server.";
 
 export const INPUT_BASIS = "form handles unusual input badly";
-
-/** Severity tag worst-first, e.g. "- [high] ..." -> "high". */
-export function worstInputTag(text: string): "high" | "medium" | "low" | undefined {
-    for (const s of ["high", "medium", "low"] as const) if (text.includes(`[${s}]`)) return s;
-    return undefined;
-}

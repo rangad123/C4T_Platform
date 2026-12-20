@@ -39,7 +39,6 @@ export const ONLY_A_PERSON_WORKFLOWS = "Only a person can confirm or reject a wo
 export const SAY_WHICH_WORKFLOW = "Say which version of the workflow you decide about: send the fingerprint of the workflow as you read it.";
 const WorkflowDecision = z.object({ status: z.enum(["confirmed", "rejected", "unverified"]), fingerprint: z.string().regex(/^[0-9a-f]{64}$/, "A workflow's fingerprint is 64 hexadecimal characters.").optional() }).strict();
 export const AGENT_PROJECTS_ONLY = "Application understanding is part of AI agent projects. Turn on the AI agent testing mode for this project to use it.";
-export const RULE_CHANGED = "This rule changed since you read it. Read it again, then confirm or reject it.";
 const SchemaName = z.object({ name: z.string().trim().regex(/^[\w][\w .()-]{0,199}$/, "Give the schema file a plain name (letters, digits, spaces, dots, dashes), without folders.") }).strict();
 const Label = z.object({ label: z.string().trim().min(1, "Give the version a label.").max(200, "A version label is at most 200 characters.") }).strict();
 const utf8 = new TextDecoder("utf-8", { fatal: true });

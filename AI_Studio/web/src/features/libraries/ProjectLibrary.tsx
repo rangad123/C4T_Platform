@@ -1,6 +1,6 @@
 import { Download, Library, RefreshCw, Upload } from "lucide-react";
 import { useState } from "react";
-import { ApiError, api } from "../../api";
+import { ApiError, api, apiErrorText } from "../../api";
 import { Badge, Button, Callout, EmptyState, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
 import { useFetch } from "../../lib/hooks";
 import { useHere } from "../auth/project-access";
@@ -11,7 +11,6 @@ import "./libraries.css";
 
 type Note = { tone: "success" | "danger" | "warning"; text: string; replace?: string } | null;
 const KINDS: ItemKind[] = ["steps", "element", "helper"];
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 /**
  * Test scripts → Reusable libraries: the organisation's library seen from one project. Add an item (the project gets its own copy),
@@ -37,7 +36,7 @@ export function ProjectLibrary({ id }: { id: string }) {
             await lib.reload();
         } catch (e) {
             const changed = e instanceof ApiError && e.status === 409 && (e.details as { changedHere?: boolean } | undefined)?.changedHere;
-            setNote({ tone: changed ? "warning" : "danger", text: message(e, failed), ...(changed ? { replace: key } : {}) });
+            setNote({ tone: changed ? "warning" : "danger", text: apiErrorText(e, failed), ...(changed ? { replace: key } : {}) });
         } finally {
             setBusy("");
         }

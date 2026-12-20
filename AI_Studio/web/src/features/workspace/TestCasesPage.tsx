@@ -6,7 +6,7 @@ import { TestCaseList } from "../manual/ManualCasesPage";
 const SCRIPT_LIST_PARAMS = ["start", "status", "git", "quality", "quarantine"];
 
 /**
- * The Test cases place: the project's written test cases in one list, filtered by type (round 38). The runnable tests are test
+ * The Test cases place: the project's written test cases in one list, filtered by type. The runnable tests are test
  * scripts and live on Test scripts. `?section=automated|manual` (the two sections of earlier versions) opens the list with that
  * type chosen; `?case=` opens one case. A link meant for the runnable tests' list goes on to Test scripts.
  */

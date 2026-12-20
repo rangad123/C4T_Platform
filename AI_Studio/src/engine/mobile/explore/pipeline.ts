@@ -30,8 +30,6 @@ export const NEEDS_MODEL = "Phone exploration needs the AI model. Set it up in S
 export const NO_ACCESS = "Phone exploration is not available on this server: it cannot reach a phone or emulator. Connect a runner on a computer with one (Settings, Runners), or install the Android tools here.";
 export const NO_PACKAGE = "Phone exploration needs the app's package name, for example com.example.shop. Add it under Settings, Mobile app.";
 
-const isPhoneIdea = (id: string) => /^M-\d+$/.test(id);
-
 export async function runMobileGeneration(ctx: EngineContext, req: GenerationRequest, sink: GenerationSink): Promise<GenerationSummary> {
     const summary: GenerationSummary = { model: null, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
     const appPackage = req.plan?.mobile?.appPackage ?? req.mobile?.appPackage;
@@ -42,7 +40,7 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
 
     let phone: PhonePlan;
     let stub: AppModel;
-    // Round 24 (RUN): the device this exploration used; the tests it writes run there (mobile/device/choose.ts), and the project keeps it.
+    // The device this exploration used; the tests it writes run there (mobile/device/choose.ts), and the project keeps it.
     let exploredOn: ExploredOn | undefined;
     const warnings: string[] = [];
 
@@ -130,10 +128,15 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
         try {
             // R24 (PLAN): paths as long and plans as large as the depth of the exploration allows (Quick 15, Standard 40, Thorough 80 ideas).
             const depth = found.coverage?.depth ?? req.mobile?.depth;
-            const { candidates, dropped } = buildCandidates(found, depth ? { maxPathEdges: depthLimits(depth).maxPathEdges } : DEFAULT_LIMITS);
-            const { chosen, usedModel, limitMessage } = await chooseIdeas(ctx, found, candidates, budget, phoneIdeaCap(depth, req.maxScenarios));
-            phone = buildPlan(found, chosen, dropped);
-            phone.quality = quality.plan(found, { appPackage });
+            // Tests start signed in, where a fresh start opened after the exploration signed in, only when the app's data survives to the test run:
+            // not after a clean start (data cleared before each test), an emulator the session booted clean, an app it removed again, or a farm.
+            const dataSurvives = session.appDataKept === true && !ctx.deviceFarm && t?.runsOn?.kind !== "emulator" && t?.runsOn?.kind !== "farm" && !t?.cleanStart;
+            const forTests = found.signedInStart && dataSurvives ? { ...found, start: found.signedInStart } : found;
+            const { candidates, dropped } = buildCandidates(forTests, depth ? { maxPathEdges: depthLimits(depth).maxPathEdges } : DEFAULT_LIMITS);
+            const { chosen, usedModel, limitMessage } = await chooseIdeas(ctx, forTests, candidates, budget, phoneIdeaCap(depth, req.maxScenarios));
+            phone = buildPlan(forTests, chosen, dropped);
+            phone.quality = quality.plan(forTests, { appPackage });
+            if (forTests !== found) warnings.push("The tests start signed in, on the screen the app opened on after the exploration signed in. On a phone where the app is not signed in, sign in to it by hand before running them.");
             warnings.push(...qualityWarnings(phone.quality));
             if (limitMessage) warnings.push(`${limitMessage} The test ideas have standard names.`);
             else if (!usedModel && candidates.length > 0) warnings.push("The AI's wording of the test ideas could not be used, so they have standard names.");
@@ -258,8 +261,6 @@ export async function runMobileGeneration(ctx: EngineContext, req: GenerationReq
     ctx.emit({ stage: "orchestration", kind: "job_summary", message: `${summary.testsGenerated} phone tests generated, ${summary.testsValidated} validated, ${summary.testsNeedingReview} need review, ${summary.testsFailedValidation} failed validation` });
     return summary;
 }
-
-export { isPhoneIdea };
 
 /**
  * The coverage of a map exploration in one sentence for the plan: "Explored 142 screens in 31 activities (the phone lists 40 for the app),

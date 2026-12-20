@@ -257,6 +257,21 @@ describe("analysing again", () => {
         expect(llm.prompts).toHaveLength(1);
         expect((await intel.sources(PID)).find((s) => s.kind === "requirements")!.status).toBe("processed");
     });
+
+    it("a requirements part that fails keeps the other parts' new rules and the last reading's rules of its own (bench-seeded-1)", async () => {
+        // 45 requirements: the first 40 are read in one part, the last 5 in another.
+        const reqs = (n: (i: number) => number, fail = "") =>
+            Array.from({ length: 45 }, (_, i) => ({ ref: `REQ-${i + 1}`, title: "Cart size", description: `${i === 44 ? fail : ""}A cart ${i + 1} must hold at most ${n(i)} lines.`, acceptanceCriteria: "" }));
+        await analysis.run(PID, inputs({ requirements: reqs(() => 50) }), { llm: scripted() });
+        const r = await analysis.run(PID, inputs({ requirements: reqs((i) => (i === 0 ? 60 : 50), "FAILNOW ") }), { llm: scripted() });
+        expect(r.failed).toEqual([{ kind: "requirements", ref: expect.any(String), error: expect.stringMatching(/^Reading part 2 of 2 with AI failed: The provider did not answer\. What the other parts state is kept\.$/) }]);
+        const rules = (await intel.rules(PID)).filter((x) => x.sourceType === "requirement");
+        // The changed requirement of the part that was read has its new rule; those of the failed part keep theirs, not marked.
+        expect(rules.map((x) => x.expected)).toContain("A cart 1 must hold at most 60 lines.");
+        expect(rules.filter((x) => /A cart (4[1-5]) must/.test(x.expected))).toHaveLength(5);
+        expect(rules.filter((x) => x.evidenceGone && /A cart (4[1-5]) must/.test(x.expected))).toEqual([]);
+        expect((await intel.sources(PID)).find((s) => s.kind === "requirements")!.status).toBe("failed");
+    });
 });
 
 describe("without an AI key", () => {
@@ -420,17 +435,25 @@ describe("gathering a project's inputs", () => {
             expect(expectations).not.toContain("receipt");
             expect(expectations).not.toContain("lock after 3 failed");
             expect(expectations).not.toContain("sunflower99");
+            // oracles-6: the AI's cases stay the AI's when their requirement is deleted or the generated link removed.
+            const [genA, genB] = new ManualCaseStore(p.db).addGenerated("gp", [ManualCaseInputSchema.parse({ title: "AI case A", steps: [{ action: "Add 51 lines", expected: "Refused with 'Cart full (max 50)'" }] }), ManualCaseInputSchema.parse({ title: "AI case B", steps: [{ action: "Sign in", expected: "The dashboard opens." }] })]).created;
+            const [cartSize, signIn] = await reqs.list("gp");
+            await reqs.link("gp", cartSize!.id, { automated: [], manual: [genA!.id] }, "generated");
+            await reqs.link("gp", signIn!.id, { automated: [], manual: [genB!.id] }, "generated");
+            await reqs.remove("gp", cartSize!.id);
+            await reqs.unlink("gp", signIn!.id, genB!.id);
+            expect((await gatherAnalysisInputs(p, "gp", { fetchText: async () => JSON.stringify(OPENAPI) })).tests.cases.map((c) => c.title)).toEqual(["Checkout"]);
         } finally {
             p.db.close();
         }
     }, 60_000);
 
     it("refuses an OpenAPI document over the size cap with a sentence", async () => {
-        const { fetchOpenApiText, OPENAPI_LIMITS } = await import("../../../src/platform/knowledge/app-analysis.js");
+        const { fetchOpenApi, OPENAPI_LIMITS } = await import("../../../src/platform/knowledge/app-analysis.js");
         const big = (async () => new Response("x".repeat(OPENAPI_LIMITS.bytes + 1))) as unknown as typeof fetch;
-        await expect(fetchOpenApiText("https://shop.test/openapi.json", big)).rejects.toThrow(/larger than 2 MB/);
+        await expect(fetchOpenApi("https://shop.test/openapi.json", big)).rejects.toThrow(/larger than 2 MB/);
         const missing = (async () => new Response("no", { status: 404 })) as unknown as typeof fetch;
-        await expect(fetchOpenApiText("https://shop.test/openapi.json", missing)).rejects.toThrow(/answered 404/);
+        await expect(fetchOpenApi("https://shop.test/openapi.json", missing)).rejects.toThrow(/answered 404/);
     });
 });
 

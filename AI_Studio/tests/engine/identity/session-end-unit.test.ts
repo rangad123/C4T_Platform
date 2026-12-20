@@ -27,6 +27,8 @@ describe("session end on sign-out", () => {
         expect(spec!.title).toBe("“ana” account: the session ends on sign-out");
         expect(spec).toMatchObject({ kind: "web", type: "security", category: "Access control", priority: "high", source: { origin: "access-check" } });
         expect(cfg(spec!)).toEqual({ sessionEnd: true, as: "ana", signOut: { api: "/api/logout" }, api: true, path: "/api/me", sev: "high" });
+        // It claims only what its check reads: cookie flags are the security checks' (security/checks.ts), not this test's.
+        expect([spec!.description, ...spec!.expectedResults].join(" ")).not.toMatch(/HttpOnly|Secure/);
     });
 
     it("without a documented endpoint, uses a sign-out control and a page only the account reached", () => {
@@ -54,9 +56,9 @@ describe("session end on sign-out", () => {
         setAccounts(["ana"]);
         const spec = JSON.stringify({ sessionEnd: true, as: "ana", signOut: { api: "/api/logout" }, api: true, path: "/api/me", sev: "high" });
         const answer = (c: { who: string }) => (c.who === "anonymous" ? { status: 401, body: "{}" } : { status: 200, body: "{}" });
-        const sid = (value: string) => ({ name: "sid", value, domain: "app.test", path: "/" });
+        const sid = (value: string) => ({ name: "sid", value, domain: "app.test", path: "/", httpOnly: true });
         const theme = { name: "theme", value: "dark", domain: "app.test", path: "/" };
-        const run = (cookies: (who: string) => Array<ReturnType<typeof sid>>) => accessHelper.accessAssert(fakeBrowser({ answer, cookies }).page, "http://app.test", spec).then(() => undefined, (e: Error) => e.message);
+        const run = (cookies: (who: string) => Array<{ name: string; value: string; domain: string; path: string; httpOnly?: boolean }>) => accessHelper.accessAssert(fakeBrowser({ answer, cookies }).page, "http://app.test", spec).then(() => undefined, (e: Error) => e.message);
 
         const kept = await run(() => [sid("planted-123"), theme]);
         expect(kept).toBe("Access control check failed: 1 session id is kept at sign-in\n- [medium] Signing in as “ana” kept the session cookie “sid” the browser had before signing in, so someone who plants a session id in a visitor's browser may use that session once the visitor signs in (session fixation): check that signing in issues a new session id");
@@ -66,7 +68,7 @@ describe("session end on sign-out", () => {
         expect(both).toMatch(/^Access control check failed: 2 session problems\n- \[high\] After the “ana” account signed out[^\n]*\nRequest: GET \/api\/me -> HTTP 200\n- \[medium\] Signing in as “ana” kept the session cookie “sid”[^\n]*$/);
         // a new id at sign-in, a separate signed-in cookie next to an old one, or no session cookie at all: nothing to report
         expect(await run((who) => [sid(who === "anonymous" ? "a-1" : "b-2"), theme])).toBeUndefined();
-        expect(await run((who) => [sid("a-1"), ...(who === "anonymous" ? [] : [{ name: "auth_token", value: "t", domain: "app.test", path: "/" }])])).toBeUndefined();
+        expect(await run((who) => [sid("a-1"), ...(who === "anonymous" ? [] : [{ name: "auth_token", value: "t", domain: "app.test", path: "/", httpOnly: true }])])).toBeUndefined();
         expect(await run(() => [theme])).toBeUndefined();
     });
 

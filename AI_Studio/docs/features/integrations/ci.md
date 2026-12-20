@@ -12,6 +12,11 @@ npm run ai-test -- run --specs tests/ai-tests.json --url http://localhost:3000 -
 Also available as the `ai-test` bin (`node bin/ai-test.mjs …`). `ai-test --help`, `ai-test run --help` and
 `ai-test export --help` list every flag.
 
+**Which gate to use.** `ai-test` is not published as a package: it runs from a checkout of the platform's source, for teams
+that run the platform themselves. For the hosted platform, the supported way to gate a pipeline is the step shown with a
+deploy token (Runs → After a deploy, [healing-and-triggers.md](../runs/healing-and-triggers.md)): it starts the run after
+the release and fails the step unless the run passed.
+
 ## What it does for you
 
 The usual setup is **replay mode**: you export your project's saved tests once (`ai-test export`, or Tests → ⋯ More actions →
@@ -36,6 +41,9 @@ With `--server` and neither `--specs` nor `--analyze`, the command re-runs the e
 * Reusing a project **adds only the tests it does not have yet** (matched by test id such as `WEB-001`); tests that already exist are
   re-run but **not updated** if the file changed. To pick up edited tests, use a new project name or edit them in the platform.
 * Only one run can be active per project at a time (the platform's existing rule).
+* `--url` is the address of that run only: the project's saved address, which schedules, deploy triggers and re-runs use,
+  stays. A project that has no address yet takes it. With `--analyze` it is different: exploring `--url` makes it the project's
+  address.
 * The remote command uses `POST /api/projects/:id/specs` (`validate: false`) followed by `POST /api/projects/:id/validation`
   (added for this feature: re-run every runnable test of a project, optionally with an address, credentials and API address).
   Mobile tests need an emulator and are left alone.
@@ -45,15 +53,22 @@ With `--server` and neither `--specs` nor `--analyze`, the command re-runs the e
 | Exit code | Meaning |
 | ---: | --- |
 | `0` | The gate passed. |
-| `1` | The gate failed: a finding at or above `--fail-on`, or (unless disabled) a test that could not be validated. |
+| `1` | The gate failed: a finding at or above `--fail-on`, or (unless disabled) a test that could not be validated or was held because a shared part it uses changed. |
 | `2` | Usage or infrastructure error: bad flags, a missing environment variable, an unreadable or invalid specs file, server unreachable, wrong API key, the run failed or timed out, or nothing could be run. |
 
 * `--fail-on <critical|high|medium|low|any|none>` (default `high`) — findings at that severity **or higher** fail the gate. `any`
   fails on every finding, `none` never fails on findings.
 * `--fail-on-failed-validation` (default **on**; turn off with `--no-fail-on-failed-validation`) — a test that could not be made
   to pass (the page changed, a button is gone, …) fails the gate, because the pipeline can no longer vouch for that behaviour.
-* Tests that were **not run** (for example mobile tests without an emulator) never fail the gate, but a run in which *nothing* ran
-  is an error (exit 2), not a pass.
+* Tests that were **not run** (for example mobile tests without an emulator, or a first draft waiting for approval) do not fail
+  the gate, but a run in which *nothing* ran is an error (exit 2), not a pass. Only this run's results are reported: a test the
+  run left out (waiting for approval, held because a shared part it uses changed, or a kind this command does not run) is
+  reported as not run, with why, never with the result of an earlier run.
+* A test **held because a shared part it uses changed after approval** fails the gate (unless `--no-fail-on-failed-validation`):
+  the run did not check it, so the pipeline cannot vouch for it. Approve it again to run it.
+* While it waits for the run, a status read that fails for a moment (the platform restarting, a proxy answering 5xx or 429, the
+  network) is asked again for up to 2 minutes. When the command ends before the run does (it gave up, `--timeout`, or the pipeline
+  cancelled it: SIGTERM or Ctrl-C), it stops the run on the platform first, so the next pipeline run is not refused with 409.
 * Findings come from the platform's own deterministic rules (see the severity rules in the user guide): authentication not enforced
   is critical, server errors high (critical on a critical journey), accessibility violations by their impact, visual changes low, and
   the security-header and page-health checks by the severity each problem carries.
@@ -96,7 +111,7 @@ All optional. Parent folders are created.
 
 | Flag | Output |
 | --- | --- |
-| `--junit <file>` | JUnit XML, the same writer as the platform's `/api/projects/:id/junit`. Findings are failures of type `application-finding`; broken tests `test-failure`; never-run tests `<skipped/>`. |
+| `--junit <file>` | JUnit XML, the same writer as the platform's `/api/projects/:id/junit`. It follows the gate: findings at or above `--fail-on` are failures of type `application-finding`, findings below it are passing cases with the finding in `<system-out>`; broken tests and held tests are `test-failure`; other never-run tests `<skipped/>`. |
 | `--json <file>` | The versioned machine-readable report (below). |
 | `--sarif <file>` | SARIF 2.1.0 with **one result per finding** (see below). |
 | `--html <file>` | One self-contained page (no scripts, nothing fetched, screenshots embedded, light/dark). |
@@ -156,11 +171,6 @@ across more than 100 comments), so a busy pull request does not fill with report
 * **It never fails the pipeline.** A token without permission (give the job `pull-requests: write`; pull requests from forks get a
   read-only token) or a network problem is a warning on stderr; the exit code still reflects the gate only.
 
-## GitHub Actions
-
-See [`.github/workflows/ai-tests.example.yml`](../../.github/workflows/ai-tests.example.yml): replay-mode gate, artifact upload,
-SARIF upload to code scanning, JUnit check, sticky PR comment, step summary.
-
 ## GitLab CI
 
 Pull request comments are GitHub-only; everything else works. JUnit appears in the merge request's test tab.
@@ -172,7 +182,7 @@ ai-tests:
     APP_USER: $AI_TEST_USER                              # CI/CD variables (masked)
     APP_PASS: $AI_TEST_PASSWORD
   before_script:
-    - git clone --depth 1 https://example.com/your-org/ai-testing-platform.git
+    - git clone --depth 1 "$PLATFORM_SOURCE" ai-testing-platform   # your checkout of the platform's source
     - (cd ai-testing-platform && npm ci)
     # start your application in the background here, e.g.  - npm ci && npm start &  - npx wait-on http://127.0.0.1:3000
   script:
@@ -232,8 +242,8 @@ Writes `{ "specs": [...] }`, the same file as Tests → More actions → Export�
 
 * **Not verified on GitHub Actions, GitLab or Jenkins.** Those could not be run in the environment this was built in. What *was*
   verified: the command itself (real child processes, real exit codes, real Playwright runs against the sample apps), the GitHub
-  comment code against a local mock that implements the documented comment endpoints, SARIF structure, and the workflow YAML only by
-  reading it. Expect to adjust the example to your setup on first use.
+  comment code against a local mock that implements the documented comment endpoints, SARIF structure, and the examples above only by
+  reading them. Expect to adjust an example to your setup on first use.
 * Replay runs the tests exactly as saved. If your application's text or layout changed on purpose, update the saved tests (re-export
   from the platform after it repaired them, or edit the file) — a changed page legitimately fails the gate until you do.
 * Replay never calls an AI, so there is no automatic repair of a broken test: it is reported as "could not be validated".

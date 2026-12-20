@@ -54,6 +54,7 @@ const Shape = z.object({
         uniqueScenarios: Count,
         unexplored: z.array(z.object({ objectiveId: Text, kind: z.enum(OBJECTIVE_KINDS), source: Text, priority: z.number().int(), reason: Text, status: Text })).max(LIST_MAX),
         unexploredMore: Count,
+        // No objective id: an older runner's note for the whole session ("history back not covered", before owner decision 50).
         notRun: z.array(z.object({ objectiveId: Text.optional(), operator: Text, reason: Text })).max(LIST_MAX),
         notRunMore: Count,
     }),

@@ -111,7 +111,7 @@ export async function splitCustom(repo: Repo, projectId: string, ids: readonly s
 
 const refused = (testId: string, message: string): ScriptRun => ({ testId, status: "error", durationMs: 0, error: message, failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
 
-class CustomPolicyExecutor implements ScriptExecutor {
+export class CustomPolicyExecutor implements ScriptExecutor {
     constructor(
         private readonly inner: ScriptExecutor,
         private readonly hostAllowed: boolean,
@@ -122,6 +122,9 @@ class CustomPolicyExecutor implements ScriptExecutor {
     }
     get remote(): boolean | undefined {
         return this.inner.remote;
+    }
+    get keepsLanes(): boolean | undefined {
+        return this.inner.keepsLanes;
     }
 
     async execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
@@ -138,11 +141,6 @@ class CustomPolicyExecutor implements ScriptExecutor {
         }
         return out;
     }
-}
-
-/** The executor with the run policy applied. Returns `inner` itself when `needed` is false (no code test in the run). */
-export function withCustomPolicy(inner: ScriptExecutor, hostAllowed: boolean, needed: boolean): ScriptExecutor {
-    return needed ? new CustomPolicyExecutor(inner, hostAllowed) : inner;
 }
 
 /** The plain sentence for a run that left code tests out because they may not run (undefined when none were left out). */

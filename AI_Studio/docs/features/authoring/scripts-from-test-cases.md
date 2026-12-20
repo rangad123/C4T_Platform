@@ -23,7 +23,7 @@ work the same way.
 
 What the AI writes follows the project's platform.
 
-* **Web** (and a project made before round 37 with both web and a phone app): the script is built exactly as **Test scripts, New test
+* **Web** (and an older project that has both web and a phone app): the script is built exactly as **Test scripts, New test
   script, Describe it** builds a test, by the same code (`plainStarter` in `src/platform/authoring/routes.ts`). The case's title, steps
   and expected results become the description (with its test data as `Test data: Kind: field = value` lines, so the script uses
   those exact values); the AI does the steps in a real browser on the application, signs in with the

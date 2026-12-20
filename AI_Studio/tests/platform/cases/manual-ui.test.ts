@@ -203,7 +203,9 @@ describe("Releases tab", () => {
         await dialog.getByRole("button", { name: "Approve anyway" }).click();
         await pwExpect(dialog.getByText("Explain in at least 10 characters")).toBeVisible();
         await shot("signoff-dialog");
+        // Escape after typing asks first (owner decision 36), and Discard closes both.
         await page.keyboard.press("Escape");
+        await page.getByRole("dialog", { name: "Discard what you typed?" }).getByRole("button", { name: "Discard" }).click();
         await pwExpect(dialog).toHaveCount(0);
         expect((await api("GET", `/api/projects/${shop.projectId}/releases/${releaseId}`)).body.audit).toEqual([]);
     });

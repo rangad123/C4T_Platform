@@ -16,6 +16,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { cleanReplayPlan, signupPathOf } from "../../engine/explore/clean-account.js";
 import { dedupe } from "../../engine/findings/dedupe.js";
+import { runTagOf } from "../../engine/cleanup/helper.js";
+import { makeRunTag } from "../../engine/testdata/generate.js";
 import { attemptIndependence, attemptsSetting, carriedOver, resetHookProblem, verdictOf, withinBudget, VERIFY_BUDGET, type AttemptAccount, type BudgetRun, type Verdict, type VerifyBudget } from "../../engine/findings/reproduce.js";
 import { confidenceScore, severityOf } from "../../engine/findings/score.js";
 import { concurrencyAllowed, riskyGateFor } from "../../engine/api/concurrency.js";
@@ -40,7 +42,8 @@ import { responseBodiesInTrace, secretsInTrace } from "../../engine/evidence/tra
 import type { Attempt } from "../../engine/findings/view.js";
 import { getAdapter, hasAdapter, renderWithAdapter, type ExecutionBatch, type ExecutionEnv, type ExecutionOptions } from "../../engine/frameworks/index.js";
 import type { RenderContext } from "../../engine/generators/types.js";
-import { parseEvidence, type Evidence } from "../../engine/evidence/model.js";
+import { savedSignInRanOut } from "../../engine/auth/captcha-run.js";
+import { hostOf, parseEvidence, stepRequests, type Evidence } from "../../engine/evidence/model.js";
 import { roleLane } from "../../engine/validation/lanes.js";
 import { attemptNote, parseAttemptNote, type RunEnv, type ScriptRun } from "../../engine/validation/runner.js";
 import { testStepFault } from "../../engine/validation/test-fault.js";
@@ -51,7 +54,6 @@ import { maskText, maskValue } from "../secrets/redact-text.js";
 import { tryExpandBlocks } from "../../engine/blocks/expand.js";
 import { localExecutor } from "../../engine/frameworks/index.js";
 import { tryResolveSpecRefs } from "../../engine/locators/refs.js";
-import { getAgentServices } from "../runners/agent-services.js";
 import { blocksFor } from "../authoring/block-store.js";
 import type { Platform } from "../bootstrap.js";
 import { CANDIDATE_FINDINGS_LIST_MAX, CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
@@ -61,7 +63,7 @@ import { DEFAULT_JOB_OPTIONS, type JobRow } from "../repo.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { ResetHookStore, sendResetRequest, testFilesFor } from "../environments/test-data-reset-store.js";
 import { ReviewStore } from "../reviews/store.js";
-import { attemptOf, executionFinding, fromCandidate, withStepRequests, type TestOf } from "./adapters.js";
+import { attemptOf, executionFinding, fromCandidate, type TestOf } from "./adapters.js";
 import { citedRequirements, cutByMaxlength, fieldLimits, judgePageCheck, judgeRepeatRefusal, ownCheckFault, writtenExpectation } from "../../engine/findings/expectation.js";
 import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import { ANALYSIS_BLAMES_TEST } from "../../engine/validation/repair.js";
@@ -73,6 +75,8 @@ export interface VerifyTest extends TestOf {
     framework: string;
     /** Why its run left it as it is (validation's reason): a failure analysis that blamed the test keeps the finding from confirming. */
     validationReason?: string | null;
+    /** It passed before (validated, or a passed run): a page it opens that now answers 404 is the application's regression. */
+    validated?: boolean;
 }
 
 /** One attempt's evidence package (plan V1), every text masked; artifact ids name the stored screenshot and trace. */
@@ -210,7 +214,7 @@ export async function keepRootCauses(d: Pick<VerifyDeps, "store" | "projectId" |
         for (const members of groups.values()) {
             const views = members.map((r) => {
                 const t = r.testId ? d.testOf(r.testId) : undefined;
-                return fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta } : undefined);
+                return fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta, reason: t.validationReason } : undefined);
             });
             const rc = await rootCauseWith(src, views, d.llm).catch(() => undefined);
             if (rc) await d.store.setRootCause(d.projectId, members.map((m) => m.id), rc);
@@ -240,7 +244,7 @@ async function confirmAndGroup(d: VerifyDeps, out: VerifyResult): Promise<void> 
         const t = r.testId ? d.testOf(r.testId) : undefined;
         // A confirmed finding carries its severity (V10: it was null on every one), from the same rules the card shows, scored again on
         // each confirmation (a reopened finding's new attempts can show a 5xx); no person sets it.
-        const severity = severityOf(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta } : undefined)).severity;
+        const severity = severityOf(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta, reason: t.validationReason } : undefined)).severity;
         await d.store.transition(d.projectId, v.id, { to: "confirmed", by: "engine", reason: `Confirmed at high confidence. ${v.reason}`, set: { severity } });
     }
     await groupDuplicates(d);
@@ -264,7 +268,7 @@ export async function groupDuplicates(d: Pick<VerifyDeps, "store" | "projectId" 
         }
         const views = all.map((r) => {
             const t = r.testId ? d.testOf(r.testId) : undefined;
-            return fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta } : undefined);
+            return fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.meta, reason: t.validationReason } : undefined);
         });
         const groupOf = new Map(all.map((r) => [r.id, r.groupId]));
         for (const g of dedupe(views, apart)) {
@@ -306,8 +310,11 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
     const script = renderWithAdapter(spec, adapterId, d.render);
     // A visual check compares against its approved baseline: without it the replay fails on a missing snapshot, not on the page.
     const baselines = d.baselines?.(test) ?? [];
-    const run = (n: number) =>
-        d.execute(adapterId, { scratchDir: d.scratchDir, scripts: [{ testId: spec.testId, filename: script.filename, content: script.content, ...(baselines.length ? { baselines } : {}) }] }, { run: d.env }, {
+    // A test that makes records types a run tag of its own in each attempt: the stored one is the writer's, and one shared tag would meet
+    // "already exists" from the attempt before it.
+    const tagged = Boolean(runTagOf(spec));
+    const run = (n: number, s: { filename: string; content: string } = script) =>
+        d.execute(adapterId, { scratchDir: d.scratchDir, scripts: [{ testId: spec.testId, filename: s.filename, content: s.content, ...(baselines.length ? { baselines } : {}) }] }, { run: d.env }, {
             workers: 1,
             signal,
             attempts: n,
@@ -315,12 +322,14 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
             ...(plan.register ? { freshAccount: { signupPath: plan.signupPath, ...(d.loginPath ? { loginPath: d.loginPath } : {}) } } : {}),
         });
     let runs: ScriptRun[] = [];
-    if (reset) {
+    if (reset || tagged) {
         // Q5: the application is reset before each attempt, so a test that changes data starts every attempt from the same data (V10 R3).
         for (let i = 1; i <= attempts; i++) {
-            const sent = await reset.send(signal);
-            if (!sent.ok) throw new Error(`the application could not be reset before attempt ${i} (${sent.message})`);
-            const one = await run(1);
+            if (reset) {
+                const sent = await reset.send(signal);
+                if (!sent.ok) throw new Error(`the application could not be reset before attempt ${i} (${sent.message})`);
+            }
+            const one = await run(1, tagged ? renderWithAdapter(spec, adapterId, { ...d.render, runTag: makeRunTag() }) : script);
             const note = parseAttemptNote(one[0]?.notes?.[0]);
             runs.push(...one.map((x) => ({ ...x, notes: [attemptNote(i, attempts, note?.clean !== undefined ? { clean: note.clean, note: note.note } : undefined), ...(x.notes ?? []).slice(1)] })));
         }
@@ -338,7 +347,7 @@ export async function attemptsOn(d: Omit<VerifyDeps, "findings">, f: CandidateFi
         runs.map(async (x) => {
             const file = x.artifacts.find((a) => a.kind === "evidence");
             const ev = file ? parseEvidence(await fs.readFile(file.path, "utf8").catch(() => ""), secrets) : undefined;
-            const a = withStepRequests(attemptOf(x, spec), ev);
+            const a = attemptOf(x, spec, ev, hostOf(d.env.apiBaseUrl));
             const who = parseAttemptNote(x.notes?.[0])?.note;
             return who ? { ...a, account: who } : a;
         }),
@@ -389,7 +398,7 @@ async function judgeScreensAgain(d: Omit<VerifyDeps, "findings">, runs: ScriptRu
  * replay cannot reproduce it (two alike are needed), three re-send the load, and the Performance outcome reads the run's metrics, not the
  * finding. Each stays a candidate and is still grouped with its duplicates.
  */
-export function notReplayed(f: Pick<CandidateFindingRecord, "finding">, test: VerifyTest | undefined): string | undefined {
+export function notReplayed(f: Pick<CandidateFindingRecord, "finding">, test: Pick<TestOf, "spec" | "meta"> | undefined): string | undefined {
     const seen = f.finding.observed ?? "";
     if (seen.includes(A11Y_FAILURE_PREFIX)) return "an accessibility rule result is a fact";
     const area = test && seen.includes(SECURITY_FAILURE_PREFIX) ? areaOf({ generationMeta: test.meta ?? null, spec: test.spec }) : undefined;
@@ -404,7 +413,7 @@ export function notReplayed(f: Pick<CandidateFindingRecord, "finding">, test: Ve
  */
 export function judgeAttempts(f: CandidateFindingRecord, test: VerifyTest, tried: readonly Attempt[], account: AttemptAccount, requirements?: ReadonlyMap<string, string>, cut?: string): { tried: Attempt[]; view: ReturnType<typeof fromCandidate>; verdict: Verdict } {
     // A check no page could pass, or a page the application does not have, is the test's own step (findings/expectation.ts).
-    const own = ownCheckFault(test.spec, tried);
+    const own = ownCheckFault(test.spec, tried, { validated: test.validated === true });
     const judged = own ? tried.map((a) => (a.outcome === "failed" ? { ...a, stepFault: a.stepFault ?? own } : a)) : [...tried];
     const view = judgedView(fromCandidate(f, test, judged), f, test, judged, requirements);
     let verdict = verdictOf(view.view, judged, account);
@@ -519,7 +528,7 @@ const BODIES_MAX = 5;
 const BODY_MAX_BYTES = 8 * 1024;
 
 /**
- * The response bodies of the failing step's requests (the attempt's own requests, adapters.ts withStepRequests), read from its trace,
+ * The response bodies of the failing step's requests (the attempt's own requests, adapters.ts attemptOf), read from its trace,
  * which is scrubbed of the run's secrets before it reaches here (trace-scrub.ts). Each body is masked again with the run's secrets, the
  * values the trace itself marks secret (cookies, secret-named JSON keys and headers: secretsInTrace) and the shared redaction (e-mails,
  * phones, cards, credentials after a key word), then cut to 8 KB; masked first, so a cut never halves a secret.
@@ -552,13 +561,14 @@ async function bodiesOf(tracePath: string, wanted: Attempt["requests"], secrets:
  */
 export async function harvestExecutionFindings(
     store: CandidateFindingStore,
-    x: { projectId: string; jobId: string | null; failed: ReadonlyArray<{ test: VerifyTest; run: ScriptRun }> },
+    x: { projectId: string; jobId: string | null; failed: ReadonlyArray<{ test: VerifyTest; run: ScriptRun; requests?: Attempt["requests"]; signedOut?: boolean }> },
 ): Promise<CandidateFindingRecord[]> {
     const out: CandidateFindingRecord[] = [];
-    for (const { test, run } of x.failed) {
-        if (run.status === "passed" || run.status === "skipped") continue;
+    for (const { test, run, requests, signedOut } of x.failed) {
+        // The saved sign-in ran out during the run (auth/captcha-run.ts): nothing about the application.
+        if (run.status === "passed" || run.status === "skipped" || signedOut) continue;
         const step = run.failedStepIndex >= 0 ? test.spec.steps[run.failedStepIndex] : undefined;
-        if (testStepFault(run, step)) continue;
+        if (testStepFault(run, step, requests)) continue;
         const finding = executionFinding(test, run);
         out.push((await store.upsert({ projectId: x.projectId, jobId: x.jobId, testId: test.id, finding })).finding);
     }
@@ -575,10 +585,10 @@ export function modelFacts(model: unknown): { signupPath?: string; loginPath?: s
 
 /**
  * After a job (schedule-services.ts onJobFinished, when VERIFY_FINDINGS is on): an exploration's new candidate findings, and a run's
- * failed tests (written as findings first), are verified on this machine. A project whose tests run on a runner gets a verification job
- * instead (mode "verify", job-runner.ts): a runner task belongs to a live job, and this one has ended. That job calls this again with its
- * executor (`execute`, the runner's attempts through hook H1) and `harvested`, the failed tests being findings already.
- * Undefined when there is nothing to do.
+ * failed tests (written as findings first), are verified by a verification job (mode "verify", job-runner.ts), on the project's runner or
+ * on the platform as its tests run. A job of its own, because repo.ts claimNextJob keeps it apart from the project's other jobs: attempts
+ * beside the next run would reset that run's data, and read what it changed. That job calls this again with its executor (`execute`) and
+ * `harvested`, the failed tests being findings already. Undefined when there is nothing to do.
  */
 export async function verifyAfterJob(p: Platform, job: JobRow, o: VerifyAfterOptions = {}): Promise<(VerifyResult & { queuedJobId?: string }) | undefined> {
     // One verification of a project at a time: two runs that finish close together would each pick up the same waiting finding, and the
@@ -611,6 +621,8 @@ type VerifyAfterOptions = {
     llm?: LlmClient;
     /** `execute` starts the scripts signed in with the project's saved sign-in (VerifyDeps.savedSignIn). */
     savedSignIn?: boolean;
+    /** Verify in this process, now, instead of queuing a verification job: the benchmark, which waits for the result. */
+    inProcess?: boolean;
 };
 
 async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions): Promise<(VerifyResult & { queuedJobId?: string }) | undefined> {
@@ -641,24 +653,24 @@ async function verifyAfterJobNow(p: Platform, job: JobRow, o: VerifyAfterOptions
     const older = (await store.waiting(job.projectId, CANDIDATE_FINDINGS_LIST_MAX)).filter((f) => replayed(f) && !own.some((x) => x.id === f.id));
     const findings = [...own, ...older];
     if (findings.length === 0) return undefined;
-    if (!o.execute && getAgentServices(p).routesToAgent(job.projectId)) {
+    if (!o.execute && !o.inProcess) {
         const cap = Math.max(0, Math.floor((o.budget ?? VERIFY_BUDGET).findingsPerRun));
         const batch = findings.slice(0, cap);
         const n = `${batch.length} finding${batch.length === 1 ? "" : "s"}`;
         if (findings.length > cap) await noteNotVerified(store, job.projectId, findings.slice(cap), `The verification budget of ${cap} finding${cap === 1 ? "" : "s"} per run was used.`);
         try {
-            // The run's starter's runner does the attempts, as it ran the run (agent-services.ts assertJobAllowed picks it).
+            // The run's starter's runner does the attempts, as it ran the run (agent-services.ts assertJobAllowed picks it), or the platform.
             const testIds = [...new Set(batch.map((f) => f.testId!))];
             const queued = await p.repo.createJob(job.projectId, job.applicationId, { ...DEFAULT_JOB_OPTIONS, mode: "verify", verifyJobId: job.id, testIds, ...(job.options.startedBy ? { startedBy: job.options.startedBy } : {}) });
-            emit(`${n} will be verified on the runner (verification run ${queued.id.slice(0, 8)}).`);
+            emit(`${n} will be verified in verification run ${queued.id.slice(0, 8)}.`);
             return { verified: [], skipped: [], queuedJobId: queued.id };
         } catch (e) {
             const why = redactText(e instanceof Error ? e.message : String(e), 400);
-            emit(`${n} wait${batch.length === 1 ? "s" : ""} for verification: the verification run on the runner could not start. ${why}`, "warn");
+            emit(`${n} wait${batch.length === 1 ? "s" : ""} for verification: the verification run could not start. ${why}`, "warn");
             return { verified: [], skipped: batch.map((f) => ({ id: f.id, why })) };
         }
     }
-    // On this machine the attempts get the run's saved sign-in and test mailbox, as its tests did (a verification job's executor has them).
+    // In this process (the benchmark) the attempts get the run's saved sign-in and test mailbox, as its tests did (a verification job's executor has them).
     let execute = o.execute;
     let savedSignIn = o.savedSignIn === true;
     if (!execute) {
@@ -727,7 +739,9 @@ function testsOf(p: Platform, projectId: string): (id: string) => VerifyTest | u
         // As job-runner.ts resolveRefs.
         const expanded = tryExpandBlocks(spec, blocks);
         const r = expanded.ok ? tryResolveSpecRefs(expanded.spec, objects) : undefined;
-        return r?.ok ? { id: t.id, title: t.title, spec: r.spec, meta: t.generationMeta, testKey: t.testKey, framework: t.framework, validationReason: t.validationReason } : undefined;
+        if (!r?.ok) return undefined;
+        const validated = t.validationStatus === "VALIDATED" || Boolean(p.repo.db.get("SELECT 1 AS x FROM test_executions WHERE test_case_id = ? AND status = 'passed' LIMIT 1", id));
+        return { id: t.id, title: t.title, spec: r.spec, meta: t.generationMeta, testKey: t.testKey, framework: t.framework, validationReason: t.validationReason, validated };
     };
 }
 
@@ -801,6 +815,8 @@ export function verifyDepsOf(p: Platform, job: JobRow, o: { execute?: VerifyDeps
         // EXECUTION_MODE=runners: the platform opens no browser (runner-only.ts); a large screenshot then cannot be judged again.
         ...(p.config.EXECUTION_MODE === "runners" ? {} : { browser: () => launchChromium(true) }),
         code: () => projectCodeSource(p, job.projectId),
+        // Which build showed it: a fix check's deployment head, else the version the application's latest analysis recorded.
+        appVersion: async () => job.options.fixCheck?.headSha || (await new AppIntelStore(p.sql).latest(job.projectId))?.appVersion.label || null,
         requirements: async () =>
             new Map(
                 (await p.sql.all<{ ref_key: string; title: string; description: string | null; acceptance_criteria: string | null }>("SELECT ref_key, title, description, acceptance_criteria FROM requirements WHERE project_id = ? AND status <> 'retired'", job.projectId)).map((r) => [
@@ -813,7 +829,7 @@ export function verifyDepsOf(p: Platform, job: JobRow, o: { execute?: VerifyDeps
 }
 
 /** The last run of each test in this job that failed, rebuilt from its stored execution (the steps' results and request summaries, not the files). */
-async function failedRunsOf(p: Platform, job: JobRow, testOf: (id: string) => VerifyTest | undefined): Promise<Array<{ test: VerifyTest; run: ScriptRun }>> {
+async function failedRunsOf(p: Platform, job: JobRow, testOf: (id: string) => VerifyTest | undefined): Promise<Array<{ test: VerifyTest; run: ScriptRun; requests: Attempt["requests"]; signedOut: boolean }>> {
     const rows = p.repo.db.all<{ id: string; test_case_id: string; status: string; error: string | null; attempt: number }>(
         "SELECT e.id, e.test_case_id, e.status, e.error, e.attempt FROM test_executions e JOIN test_cases t ON t.id = e.test_case_id WHERE e.job_id = ? AND t.project_id = ? ORDER BY e.attempt, e.started_at",
         job.id,
@@ -821,7 +837,9 @@ async function failedRunsOf(p: Platform, job: JobRow, testOf: (id: string) => Ve
     );
     const last = new Map<string, (typeof rows)[number]>();
     for (const r of rows) last.set(r.test_case_id, r);
-    const out: Array<{ test: VerifyTest; run: ScriptRun }> = [];
+    const out: Array<{ test: VerifyTest; run: ScriptRun; requests: Attempt["requests"]; signedOut: boolean }> = [];
+    const app = p.repo.getApplication(job.applicationId);
+    const apiHost = hostOf((app?.config.apiBaseUrl as string | undefined) ?? app?.url);
     for (const r of last.values()) {
         if (r.status !== "failed" && r.status !== "timedOut") continue;
         const test = testOf(r.test_case_id);
@@ -831,8 +849,13 @@ async function failedRunsOf(p: Platform, job: JobRow, testOf: (id: string) => Ve
         const kept = p.repo.db.get<{ path: string }>("SELECT path FROM artifacts WHERE execution_id = ? AND kind = 'responses'", r.id);
         const list: unknown = kept ? await p.store.getBytes(kept.path).then((b) => JSON.parse(b.toString("utf8")) as unknown).catch(() => []) : [];
         const responses = (Array.isArray(list) ? list : []).filter((x): x is ScriptRun["responses"][number] => typeof x?.method === "string" && typeof x.path === "string" && typeof x.status === "number");
+        // The failing step's requests (an own 5xx before a missing element makes it the application's: test-fault.ts).
+        const evidence = p.repo.db.get<{ path: string }>("SELECT path FROM artifacts WHERE execution_id = ? AND kind = 'evidence'", r.id);
+        const ev = evidence ? parseEvidence(await p.store.getBytes(evidence.path).then((b) => b.toString("utf8")).catch(() => "")) : undefined;
         out.push({
             test,
+            requests: stepRequests(ev, failed ? Number(failed.idx) + 1 : undefined, apiHost),
+            signedOut: savedSignInRanOut(test.spec, ev) !== undefined,
             run: {
                 testId: test.testKey,
                 status: r.status as ScriptRun["status"],

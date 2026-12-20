@@ -54,7 +54,6 @@ const SECRETS = {
     // The header value of a test data reset request (write-only, encrypted; frames-uploads-popups.md).
     resetHeader: "LEAKCHECK-ResetHdr-0d9b47",
 };
-const ALL = Object.values(SECRETS);
 
 const sessions = new Map<string, string>();
 const shell = (title: string, body: string, nav = '<a href="/login">Log in</a>') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body><nav>${nav}</nav><h1>${title}</h1>${body}</body></html>`;

@@ -56,8 +56,8 @@ describe("the generator", () => {
         expect(out).toContain("function testFile(name: string)");
         expect(out).toContain('"__baselines__", "upload--" + name');
         expect(out).toContain('await page.getByText("Card 1").dragTo(page.getByTestId("done"));');
-        expect(out).toContain('const popupOpened = page.waitForEvent("popup");');
-        expect(out).toContain("popup = await popupOpened;");
+        // Waited on together with the click, so a failed click leaves no wait to reject unheard (r4-bps-1).
+        expect(out).toContain('popup = (await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Terms" }).click()]))[0];');
         expect(out).toContain("const page = popupPage();");
         expect(out).toContain("let popup: typeof page | undefined;");
         for (const bad of ["sk-", "api_key", "TEST_PASSWORD", "password:"]) expect(out).not.toContain(bad);

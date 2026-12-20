@@ -54,7 +54,7 @@ export interface AssessmentGuard extends Guard {
 }
 
 /**
- * Round 20 (SIGN): a signed-in assessment. `state` is the saved sign-in limited to the scope (../signin.ts): its cookies are added to
+ * A signed-in assessment. `state` is the saved sign-in limited to the scope (../signin.ts): its cookies are added to
  * plain requests the way a browser would (never when the caller passes its own Cookie header, as the browser does), and the scope guard
  * drops them on a redirect to another origin. `refuseSignOut` makes every sign-out-looking address (also a redirect hop) a refusal.
  */
@@ -138,7 +138,7 @@ export function guardFor(app: SecurityApplication, settings: SecuritySettings, s
             return d.allowed && isSignOut(d.url) ? { allowed: false, url: d.url.href, code: "excluded-path", reason: SIGN_OUT_REASON } : d;
         };
     }
-    // Round 21: once a re-check found the saved sign-in no longer working, nothing more is sent with its cookies.
+    // Once a re-check found the saved sign-in no longer working, nothing more is sent with its cookies.
     let signInEnded = false;
     const withSavedCookies = (url: string, init: GuardFetchInit): Record<string, string> | undefined => {
         if (!signIn.state || signInEnded || init.savedCookies === false || Object.keys(init.headers ?? {}).some((k) => k.toLowerCase() === "cookie")) return init.headers;

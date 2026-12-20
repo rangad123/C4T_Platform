@@ -9,7 +9,6 @@ import type { TestSpec } from "../spec/schema.js";
 
 export type RiskyKind = "concurrency" | "identity-write" | "rate-limit";
 
-/** The sentence a skipped risky test gives. */
 export const RISKY_SKIPPED =
     "Not run: it sends risky writes (several at once, as another account, or repeated sign-ins), which run only with data changes allowed and a current authorization for the application's own address, or on a benchmark or fixture app.";
 
@@ -40,7 +39,6 @@ export function endsSession(method: string, path: string): boolean {
     return /\/(?:change-?)?password(?:\/|$)/.test(p) && !/forgot|reset/.test(p);
 }
 
-/** The sentence a test gives when it would end the shared session. */
 export const SESSION_END_SKIPPED =
     "Not run: it signs out, revokes a credential or changes a password with the project's shared credentials, which would sign every other test out. Generate it again, so it signs up an account of its own.";
 

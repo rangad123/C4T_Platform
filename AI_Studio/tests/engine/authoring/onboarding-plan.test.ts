@@ -160,6 +160,8 @@ describe("explore first, create after the person has looked", () => {
         expect(job.status, JSON.stringify(job)).toBe("COMPLETED");
         expect(job.planOnly).toBe(true);
         expect(job.testsGenerated).toBe(0);
+        // "Explore by objectives" is on (a new agent project's default), yet a plan-only job outside Test Case Generation does not explore by
+        // objectives after its plan (owner decision 28 is that agent's only): nothing is written until the person picks.
         expect(job.progress).toMatchObject({ discovery: "done", understanding: "done", planning: "done", generation: "skipped", validation: "skipped" });
         expect(job.counters.pagesDiscovered).toBeGreaterThan(3);
         expect(job.counters.scenariosPlanned).toBe(2);
@@ -175,6 +177,8 @@ describe("explore first, create after the person has looked", () => {
         expect(kinds).toContain("plan_ready");
         expect(kinds).not.toContain("script_generated");
         expect(kinds).not.toContain("validation_passed");
+        expect(kinds.filter((k) => k.startsWith("objective"))).toEqual([]);
+        expect((await events(planJob)).find((e) => e.kind === "plan_ready")?.message).toMatch(/Nothing was created yet/);
     }, 120_000);
 
     it("the plan says what was found, lists the test ideas and counts the tests each kind of check would create", async () => {

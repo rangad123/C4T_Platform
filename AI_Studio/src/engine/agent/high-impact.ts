@@ -68,6 +68,8 @@ const WHY: Record<HighImpactKind, string> = {
 const WHY_CHANGE = "This looks like it changes stored data or an account.";
 
 const UNREADABLE = "The element could not be read, so what it does cannot be told.";
+/** The agent itself said the action needs a person. */
+export const ASKED_FOR_APPROVAL: HighImpact = { kind: "submit", why: "The agent asked for this to be approved." };
 const WHY_DIALOG = "This answers a confirmation dialog.";
 
 const OWNER = "(?:an? |my |your |the |this )?";
@@ -135,10 +137,10 @@ function submitsRealForm(a: ActionFacts, words: string): boolean {
 export function highImpactOf(a: ActionFacts): HighImpact | undefined {
     if (a.action === "navigate") {
         const hit = byAddress(a.url);
-        return hit ?? (a.modelSaysHighImpact ? { kind: "submit", why: "The agent asked for this to be approved." } : undefined);
+        return hit ?? (a.modelSaysHighImpact ? ASKED_FOR_APPROVAL : undefined);
     }
     // Moving around with Tab or Escape does nothing by itself; Enter acts on what has the focus.
-    if (a.action === "press" && a.key !== "Enter") return a.modelSaysHighImpact ? { kind: "submit", why: "The agent asked for this to be approved." } : undefined;
+    if (a.action === "press" && a.key !== "Enter") return a.modelSaysHighImpact ? ASKED_FOR_APPROVAL : undefined;
     const e = a.element;
     // Typing reads the field's own words, not what is typed (typing "delete" into a search box deletes nothing); a choice reads the option too.
     const own = [e?.text, e?.ariaLabel, e?.title, e?.value, e?.label, a.action === "select" ? a.value : undefined].filter(Boolean).join(" ");
@@ -147,12 +149,12 @@ export function highImpactOf(a: ActionFacts): HighImpact | undefined {
     if (hit) return hit;
     const plainLink = e?.tag.toLowerCase() === "a" && !!e.href;
     if (a.action !== "fill" && !plainLink && CHANGES.test(splitWords(own))) return { kind: "submit", why: WHY_CHANGE };
-    if (a.action === "fill" || a.action === "select" || a.action === "check") return a.modelSaysHighImpact ? { kind: "submit", why: "The agent asked for this to be approved." } : undefined;
+    if (a.action === "fill" || a.action === "select" || a.action === "check") return a.modelSaysHighImpact ? ASKED_FOR_APPROVAL : undefined;
     // Fail closed: what cannot be read cannot be judged, so a person judges it.
     if (!e) return { kind: "submit", why: UNREADABLE };
     // A confirmation dialog: "Yes" or "OK" does what the dialog asks.
     if (e.inDialog && /\b(?:yes|ok|okay|confirm|continue|proceed|agree|accept|s[ií]|oui|ja)\b/i.test(words)) return byWords(e.dialogText ?? "") ?? { kind: "submit", why: WHY_DIALOG };
     if (submitsRealForm(a, words)) return { kind: "submit", why: WHY.submit };
     if (a.action === "press" && (e.tag.toLowerCase() === "textarea" || (!e.inForm && MESSAGE_BOX.test(splitWords(words))))) return { kind: "send", why: WHY.send };
-    return a.modelSaysHighImpact ? { kind: "submit", why: "The agent asked for this to be approved." } : undefined;
+    return a.modelSaysHighImpact ? ASKED_FOR_APPROVAL : undefined;
 }

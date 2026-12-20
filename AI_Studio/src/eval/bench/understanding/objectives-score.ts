@@ -20,7 +20,7 @@ import { MAX_OBJECTIVES, OBJECTIVE_KINDS, objectivesFrom, type ObjectiveKind } f
 import type { AppModel } from "../../../engine/intel/model.js";
 import { exploreFlowsOf, exploreRef, usableWorkflows, type KnowledgeRule, type KnowledgeWorkflow } from "../../../engine/planning/planner.js";
 import type { AnswerKey, Judgements } from "./answer-key.js";
-import { workflowRecall, type Ratio, type ScoredRule } from "./score.js";
+import { ratio, workflowRecall, type Ratio, type ScoredRule } from "./score.js";
 
 export interface ObjectiveCoverage {
     /** Counted rules (refs) with at least one rule objective citing them. */
@@ -38,7 +38,6 @@ export interface ObjectiveCoverage {
 
 const norm = (t: string) => t.replace(/\s+/g, " ").trim();
 const checkable = (expected: string) => /[\p{L}\p{N}]/u.test(expected) && !/^(?:n\/?a|tbd|unknown|none|-+)$/i.test(norm(expected));
-const ratio = (found: number, total: number, missed: string[]): Ratio => ({ found, total, value: total === 0 ? null : found / total, missed: [...missed].sort() });
 
 export function objectiveCoverage(
     input: { model: AppModel; rules: readonly ScoredRule[]; key: AnswerKey; catalogueWorkflows: readonly string[]; judgements?: Judgements; requirements?: readonly string[] },

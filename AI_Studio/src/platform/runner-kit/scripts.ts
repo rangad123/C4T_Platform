@@ -3,16 +3,16 @@
  * line endings each system expects when the zip is built (CRLF for .cmd and the Windows README, LF for the rest).
  *
  * Nothing in these texts is taken from a person's input except the project name and the runner name in the README, which is only read by
- * a person. The start scripts contain no project, name, address or token: they read runner.json and runner.enroll (or, for a download
- * made before round 39, runner.token) through the program, so a name with quotes, percent signs or ampersands cannot reach a shell.
+ * a person. The start scripts contain no project, name, address or token: they read runner.json and runner.enroll (or, for an older
+ * download, runner.token) through the program, so a name with quotes, percent signs or ampersands cannot reach a shell.
  *
- * Enrollment (round 39): a download holds a one-time code in runner.enroll, never a long-lived credential. The scripts start the runner
+ * Enrollment: a download holds a one-time code in runner.enroll, never a long-lived credential. The scripts start the runner
  * with --enroll-file runner.enroll while that file is there; the runner trades the code for its own credential, keeps it in this
  * computer's credential store and deletes the file. Every later start passes no credential at all (the runner reads the stored one); a
- * folder from an older download still has runner.token and starts with --token-file as before.
+ * folder from an older download still has runner.token and starts with --token-file.
  *
- * Test tools: with package-lock.json (every download from round 39 on) the scripts run `npm ci --ignore-scripts`, which installs exactly
- * the locked versions and checksums and runs no package's install script; without it, `npm install` as before.
+ * Test tools: with package-lock.json (every current download has it) the scripts run `npm ci --ignore-scripts`, which installs exactly
+ * the locked versions and checksums and runs no package's install script; without it (an older download), `npm install`.
  *
  * Finding Node.js (both scripts, same rule): a double-clicked file does not get the PATH a person's own terminal has, so "node" can be
  * installed and still invisible. The scripts therefore test every candidate they can find (the PATH, the places installers and version
@@ -683,7 +683,7 @@ export function readme(i: ReadmeInput): string {
     const firstStart = c
         ? "Nothing is installed: this download already holds Node.js and the test tools."
         : "The first start installs the test tools, which takes a few minutes and needs the internet.";
-    // Windows and Mac (round 45): the installer leads when the download has it; the start script is the way without installing anything.
+    // Windows and Mac: the installer leads when the download has it; the start script is the way without installing anything.
     const scriptStart = win
         ? `double-click start-runner.cmd. Windows may ask you to confirm because the file came from the internet: choose More info, then Run anyway. ${firstStart}`
         : `${UNIX_START.replace(/^Open/, "open")}

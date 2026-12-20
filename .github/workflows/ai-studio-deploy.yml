@@ -20,7 +20,8 @@ name: Deploy AI Studio
 #   APPLE_CERT_P12 (base64), APPLE_CERT_PASSWORD, APPLE_DEVELOPER_ID_APPLICATION,
 #   APPLE_DEVELOPER_ID_INSTALLER, APPLE_TEAM_ID, APPLE_ID, APPLE_APP_PASSWORD
 #                              Developer ID signing and notarisation of the Mac
-#                              package (built here, not served yet).
+#                              package (built here as an artifact; the platform
+#                              does not serve it).
 on:
   workflow_run:
     workflows: [AI Studio CI]
@@ -206,7 +207,8 @@ jobs:
           if-no-files-found: error
 
   # The Mac package (.pkg) and disk image, signed with Developer ID and notarised when the Apple secrets are set. Built and kept as an
-  # artifact only: the platform keeps serving the zip until a pass on a real Mac is green.
+  # artifact only: the platform does not serve them. Its Mac download is its own .pkg, written per download around the unsigned app
+  # (src/platform/runner-kit/mac-pkg.ts).
   installer-mac-package:
     name: Build the Mac package
     runs-on: macos-15

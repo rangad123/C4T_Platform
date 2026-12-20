@@ -108,7 +108,7 @@ describe("the explore form (FX12, FX13)", () => {
         await page.goto(`${BASE}/#/new?project=${ids.tcgApi}`);
         const level = page.getByTestId("explore-level");
         await pwExpect(level).toContainText(`about ${N} test cases from the AI.`);
-        await pwExpect(page.getByTestId("explore-agents")).toHaveText("The Test Case Generation Agent writes this project’s test cases. The API Testing Agent comes back in a later update.");
+        await pwExpect(page.getByTestId("explore-agents")).toHaveText("The Test Case Generation Agent writes this project’s test cases. The API Testing Agent runs on its own, from the Workspace.");
         await page.waitForTimeout(500);
         await pwExpect(dialog()).toHaveCount(0);
         expect(await level.innerText()).not.toMatch(/\btests from the AI/);
@@ -153,6 +153,8 @@ describe("Settings, General (FX11, FX13)", () => {
         await page.goto(`${BASE}/#/projects/${ids.tcg}/settings`);
         const panel = page.getByTestId("project-agents");
         await pwExpect(panel.getByTestId("project-agents-about")).toContainText("The Test Case Generation Agent explores this project’s application or reads its requirements, builds a tree and writes test cases.");
+        // The other agents have their own Run in the Workspace now (audit r4-walk-7).
+        await pwExpect(panel.getByTestId("project-agents-about")).toContainText("Each other agent chosen with it runs on its own, from the Workspace.");
         await pwExpect(panel.getByTestId("agent-picker")).toContainText("The Test Case Generation Agent explores the application or reads its requirements, builds a tree and writes test cases.");
         expect(await panel.getByTestId("project-agents-about").innerText()).not.toMatch(/checks/);
         // How much to explore is the agent's own (its Settings tab), linked from the project's Settings.

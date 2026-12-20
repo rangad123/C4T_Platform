@@ -96,7 +96,7 @@ interface Draft {
     excludedPaths: string;
     maxRequestsPerSecond: string;
     apiSpecUrl: string;
-    /** "" = no sign-in (an anonymous visitor); "main" or a test account's name (round 20, SIGN). */
+    /** "" = no sign-in (an anonymous visitor); "main" or a test account's name. */
     signInAccount: string;
     workflows: WorkflowDraft[];
 }
@@ -166,7 +166,7 @@ export function ApplicationForm({ id, app, onDone }: { id: string; app?: AppRow;
             maxRequestsPerSecond: rate,
             apiSpecUrl: d.apiSpecUrl.trim() ? normalizeUrl(d.apiSpecUrl).url : null,
             notes: d.notes.trim() || null,
-            // Round 20 fields go only when set or changed, so an application without them sends exactly what it did before.
+            // The sign-in account and sensitive workflows go only when set or changed, so an application without them sends neither.
             ...((app ? (d.signInAccount || null) !== (app.signInAccount ?? null) : !!d.signInAccount) ? { signInAccount: d.signInAccount || null } : {}),
             ...(JSON.stringify(workflows) !== JSON.stringify(workflowsOf(app)) ? { sensitiveWorkflows: workflows } : {}),
         };
@@ -290,7 +290,7 @@ export function ApplicationForm({ id, app, onDone }: { id: string; app?: AppRow;
     );
 }
 
-// ── round 20: the saved sign-in and the sensitive workflows ───────────────────
+// ── the saved sign-in and the sensitive workflows ─────────────────────────────
 
 /** Sensitive workflows: a name, the paths never requested, a note. Kept in the form until the application is saved. */
 function WorkflowsEditor({ rows, errors, onChange }: { rows: WorkflowDraft[]; errors: Record<number, string>; onChange: (rows: WorkflowDraft[]) => void }) {
@@ -448,7 +448,7 @@ export function ApplicationDetail({ id, appId }: { id: string; appId: string }) 
                         </section>
                         <AuthorizationPanel app={a} auths={authList} state={state} stateText={stateText} statement={statement} openForm={authorizeAsked || state === "stale" || state === "expired"} onChanged={() => void Promise.all([app.reload(), auths.reload()])} />
                         <ApprovalsPanel app={a} />
-                        {/* Round 20 (SIGN's fields): shown when the server knows them. */}
+                        {/* The saved sign-in and the API document: shown when the server knows them. */}
                         {a.signInAccount !== undefined && <SignInPanel projectId={id} app={a} onChanged={() => void app.reload()} />}
                         {a.apiDocument !== undefined && <ApiDocumentPanel app={a} onChanged={() => void app.reload()} />}
                         <CrossAccountPanel projectId={id} app={a} onChanged={() => void Promise.all([app.reload(), auths.reload()])} />

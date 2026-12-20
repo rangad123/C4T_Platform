@@ -113,17 +113,18 @@ describe("generateSecuritySpecs", () => {
         drafts.forEach((d, i) => {
             const spec = TestSpecSchema.parse({ ...d, testId: `API-${String(i + 1).padStart(3, "0")}` });
             expect(spec).toMatchObject({ kind: "api", type: "security", category: "Security checks", source: { origin: "security-check" } });
-            // GET only, never with credentials, and no request bodies
-            for (const s of spec.steps) {
-                if (s.action === "request") {
-                    expect(s).toMatchObject({ method: "GET", auth: "none" });
-                    expect("body" in s).toBe(false);
-                }
+            // GET only and no request bodies; only the cookie check's second request is signed in (sign-in sets the session cookie)
+            const requests = spec.steps.filter((s) => s.action === "request");
+            for (const s of requests) {
+                expect(s).toMatchObject({ method: "GET" });
+                expect("body" in s).toBe(false);
             }
+            expect(requests.map((s) => s.auth)).toEqual(d.title.startsWith("Session cookies") ? ["none", "default"] : requests.map(() => "none"));
         });
-        // the CORS probe uses the discovered GET endpoint, not the POST one
+        // the CORS probe uses the discovered GET endpoint, not the POST one, each with the made-up origin and then Origin: null
         const cors = drafts.find((d) => d.title.startsWith("Cross-origin"))!;
-        expect(cors.steps.filter((s) => s.action === "request").map((s) => (s as { path: string }).path)).toEqual(["/", "/api/items"]);
+        const probes = cors.steps.filter((s) => s.action === "request").map((s) => `${(s as { path: string }).path} ${(s as { headers?: Record<string, string> }).headers?.Origin === "null" ? "null" : "other"}`);
+        expect(probes).toEqual(["/ other", "/ null", "/api/items other", "/api/items null"]);
     });
 
     it("never asks plain-http sites for HSTS or a certificate, and says why", () => {

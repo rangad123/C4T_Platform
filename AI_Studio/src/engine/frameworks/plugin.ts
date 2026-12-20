@@ -254,7 +254,8 @@ export function isInside(dir: string, file: string): boolean {
     return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-const infra = (testId: string, error: string): ScriptRun => ({ testId, status: "error", durationMs: 0, error, failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
+/** One script's infrastructure error: not run, never a pass. */
+export const infra = (testId: string, error: string): ScriptRun => ({ testId, status: "error", durationMs: 0, error, failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
 
 /** The result for every script when the plug-in could not run them: an infrastructure error, never a pass. */
 export const infrastructureRuns = (scripts: ReadonlyArray<{ testId: string }>, message: string): ScriptRun[] => scripts.map((s) => infra(s.testId, message));

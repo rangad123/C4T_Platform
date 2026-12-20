@@ -7,6 +7,7 @@ import { inWords, type ApiFinding, type ApiOutcome, type ApiTestRow } from "../.
 import { claim, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import { plainFailure } from "../../issues/content.js";
 import { SIGNED_IN_401_REASON } from "../../../engine/evidence/failure-facts.js";
+import { SEVERITIES } from "../../../engine/validation/severity.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { cited, clip, counted, endpointIn, firstLine, ids, listed } from "./util.js";
@@ -27,7 +28,11 @@ const testRef = (ev: EvidenceIndex, t: ApiTestRow) => ev.test({ testId: t.testId
 const answered = (t: ApiTestRow) => (t.answered.length ? `HTTP ${t.answered.join(", ")}` : "no answer was recorded");
 const responseRef = (ev: EvidenceIndex, t: ApiTestRow) => (t.answered.length ? ev.response({ testId: t.testId, jobId: t.jobId, n: 0, line: `${endpoint(t)} answered ${answered(t)}` }) : undefined);
 const requestRef = (ev: EvidenceIndex, t: ApiTestRow) => (t.evidence ? ev.request({ testId: t.testId, jobId: t.jobId, n: 0, line: `${t.evidence.request.method} ${t.evidence.request.path}` }) : undefined);
-const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
+/** A failed test the run judged a problem of the application: not one that could not be validated, nor one to review (decision 48). */
+const problem = (t: ApiTestRow) => t.result === "fail" && !t.couldNotValidate && !t.toReview;
+/** How to repeat a failed test: every call it sends (a multi-call check fails only after all of them), else the one judged. */
+const sent = (e: NonNullable<ApiTestRow["evidence"]>): string[] =>
+    e.calls?.length ? e.calls.map((c) => `${c[0]!.toUpperCase()}${c.slice(1)}`) : [`Send ${e.request.method} ${e.request.path}${e.request.query ? `?${new URLSearchParams(e.request.query)}` : ""}${e.request.body ? " with the body below" : ""}.`];
 /** The fact half of the signed-in-401 reason (engine/evidence/failure-facts.ts); the rest is advice. */
 const SIGNED_IN_401_FACT = SIGNED_IN_401_REASON.slice(0, SIGNED_IN_401_REASON.indexOf(". ") + 1);
 
@@ -112,6 +117,34 @@ function contract(o: ApiOutcome, ev: EvidenceIndex): ReportSection | null {
     };
 }
 
+/** Failed tests whose finding is not an application defect, or not verified yet: listed apart, never counted as problems. */
+function toReview(o: ApiOutcome, ev: EvidenceIndex): ReportSection | null {
+    const list = o.tests.filter((t) => t.toReview);
+    if (!list.length) return null;
+    const one = list.length === 1;
+    return {
+        id: "api-to-review",
+        kind: "findings",
+        title: "To review",
+        claims: cited(
+            "fact",
+            `${counted(list.length, "failed test")} ${one ? "is" : "are"} not counted as ${one ? "a problem" : "problems"}: verification has not shown ${one ? "it" : "them"} to be a defect of the application. Check ${one ? "it" : "each"} against the API document and the requirement.`,
+            ids(list.map((t) => testRef(ev, t))),
+        ),
+        table: {
+            columns: [{ key: "endpoint", label: "Endpoint" }, { key: "test", label: "Test" }, { key: "result", label: "Expected and answered" }, { key: "why", label: "Why it is to review" }],
+            rows: list.map((t) => {
+                const got = t.evidence?.response.statuses.at(-1);
+                return {
+                    cells: { endpoint: endpoint(t), test: t.testKey, result: `Expected ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "a documented answer"}, answered ${got !== undefined ? `HTTP ${got}` : answered(t)}`, why: t.toReview! },
+                    evidence: ids(testRef(ev, t), responseRef(ev, t)),
+                    tone: "warn" as const,
+                };
+            }),
+        },
+    };
+}
+
 function serverErrors(o: ApiOutcome, ev: EvidenceIndex): ReportSection | null {
     const hit = o.tests.filter((t) => t.answered.some((s) => s >= 500));
     if (!hit.length) return null;
@@ -160,7 +193,7 @@ function verified(f: ApiFinding, o: ApiOutcome, ev: EvidenceIndex): ReportFindin
         claims: [...cited("fact", `Expected: ${f.expected}`, refs), ...cited("observation", `Observed: ${f.observed}`, refs)],
         recommendation: claim("recommendation", `Make ${f.endpoint ?? endpointIn(f.title) ?? "the endpoint"} answer as expected: ${clip(f.expected, 200)}`, ids(fr)),
         reproduction: f.reproduced,
-        steps: t?.evidence ? [`Send ${t.evidence.request.method} ${t.evidence.request.path}${t.evidence.request.body ? " with the body below" : ""}.`, `Expect ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "the documented answer"}.`] : [],
+        steps: t?.evidence ? [...sent(t.evidence), `Expect ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "the documented answer"}.`] : [],
         evidence: refs,
         testId: f.testId,
         findingId: f.id,
@@ -196,7 +229,7 @@ function failedCheck(t: ApiTestRow, ev: EvidenceIndex): ReportFinding {
         ],
         recommendation: null,
         reproduction: null,
-        steps: t.evidence ? [`Send ${t.evidence.request.method} ${t.evidence.request.path}${t.evidence.request.query ? `?${new URLSearchParams(t.evidence.request.query)}` : ""}.`] : [],
+        steps: t.evidence ? sent(t.evidence) : [],
         evidence: refs,
         testId: t.testId,
         fields: { expected: [t.expectedStatus ? `HTTP ${t.expectedStatus}` : "A documented answer"], actual: [got !== undefined ? `HTTP ${got}` : answered(t)] },
@@ -205,10 +238,10 @@ function failedCheck(t: ApiTestRow, ev: EvidenceIndex): ReportFinding {
 
 export const apiSections: AgentSectionBuilder<ApiOutcome> = {
     objective: () => "Call the application's API endpoints as its API document or recorded calls describe them, and check each answers with the expected status and shape: normal use, requests without credentials, invalid and boundary input, unknown ids and multi-call workflows.",
-    sections: (o, ev) => [endpoints(o, ev), checkKinds(o, ev), contract(o, ev), workflows(o, ev), serverErrors(o, ev)].filter((s): s is ReportSection => s !== null),
+    sections: (o, ev) => [endpoints(o, ev), checkKinds(o, ev), contract(o, ev), toReview(o, ev), workflows(o, ev), serverErrors(o, ev)].filter((s): s is ReportSection => s !== null),
     findings: (o, ev) => {
         const covered = new Set(o.findings.map((f) => f.testId));
-        return [...o.findings.map((f) => verified(f, o, ev)), ...o.tests.filter((t) => t.result === "fail" && !covered.has(t.testId)).map((t) => failedCheck(t, ev))];
+        return [...o.findings.map((f) => verified(f, o, ev)), ...o.tests.filter((t) => problem(t) && !covered.has(t.testId)).map((t) => failedCheck(t, ev))];
     },
     limitations: (o, ev) => {
         const out: Claim[] = [];
@@ -220,6 +253,9 @@ export const apiSections: AgentSectionBuilder<ApiOutcome> = {
         const silent = o.tests.filter((t) => t.result !== "not-run" && !t.answered.length);
         if (silent.length) out.push(...cited("fact", `No answer status was recorded for ${counted(silent.length, "test")}, so what came back is not shown for them.`, ids(silent.map((t) => testRef(ev, t)))));
         const signedIn401 = o.tests.filter((t) => t.result === "fail" && (t.evidence?.response.reason ?? "").startsWith(SIGNED_IN_401_FACT));
+        // A test that failed for a reason of its own is not a problem of the application: said here, never counted (bench-practice-4).
+        const own = o.tests.filter((t) => t.result === "fail" && t.couldNotValidate && !signedIn401.includes(t));
+        if (own.length) out.push(...cited("fact", `${counted(own.length, "test")} could not be validated: ${own.length === 1 ? "it" : "each"} failed because of its own data or set-up, not an answer the application got wrong, so ${listed(own.map((t) => `${t.testKey} (${endpoint(t)})`))} ${own.length === 1 ? "is" : "are"} not judged.`, ids(own.map((t) => testRef(ev, t)))));
         if (signedIn401.length) out.push(...cited("fact", `${listed(signedIn401.map((t) => t.testKey))} got 401 (not signed in) although ${signedIn401.length === 1 ? "it" : "each"} signed in first with the project's account. ${SIGNED_IN_401_REASON.slice(SIGNED_IN_401_FACT.length).trim()}`, ids(signedIn401.map((t) => responseRef(ev, t) ?? testRef(ev, t)))));
         if (o.tests.length && !o.tests.some((t) => t.checks?.includes("auth"))) out.push(claim("recommendation", "No test checked that endpoints refuse requests without credentials; mark the endpoints that need sign-in in the API document so the agent tests them.", [], "rules"));
         return out;
@@ -236,5 +272,5 @@ export const apiSections: AgentSectionBuilder<ApiOutcome> = {
         contractNotChecked: o.tests.filter((t) => t.contract === "not-checked").length,
         serverErrors: new Set(o.tests.filter((t) => t.answered.some((s) => s >= 500)).map(endpoint)).size,
     }),
-    verdict: (o) => (!o.runs ? "not-run" : o.summary.failed || o.findings.length ? "problems-found" : !o.tests.length || o.summary.notRun ? "incomplete" : "no-problems-found"),
+    verdict: (o) => (!o.runs ? "not-run" : o.findings.length || o.tests.some(problem) ? "problems-found" : !o.tests.length || o.summary.notRun || o.summary.failed ? "incomplete" : "no-problems-found"),
 };

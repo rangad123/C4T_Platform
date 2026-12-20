@@ -32,6 +32,7 @@
  *   - on the shared account, a count of 2 or more that the scenario's stated words do not give: it counts what earlier tests left there.
  */
 import type { Locator, Step } from "../spec/schema.js";
+import { foldSpacing, ITEM_ROLES } from "./checks.js";
 
 export interface LeftoverUse {
     /** 1-based step number. */
@@ -40,8 +41,6 @@ export interface LeftoverUse {
     what: string;
 }
 
-/** Containers that are one item of a list the account can hold (a table row, a list item, a card). */
-const ITEM_ROLES = new Set(["row", "listitem", "article", "option", "treeitem", "gridcell"]);
 /** Controls that remove or change the item they are inside. */
 const CHANGE_CONTROL = /^\s*(remove|delete|discard|update|edit)\b/i;
 /** Controls that empty what the account holds, even when no item is named. */
@@ -80,7 +79,7 @@ export const RUN_VALUE = /\b1[6-9]\d{11}\d{0,2}\b/g;
 /** Checks that something is absent: on a fresh account that holds, so they are not leaning on leftovers. */
 const ABSENCE_CHECKS = new Set(["hidden", "notText", "count"]);
 
-const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const norm = (s: string) => foldSpacing(s).toLowerCase();
 
 /** The item name a long accessible name starts with: "Water Bottle $18.00 Quantity 1 Update $18.00 Remove" is "Water Bottle". */
 function head(name: string): string {
@@ -264,15 +263,15 @@ export function findLeftoverUse(steps: readonly Step[], startingIds?: ReadonlySe
     return found;
 }
 
-/**
- * The test's own {{unique}} values written back as {{unique}}: a check or address holding the value a step typed with {{unique}} in it
- * ("Bench note {{unique}}" typed, the link "Bench note 1795433813701" checked) reads the value the run makes, not the authoring run's.
- */
 /** The words of a scenario a count may be stated in (findLeftoverUse's `stated`). */
 export function scenarioWords(scenario: { description?: string; preconditions?: string[]; requiredData?: string[]; expectedResults?: string[] }): string {
     return [scenario.description ?? "", ...(scenario.preconditions ?? []), ...(scenario.requiredData ?? []), ...(scenario.expectedResults ?? [])].join("\n");
 }
 
+/**
+ * The test's own {{unique}} values written back as {{unique}}: a check or address holding the value a step typed with {{unique}} in it
+ * ("Bench note {{unique}}" typed, the link "Bench note 1795433813701" checked) reads the value the run makes, not the authoring run's.
+ */
 export function withOwnUnique(steps: readonly Step[]): Step[] {
     const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const typed = steps.flatMap((s) => (s.action === "fill" && /\{\{\s*unique\s*\}\}/.test(s.value) ? [s.value] : []));

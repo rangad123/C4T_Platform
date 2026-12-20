@@ -51,6 +51,7 @@ const r = (check: string, extra: Record<string, unknown> = {}) => ({ action: "as
 export const PHRASES: readonly PhraseDef[] = [
     // ── going and doing ────────────────────────────────────────────────
     { id: "navigate", group: NAV, for: "web", about: "Open an address or a path of the site.", template: "Go to {url:url}", aliases: ["Open {url:url}", "Visit {url:url}"], example: "Go to /login", fixed: { action: "navigate" } },
+    { id: "back", group: NAV, for: "web", about: "Go back to the previous page, as the browser's Back button does.", template: "Go back", example: "Go back", fixed: { action: "back" } },
     { id: "click", group: ACT, for: "web", about: "Click an element.", template: "Click {locator:loc}", example: 'Click the "Sign in" button', fixed: { action: "click" } },
     { id: "click-popup", group: ACT, for: "web", about: "Click an element that opens a popup window or a new tab. Later steps that end with in the popup work in it.", template: "Click {locator:loc} and wait for the popup", example: 'Click the "Terms" link and wait for the popup', fixed: { action: "click", opensPopup: true } },
     { id: "fill", group: ACT, for: "web", about: "Type text into a field. Use a {{credentials.password}} style placeholder for secrets.", template: "Type {value:str} into {locator:loc}", aliases: ["Enter {value:str} into {locator:loc}"], example: 'Type "{{credentials.username}}" into the "Email" field', fixed: { action: "fill" } },
@@ -75,6 +76,7 @@ export const PHRASES: readonly PhraseDef[] = [
     { id: "email-code-after", group: ACT, for: "web", about: "Wait for an email to an address of the test mailbox, then type the code that follows this text into a field.", template: "Wait for an email to {to:str} and type its code after {after:str} into {locator:loc}", example: 'Wait for an email to "qa+{{unique}}@example.test" and type its code after "Your code is" into the "Code" field', fixed: { action: "email", use: "code" } },
     { id: "email-code", group: ACT, for: "web", about: "Wait for an email to an address of the test mailbox, then type the code it contains (4 to 8 digits after a word such as code) into a field.", template: "Wait for an email to {to:str} and type its code into {locator:loc}", example: 'Wait for an email to "qa+{{unique}}@example.test" and type its code into the "Code" field', fixed: { action: "email", use: "code" }, absent: ["after"] },
     { id: "email-link", group: ACT, for: "web", about: "Wait for an email to an address of the test mailbox, then open its link (only a link to the application's own site). Optionally the link whose address or words contain a text.", template: "Wait for an email to {to:str} and open its link[ containing {after:str}]", example: 'Wait for an email to "qa+{{unique}}@example.test" and open its link containing "sign-in"', fixed: { action: "email", use: "link" }, absent: ["locator"] },
+    { id: "continue-as", group: ACT, for: "web", about: "From here on, act as another of the project's test accounts: the session is cleared and that account signs in (submit as one account, approve as another).", template: "Continue as the test account {account:str}", example: 'Continue as the test account "manager"', fixed: { action: "continueAs" } },
     // Time and conditions (engine/web/conditions.ts).
     { id: "clock-install-at", group: ACT, for: "web", about: "Take over the page's clock from a date and time: time then moves only when a step moves it.", template: "Take over the clock from {time:str}", example: 'Take over the clock from "2025-01-15T09:00:00Z"', fixed: { action: "clock", op: "install" } },
     { id: "clock-install", group: ACT, for: "web", about: "Take over the page's clock from now: time then moves only when a step moves it.", template: "Take over the clock", example: "Take over the clock", fixed: { action: "clock", op: "install" }, absent: ["time"] },
@@ -281,8 +283,6 @@ export function slotsOf(template: string): Array<{ name: string; type: SlotType;
     walk(compileTemplate(template), false);
     return out;
 }
-
-export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 
 /**
  * Words that name something else than an ARIA role right after `the` (so `the page` is never read as an element called page).

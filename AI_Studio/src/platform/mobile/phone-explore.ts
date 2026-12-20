@@ -18,7 +18,7 @@ export function assertPhoneExploration(projectId: string, mobile: MobileTarget |
     if (!mobile) throw new HttpError(422, "This project has no mobile app set up. Add an app package or an APK first.");
     if (!mobile.appPackage) throw new HttpError(422, NO_PACKAGE);
     const svc = agentServiceOf(projectId);
-    // Round 52, runners mode: the whole exploration runs on the starter's runner, on the phone attached to it. That runner must know the
+    // Runners mode: the whole exploration runs on the starter's runner, on the phone attached to it. That runner must know the
     // "mobile" mode and have a phone or an emulator it may use (its owner's "Use my connected phone"). No runner, or an offline one, is the
     // job gate's refusal, in the runs' words.
     if (svc && runnersOnly(svc.p.config)) {

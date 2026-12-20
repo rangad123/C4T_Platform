@@ -16,7 +16,8 @@
  * Pure apart from the clock; the crawler decides when to ask (discovery/crawler.ts).
  */
 import type { ApiEndpointModel, AppModel, FormFieldModel, FormModel, PageModel } from "../understanding/app-model.js";
-import { pageFingerprint, understandingFingerprint } from "./distill.js";
+import { norm, pageFingerprint, understandingFingerprint } from "./distill.js";
+import { DETECTOR } from "./knowledge.js";
 
 export const PROBE_TTL_DAYS = 30;
 export const MAX_REUSES = 5;
@@ -39,6 +40,8 @@ export interface PageProbes {
     conditional: Array<FormModel["conditional"] | null>;
     /** Per form and field (by position): the message an invalid value showed. */
     validation: Array<Array<FormFieldModel["validation"] | null>>;
+    /** Forms a tab or dialog showed once clicked (FormModel openedBy); absent in results stored before them. */
+    opened?: FormModel[];
 }
 
 export interface KnownPage {
@@ -75,6 +78,7 @@ export function probesOf(p: PageModel): PageProbes {
         tables: [...(p.tables ?? [])],
         conditional: p.forms.map((f) => f.conditional ?? null),
         validation: p.forms.map((f) => f.fields.map((x) => x.validation ?? null)),
+        opened: p.forms.filter((f) => f.openedBy),
     };
 }
 
@@ -91,6 +95,7 @@ export function applyProbes(p: PageModel, probes: PageProbes): void {
     p.dialogs = union(p.dialogs, probes.dialogs);
     p.menus = union(p.menus, probes.menus);
     p.tables = union(p.tables, probes.tables);
+    p.forms = [...p.forms.filter((f) => !f.openedBy), ...(probes.opened ?? [])];
     p.forms.forEach((f, i) => {
         const c = probes.conditional[i];
         if (c) f.conditional = c;
@@ -108,18 +113,18 @@ export function clearProbes(p: PageModel): void {
     p.revealed = [];
     p.revealedLinks = [];
     p.interactions = [];
+    p.forms = p.forms.filter((f) => !f.openedBy);
     for (const f of p.forms) {
         delete f.conditional;
         for (const x of f.fields) delete x.validation;
     }
 }
 
-const blur = (s: string) => s.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
-const set = (xs: string[]) => [...new Set(xs.map(blur))].sort();
+const set = (xs: string[]) => [...new Set(xs.map(norm))].sort();
 
 /** Whether two probe results say the same about a page (numbers and spacing blurred, order ignored). */
 export function sameProbes(a: PageProbes, b: PageProbes): boolean {
-    const norm = (p: PageProbes) =>
+    const said = (p: PageProbes) =>
         JSON.stringify({
             r: set(p.revealed),
             l: set(p.revealedLinks.map((l) => l.href)),
@@ -128,9 +133,10 @@ export function sameProbes(a: PageProbes, b: PageProbes): boolean {
             m: set(p.menus.map((x) => JSON.stringify(x))),
             t: set(p.tables.map((x) => JSON.stringify(x))),
             c: p.conditional.map((c) => (c ? set(c.map((x) => `${x.when} -> ${set(x.shows).join(",")}`)) : null)),
-            v: p.validation.map((f) => f.map((x) => (x ? `${x.check}: ${blur(x.message)}` : null))),
+            v: p.validation.map((f) => f.map((x) => (x ? `${x.check}: ${norm(x.message)}` : null))),
+            o: set((p.opened ?? []).map((f) => f.fields.map((x) => x.name || x.label || x.type).sort().join(","))),
         });
-    return norm(a) === norm(b);
+    return said(a) === said(b);
 }
 
 /** The API calls earlier explorations captured on a site (traffic, the site's own API list): what an API-only run, which crawls no pages, tests too. */
@@ -153,7 +159,7 @@ export function knownPagesOf(model: AppModel | null | undefined): KnownPages | u
     if (!model?.pages?.length) return undefined;
     const pages: KnownPage[] = [];
     for (const p of model.pages) {
-        if (!p.probedAt || p.discovery !== 2 || p.type === "error" || p.status >= 400) continue;
+        if (!p.probedAt || p.discovery !== DETECTOR || p.type === "error" || p.status >= 400) continue;
         const caused = new Set((p.interactions ?? []).map((x) => `${x.method} ${x.path}`));
         const via = model.navigation.find((n) => n.to === p.path);
         pages.push({

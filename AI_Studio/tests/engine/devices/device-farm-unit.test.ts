@@ -3,14 +3,17 @@
  * the rules that keep credentials on the provider's own servers), page-source conversion, sharing tests out among phones, the executor wrapper's
  * "defaults change nothing", and the store (credentials encrypted and write-only, the choice, the session log). Fast tier.
  */
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { evaluate, evaluateData, readFarmScript, readLine, ScriptReadError } from "../../../src/engine/mobile/cloud/script-reader.js";
 import { authHeader, capabilitiesFor, connectionProblem, endpointsFor, scrubSecrets, sessionLink, statusRequest } from "../../../src/engine/mobile/cloud/providers.js";
-import { xpathLiteral } from "../../../src/engine/mobile/cloud/farm-runner.js";
+import { StepRunner, xpathLiteral } from "../../../src/engine/mobile/cloud/farm-runner.js";
 import { appiumSourceToDump } from "../../../src/engine/mobile/cloud/farm-session.js";
-import { shareOut } from "../../../src/engine/mobile/cloud/local-parallel.js";
+import { runOnConnectedPhones, shareOut } from "../../../src/engine/mobile/cloud/local-parallel.js";
 import { parseHierarchy } from "../../../src/engine/mobile/device/uiautomator.js";
 import type { FarmConnection } from "../../../src/engine/mobile/cloud/types.js";
 import { Db } from "../../../src/platform/db/db.js";
@@ -57,6 +60,20 @@ describe("reading a rendered phone script", () => {
         expect(r.steps[8]!.op).toEqual({ op: "scroll", direction: "left", swipe: true });
         // the password is a placeholder in the script, never a value
         expect(script).not.toContain("Fake-Pass-1234");
+    });
+
+    it("reads a step that matches part of a text, as scripts written from test cases do", () => {
+        const r = readFarmScript(render([
+            { action: "click", locator: { by: "text", value: "Offers", exact: false } },
+            { action: "fill", locator: { by: "placeholder", value: "Search", exact: false }, value: "shoes" },
+            { action: "click", locator: { by: "text", value: "Cart" } },
+        ]));
+        expect(r.steps.map((s) => (s.op as { loc: { exact?: boolean } }).loc.exact)).toEqual([false, false, true]);
+        const asked: string[] = [];
+        const runner = new StepRunner({ findAll: async (_using: string, value: string) => (asked.push(value), []) } as unknown as ConstructorParameters<typeof StepRunner>[0], undefined, 0);
+        const ctx = { vars: {}, data: {}, unique: "1" };
+        for (const s of r.steps) void runner.find((s.op as { loc: Parameters<typeof runner.find>[0] }).loc, ctx);
+        expect(asked).toEqual(["//*[contains(@text, 'Offers')]", "//*[contains(@hint, 'Search')]", "//*[@text='Cart']"]);
     });
 
     it("refuses anything that is not the platform's own output, in words", () => {
@@ -141,6 +158,42 @@ describe("sharing tests out among phones", () => {
         const g = shareOut(["a", "b", "c", "d", "e"], 2);
         expect(g.map((x) => x.map((y) => y.item))).toEqual([["a", "c", "e"], ["b", "d"]]);
         expect(shareOut(["a"], 4)).toHaveLength(1);
+    });
+
+    const made: string[] = [];
+    afterAll(() => {
+        for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+    });
+    /** An adb stand-in with two ready real phones: both have `com.android.settings`, only R58A has `com.example.shop`. */
+    function twoPhones(): NodeJS.ProcessEnv {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-two-phones-"));
+        made.push(dir);
+        const file = path.join(dir, "adb.mjs");
+        fs.writeFileSync(
+            file,
+            `const a = process.argv.slice(2);
+if (a[0] === "devices") console.log("List of devices attached\\nR58A device model:Pixel_7\\nR58B device model:Pixel_8");
+else if (a.includes("get-current-user")) console.log("0");
+else if (a.includes("packages")) console.log(a[1] === "R58A" ? "package:com.example.shop\\npackage:com.android.settings" : "package:com.android.settings");
+`,
+        );
+        return { AITP_ADB_PATH: file, TAQWRIGHT_HOME: "/nonexistent-taqwright" };
+    }
+    const two = [{ testId: "MOB-001" }, { testId: "MOB-002" }] as never[];
+
+    it("uses only phones that have the app and that the project's choice allows", async () => {
+        const groups: string[] = [];
+        const run = async (g: unknown[], serial: string) => (groups.push(serial), g.map(() => ({}) as never));
+        // only one of the two phones has the app: one after another, on the device choose.ts picks
+        expect(await runOnConnectedPhones(two, { target: { appPackage: "com.example.shop" }, parallel: 2, sourceEnv: twoPhones() }, run)).toBeUndefined();
+        // an uploaded .apk does not make someone's other real phone usable
+        expect(await runOnConnectedPhones(two, { target: { appPackage: "com.example.shop", apkPath: "/x/app.apk" }, parallel: 2, sourceEnv: twoPhones() }, run)).toBeUndefined();
+        // a named phone is one device
+        expect(await runOnConnectedPhones(two, { target: { appPackage: "com.android.settings", runsOn: { kind: "phone", serial: "R58B" } }, parallel: 2, sourceEnv: twoPhones() }, run)).toBeUndefined();
+        expect(groups).toEqual([]);
+        // both have the app and nothing is named: shared out
+        expect(await runOnConnectedPhones(two, { target: { appPackage: "com.android.settings" }, parallel: 2, sourceEnv: twoPhones() }, run)).toHaveLength(2);
+        expect(groups.sort()).toEqual(["R58A", "R58B"]);
     });
 });
 

@@ -8,6 +8,7 @@ import type { TestSpec } from "../engine/spec/schema.js";
 import { syncLocatorUsage } from "./authoring/locator-store.js";
 import { readStoredSpec } from "./authoring/stored-spec.js";
 import type { AppModel } from "../engine/understanding/app-model.js";
+import { browserLocaleOf, type BrowserLocale } from "../engine/validation/runner.js";
 import { Db, type Row } from "./db/db.js";
 import { SecretBox } from "./secrets/secrets.js";
 import { AgentInputsStore, sameSite, withSignIn } from "./testing-agents/inputs-store.js";
@@ -62,7 +63,7 @@ export interface JobOptions {
      * (`{ kind: "schedule", id: <scheduleId>, ownerId: <user id or null> }`), so a person's own runner can take their own schedules.
      */
     startedBy?: { kind: string; id: string | null; ownerId?: string | null };
-    /** Round 45: no longer read (every run goes to its owner's own runner). Older jobs may still carry the runner a person chose then. */
+    /** Not read (every run goes to its owner's own runner); older jobs may still carry a runner a person chose. */
     runner?: { id: string };
     /** How much to explore (engine/levels): thorough (absent, the default and minimum), deep or everything. */
     level?: ExploreLevel;
@@ -191,6 +192,15 @@ export interface JobOptions {
 export const WORKER_LOST_GIVE_UP = "This run was given up: the platform lost track of it three times, because the process looking after it stopped each time. No test got a result from it, so tests that had not finished are back to not run yet.";
 
 export type JobMode = "generate" | "validate" | "variants" | "environment" | "plain" | "agent" | "verify";
+
+/** Two addresses of an application are the same one ("https://shop.test" and "https://shop.test/"): a run-only row is made only for another. */
+export function sameAddress(a: string, b: string): boolean {
+    try {
+        return new URL(a).href === new URL(b).href;
+    } catch {
+        return a === b;
+    }
+}
 
 export const DEFAULT_JOB_OPTIONS: JobOptions = {
     maxPages: LEVEL_SETTINGS.thorough.maxPages,
@@ -472,20 +482,35 @@ export class Repo {
     }
 
     // ── applications ────────────────────────────────────────────────────────
-    createApplication(projectId: string, url: string, config: Record<string, unknown>, credentials?: Credentials): string {
+    /**
+     * `runOnly`: the address of one run (a pipeline's preview, see sameAddress). The row is dated just before the project's newest one,
+     * so every "latest application" read keeps the project's own address. shortcut: a date, not a flag; add a column if a run-only row
+     * must ever be told apart from an older address.
+     */
+    createApplication(projectId: string, url: string, config: Record<string, unknown>, credentials?: Credentials, runOnly = false): string {
         const id = randomUUID();
         // An empty address: a Test Case Generation project that works from its requirements alone (SPEC R16).
         const origin = url ? new URL(url).origin : "";
-        this.db.tx(() => {
+        const configJson = JSON.stringify(config);
+        const signIn = credentials && Object.values(credentials).some(Boolean) ? credentials : undefined;
+        return this.db.tx(() => {
+            // The same preview run again: its row is reused (same address, settings and sign-in), so CI runs add no row each.
+            if (runOnly) {
+                const same = JSON.stringify(signIn ?? null);
+                for (const r of this.db.all<{ id: string; config_json: string; credentials_enc: string | null }>("SELECT id, config_json, credentials_enc FROM applications WHERE project_id = ? AND url = ?", projectId, url)) {
+                    if (r.config_json === configJson && JSON.stringify(r.credentials_enc ? this.secrets.decrypt<Credentials>(r.credentials_enc) : null) === same) return r.id;
+                }
+            }
+            const newest = runOnly ? this.db.get<{ at: string | null }>("SELECT MAX(created_at) AS at FROM applications WHERE project_id = ?", projectId)?.at : null;
             this.db.run(
                 "INSERT INTO applications (id, project_id, url, origin, config_json, credentials_enc, created_at) VALUES (?,?,?,?,?,?,?)",
                 id,
                 projectId,
                 url,
                 origin,
-                JSON.stringify(config),
-                credentials && Object.values(credentials).some(Boolean) ? this.secrets.encrypt(credentials) : null,
-                now(),
+                configJson,
+                signIn ? this.secrets.encrypt(signIn) : null,
+                newest ? new Date(Date.parse(newest) - 1).toISOString() : now(),
             );
             this.db.run(
                 "INSERT INTO environments (id, application_id, name, base_url, api_base_url, variables_json, is_default) VALUES (?,?,?,?,?,?,1)",
@@ -496,8 +521,8 @@ export class Repo {
                 (config.apiBaseUrl as string | undefined) ?? null,
                 null,
             );
+            return id;
         });
-        return id;
     }
 
     getApplication(id: string): { id: string; projectId: string; url: string; origin: string; config: Record<string, any>; credentials?: Credentials; model: AppModel | null } | undefined {
@@ -554,6 +579,18 @@ export class Repo {
 
     setAppModel(applicationId: string, model: AppModel): void {
         this.db.run("UPDATE applications SET app_model_json = ?, model_updated_at = ? WHERE id = ?", JSON.stringify(model), now(), applicationId);
+    }
+
+    /** The language and time zone saved with the project (its first exploration's), or undefined before one was saved. */
+    projectLocale(projectId: string): BrowserLocale | undefined {
+        const r = this.db.get<{ locale: string | null; zone: string | null }>("SELECT browser_locale AS locale, browser_time_zone AS zone FROM projects WHERE id = ?", projectId);
+        return browserLocaleOf({ locale: r?.locale, timezoneId: r?.zone });
+    }
+
+    /** Saves the exploring browser's language and time zone with the project, once: later explorations and every run use the first. */
+    keepBrowserLocale(projectId: string, value: unknown): void {
+        const l = browserLocaleOf(value);
+        if (l) this.db.run("UPDATE projects SET browser_locale = ?, browser_time_zone = ? WHERE id = ? AND browser_locale IS NULL", l.locale, l.timezoneId, projectId);
     }
 
     // ── jobs / queue ────────────────────────────────────────────────────────
@@ -627,8 +664,20 @@ export class Repo {
         return r ? toJob(r) : undefined;
     }
 
-    listJobs(projectId: string): JobRow[] {
-        return this.db.all(`SELECT * FROM generation_jobs WHERE project_id = ? ORDER BY created_at DESC, ${this.db.dialect.insertionOrder()} DESC`, projectId).map(toJob);
+    /**
+     * The project's jobs, newest first. A project's history grows by every scheduled run and SQLite blocks the whole server while it reads,
+     * so the pages and checks people hit often read only what they need: `active` the jobs not finished yet, `fixChecks`
+     * the findings' fix checks, `since` the jobs created from then on, `limit` the newest ones (after skipping `offset`: the run lists' next page).
+     */
+    listJobs(projectId: string, o: { active?: boolean; fixChecks?: boolean; since?: string; limit?: number; offset?: number } = {}): JobRow[] {
+        const where = [
+            o.active ? ` AND status NOT IN (${TERMINAL_STATES.map((x) => `'${x}'`).join(",")})` : "",
+            o.fixChecks ? ` AND ${this.db.dialect.jsonText("options_json", "fixCheck")} IS NOT NULL` : "",
+            o.since !== undefined ? " AND created_at >= ?" : "",
+        ].join("");
+        const limit = o.limit !== undefined ? ` LIMIT ${Math.max(1, Math.floor(o.limit))}${o.offset ? ` OFFSET ${Math.max(0, Math.floor(o.offset))}` : ""}` : "";
+        const params = o.since !== undefined ? [projectId, o.since] : [projectId];
+        return this.db.all(`SELECT * FROM generation_jobs WHERE project_id = ?${where} ORDER BY created_at DESC, ${this.db.dialect.insertionOrder()} DESC${limit}`, ...params).map(toJob);
     }
 
     /**
@@ -638,7 +687,7 @@ export class Repo {
      */
     claimNextJob(leaseMs: number, owner: string, modes?: readonly JobMode[], skip: readonly string[] = []): JobRow | undefined {
         // The dispatch worker (EXECUTION_MODE=runners) takes only the kinds of job a runner can do; the mode is a fixed word list, never input.
-        // A job without a mode is an exploration ("generate", the default): it counts as one (round 51: explorations go to runners too).
+        // A job without a mode is an exploration ("generate", the default): it counts as one (explorations go to runners too).
         const col = this.db.dialect.jsonText("options_json", "mode");
         const only = modes ? ` AND (${col} IN (${modes.map((m) => `'${m.replace(/[^a-z]/g, "")}'`).join(",")})${modes.includes("generate") ? ` OR ${col} IS NULL` : ""})` : "";
         // Jobs left in the queue for now (the dispatch worker: schedule and trigger runs whose owner's runner is offline, jobsWaitingForRunner).
@@ -646,10 +695,12 @@ export class Repo {
         // A findings verification (mode "verify") and any other job of one project never run at the same time: a run made while a verification
         // held the project (it yields, scheduler.ts activeJobOf) waits behind one already running, and a verification still queued waits
         // behind a run, as does a verification behind one already running (a fix check queued by a deployment, regression-service.ts).
+        // A deploy's run, queued while its project was busy (trigger-services.ts), waits behind every running job of the project too.
         // Two other jobs of one project are kept apart when they are made (one active job per project).
         const isVerify = (t: string) => `COALESCE(${this.db.dialect.jsonText(`${t}.options_json`, "mode")}, '') = 'verify'`;
+        const isDeploy = `COALESCE(${this.db.dialect.jsonText("q.options_json", "trigger")}, '') = 'deploy'`;
         const apart = ` AND NOT EXISTS (SELECT 1 FROM generation_jobs o WHERE o.project_id = q.project_id AND o.id <> q.id AND o.status NOT IN (${TERMINAL_STATES.map((x) => `'${x}'`).join(",")})
-              AND ((o.status <> 'QUEUED' AND (${isVerify("q")} OR ${isVerify("o")})) OR (o.status = 'QUEUED' AND ${isVerify("q")} AND NOT (${isVerify("o")}))))`;
+              AND ((o.status <> 'QUEUED' AND (${isVerify("q")} OR ${isVerify("o")} OR ${isDeploy})) OR (o.status = 'QUEUED' AND ${isVerify("q")} AND NOT (${isVerify("o")}))))`;
         const r = this.db.get(
             `UPDATE generation_jobs
                 SET status = CASE ${this.db.dialect.jsonText("options_json", "mode")} WHEN 'validate' THEN 'VALIDATING' ELSE 'DISCOVERING' END,
@@ -903,11 +954,6 @@ export class Repo {
         return keys.filter((k) => this.db.get("SELECT 1 FROM test_cases WHERE project_id = ? AND test_key = ?", projectId, k));
     }
 
-    /** Attach tests to the job that created/imported them (reporting + `?jobId=` filtering). */
-    setTestsJob(ids: string[], jobId: string): void {
-        for (const id of ids) this.db.run("UPDATE test_cases SET job_id = ? WHERE id = ?", jobId, id);
-    }
-
     insertTest(args: {
         projectId: string;
         suiteId: string;
@@ -1135,6 +1181,7 @@ export class Repo {
     listExecutions(testId: string): Row[] {
         return this.db.all("SELECT * FROM test_executions WHERE test_case_id = ? AND variant IS NULL AND environment IS NULL ORDER BY started_at DESC", testId).map((e) => ({
             id: e.id,
+            jobId: e.job_id,
             attempt: e.attempt,
             status: e.status,
             durationMs: e.duration_ms,

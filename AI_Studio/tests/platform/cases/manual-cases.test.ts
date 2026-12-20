@@ -110,14 +110,6 @@ afterAll(async () => {
     for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
-describe("storage", () => {
-    it("creates the tables in migration slot 15 and keeps the audit trail append-only", () => {
-        const names = platform.db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name);
-        for (const t of ["manual_cases", "releases", "release_results", "release_audit"]) expect(names).toContain(t);
-        expect(platform.db.get<{ v: number }>("SELECT MAX(version) AS v FROM schema_version")!.v).toBeGreaterThanOrEqual(15);
-    });
-});
-
 describe("manual cases", () => {
     it("creates, reads, edits and deletes a case", async () => {
         const created = await call("POST", cases(ready), {

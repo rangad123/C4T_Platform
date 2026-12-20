@@ -54,7 +54,7 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
             return EXIT.failed;
         }
     }
-    // No token given: the credential this runner keeps, else the enrollment code to get one (round 39).
+    // No token given: the credential this runner keeps, else the enrollment code to get one.
     const cfg = parsed.config;
     if (cfg.tokenSource === "store") {
         const dir = cfg.credentialDir ?? cfg.workDir;

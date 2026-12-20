@@ -31,7 +31,9 @@ import { savedAgentRun, TestingAgentStore } from "../testing-agents/agents.js";
 import { loadTargetProblem } from "../http/load-guard.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import { gateJob } from "../quality/quarantine-service.js";
-import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow } from "../repo.js";
+import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow, type Repo } from "../repo.js";
+import { leftOutTests } from "../runs/run-view.js";
+import { heldNotRun } from "../../cli/model.js";
 import { blockView } from "../authoring/block-store.js";
 import { RunbookBusy, RunbookStore, type Runbook, type RunbookRun, type RunStepRow, type RunTrigger } from "./runbook-store.js";
 import { getScheduleServices } from "./schedule-services.js";
@@ -113,6 +115,36 @@ type Outcome = {
     soft?: boolean;
 };
 
+function jobCounts(repo: Repo, job: JobRow) {
+    const c = job.counters;
+    const total = c.testsGenerated;
+    // Quarantined tests (flaky, known) decide nothing: leave them out of the counts a step or a check judges.
+    const held = gateJob(repo, job);
+    if (!held) return { total, passed: c.testsValidated, failed: c.testsFailedValidation + c.testsNeedingReview, quarantined: 0 };
+    return { total: total - held.held.length, passed: c.testsValidated - held.passed, failed: Math.max(0, c.testsFailedValidation + c.testsNeedingReview - held.failed), quarantined: held.held.length };
+}
+
+/** A step's outcome from the job it waited for (the same words the deploy trigger would use). */
+export function outcomeOfJob(repo: Repo, step: Pick<Step, "type">, job: JobRow): Outcome {
+    const { total, passed, failed, quarantined } = jobCounts(repo, job);
+    const detail = { jobId: job.id, total, passed, failed, passRate: passRateOf({ total, passed }), ...(quarantined ? { quarantined } : {}) };
+    if (job.status === "FAILED") {
+        const cancelled = job.error === "Cancelled";
+        return { status: "failed", reason: cancelled ? "The job was cancelled before it finished." : `The job could not finish: ${(job.error ?? "it failed").slice(0, 300)}`, detail };
+    }
+    if (step.type === "analyze") {
+        return job.status === "COMPLETED" ? { status: "passed", reason: `The analysis finished and ${plural(total, "test")} ${total === 1 ? "was" : "were"} checked.`, detail } : { status: "failed", reason: `The analysis finished with ${plural(failed, "test")} that failed or need review${job.error ? `: ${job.error.slice(0, 200)}` : ""}.`, detail };
+    }
+    const allPassed = job.status === "COMPLETED" || (quarantined > 0 && failed <= 0);
+    // A test held because a shared part it uses changed was not run: the step fails, as the deploy trigger and `ai-test` do.
+    const held = leftOutTests(repo, job).filter((t) => t.held).length;
+    if (held) return { status: "failed", reason: `${allPassed ? "" : `${passed} of ${plural(total, "test")} passed; ${failed} failed or need review. `}${heldNotRun(held)}`, detail };
+    if (job.status === "COMPLETED") return { status: "passed", reason: `All ${plural(total, "test")} passed.`, detail };
+    // Every failure was a quarantined test: the step passes, and says so.
+    if (allPassed) return { status: "passed", reason: `All ${plural(total, "test")} passed (${plural(quarantined, "quarantined test")} ignored).`, detail };
+    return { status: "failed", reason: `${passed} of ${plural(total, "test")} passed; ${failed} failed or need review.`, detail };
+}
+
 interface Ctx {
     lastJob: JobRow | undefined;
     firstFailure: { title: string; reason: string } | undefined;
@@ -156,8 +188,6 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
             signal.addEventListener("abort", done, { once: true });
         });
 
-    const capText = (ms: number) => duration(ms);
-
     /** Tests a "run tests" step stands for, or the reason it stands for none. */
     async function selectTests(projectId: string, step: RunStepT, ownerId: string | null): Promise<{ ids: string[]; problem?: string }> {
         // The run's owner decides what their runner may take (code tests, a phone, an iOS device), as for any run of theirs.
@@ -193,7 +223,7 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
     }
 
     /**
-     * Whose runner runs the run's steps (round 45): who started it (by hand, or "Run now" on its schedule), else the schedule's or deploy
+     * Whose runner runs the run's steps: who started it (by hand, or "Run now" on its schedule), else the schedule's or deploy
      * trigger's creator (a run resumed after a restart, when what was kept in memory is gone).
      */
     function starterOf(run: RunbookRun): JobOptions["startedBy"] {
@@ -254,32 +284,6 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
             if (clock() >= deadlineAt) return "timeout";
             await sleep(Math.min(pollMs, Math.max(1, deadlineAt - clock())), signal);
         }
-    }
-
-    function jobCounts(job: JobRow) {
-        const c = job.counters;
-        const total = c.testsGenerated;
-        // Quarantined tests (flaky, known) decide nothing: leave them out of the counts a step or a check judges.
-        const held = gateJob(repo, job);
-        if (!held) return { total, passed: c.testsValidated, failed: c.testsFailedValidation + c.testsNeedingReview, quarantined: 0 };
-        return { total: total - held.held.length, passed: c.testsValidated - held.passed, failed: Math.max(0, c.testsFailedValidation + c.testsNeedingReview - held.failed), quarantined: held.held.length };
-    }
-
-    /** The step's outcome from the job it waited for (the same words the deploy trigger would use). */
-    function outcomeOfJob(step: Step, job: JobRow): Outcome {
-        const { total, passed, failed, quarantined } = jobCounts(job);
-        const detail = { jobId: job.id, total, passed, failed, passRate: passRateOf({ total, passed }), ...(quarantined ? { quarantined } : {}) };
-        if (job.status === "FAILED") {
-            const cancelled = job.error === "Cancelled";
-            return { status: "failed", reason: cancelled ? "The job was cancelled before it finished." : `The job could not finish: ${(job.error ?? "it failed").slice(0, 300)}`, detail };
-        }
-        if (step.type === "analyze") {
-            return job.status === "COMPLETED" ? { status: "passed", reason: `The analysis finished and ${plural(total, "test")} ${total === 1 ? "was" : "were"} checked.`, detail } : { status: "failed", reason: `The analysis finished with ${plural(failed, "test")} that failed or need review${job.error ? `: ${job.error.slice(0, 200)}` : ""}.`, detail };
-        }
-        if (job.status === "COMPLETED") return { status: "passed", reason: `All ${plural(total, "test")} passed.`, detail };
-        // Every failure was a quarantined test: the step passes, and says so.
-        if (quarantined > 0 && failed <= 0) return { status: "passed", reason: `All ${plural(total, "test")} passed (${plural(quarantined, "quarantined test")} ignored).`, detail };
-        return { status: "failed", reason: `${passed} of ${plural(total, "test")} passed; ${failed} failed or need review.`, detail };
     }
 
     // ── steps ────────────────────────────────────────────────────────────────
@@ -364,14 +368,14 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
             return done === "cancelled" ? { status: "stopped", reason: "The run was cancelled and the job was asked to stop.", detail: { jobId: job.id } } : { status: "timed_out", reason: "The job did not finish in time and was asked to stop.", detail: { jobId: job.id } };
         }
         ctx.lastJob = done;
-        return outcomeOfJob(step, done);
+        return outcomeOfJob(repo, step, done);
     }
 
     function factsFor(run: RunbookRun, ctx: Ctx, check: ConditionStepT["condition"]["check"]): Facts {
         const job = ctx.lastJob ? (repo.getJob(ctx.lastJob.id) ?? ctx.lastJob) : undefined;
         const facts: Facts = { hasRun: Boolean(job), jobError: null, total: null, passed: null, failed: null, highSeverity: null, apiBreaking: null, readiness: null };
         if (job) {
-            const { total, passed, failed, quarantined } = jobCounts(job);
+            const { total, passed, failed, quarantined } = jobCounts(repo, job);
             Object.assign(facts, { total, passed, failed, ...(quarantined ? { quarantined } : {}), jobError: job.status === "FAILED" ? (job.error ?? "the job failed") : null });
             if (check === "noHighSeverity") {
                 const ids = job.options.testIds ?? repo.listTests(run.projectId, { jobId: job.id }).map((t) => t.id);
@@ -413,7 +417,7 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
     function templateValues(run: RunbookRun, ctx: Ctx, anyFailure: boolean) {
         const project = repo.getProject(run.projectId);
         const job = ctx.lastJob ? (repo.getJob(ctx.lastJob.id) ?? ctx.lastJob) : undefined;
-        const counts = job ? jobCounts(job) : undefined;
+        const counts = job ? jobCounts(repo, job) : undefined;
         const rate = counts ? passRateOf(counts) : null;
         return {
             project: (project?.name as string | undefined) ?? "the project",
@@ -474,7 +478,7 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
                 }
                 const left = caps.totalCapMs - (clock() - startedAt);
                 if (left <= 0) {
-                    end("timed_out", `The runbook took longer than ${capText(caps.totalCapMs)} and was ended.`, "Not reached: the runbook ran out of time.");
+                    end("timed_out", `The runbook took longer than ${duration(caps.totalCapMs)} and was ended.`, "Not reached: the runbook ran out of time.");
                     return;
                 }
                 const step = def.steps[index]!;
@@ -507,7 +511,7 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
                     store.markAnyFailure(runId);
                     // Which limit was the binding one: the whole run's, or this step's own.
                     const wholeRun = left <= caps.stepCapMs;
-                    end("timed_out", wholeRun ? `The runbook took longer than ${capText(caps.totalCapMs)} and was ended during “${title}”.` : `“${title}” took longer than ${capText(caps.stepCapMs)} and the runbook was ended.`, "Not reached: the runbook ran out of time.");
+                    end("timed_out", wholeRun ? `The runbook took longer than ${duration(caps.totalCapMs)} and was ended during “${title}”.` : `“${title}” took longer than ${duration(caps.stepCapMs)} and the runbook was ended.`, "Not reached: the runbook ran out of time.");
                     return;
                 }
 

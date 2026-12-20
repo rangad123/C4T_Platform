@@ -116,6 +116,9 @@ export const DEFAULT_WARN_PERCENT = 80;
 
 const active = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
+/** How much of a cap is used, in whole percent (a zero cap counts as full). */
+export const capPercent = (used: number, limit: number): number => (limit === 0 ? 100 : Math.floor((used / limit) * 100));
+
 /**
  * Decide whether the next model call may start.
  *  - refused when a cap has no room left (`used >= limit`), or when the call's own input, estimated up front, would not fit
@@ -133,7 +136,7 @@ export function decideBudget(used: Used, caps: Caps, opts: { incoming?: number; 
         const limit = caps[cap];
         if (!active(limit)) continue;
         const u = used[cap];
-        const hit: CapHit = { cap, used: u, limit, percent: limit === 0 ? 100 : Math.floor((u / limit) * 100) };
+        const hit: CapHit = { cap, used: u, limit, percent: capPercent(u, limit) };
         if (u >= limit || u + incoming > limit) {
             blocked ??= hit;
         } else if (u * 100 >= warnPercent * limit) {
@@ -233,8 +236,7 @@ export interface UsageRow {
     billingOwner?: BillingOwner;
 }
 
-/** Who pays for a model call: Crowd4Test (an organisational key, or the open server's own key) or a person (their personal key). Nothing is charged here. */
-/** crowd4test: an organisational key; server: the server's own key (operator use, also paid by Crowd4Test); personal: a person's own key. */
+/** Who pays for a model call (nothing is charged here). crowd4test: an organisational key; server: the server's own key (operator use, also paid by Crowd4Test); personal: a person's own key. */
 export type BillingOwner = "crowd4test" | "server" | "personal";
 export interface UsageBilling {
     owner: BillingOwner;

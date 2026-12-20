@@ -27,4 +27,9 @@ describe("input-handling checks of signed-in pages", () => {
         const loose = { id: FORMLESS_ID, purpose: "other", method: "post", fields: [{ type: "email", name: "email", required: true }] };
         expect(generateInputSpecs(model([page("/settings", [loose])]), { maxPages: 5, allowMutating: true })).toEqual([]);
     });
+
+    it("a page whose only form opens from a button gets no input-handling check (the check loads the page with it closed)", () => {
+        const drawer = { ...search, openedBy: "Search" };
+        expect(generateInputSpecs(model([page("/products", [drawer])]), { maxPages: 5, allowMutating: true })).toEqual([]);
+    });
 });

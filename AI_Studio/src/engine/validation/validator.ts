@@ -7,18 +7,20 @@
  *   NEEDS_REVIEW       failure is (or may be) a real application defect — a human should look
  *   FAILED_VALIDATION  could not be made to pass (environment problem, unfixable, attempts exhausted)
  */
-import { documentedCallerStatus } from "../api/documented-status.js";
-import { unstatedTypeAccepted } from "../api/test-specs.js";
+import { DOCUMENT_DISAGREES, documentedCallerStatus, documentedRefusal } from "../api/documented-status.js";
+import { STANDARD_RULES } from "../api/stated-source.js";
+import { OPEN_WITHOUT_CREDENTIALS, unstatedTypeAccepted } from "../api/test-specs.js";
 import { endsSession, endsSharedSession, RISKY_SKIPPED, riskyKindOf, SESSION_END_SKIPPED } from "./risky.js";
 import { RELATION_FAILURE_PREFIX } from "./relation.js";
 
-import { captchaFinding } from "../auth/captcha-run.js";
+import { captchaFinding, savedSignInRanOutIn } from "../auth/captcha-run.js";
 import type { Browser } from "playwright";
 import { mapLanes, type EngineContext } from "../context.js";
 import { runInLanes, testAccountLane } from "./lanes.js";
 import { LlmNotConfiguredError } from "../llm/provider.js";
 import { isBudgetExceeded } from "../llm/usage.js";
-import { deleteOperationsOfSpec, mergeOperations } from "../cleanup/helper.js";
+import { deleteOperationsOfSpec, mergeOperations, runTagOf, withFreshRunTag } from "../cleanup/helper.js";
+import { makeRunTag } from "../testdata/generate.js";
 import type { FinishedItem } from "../cleanup/ledger.js";
 import { CleanupCollector, finishCleanup } from "../cleanup/run.js";
 import type { Framework, RenderContext, RenderedScript } from "../generators/index.js";
@@ -43,14 +45,15 @@ import { proposeHeal, type HealResult } from "../healing/heal.js";
 import { phoneRepairTarget, proposePhoneRepair } from "../mobile/repair/phone-repair.js";
 import { phoneQualityFinding } from "../mobile/quality/findings.js";
 import { repairApi, repairWeb } from "./repair.js";
+import { sameValueAs } from "./same-value.js";
 import type { KnowledgeRule } from "../planning/planner.js";
 import { repairWithoutAi } from "./det-repair.js";
 import { testStepFault } from "./test-fault.js";
 import { deterministicRepairOn } from "../llm/without-ai.js";
 import type { MobileRunEnv } from "./mobile-runner.js";
 import type { IosRunEnv } from "../mobile/ios-runner.js";
-import { apiTokenNeeded, apiTokenRefused, apiTokenStoppedReason, MISSING_API_TOKEN_REASON, missingApiTokenReason, SIGNED_IN_401_REASON } from "../evidence/failure-facts.js";
-import { secretsOfRun } from "../evidence/model.js";
+import { apiTokenNeeded, apiTokenRefused, apiTokenStoppedReason, tokenServedCalls, MISSING_API_TOKEN_REASON, missingApiTokenReason, SIGNED_IN_401_REASON } from "../evidence/failure-facts.js";
+import { hostOf, runStepRequests, secretsOfRun } from "../evidence/model.js";
 import { KNOWN_BUG_FIXED, markUnfinishedAsNotRun, parseAttemptNote, type FreshAccount, type RunEnv, type ScriptInput, type ScriptRun } from "./runner.js";
 import { writtenOnFreshAccount } from "../explore/clean-account.js";
 // A phone run the phone itself could not carry out (device/infra.ts): said plainly, never a failing test of the app, never repaired.
@@ -171,8 +174,6 @@ export interface ValidationDeps {
     freshAccount?: FreshAccount;
 }
 
-export { laneRounds, testAccountLane } from "./lanes.js";
-
 /**
  * Run scripts with the runner their framework needs; results come back in input order. Scripts whose adapters share a runtime
  * (Playwright web and API) go out as one batch; batches run in adapter registration order (web first, then mobile), through the executor.
@@ -258,34 +259,46 @@ export async function validateBatch(
     const current = tests.map((t) => ({ ...t }));
     // An older runner: the tests go without the steps it does not understand (the spec is kept as it is), and the run says so once.
     const older = (deps.executor ?? ctx.executor)?.validationSteps === false;
-    const render = (spec: TestSpec, framework: Framework) => renderWithAdapter(older ? withoutValidationSteps(spec) : spec, framework, deps.render);
+    const render = (spec: TestSpec, framework: Framework, runTag = deps.render.runTag) => renderWithAdapter(older ? withoutValidationSteps(spec) : spec, framework, { ...deps.render, runTag });
     if (older && current.some((t) => !t.custom && hasValidationSteps(t.spec))) ctx.emit({ stage: "validation", kind: "validation_steps_skipped", level: "warn", message: VALIDATION_STEPS_SKIPPED });
     const scripts = current.map((t) => (t.custom ? { framework: t.framework, filename: t.custom.filename, content: t.custom.content, language: "typescript" as const } : render(t.spec, t.framework)));
-    /** What goes to the runner for a test: a hand-written script is marked so the machine can refuse or check it. */
-    const input = (t: TestUnderValidation, s: { filename: string; content: string }) => ({ testId: t.spec.testId, filename: s.filename, content: s.content, baselines: t.baselines, framework: t.framework, ...(t.custom ? { custom: true } : {}) });
+    /**
+     * What goes to the runner for a test: a hand-written script is marked so the machine can refuse or check it, and types a new run tag
+     * on each run, as a generated one does (withFreshRunTag).
+     */
+    const input = (t: TestUnderValidation, s: { filename: string; content: string }) => ({ testId: t.spec.testId, filename: s.filename, content: t.custom ? withFreshRunTag(s.content, runTagOf(t.spec), makeRunTag()) : s.content, baselines: t.baselines, framework: t.framework, ...(t.custom ? { custom: true } : {}) });
     // Records data-changing API tests create are collected from every run (repairs and retries included) and removed at the end.
     const collector = deps.cleanup ? new CleanupCollector(mergeOperations(deps.render.deleteOps, ...current.map((t) => deleteOperationsOfSpec(t.spec)))) : undefined;
     if (collector && deps.cleanup) deps = { ...deps, cleanup: { ...deps.cleanup, collect: (testId, run) => { const t = current.find((c) => c.spec.testId === testId); if (t) collector.addRun(t.spec, run); } } };
 
     ctx.emit({ stage: "validation", kind: "validation_started", message: `Executing ${tests.length} generated scripts` });
     const inputs = scripts.map((s, i) => input(current[i]!, s));
-    const lanes = current.map((t) => (deps.accountLanes === false ? undefined : testAccountLane(t)));
+    const mainAccount = Boolean(deps.env.credentials || deps.env.apiToken || deps.env.apiAuthHeader || deps.env.storageState);
+    const lanes = current.map((t) => (deps.accountLanes === false ? undefined : testAccountLane(t, mainAccount)));
     const fresh = new Set(current.filter((t) => !t.custom && writtenOnFreshAccount(t.spec)).map((t) => t.spec.testId));
     const firstRuns = await runInLanes(inputs, lanes, deps.workers, (batch) => execute(ctx, deps, batch, deps.workers, fresh), (shared) =>
         ctx.emit({ stage: "validation", kind: "account_lanes", message: `${shared} tests that sign in as the same account run one at a time` }),
+        (deps.executor ?? ctx.executor)?.keepsLanes === true,
     );
 
     // The shared token refused part way through (N2D: a sign-out revoked it): one cause for every test it was refused for, said once, and
     // none of them repaired. Only once the same token served another test of the run, so a token bad from the start reads as it did.
-    const tokenRefused = (t: TestUnderValidation, run: ScriptRun) => apiTokenRefused(t.spec, run, { apiToken: deps.env.apiToken, apiAuthHeader: deps.env.apiAuthHeader });
+    const served = tokenServedCalls(current.map((t, i) => ({ spec: t.spec, run: firstRuns[i]! })));
+    const tokenRefused = (t: TestUnderValidation, run: ScriptRun) => apiTokenRefused(t.spec, run, { apiToken: deps.env.apiToken, apiAuthHeader: deps.env.apiAuthHeader }, served);
     const refusedCount = current.filter((t, i) => tokenRefused(t, firstRuns[i]!)).length;
-    const tokenServed = current.some((t, i) => t.spec.kind === "api" && firstRuns[i]!.status === "passed" && t.spec.steps.some((s) => s.action === "request" && s.auth !== "none"));
+    // A passive security check never sends the token (generators/api.ts), so its pass says nothing about it.
+    const tokenServed = current.some((t, i) => t.spec.kind === "api" && t.spec.source.origin !== "security-check" && firstRuns[i]!.status === "passed" && t.spec.steps.some((s) => s.action === "request" && s.auth !== "none"));
     const tokenStopped = refusedCount >= 2 && tokenServed && (deps.env.apiToken || deps.env.apiAuthHeader) ? apiTokenStoppedReason(refusedCount, current.filter((t) => t.spec.steps.some((s) => s.action === "request" && endsSession(s.method, s.path))).map((t) => t.spec.testId)) : undefined;
     if (tokenStopped) ctx.emit({ stage: "validation", kind: "api_token_refused", level: "warn", message: tokenStopped });
 
-    /** Another run of one script. Undefined when the job was cancelled before it gave a result (the run before it then stands). */
-    const runAgain = async (t: TestUnderValidation, script: { filename: string; content: string }): Promise<ScriptRun | undefined> => {
-        const [next] = (await execute(ctx, deps, [input(t, script)], 1, fresh)) as [ScriptRun];
+    /**
+     * Another run of one script (of `spec`, the test's own unless a repair tries another). Undefined when the job was cancelled before it
+     * gave a result (the run before it then stands). A test that makes records types a run tag of its own each time, as its repeats do:
+     * the tag of the run before it would meet "already exists" (a sign-up that registered before its last check failed).
+     */
+    const runAgain = async (t: TestUnderValidation, script: { filename: string; content: string }, spec: TestSpec = t.spec): Promise<ScriptRun | undefined> => {
+        const own = !t.custom && runTagOf(spec) ? render(spec, t.framework, makeRunTag()) : script;
+        const [next] = (await execute(ctx, deps, [input(t, own)], 1, fresh)) as [ScriptRun];
         return next.notRun ? undefined : next;
     };
     /** A test that ran and failed, whose repair or re-run the cancel cut off: the failure it had stays, with the reason said. */
@@ -404,7 +417,7 @@ export async function validateBatch(
             }
             // Repair without AI first (det-repair.ts): plain-rule fixes for a missing element, each tried with a real run; the model is asked only when none passes.
             if (!deps.repairsAreDrafts && t.spec.kind === "web" && t.scenario && deps.browser && deterministicRepairOn(ctx.config)) {
-                const det = await repairWithoutAi({ ctx, browser: deps.browser, baseUrl: deps.render.baseUrl, spec: t.spec, run, credentials: deps.env.credentials, rerun: (spec) => runAgain(t, render(spec, t.framework)) });
+                const det = await repairWithoutAi({ ctx, browser: deps.browser, baseUrl: deps.render.baseUrl, spec: t.spec, run, credentials: deps.env.credentials, rerun: (spec) => runAgain(t, render(spec, t.framework), spec) });
                 if (det.status === "stopped") {
                     outcome = cancelledOutcome(t, script, run, attempt);
                     break;
@@ -421,8 +434,14 @@ export async function validateBatch(
                     continue;
                 }
             }
-            // A valid API call this account is refused in a way the document lists for that call (403, a fixed address's 404): tested
-            // for that status, without AI (api/documented-status.ts).
+            // A happy path answered a 403 its document lists: kept as a finding to review, never repaired to expect 403 (owner 2026-12-18).
+            const refused = documentedRefusal(t.spec, run, t.endpointDoc);
+            if (refused) {
+                outcome = { status: "NEEDS_REVIEW", reason: refused, spec: t.spec, script, attempts: attempt, lastRun: run };
+                break;
+            }
+            // A valid API call answered with a fixed address's documented 404 (the account has none yet): tested for that status, without
+            // AI (api/documented-status.ts).
             const documented = !deps.repairsAreDrafts ? documentedCallerStatus(t.spec, run, t.endpointDoc) : undefined;
             if (documented) {
                 t.spec = documented.spec;
@@ -495,7 +514,7 @@ export async function validateBatch(
 
             if (repair.verdict === "app_defect") {
                 // A step that could not find or pick its element is the test's to fix, whatever the analysis says (test-fault.ts).
-                const fault = testStepFault(run, run.failedStepIndex >= 0 ? t.spec.steps[run.failedStepIndex] : undefined);
+                const fault = testStepFault(run, run.failedStepIndex >= 0 ? t.spec.steps[run.failedStepIndex] : undefined, runStepRequests(run, hostOf(deps.env.apiBaseUrl ?? deps.env.baseUrl)));
                 outcome = fault
                     ? { status: "FAILED_VALIDATION", reason: fault, spec: t.spec, script, attempts: attempt, lastRun: run }
                     : { status: "NEEDS_REVIEW", reason: repair.reason, spec: t.spec, script, attempts: attempt, lastRun: run };
@@ -545,7 +564,8 @@ export async function validateBatch(
         // A new test that passed must keep passing: it runs again (one runner process, one run after the other); any failure makes it flaky.
         const repeats = deps.repeatPasses ?? 0;
         if (!outcome && run.status === "passed" && repeats > 0 && t.scenario && !t.custom && t.spec.kind === "web" && !ctx.signal?.aborted) {
-            const copies = Array.from({ length: repeats }, (_, k) => ({ ...input(t, script), filename: script.filename.replace(/(\.spec\.ts)?$/, (ext) => `.repeat${k + 1}${ext}`) }));
+            // Each repeat types its own run tag: a sign-up made by the run before would otherwise say "already exists" (bench-seeded-9).
+            const copies = Array.from({ length: repeats }, (_, k) => ({ ...input(t, runTagOf(t.spec) ? render(t.spec, t.framework, makeRunTag()) : script), filename: script.filename.replace(/(\.spec\.ts)?$/, (ext) => `.repeat${k + 1}${ext}`) }));
             const again = (await execute(ctx, deps, copies, 1, fresh)).filter((r) => !r.notRun);
             const failing = again.find((r) => r.status !== "passed");
             if (failing) {
@@ -580,7 +600,7 @@ export async function validateBatch(
                 run: outcome.lastRun,
                 target: deps.mobile.target,
                 credentials: deps.mobile.credentials ?? deps.env.credentials,
-                rerun: (spec) => runAgain(t, render(spec, t.framework)),
+                rerun: (spec) => runAgain(t, render(spec, t.framework), spec),
             });
             await hooks.onHealing(t, heal);
             ctx.emit(
@@ -653,13 +673,26 @@ export function classifyFailedRun(spec: TestSpec, run: ScriptRun): { status: "NE
     // A page that loaded a captcha stopped the test: said plainly, never sent to repair (hard sign-ins, ../auth/captcha-run.ts).
     const captcha = captchaFinding(spec, run);
     if (captcha) return { status: "NEEDS_REVIEW", reason: captcha };
+    // A test that started from the saved sign-in and ended on the sign-in page: the sign-in ran out during the run, not the application's fault.
+    const ranOut = savedSignInRanOutIn(spec, run);
+    if (ranOut) return { status: "FAILED_VALIDATION", reason: ranOut };
     // A wrong-type value the API accepted, where nothing states it is refused, is the test's expectation, not a finding (api/test-specs.ts).
     const unstatedType = unstatedTypeAccepted(spec, run);
     if (unstatedType) return { status: "FAILED_VALIDATION", reason: unstatedType };
+    const emptyList = emptyPagingList(spec, run);
+    if (emptyList) return { status: "FAILED_VALIDATION", reason: emptyList };
     // Facts beat models: some API failures are unambiguous application findings.
     const finding = deterministicFinding(spec, run);
     if (finding) return { status: "NEEDS_REVIEW", reason: finding };
     return undefined;
+}
+
+/** A paging check (api/test-specs.ts) whose first page answered 2xx with no record: nothing to page, so no finding and nothing to repair. */
+function emptyPagingList(spec: TestSpec, run: ScriptRun): string | undefined {
+    const failed = run.steps.find((s) => s.status === "failed");
+    const first = run.responses[0];
+    if (!spec.tags.includes("paging") || !first || first.status < 200 || first.status > 299 || !failed?.error?.includes('Could not capture "pagingFirst"')) return undefined;
+    return `The list was empty: nothing to page. ${first.method} ${first.path} answered HTTP ${first.status} with no records; the paging check runs again once there are some.`;
 }
 
 /**
@@ -686,31 +719,47 @@ export function webSecurityCheckFinding(spec: TestSpec, run: ScriptRun): string 
     return `The page breaks a stated rule (${step.source.slice(0, 200)}): the check "${failed.title}" failed: ${detail}`;
 }
 
+/** How many responses a run records up to and including step `index`: a request sent several times at once (C8 `parallel`) records each copy's answer. */
+const responsesThrough = (spec: TestSpec, index: number): number => spec.steps.slice(0, index + 1).reduce((n, s) => n + (s.action === "request" ? (s.parallel ?? 1) : 0), 0);
+
 /**
  * Deterministic classification of API failures that are application findings, not test bugs:
  *  - any 5xx response (a server error is never the correct answer);
- *  - a "no credentials" test whose endpoint answered 2xx (documented auth not enforced);
+ *  - a "no credentials" test of an OpenAPI operation that answered 2xx (documented auth not enforced); of an observed call, a low "check this";
  *  - a documented case (C2, tag "documented") whose documented refusal status was answered with a success: the request breaks a rule the
- *    API document states and the API accepted it. Another refusal status than the documented one stays with the repair loop.
+ *    API document states and the API accepted it;
+ *  - a check of a documented refusal answered with another refusal (a low finding: the document and the application disagree).
  */
 export function apiFinding(spec: TestSpec, run: ScriptRun): string | undefined {
     const failed = run.steps.find((s) => s.status === "failed");
     if (!failed) return undefined;
-    // Responses received up to and including the failing step.
-    // A request sent several times at once (C8 `parallel`) records each copy's answer.
-    const upTo = spec.steps.slice(0, failed.index + 1).reduce((n, s) => n + (s.action === "request" ? (s.parallel ?? 1) : 0), 0);
+    const upTo = responsesThrough(spec, failed.index);
     const last = run.responses.slice(0, upTo).at(-1);
     if (!last) return undefined;
     if (last.status >= 500) {
         return `Server error: ${last.method} ${last.path} returned ${last.status} (step "${failed.title}").`;
     }
     const noAuth = spec.steps.slice(0, failed.index + 1).some((s) => s.action === "request" && s.auth === "none");
-    if (spec.tags.includes("auth") && noAuth && last.status >= 200 && last.status < 300) {
+    // Only the API document or a person's own test states a sign-in rule: an observed call carried a token because the app sends it
+    // everywhere, public calls too (api-1).
+    if (spec.tags.includes("auth") && ["openapi", "manual", "imported"].includes(spec.source.origin) && noAuth && last.status >= 200 && last.status < 300) {
         return `Possible security issue: ${last.method} ${last.path} is documented as requiring authentication but returned ${last.status} without credentials.`;
+    }
+    // An undocumented call the browser sent signed in may still be public: worth a look, not a security fact (owner 2026-12-18, low).
+    if (spec.tags.includes("auth") && spec.source.origin === "network" && noAuth && last.status >= 200 && last.status < 300) {
+        return `${OPEN_WITHOUT_CREDENTIALS} ${last.method} ${last.path} returned ${last.status} without a token or cookie. The browser sent it signed in and no API document says whether it is public: check that anyone may read this.`;
     }
     const step = spec.steps[failed.index];
     if (spec.tags.includes("documented") && step?.action === "assertResponse" && step.check === "status" && last.status >= 200 && last.status < 300) {
         return `The API does not keep a rule its document states: its document says HTTP ${String(step.expected)} for this request, and ${last.method} ${last.path} accepted it with HTTP ${last.status} (step "${failed.title}").`;
+    }
+    // A documented refusal answered with another one (422 for the documented 400): a low finding, never a quiet test fix (owner
+    // 2026-12-18). 401, 403 and 429 are about the caller or the rate, not this request, so they stay failures.
+    if (step?.action === "assertResponse" && step.check === "status" && step.source?.startsWith("API document:")) {
+        const want = Number(step.expected);
+        if (want >= 400 && want < 500 && last.status >= 400 && last.status < 500 && last.status !== want && ![401, 403, 429].includes(last.status)) {
+            return `${DOCUMENT_DISAGREES}: the document says HTTP ${want} for this request, and ${last.method} ${last.path} answered HTTP ${last.status} (step "${failed.title}").`;
+        }
     }
     // A C11 check the engine made itself (security/functional.ts): a stated check that failed on an answer the API accepted is a fact.
     if (spec.source.origin === "security-check" && step?.action === "assertResponse" && step.source && last.status >= 200 && last.status < 300) {
@@ -723,12 +772,35 @@ export function apiFinding(spec: TestSpec, run: ScriptRun): string | undefined {
     if (step?.action === "assertResponse" && step.check === "dbCheck" && failed.error?.includes(DB_FAILURE_PREFIX)) {
         return `The stored data does not match what the API accepted: ${failed.error.slice(failed.error.indexOf(DB_FAILURE_PREFIX)).split("\n")[0]!.slice(0, 400)}`;
     }
-    const codeJudged = ["invariant", "readback", "backend", "concurrency"].some((t) => spec.tags.includes(t));
+    const codeJudged = ["invariant", "readback", "backend", "concurrency", "paging"].some((t) => spec.tags.includes(t));
     if (codeJudged && accepted && step?.action === "assertResponse" && step.check === "status" && Number(step.expected) >= 400 && Number(step.expected) < 500) {
         return `The API does not keep a rule its document states: it says HTTP ${String(step.expected)} here, and ${last.method} ${last.path} accepted it with HTTP ${last.status} (step "${failed.title}").`;
     }
+    // A read-back (C9) that returns something else than an accepted write sent: the stated value cannot be "repaired" to the app's answer.
+    if (spec.tags.includes("readback") && accepted && step?.action === "assertResponse" && step.check === "jsonPath" && step.source === `standard rule: ${STANDARD_RULES.readBack}`) {
+        const writes = spec.steps.slice(0, failed.index).flatMap((s, i) => (s.action === "request" && s.method !== "GET" ? [i] : []));
+        const at = writes.length ? responsesThrough(spec, writes.at(-1)!) : 0;
+        const write = at ? run.responses[at - 1] : undefined;
+        const pair = (failed.error ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Expected|Received):/.test(l));
+        const valueOf = (label: string) => {
+            const raw = pair.find((l) => l.startsWith(label))?.slice(label.length).trim();
+            if (raw === undefined) return undefined;
+            try {
+                return JSON.parse(raw) as unknown;
+            } catch {
+                return raw;
+            }
+        };
+        if (write && write.status >= 200 && write.status < 300 && !sameValueAs(valueOf("Expected:"), valueOf("Received:"))) {
+            const detail = pair.join(" ").slice(0, 300);
+            return `The API does not keep what was written: ${write.method} ${write.path} was accepted with HTTP ${write.status}, and ${last.method} ${last.path} returns another ${step.path ?? "value"} (step "${failed.title}")${detail ? `: ${detail}` : ""}.`;
+        }
+    }
     if (codeJudged && step?.action === "assertResponse" && step.check === "relation" && accepted && failed.error?.includes(RELATION_FAILURE_PREFIX)) {
-        return `The API breaks a stated rule${step.source ? ` (requirement ${step.source})` : ""}: ${failed.error.slice(failed.error.indexOf(RELATION_FAILURE_PREFIX)).split("\n")[0]!.slice(0, 400)}`;
+        const relation = failed.error.slice(failed.error.indexOf(RELATION_FAILURE_PREFIX)).split("\n")[0]!.slice(0, 400);
+        // The paging check reads its rule from a parameter's name, not from anything stated.
+        if (spec.tags.includes("paging")) return `The list does not page as asked (${step.description || failed.title}): ${relation}`;
+        return `The API breaks a stated rule${step.source ? ` (requirement ${step.source})` : ""}: ${relation}`;
     }
     return undefined;
 }

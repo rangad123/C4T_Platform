@@ -10,27 +10,19 @@
  */
 import { z } from "zod";
 import type { Config } from "../../config.js";
-import { cacheStyleFor, describeCacheStyle, envPromptCache, promptCacheSetting, setPromptCacheSource, type CacheStyle } from "../../engine/llm/prompt-cache.js";
+import { cacheStyleFor, describeCacheStyle, promptCacheSetting, setPromptCacheSource, type CacheStyle } from "../../engine/llm/prompt-cache.js";
+import { envSwitch } from "../../engine/llm/without-ai.js";
 import type { Db } from "../db/db.js";
-import { SettingsCache } from "./settings-cache.js";
+import { saveSwitch, savedSwitch, SettingsCache } from "./settings-cache.js";
 import { HttpError } from "../http/http-error.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const KEY = "llm_prompt_cache";
 
-/** The value saved in the app: true/false, or undefined when nobody saved one (or the table cannot be read). */
-export function savedPromptCache(db: Db): boolean | undefined {
-    try {
-        const row = db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", KEY);
-        return row?.value === "on" ? true : row?.value === "off" ? false : undefined;
-    } catch {
-        return undefined;
-    }
-}
+export const savedPromptCache = (db: Db): boolean | undefined => savedSwitch(db, KEY);
 
 export function savePromptCache(db: Db, enabled: boolean | null): void {
-    if (enabled === null) db.run("DELETE FROM ai_settings WHERE key = ?", KEY);
-    else db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", KEY, enabled ? "on" : "off");
+    saveSwitch(db, KEY, enabled);
     void cache?.refresh();
 }
 
@@ -62,7 +54,7 @@ export function promptCacheView(config: Config, modelName: string): PromptCacheV
     return {
         enabled: s.enabled,
         source: s.source,
-        environment: envSet ? envPromptCache(config.LLM_PROMPT_CACHE) : null,
+        environment: envSet ? envSwitch(config.LLM_PROMPT_CACHE) : null,
         provider: config.LLM_PROVIDER,
         model: modelName,
         style,
@@ -70,7 +62,7 @@ export function promptCacheView(config: Config, modelName: string): PromptCacheV
     };
 }
 
-const Body = z.object({ enabled: z.boolean({ error: "Send { enabled: true }, { enabled: false } or { enabled: null }" }).nullable() }).strict();
+const Body = z.object({ enabled: z.boolean().nullable() }).strict();
 
 export function registerPromptCacheRoutes(ctx: RouteCtx): void {
     const { app, p } = ctx;

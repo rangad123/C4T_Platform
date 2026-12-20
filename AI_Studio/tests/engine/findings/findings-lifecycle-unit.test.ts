@@ -97,6 +97,18 @@ describe("lifecycle table", () => {
         expect(checkTransition({ from: "unconfirmed", to: "accepted_risk", by: "person", reason: "low impact" })).toMatch(/cannot move from Unconfirmed to Accepted risk/);
     });
 
+    it("lets a person confirm a fixed rule's result at once, and only that (owner decision 46)", () => {
+        // A fact stays a candidate (it needs no replay): a person confirms it without a verification first.
+        expect(moversOf("candidate", "confirmed", true)).toEqual(["person"]);
+        expect(checkTransition({ from: "candidate", to: "confirmed", by: "person", fact: true })).toBeUndefined();
+        // Never the engine, and an AI-judged candidate still waits for its verification.
+        expect(checkTransition({ from: "candidate", to: "confirmed", by: "engine", confidence: "high", fact: true })).toMatch(/Only a person/);
+        expect(moversOf("candidate", "confirmed")).toEqual([]);
+        expect(checkTransition({ from: "candidate", to: "confirmed", by: "person" })).toMatch(/cannot move from Candidate to Confirmed/);
+        // Only from Candidate: a closed verdict stays closed.
+        expect(moversOf("not_a_bug", "confirmed", true)).toEqual([]);
+    });
+
     it("requires a reason for Unconfirmed, Not a bug, Duplicate and Accepted risk", () => {
         for (const [from, to, by] of [
             ["confirmed", "accepted_risk", "person"],

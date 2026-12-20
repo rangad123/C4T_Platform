@@ -94,7 +94,6 @@ export function parseArgs(argv: string[]): Args {
         else if (k === "--help" || k === "-h") a.help = true;
         else throw new Error(`Unknown option ${k}`);
     }
-    // The platform's own data folder is never used for evaluation projects.
     if (path.resolve(a.dataDir) === path.resolve(REPO_ROOT, "data")) throw new Error("--data-dir must not be the platform's own ./data folder");
     if (!a.compare && (a.toggle !== undefined || a.warm || argv.includes("--max-quality-drop"))) throw new Error("--toggle, --max-quality-drop and --warm only go with --compare");
     if (a.compare && a.gates) throw new Error("--fail-under does not go with --compare (the comparison has its own verdict, see --max-quality-drop)");
@@ -176,22 +175,9 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
             if (remoteUrl) client = remoteClient(remoteUrl, env.AITP_EVAL_API_KEY);
             else {
                 // Only now: a remote run never loads the platform's code.
-                const { loadConfig } = await import("../config.js");
-                const { bootstrap } = await import("../platform/bootstrap.js");
-                const { buildServer } = await import("../platform/server.js");
-                const { Worker } = await import("../platform/worker.js");
-                const config = loadConfig({ ...process.env, DATA_DIR: args.dataDir });
-                const platform = bootstrap(config);
-                if (deps.makeLlm) platform.llm = deps.makeLlm(config);
-                const server = await buildServer(platform);
-                const worker = new Worker({ ...platform, ...(deps.makeLlm ? { makeLlm: deps.makeLlm } : {}) }, deps.pollMs ?? 300);
-                worker.start();
-                stopPlatform = async () => {
-                    await worker.stop();
-                    await server.close();
-                    platform.db.close();
-                };
-                client = inProcessClient(server, config.API_KEY);
+                const started = await startPlatform(args.dataDir, process.env, {}, deps);
+                stopPlatform = started.stop;
+                client = started.client;
             }
             const cfg = ok(await client.call("GET", "/api/config"), "Reading the platform's settings");
             if (!cfg?.llm?.configured) throw new Error("The evaluation needs an AI model. Set one up first (ANTHROPIC_API_KEY or another provider in .env, see the README), then run this again.");

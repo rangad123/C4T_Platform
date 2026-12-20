@@ -28,18 +28,18 @@ export function useExecutionMode(): ExecutionMode {
 export const NO_RUN_PERMISSION = "Running tests needs permission to run tests in this project. Ask a Project Admin.";
 
 /**
- * Round 51: in runners mode an exploration runs on the runner of the person who starts it (docs/features/runners/explore-on-runner.md): the
+ * In runners mode an exploration runs on the runner of the person who starts it (docs/features/runners/explore-on-runner.md): the
  * browser opens there, the AI stays on the platform. Said before the click, and on the job while it explores.
  */
 export const exploresOnRunner = (name: string): string => `Explores on your runner, ${name}. The browser opens on that computer; the AI works from the platform.`;
 export const exploringOn = (name: string | undefined): string => (name ? `Exploring on ${name}` : "Exploring on your runner");
-/** Round 52: the same for a described test being built and an agent run, by the job's mode. */
+/** The same for a described test being built and an agent run, by the job's mode. */
 export const workingOn = (mode: string | undefined, name: string | undefined): string =>
     mode === "plain" ? (name ? `Building the test on ${name}` : "Building the test on your runner") : mode === "agent" ? (name ? `Working on ${name}` : "Working on your runner") : exploringOn(name);
 
-/** Round 52: a scheduled exploration in runners mode runs on the runner of the person who made the schedule. */
+/** A scheduled exploration in runners mode runs on the runner of the person who made the schedule. */
 export const SCHEDULED_EXPLORE_ON = "Explores on the runner of the person who made this schedule. If that runner is offline when the schedule fires, the exploration waits for it.";
-/** Round 52: a described test and an agent run in runners mode work in a browser on the person's runner. */
+/** A described test and an agent run in runners mode work in a browser on the person's runner. */
 export const BUILDS_ON_RUNNER = "The AI writes the steps from your words and checks them in a browser on your runner. Uses your AI key.";
 
 /** Before a run sends code scripts to the person's own computer. */

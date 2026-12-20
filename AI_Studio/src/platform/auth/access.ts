@@ -361,6 +361,8 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
         }
     });
 
+    // POSTs that only look (previews, the editors' checks as people type): recording them would bury the real changes.
+    const CHECKS_THAT_STORE_NOTHING = /[/-]preview$|^\/api\/dsl\/(parse|print)$|^\/api\/tests\/:id\/script\/check$|^\/api\/stream-tickets$/;
     // The Activity list: every change made through the API, with who made it. Reading is not recorded; neither are the runner protocol
     // and streams (machine traffic, many calls a minute) nor the auth routes (they record their own, plainer events).
     app.addHook("onResponse", (req, reply, done) => {
@@ -370,7 +372,7 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
             // The security assessment module records its own plainer events, and a fallback line for any change that did not (src/security/routes/index.ts).
             // So do a project's member changes once they succeed (auth/members-routes.ts); a refused one is recorded here.
             const ownEvent = template?.startsWith("/api/projects/:id/members") && reply.statusCode < 400;
-            if (actor && template && !ownEvent && !SAFE_METHODS.has(req.method) && actor.kind !== "runner" && !template.startsWith("/api/auth/") && !template.startsWith("/api/v1/security/")) {
+            if (actor && template && !ownEvent && !CHECKS_THAT_STORE_NOTHING.test(template) && !SAFE_METHODS.has(req.method) && actor.kind !== "runner" && !template.startsWith("/api/auth/") && !template.startsWith("/api/v1/security/")) {
                 const params = (req.params ?? {}) as Record<string, string>;
                 users.addActivity({
                     actorKind: actor.kind,

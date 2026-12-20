@@ -7,7 +7,7 @@ import type { ManualCaseInput } from "../../engine/manual/cases.js";
 import { manualCaseWorkbook, requirementsInCell } from "./workbook.js";
 import { HttpError } from "../http/http-error.js";
 import { buildManualIssueDraft } from "../issues/manual.js";
-import { TrackerError } from "../issues/http.js";
+import { trackerUpstream } from "../issues/http.js";
 import { IntegrationStore } from "../issues/store.js";
 import { keptSnapshot, newReleaseSnapshot, releaseSummaries, releaseView, reopenRelease, requireOpen, signRelease } from "./manual-releases.js";
 import { CaseLimitError, ManualCaseStore, MAX_RELEASES } from "./manual-case-store.js";
@@ -38,12 +38,12 @@ import { assertTestingProject } from "../projects/setup.js";
  * Every lookup is by project and id together, so one project can never read or change another project's cases or releases.
  */
 
-const Text = (max: number, what: string) =>
+export const Text = (max: number, what: string) =>
     z
         .string({ error: (iss) => (iss.input === undefined ? `${what} is required` : `${what} must be text`) })
         .transform(clean)
         .pipe(z.string().max(max, `${what} can be at most ${max} characters`));
-const Required = (max: number, what: string) => Text(max, what).pipe(z.string().min(1, `${what} is required`));
+export const Required = (max: number, what: string) => Text(max, what).pipe(z.string().min(1, `${what} is required`));
 
 const NewRelease = z.object({ name: Required(80, "The release name"), notes: Text(1000, "The notes").default("") });
 const Signoff = z.object({
@@ -302,8 +302,7 @@ export function registerManualCaseRoutes(ctx: RouteCtx): void {
                 store.setIssue(rid, cid, issue);
                 return issue;
             } catch (e) {
-                if (e instanceof TrackerError) throw new HttpError(502, e.message, { code: e.code, upstreamStatus: e.upstreamStatus });
-                throw e;
+                return trackerUpstream(e);
             }
         })();
         inFlight.set(key, work);

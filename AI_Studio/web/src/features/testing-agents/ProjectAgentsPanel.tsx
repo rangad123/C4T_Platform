@@ -9,7 +9,7 @@ import { AgentPicker, type AgentId, type AgentList, type ProjectAgents } from ".
 
 /**
  * Project Settings → General: the testing agents of a project tested by the AI agent. They decide what an exploration does: in a Test
- * Case Generation project it builds a tree and writes test cases (other agents chosen with it wait, owner decision Q6); otherwise the
+ * Case Generation project it builds a tree and writes test cases (other agents chosen with it wait); otherwise the
  * agents' checks run.
  * A project with no saved choice shows the agents its latest exploration settings match, and runs as before until one is saved.
  */
@@ -75,5 +75,5 @@ export function ProjectAgentsPanel({ id, canEdit }: { id: string; canEdit: boole
     );
 }
 
-/** What the agents do in a Test Case Generation project (founder 2026-11-19; owner decision Q6 for the agents chosen with it). */
-const CASE_AGENT_ABOUT = "The Test Case Generation Agent explores this project’s application or reads its requirements, builds a tree and writes test cases. Other agents chosen with it come back in a later update.";
+/** What the agents do in a Test Case Generation project (founder 2026-11-19); since the Agent Workspace each other agent has its own Run. */
+const CASE_AGENT_ABOUT = "The Test Case Generation Agent explores this project’s application or reads its requirements, builds a tree and writes test cases. Each other agent chosen with it runs on its own, from the Workspace.";

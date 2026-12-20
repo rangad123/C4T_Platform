@@ -195,7 +195,6 @@ describe("a job's writes through the sink and the job runner", () => {
         sink.agentAction(runId, { tool: "click", args: { value: "secret-typed" }, ok: true, observation: "url=http://127.0.0.1:9771/reset?token=abc123456" });
         sink.agentAction(runId, { tool: "fill", args: {}, ok: true, observation: "" });
         await sink.finishAgentRun(runId, "done", "ok");
-        expect(repo.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'agent_actions'")?.n).toBe(0);
         expect(repo.db.get<{ status: string; summary: string }>("SELECT status, summary FROM agent_runs WHERE id = ?", runId)).toEqual({ status: "done", summary: "ok" });
         repo.setJobStatus(job.id, "FAILED", "test over");
     });

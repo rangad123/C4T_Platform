@@ -209,16 +209,3 @@ export function rescored(b: Benchmark, unreachable: string[], extension: string[
     const ext = combineExtension(apps.map((a) => a.extension));
     return { ...b, scoring: SCORING_VERSION, apps, metrics: combineMetrics(apps.map((a) => a.metrics)), ...(ext ? { extension: ext } : {}) };
 }
-
-/**
- * The estimated cost of AI use from token counts and a price table (USD per million tokens), the same arithmetic as the platform's
- * usage page (engine/llm/usage.ts costOf): cache reads at the cached price, cache writes at the write price, the rest at the input price.
- * Null when the model has no price.
- */
-export function costOfTokens(t: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }, price: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number; cacheWritePerMTok?: number } | undefined): number | null {
-    if (!price) return null;
-    const read = Math.min(Math.max(0, t.cacheReadTokens), t.inputTokens);
-    const write = Math.min(Math.max(0, t.cacheWriteTokens), t.inputTokens - read);
-    const plain = t.inputTokens - read - write;
-    return (plain * price.inputPerMTok + read * (price.cachedInputPerMTok ?? price.inputPerMTok) + write * (price.cacheWritePerMTok ?? price.inputPerMTok) + t.outputTokens * price.outputPerMTok) / 1_000_000;
-}

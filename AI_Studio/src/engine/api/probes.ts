@@ -12,7 +12,7 @@
 import fc from "fast-check";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { Step } from "../spec/schema.js";
-import { checkRelation } from "../validation/relation.js";
+import { checkRelation, impliesCondition } from "../validation/relation.js";
 import { answerSchema, fieldPaths, type Invariant } from "../validation/invariants.js";
 import { sample, signUpOf, type DraftSpec } from "./test-specs.js";
 import { resourceName, stripIdSuffix } from "./workflows.js";
@@ -223,8 +223,24 @@ export function documentedCasing(expression: string, schema: Schema | undefined)
 
 /** Numbers the expression compares with (5000 in "subtotal - discount >= 5000"), outside quoted text; 0, 1 and fractions are not aims. */
 export function expressionConstants(expression: string): number[] {
-    const bare = expression.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+    const bare = inCents(expression.replace(/"(?:[^"\\]|\\.)*"/g, '""'));
     return [...new Set([...bare.matchAll(/(?<![\w.$])\d+(?:\.\d+)?(?![\w.])/g)].map((m) => Number(m[0])))].filter((n) => Number.isInteger(n) && n > 1);
+}
+
+/** A stated amount in cents ("50 * 100", as statedInvariants writes $50.00 for whole-number fields) as the one number it is. */
+const CENTS = /(?<![\w.$])(\d+(?:\.\d+)?)\s*\*\s*100(?![\w.])/g;
+const inCents = (expression: string) => expression.replace(CENTS, (_, n: string) => String(Math.round(Number(n) * 100)));
+
+/**
+ * A stated amount read as cents that no case of the probe can reach (every listed amount at the largest quantity, on every write) is
+ * read as whole money instead: the API's amounts are then not cents (shop prices 12, 34, 5 never make 5000). Other numbers stay.
+ */
+export function inListedUnits(expression: string, plan: Pick<Plan, "refs" | "numbers">): string {
+    const amounts = [...plan.refs.values()].flatMap((r) => r.records.flatMap((rec) => Object.entries(rec).filter(([k, v]) => k !== "id" && typeof v === "number").map(([, v]) => v as number)));
+    const qty = plan.numbers.find((n) => n.integer);
+    if (!amounts.length || !qty) return expression;
+    const reach = Math.max(...amounts) * qty.max * MAX_PROBE_WRITES;
+    return expression.replace(CENTS, (m, n: string) => (Number(n) * 100 > reach ? n : m));
 }
 
 /**
@@ -289,6 +305,7 @@ export function withValues(expression: string, vars: Record<string, unknown>, bi
         .join("");
 }
 
+/** `held` counts the accepted writes the rule was judged on: for `A implies B`, only those after which A was true. */
 type CaseOutcome = { failed: false; held: number; requests: number; accepted: boolean[] } | { failed: true; held: number; requests: number; accepted: boolean[]; message: string; at: number };
 class OverBudget extends Error {}
 
@@ -319,9 +336,11 @@ async function runCase(plan: Plan, inv: Invariant, writes: readonly ProbeWrite[]
             accepted.push(is2xx(r.status));
             if (!is2xx(r.status)) continue;
             const checked = plan.read ? await send("GET", plan.read.path) : r;
-            const v = checkRelation(inv.expression, { body: checked.json, vars: uniqueNow(w.vars, tag) as Record<string, unknown> }, inv.requirementId);
+            const input = { body: checked.json, vars: uniqueNow(w.vars, tag) as Record<string, unknown> };
+            const v = checkRelation(inv.expression, input, inv.requirementId);
             if (!v.held) return { failed: true, held, requests, accepted, message: v.message, at: i };
-            held++;
+            const condition = impliesCondition(inv.expression);
+            if (!condition || checkRelation(condition, input).held) held++;
         }
         return { failed: false, held, requests, accepted };
     } catch (e) {
@@ -437,17 +456,19 @@ export async function probeInvariant(inv: Invariant, env: ProbeEnv, opts: { seed
     if (!env.dataChanges) return { ...base, outcome: "skipped", reason: "data changes are off, so the probe sends no write" };
     const plan = await planOf(inv, env);
     if (typeof plan === "string") return { ...base, outcome: "skipped", reason: plan };
-    inv = { ...inv, expression: documentedCasing(inv.expression, answerSchema(plan.read ?? plan.write)) };
+    inv = { ...inv, expression: inListedUnits(documentedCasing(inv.expression, answerSchema(plan.read ?? plan.write)), plan) };
     base.expression = inv.expression;
     let writes = 0;
     let requests = 0;
     let failing: { writes: ProbeWrite[]; message: string; held: number } | undefined;
     let heldCase: { writes: ProbeWrite[]; held: number } | undefined;
+    let accepted = false as boolean;
     const run = async (c: ProbeWrite[]) => {
         writes += c.length;
         const r = await runCase(plan, inv, c, env, () => true);
         requests += r.requests;
         if (r.setupFailed) return r.setupFailed;
+        if (r.accepted.some(Boolean)) accepted = true;
         const kept = c.slice(0, r.failed ? r.at + 1 : c.length).filter((_, i) => r.accepted[i]);
         if (r.failed) failing = { writes: kept, message: r.message, held: r.held };
         else if (!heldCase || r.held > heldCase.held) heldCase = { writes: kept, held: r.held };
@@ -483,7 +504,9 @@ export async function probeInvariant(inv: Invariant, env: ProbeEnv, opts: { seed
         const f = failing as { writes: ProbeWrite[]; message: string; held: number };
         return { ...base, outcome: "failed", held: f.held, writes, requests, case: f.writes, message: f.message, spec: specOf(inv, plan, f.writes, seed, { held: f.held, failed: true }) };
     }
-    if (!heldCase || !(heldCase as { held: number }).held) return { ...base, outcome: "skipped", reason: `none of the ${writes} writes was accepted`, writes, requests };
+    // A rule whose condition no accepted write reached was never judged: a saved test of it could not fail.
+    const condition = impliesCondition(inv.expression);
+    if (!heldCase || !(heldCase as { held: number }).held) return { ...base, outcome: "skipped", reason: accepted && condition ? `no write reached its condition: ${condition}` : `none of the ${writes} writes was accepted`, writes, requests };
     const h = heldCase as { writes: ProbeWrite[]; held: number };
     return { ...base, outcome: "held", held: h.held, writes, requests, case: h.writes, spec: specOf(inv, plan, h.writes, seed, { held: h.held, failed: false }) };
 }

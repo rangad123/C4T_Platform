@@ -39,7 +39,8 @@ export function NextSteps({
     /** False for a code project: it is never explored, so the step that adds sign-in details by exploring again is left out. */
     explores?: boolean;
 }) {
-    const jobs = useFetch<Job[]>(`/projects/${projectId}/jobs`);
+    // The newest page of runs is enough to tell whether the tests were run again (a project with more runs is past its first steps).
+    const jobs = useFetch<Job[]>(`/projects/${projectId}/jobs?limit=200`);
     const model = useFetch<{ authentication?: { required?: boolean } } | null>(`/projects/${projectId}/application-model`);
 
     // Until the facts are in, show nothing rather than a list that then changes under the person's eyes.

@@ -59,7 +59,7 @@ export interface PhonePart {
     startState?: string;
     /** Permission questions the exploration answered; each test starts by giving the same answer if asked. */
     permissionAnswers?: Array<{ question: string; choice: string; step: string }>;
-    /** How much of the app the exploration saw and why it stopped (round 24). */
+    /** How much of the app the exploration saw and why it stopped. */
     coverage?: { screens: number; activitiesSeen?: string[]; activitiesListed?: number; actions?: number; aiCalls?: number; stoppedBecause?: string };
 }
 

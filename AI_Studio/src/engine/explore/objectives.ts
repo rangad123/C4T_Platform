@@ -6,8 +6,9 @@
  *
  * - one per usable rule (stated by a source or confirmed by a person, never rejected, its evidence not gone; `usableRules`) whose
  *   expected result can be checked;
- * - one per workflow a source states (`usableWorkflows`); one per workflow no source states, from its pages only (`exploreFlows`: an
- *   opaque ref and addresses), explore-only (`stated: false`, last), so no name, step or outcome of a guessed workflow reaches the writer;
+ * - one per workflow a source states (`usableWorkflows`), except an API document's chains (API tests run those); one per workflow no
+ *   source states, from its pages only (`exploreFlows`: an opaque ref and addresses), explore-only (`stated: false`, last), so no
+ *   name, step or outcome of a guessed workflow reaches the writer;
  * - one per form field whose page declares a constraint (required, a typed value, limits, a pattern, a list of options); on a page a
  *   workflow's step happens on (a form the exploration fills), it ranks with the highest-ranked such workflow, so its input classes are
  *   tried beside that workflow instead of after every other objective (or not at all, past the cap);
@@ -57,7 +58,6 @@ export const MAX_EXPLORED = 5000;
 
 const limit = (l: { min: number; max: number }) => z.number().int().min(l.min).max(l.max);
 export const ObjectiveBudgetSchema = z.object({ steps: limit(AGENT_LIMITS.steps), minutes: limit(AGENT_LIMITS.minutes), tokens: limit(AGENT_LIMITS.tokens) }).strict();
-export type ObjectiveBudget = z.infer<typeof ObjectiveBudgetSchema>;
 
 export const ObjectiveSchema = z
     .object({
@@ -135,13 +135,13 @@ export interface ObjectivesResult {
 }
 
 /** Spacing only, as `ruleFingerprint` does: case is content. */
-const norm = (t: string) => t.replace(/\s+/g, " ").trim();
-const clip = (t: string, n: number) => {
+export const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+export const clip = (t: string, n: number) => {
     const s = norm(t);
     return s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`;
 };
 /** Text from a source or a page as data: one JSON string, so a quote inside it cannot end it (as the planner quotes knowledge). */
-const quote = (t: string, n = 200) => JSON.stringify(clip(t, n));
+export const quote = (t: string, n = 200) => JSON.stringify(clip(t, n));
 
 /** sha256 of the kind, the source ref and the expected result, ignoring only spacing. */
 export function objectiveFingerprint(o: { kind: ObjectiveKind; source: { ref: string }; expected: string }): string {
@@ -191,7 +191,8 @@ export const isExploreOnly = (o: Pick<Objective, "kind" | "source">): boolean =>
  * name, steps and outcomes are guesses (they never reach the writer); only its pages come, as `exploreFlows` (`fromExploreFlows`).
  */
 const fromWorkflows = (workflows: readonly KnowledgeWorkflow[]): Draft[] =>
-    usableWorkflows(workflows).map((w) => {
+    // An API document's chain is endpoints the browser writer may not open: it runs as an API test (orchestrator stage 4c) instead.
+    usableWorkflows(workflows.filter((w) => w.sourceType !== "openapi")).map((w) => {
         const steps = [...w.steps].sort((a, b) => a.order - b.order || (a.action < b.action ? -1 : a.action > b.action ? 1 : 0)).map((s) => norm(s.action));
         const post = w.postconditions.map(norm).filter(Boolean);
         return {

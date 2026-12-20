@@ -1,5 +1,5 @@
 /**
- * The Agent Workspace (.scratch/agent-workspace/SPEC.md, owner decisions D1–D4): a project tested by the AI agent alone, with its agents
+ * The Agent Workspace (.scratch/agent-workspace/SPEC.md): a project tested by the AI agent alone, with its agents
  * chosen, shows one card per agent. Each run is one agent's (`JobOptions.agentId`, testing-agents.ts agentRunOptions); this file says
  * which runs are an agent's and what its status is. Code and mixed projects, and agent projects with no choice saved, have no Workspace.
  */

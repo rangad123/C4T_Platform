@@ -1,0 +1,932 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Practice Store API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "/"
+  }
+ ],
+ "paths": {
+  "/api/admin/users": {
+   "get": {
+    "summary": "Every account (admin)",
+    "tags": [
+     "admin"
+    ],
+    "operationId": "get_admin_users",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserList"
+        },
+        "example": {
+         "items": [
+          {
+           "id": 1,
+           "email": "user@practice.test",
+           "name": "Pat Practice",
+           "role": "customer",
+           "twoFactor": null,
+           "hasAvatar": false,
+           "avatarUrl": null,
+           "createdAt": "2026-11-20T10:00:00.000Z"
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "example": {
+         "error": {
+          "code": "unauthorized",
+          "message": "You are not signed in."
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (or missing CSRF token on a form post)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "example": {
+         "error": {
+          "code": "forbidden",
+          "message": "You do not have access to this page."
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     },
+     {
+      "bearerAuth": []
+     }
+    ]
+   }
+  },
+  "/api/admin/orders": {
+   "get": {
+    "summary": "Every order, newest first (admin)",
+    "tags": [
+     "admin"
+    ],
+    "operationId": "get_admin_orders",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrderList"
+        },
+        "example": {
+         "items": [
+          {
+           "id": 1,
+           "status": "pending",
+           "createdAt": "2026-11-20T10:00:00.000Z",
+           "lines": [
+            {
+             "productId": 1,
+             "name": "text",
+             "price": 14.99,
+             "qty": 1,
+             "lineTotal": 14.99
+            }
+           ],
+           "subtotal": 14.99,
+           "discountCode": "text",
+           "discount": 14.99,
+           "shipping": {
+            "method": "text",
+            "cost": 14.99
+           },
+           "total": 14.99,
+           "address": {
+            "name": "text",
+            "street": "text",
+            "city": "text",
+            "postcode": "text"
+           },
+           "history": [
+            {
+             "status": "text",
+             "at": "2026-11-20T10:00:00.000Z"
+            }
+           ],
+           "canCancel": true,
+           "nextStatuses": [
+            "text"
+           ],
+           "user": {
+            "id": 1,
+            "email": "text"
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "example": {
+         "error": {
+          "code": "unauthorized",
+          "message": "You are not signed in."
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (or missing CSRF token on a form post)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "example": {
+         "error": {
+          "code": "forbidden",
+          "message": "You do not have access to this page."
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     },
+     {
+      "bearerAuth": []
+     }
+    ]
+   }
+  },
+  "/api/orders": {
+   "get": {
+    "summary": "Your orders, newest first",
+    "tags": [
+     "orders"
+    ],
+    "operationId": "get_orders",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrderList"
+        },
+        "example": {
+         "items": [
+          {
+           "id": 1,
+           "status": "pending",
+           "createdAt": "2026-11-20T10:00:00.000Z",
+           "lines": [
+            {
+             "productId": 1,
+             "name": "text",
+             "price": 14.99,
+             "qty": 1,
+             "lineTotal": 14.99
+            }
+           ],
+           "subtotal": 14.99,
+           "discountCode": "text",
+           "discount": 14.99,
+           "shipping": {
+            "method": "text",
+            "cost": 14.99
+           },
+           "total": 14.99,
+           "address": {
+            "name": "text",
+            "street": "text",
+            "city": "text",
+            "postcode": "text"
+           },
+           "history": [
+            {
+             "status": "text",
+             "at": "2026-11-20T10:00:00.000Z"
+            }
+           ],
+           "canCancel": true,
+           "nextStatuses": [
+            "text"
+           ],
+           "user": {
+            "id": 1,
+            "email": "text"
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "example": {
+         "error": {
+          "code": "unauthorized",
+          "message": "You are not signed in."
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     },
+     {
+      "bearerAuth": []
+     }
+    ]
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error"
+    ],
+    "properties": {
+     "error": {
+      "type": "object",
+      "required": [
+       "code",
+       "message"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "field": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   },
+   "Ok": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   },
+   "User": {
+    "type": "object",
+    "required": [
+     "id",
+     "email",
+     "name",
+     "role"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "email": {
+      "type": "string",
+      "format": "email"
+     },
+     "name": {
+      "type": "string",
+      "example": "Pat Practice"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "customer",
+       "admin"
+      ]
+     },
+     "twoFactor": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "totp",
+       "email",
+       null
+      ],
+      "example": null
+     },
+     "hasAvatar": {
+      "type": "boolean",
+      "example": false
+     },
+     "avatarUrl": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": null
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "UserResult": {
+    "type": "object",
+    "properties": {
+     "user": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/User"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "next": {
+      "type": "string"
+     }
+    }
+   },
+   "LoginResult": {
+    "oneOf": [
+     {
+      "type": "object",
+      "properties": {
+       "user": {
+        "$ref": "#/components/schemas/User"
+       },
+       "next": {
+        "type": "string"
+       }
+      }
+     },
+     {
+      "type": "object",
+      "properties": {
+       "otpRequired": {
+        "const": true
+       },
+       "method": {
+        "type": "string",
+        "enum": [
+         "totp",
+         "email"
+        ]
+       },
+       "next": {
+        "const": "/otp"
+       },
+       "mailbox": {
+        "type": "string"
+       }
+      }
+     }
+    ]
+   },
+   "UserList": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/User"
+      }
+     }
+    }
+   },
+   "Product": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string",
+      "example": "The Patient Tester"
+     },
+     "category": {
+      "type": "string",
+      "example": "books"
+     },
+     "price": {
+      "type": "number",
+      "description": "US dollars, may have a third decimal (per-unit prices)"
+     },
+     "stock": {
+      "type": "integer",
+      "example": 25
+     },
+     "inStock": {
+      "type": "boolean"
+     },
+     "rating": {
+      "type": "number",
+      "example": 4.5
+     },
+     "description": {
+      "type": "string",
+      "example": "A calm guide to finding bugs before your users do."
+     }
+    }
+   },
+   "ProductList": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Product"
+      }
+     },
+     "total": {
+      "type": "integer"
+     },
+     "page": {
+      "type": "integer"
+     },
+     "pageSize": {
+      "type": "integer"
+     },
+     "pages": {
+      "type": "integer"
+     }
+    }
+   },
+   "Categories": {
+    "type": "object",
+    "properties": {
+     "categories": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "Cart": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "productId": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        },
+        "price": {
+         "type": "number"
+        },
+        "qty": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 10
+        },
+        "lineTotal": {
+         "type": "number",
+         "description": "US dollars"
+        },
+        "stock": {
+         "type": "integer"
+        }
+       }
+      }
+     },
+     "count": {
+      "type": "integer"
+     },
+     "subtotal": {
+      "type": "number",
+      "description": "US dollars"
+     },
+     "discountCode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "discountPercent": {
+      "type": "integer"
+     },
+     "discount": {
+      "type": "number",
+      "description": "US dollars"
+     },
+     "shipping": {
+      "type": "object",
+      "properties": {
+       "method": {
+        "type": "string",
+        "enum": [
+         "standard",
+         "express"
+        ]
+       },
+       "cost": {
+        "type": "number",
+        "description": "US dollars"
+       }
+      }
+     },
+     "total": {
+      "type": "number",
+      "description": "US dollars"
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   },
+   "Order": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "paid",
+       "shipped",
+       "delivered",
+       "cancelled"
+      ]
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "productId": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        },
+        "price": {
+         "type": "number"
+        },
+        "qty": {
+         "type": "integer"
+        },
+        "lineTotal": {
+         "type": "number",
+         "description": "US dollars"
+        }
+       }
+      }
+     },
+     "subtotal": {
+      "type": "number",
+      "description": "US dollars"
+     },
+     "discountCode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "discount": {
+      "type": "number",
+      "description": "US dollars"
+     },
+     "shipping": {
+      "type": "object",
+      "properties": {
+       "method": {
+        "type": "string"
+       },
+       "cost": {
+        "type": "number",
+        "description": "US dollars"
+       }
+      }
+     },
+     "total": {
+      "type": "number",
+      "description": "US dollars"
+     },
+     "address": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "street": {
+        "type": "string"
+       },
+       "city": {
+        "type": "string"
+       },
+       "postcode": {
+        "type": "string"
+       }
+      }
+     },
+     "history": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "status": {
+         "type": "string"
+        },
+        "at": {
+         "type": "string",
+         "format": "date-time"
+        }
+       }
+      }
+     },
+     "canCancel": {
+      "type": "boolean"
+     },
+     "nextStatuses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "user": {
+      "type": "object",
+      "description": "admin listings only",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "email": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   },
+   "OrderList": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Order"
+      }
+     }
+    }
+   },
+   "OrderResult": {
+    "type": "object",
+    "properties": {
+     "order": {
+      "$ref": "#/components/schemas/Order"
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   },
+   "Note": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "body": {
+      "type": "string",
+      "maxLength": 2000
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "owner",
+       "reader"
+      ]
+     },
+     "owner": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "name": {
+        "type": "string"
+       },
+       "email": {
+        "type": "string"
+       }
+      }
+     },
+     "readers": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "email"
+      },
+      "description": "owner only"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "NoteList": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Note"
+      }
+     }
+    }
+   },
+   "ChatMessage": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "chat"
+     },
+     "name": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "ChatList": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ChatMessage"
+      }
+     }
+    }
+   },
+   "Mailbox": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "messages": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "to": {
+         "type": "string"
+        },
+        "subject": {
+         "type": "string"
+        },
+        "body": {
+         "type": "string"
+        },
+        "code": {
+         "type": "string"
+        },
+        "link": {
+         "type": "string"
+        },
+        "at": {
+         "type": "string",
+         "format": "date-time"
+        }
+       }
+      }
+     }
+    }
+   },
+   "Csrf": {
+    "type": "object",
+    "properties": {
+     "csrfToken": {
+      "type": "string"
+     },
+     "changes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "Health": {
+    "type": "object",
+    "required": [
+     "ok"
+    ],
+    "properties": {
+     "ok": {
+      "const": true
+     },
+     "uptimeSeconds": {
+      "type": "integer"
+     },
+     "bugs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "changes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  },
+  "securitySchemes": {
+   "cookieAuth": {
+    "type": "apiKey",
+    "in": "cookie",
+    "name": "ps_session"
+   },
+   "bearerAuth": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  }
+ }
+}

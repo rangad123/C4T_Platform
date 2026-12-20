@@ -25,6 +25,7 @@ import { accessControlOf } from "../../../src/platform/auth/access.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { buildFindingReport, findingIssueDraft, missingFields, REPORT_FIELDS, toAdf, toMarkdown } from "../../../src/platform/issues/content.js";
+import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { buildServer } from "../../../src/platform/server.js";
 
 // ── the report, pure ─────────────────────────────────────────────────────────
@@ -308,6 +309,23 @@ describe("POST /api/projects/:id/findings/:fid/issue", () => {
         expect(created.at(-1)!.body).toContain("The total adds one line twice.");
     });
 
+    it("links to the finding's run page and names the address that run tested (quality round 3 reports-10, reports-11)", async () => {
+        const appId = platform.repo.getLatestApplicationPublic(projectA)!.id as string;
+        const j = (await platform.repo.createJob(projectA, appId, { ...DEFAULT_JOB_OPTIONS, mode: "validate" } as never)).id as string;
+        const testId = addTest(projectA, "WEB-990011");
+        const fid = (await store.upsert({ projectId: projectA, jobId: j, testId, finding: finding("run link") })).finding.id;
+        await store.transition(projectA, fid, { to: "verification_pending", by: "engine" });
+        await store.transition(projectA, fid, { to: "reproduced", by: "engine", set: { severity: "high", attempts: ATTEMPTS, confidence: { confidence: "high", basis: "b", factors: {} } as any } });
+        await store.transition(projectA, fid, { to: "confirmed", by: "engine" });
+        // A newer application (another address) made after the run: the issue still names the run's.
+        platform.repo.createApplication(projectA, "https://pr-42.preview.example", {});
+        expect((await issue(projectA, fid, trackerA)).status).toBe(201);
+        const body = created.at(-1)!.body;
+        expect(body).toContain(`(https://studio.example.test/#/projects/${projectA}/runs/${j})`);
+        expect(body).toContain("Application: https://atlas.example.test");
+        expect(body).toContain("Browser: Chromium");
+    });
+
     it("files a finding that needs manual review", async () => {
         const fid = await seeded(projectA, "manual review", "needs_manual_review");
         expect((await issue(projectA, fid, trackerA)).status).toBe(201);
@@ -355,6 +373,39 @@ describe("POST /api/projects/:id/findings/:fid/issue", () => {
         expect(second.body.link.url).not.toBe(first.body.link.url);
         expect(created.length).toBe(before + 2);
         expect(await card(two)).toMatchObject({ url: second.body.link.url });
+    });
+
+    it("a bug fixed after it was filed keeps its issue while Fixed; once it came back it is filed as a new issue linking the old one (reports-8)", async () => {
+        const fid = await seeded(projectA, "came back", "confirmed");
+        const first = await issue(projectA, fid, trackerA);
+        expect(first.status).toBe(201);
+        await new Promise((r) => setTimeout(r, 5));
+        await store.transition(projectA, fid, { to: "fixed", by: "engine", reason: "Fixed: it passed in 3 of 3 attempts." });
+        const card = async () => ((await call("GET", `/api/projects/${projectA}/candidate-findings`)).body.findings as Array<{ id: string; review: { issue: { url: string } | null } }>).find((f) => f.id === fid)!.review.issue;
+        // Still Fixed: the card keeps "Filed as", and asking again answers the issue.
+        expect(await card()).toMatchObject({ url: first.body.link.url });
+        expect(await issue(projectA, fid, trackerA)).toMatchObject({ status: 200, body: { existing: true, link: { url: first.body.link.url } } });
+        await store.transition(projectA, fid, { to: "verification_pending", by: "engine", reason: "Reopened: the bug came back (WEB-1 failed again in run abcdef12)." });
+        await store.transition(projectA, fid, { to: "reproduced", by: "engine", set: { severity: "high", attempts: ATTEMPTS, confidence: { confidence: "high", basis: "b", factors: {} } as any } });
+        await store.transition(projectA, fid, { to: "confirmed", by: "engine" });
+        // The card offers File issue again: the old issue is closed in the tracker and says nothing of the return.
+        expect(await card()).toBeNull();
+        const before = created.length;
+        const again = await issue(projectA, fid, trackerA);
+        expect(again).toMatchObject({ status: 201, body: { existing: false } });
+        expect(again.body.link.url).not.toBe(first.body.link.url);
+        expect(created.length).toBe(before + 1);
+        const body = created.at(-1)!.body;
+        expect(body).toContain("This bug came back after it was fixed");
+        expect(body).toContain(`(${first.body.link.url})`);
+        expect(body).toContain("seen again in run abcdef12");
+        // Filed once: asking again answers the new issue, which the card now shows, and the history keeps both addresses.
+        expect(await issue(projectA, fid, trackerA)).toMatchObject({ status: 200, body: { existing: true, link: { url: again.body.link.url } } });
+        expect(created.length).toBe(before + 1);
+        expect(await card()).toMatchObject({ url: again.body.link.url });
+        const note = (await store.history(projectA, fid)).at(-1)!.reason!;
+        expect(note).toContain(first.body.link.url);
+        expect(note).toContain(again.body.link.url);
     });
 
     it("Create issue on the test page files the test's finding with its full report, once", async () => {

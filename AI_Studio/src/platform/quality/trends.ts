@@ -11,6 +11,7 @@ import type { JobRow, Repo } from "../repo.js";
 import { NOT_FROM_CANCELLED_JOB } from "../runs/cancel-summary.js";
 import { isNothingRan } from "../reviews/store.js";
 import { passRate } from "../../engine/summary/pass-rate.js";
+import { median } from "../triage/report.js";
 
 /** p = passed, f = the test failed validation (a broken or unreliable test), r = needs review (an application finding). */
 export type ResultStatus = "p" | "f" | "r";
@@ -94,7 +95,7 @@ export function collectResults(repo: Repo, job: JobRow, gate: QuarantineGate = N
     const mode = job.options.mode ?? "generate";
     // Extra-browser and environment rows share the job id; only the rows of the job's own kind are its results (as run-view.ts).
     const rowsOfJob = mode === "environment" ? "environment IS NOT NULL" : mode === "variants" ? "variant IS NOT NULL" : "variant IS NULL AND environment IS NULL";
-    const execs = repo.db.all<Row>(`SELECT test_case_id, attempt, status, script_id FROM test_executions WHERE job_id = ? AND ${rowsOfJob} ORDER BY test_case_id, COALESCE(finished_at, started_at), attempt`, job.id);
+    const execs = repo.db.all<Row>(`SELECT test_case_id, attempt, status, script_id, error FROM test_executions WHERE job_id = ? AND ${rowsOfJob} ORDER BY test_case_id, COALESCE(finished_at, started_at), attempt`, job.id);
     const byTest = new Map<string, Row[]>();
     for (const e of execs) (byTest.get(e.test_case_id) ?? byTest.set(e.test_case_id, []).get(e.test_case_id)!).push(e);
 
@@ -114,6 +115,11 @@ export function collectResults(repo: Repo, job: JobRow, gate: QuarantineGate = N
         if (last?.status === "passed") {
             const flaky = rows.some((r) => r.status !== "passed" && r.script_id === last.script_id);
             out.push({ ...base, s: "p", ...(flaky ? { flaky: true } : {}) });
+        } else if (mode === "environment") {
+            // An environment's result is its own execution: the test's status is the main run's (environments/store.ts entryOf).
+            const sev = last?.status === "finding" ? assessSeverity(t.spec, "NEEDS_REVIEW", last.error)?.severity : undefined;
+            if (last?.status === "finding") out.push({ ...base, s: "r", why: clip(last.error), ...(sev ? { sev } : {}) });
+            else if (last) out.push({ ...base, s: "f", why: clip(last.error) });
         } else if (t.validationStatus === "NEEDS_REVIEW") {
             const sev = assessSeverity(t.spec, t.validationStatus, t.validationReason)?.severity;
             out.push({ ...base, s: "r", why: clip(t.validationReason), ...(sev ? { sev } : {}) });
@@ -126,11 +132,25 @@ export function collectResults(repo: Repo, job: JobRow, gate: QuarantineGate = N
 }
 
 /** What was last known about each test, from the most recent earlier runs of the same kind. */
-function knownBefore(db: Db, job: JobRow, finishedAt: string): Map<string, TestResult> {
+function knownBefore(db: Db, job: JobRow, finishedAt: string, results: readonly TestResult[]): Map<string, TestResult> {
     const mode = job.options.mode ?? "generate";
     const rows = db.all<Row>("SELECT results_json FROM run_summaries WHERE project_id = ? AND mode = ? AND job_id != ? AND finished_at < ? ORDER BY finished_at DESC LIMIT 40", job.projectId, mode, job.id, finishedAt);
     const known = new Map<string, TestResult>();
     for (const r of rows) for (const t of JSON.parse(r.results_json) as TestResult[]) if (!known.has(t.k)) known.set(t.k, t);
+    // A test that runs less often than those runs (a nightly-only test among frequent smoke runs): its own latest earlier result (as run-view.ts changesSince).
+    if (mode === "generate") return known; // a fresh analysis's tests are new
+    if (mode === "environment") return known; // the main run's results below say nothing about an environment
+    for (const r of results) {
+        if (known.has(r.k)) continue;
+        const before = db.get<Row>(
+            `SELECT e.status FROM test_executions e WHERE e.test_case_id = ? AND e.variant IS NULL AND e.environment IS NULL AND e.status != 'skipped' AND (e.job_id IS NULL OR e.job_id != ?)
+               AND COALESCE(e.finished_at, e.started_at) < ? AND ${NOT_FROM_CANCELLED_JOB} ORDER BY COALESCE(e.finished_at, e.started_at) DESC, e.attempt DESC LIMIT 1`,
+            r.id,
+            job.id,
+            finishedAt,
+        );
+        if (before) known.set(r.k, { k: r.k, id: r.id, key: r.key, title: r.title, s: before.status === "passed" ? "p" : "f" });
+    }
     return known;
 }
 
@@ -186,9 +206,9 @@ export function summarizeJob(repo: Repo, job: JobRow, min: Severity, gate: Quara
         passRate: passRate(countedPassed, counted.length),
         durationMs: jobDuration(job),
         results,
-        diff: diffRuns(results, knownBefore(repo.db, job, finishedAt), min, (earlier?.n ?? 0) > 0),
-        // A run of only drafts did not go wrong: there is nothing to alert about.
-        jobError: total === 0 && job.status === "FAILED" && !isNothingRan(job) ? (job.error ?? "The run failed") : null,
+        diff: diffRuns(results, knownBefore(repo.db, job, finishedAt, results), min, (earlier?.n ?? 0) > 0),
+        // A run that failed part-way (time limit, lost runner) failed even with some results; a run of only drafts or a stop did not go wrong.
+        jobError: job.status === "FAILED" && job.error !== "Cancelled" && !isNothingRan(job) ? (job.error ?? "The run failed") : null,
         ...(held.length ? { quarantined: { tests: held.length, passed: held.filter((r) => r.s === "p").length, failed: held.filter((r) => r.s === "f").length, needsReview: held.filter((r) => r.s === "r").length } } : {}),
     };
 }
@@ -513,13 +533,6 @@ export interface QualityHistory {
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
-
-function median(xs: number[]): number | null {
-    if (!xs.length) return null;
-    const s = [...xs].sort((a, b) => a - b);
-    const m = s.length >> 1;
-    return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
-}
 
 /** The eight history series (pure: G7 checks it on a fixture with hand-computed answers). */
 export function qualityHistory(f: QualityFacts, nowMs = Date.now()): QualityHistory {

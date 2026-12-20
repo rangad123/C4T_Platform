@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { InfraError } from "./errors.js";
+import { InfraError, UnreachableError } from "./errors.js";
 
 /** A non-2xx answer from the platform API. */
 export class ApiCallError extends Error {
@@ -41,7 +41,7 @@ export function remoteClient(server: string, apiKey?: string): ApiClient {
         try {
             return await fetch(`${base}/api${path}`, { method, headers: headers(body !== undefined), body: body !== undefined ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120_000) });
         } catch {
-            throw new InfraError(`Could not reach the platform at ${base}. Check --server and that the platform is running.`);
+            throw new UnreachableError(`Could not reach the platform at ${base}. Check --server and that the platform is running.`);
         }
     };
     return {

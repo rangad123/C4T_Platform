@@ -205,7 +205,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const day = (iso: string | null | undefined) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "not yet");
 const clean = (s: string | null | undefined) => (s ? redactText(s, 2000) : "");
 
-/** Round 20 (SIGN): sensitive workflows, the saved sign-in used (by account, never a value) and the uploaded API document. */
+/** Sensitive workflows, the saved sign-in used (by account, never a value) and the uploaded API document. */
 function scopeExtrasHtml(app: SecurityApplication): string {
     const parts: string[] = [];
     for (const w of app.sensitiveWorkflows ?? [])

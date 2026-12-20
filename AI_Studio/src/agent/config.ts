@@ -13,7 +13,7 @@ import { AGENT_TOKEN_PREFIX, ENROLLMENT_CODE_PREFIX } from "../agent-protocol/sc
 import { REPO_ROOT } from "../config.js";
 import { isDeniedProgram } from "../engine/desktop/target.js";
 import { BROWSER_POLICIES, isBrowserPolicy, type BrowserPolicy } from "../engine/browsers/choice.js";
-import { resolveNetwork, type NetworkSettings } from "./net.js";
+import { resolveNetwork, truthy, type NetworkSettings } from "./net.js";
 
 export const AGENT_VERSION = "1.0.0";
 
@@ -199,8 +199,6 @@ function int(name: string, raw: string, min: number, max: number): number | stri
     return n < min || n > max ? `--${name} must be between ${min} and ${max}` : n;
 }
 
-const truthy = (v: string | undefined): boolean => v !== undefined && /^(1|true|yes|on)$/i.test(v.trim());
-
 const readArgs = (argv: string[]) => parseArgs({ args: argv, options: OPTIONS, strict: true, allowPositionals: true });
 
 export function parseAgentArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): ParsedArgs {
@@ -246,7 +244,7 @@ export function parseAgentArgs(argv: string[], env: NodeJS.ProcessEnv = process.
         token = env.AITP_AGENT_TOKEN;
     }
     token = token?.trim();
-    // Round 39: no token given means the credential this runner keeps (credential-store.ts), or an enrollment code to get one.
+    // No token given means the credential this runner keeps (credential-store.ts), or an enrollment code to get one.
     let enroll: AgentConfig["enroll"];
     const enrollCode = values.enroll ?? env.AITP_ENROLL_CODE;
     const enrollFile = values["enroll-file"] ?? env.AITP_AGENT_ENROLL_FILE;
@@ -300,7 +298,6 @@ export function parseAgentArgs(argv: string[], env: NodeJS.ProcessEnv = process.
     const allowAppNotes: string[] = [];
     for (const raw of listed) {
         const entry = raw.trim();
-        // A line of a file may be a comment.
         if (!entry || entry.startsWith("#")) continue;
         if (entry.length > 300 || /[\u0000-\u001f"<>|*?]/.test(entry)) {
             allowAppNotes.push(`Ignored an allow-list entry that is not a program name or path ("${entry.replace(/[\u0000-\u001f]/g, " ").slice(0, 40)}").`);

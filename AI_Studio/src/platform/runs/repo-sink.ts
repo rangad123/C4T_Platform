@@ -20,7 +20,6 @@ import { JobWriteQueue } from "../db/job-write-queue.js";
 import { retryOnUniqueViolation } from "../db/sql-dialect.js";
 import { linkGeneratedTest } from "../cases/requirement-store.js";
 import type { EngineEvent } from "../../engine/context.js";
-import { CustomScriptStore } from "../custom-scripts/store.js";
 import { maskOptional, maskText, maskValue } from "../secrets/redact-text.js";
 import type { VersionSource } from "../reviews/store.js";
 import { isJpeg, THUMBNAIL_LIMITS, THUMBNAIL_NAME, THUMBNAIL_RUN_LIMITS } from "../../engine/discovery/thumbnails.js";
@@ -122,6 +121,7 @@ export class RepoSink implements GenerationSink {
     saveModel: GenerationSink["saveModel"] = (model) =>
         this.writes.run(async () => {
             this.repo.setAppModel(this.job.applicationId, model);
+            this.repo.keepBrowserLocale(this.job.projectId, model.browserLocale);
             // The model belongs to the application and the next run replaces it: the job keeps that its sign-in failed, for its report (reports/compose.ts).
             const auth = model.authentication;
             if (auth?.required && auth.loggedIn === false && auth.loginError) {
@@ -431,7 +431,7 @@ export class RepoSink implements GenerationSink {
     /** A result for one named environment: an execution tagged with it, plus the evidence of a run that went wrong. */
     recordEnvironment: NonNullable<GenerationSink["recordEnvironment"]> = async (h, scriptId, r, startedAt) => {
         const reason = this.maskReason(r.reason);
-        if (r.status === "skipped" && reason && isRepeatedEnvironmentSkip(this.repo.db, h.id, r.environment, reason)) return;
+        if (r.status === "skipped" && reason && isRepeatedEnvironmentSkip(this.repo.db, h.id, r.environment, reason, this.job.id)) return;
         const run = r.run;
         const executionId = addEnvironmentExecution(this.repo.db, {
             testId: h.id,

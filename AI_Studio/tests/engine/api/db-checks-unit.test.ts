@@ -364,6 +364,27 @@ describe("stored-data rules over rows (C5 over the database)", () => {
         for (const v of ["6250", "3450", "ord-1002"]) expect(r.report.dropped[0]!.reason).not.toContain(v);
     });
 
+    it("a long document and a large schema: the requirement and the table a rule needs are shown, and what was left out is counted", async () => {
+        // R-95 is past the first 80 requirements, and orders is the 66th of 70 tables by name.
+        const reqs = Array.from({ length: 100 }, (_, i) => ({ id: `R-${i + 1}`, text: i === 94 ? "An order's total equals the sum of its lines." : `The widget ${i + 1} page shows its label.` }));
+        const table = (name: string, columns: string[]) => ({ name, columns, primaryKey: ["id"], uniqueKeys: [], foreignKeys: [], rowCount: 1 });
+        const many = cleanSchema({
+            tables: [
+                ...Array.from({ length: 65 }, (_, i) => table(`a_${String(i).padStart(2, "0")}`, ["id", `col${i}`])),
+                table("orders", ["id", "subtotal", "total"]),
+                ...Array.from({ length: 4 }, (_, i) => table(`z_${i}`, ["id"])),
+            ],
+        });
+        const prompt = rowRelationPrompt({ requirements: reqs, schema: many, secrets: [] });
+        expect(prompt).toContain("R-95: An order's total equals the sum of its lines.");
+        expect(prompt).toContain("orders: id, subtotal, total");
+        // The caps still hold.
+        expect(prompt.match(/^R-\d+:/gm)).toHaveLength(80);
+        expect(prompt.slice(prompt.indexOf("<<<TABLES")).split("\n").length - 2).toBe(60);
+        const r = await proposeRowRelations(scripted({ relations: [] }, []), { requirements: reqs, schema: many, secrets: [] });
+        expect(r.report.notShown).toEqual({ requirements: 20, tables: 10 });
+    });
+
     it("no requirement, no call", async () => {
         const prompts: string[] = [];
         expect((await proposeRowRelations(scripted({ relations: [] }, prompts), { requirements: [], schema: SCHEMA, secrets: [] })).checks).toEqual([]);

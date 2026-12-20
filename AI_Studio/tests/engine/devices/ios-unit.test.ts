@@ -3,7 +3,6 @@
  * Taqwright config, the capability rule, framework settings, the simulator start and stop logic against a fake `xcrun`, and the
  * infrastructure/verdict split. Nothing here starts a simulator or Xcode; the one process it starts is the stand-in Taqwright CLI.
  */
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -108,14 +107,13 @@ describe("the iOS adapter", () => {
 describe("rendering", () => {
     const steps = [{ action: "click", locator: { by: "text", value: "Network" } }, { action: "fill", locator: { by: "label", value: "Search" }, value: "wifi" }, { action: "press", key: "device:back" }, { action: "press", key: "Enter" }, visible("Network & internet")];
 
-    it("Android output is byte for byte what it was before iOS existed (stored hash)", () => {
+    it("an Android test performs each step in order, after starting the app and watching system dialogs", () => {
         const r = renderScript(spec(steps), "taqwright", { baseUrl: "android-app://com.android.settings" });
-        // Round 24 (RUN), on purpose: every phone test now starts the launcher activity the runner resolved on the phone (`mobile: startActivity`, not
-        // Taqwright's launchApp / activateApp) and watches system dialogs (mobile/device/start-script.ts: the hooks block and its `import type { Mobile }`).
-        // Putting the old hooks back and dropping that import gives exactly the previous hash 000063767178af83…126ea: nothing else of the output changed.
-        // Quality round 2026-12-11 (mobile), on purpose: a system "has stopped" or "isn't responding" dialog no longer fails the test by itself
-        // (start-script.ts watchSystemDialogs, its stop() and afterEach); the previous hash was 50e96632…13ab3b8.
-        expect(crypto.createHash("sha256").update(r.content).digest("hex")).toBe("8dd468c7327b507c2c58946b63739eae212322e6d96c11c5ed57847e9549dca7");
+        const calls = ['mobile.getByText("Network").click()', 'mobile.getByLabel("Search").fill("wifi")', "mobile.goBack()", 'mobile.press("Enter")', 'expect(mobile.getByText("Network & internet")).toBeVisible()'];
+        const at = calls.map((c) => r.content.indexOf(`await ${c};`));
+        expect(at.every((i) => i > 0), JSON.stringify(at)).toBe(true);
+        expect([...at].sort((a, b) => a - b)).toEqual(at);
+        expect(r.content).toContain("await startApp(mobile);\n    watcher = watchSystemDialogs(mobile);");
         expect(r.framework).toBe("taqwright");
     });
 
@@ -392,6 +390,13 @@ describe("running scripts through the stand-in Taqwright CLI", () => {
         expect(JSON.stringify(seen.env)).not.toContain("aitg_leak");
         expect(f.calls.map((c) => c.slice(1).join(" "))).toEqual(["list devices -j", `boot ${U1}`, `bootstatus ${U1}`, `shutdown ${U1}`]);
         expect(logs.join("\n")).toContain("Starting the simulator iPhone 14 (iOS 16.4)");
+    });
+
+    it("a test that signs in types the project's test account, as on Android (mobile-8)", async () => {
+        const f = fakeXcrun();
+        const ios = { target: { iosBundleId: "com.apple.Preferences" }, defaultSimulator: "iPhone 14", cliPath: FAKE_CLI, xcrun: f.xcrun, platform: "darwin" as const, sourceEnv: PATH_ONLY() };
+        await getAdapter("taqwright-ios").execute({ scratchDir: dir(), scripts: [script()] }, { run: { baseUrl: "x", headless: true, credentials: { username: "ana@shop.test", password: "s3cret-pass" } }, ios }, { workers: 1 });
+        expect(JSON.parse(fs.readFileSync(OBSERVED, "utf8")).env).toMatchObject({ TEST_USERNAME: "ana@shop.test", TEST_PASSWORD: "s3cret-pass" });
     });
 
     it("keepSimulator leaves a simulator this run booted running", async () => {

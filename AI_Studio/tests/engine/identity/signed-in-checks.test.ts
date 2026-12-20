@@ -472,4 +472,20 @@ describe("signed-in speed and visual checks on a real app", () => {
         for (const t of tests.filter((x) => x.title.includes("loads quickly") && !x.title.includes("/dashboard"))) expect(t.validationStatus, `${t.title}: ${t.validationReason}`).toBe("VALIDATED");
         for (const t of tests.filter((x) => x.title.includes("looks the same"))) expect(t.validationStatus, `${t.title}: ${t.validationReason}`).toBe("VALIDATED");
     }, 900_000);
+
+    it("the default analysis (no speed or visual switch) checks page health and accessibility of pages behind the login signed in (r4-bps-9)", async () => {
+        const project = await newProject("Default analysis");
+        const queued = await call("POST", `/api/projects/${project}/test-generation`, { url: BASE, credentials: MEMBER, targets: ["web"], securityChecks: false, inputChecks: false, maxPages: 12 });
+        expect(queued.status).toBe(202);
+        await waitForJob(queued.body.jobId);
+        const tests = Object.values(await testsOf(project)).filter((t) => /is healthy|accessibility violations/.test(t.title));
+        const titles = tests.map((t) => t.title);
+        for (const fam of ["is healthy", "accessibility violations"]) {
+            const f = titles.filter((t) => t.includes(fam));
+            expect(f.some((t) => t.includes("(/dashboard) (signed in as the default account)")), f.join("\n")).toBe(true);
+            expect(f.filter((t) => /\(\/(dashboard|account)\)$/.test(t)), "a gated page must not also be checked as a visitor").toEqual([]);
+        }
+        // Checked as the account: never "not checked, needs a sign-in", never a failed sign-in.
+        for (const t of tests.filter((x) => x.title.includes("(signed in as"))) expect(t.validationReason ?? "", t.title).not.toMatch(/Not checked|Could not sign in/);
+    }, 900_000);
 });

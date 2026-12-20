@@ -77,7 +77,7 @@ async function gather(account: boolean): Promise<TourHave> {
     const [tests, detail, jobs, releases, type] = await Promise.all([
         quiet(api<TestSummary[]>(`/projects/${project}/tests`)),
         quiet(api<ProjectDetail>(`/projects/${project}`)),
-        quiet(api<Job[]>(`/projects/${project}/jobs`)),
+        quiet(api<Job[]>(`/projects/${project}/jobs?limit=1`)),
         quiet(api<{ releases?: Array<{ id: string }> }>(`/projects/${project}/releases`)),
         have.module ? quiet(loadTestingType(project)) : Promise.resolve(undefined),
     ]);

@@ -3,7 +3,7 @@
  * (`npm run worker`, later its own container), so the note is a row both can see: `ops_heartbeats` (shared-state.ts), name `worker`,
  * rewritten every 15 seconds. It holds a time and a process id, nothing secret.
  *
- * Until round 26 it was a file, `<DATA_DIR>/ops/worker-heartbeat.json`. That file is not read: a note older than a minute and a half means
+ * An older platform kept it in a file, `<DATA_DIR>/ops/worker-heartbeat.json`. That file is not read: a note older than a minute and a half means
  * "not ready" anyway, and the worker writes a fresh row as it starts.
  */
 import type { Db } from "../db/db.js";

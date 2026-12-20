@@ -118,7 +118,8 @@ function useGenerateScripts(projectId: string, onDone?: () => void) {
         let seen = 0;
         const tick = async () => {
             try {
-                const [list, jobs] = await Promise.all([api<CaseList>(`/projects/${projectId}/manual-cases`), api<Job[]>(`/projects/${projectId}/jobs`)]);
+                // The newest runs only: one job per case of this build, and a margin for other runs started meanwhile.
+                const [list, jobs] = await Promise.all([api<CaseList>(`/projects/${projectId}/manual-cases`), api<Job[]>(`/projects/${projectId}/jobs?limit=${building.length + 20}`)]);
                 if (stop) return;
                 const linked = new Set(list.cases.filter((c) => c.linkedTestIds.length > 0).map((c) => c.id));
                 const done = building.filter((id) => linked.has(id)).length;

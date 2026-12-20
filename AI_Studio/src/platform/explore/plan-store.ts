@@ -6,6 +6,7 @@
  */
 import type { Credentials, JobOptions, Repo } from "../repo.js";
 import type { ArtifactStore } from "../storage/storage.js";
+import { newestArtifact } from "./store.js";
 import type { PlanOptions, StoredPlan } from "../../engine/planning/preview.js";
 
 export const PLAN_ARTIFACT = "plan";
@@ -21,7 +22,7 @@ const isPlan = (v: unknown): v is StoredPlan => {
 };
 
 export async function loadStoredPlan(repo: Repo, store: ArtifactStore, jobId: string): Promise<LoadedPlan> {
-    const row = repo.db.get<{ path: string; pruned_at: string | null }>(`SELECT path, pruned_at FROM artifacts WHERE job_id = ? AND kind = ? ORDER BY created_at DESC, ${repo.db.dialect.insertionOrder()} DESC LIMIT 1`, jobId, PLAN_ARTIFACT);
+    const row = newestArtifact(repo, jobId, PLAN_ARTIFACT);
     if (!row) return { ok: false, reason: "missing" };
     if (row.pruned_at) return { ok: false, reason: "removed" };
     try {

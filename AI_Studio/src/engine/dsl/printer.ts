@@ -5,10 +5,12 @@
  * that does not (a setting no phrase can show, an odd character) is not written; the answer says the test is "not fully expressible in
  * text" and why, and the platform refuses to save the text view of such a test, so a save can never lose data silently.
  */
-import { isLocatorRef, StoredStepSchema, describeStep, type Step, type TestSpec } from "../spec/schema.js";
-import { compileTemplate, FRAME_LEAD, HTTP_METHODS, PHRASES, RESERVED_ROLE_WORDS, slotsOf, type El, type PhraseDef } from "./grammar.js";
+import { HTTP_METHODS, isLocatorRef, StoredStepSchema, describeStep, stableJson, type Step, type TestSpec } from "../spec/schema.js";
+import { compileTemplate, FRAME_LEAD, PHRASES, RESERVED_ROLE_WORDS, slotsOf, type El, type PhraseDef } from "./grammar.js";
 import { quote } from "./lexer.js";
-import { parseDsl, readStepLine } from "./parser.js";
+import { oneLine, parseDsl, readStepLine } from "./parser.js";
+import { NUMBER } from "./match.js";
+import { PARAM_NAME } from "../blocks/model.js";
 
 export interface PrintResult {
     text: string;
@@ -17,8 +19,6 @@ export interface PrintResult {
     reasons: string[];
 }
 
-const NUMBER = /^-?\d+(\.\d+)?$/;
-const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const REQUEST_FIELDS = ["query", "headers", "body", "auth", "extract", "parallel"];
 
 class Unwritable extends Error {}
@@ -233,12 +233,7 @@ function writeTemplate(els: El[], step: Record<string, unknown>): string[] {
 export function normalizeStep(step: unknown): string {
     const parsed = StoredStepSchema.safeParse(step);
     const base = parsed.success ? (parsed.data as unknown as Record<string, unknown>) : record(step) ? step : {};
-    return stable(liveFields(base));
-}
-
-function stable(v: unknown): string {
-    const walk = (x: unknown): unknown => (Array.isArray(x) ? x.map(walk) : record(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, walk(x[k])])) : x);
-    return JSON.stringify(walk(v));
+    return stableJson(liveFields(base));
 }
 
 /** One step as a line of text, or undefined when no phrase can show it exactly. */
@@ -281,7 +276,7 @@ function headerValue(v: string): string {
 
 /** The parts of a spec the text carries, as one string (what the round trip must keep). */
 export function comparableSpec(spec: TestSpec): string {
-    return stable({
+    return stableJson({
         title: spec.title,
         description: spec.description,
         kind: spec.kind,
@@ -321,20 +316,17 @@ export function printSpec(spec: TestSpec): PrintResult {
         const line = printStep(step);
         if (line !== undefined) out.push(line);
         else {
-            const what = oneLine(describeStep(step));
+            const what = oneLine(describeStep(step), 70);
             reasons.push(`Step ${i + 1} (${what}) has settings that text cannot show.`);
             out.push(`# not expressible: step ${i + 1}, ${what}`);
         }
     });
 
-    let text = out.join("\n") + "\n";
+    const text = out.join("\n") + "\n";
     // Last proof, for the parts the line checks do not cover (the header lines and the order): the whole text must read back as the test.
     if (!reasons.length) {
         const back = parseDsl(text);
         if (!back.spec || comparableSpec(back.spec) !== comparableSpec(spec)) reasons.push("The text does not read back as exactly the same test (for example a header with an unusual character or too many entries).");
     }
-    if (reasons.length) text = text.replace(/\n$/, "") + "\n";
     return { text, expressible: reasons.length === 0, reasons };
 }
-
-const oneLine = (s: string, n = 70) => (s.replace(/\s+/g, " ").length > n ? `${s.replace(/\s+/g, " ").slice(0, n - 1)}…` : s.replace(/\s+/g, " "));

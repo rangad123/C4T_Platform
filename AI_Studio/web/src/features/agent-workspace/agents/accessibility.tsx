@@ -1,6 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Accessibility, type LucideIcon } from "lucide-react";
-import type { Job } from "../../../api";
 import { Badge, EmptyState, ErrorState, ListSkeleton, Metric } from "../../../components/ui";
 import { isActive, type Tone } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
@@ -10,6 +9,7 @@ import { RelTime } from "../../runs/RunTime";
 import type { AgentView } from "../registry";
 import { RunAgentLink } from "../Preflight";
 import { RunProgress, RunStatus } from "../RunStatus";
+import { useAgentRuns } from "../workspace";
 
 const ID = "accessibility";
 
@@ -50,7 +50,7 @@ export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" 
  */
 export function OutcomeFrame<T extends { runs: number }>(props: { projectId: string; agentId: string; jobId?: string; icon: LucideIcon; what: string; children: (o: T) => ReactNode }) {
     const { projectId, agentId, jobId } = props;
-    const runs = useFetch<Job[]>(`/projects/${projectId}/workspace/${agentId}/runs`, (d) => (d?.some((j) => isActive(j.status)) ? 2000 : null));
+    const runs = useAgentRuns(projectId, agentId);
     const at = jobId ? (runs.data ?? []).findIndex((j) => j.jobId === jobId) : 0;
     const job = at >= 0 ? runs.data?.[at] : undefined;
     const active = isActive(job?.status);

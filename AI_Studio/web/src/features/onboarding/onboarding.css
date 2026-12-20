@@ -1,7 +1,5 @@
 /* First run: the plan before anything is created, tests as they appear, next steps. Design tokens only. */
 
-.icon-tile { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-sm); background: var(--surface-brand-subtle); color: var(--text-brand); }
-
 /* ── the plan ── */
 .plan-create { font-weight: var(--fw-semibold); }
 .plan-lines { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--border-default); border-radius: var(--radius-sm); }

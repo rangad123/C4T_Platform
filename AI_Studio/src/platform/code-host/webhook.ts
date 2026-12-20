@@ -11,6 +11,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../http/http-error.js";
 import type { RouteCtx } from "../routes/types.js";
+import { SHA, str, type Json } from "./github.js";
 import { processPrEvent } from "./pr-impact.js";
 import { checkFixesOfDeployment } from "../findings/regression-service.js";
 import type { CodeHostStore, PrEvent } from "./store.js";
@@ -19,7 +20,6 @@ export const WEBHOOK_LIMIT_PER_MINUTE = 30;
 const MAX_BODY = 1_000_000;
 const DELIVERY_ID = /^[A-Za-z0-9-]{1,64}$/;
 const EVENT_NAME = /^[a-z_]{1,40}$/;
-const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 export const webhookPath = (token: string) => `/api/code-host/github/${token}`;
 
@@ -31,8 +31,6 @@ export function signatureOk(secret: string | undefined, body: Buffer, header: st
     return got.length === want.length && timingSafeEqual(got, want);
 }
 
-type Json = Record<string, any>;
-const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const sha = (v: unknown) => (typeof v === "string" && SHA.test(v) ? v : undefined);
 const prNumber = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined);
 

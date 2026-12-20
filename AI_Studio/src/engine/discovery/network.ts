@@ -8,10 +8,15 @@ import type { ApiEndpointModel } from "../understanding/app-model.js";
 
 /** Path segments that are record ids: plain numbers, UUIDs and 24-hex object ids. */
 const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24})$/i;
+/**
+ * Record codes: a short prefix in capitals or before a separator, then at least 3 digits (ORD-0042, INV10023, inv_10023). Lower case
+ * without one is a name (sha256, h264, fy2024), and fewer digits are words like v2 or step-1.
+ */
+const RECORD_CODE = /^(?:[A-Z]{1,6}[-_]?|[a-z]{1,6}[-_])\d{3,12}$/;
 
 /** One endpoint for /api/users/12 and /api/users/13: id segments become `{id}`. */
 export function normalizeApiPath(pathname: string): string {
-    return pathname.replace(/[^/]+/g, (segment) => (ID_SEGMENT.test(segment) ? "{id}" : segment));
+    return pathname.replace(/[^/]+/g, (segment) => (ID_SEGMENT.test(segment) || RECORD_CODE.test(segment) ? "{id}" : segment));
 }
 
 /**
@@ -63,6 +68,16 @@ function jsonBody(raw: string | null): unknown {
     }
 }
 
+function graphqlOf(body: unknown): ApiEndpointModel["graphql"] {
+    const b = body as { query?: unknown; operationName?: unknown } | null;
+    // A GraphQL document, not a search box's {"query": "shoes"}.
+    if (!b || typeof b !== "object" || typeof b.query !== "string" || !/^\s*(?:(?:query|mutation|subscription|fragment)\b[^{]*)?\{/.test(b.query)) return undefined;
+    const doc = b.query;
+    const operation = (typeof b.operationName === "string" && b.operationName) || /\b(?:query|mutation|subscription)\s+([A-Za-z_]\w*)/.exec(doc)?.[1] || /\{\s*([A-Za-z_]\w*)/.exec(doc)?.[1] || "query";
+    // A query only when the document holds no other kind of operation, so one that may change data is never taken as a read.
+    return { operation: operation.slice(0, 80), kind: /(?:^|[\s}])(?:mutation|subscription)\b/.test(doc) ? "mutation" : "query" };
+}
+
 const union = <T>(a: readonly T[] | undefined, b: readonly T[]): T[] => [...new Set([...(a ?? []), ...b])];
 
 /**
@@ -94,6 +109,22 @@ export function isApiRequest(url: string, resourceType: string): boolean {
     if (resourceType === "fetch") return true;
     const p = u.pathname.toLowerCase();
     return p.includes("/api/") || p.includes("/graphql") || p.endsWith(".json") || u.searchParams.has("format");
+}
+
+/** Fragments that look like client-side routes (#/active, #!/item/3); plain anchors (#top) do not. */
+const HASH_ROUTE = /^#!?\//;
+
+/** The route part of a fragment, normalised: "" for anchors and for the root routes "#/" and "#!/". */
+export function routeHash(hash: string): string {
+    if (!HASH_ROUTE.test(hash)) return "";
+    const h = hash.replace(/\/+$/, "");
+    return h === "#" || h === "#!" ? "" : h;
+}
+
+/** The page an API call is tied to (`usedIn`): the path plus the hash route, so each view of a hash-routed app has its own calls. */
+export function pageKey(url: string): string {
+    const u = new URL(url);
+    return u.pathname + routeHash(u.hash);
 }
 
 /** Watches one page's traffic. `setCurrentPage` tells it which page the next calls belong to. */
@@ -136,9 +167,8 @@ export class NetworkInterceptor {
 
     setCurrentPage(url: string): void {
         try {
-            const u = new URL(url);
-            this.origin = u.origin;
-            this.pagePath = u.pathname;
+            this.origin = new URL(url).origin;
+            this.pagePath = pageKey(url);
         } catch {
             /* not an address: keep the last page */
         }
@@ -186,6 +216,8 @@ export class NetworkInterceptor {
     private async record(res: Response): Promise<void> {
         const req = res.request();
         if (!isApiRequest(res.url(), req.resourceType())) return;
+        // The page this call belongs to: read before the body is awaited, by which time the crawl may be on the next page.
+        const pagePath = this.pagePath;
         let body: unknown;
         if ((res.headers()["content-type"] ?? "").includes("application/json")) body = await res.json().catch(() => undefined);
         let u: URL;
@@ -196,15 +228,20 @@ export class NetworkInterceptor {
         }
         const method = req.method();
         const path = normalizeApiPath(u.pathname);
-        const key = `${method} ${u.origin}${path}`;
+        const sent = jsonBody(req.postData());
+        // Every GraphQL operation is an endpoint of its own: one /graphql address carries reads and writes alike.
+        const graphql = graphqlOf(sent ?? { query: u.searchParams.get("query"), operationName: u.searchParams.get("operationName") });
+        const key = `${method} ${u.origin}${path}${graphql ? `#${graphql.operation}` : ""}`;
         const headers = req.headers();
+        // headers() leaves cookies out; allHeaders() has them.
+        const cookie = Boolean((await req.allHeaders().catch((): Record<string, string> => ({})))["cookie"]);
         const authorization = headers["authorization"];
         if (authorization) this.authSchemes.add(authorization.split(" ")[0]!.toLowerCase());
-        const sent = jsonBody(req.postData());
         const before = this.endpoints.get(key);
         this.endpoints.set(key, {
             method,
             path,
+            ...(graphql ? { graphql } : {}),
             origin: u.origin,
             statuses: union(before?.statuses, [res.status()]),
             responseSchema: body ? shapeOf(body) : before?.responseSchema,
@@ -213,8 +250,9 @@ export class NetworkInterceptor {
             examplePath: before?.examplePath ?? u.pathname + redactQuery(u),
             queryParams: union(before?.queryParams, [...u.searchParams.keys()]),
             requiresAuth: before?.requiresAuth || Boolean(authorization || headers["x-api-key"]) || undefined,
+            sentCookie: before?.sentCookie || cookie || undefined,
             source: "network",
-            usedIn: union(before?.usedIn, [this.pagePath]),
+            usedIn: union(before?.usedIn, [pagePath]),
         });
     }
 

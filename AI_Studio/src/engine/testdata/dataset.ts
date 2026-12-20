@@ -8,7 +8,7 @@
  * what the platform's specs can use: flat tables imported from CSV, JSON or YAML (see THIRD_PARTY_LICENSES.md).
  */
 import YAML from "yaml";
-import { repeatOf } from "../spec/schema.js";
+import { placeholdersIn, repeatOf } from "../spec/schema.js";
 
 export const MAX_DATA_ROWS = 200;
 export const MAX_DATA_COLUMNS = 20;
@@ -219,9 +219,7 @@ export const dataSetNameOf = (testData: Record<string, string> | undefined): str
 export const truncationNote = (name: string, total: number): string =>
     `The data set “${name}” has ${total} rows; only the first ${MAX_ROWS_PER_SPEC} are tested (the most one test renders). Split the data into smaller sets to cover the rest.`;
 
-const PLACEHOLDER = /\{\{\s*([\w.-]+)\s*\}\}/g;
-
-function stringsOf(value: unknown, out: string[] = []): string[] {
+export function stringsOf(value: unknown, out: string[] = []): string[] {
     if (typeof value === "string") out.push(value);
     else if (Array.isArray(value)) value.forEach((v) => stringsOf(v, out));
     else if (value && typeof value === "object") Object.values(value).forEach((v) => stringsOf(v, out));
@@ -240,8 +238,7 @@ export function unknownPlaceholders(spec: { steps: unknown[]; testData: Record<s
     }
     const unknown: string[] = [];
     for (const text of stringsOf(spec.steps)) {
-        for (const m of text.matchAll(PLACEHOLDER)) {
-            const name = m[1]!;
+        for (const name of placeholdersIn(text)) {
             if (known.has(name) || name.startsWith("credentials.") || name.startsWith("env.") || repeatOf(name)) continue;
             if (!unknown.includes(name)) unknown.push(name);
         }

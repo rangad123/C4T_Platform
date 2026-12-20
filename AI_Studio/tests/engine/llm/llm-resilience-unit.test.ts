@@ -6,15 +6,15 @@
 import { readFileSync } from "node:fs";
 import { APICallError } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { loadConfig } from "../../../src/config.js";
 import type { EngineEvent } from "../../../src/engine/context.js";
-import { classifyLlmError, CLASS_RULES, describeLlmError, LlmCallError, LOW_CREDIT_SENTENCE, retryAfterMs, scrubDetail, toLlmCallError } from "../../../src/engine/llm/errors.js";
+import { classifyLlmError, CLASS_RULES, describeLlmError, LlmCallError, LOW_CREDIT_SENTENCE, QUOTA_USED_SENTENCE, retryAfterMs, scrubDetail, toLlmCallError } from "../../../src/engine/llm/errors.js";
 import { healthLog, summariseHealth } from "../../../src/engine/llm/health.js";
 import { JobMeter, type MeterBackend } from "../../../src/engine/llm/metered.js";
 import { AGENT_STEP_MAX_OUTPUT_TOKENS, describeFallbacks, llmClientFromModel, parseFallbackModels, policyFromConfig } from "../../../src/engine/llm/provider.js";
-import { backoffDelay, breakerStates, CircuitBreaker, resetBreakers, ResilientModel, type ChainEntry, type ModelV3 } from "../../../src/engine/llm/resilience.js";
+import { backoffDelay, breakerFor, breakerStates, CircuitBreaker, resetBreakers, ResilientModel, type ChainEntry, type ModelV3 } from "../../../src/engine/llm/resilience.js";
 
 const api = (statusCode: number | undefined, body: unknown, headers: Record<string, string> = {}, message = "API error") =>
     new APICallError({ message, url: "http://fake.invalid/v1", requestBodyValues: {}, statusCode, responseHeaders: headers, responseBody: typeof body === "string" ? body : JSON.stringify(body), isRetryable: false });
@@ -56,6 +56,14 @@ describe("error classes for each provider", () => {
         expect(e.message).toContain("can only afford 2950");
         // A plain "out of credit" keeps the plain sentence.
         expect(toLlmCallError(api(402, { error: { code: 402, message: "Insufficient credits" } })).message.startsWith(CLASS_RULES.credit.sentence)).toBe(true);
+    });
+
+    it("a provider whose quota is used up is not 'overloaded': no retry, and the words say the quota is used up (bench-practice-9)", () => {
+        const e = toLlmCallError(api(503, { code: "quota_exhausted", message: "all upstreams exhausted" }));
+        expect(e.cls).toBe("credit");
+        expect(CLASS_RULES[e.cls].retryable).toBe(false);
+        expect(e.message.startsWith(QUOTA_USED_SENTENCE)).toBe(true);
+        expect(e.message).not.toContain("overloaded");
     });
 
     it("every agent loop caps one step's answer, so a request never asks for the model's whole output window", () => {
@@ -321,6 +329,61 @@ describe("the resilient model", () => {
         expect(calls).toEqual(["main"]);
     });
 
+    describe("a paused provider with no fallback left", () => {
+        // The provider failed 3 times in a row at t = 1000: paused until 61 s, so 60 s are left.
+        const pausedSetup = (deadlineMs: number) => {
+            const clock = { t: 1000 };
+            const waits: number[] = [];
+            const policy = { ...fast, deadlineMs };
+            const b = breakerFor("prov", policy, () => clock.t);
+            for (let i = 0; i < policy.breakerFailures; i++) b.failure("Provider error");
+            const opts = { policy, now: () => clock.t, sleep: async (ms: number) => void (waits.push(ms), (clock.t += ms)) };
+            return { clock, waits, opts };
+        };
+
+        it("waits for the pause to end when it ends before the call's deadline, then the trial request answers", async () => {
+            const { waits, opts } = pausedSetup(600_000);
+            const calls: string[] = [];
+            const events: EngineEvent[] = [];
+            const model = new ResilientModel([entry("main", [reply("back")], calls, "prov")], opts);
+            model.setEventSink((e) => events.push(e));
+            expect(await llmClientFromModel(model, "main").text({ system: "s", prompt: "p" })).toBe("back");
+            expect(waits).toEqual([60_000]);
+            expect(calls).toEqual(["main"]);
+            expect(events.filter((e) => e.kind === "ai_provider_paused").map((e) => e.message)).toEqual([expect.stringMatching(/^Calls to the AI provider of main are paused until .* UTC after repeated failures; calls wait for it\.$/)]);
+            expect(breakerStates().find((s) => s.key === "prov")).toMatchObject({ open: false });
+        });
+
+        it("fails at once when the pause outlasts the call's deadline", async () => {
+            const { waits, opts } = pausedSetup(30_000);
+            const calls: string[] = [];
+            const model = new ResilientModel([entry("main", [], calls, "prov")], opts);
+            await expect(llmClientFromModel(model, "main").text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "paused" });
+            expect(waits).toEqual([]);
+            expect(calls).toEqual([]);
+        });
+
+        it("calls waiting on the same pause send one trial request first; the others follow its outcome", async () => {
+            const { opts } = pausedSetup(600_000);
+            const calls: string[] = [];
+            let answerTrial!: () => void;
+            const m = new MockLanguageModelV3({
+                doGenerate: async () => {
+                    calls.push("main");
+                    if (calls.length === 1) await new Promise<void>((r) => (answerTrial = r));
+                    return reply("OK");
+                },
+            }) as unknown as ModelV3;
+            const client = llmClientFromModel(new ResilientModel([{ name: "main", provider: "prov", breakerKey: "prov", model: m }], opts), "main");
+            const answers = Promise.all([0, 1, 2, 3].map(() => client.text({ system: "s", prompt: "p" })));
+            await new Promise((r) => setTimeout(r, 20));
+            expect(calls).toHaveLength(1);
+            answerTrial();
+            expect(await answers).toEqual(["OK", "OK", "OK", "OK"]);
+            expect(calls).toHaveLength(4);
+        });
+    });
+
     it("rides out a burst of concurrent 429s with backoff: every call answers and the provider is not paused", async () => {
         // Five calls of one stage at once, each rate limited twice before the provider lets it through.
         const left = new Map<number, number>();
@@ -376,6 +439,36 @@ describe("the resilient model", () => {
         }) as unknown as ModelV3;
         const model = new ResilientModel([{ name: "slow", provider: "x", breakerKey: "x", model: slow }], { policy: { ...fast, attempts: 1, attemptTimeoutMs: 50 } });
         await expect(llmClientFromModel(model, "slow").text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "timeout" });
+    });
+
+    it("a long answer gets time to be written, and its timeouts pause the provider only once the call gives up", async () => {
+        // At 82 tokens/s a 16,000-token answer takes about 200 s; the default per-try limit is 120 s.
+        vi.useFakeTimers();
+        try {
+            const calls: string[] = [];
+            const slowWriter = new MockLanguageModelV3({
+                doGenerate: () =>
+                    new Promise((resolve) => {
+                        calls.push("x");
+                        setTimeout(() => resolve(reply("the plan")), 200_000);
+                    }),
+            }) as unknown as ModelV3;
+            const model = new ResilientModel([{ name: "m", provider: "x", breakerKey: "x", model: slowWriter }]);
+            const answer = llmClientFromModel(model, "m").text({ system: "s", prompt: "p", maxOutputTokens: 16_000 });
+            await vi.advanceTimersByTimeAsync(200_000);
+            expect(await answer).toBe("the plan");
+            expect(calls).toHaveLength(1);
+
+            // A long call that times out on every try counts once toward the pause, when it gives up.
+            const never = new MockLanguageModelV3({ doGenerate: (o) => new Promise((_, reject) => o.abortSignal?.addEventListener("abort", () => reject(o.abortSignal!.reason))) }) as unknown as ModelV3;
+            const stuck = new ResilientModel([{ name: "n", provider: "y", breakerKey: "y", model: never }], { policy: { attempts: 3, breakerFailures: 3 }, sleep: async () => {} });
+            const failed = llmClientFromModel(stuck, "n").text({ system: "s", prompt: "p", maxOutputTokens: 16_000 }).catch((e) => e);
+            await vi.advanceTimersByTimeAsync(1_000_000);
+            expect(await failed).toMatchObject({ cls: "timeout" });
+            expect(breakerStates().find((b) => b.key === "y")).toMatchObject({ open: false, failuresInARow: 1 });
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("a stopped job is not a provider failure: no retry, no health sample, the abort goes through", async () => {

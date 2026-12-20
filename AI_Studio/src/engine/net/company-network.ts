@@ -81,12 +81,6 @@ export function redactCredentials(text: string): string {
     return text.replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@:]*):([^\s/]*)@/gi, (_m, scheme: string, user: string) => `${scheme}${user}:***@`);
 }
 
-/** The redacted form of an address for a message; never the password, even when the address does not parse. */
-export function redactProxyUrl(raw: string): string {
-    const p = parseProxyAddress(raw);
-    return p.ok ? p.proxy.display : redactCredentials(raw).slice(0, 120);
-}
-
 /** The values a proxy address can give away when it shows up in some text: the password (raw and %-encoded) and the whole address. */
 export function proxySecrets(p: ProxyAddress | undefined): string[] {
     if (!p?.password) return [];
@@ -161,14 +155,6 @@ export function bypassMatches(hostname: string, port: number, list: string | und
         } else if (host === entry) return true;
     }
     return false;
-}
-
-/** The proxy Node's fetch uses for a target (https falls back to the http proxy, as Node's fetch does), or undefined for "direct". */
-export function proxyForTarget(target: URL, p: ProxyEnv): string | undefined {
-    const chosen = target.protocol === "https:" ? (p.https ?? p.http) : target.protocol === "http:" ? p.http : undefined;
-    if (!chosen) return undefined;
-    const port = target.port ? Number(target.port) : target.protocol === "https:" ? 443 : 80;
-    return bypassMatches(target.hostname, port, p.noProxy) ? undefined : chosen;
 }
 
 /**

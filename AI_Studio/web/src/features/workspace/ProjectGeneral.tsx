@@ -1,13 +1,13 @@
 import { Archive, ArchiveRestore, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ApiError, MODE_WORDS, PLATFORM_WORDS, api, projectShape, type AppDetails, type Platform, type ProjectDetail, type TestingMode } from "../../api";
+import { ApiError, MODE_WORDS, PLATFORM_WORDS, api, apiErrorText, projectShape, type AppDetails, type Platform, type ProjectDetail, type TestingMode } from "../../api";
 import { Button, Callout, ErrorState, LinkButton, Skeleton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { ProjectAgentsPanel } from "../testing-agents/ProjectAgentsPanel";
 import { announceProjectChanged, useFetch } from "../../lib/hooks";
 import { friendlyError } from "../../lib/labels";
 import { routes } from "../../lib/router";
-import { AppDetailsFields, EMPTY_APP_DRAFT, appDraftProblem, appErrorText, saveAppDraft, type AppDraft } from "./AppDetailsFields";
+import { AppDetailsFields, EMPTY_APP_DRAFT, appDraftProblem, saveAppDraft, type AppDraft } from "./AppDetailsFields";
 
 interface C4tProjectRow {
     id: string;
@@ -17,8 +17,8 @@ interface C4tProjectRow {
 }
 
 /**
- * Project Settings → General (stories US-010, US-011): the name, the one platform the project tests and its one testing mode
- * (round 37), the app, the organisation, and the Crowd4Test project it belongs to. A project made earlier with several platforms
+ * Project Settings → General (stories US-010, US-011): the name, the one platform the project tests and its one testing mode,
+ * the app, the organisation, and the Crowd4Test project it belongs to. A project made earlier with several platforms
  * or both modes shows them all and asks for one choice when it is next saved; nothing changes until then, and tests stay.
  * Changing anything needs "Change project settings"; without it the values are shown read-only.
  */
@@ -145,7 +145,7 @@ export function ProjectGeneral({ id }: { id: string }) {
 }
 
 /**
- * The app the project tests (round 37): the address for web, the .apk or Google Play link for Android, the bundle id for iOS. An older
+ * The app the project tests: the address for web, the .apk or Google Play link for Android, the bundle id for iOS. An older
  * project with several platforms shows each of them.
  */
 function AppSection({ id, platforms, canEdit }: { id: string; platforms: Platform[]; canEdit: boolean }) {
@@ -172,7 +172,7 @@ function AppSection({ id, platforms, canEdit }: { id: string; platforms: Platfor
             announceProjectChanged(id);
             setNote({ tone: "success", text: ["Saved.", ...notices].join(" ") });
         } catch (e) {
-            setNote({ tone: "danger", text: appErrorText(e, "The app was not saved. Try again.") });
+            setNote({ tone: "danger", text: apiErrorText(e, "The app was not saved. Try again.") });
         } finally {
             setBusy(false);
         }

@@ -11,7 +11,7 @@ import { namesSecretField } from "../../../src/shared/secret-field.js";
 import { secretKindOfField } from "../../../src/engine/recorder/act.js";
 import { FRAME_IDLE_MS, FrameHub, MAX_FRAME_JOBS, READS_PER_SECOND, REASONS, WATCH_WINDOW_MS, watchState } from "../../../src/platform/explore/frame-hub.js";
 import type { Step } from "../../../src/engine/spec/schema.js";
-import { canOfferWatch, finishedWords, pagesWords, phaseWords, updatedWords } from "../../../web/src/features/explorer/explorer-text.js";
+import { browserExplain, canOfferWatch, finishedWords, pagesWords, phaseWords, updatedWords, watchHint } from "../../../web/src/features/explorer/explorer-text.js";
 
 const jpeg = (n = 10) => new Uint8Array(n).fill(7);
 const shot = (url = "http://app.test/", title = "Home"): Shot => ({ jpeg: jpeg(), url, title });
@@ -412,6 +412,15 @@ describe("the words of the panel", () => {
         expect(updatedWords(12_000)).toBe("Updated 12 seconds ago");
         expect(finishedWords("generate", 14)).toBe("Exploration finished: 14 pages seen");
         expect(finishedWords("generate", 3, true)).toBe("Exploration stopped: 3 pages seen");
+    });
+
+    it("says a rule-based agent's run uses the browser, not the AI; a phone exploration and an AI run keep the AI (owner decision 45)", () => {
+        expect(watchHint(false, true)).toBe("See the browser this run is using.");
+        expect(browserExplain(true, false, true)).toBe("This is a picture of the browser this run is using on the platform’s computer. It refreshes about once a second while this panel is open. Passwords are hidden.");
+        expect(browserExplain(false, true, true)).toBe("This is the last picture of the browser this run used on your runner’s computer. Passwords were hidden. It is kept on this page only and is gone when you leave.");
+        expect(watchHint(false, false)).toBe("See the browser the AI is using.");
+        expect(browserExplain(true, false, false)).toBe("This is a picture of the browser the AI is using on the platform’s computer. It refreshes about once a second while this panel is open. Passwords are hidden.");
+        expect(watchHint(true, true)).toBe("See the phone screen the AI is using.");
     });
 
     it("offers the switch for an exploration and for a sentence, not for runs or creating from a plan", () => {

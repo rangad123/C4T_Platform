@@ -37,7 +37,7 @@ const DATA_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,79}$/;
 const VERBS = "Go to, Click, Type, Choose, Check, Press, Hover over, Upload, Drag, Wait, Expect, Send, Run";
 
 const joinOr = (items: string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`);
-const oneLine = (s: string, n = 60) => (s.replace(/\s+/g, " ").length > n ? `${s.replace(/\s+/g, " ").slice(0, n - 1)}…` : s.replace(/\s+/g, " "));
+export const oneLine = (s: string, n: number) => (s.replace(/\s+/g, " ").length > n ? `${s.replace(/\s+/g, " ").slice(0, n - 1)}…` : s.replace(/\s+/g, " "));
 
 export function parseDsl(input: string): ParseResult {
     const diagnostics: DslDiagnostic[] = [];
@@ -299,7 +299,7 @@ export function parseDsl(input: string): ParseResult {
 }
 
 /** The step actions that can work in a popup window (the schema's web steps with `inPopup`). */
-const POPUP_ACTIONS = new Set(["navigate", "click", "fill", "select", "check", "press", "hover", "upload", "drag", "dialog", "download", "assert"]);
+const POPUP_ACTIONS = new Set(["navigate", "back", "click", "fill", "select", "check", "press", "hover", "upload", "drag", "dialog", "download", "assert"]);
 const popupStep = (p: PhraseDef): boolean => p.for === "web" && POPUP_ACTIONS.has(String(p.fixed.action));
 
 /** A step line may end with  note "why" : the text becomes the step's description. */

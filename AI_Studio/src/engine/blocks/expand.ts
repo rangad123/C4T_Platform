@@ -13,7 +13,7 @@
  * step it came from (`BLOCK_MARK`), and `collapseBlocks` folds a group of unchanged steps back into the one `useBlock` step when the spec is stored.
  * A group that was changed on the way (a repair rewrote a step) is kept as plain steps instead: nothing is lost, it just stops following the block.
  */
-import type { Step, TestSpec } from "../spec/schema.js";
+import { stableJson, type Step, type TestSpec } from "../spec/schema.js";
 import { MAX_BLOCK_DEPTH, MAX_EXPANDED_CHARS, MAX_EXPANDED_STEPS, type BlockDef, type BlockIndex } from "./model.js";
 
 export const BLOCK_MARK = "__block";
@@ -168,12 +168,7 @@ function sigOf(step: Step): string {
     const { [BLOCK_MARK]: _mark, ...rest } = step as Marked;
     const l = (rest as { locator?: { ref?: unknown } }).locator;
     const plain = l && typeof l === "object" && typeof l.ref === "string" ? { ...rest, locator: { ref: l.ref } } : rest;
-    return JSON.stringify(sortKeys(plain));
-}
-function sortKeys(x: unknown): unknown {
-    if (Array.isArray(x)) return x.map(sortKeys);
-    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => [k, sortKeys(v)]));
-    return x;
+    return stableJson(plain);
 }
 
 /**

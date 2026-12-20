@@ -26,7 +26,7 @@ export function fullKeyOf(snap: ScreenSnapshot): string {
     return hash(`${snap.package}|${snap.activity ?? ""}|${snap.elements.map((e) => `${e.cls}|${e.id}|${e.text}|${e.desc}|${e.checked ? 1 : 0}`).join("\n")}`);
 }
 
-const TITLE_ID = /(title|toolbar|header|heading|action.?bar)/i;
+export const TITLE_ID = /(title|toolbar|header|heading|action.?bar)/i;
 
 function wordsOfActivity(a: string | undefined): string {
     const last = (a ?? "").split(".").pop() ?? "";
@@ -90,7 +90,7 @@ const NUMBERED = /\s*\(\d+\)$/;
 const WEAK = /^(screen|view|page|main|activity|fragment|home activity)?$/i;
 
 /** Words of a resource id as a person reads them ("job_details_header" reads "job details header"). */
-const idWords = (id: string) => id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").trim().toLowerCase();
+export const idWords = (id: string) => id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").trim().toLowerCase();
 
 /**
  * Names screens so that no two share one, in words (R24): never "Search (4)". Each screen keeps its best name (the AI's name, the toolbar

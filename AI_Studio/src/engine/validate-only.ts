@@ -9,7 +9,7 @@
 import { missingSignIn } from "./spec/sign-in-needed.js";
 import { resolveApiToken, type OAuth2ClientCredentials } from "./api/oauth.js";
 import { throwIfAborted, type EngineContext } from "./context.js";
-import { launchChromium } from "./discovery/browser.js";
+import { launchChromium, withBrowserLocale } from "./discovery/browser.js";
 import { isPrivateHost } from "../platform/http/net-guard.js";
 import { MobileTargetSchema, type MobileTarget } from "./mobile/target.js";
 import { startStateSentence } from "./mobile/state/clean-start.js";
@@ -67,6 +67,8 @@ export interface ValidationOnlyRequest {
     siteNotes?: import("./memory/notes.js").SiteNote[];
     /** The Q4 gate the job checked for this run (validation/risky.ts). Unset: risky saved tests skip themselves. */
     riskyChecks?: "bench" | "fixture" | "authorization";
+    /** The language and time zone saved with the project: the repair browser shows pages as the runs do. */
+    browserLocale?: import("./validation/runner.js").BrowserLocale;
     /** The project allows tests that change data: a test written as a newly registered account runs as a new one again (row 235). */
     dataChanges?: boolean;
 }
@@ -214,7 +216,8 @@ export async function runValidationOnly(ctx: EngineContext, req: ValidationOnlyR
         // EXECUTION_MODE=runners: this server opens no browser (platform/runners/runner-only.ts), so a failing test gets no repair suggestion that needs one.
         const noServerBrowser = ctx.config.EXECUTION_MODE === "runners";
         if (noServerBrowser && wantsRepairBrowser) ctx.emit({ stage: "validation", kind: "repair_browser_skipped", message: "Repair suggestions that need a browser are not made for this run: tests run only on runners here, and the platform opens no browser of its own." });
-        const browser = !agentOnlyTarget && !noServerBrowser && wantsRepairBrowser ? await launchChromium(ctx.config.HEADLESS) : undefined;
+        const launched = !agentOnlyTarget && !noServerBrowser && wantsRepairBrowser ? await launchChromium(ctx.config.HEADLESS) : undefined;
+        const browser = launched && req.browserLocale ? withBrowserLocale(launched, req.browserLocale) : launched;
         // C10: database check steps reach the read-only access set up for this application through a service for this run.
         const dbService = await dbServiceFor(ctx.dbProbe ?? benchProbeFor(origin), pending.map((t) => t.spec), ctx.executor?.remote === true);
         try {

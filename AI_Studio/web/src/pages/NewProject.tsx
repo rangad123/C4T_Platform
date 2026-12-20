@@ -41,7 +41,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
         nav: "projects",
     });
     const config = useConfig();
-    // What the project's testing agents need lives on its Requirements tab (round 38); here only whether something mandatory is missing.
+    // What the project's testing agents need lives on its Requirements tab; here only whether something mandatory is missing.
     const inputs = useFetch<AgentInputs>(`/projects/${projectId}/agent-inputs`);
     // A run of one agent asks only for what that agent misses (D1). Unnamed, the run is Test Case Generation's when it is chosen, or the one
     // chosen agent's (the server's rule, testing-agents/workspace-routes.ts), so only that agent's inputs are asked for.
@@ -89,7 +89,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     const chosenLevel = level ?? projectLevel(existing.data);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
-    // Runners mode (round 51): the exploration runs on the person's own runner, so it starts only once that runner can take it.
+    // Runners mode: the exploration runs on the person's own runner, so it starts only once that runner can take it.
     const ready = useReadiness({ can: ["web", "explore"] });
     const runnersOnly = ready.mode === "runners";
     const blocked = runnersOnly ? ready.loading || !ready.ready : config?.runsHere === false;
@@ -102,7 +102,8 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     const myAi = useMyAi().data;
     const aiReady = aiReadyOf(myAi);
     const aiMissing = aiReady === false;
-    const keyless = keylessRun(agentId, caseAgent);
+    // The UX agent's saved screen review (its Settings tab) still needs the key: the run would ask for it.
+    const keyless = keylessRun(agentId, caseAgent, mine?.visionChecks);
     // The AI screen review is the level's: offered only where the level turns it on, as a way to keep screenshots from the AI provider.
     // The UX agent's run offers it at every level: the screen review is that agent's own choice.
     const offerReview = !screenReviewOff && (LEVEL_SETTINGS[chosenLevel].visionByDefault || agentId === "ux") && aiReady === true;
@@ -326,11 +327,11 @@ const CASE_AGENT_NAME = "Test Case Generation Agent";
 /** SPEC R16.2, as the server says it (case-agent.ts NO_ADDRESS_OR_REQUIREMENTS). */
 const NO_ADDRESS_OR_REQUIREMENTS = "Add the application's address or a requirements document first.";
 
-/** Who writes the test cases; other agents chosen with it wait for their own screens (owner decision Q6, 2026-11-20). */
+/** Who writes the test cases; other agents chosen with it run on their own from the Workspace (each run is one agent). */
 function caseAgentSentence(names: string[]): string {
     const others = names.filter((n) => n !== CASE_AGENT_NAME);
     const base = `The ${CASE_AGENT_NAME} writes this project’s test cases.`;
     if (!others.length) return base;
     const list = others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others.at(-1)}` : others[0];
-    return `${base} The ${list} ${others.length > 1 ? "come" : "comes"} back in a later update.`;
+    return `${base} The ${list} ${others.length > 1 ? "each run on their own" : "runs on its own"}, from the Workspace.`;
 }

@@ -98,6 +98,11 @@ low-effort, and each model of the client's chain turns the tag into what its pro
 
 `thinking: { type: "disabled" }` is never sent: models that must think refuse it. Calls without the tag go out unchanged.
 
+A model on Anthropic's Messages API that thinks without being asked (Claude 5 and later, and a gateway model such as MiniMax) counts
+its thinking in the answer limit. So every call to such a model that sets an answer limit is sent 12,000 tokens more (at most 64,000
+in all), and the answer itself still gets what it was given (`THINKING_ROOM_TOKENS`, `withThinkingRoom` in `effort.ts`). The provider
+bills only the tokens used. Claude 3 and 4 and the other providers are sent their limits unchanged.
+
 ## Settings (server environment)
 
 | Variable | Default | Meaning |

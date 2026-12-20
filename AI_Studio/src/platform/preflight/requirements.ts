@@ -78,8 +78,9 @@ export const AGENT_REQUIREMENTS: Record<AgentId, Requirement[]> = {
     ],
     // Screenshot storage is in COMMON (baselines and size pictures); the sizes' and engines' browsers are the browser items above.
     "responsive-ui": RULES,
+    // Without AI screen review its checks are rules too (rule-based.ts ruleBasedRun): the AI is needed only when the review is asked for.
     ux: [
-        ...COMMON,
+        ...COMMON.map((r) => (r === AI ? { ...AI, level: "conditional" as const, condition: { when: "AI screen review is on", applies: (o: PreflightInput) => o.options.visionChecks === true } } : r)),
         { id: "ai.vision", label: "AI model that can read images", kind: "ai-provider", level: "optional", condition: { when: "AI screen review is on", applies: (o) => o.options.visionChecks === true }, coverage: "AI screen review: whether each key page looks right", check: "ai.vision", site: "server" },
     ],
     performance: RULES,

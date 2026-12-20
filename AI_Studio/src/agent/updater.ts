@@ -4,7 +4,7 @@
  * Only a runner started from a download (a runner.json next to runner.mjs, with a kit version) can update itself; a checkout-based runner
  * never does. When the platform runs a newer runner version it says so (the hello answer, or the x-runner-update header of a poll answer).
  * The runner then:
- *   0. checks the offer's signature (round 39): the deploy signs a manifest of the update with a private key only it holds, and the runner
+ *   0. checks the offer's signature: the deploy signs a manifest of the update with a private key only it holds, and the runner
  *      checks it with a public key built into this program (update-keys.ts) and checks that every file the offer names was signed. An
  *      update that is not signed with a trusted key is not installed: the runner keeps running, reports state "needs-manual" (the Runners
  *      page then says to download the new version) and asks again at most once an hour. A signed update whose sequence is not larger than
@@ -35,6 +35,7 @@ import zlib from "node:zlib";
 import { RUNNER_UPDATE_EXIT, UpdatePartList, type RunnerUpdateOffer, type RunnerUpdateState, type UpdatePart } from "../agent-protocol/schema.js";
 import { offerMismatch, verifySignedManifest } from "../agent-protocol/update-manifest.js";
 import type { PlatformClient } from "./client.js";
+import { KIT_CONFIG_FILE } from "./kit.js";
 import type { Logger } from "./log.js";
 import { UPDATE_KEYS } from "./update-keys.js";
 
@@ -184,7 +185,7 @@ export class RunnerUpdater {
         this.keys = o.publicKeys ?? UPDATE_KEYS;
         this.installedSequence = 0;
         try {
-            const seq = (JSON.parse(fs.readFileSync(path.join(o.kitDir, "runner.json"), "utf8").replace(/^\uFEFF/, "")) as { updateSequence?: unknown }).updateSequence;
+            const seq = (JSON.parse(fs.readFileSync(path.join(o.kitDir, KIT_CONFIG_FILE), "utf8").replace(/^\uFEFF/, "")) as { updateSequence?: unknown }).updateSequence;
             if (typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0) this.installedSequence = seq;
         } catch {
             /* no runner.json (a checkout): it cannot update anyway */
@@ -535,15 +536,15 @@ export class RunnerUpdater {
         if (!offer || this.phase !== "ready") return undefined;
         const next = path.join(this.dir, "next");
         const previous = path.join(this.dir, "previous");
-        const kitJson = path.join(this.kitDir, "runner.json");
+        const kitJson = path.join(this.kitDir, KIT_CONFIG_FILE);
         try {
             // runner.json keeps everything the person added (proxy, browser, ...); only the version changes.
             const conf = JSON.parse(fs.readFileSync(kitJson, "utf8").replace(/^﻿/, "")) as Record<string, unknown>;
-            fs.writeFileSync(path.join(next, "runner.json"), `${JSON.stringify({ ...conf, kitVersion: offer.version, ...(this.targetSequence ? { updateSequence: this.targetSequence } : {}) }, null, 2)}\n`);
+            fs.writeFileSync(path.join(next, KIT_CONFIG_FILE), `${JSON.stringify({ ...conf, kitVersion: offer.version, ...(this.targetSequence ? { updateSequence: this.targetSequence } : {}) }, null, 2)}\n`);
             removeDir(previous);
             removeDir(path.join(this.dir, "node-previous"));
             fs.mkdirSync(previous, { recursive: true });
-            const files = ["runner.json", ...UPDATE_FILES, ...OPTIONAL_UPDATE_FILES];
+            const files = [KIT_CONFIG_FILE, ...UPDATE_FILES, ...OPTIONAL_UPDATE_FILES];
             for (const f of files) if (fs.existsSync(path.join(this.kitDir, f))) fs.copyFileSync(path.join(this.kitDir, f), path.join(previous, f));
             this.state.switching = { from: this.version, to: offer.version, at: new Date(this.now()).toISOString() };
             this.save();
@@ -601,10 +602,10 @@ export class RunnerUpdater {
      */
     rollback(reason: string): boolean {
         const previous = path.join(this.dir, "previous");
-        if (!fs.existsSync(path.join(previous, "runner.mjs")) || !fs.existsSync(path.join(previous, "runner.json"))) return false;
+        if (!fs.existsSync(path.join(previous, "runner.mjs")) || !fs.existsSync(path.join(previous, KIT_CONFIG_FILE))) return false;
         let back = "an earlier version";
         try {
-            back = String((JSON.parse(fs.readFileSync(path.join(previous, "runner.json"), "utf8")) as { kitVersion?: string }).kitVersion ?? back);
+            back = String((JSON.parse(fs.readFileSync(path.join(previous, KIT_CONFIG_FILE), "utf8")) as { kitVersion?: string }).kitVersion ?? back);
         } catch {
             /* the words stay general */
         }

@@ -11,8 +11,8 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ScannerError } from "../../src/security/scanners/contract.js";
 import type { ScanIntensity, ScannerAdapter, ScannerAvailability, ScannerFinding, ScanResultSet, ScannerScopeCheck, ScanTarget } from "../../src/security/scanners/contract.js";
-import { buildTarget, profileStatementFor, runScanners, scannerCoverageLines, scannerErrorMessage } from "../../src/security/scanners/orchestration/run.js";
-import { adaptersForProject, allAdapters, profileProblem, scannerHealth, usableAdapters } from "../../src/security/scanners/registry.js";
+import { buildTarget, runScanners, scannerCoverageLines, scannerErrorMessage } from "../../src/security/scanners/orchestration/run.js";
+import { allAdapters, profileProblem, scannerHealth, usableAdapters } from "../../src/security/scanners/registry.js";
 import { scannerSettings } from "../../src/security/scanners/settings.js";
 import { MAX_PER_SOURCE } from "../../src/security/egress/request-log.js";
 import { PLATFORM_SOURCES, projectScanners, requestLogOfAssessment, savePlatformRequests, setProjectScanners } from "../../src/security/scanners/store.js";
@@ -120,8 +120,9 @@ describe("which scanners a project may run", () => {
         close();
     });
 
-    it("never runs a tool the platform did not switch on, even when the project asks for it", () => {
-        expect(adaptersForProject(setting("zap"), ["zap", "nuclei"]).map((a) => a.id)).toEqual(["zap"]);
+    it("never runs a tool the platform did not switch on, even when the project asks for it", async () => {
+        const { adapters } = await usableAdapters(setting("zap"), ["zap", "nuclei"], "passive", undefined, { resolve: () => [fake("zap"), fake("nuclei")] });
+        expect(adapters.map((a) => a.id)).toEqual(["zap"]);
     });
 });
 
@@ -275,16 +276,6 @@ describe("a stopped assessment", () => {
 });
 
 describe("what the report is told about the run", () => {
-    it("names the profile and the tools that actually ran", () => {
-        const line = profileStatementFor("conservative-active", [{ scanner: "zap", state: "COMPLETED", reason: "", findings: 1, coverage: { inspected: [], notInspected: [] }, reference: null, tookMs: 10 }]);
-        expect(line).toContain("conservative-active");
-        expect(line).toContain("zap");
-    });
-
-    it("says 'none' rather than implying coverage when nothing ran", () => {
-        expect(profileStatementFor("passive", [])).toContain("none");
-    });
-
     it("never reports a tool as available that is not", async () => {
         const { adapters } = await usableAdapters(setting("zap"), ["zap"], "passive", undefined, { resolve: () => [fake("zap", { state: "misconfigured" })] });
         expect(adapters).toEqual([]);

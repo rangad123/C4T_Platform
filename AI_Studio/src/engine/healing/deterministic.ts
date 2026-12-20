@@ -15,9 +15,9 @@
  * decide which failures may be repaired at all are healing's (failure.ts): assertions about content, built-in checks and tests with reusable
  * steps are never touched.
  */
-import type { Browser, Page } from "playwright";
+import type { Browser } from "playwright";
 import { BrowserSession, settle } from "../discovery/browser.js";
-import { executeStep, locate, runtimeData, type RuntimeData } from "../web/interpreter.js";
+import { executeStep, locate, runtimeData } from "../web/interpreter.js";
 import { nearbyTargets } from "../web/label-fallback.js";
 import type { Locator, Step, TestSpec } from "../spec/schema.js";
 import type { ScriptRun } from "../validation/runner.js";
@@ -26,6 +26,7 @@ import { COLLECT_SOURCE, MARKER, type Candidate } from "./candidates.js";
 import { CONTROL_ROLES, eligibility } from "./failure.js";
 import { cssTokens, describeLocator, suitsAction } from "./rank.js";
 import { nameSimilarity } from "./similarity.js";
+import { REPLAYED, STEP_TIMEOUT, usable, verified } from "./heal.js";
 
 export const FIX_KINDS = ["shared-element", "role-name", "same-text", "moved"] as const;
 export type FixKind = (typeof FIX_KINDS)[number];
@@ -61,13 +62,10 @@ export interface DetRepairInput {
 
 /** At most this many fixes are handed back (each one costs a run of the test). */
 export const MAX_FIXES = 3;
-const REPLAYED = new Set<Step["action"]>(["navigate", "click", "fill", "select", "check", "press", "hover", "wait", "upload", "drag", "dialog", "remember", "clock", "condition"]);
-const STEP_TIMEOUT = 6_000;
 const OVERALL_TIMEOUT = 60_000;
 const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider", "listbox"]);
 
 const none = (reason: string): DetFindResult => ({ status: "none", reason });
-const usable = (s: string | null | undefined): s is string => Boolean(s) && !s!.includes("{{") && s!.length < 200;
 /** Reads the same once case, spacing and punctuation are tidied up. */
 const readsSame = (a: string | null | undefined, b: string | null | undefined): boolean => usable(a) && usable(b) && nameSimilarity(a, b).kind === "same";
 /** Reads the same, or means the same by the fixed synonym list ("cart" = "basket", "sign in" = "log in"); never "similar". */
@@ -134,20 +132,6 @@ export function optionsFor(kind: Exclude<FixKind, "shared-element">, old: Locato
         case "moved":
             return [...byTestId, ...byId, ...byRole];
     }
-}
-
-/** The first option that Playwright resolves to exactly the candidate element. */
-async function verified(page: Page, options: Locator[], key: number, data: RuntimeData): Promise<Locator | undefined> {
-    for (const option of options) {
-        try {
-            const loc = locate(page, option, data);
-            if ((await loc.count()) !== 1) continue;
-            if ((await loc.getAttribute(MARKER, { timeout: 2_000 })) === String(key)) return option;
-        } catch {
-            /* this option cannot be used; try the next */
-        }
-    }
-    return undefined;
 }
 
 async function find(input: DetRepairInput): Promise<DetFindResult> {

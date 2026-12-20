@@ -23,7 +23,7 @@
  * there and their platform role (a token's role lowers it further, as everywhere). Everyone else (the access key, open access, people
  * with "all projects", runners, triggers) is not affected at all.
  *
- * Crowd4Test accounts (round 25, ACCESS_MODEL.md): ADMIN has "all projects"; everyone else is limited to the projects they were
+ * Crowd4Test accounts (ACCESS_MODEL.md): ADMIN has "all projects"; everyone else is limited to the projects they were
  * added to, and what they may do there is what Crowd4Test granted them (no role here lowers it). A customer's membership counts only
  * for projects of their own organisation (the organization rule), so a project moved to another organisation closes at once.
  * Two platform-wide routes stay open to them when the permission allows: creating a project (they become its Project Admin) and
@@ -122,7 +122,7 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     "PATCH /api/libraries/items/:itemId": "none",
     "PUT /api/libraries/items/:itemId/content": "none",
     "DELETE /api/libraries/items/:itemId": "none",
-    // AI keys (round 57): a person's own, and the admins' organisational keys; no project in the path (ai/config-routes.ts).
+    // AI keys: a person's own, and the admins' organisational keys; no project in the path (ai/config-routes.ts).
     "GET /api/me/ai": "none",
     "PUT /api/me/ai/chosen": "none",
     "POST /api/me/ai/keys": "none",
@@ -140,7 +140,7 @@ export const EXPLICIT_SCOPES: Record<string, Scope["kind"]> = {
     "PATCH /api/shared-integrations/:sid": "none",
     "DELETE /api/shared-integrations/:sid": "none",
     "POST /api/shared-integrations/:sid/test": "none",
-    // Round 45: the person's own runner, and the admins' list of everyone's (runners/routes.ts, runner-kit/routes.ts); no project in the path.
+    // The person's own runner, and the admins' list of everyone's (runners/routes.ts, runner-kit/routes.ts); no project in the path.
     "GET /api/me/runner": "none",
     "PATCH /api/me/runner": "none",
     "POST /api/me/runner/retire": "none",

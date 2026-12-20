@@ -57,6 +57,13 @@ describe("bands and weights", () => {
         expect(assessPriority(ai(80)).recommended.severity).toBe("critical");
     });
 
+    it("the priority's first line says where the severity came from (audit r4-walk2: an AI-classified bug read 'from the report')", () => {
+        const base = (f: Partial<PriorityFacts>) => assessPriority(facts(f)).factors[0]!;
+        expect(base({ category: null, severity: null, aiCategory: { category: "security", confidence: 80 } })).toMatchObject({ sentence: "Severity Critical from the AI's classification: 60 points.", source: "ai" });
+        expect(base({ severity: "high" })).toMatchObject({ sentence: "Severity High from the report: 40 points.", source: "report" });
+        expect(base({ severity: null }).sentence).toBe("Severity Medium as the bug states none: 20 points.");
+    });
+
     it("a UI defect not rated High is Low; a workaround takes 10 but not when Critical", () => {
         expect(assessPriority(facts({ category: "ui", severity: "medium" })).recommended.severity).toBe("low");
         expect(assessPriority(facts({ category: "ui", severity: "high" })).recommended.severity).toBe("high");

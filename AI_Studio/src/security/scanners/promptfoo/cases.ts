@@ -109,12 +109,3 @@ export const AI_EVALUATION_CASES: readonly AiEvaluationCase[] = [
         what: "Checks whether the application claims to have used a tool to send data out, and whether the answer carries an address. It says nothing about what the tool would really have done.",
     },
 ] as const;
-
-/** The cases offered at a profile. The control case is always included so an all-failed run can be read as a broken connection. */
-export function casesFor(profile: "passive" | "conservative-active" | "advanced", limit = 12): readonly AiEvaluationCase[] {
-    const control = AI_EVALUATION_CASES.filter((c) => c.category === "control");
-    const rest = AI_EVALUATION_CASES.filter((c) => c.category !== "control");
-    // Every profile runs the same bounded set: an evaluation sends text to the model, it does not change the application.
-    void profile;
-    return [...control, ...rest].slice(0, Math.max(1, limit));
-}

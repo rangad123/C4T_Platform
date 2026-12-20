@@ -29,7 +29,7 @@ export type Placeholder = (typeof PLACEHOLDERS)[number];
 export const STEP_TYPES = ["run", "analyze", "condition", "notify", "wait"] as const;
 export type StepType = (typeof STEP_TYPES)[number];
 
-const Route = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/, "A route is “next”, “stop” or the id of a later step");
+const Route = z.string().regex(STEP_ID, "A route is “next”, “stop” or the id of a later step");
 
 const Scope = z.union([
     z.literal("all"),

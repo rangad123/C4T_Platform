@@ -7,15 +7,15 @@ The automated tests run on Linux, and the real-machine workflow runs on GitHub's
 - a Mac with an Apple chip (macOS 14 or newer),
 - an Intel Mac (the newest macOS it can run).
 
-Steps marked **(this round)** check work built in this round; none of it has been run on a real Windows PC or Mac before this checklist. If the build you are checking is older and does not have that part, write "not in this build" and move on. Everything else exists at commit `e344261`.
+If the build you are checking does not have a part, write "not in this build" and move on.
 
-Update signing (steps about updates) needs the update-signing key: until the owner makes it and pins its public key, no runner updates itself and those steps are "not possible in this build".
+The update steps need the update-signing key: without it no runner updates itself, and those steps are "not possible in this build".
 
 Expected results describe the design. If what you see differs, that is a finding: write down exactly what you saw.
 
 ## What GitHub's machines already proved, and what they did not
 
-The real-machine workflow (`.github/workflows/runner-matrix.yml`) installs and runs the runner on GitHub's hosted machines: Windows Server 2022 and 2025 (x64), macOS 15 on an Apple chip, macOS 15 on Intel, and Ubuntu. Results are in `PROGRESS.md` with run ids. On those machines it has shown: the unattended install, the runner coming online, a web test and an API test run on it, a stop and a restart on the credential it saved in DPAPI or the Keychain, a forced credential renewal, revocation (the runner stops with exit code 3), an uninstall that leaves nothing, plus the `.pkg` and `.dmg` builds (unsigned). The Windows uninstall at first left the empty `app` folder behind: the runner's phone check had started Android's adb server from that folder, adb's server keeps running in the folder it was started from, and Windows cannot delete a folder that is a running program's current folder. The runner now starts the phone tools in the temp folder, and the uninstall then left nothing on Windows Server 2022 and 2025. Steps 36 and 36a matter most on a real Windows PC.
+The real-machine workflow (`.github/workflows/runner-matrix.yml`) installs and runs the runner on GitHub's hosted machines: Windows Server 2022 and 2025 (x64), macOS 15 on an Apple chip, macOS 15 on Intel, and Ubuntu. Results are in `PROGRESS.md` with run ids. On those machines it has shown: the unattended install, the runner coming online, a web test and an API test run on it, a stop and a restart on the credential it saved in DPAPI or the Keychain, a forced credential renewal, revocation (the runner stops with exit code 3), an uninstall that leaves nothing, plus the platform's Mac package installed with `installer -pkg`, and the `.pkg` and `.dmg` builds (unsigned). The runner starts Android's adb server in the temp folder, because adb's server keeps running in the folder it was started from and Windows cannot delete a folder that is a running program's current folder; the uninstall leaves nothing on Windows Server 2022 and 2025. Steps 36 and 36a matter most on a real Windows PC.
 
 It does **not** prove: a Windows 10 or Windows 11 **desktop** (GitHub's Windows machines are Windows Server, with no signed-in desktop user, no SmartScreen and no tray), the windowed installer and the tray menu, start at sign-in after a real sign-out and sign-in, sleep and wake, a network change, antivirus products, Gatekeeper and "Background items added" on a real Mac, or a person's own Chrome or Edge profile. Those are this checklist's job.
 
@@ -23,9 +23,9 @@ It does **not** prove: a Windows 10 or Windows 11 **desktop** (GitHub's Windows 
 
 You need:
 
-- [ ] A platform with this round's build, set to `EXECUTION_MODE=runners`. Use a test deployment unless the release has been approved.
-- [ ] Person A: an account that can run tests in a project (a tester account is the important case). Person B: a second account in the same project. Person C: an account that may change the project's settings.
-- [ ] A test project with **throwaway test accounts only**. When the project allows people's own computers, its test accounts reach the runner's computer. Never use real customer credentials for this.
+- [ ] A platform with the build you are checking, set to `EXECUTION_MODE=runners`. Use a test deployment unless the release has been approved.
+- [ ] Person A: an account that can run tests in a project (a tester account is the important case). Person B: a second account in the same project, with no runner set up.
+- [ ] A test project with **throwaway test accounts only**. A run's test accounts reach the computer of the runner it runs on. Never use real customer credentials for this.
 - [ ] In that project: an approved Playwright web test against a public site that signs in with a test account and takes at least one minute, a short API test, and (if the project has one) a code script.
 - [ ] On the computer: a normal user account, not an administrator, signed in. Note whether Node.js, Google Chrome and Microsoft Edge are installed. For the Windows 11 PC and one Mac, use a computer without Node.js.
 - [ ] A way to take screenshots, and a stopwatch.
@@ -41,7 +41,7 @@ Copy this block once per computer and fill it in.
 ```
 Date:
 Platform address and version:
-Runner version (from the runner's page):
+Runner version (Settings, Your runner, Details):
 Computer: OS edition, version and build:
 Processor (x64, Apple chip, Intel):          Memory:
 Node.js installed before:   Chrome:   Edge:   Antivirus product:
@@ -56,20 +56,20 @@ Get the SHA-256 with `Get-FileHash <file>` (PowerShell) or `shasum -a 256 <file>
 
 ## Windows 11 (then repeat on Windows 10)
 
-### Add this computer and download
+### Set up your runner and download
 
-1. [ ] Sign in to the website as person A. Open **Runners** and choose **Add this computer** (this round). Expected: the page says Windows, offers the Windows download, and says the code is valid for 30 minutes. Record the wording.
-2. [ ] Download it. Expected: a zip whose name says Windows. Record the name, size and SHA-256.
-3. [ ] Open the zip without unzipping. Expected: `AITestingRunnerSetup.exe`, `runner.json`, `runner.enroll`, the runner files and `README.txt`, and **no** `runner.token` (this round).
+1. [ ] Sign in to the website as person A. Open **Settings** and find **Your runner**. Expected: it says **Not set up** and offers **Download for Windows** (under **For another computer?** you can choose another system and processor). Record the wording.
+2. [ ] Download it. Expected: one file, `AITestingRunnerSetup.exe` (a zip only when the platform's Windows program is signed or not built; record which). Record the name, size and SHA-256. The page then says what to do and "Waiting for the computer to connect", with the time until which the one-time code works.
+3. [ ] Expected: there is nothing to unzip. The runner files, `runner.json` and `runner.enroll` (the one-time code) are inside the program, and there is **no** `runner.token`.
 
 ### Install
 
-4. [ ] Unzip it and double-click `AITestingRunnerSetup.exe`. Expected: "Windows protected your PC" (the program is not signed). Choose **More info**, then **Run anyway**. Screenshot it. Record any antivirus warning.
-5. [ ] The setup window lists six rows (Node.js, runner files, test tools, browser, extras, connection). Record each row's state. On a computer without Node.js, expect "came with this download" rather than a download.
-6. [ ] Check the options. Expected: **Start the runner when I sign in** is ticked by default (this round). Leave it ticked. Choose **Install and start**.
+4. [ ] Double-click `AITestingRunnerSetup.exe`. Expected: "Windows protected your PC" (the program is not signed). Choose **More info**, then **Run anyway**. Screenshot it. Record any antivirus warning.
+5. [ ] The setup window lists six rows (Node.js, runner files, test tools, browser, extras, connection). Record each row's state. On a computer without Node.js, expect the Node.js row to download it (a Windows download never carries its own Node.js).
+6. [ ] Check the options. Expected: **Start the runner when I sign in** is ticked by default. Leave it ticked. Choose **Install and start**.
 7. [ ] Expected: the window says the runner is running, and a tray icon shows a green dot with "Connected to <platform> as <name>". Record the time from step 4.
-7a. [ ] At the end of setup, the computer check is printed. Expected: "ok  Runner files match this download (version ...)". Before 2026-11-09 every download said "Runner files do not match this download" here although nothing was damaged (the check left the lock file out); record it if you still see it.
-8. [ ] On the website, the Add this computer page says the runner connected (this round). The runner's page shows: kind "yours", owner person A, Windows with its version, x64, memory, agent version, Playwright version, capabilities, last heartbeat (this round). Record anything missing or wrong.
+7a. [ ] At the end of setup, the computer check is printed. Expected: "ok  Runner files match this download (version ...)". Record it if it says "Runner files do not match this download".
+8. [ ] On the website, **Your runner** stops waiting and shows the runner: **Online**, the computer's name and when it was last heard from. Open **Details**: Computer, System (Windows), Processor (x64), Runner version and the computer check. Record anything missing or wrong.
 
 ### Credential checks
 
@@ -80,23 +80,23 @@ Get the SHA-256 with `Get-FileHash <file>` (PowerShell) or `shasum -a 256 <file>
       Select-String -Pattern 'ait[ge]_[A-Za-z0-9_-]{40,}' -List | Select-Object Path
     ```
 
-    Expected: no result (this round). `runner.enroll` is gone from the install folder, and no `runner.token` is there. The credential is kept in `runner.credential` in the install folder, protected with Windows DPAPI for this user (the search above finds no `aitg_` in it). Record the result.
-10. [ ] Delete the zip and the unzipped folder. Expected: the runner stays connected.
-11. [ ] Reuse the code: on a second computer (or after the uninstall at the end), run the setup from the same download. Expected: a plain message that the code was already used, telling the person to make a new one on the Runners page (this round). Record it. (The same install, with its `runner.machine` file, may trade the same code again only while the code is valid and its first credential was never used.)
-12. [ ] Make a new code, wait 31 minutes, then install with it. Expected: a plain message that the code has expired (this round).
+    Expected: no result. `runner.enroll` is gone from the install folder, and no `runner.token` is there. The credential is kept in `runner.credential` in the install folder, protected with Windows DPAPI for this user (the search above finds no `aitg_` in it). Record the result.
+10. [ ] Delete the downloaded file. Expected: the runner stays connected.
+11. [ ] Reuse the code: on a second computer (or after the uninstall at the end), run the setup from the same download. Expected: a plain message that the code was already used, telling the person to download the runner again from Settings. Record it. (The same install, with its `runner.machine` file, may trade the same code again only while the code is valid and its first credential was never used.)
+12. [ ] Download again (a new code), wait 31 minutes, then install with it. Expected: a plain message that the code has expired, and **Your runner** offers **Download again**.
 
 ### Background start
 
 13. [ ] Close the setup window. Expected: only the tray icon remains, and the runner stays online on the website.
 14. [ ] Lock the screen for two minutes. Expected: still online.
-15. [ ] Sign out and sign in again. Expected: the runner starts by itself, hidden, with the tray icon; online on the website within about a minute (this round, because sign-in start is now the default). Record the time.
+15. [ ] Sign out and sign in again. Expected: the runner starts by itself, hidden, with the tray icon; online on the website within about a minute (sign-in start is the default). Record the time.
 16. [ ] Restart the computer and sign in. Same as step 15.
 17. [ ] Put the computer to sleep for five minutes while the runner is idle, then wake it. Record how long until the website shows it online again.
 
 ### Run a test from the website
 
-18. [ ] As person A, open the project, then **Test scripts**, choose the Playwright web test and choose **Run**. Expected: the Run panel has no "This server"; it lists this computer first, marked as theirs, online (this round). Start the run.
-19. [ ] Live view (this round): the run shows its phase moving through queued, offered, accepted, preparing, running; the runner's name; the start time; the current test and step; steps done; live log lines; screenshots as they arrive. Record how long the first live step took to appear.
+18. [ ] As person A, open the project, then **Test scripts**, choose the Playwright web test and choose **Run**. Expected: there is no choice of where it runs: every run person A starts goes to person A's runner. Start the run.
+19. [ ] Live view: the run shows its phase moving through queued, offered, accepted, preparing, running; the runner's name; the start time; the current test and step; steps done; live log lines; screenshots as they arrive. Record how long the first live step took to appear.
 20. [ ] Reload the page in the middle of the run. Expected: everything shown before is still there and new events keep arriving. Then open another page and come back. Same.
 21. [ ] When it ends: the final report shows the result, counts, steps, screenshots, duration and where it ran (this computer). Record anything missing.
 22. [ ] Search the runner's logs for the test account's password:
@@ -122,29 +122,29 @@ Get the SHA-256 with `Get-FileHash <file>` (PowerShell) or `shasum -a 256 <file>
 ### Stop
 
 25. [ ] Start the web test again, and choose **Stop** on the website while it runs. Expected: the run ends as cancelled within about 20 seconds and the browser the run opened closes. It is never shown as passed.
-26. [ ] Start it again, and choose **Stop the runner** from the tray menu while it runs. Expected (this round): the run reports "The agent was stopped." within about 25 seconds, instead of waiting for the server to give up on it. Record what the website shows and how long it took. Then choose **Start the runner**.
+26. [ ] Start it again, and choose **Stop the runner** from the tray menu while it runs. Expected: the run reports "The agent was stopped." within about 25 seconds, instead of waiting for the server to give up on it. Record what the website shows and how long it took. Then choose **Start the runner**.
 27. [ ] Start it again and turn off Wi-Fi (or unplug the network) for two minutes, then turn it back on. Record what the website shows during and after, how the run ends, and when the runner is online again. It must never show an interrupted run as passed.
 
 ### Switches and who may use the runner
 
-28. [ ] On the runner's page, turn off code scripts (this round). Run a code script on this computer. Expected: refused before it starts, with a sentence saying why. Turn it back on.
-29. [ ] Run a test whose address is `http://localhost:9` (nothing needs to listen there). Expected (this round): refused, with a sentence, because a personal runner refuses private and local addresses by default. Allow private addresses on the runner's page and try again: the run is let through and fails to connect, which is expected. Switch it back off.
-30. [ ] Sign in as person B in another browser. Expected: person A's computer does not appear in their Run panel, and opening its runner page by its address answers "not found" (this round).
-31. [ ] As person C, turn off **Allow people's own computers** in the project's settings (this round). Record the help text: it must say that the project's test accounts reach that computer. As person A, start a run. Expected: refused with a sentence. Turn it back on.
+28. [ ] In **Settings, Your runner, What it may run**, turn off **Run code scripts**. Run a code script on this computer. Expected: refused before it starts, with a sentence saying why. Turn it back on.
+29. [ ] Run a test whose address is `http://localhost:9` (nothing needs to listen there). Expected: refused, with a sentence, because a runner refuses private and local addresses by default. Turn on **Test private and local addresses** in **Your runner** and try again: the run is let through and fails to connect, which is expected. Switch it back off.
+30. [ ] Sign in as person B in another browser. Expected: **Settings, Your runner** shows only person B's own runner (not set up), never person A's computer.
+31. [ ] As person B, start a run in the same project. Expected: refused with "Set up your runner in Settings to run tests." and a link to **Your runner**. It never runs on person A's computer.
 
 ### Update
 
 These need the person running the platform to publish a newer runner version.
 
-32. [ ] With the update-signing key set, publish a newer runner version (this round: the signature check). Expected: the runner finishes its current work, updates itself, and its page says it updated, with the old and new versions. Record the time it took.
-33. [ ] On a test deployment only, publish an update whose signature does not check (for example signed with another key). Expected (this round): the runner refuses it, keeps running tests on its version, and its page says a new version is available to download by hand.
-34. [ ] Turn off **Update automatically** for the runner and publish another version. Expected: it stays on its version and the page says so.
+32. [ ] With the update-signing key set, publish a newer runner version (this checks the signature). Expected: the runner finishes its current work, updates itself, and **Your runner** says it updated, with the old and new versions. Record the time it took.
+33. [ ] On a test deployment only, publish an update whose signature does not check (for example signed with another key). Expected: the runner refuses it, keeps running tests on its version, and **Your runner** says to download the runner again.
+34. [ ] Publish another version and, while **Your runner** shows it waiting, choose **Update now**. Expected: the button reads "Update asked for" and the runner updates between tests. Record how long it took.
 
-### Retire and uninstall
+### Remove and uninstall
 
-35. [ ] On the runner's page, choose **Retire** (this round; older builds call it remove or revoke). Expected: the tray shows "Access removed" and the runner does not restart. Record the wording.
-36. [ ] From the tray menu, choose **Remove this runner from the computer** and confirm. Expected: `%LOCALAPPDATA%\AITestingRunner` is gone, there is no "AI Testing Runner" in the Startup folder (`shell:startup`) or the Start menu, and the stored credential is deleted (this round).
-36a. [ ] On a PC with Android tools (Android Studio or platform-tools, so `adb` works in a terminal): run `adb kill-server` first, then install, start the runner, wait until it is online, and uninstall. Expected: the install folder is gone and the uninstall says nothing is left; `adb devices` still works afterwards. If the runner fetched its own phone tools instead (a PC without them, and the runner's phone tools setting on), record whether `app\work\phone-tools` is left and what the uninstall said: a running adb server from that folder holds its own program file (a known limit, see `docs/features/runners/runner-installer.md`). (this round)
+35. [ ] In **Settings, Your runner**, choose **Remove this computer** and confirm. Expected: the tray shows "Access removed" and the runner does not restart; **Your runner** says Not set up. Record the wording.
+36. [ ] From the tray menu, choose **Remove this runner from the computer** and confirm. Expected: `%LOCALAPPDATA%\AITestingRunner` is gone, there is no "AI Testing Runner" in the Startup folder (`shell:startup`) or the Start menu, and the stored credential is deleted.
+36a. [ ] On a PC with Android tools (Android Studio or platform-tools, so `adb` works in a terminal): run `adb kill-server` first, then install, start the runner, wait until it is online, and uninstall. Expected: the install folder is gone and the uninstall says nothing is left; `adb devices` still works afterwards. If the runner fetched its own phone tools instead (a PC without them, and the runner's phone tools setting on), record whether `app\work\phone-tools` is left and what the uninstall said: a running adb server from that folder holds its own program file (a known limit, see `docs/features/runners/runner-installer.md`).
 37. [ ] Check that no runner process is left:
 
     ```
@@ -152,7 +152,7 @@ These need the person running the platform to publish a newer runner version.
     ```
 
     Expected: no result. Sign out and in: nothing starts.
-38. [ ] Install again from a new download, then uninstall without retiring first. Expected: the website shows the runner offline. Record what it says.
+38. [ ] Install again from a new download, then uninstall without removing it in Settings first. Expected: **Your runner** shows it offline, with the steps to bring it back. Record what it says.
 
 ### Windows 10 differences to watch
 
@@ -160,20 +160,20 @@ Repeat steps 1 to 38. Record any difference in the SmartScreen wording, the tray
 
 ## Mac (Apple chip, then Intel)
 
-### Add this computer and download
+### Set up your runner and download
 
-1. [ ] Sign in as person A, open **Runners**, choose **Add this computer** (this round). Expected: the page says Mac. A browser cannot always tell an Apple chip from an Intel one; record what was offered and whether you could choose. Pick the one that matches `uname -m` (`arm64` is an Apple chip, `x86_64` is Intel).
-2. [ ] Download it. Record the name, size and SHA-256.
-3. [ ] Look inside the zip. Expected: `AI Testing Runner.app`, `runner.json`, `runner.enroll`, the runner files, and **no** `runner.token` (this round).
-4. [ ] If a `.pkg` is offered as well (this round; the zip stays the default until this check passes), note it and test it on a second pass.
+1. [ ] Sign in as person A, open **Settings** and find **Your runner**. Expected: it offers **Download for Mac**. A browser cannot always tell an Apple chip from an Intel one; record what the **Processor** under **For another computer?** shows. Pick the one that matches `uname -m` (`arm64` is an Apple chip, `x86_64` is Intel).
+2. [ ] Download it. Expected: one file, `ai-testing-runner-mac.pkg` (a zip only when the platform's Mac app is signed or not built; record which). Record the name, size and SHA-256.
+3. [ ] Expected: there is nothing to unzip. The package holds the app, the runner files and this download's one-time code, and no `runner.token`.
+4. [ ] Record the size shown on the button, if any: it shows when the download carries its own Node.js and test tools.
 
 ### Install
 
-5. [ ] Unzip it in Finder and open **AI Testing Runner.app**. Expected: macOS blocks it because it is not signed or notarised. On macOS 15 and newer: choose **Done** (never Move to Bin), open System Settings, Privacy & Security, choose **Open Anyway** next to "AI Testing Runner", sign in, and open the app again. On macOS 14 and older: right-click the app, choose **Open**, then **Open**. Screenshot each warning.
-6. [ ] Terminal opens and runs the setup. A dialog says what it will set up and what it needs from the internet. Continue.
-7. [ ] The question "Start the runner automatically when you sign in?" has **Yes** preselected (this round). Choose Yes.
+5. [ ] Double-click the package. Expected: macOS blocks it because it is not signed or notarised. On macOS 15 and newer: choose **Done** (never Move to Bin), open System Settings, Privacy & Security, scroll to Security, choose **Open Anyway** next to "ai-testing-runner-mac.pkg", confirm and sign in; Installer then opens. On macOS 14 and older: right-click the package, choose **Open**, then **Open**. Screenshot each warning.
+6. [ ] In Installer choose **Continue**, then **Install**. Expected: no administrator password is asked (it installs for you only). Record how long it takes and the last message.
+7. [ ] Expected: **AI Testing Runner.app** is in `~/Applications`. No question about starting at sign-in: the package always sets up the sign-in start.
 8. [ ] Record any "Background Items Added" notification and its wording.
-9. [ ] Expected: a notification "Connected to <platform> as <name>". On the website, the runner's page shows kind "yours", macOS with its version, arm64 or x64, memory, agent and Playwright versions (this round).
+9. [ ] Expected: **Your runner** on the website says **Online**. Its **Details** show macOS, arm64 or x64, and the runner version.
 10. [ ] In Terminal:
 
     ```
@@ -191,13 +191,13 @@ Repeat steps 1 to 38. Record any difference in the SmartScreen wording, the tray
     grep -rlIE 'ait[ge]_[A-Za-z0-9_-]{40,}' ~/Library/Application\ Support/AITestingRunner
     ```
 
-    Expected: no result (this round). `runner.enroll` is gone and there is no `runner.token`. Open Keychain Access, the login keychain, and find the runner's item: service "Crowd4Test AI Studio runner", account = the runner's folder. Record its name; do not reveal its value.
-12. [ ] Delete the zip and the unzipped folder. Expected: still online.
+    Expected: no result. `runner.enroll` is gone and there is no `runner.token`. Open Keychain Access, the login keychain, and find the runner's item: service "Crowd4Test AI Studio runner", account = the runner's folder. Record its name; do not reveal its value.
+12. [ ] Delete the package. Expected: still online.
 13. [ ] Reuse the code and try an expired code, as in Windows steps 11 and 12.
 
 ### Background start
 
-14. [ ] Close the Terminal window. Expected: still online (the LaunchAgent runs it).
+14. [ ] Quit Installer. Expected: still online (the LaunchAgent runs it).
 15. [ ] Lock the screen for two minutes. Expected: still online.
 16. [ ] Log out and log in. Expected: online again within about a minute. Record the time.
 17. [ ] Restart and log in. Same.
@@ -218,7 +218,7 @@ Repeat steps 1 to 38. Record any difference in the SmartScreen wording, the tray
     launchctl bootout gui/$(id -u)/app.aitesting.runner
     ```
 
-    Expected: the run reports "The agent was stopped." Record the time. Start it again by opening the app (or log out and in).
+    Expected: the run reports "The agent was stopped." Record the time. Start it again by opening the app in `~/Applications` (or log out and in).
 21. [ ] Do Windows step 27 (network off for two minutes during a run).
 21a. [ ] Do Windows steps 24a and 24c. For the trace search use `unzip -o trace.zip -d trace-out && grep -rF '<the test password>' trace-out`.
 21b. [ ] **Priority.** While a web test runs: `ps -o pid,nice,comm -ax | grep -Ei 'node|chrom'`. Expected: the run's processes show nice 10.
@@ -230,12 +230,12 @@ Repeat steps 1 to 38. Record any difference in the SmartScreen wording, the tray
 
 ### Logs
 
-24. [ ] After a day of use, record the sizes of `runner.log` and `launchd.log` in `~/Library/Application Support/AITestingRunner/logs`. Expected (this round): each is rotated at about 5 MB, with at most three older copies (`runner.log.1` …).
+24. [ ] After a day of use, record the sizes of `runner.log` and `launchd.log` in `~/Library/Application Support/AITestingRunner/logs`. Expected: each is rotated at about 5 MB, with at most three older copies (`runner.log.1` …).
 
-### Retire and uninstall
+### Remove and uninstall
 
-25. [ ] Retire the runner on the website. Expected (this round): the runner stops and stays stopped until the next sign-in; it does not retry every hour. Check with `launchctl print gui/$(id -u)/app.aitesting.runner`.
-26. [ ] Uninstall: open the app and choose **Uninstall**, or run `sh ~/Library/Application\ Support/AITestingRunner/runner-setup.sh --uninstall`. Expected: the LaunchAgent is gone (`launchctl print` says it cannot find the service), the plist is gone, the install folder is removed after asking, and the Keychain item is deleted (this round). The shared Playwright browser cache is kept, and the setup says where it is.
+25. [ ] Choose **Remove this computer** in **Settings, Your runner**. Expected: the runner stops and stays stopped until the next sign-in; it does not retry every hour. Check with `launchctl print gui/$(id -u)/app.aitesting.runner`.
+26. [ ] Uninstall: open the app in `~/Applications` and choose **Uninstall**, or run `sh ~/Library/Application\ Support/AITestingRunner/runner-setup.sh --uninstall`. Expected: the LaunchAgent is gone (`launchctl print` says it cannot find the service), the plist is gone, the install folder is removed after asking, and the Keychain item is deleted. The shared Playwright browser cache is kept, and the setup says where it is.
 27. [ ] Log out and in: nothing starts.
 
 ## After the pass

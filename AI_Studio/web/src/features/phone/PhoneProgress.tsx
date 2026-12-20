@@ -31,7 +31,7 @@ export function PhoneProgress({ job }: { job: Job }) {
     const events = useJobEvents(job.jobId, running ? 3000 : null);
     const counts = phoneCounts(job, events.data);
     const skips = skippedOf(events.data);
-    // Round 24: the explorer says screens, activities, actions and AI calls as it goes, and why it stopped (older platforms: the line above only).
+    // The explorer says screens, activities, actions and AI calls as it goes, and why it stopped (older platforms: the line above only).
     const coverage = coverageOf(events.data);
     return (
         <section className="ph-progress" aria-label="Phone app exploration" data-testid="phone-progress">

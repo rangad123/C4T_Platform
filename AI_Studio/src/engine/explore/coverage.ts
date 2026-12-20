@@ -78,7 +78,7 @@ export interface UnexploredItem {
 }
 
 export interface NotRunOperator {
-    /** Absent for a note about the whole session (history back). */
+    /** Absent only in a record from an older runner: its note for the whole session ("history back not covered"). */
     objectiveId?: string;
     operator: string;
     reason: string;
@@ -107,7 +107,6 @@ const TEXT_CAP = 300;
 const INPUT_OPERATORS = new Set(["invalid_input", "boundary_input"]);
 const EXERCISED: ReadonlySet<OutcomeStatus> = new Set(["completed", "stopped"]);
 const NOT_RUN: ReadonlySet<OutcomeStatus> = new Set(["skipped", "not_reached"]);
-export const HISTORY_BACK_NOT_COVERED = "history back not covered";
 
 /** The key a pursuit of one operator of an objective is known by in outcomes and the action log. */
 export const pursuitKey = (objectiveId: string, operator?: string): string => (operator ? `${objectiveId}:${operator}` : objectiveId);
@@ -224,7 +223,6 @@ export function coverageOf(input: CoverageInput): CoverageRecord {
             const last = outcomeFor(o.id, op);
             add({ objectiveId: o.id, operator: op, reason: last ? `${NOT_RUN.has(last.status) ? "not run" : "not finished"}: ${last.reason}` : "not run: not reached in this session" });
         }
-    if (input.objectives.some((o) => o.operators.includes("back"))) add({ operator: "history_back", reason: HISTORY_BACK_NOT_COVERED });
     const notRunAll = [...notRun.entries()].sort(([a], [b]) => byText(a, b)).map(([, n]) => n);
 
     // A bare id (an outcome for the whole objective) is one scenario, unless a pursuit of one of its operators is already counted.

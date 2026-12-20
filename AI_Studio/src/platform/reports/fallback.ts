@@ -14,6 +14,7 @@ import { isStateful, type SecurityOutcome } from "../agent-outcomes/security.js"
 import type { UxCheck, UxOutcome, UxPage } from "../agent-outcomes/ux.js";
 import { KIND as UX_KIND } from "./sections/ux.js";
 import type { AgentId } from "../testing-agents/agents.js";
+import { SEVERITIES } from "../../engine/validation/severity.js";
 import { claim, hash, type Claim, type EvidenceRef, type ReportFinding, type Severity } from "./agent-report.js";
 import { listWords, plainWords, sentence } from "./writing.js";
 
@@ -24,8 +25,7 @@ export interface FallbackFindings {
 
 /** An outcome list, or none when the outcome is not this agent's shape (a builder in a test, an older shape). */
 const arr = <T>(x: readonly T[] | undefined | null): readonly T[] => (Array.isArray(x) ? x : []);
-const SEVERITIES: readonly string[] = ["critical", "high", "medium", "low"];
-const sev = (s: string | null | undefined): Severity | null => (s && SEVERITIES.includes(s) ? (s as Severity) : null);
+const sev = (s: string | null | undefined): Severity | null => (s && (SEVERITIES as readonly string[]).includes(s) ? (s as Severity) : null);
 const AXE_SEVERITY: Record<A11yIssue["severity"], Severity> = { critical: "critical", serious: "high", moderate: "medium", minor: "low" };
 const worst = (all: Array<Severity | null>): Severity | null => all.filter((s): s is Severity => s !== null).sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b))[0] ?? null;
 
@@ -78,7 +78,8 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
             }
             const withFinding = new Set(arr(a.findings).map((f) => f.testId));
             for (const t of arr(a.tests)) {
-                if (t.result !== "fail" || withFinding.has(t.testId)) continue;
+                // A test to review is listed apart by the section builder, never as a problem.
+                if (t.result !== "fail" || t.couldNotValidate || t.toReview || withFinding.has(t.testId)) continue;
                 const where = `${t.method} ${t.path}`.trim();
                 const ev = book.add({ id: `test:${t.testId}:${t.jobId}`, kind: "response", jobId: t.jobId, testId: t.testId, label: `${where} answered ${arr(t.answered).join(", ") || "nothing recorded"}${run(t.jobId)}`, excerpt: t.evidence ? plainWords(t.evidence.response.reason, 300) : undefined });
                 const claims: Claim[] = [];
@@ -111,6 +112,7 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
                         severity: AXE_SEVERITY[g.issue.severity],
                         severityLabel: g.issue.severity,
                         ruleBased: true,
+                        ...(arr(a.rules).find((r) => r.rule === rule)?.belowLevel ? { toConsider: true } : {}),
                         severityBasis: `The accessibility checker (axe) rates it “${g.issue.severity}”.`,
                         affected: g.pages,
                         claims: [claim("fact", `${g.elements} ${g.elements === 1 ? "element breaks" : "elements break"} the “${rule}” rule on ${listWords(g.pages)}; the first is ${g.issue.where}.`, g.ev)],

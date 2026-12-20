@@ -33,10 +33,6 @@ export class PlatformClient {
         private readonly fetchImpl: typeof fetch = fetch,
     ) {}
 
-    get host(): string {
-        return this.cfg.host;
-    }
-
     private async send(method: string, path: string, body?: unknown): Promise<Response> {
         const headers: Record<string, string> = { accept: "application/json" };
         if (body !== undefined) headers["content-type"] = "application/json";

@@ -9,7 +9,7 @@ import type { EngineContext, EngineEvent } from "../../../src/engine/context.js"
 import { LEVEL_SETTINGS } from "../../../src/engine/levels.js";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
 import { BudgetExceeded } from "../../../src/engine/llm/usage.js";
-import { hasConcreteOutcome, planAreas, planCoverage, planScenarios } from "../../../src/engine/planning/planner.js";
+import { hasConcreteOutcome, isVague, planAreas, planCoverage, planScenarios } from "../../../src/engine/planning/planner.js";
 import type { AppModel, PageModel } from "../../../src/engine/understanding/app-model.js";
 
 const page = (path: string, extra: Partial<PageModel> = {}): PageModel => ({
@@ -175,5 +175,25 @@ describe("batched planning", () => {
         const named = [{ ...idea("Change the Display name", "/account/settings"), scenarioId: "S-1" }];
         expect(planCoverage(model, named).untouched.some((g) => g.kind === "form")).toBe(false);
         expect(planCoverage(model, named).total).toBe(61);
+    });
+});
+
+// oracles-10: an outcome any page meets is vague, whatever its wording; a quoted text, a number or an address makes it concrete.
+describe("vague expected results", () => {
+    it("are not concrete outcomes; a scenario keeps only its concrete ones", () => {
+        const vague = [
+            "The form is submitted successfully",
+            "An appropriate error message is displayed",
+            "The user is logged in successfully",
+            "The page displays correctly",
+            "The action completes without errors",
+            "Results are shown",
+            "The page loads correctly (requirement 1.1)",
+        ];
+        for (const r of vague) expect(hasConcreteOutcome({ expectedResults: [r] }), r).toBe(false);
+        for (const r of ["The message 'Saved' is shown", "The cart badge shows 2 items", "The browser is redirected to /account successfully", "The order confirmation heading is shown",
+            // A filler word on a concrete outcome leaves it concrete.
+            "The user is redirected to the dashboard successfully", "The product is added to the cart successfully", "The dashboard is displayed", "Order history is shown"]) expect(hasConcreteOutcome({ expectedResults: [r] }), r).toBe(true);
+        expect(["Results are shown", "Three products are listed"].filter((r) => !isVague(r))).toEqual(["Three products are listed"]);
     });
 });

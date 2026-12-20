@@ -1,5 +1,5 @@
 /**
- * What a project's testing agents need, kept once on its Requirements tab (round 38) instead of being typed on every exploration:
+ * What a project's testing agents need, kept once on its Requirements tab instead of being typed on every exploration:
  *
  *   GET /api/projects/:id/agent-inputs   → { applies, application, signIn, apiAccess, openApiUrl, allowMutatingApiTests, keepThumbnails,
  *                                            exploreByObjectives, cleanupAfter, requirements: { active }, agents: { ids, names, source },
@@ -108,7 +108,7 @@ async function chosenAgents(p: Platform, row: Row): Promise<AgentId[] | undefine
 }
 
 /**
- * Of the chosen agents, the ones an exploration runs: in a Test Case Generation project only that agent (owner decision Q6), so the
+ * Of the chosen agents, the ones an exploration runs: in a Test Case Generation project only that agent, so the
  * other agents' mandatory inputs are not asked for; their saved inputs stay saved. Every other project: all of them.
  */
 async function agentsThatRun(repo: Repo, projectId: string, chosen: readonly AgentId[]): Promise<AgentId[]> {

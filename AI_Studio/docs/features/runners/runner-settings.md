@@ -2,8 +2,7 @@
 
 A runner is the program on your computer that runs your tests. Each person sets it up once, in **Settings → Your runner**
 (`#/settings#runner`), and from then on every run they start, and their schedules, go to it. Nobody chooses a runner anywhere
-else. This page replaces the earlier pages about personal and team runners, the Runners pages, Add a runner, runner-only mode and
-sessions on people's own computers (round 45).
+else. It covers personal runners, runner-only mode and sessions on people's own computers.
 
 ## The model
 
@@ -45,7 +44,7 @@ every few seconds and has these states:
   no `DISPLAY` or `WAYLAND_DISPLAY`) the browser runs hidden at once; a visible launch that fails because no window can be shown is opened
   hidden instead. Either way the job says once: "The browser window could not be shown on this computer, so it runs hidden." The switch
   never fails an exploration, and nothing opens and closes before it starts. A person who still has more than
-  one computer from before round 45 changes the switches of all of them at once.
+  one computer from an older setup changes the switches of all of them at once.
 - **Rename** is `PATCH /api/me/runner` `{ name }`; **Remove this computer** is `POST /api/me/runner/retire`.
 - **Only your own runner.** Every account, admins included, sees and sets up only its own runner; nobody lists or removes another person's.
 
@@ -83,7 +82,7 @@ every few seconds and has these states:
 
 A hosted platform never runs its customers' tests on its own server. In this mode a dispatch worker starts with the API process
 and hands every run to its starter's runner. Exploring with the AI runs on the starter's runner too, with the AI on the platform
-([explore-on-runner.md](explore-on-runner.md), round 51). Scheduled or triggered explorations, exploring a phone app, tests described
+([explore-on-runner.md](explore-on-runner.md)). Scheduled or triggered explorations, exploring a phone app, tests described
 in words, agent runs, security assessments and recordings "on the server" are refused when made, with a sentence. The server's own browser launch and script runner refuse
 (`SERVER_RUN_REFUSED`) as a last guard. A lost job is queued again without running a test twice, and a deploy hands running jobs
 over to the next process ([runner-restarts.md](runner-restarts.md)).

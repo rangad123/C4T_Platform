@@ -15,7 +15,8 @@ import type { ScriptExecutor } from "../../../src/engine/frameworks/index.js";
 import { TestSpecSchema, type Step } from "../../../src/engine/spec/schema.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
-import { testAccountLane, validateBatch } from "../../../src/engine/validation/validator.js";
+import { validateBatch } from "../../../src/engine/validation/validator.js";
+import { testAccountLane } from "../../../src/engine/validation/lanes.js";
 import { scenarioAccountLane } from "../../../src/engine/validation/lanes.js";
 import { runVariantChecks } from "../../../src/engine/validation/variants.js";
 import { scoreTests } from "../../../src/engine/mutation/faults.js";
@@ -114,6 +115,23 @@ describe("testAccountLane: the account a saved test signs in as", () => {
         // A hand-written script is read the same way.
         expect(testAccountLane({ spec: spec(4, []), custom: { filename: "t.spec.ts", content: "await page.fill('#e', process.env.TEST_USERNAME!)" } })).toBe("main");
         expect(testAccountLane({ spec: spec(5, []), custom: { filename: "t.spec.ts", content: "await page.fill('#e', process.env.TEST_BOB_USERNAME!)" } })).toBe("role:bob");
+    });
+
+    // r4-flaky-1: an API call with the default sign-in is made as the project's account (or testData.signInAs): it shares that account's
+    // cart with the web tests, so it is in their lane. Measured: cart API tests beside the web cart tests changed the web test's total.
+    it("an API test that sends the sign-in is in its account's lane; one that sends none is not", () => {
+        const api = (n: number, auth: "default" | "none", signInAs?: string) =>
+            TestSpecSchema.parse({ testId: `API-00${n}`, title: `Api ${n}`, kind: "api", testData: signInAs ? { signInAs } : {}, steps: [{ action: "request", method: "POST", path: "/api/cart/items", auth, body: { productId: "p1" } }] });
+        expect(testAccountLane({ spec: api(1, "default") })).toBe("main");
+        expect(testAccountLane({ spec: api(2, "default", "bob") })).toBe("role:bob");
+        expect(testAccountLane({ spec: api(3, "none") })).toBeUndefined();
+        // A run with nothing to sign in as the project's account with: its default sign-in sends nothing, so it shares no account.
+        expect(testAccountLane({ spec: api(4, "default") }, false)).toBeUndefined();
+        expect(testAccountLane({ spec: api(5, "default", "bob") }, false)).toBe("role:bob");
+        // Reads change nothing on the account, so they never wait in its lane.
+        const read = TestSpecSchema.parse({ testId: "API-006", title: "Api 6", kind: "api", testData: { signInAs: "bob" }, steps: [{ action: "request", method: "GET", path: "/api/cart" }, { action: "request", method: "HEAD", path: "/api/cart" }] });
+        expect(testAccountLane({ spec: read })).toBeUndefined();
+        expect(testAccountLane({ spec: { ...read, testData: {} } })).toBeUndefined();
     });
 });
 

@@ -1,5 +1,5 @@
 /**
- * Round 20 (UI2 screens for SIGN's work): the saved sign-in an assessment loads and the uploaded API document of an application.
+ * The saved sign-in an assessment loads and the uploaded API document of an application.
  *
  *   GET    /api/v1/security/projects/:id/sign-ins?applicationId=      { signIns: SignInStatus[] }   never a cookie or a value
  *   PUT    /api/v1/security/applications/:appId/saved-sign-in         { account, storageState, checkUrl? } -> { signIn }

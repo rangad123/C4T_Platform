@@ -43,10 +43,12 @@ let base: string;
 
 // ── the scripted model (same shape as tests/engine/llm/usage.test.ts) ───────────────────
 const toolQueue: Array<{ tool: string; input: Record<string, unknown> }> = [];
-const STEP = { input: 2000, output: 500 };
-const OBJECT = { input: 5000, output: 1000 };
+/** What one agent step is reported as using. A call is refused up front when its estimated request (an agent step's, with its tool
+ * definitions, is about 12,000 tokens) does not fit the room left, so these are far above any request: only the reported usage decides. */
+const STEP = { input: 20_000, output: 5000 };
+const OBJECT = { input: 50_000, output: 10_000 };
 /** What one text() call (the review of a finished web test) is reported as using. */
-const REVIEW = { input: 1000, output: 500 };
+const REVIEW = { input: 10_000, output: 5000 };
 const model = new MockLanguageModelV3({
     doGenerate: async () => {
         const usage = { inputTokens: { total: STEP.input, noCache: STEP.input, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: STEP.output, text: STEP.output, reasoning: 0 } };
@@ -109,9 +111,9 @@ const AFTER_EXPLORING = OBJECT;
 /** Shop A runs unlimited: both scenarios, then the application-understanding analysis. 10 calls. */
 const SHOP_A = sum(BEFORE_AUTHORING, times(2, SCENARIO), AFTER_EXPLORING);
 const SHOP_A_CALLS = 3 + 2 * 3 + 1;
-/** Shop B's per-job limit: above what scenario one needs before its review starts (so the review runs), at or below what scenario one ends
+/** Shop B's per-job limit: room for the review's request after scenario one's steps (so the review runs), at or below what scenario one ends
  * on (so scenario two's first step is refused): the job keeps one test and stops on this limit. */
-const JOB_LIMIT = total(BEFORE_AUTHORING) + 2 * total(STEP) + 1000;
+const JOB_LIMIT = total(BEFORE_AUTHORING) + 2 * total(STEP) + 10_000;
 const SHOP_B = sum(BEFORE_AUTHORING, SCENARIO);
 const SHOP_B_CALLS = 3 + 3;
 /** The monthly limit: Shop A, Shop B and Shop C's analysis call fill it exactly, so Shop B is not stopped by it and Shop C stops at planning,
@@ -247,7 +249,8 @@ describe("AI usage in the UI", () => {
     it("a job stopped by its limit says so on the Overview, with a way to Settings, and in its technical details", async () => {
         const b = await analyse("Shop B");
         shopB = b;
-        expect(b.status).toBe("PARTIALLY_COMPLETED");
+        const log = (await call("GET", `/api/test-generation/${b.jobId}/events`)).body as Array<{ kind: string; level: string; message: string }>;
+        expect(b.status, log.map((e) => `${e.level} ${e.kind}: ${e.message}`).join("\n")).toBe("PARTIALLY_COMPLETED");
         await page.goto(`${base}/#/projects/${b.projectId}`);
         await page.reload();
         const callout = page.locator(".callout-warning", { has: page.locator(".title", { hasText: "AI limit reached" }) });

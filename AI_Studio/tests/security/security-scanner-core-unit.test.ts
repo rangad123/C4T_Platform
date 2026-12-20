@@ -5,7 +5,7 @@
  * to do anything, and that the gates are the same ones a test with a real tool relies on.
  */
 import { describe, expect, it } from "vitest";
-import { atMost, profileRefusal, profileStatement, requiredApproval, SCAN_PROFILES } from "../../src/security/scanners/profiles.js";
+import { atMost, profileRefusal, SCAN_PROFILES } from "../../src/security/scanners/profiles.js";
 import { enabledScanners, notEnabledReason, scannerSettings, scannerSettingsPublic, zapBaseUrl } from "../../src/security/scanners/settings.js";
 import { planSpawn, quoteForCmd } from "../../src/security/scanners/cmd-shim.js";
 import { scrubbedEnv } from "../../src/security/scanners/process.js";
@@ -98,20 +98,6 @@ describe("scan profiles", () => {
             expect(text).toContain("steals a credential");
             expect(text).toContain("bypass");
         }
-    });
-
-    it("records an approval as the exact sentence a person confirmed, for a named environment", () => {
-        const approval = requiredApproval("advanced", "staging", { id: "u1", name: "Ana" }, new Date("2026-01-02T03:04:05Z"));
-        expect(approval).toBeDefined();
-        expect(approval?.approvedByUserId).toBe("u1");
-        expect(approval?.approvedByName).toBe("Ana");
-        expect(approval?.environment).toBe("staging");
-        // The stored statement is the sentence that goes into the audit trail: it names the profile AND the environment it covers, so an
-        // approval for staging can never be read later as an approval for production.
-        expect(approval?.statement).toContain("staging");
-        expect(approval?.statement).toContain(SCAN_PROFILES.advanced.title);
-        expect(profileStatement("advanced")).toContain("never for production");
-        expect(requiredApproval("passive", "production", { id: "u1", name: "Ana" })).toBeUndefined();
     });
 });
 

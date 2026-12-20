@@ -1,7 +1,4 @@
-/* Text tests: the Steps | Text switch, the phrase list and small helpers. Design tokens only; the editor and the problems list reuse the code feature's classes. */
-.dsl-switch { display: flex; gap: 8px; flex-wrap: wrap; }
-.dsl-switch .btn[aria-pressed="true"] { background: var(--surface-brand-subtle); color: var(--text-brand); border-color: var(--border-brand); }
-
+/* Text tests: the phrase list and small helpers. Design tokens only; the editor and the problems list reuse the code feature's classes. */
 .dsl-linkbtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--text-brand); font: inherit; text-decoration: underline; cursor: pointer; }
 .dsl-copied { margin-left: 8px; color: var(--status-success-fg); }
 .dsl-suggest { color: var(--text-secondary); }

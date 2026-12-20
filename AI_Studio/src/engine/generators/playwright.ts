@@ -8,19 +8,23 @@
  */
 import { riskyGateLine, riskyKindOf, sessionEndLine } from "../validation/risky.js";
 import { KNOWN_BUG_FAILURE } from "./types.js";
-import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, A11Y_MAX_RULES, A11Y_MAX_TARGETS, a11yThreshold, WCAG_TAGS } from "../a11y/audit.js";
+import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, A11Y_PHONE_HELPER_SOURCE, A11Y_MAX_RULES, A11Y_MAX_TARGETS, a11yThreshold, WCAG_TAGS } from "../a11y/audit.js";
 import { A11Y_KEYBOARD_TAG, KEYBOARD_HELPER_SOURCE } from "../a11y/keyboard.js";
 import { EVIDENCE_HELPER_SOURCE } from "../evidence/capture.js";
-import { CLEANUP_HELPER_SOURCE, deleteOperationsOfSpec, mergeOperations, RUN_TAG, runTagOf, webCleanupScriptSource } from "../cleanup/helper.js";
+import { CLEANUP_HELPER_SOURCE, deleteOperationsOfSpec, mergeOperations, retagSteps, RUN_TAG, RUN_TAG_KEY, runTagOf, webCleanupScriptSource } from "../cleanup/helper.js";
 import { HEALTH_HELPER_SOURCE, isHealthCheck } from "../health/checks.js";
-import { ACCESS_HELPER_SOURCE } from "../identity/access.js";
+import { checkedPath, JOURNEY_END_TAG } from "../a11y/specs.js";
+import { ACCESS_HELPER_SOURCE, CONTINUE_AS_HELPER_SOURCE } from "../identity/access.js";
 import { SAVED_SIGN_IN_TAG } from "../identity/signed-in.js";
 import { TOTP_HELPER_SOURCE, usesTotp } from "../identity/totp.js";
 
+/** The access helper signs in as another test account: for an access check, and for the continueAs step. */
+const signsInAsAccount = (spec: TestSpec) => spec.steps.some((s) => (s.action === "assert" && s.check === "accessDenied") || s.action === "continueAs");
 /** Scripts that sign in with a one-time code carry the TOTP helper: ones that use {{credentials.totp}}, and access checks (which sign in as accounts). */
-const needsTotp = (spec: TestSpec) => usesTotp(JSON.stringify(spec)) || spec.steps.some((s) => s.action === "assert" && s.check === "accessDenied");
+const needsTotp = (spec: TestSpec) => usesTotp(JSON.stringify(spec)) || signsInAsAccount(spec);
 import { INPUT_HELPER_SOURCE } from "../inputs/checks.js";
 import { VISION_HELPER_SOURCE } from "../vision/capture.js";
+import { SETTLE_HELPER_SOURCE } from "../responsive/settle.js";
 import { PERF_HELPER_SOURCE } from "../performance/checks.js";
 import { assertCredentialsStayHome, CREDENTIAL_ORIGIN_HELPER_SOURCE, specUsesCredentials, stepUsesCredentials } from "../spec/credential-origin.js";
 import { RUN_ADDRESS_HELPER_SOURCE, RUN_ADDRESS_IMPORT } from "../spec/run-address.js";
@@ -42,13 +46,14 @@ import {
     scriptFilename,
 } from "./render-utils.js";
 import { maxDiffPixels, snapshotName } from "../visual/baseline.js";
-import { MAIN_PAGE_ONLY_CHECKS, POPUP_SETUP, UPLOAD_HELPER_SOURCE, UPLOAD_IMPORTS, usesPopups } from "../web/pages.js";
+import { MAIN_PAGE_ONLY_CHECKS, POPUP_SETUP, UPLOAD_HELPER_SOURCE, usesPopups } from "../web/pages.js";
+import { CLEANUP_IMPORTS, RISKY_FS_IMPORT, TOTP_IMPORT, UPLOAD_IMPORTS } from "./node-imports.js";
 import { EMAIL_HELPER_SOURCE, renderEmailStep, usesEmail } from "../auth/email-step.js";
 import { DIALOG_HELPER_SOURCE, DOWNLOAD_HELPER_SOURCE, overlayHelperSource, overlayRules } from "../web/interruptions.js";
 import { renderClock, renderCondition, renderPinnedTime } from "../web/conditions.js";
 import { RELATION_HELPER_SOURCE } from "../validation/relation.js";
 import { DB_CHECK_HELPER_SOURCE, dbCheckVars, isAbsenceCheck, parseDbCheck } from "../database/checks.js";
-import { classPattern, isItemTextCheck, ITEM_TEXT_HELPER_SOURCE, KEPT_CALL_HELPER_SOURCE, needsPlaywrightLine, newerPlaywrightNeeded, REMEMBER_HELPER_SOURCE, SOFT_CHECKS, urlPatternRegex, webRequestHelperSource, webRequestProblems } from "../web/checks.js";
+import { classPattern, isItemTextCheck, isShownTextCheck, ITEM_TEXT_HELPER_SOURCE, KEPT_CALL_HELPER_SOURCE, needsPlaywrightLine, newerPlaywrightNeeded, REMEMBER_HELPER_SOURCE, SOFT_CHECKS, urlPatternRegex, webRequestHelperSource, webRequestProblems } from "../web/checks.js";
 import { ignoresHttpsErrors, jsonExpr, recordExpr } from "./api.js";
 import { LABEL_FIELD_HELPER_SOURCE, nearbyTargets, type FieldClue } from "../web/label-fallback.js";
 
@@ -59,7 +64,7 @@ const usesLabelField = (spec: TestSpec) => spec.steps.some((s) => ACTS_ON.has(s.
 const isResponseWait = (s: Step | undefined) => s?.action === "wait" && s.until === "response";
 const isRelation = (s: Step) => s.action === "assertResponse" && s.check === "relation";
 /** `data[name] = capture(last, ...)` lines of a step's extract (a request's or a kept response's). */
-const captures = (extract?: Record<string, string>) => Object.entries(extract ?? {}).map(([name, path]) => `\n        data[${lit(name)}] = capture(last, ${lit(name)}, ${lit(path)});`).join("");
+export const captures = (extract?: Record<string, string>) => Object.entries(extract ?? {}).map(([name, path]) => `\n        data[${lit(name)}] = capture(last, ${lit(name)}, ${lit(path)});`).join("");
 /** A relation check in a script (web or API): judged by the pasted checker against the latest answer and the test's values. */
 export const relationCall = (step: Extract<Step, { action: "assertResponse" }>) => {
     if (!step.expression) throw new Error("A relation check needs its expression");
@@ -83,21 +88,23 @@ export const dbCheckSetup = (steps: readonly Step[]): { helper: string; start: s
 /** The final outcome checks of a test (the asserts after its last other step) that run as soft assertions: every one is tried, the first failure is reported. */
 function softOutcomeChecks(steps: readonly Step[]): Set<number> {
     const last = steps.findLastIndex((s) => s.action !== "assert");
-    const soft = steps.flatMap((s, i) => (i > last && s.action === "assert" && SOFT_CHECKS.has(s.check) && !(s.check === "remembered") ? [i] : []));
+    const soft = steps.flatMap((s, i) => (i > last && s.action === "assert" && SOFT_CHECKS.has(s.check) ? [i] : []));
     // One check gains nothing from being soft: such scripts read exactly as before.
     return new Set(soft.length >= 2 ? soft : []);
 }
 
-function renderStep(step: Step, snapshotName: string, index = 0, softMessage?: string, near: readonly FieldClue[] = []): string {
+function renderStep(step: Step, snapshotName: string, index = 0, softMessage?: string, near: readonly FieldClue[] = [], settle = true): string {
     const L = (l: Parameters<typeof locatorCall>[1]) => locatorCall("page", l);
     const A = (l: Parameters<typeof locatorCall>[1]) => actionLocatorCall("page", l, near);
     switch (step.action) {
         case "navigate":
             return `await page.goto(await allowedAddress(${expr(step.url)}, BASE_URL));`;
+        case "back":
+            return "await page.goBack();";
         case "click":
             // A click that opens a popup or a new tab: wait for it while clicking, then later "in the popup" steps work in it.
             return step.opensPopup
-                ? `const popupOpened = page.waitForEvent("popup");\n        await ${A(step.locator)}.click();\n        popup = await popupOpened;\n        await popup.waitForLoadState("domcontentloaded");`
+                ? `popup = (await Promise.all([page.waitForEvent("popup"), ${A(step.locator)}.click()]))[0];\n        await popup.waitForLoadState("domcontentloaded");`
                 : `await ${A(step.locator)}.click();`;
         case "upload":
             return `await uploadTestFile(page, ${A(step.locator)}, ${lit(step.file)}${step.drop ? ", true" : ""});`;
@@ -139,7 +146,7 @@ function renderStep(step: Step, snapshotName: string, index = 0, softMessage?: s
         case "remember":
             return `data[${lit(step.name)}] = ${step.from === "value" ? `await ${A(step.locator)}.inputValue()` : `(await ${A(step.locator)}.innerText()).replace(/\\s+/g, " ").trim()`};`;
         case "assert":
-            return renderAssert(step, snapshotName, softMessage);
+            return renderAssert(step, snapshotName, softMessage, settle);
         case "request": {
             // Through the page's request context: the browser's cookies for that site go with it (see ../web/checks.ts).
             return `last = await webRequest(page, ${lit(step.method)}, ${expr(step.path)}, { query: ${recordExpr(step.query)}, headers: ${recordExpr(step.headers)}, body: ${step.body === undefined ? "undefined" : jsonExpr(step.body)} });${captures(step.extract)}`;
@@ -180,6 +187,8 @@ function renderStep(step: Step, snapshotName: string, index = 0, softMessage?: s
         case "email":
             // Emailed codes and magic links: the platform reads the test mailbox and answers the script (see ../auth/email-step.ts).
             return renderEmailStep(step, L, expr, lit);
+        case "continueAs":
+            return `await continueAs(page, BASE_URL, ${lit(step.account)});`;
         case "clock":
             return renderClock(step);
         case "condition":
@@ -187,11 +196,26 @@ function renderStep(step: Step, snapshotName: string, index = 0, softMessage?: s
     }
 }
 
-function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: string, softMessage?: string): string {
+const checksAbsence = (s: Step): boolean => s.action === "assert" && (s.check === "hidden" || s.check === "notText" || (s.check === "count" && Number(s.expected ?? 0) === 0));
+/** An absence check after another one in the same window, with only checks between: that one already waited (a page that polls never goes idle). */
+function settledBefore(steps: readonly Step[], i: number): boolean {
+    const inPopup = (s: Step) => "inPopup" in s && s.inPopup === true;
+    for (let j = i - 1; j >= 0 && steps[j]!.action === "assert" && inPopup(steps[j]!) === inPopup(steps[i]!); j--) if (checksAbsence(steps[j]!)) return true;
+    return false;
+}
+
+const RUN_TAG_MARK = "{{runTag}}";
+/** A pattern written from text holding the run tag (render() puts {{runTag}} there, which the pattern escapes): the tag goes in when the script runs. */
+function taggedRegex(re: RegExp): string {
+    const parts = re.source.split(String.raw`\{\{runTag\}\}`);
+    return parts.length === 1 ? re.toString() : `new RegExp(${parts.map(lit).join(" + RUN_TAG + ")}, ${lit(re.flags)})`;
+}
+
+function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: string, softMessage?: string, settle = true): string {
     // A final outcome check runs soft (the test goes on to the next check; the step still reports its failure) and names its step.
     const E = (t: string) => (softMessage !== undefined ? `expect.soft(${t}, ${lit(softMessage)})` : `expect(${t})`);
     const target = step.locator
-        ? locatorCall("page", step.locator)
+        ? `${locatorCall("page", step.locator)}${isShownTextCheck(step) ? ".first()" : ""}`
         : step.expected !== undefined && (step.check === "visible" || step.check === "hidden")
           ? `page.getByText(${expr(String(step.expected))})`
           : `page.locator("body")`;
@@ -201,11 +225,14 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
         const want = `String(${exp}).replace(/\\s+/g, " ").trim()`;
         return `await ${E(`await itemText(${target}, ${want}, ${step.check === "exactText"})`)}.${step.check === "exactText" ? "toBe" : "toContain"}(${want});`;
     }
+    // A check that something is absent passes the moment it first looks: the page's own requests answer first (at most 5 s), as the
+    // health and accessibility checks wait, or a slow page passes it before it shows the bug. Once after an action (settledBefore).
+    const settled = settle ? `await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);\n        ` : "";
     switch (step.check) {
         case "visible":
             return `await ${E(target)}.toBeVisible();`;
         case "hidden":
-            return `await ${E(target)}.toBeHidden();`;
+            return `${settled}await ${E(target)}.toBeHidden();`;
         case "enabled":
             return `await ${E(target)}.toBeEnabled();`;
         case "disabled":
@@ -215,7 +242,7 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
         case "value":
             return `await ${E(target)}.toHaveValue(${exp});`;
         case "count":
-            return `await ${E(target)}.toHaveCount(${Number(step.expected ?? 0)});`;
+            return `${Number(step.expected ?? 0) === 0 ? settled : ""}await ${E(target)}.toHaveCount(${Number(step.expected ?? 0)});`;
         case "url":
             return `await ${E("page")}.toHaveURL(${regexFromText(step.expected ?? "")});`;
         case "title":
@@ -235,7 +262,7 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
             return `await ${E(target)}.toHaveAttribute(${lit(step.name)}${step.expected !== undefined ? `, ${exp}` : ""});`;
         case "class":
             // toHaveClass with a whole-word pattern (Playwright 1.20) instead of toContainClass (1.52): downloaded projects run older versions too.
-            return `await ${E(target)}.toHaveClass(${classPattern(String(step.expected ?? "")).toString()});`;
+            return `await ${E(target)}.toHaveClass(${taggedRegex(classPattern(String(step.expected ?? "")))});`;
         case "css":
             if (!step.name) throw new Error('The check "css" needs the CSS property name');
             return `await ${E(target)}.toHaveCSS(${lit(step.name)}, ${exp});`;
@@ -246,13 +273,13 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
         case "exactText":
             return `await ${E(target)}.toHaveText(${exp});`;
         case "notText":
-            return `await ${E(target)}.not.toContainText(${exp});`;
+            return `${settled}await ${E(target)}.not.toContainText(${exp});`;
         case "urlPattern":
-            // Placeholders are not read in a pattern: it is matched as written.
-            return `await ${E("page")}.toHaveURL(${urlPatternRegex(String(step.expected ?? "")).toString()});`;
+            // Placeholders are not read in a pattern, the run tag aside: it is matched as written.
+            return `await ${E("page")}.toHaveURL(${taggedRegex(urlPatternRegex(String(step.expected ?? "")))});`;
         case "ariaSnapshot":
-            // The template is matched as written ({{...}} is not read inside it).
-            return `await ${E(target)}.toMatchAriaSnapshot(${lit(String(step.expected ?? ""))});`;
+            // The template is matched as written ({{...}} is not read inside it, the run tag aside).
+            return `await ${E(target)}.toMatchAriaSnapshot(${String(step.expected ?? "").split(RUN_TAG_MARK).map(lit).join(" + RUN_TAG + ")});`;
         case "remembered": {
             const kept = `recalled(${lit(step.name ?? "")})`;
             if (step.compare === "greater" || step.compare === "less") {
@@ -274,8 +301,9 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
         case "noBrokenLinks":
         case "noMixedContent":
         case "pageBasics":
-            // `health` is the collector installed at the top of the test (see render()).
-            return `await healthAssert(page, health, ${lit(step.check)});`;
+            // `health` is the collector installed at the top of the test (see render()). The link check may open up to 15 pages of a
+            // single-page app to see whether they say "not found", so the default 60 s test limit is not enough for it.
+            return `${step.check === "noBrokenLinks" ? "test.setTimeout(Math.max(test.info().timeout, 120_000));\n        " : ""}await healthAssert(page, health, ${lit(step.check)});`;
         case "accessDenied":
             // Probing signs in as another account, so the default 60 s test limit is not enough.
             return `test.setTimeout(120_000);\n        await allowedAddress(JSON.parse(${lit(typeof step.expected === "string" ? step.expected : "{}")}).path, BASE_URL);\n        await accessAssert(page, BASE_URL, ${lit(typeof step.expected === "string" ? step.expected : "{}")});`;
@@ -306,16 +334,19 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
  * runA11yAudit/formatA11yViolations in ../a11y/audit.ts (same tags, threshold and message);
  * tests/engine/checks/a11y.test.ts checks the two produce identical failure messages. `allRules` (A11Y_ALL_RULES_TAG): it also attaches every rule
  * found, at every impact, as the run's notes (formatA11yAllRules), passed or failed. `keyboard` (A11Y_KEYBOARD_TAG): a whole-page audit
- * also runs the keyboard trap check (../a11y/keyboard.ts), whose trap joins the violations.
+ * also runs the keyboard checks (../a11y/keyboard.ts), whose results join the violations.
  */
 const a11yHelper = (allRules: boolean, keyboard: boolean) => `const A11Y_IMPACTS = ["minor", "moderate", "serious", "critical"];
 const A11Y_ALL_RULES = ${allRules};
+${A11Y_PHONE_HELPER_SOURCE}
 ${keyboard ? KEYBOARD_HELPER_SOURCE : ""}
 /** axe-core audit, WCAG 2.0/2.1 A + AA. Fails on violations at or above \`minImpact\`. */
 async function a11yAudit(page: Page, minImpact: string, scope?: string | Locator): Promise<void> {
     await page.waitForLoadState("load");
     // A single-page app fills the page after "load": audit what it renders.
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
+    // Scroll-revealed sections shown, fades finished: judged as a visitor ends up seeing them.
+    await settleForCheck(page);
     const builder = new AxeBuilder({ page }).withTags(${JSON.stringify(WCAG_TAGS)});
     if (typeof scope === "string") {
         await page.locator(scope).first().waitFor({ state: "attached" });
@@ -326,9 +357,12 @@ async function a11yAudit(page: Page, minImpact: string, scope?: string | Locator
         await scope.first().evaluate((el, m) => el.setAttribute("data-a11y-scope", m), mark);
         builder.include(\`[data-a11y-scope="\${mark}"]\`);
     }
-    const { violations, incomplete } = await builder.analyze();${
-        // A generated check of the whole page also tabs through it (a11y/keyboard.ts): a trap is one more rule.
-        keyboard ? "\n    if (!scope) {\n        const trap = await keyboardTrap(page);\n        if (trap) (violations as unknown[]).push(trap);\n    }" : ""
+    const audited = await builder.analyze();
+    const incomplete = audited.incomplete;
+    // A whole page is also audited at a phone's width (../a11y/audit.ts A11Y_PHONE_HELPER_SOURCE).
+    const violations: typeof audited.violations = scope ? audited.violations : await a11yAtPhoneWidth(page, audited.violations, async () => (await new AxeBuilder({ page }).withTags(${JSON.stringify(WCAG_TAGS)}).analyze()).violations, settleForCheck);${
+        // A generated check of the whole page also tabs through it (a11y/keyboard.ts): a trap and focus that cannot be seen are more rules.
+        keyboard ? "\n    if (!scope) (violations as unknown[]).push(...(await keyboardChecks(page)));" : ""
     }
     const rank = (i?: string | null) => Math.max(0, A11Y_IMPACTS.indexOf(i ?? "minor"));
     const clip = (s: string, n: number) => {
@@ -381,10 +415,15 @@ export const playwrightGenerator: ScriptGenerator = {
     kind: "web",
     executable: true,
     render(spec: TestSpec, ctx: RenderContext): RenderedScript {
+        // Generated data's tag is read when the script runs ({{runTag}} is RUN_TAG): a downloaded test makes a new record on every run.
+        const stored = runTagOf(spec);
+        if (stored) spec = { ...spec, steps: retagSteps(spec.steps, stored, "{{runTag}}"), testData: Object.fromEntries(Object.entries(spec.testData).map(([k, v]) => [k, k === RUN_TAG_KEY ? v : v.split(stored).join("{{runTag}}")])) };
         // Health asserts are "soft": a failing one is recorded (its step is reported as failed) but the next
         // one still runs, so one run lists every kind of problem a page has. The test fails at the end.
         const isHealth = (s: Step) => s.action === "assert" && isHealthCheck(s.check);
         const health = spec.steps.some(isHealth);
+        // A health check through a journey, or after signing in, judges the page it ends on, not the way there (health/checks.ts healthOnlyPage).
+        const onlyEnd = health && (spec.tags.includes(JOURNEY_END_TAG) || spec.tags.includes("signed-in")) ? spec.steps.findIndex(isHealth) : -1;
         // Stored sign-in details are only ever typed on the application's own site: refused here when a step goes elsewhere first, and checked
         // again in the script against the page's real address right before the value is used (a redirect cannot get around it).
         assertCredentialsStayHome(spec, ctx);
@@ -423,10 +462,10 @@ export const playwrightGenerator: ScriptGenerator = {
         const steps = spec.steps
             .map((step, i) => {
                 const title = `${i + 1}. ${describeStep(step)}`;
-                const body = `async () => {\n        ${inPopup(step)}${originCheck(step)}${listen(i)}${renderStep(step, snapshotName(spec.testId, i), i, soft.has(i) ? title : undefined, nearbyTargets(spec.steps, i))}${dialogCheck(i)}\n    }`;
+                const body = `async () => {\n        ${inPopup(step)}${originCheck(step)}${listen(i)}${renderStep(step, snapshotName(spec.testId, i), i, soft.has(i) ? title : undefined, nearbyTargets(spec.steps, i), !settledBefore(spec.steps, i))}${dialogCheck(i)}\n    }`;
                 // The evidence recorder labels what happens from here on with this step's number.
                 return isHealth(step)
-                    ? `    evidenceStep(page, ${i + 1});\n    await test.step(${lit(title)}, ${body}).catch((e) => healthFailures.push(e));`
+                    ? `${i === onlyEnd ? `    healthOnlyPage(health, ${lit(checkedPath(spec.steps))});\n` : ""}    evidenceStep(page, ${i + 1});\n    await test.step(${lit(title)}, ${body}).catch((e) => healthFailures.push(e));`
                     : `    evidenceStep(page, ${i + 1});\n    await test.step(${lit(title)}, ${body});`;
             })
             .join("\n");
@@ -452,7 +491,7 @@ export const playwrightGenerator: ScriptGenerator = {
         const newer = newerPlaywrightNeeded(spec);
         const content = `${fileHeader(spec, "Playwright")}${newer ? `\n${needsPlaywrightLine(newer)}` : ""}
 import { test, expect } from "@playwright/test";
-${RUN_ADDRESS_IMPORT}${a11yImports}${needsTotp(spec) ? 'import { createHmac } from "node:crypto";\n' : ""}${uploads ? UPLOAD_IMPORTS : ""}${runTag ? 'import * as cleanupFs from "node:fs";\nimport * as cleanupPath from "node:path";\n' : ""}${riskyKindOf(spec) === "identity-write" ? 'import * as riskyFs from "node:fs";\n' : ""}
+${RUN_ADDRESS_IMPORT}${a11yImports}${needsTotp(spec) ? TOTP_IMPORT : ""}${uploads ? UPLOAD_IMPORTS : ""}${runTag ? CLEANUP_IMPORTS : ""}${riskyKindOf(spec) === "identity-write" ? RISKY_FS_IMPORT : ""}
 ${savedSignInLine(spec)}const BASE_URL = process.env.BASE_URL ?? ${lit(ctx.baseUrl)};
 ${dataRows ? dataSetDeclaration(spec, dataRows) : dataDeclaration(spec, true)}
 ${RUN_ADDRESS_HELPER_SOURCE}
@@ -464,13 +503,15 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async ({ page }, testInfo) => {
     await evidenceAttach(page, testInfo);
 });
-${a11y ? `\n${a11yHelper(spec.tags.includes(A11Y_ALL_RULES_TAG), spec.tags.includes(A11Y_KEYBOARD_TAG))}` : ""}${usesCredentials ? `\n${CREDENTIAL_ORIGIN_HELPER_SOURCE}` : ""}${needsTotp(spec) ? `\n${TOTP_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "accessDenied") ? `\nconst IGNORE_HTTPS_ERRORS = ${ignoresHttpsErrors(spec)};\n${ACCESS_HELPER_SOURCE}` : ""}${health ? `\n${HEALTH_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "pageSpeed") ? `\n${PERF_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "inputHandling") ? `\n${INPUT_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "looksRight") ? `\n${VISION_HELPER_SOURCE}` : ""}${uploads ? `\n${UPLOAD_HELPER_SOURCE}` : ""}${remembers ? `\n${REMEMBER_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && isItemTextCheck(s)) ? `\n${ITEM_TEXT_HELPER_SOURCE}` : ""}${requests ? `\n${webRequestHelperSource(lit(ctx.apiBaseUrl ?? ctx.baseUrl))}` : ""}${spec.steps.some((s) => s.action === "wait" && !!s.extract) ? `\n${KEPT_CALL_HELPER_SOURCE}` : ""}${spec.steps.some(isRelation) ? `\n${RELATION_HELPER_SOURCE}` : ""}${dbCheckSetup(spec.steps).helper}${interruptions}${usesLabelField(spec) ? `\n${LABEL_FIELD_HELPER_SOURCE}\n` : ""}${usesEmail(spec) ? `\n${EMAIL_HELPER_SOURCE}` : ""}${runTag ? `\n${CLEANUP_HELPER_SOURCE}${webCleanupScriptSource({ testId: spec.testId, tag: runTag, ops: mergeOperations(ctx.deleteOps, deleteOperationsOfSpec(spec)) })}` : ""}
+${a11y ? `\n${a11yHelper(spec.tags.includes(A11Y_ALL_RULES_TAG), spec.tags.includes(A11Y_KEYBOARD_TAG))}` : ""}${usesCredentials ? `\n${CREDENTIAL_ORIGIN_HELPER_SOURCE}` : ""}${needsTotp(spec) ? `\n${TOTP_HELPER_SOURCE}` : ""}${signsInAsAccount(spec) ? `\nconst IGNORE_HTTPS_ERRORS = ${ignoresHttpsErrors(spec)};\n${ACCESS_HELPER_SOURCE}${spec.steps.some((s) => s.action === "continueAs") ? CONTINUE_AS_HELPER_SOURCE : ""}` : ""}${health ? `\n${HEALTH_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "pageSpeed") ? `\n${PERF_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "inputHandling") ? `\n${INPUT_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && s.check === "looksRight") ? `\n${VISION_HELPER_SOURCE}` : ""}${a11y || spec.steps.some((s) => s.action === "assert" && s.check === "looksRight") ? `\n${SETTLE_HELPER_SOURCE}` : ""}${uploads ? `\n${UPLOAD_HELPER_SOURCE}` : ""}${remembers ? `\n${REMEMBER_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assert" && isItemTextCheck(s)) ? `\n${ITEM_TEXT_HELPER_SOURCE}` : ""}${requests ? `\n${webRequestHelperSource(lit(ctx.apiBaseUrl ?? ctx.baseUrl))}` : ""}${spec.steps.some((s) => s.action === "wait" && !!s.extract) ? `\n${KEPT_CALL_HELPER_SOURCE}` : ""}${spec.steps.some(isRelation) ? `\n${RELATION_HELPER_SOURCE}` : ""}${dbCheckSetup(spec.steps).helper}${interruptions}${usesLabelField(spec) ? `\n${LABEL_FIELD_HELPER_SOURCE}\n` : ""}${usesEmail(spec) ? `\n${EMAIL_HELPER_SOURCE}` : ""}${runTag ? `\n${CLEANUP_HELPER_SOURCE}${webCleanupScriptSource({ testId: spec.testId, tag: runTag, ops: mergeOperations(ctx.deleteOps, deleteOperationsOfSpec(spec)) })}` : ""}
 ${dataRows ? "for (const [rowIndex, row] of ROWS.entries()) {\n" : ""}test(${dataRows ? rowTitle(spec) : lit(`${spec.testId}: ${spec.title}`)}, ${testDetails(spec)}, async ({ page }) => {
 ${knownBugLine(spec, ctx)}${riskyGateLine(spec)}${sessionEndLine(spec)}${dataRows ? `    ${ROW_SETUP}\n` : ""}${spec.pinnedTime ? renderPinnedTime(spec.pinnedTime) : ""}${dbCheckSetup(spec.steps).start}${healthSetup}${responseSetup}${popupSetup}${steps}${healthEnd}
 });
 ${dataRows ? "}\n" : ""}`;
         // The stored tag is "qa" and four letters or digits, distinct enough to replace everywhere it appears (values, checks, cleanup).
-        return { framework: "playwright", filename: scriptFilename(spec), content: runTag && ctx.runTag && RUN_TAG.test(ctx.runTag) ? content.split(runTag).join(ctx.runTag) : content, language: "typescript" };
+        // Text that stays as written (step titles, an ARIA template) shows the tag itself.
+        const shown = runTag ? content.split("{{runTag}}").join(runTag) : content;
+        return { framework: "playwright", filename: scriptFilename(spec), content: runTag && ctx.runTag && RUN_TAG.test(ctx.runTag) ? shown.split(runTag).join(ctx.runTag) : shown, language: "typescript" };
     },
 };
 

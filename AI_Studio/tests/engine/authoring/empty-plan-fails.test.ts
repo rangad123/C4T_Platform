@@ -138,7 +138,8 @@ describe("an empty plan after a failed planning call", () => {
         planning = "fail";
         const r = await explore("Functional tests off", ["ux"]);
         expect(planningCalls).toBe(0);
-        expect(r.events.some((e) => e.kind === "functional_tests_off")).toBe(true);
+        // The UX agent without AI screen review reads no page with AI (bench-practice-11): nothing is planned at all.
+        expect(r.events.some((e) => e.kind === "understanding_skipped")).toBe(true);
         expect(["COMPLETED", "PARTIALLY_COMPLETED"]).toContain(r.job.status);
         expect(r.tests).toBeGreaterThan(0);
     }, 300_000);

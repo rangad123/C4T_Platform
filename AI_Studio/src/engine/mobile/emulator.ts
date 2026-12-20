@@ -26,7 +26,6 @@ export interface EmulatorHandle {
 export interface EmulatorOptions {
     env?: NodeJS.ProcessEnv;
     signal?: AbortSignal;
-    bootTimeoutMs?: number;
     log?: (message: string) => void;
 }
 
@@ -133,7 +132,7 @@ export async function ensureEmulator(avd: string, opts: EmulatorOptions = {}): P
         }
     };
 
-    const deadline = Date.now() + (opts.bootTimeoutMs ?? 10 * 60_000);
+    const deadline = Date.now() + 10 * 60_000;
     let serial: string | undefined;
     try {
         while (Date.now() < deadline) {

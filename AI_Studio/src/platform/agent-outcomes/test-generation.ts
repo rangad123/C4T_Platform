@@ -3,9 +3,7 @@ import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import { caseOutcomeOf, type AppModelReader } from "../cases/outcome.js";
 import { outcomeCounts, type CaseOutcome } from "../cases/outcome-types.js";
 import { caseRunOutcomeOf } from "../cases/run-outcome.js";
-import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
-
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
 
 /**
  * The newest application model that is not another agent's: each exploration ends by updating the model from what it saw

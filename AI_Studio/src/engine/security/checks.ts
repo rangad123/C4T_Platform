@@ -10,10 +10,11 @@
  * several paths and report every hit:
  *  - securityHeaders    expected = "csp,frame,nosniff,referrer,hsts". HSTS is only judged on https
  *                       responses: a plain-http site cannot have it and is never flagged for it.
- *  - cookieFlags        session-looking cookies (name contains sess/sid/auth/token/jwt/login/sso; CSRF
- *                       cookies are exempt because scripts must read them) need HttpOnly, Secure (on https
- *                       only) and SameSite.
- *  - corsPolicy         responses to a request with a made-up Origin: "null" or the echoed origin together with
+ *  - cookieFlags        session-looking cookies (SESSION_COOKIE; CSRF cookies are exempt because scripts must
+ *                       read them) need HttpOnly, Secure (on https only) and SameSite: those the answers set, and
+ *                       those a signed-in call's session holds (sign-in cookies are set at sign-in). No session
+ *                       cookie at all passes; only a redirect answer cannot be judged.
+ *  - corsPolicy         responses to a request with a made-up Origin (or Origin: null): "null" or the echoed origin together with
  *                       Allow-Credentials (high); an echoed origin without credentials (low, the same reach as *);
  *                       * with credentials (info: browsers refuse that pair, but the policy is not what was meant).
  *  - noExposedFiles     a probed path counts only when the body has that file's *content signature*
@@ -21,7 +22,7 @@
  *                       single-page apps answer 200 + HTML to every path; that is never a hit.
  *  - noInfoDisclosure   Server / X-Powered-By style version banners and "Index of /" directory listings.
  *  - tlsCertificate     https only: trusted, matches the host, not expired, not expiring within N days.
- *  - openRedirect       a crawled address with a "where to go next" parameter set to PROBE_REDIRECT must not answer
+ *  - openRedirect       a crawled address with a "where to go next" parameter set to a PROBE_REDIRECTS value must not answer
  *                       with a redirect (3xx, not followed) to that outside host.
  * Failure messages: "<prefix> <headline>" then "- [severity] problem. How to fix." lines (max 5).
  */
@@ -49,10 +50,44 @@ export const EXPOSED_FILE_GROUPS = {
 export const REDIRECT_PARAMS = ["next", "url", "redirect", "redirect_uri", "return", "returnTo", "return_to", "continue", "dest", "destination", "goto"] as const;
 /** An outside address that cannot exist (.invalid is reserved). It is never contacted: redirects are not followed. */
 export const PROBE_REDIRECT = "https://c4t-probe.invalid/";
+/** Each probe value: the full address, and the //host form a "starts with /" guard lets through. */
+export const PROBE_REDIRECTS = [PROBE_REDIRECT, "//c4t-probe.invalid/"] as const;
 export const MAX_REDIRECT_PROBES = 10;
 
+/**
+ * Addresses on `origin` with a redirect-like parameter, that parameter set to each PROBE_REDIRECTS value: one address per path and
+ * parameter name, at most MAX_REDIRECT_PROBES in all (absolute URLs).
+ */
+export function redirectProbeUrls(addresses: Iterable<string>, origin: string): string[] {
+    const names = new Set<string>(REDIRECT_PARAMS.map((p) => p.toLowerCase()));
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const address of addresses) {
+        let u: URL;
+        try {
+            u = new URL(address);
+        } catch {
+            continue;
+        }
+        if (u.origin !== origin) continue;
+        for (const name of new Set(u.searchParams.keys())) {
+            if (!names.has(name.toLowerCase()) || seen.has(`${u.pathname}|${name}`)) continue;
+            seen.add(`${u.pathname}|${name}`);
+            for (const value of PROBE_REDIRECTS) {
+                if (out.length >= MAX_REDIRECT_PROBES) return out;
+                const probe = new URL(u.pathname + u.search, origin);
+                probe.searchParams.set(name, value);
+                out.push(probe.toString());
+            }
+        }
+    }
+    return out;
+}
+
 /** Cookie names that look like a session (CSRF cookies are exempted where it is used: scripts must read them). */
-export const SESSION_COOKIE = /sess|(?:^|[_.-])(?:sid|auth|token|jwt|login|sso)(?:$|[_.-])|connect\.sid/i;
+export const SESSION_COOKIE = /sess|(?:^|[_.-])(?:sid|auth|token|jwt|login|sso)(?:$|[_.-])|connect\.sid|identity|aspxauth|aspnetcore\.cookies|wordpress_(?:sec|logged_in)|remember_/i;
+/** Session-looking cookies that analytics and payment scripts set themselves (never HttpOnly): not the site's sign-in session. */
+export const SCRIPT_COOKIE = /^(?:_hj|ai_|__stripe_|intercom-|s_sess|s_cc|optimizely|_pendo|driftt_|crisp-|ajs_|mp_|amp_|_clsk|_ga|_gid|_fbp)/i;
 
 /**
  * GET addresses a read-only check never sends: they sign out or change data on a GET (bad practice, but common). The rule of the passive
@@ -105,7 +140,7 @@ function secHeaders(calls, expected) {
     const lines = [];
     if (want.has("csp") && !csp && !metaCsp) lines.push("- [medium] Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self').");
     if (want.has("frame") && !h["x-frame-options"] && !/(?:^|;)\s*frame-ancestors\s/i.test(csp)) lines.push("- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or a CSP frame-ancestors rule.");
-    if (want.has("nosniff") && String(h["x-content-type-options"] || "").trim().toLowerCase() !== "nosniff") lines.push("- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add the header.");
+    if (want.has("nosniff") && String(h["x-content-type-options"] || "").trim().toLowerCase() !== "nosniff") lines.push("- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add X-Content-Type-Options: nosniff.");
     if (want.has("referrer") && (!String(h["referrer-policy"] || "").trim() || /unsafe-url/i.test(h["referrer-policy"]))) lines.push("- [low] Referrer-Policy is missing or unsafe, so full page addresses may leak. Add Referrer-Policy: strict-origin-when-cross-origin.");
     // Plain http cannot have HSTS, so it is only judged on https responses.
     if (want.has("hsts") && /^https:/i.test(c.url)) {
@@ -119,12 +154,14 @@ function secHeaders(calls, expected) {
 }
 
 const SEC_SESSION_COOKIE = ${SESSION_COOKIE};
+const SEC_SCRIPT_COOKIE = ${SCRIPT_COOKIE};
 function secCookies(calls, expected) {
     const want = new Set(String(expected || "httponly,secure,samesite").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
     const lines = [];
     const seen = new Set();
     for (const c of calls) {
-        for (const raw of c.setCookies || []) {
+        // What the answer set, then what a signed-in call's session held (secHeld): sign-in sets the session cookie, not this answer.
+        for (const raw of [...(c.setCookies || []), ...(c.held || [])]) {
             const parts = String(raw).split(";").map((s) => s.trim());
             const eq = parts[0].indexOf("=");
             const name = eq > 0 ? parts[0].slice(0, eq) : parts[0];
@@ -147,25 +184,41 @@ function secCookies(calls, expected) {
             if (missing.length) lines.push("- [" + severity + '] Cookie "' + secClip(name, 200) + '" is missing ' + missing.join(", ") + ". Add the flag(s) where the cookie is set.");
         }
     }
-    // No session cookie seen on a redirect says nothing: the page it points to may set one.
+    // No session cookie seen on a redirect says nothing: the page it points to may set one. A site with no session cookie passes.
     if (lines.length === 0 && !seen.size && calls.length) secNotRedirect(calls[calls.length - 1], "cookies");
     if (lines.length === 0) return;
     secFail(secPlural(lines.length, "session cookie") + " not fully protected", lines);
 }
 
+/**
+ * The cookies a signed-in session holds for an address (Playwright's storageState cookies), as Set-Cookie lines without their values.
+ * Page scripts set cookies too, and the session does not say who set one: those of known analytics and payment scripts are left out.
+ */
+function secHeld(cookies, url) {
+    const host = new URL(url).hostname;
+    return cookies
+        .filter((c) => { const d = String(c.domain || "").replace(/^\./, ""); return (host === d || host.endsWith("." + d)) && !SEC_SCRIPT_COOKIE.test(c.name); })
+        .map((c) => c.name + "=1; Path=" + (c.path || "/") + (c.httpOnly ? "; HttpOnly" : "") + (c.secure ? "; Secure" : "") + (c.sameSite ? "; SameSite=" + c.sameSite : ""));
+}
+
 function secCors(calls) {
     const lines = [];
+    const allowOf = (c) => String(c.headers["access-control-allow-origin"] || "").trim();
+    const credsOf = (c) => String(c.headers["access-control-allow-credentials"] || "").trim().toLowerCase() === "true";
+    // An address that echoes every origin with credentials trusts "null" too: that is one hole, reported once.
+    const echoesAll = new Set(calls.filter((c) => c.sent && c.sent.origin && c.sent.origin !== "null" && allowOf(c) === c.sent.origin && credsOf(c)).map((c) => c.url));
     for (const c of calls) {
         const sent = (c.sent && c.sent.origin) || "";
         if (!sent) continue;
-        const allow = String(c.headers["access-control-allow-origin"] || "").trim();
-        const creds = String(c.headers["access-control-allow-credentials"] || "").trim().toLowerCase() === "true";
+        const allow = allowOf(c);
+        const creds = credsOf(c);
         const where = secClip(secPath(c.url), 60);
         // Browsers refuse * together with credentials, so no other site can read a signed-in answer: worth knowing, not a hole.
         if (allow === "*" && creds) lines.push("- [info] " + where + " sends Allow-Origin * together with Allow-Credentials, which browsers refuse for signed-in requests, so the policy is not what was meant. Allow only your own origins.");
-        else if (allow === sent && creds) lines.push("- [high] " + where + " echoes back any Origin and allows credentials, so any website can read logged-in responses. Check the Origin against an allow-list.");
-        else if (allow === "null" && creds) lines.push("- [high] " + where + " trusts the 'null' origin with credentials. Remove it from the allow-list.");
-        else if (allow === sent) lines.push("- [low] " + where + " echoes back any Origin in Access-Control-Allow-Origin. Allow only known origins.");
+        else if (allow === "null" && creds) { if (!echoesAll.has(c.url)) lines.push("- [high] " + where + " trusts the 'null' origin with credentials. Remove it from the allow-list."); }
+        // "null" without credentials reaches no more than * does.
+        else if (sent !== "null" && allow === sent && creds) lines.push("- [high] " + where + " echoes back any Origin and allows credentials, so any website can read logged-in responses. Check the Origin against an allow-list.");
+        else if (sent !== "null" && allow === sent) lines.push("- [low] " + where + " echoes back any Origin in Access-Control-Allow-Origin. Allow only known origins.");
     }
     if (lines.length === 0) return;
     secFail(secPlural(lines.length, "permissive cross-origin (CORS) setting"), lines);
@@ -297,10 +350,13 @@ export interface SecurityCall {
     /** Request headers that were sent (lower-case names). */
     sent?: Record<string, string>;
     setCookies?: string[];
+    /** A signed-in call: the cookies its session held (secHeld), which no answer of this test set. */
+    held?: string[];
 }
 
 export interface SecurityRuntime {
     secAssert(calls: SecurityCall[], check: SecurityCheck, expected?: string | number): Promise<void>;
+    secHeld(cookies: Array<{ name: string; domain: string; path: string; httpOnly: boolean; secure: boolean; sameSite: string }>, url: string): string[];
     secCertLines(info: { cert: Partial<tls.PeerCertificate> & { valid_to: string }; authError?: { code?: string; message?: string } }, host: string, now: number, warnDays: number): string[];
 }
 
@@ -308,7 +364,7 @@ let runtime: SecurityRuntime | undefined;
 
 /** The exact helper the generated scripts carry, compiled for use in tests and tooling. */
 export function loadSecurityRuntime(): SecurityRuntime {
-    runtime ??= new Function("tls", `${SECURITY_HELPER_SOURCE}\nreturn { secAssert, secCertLines };`)(tls) as SecurityRuntime;
+    runtime ??= new Function("tls", `${SECURITY_HELPER_SOURCE}\nreturn { secAssert, secCertLines, secHeld };`)(tls) as SecurityRuntime;
     return runtime;
 }
 

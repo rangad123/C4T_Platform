@@ -9,6 +9,11 @@ One document for people who will never open the platform: a manager, a client, a
 - **Headline in words** ("1 finding (1 high) needs attention, and 1 test could not be validated"), the number of tests, pass rate, findings, tests not validated, tests not run yet.
 - **Pass rate over recent runs** (a small chart, once scheduled or repeated runs exist).
 - **What needs attention:** the most serious 15 findings with severity, what is wrong, and, where the failed run kept a screenshot, a line saying so. The picture itself is never put into the report: people with access open it on the test's page in AI Studio.
+- **To review:** failed tests whose finding is not counted as a defect of the application: verification has not run on it yet, or it
+  classed it as something else (an expected result that may be wrong, a flaky test, the test's own step, the network or environment).
+  Each says why. They are not in the headline's finding count or the severity numbers; the headline names them apart ("2 tests are
+  to review"). A finding counts once it is confirmed, classified or reported, or once verification classes it an application defect.
+  A failed test with no finding at all still counts.
 - **Tests that could not be validated**, **coverage by area**, **security control coverage** (indicative, not an assessment),
   **browser and screen-size differences**, **slowest pages**, **tests that check very little**, and the **full list of tests** with their result.
 - Sections without content are left out.

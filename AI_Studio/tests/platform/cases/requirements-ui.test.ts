@@ -70,7 +70,6 @@ describe("requirements in the browser", () => {
     it("starts empty with no planned card, and adds a requirement", async () => {
         await open(listUrl());
         await pwExpect(page.getByText("No requirements yet")).toBeVisible();
-        await pwExpect(page.getByTestId("planned-requirements")).toHaveCount(0);
         await page.getByRole("button", { name: "Add requirement" }).first().click();
         const form = page.getByRole("form", { name: "New requirement" });
         await form.getByLabel("Title").fill("A shopper can pay by card");

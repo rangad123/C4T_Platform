@@ -156,7 +156,7 @@ Usage:
 
 Exit codes (run):
   0  everything is fine (the gate passed)
-  1  the gate failed: findings at or above --fail-on, or tests that could not be validated
+  1  the gate failed: findings at or above --fail-on, tests that could not be validated, or tests held because a shared part changed
   2  usage or infrastructure error (bad flags, server unreachable, nothing could run)
 
 Try “ai-test run --help”.
@@ -185,7 +185,8 @@ Credentials for the application under test (names of environment variables, neve
 
 The gate:
   --fail-on <critical|high|medium|low|any|none>   fail on findings at or above this severity (default: high)
-  --no-fail-on-failed-validation                  do not fail when a test itself could not be made to pass
+  --no-fail-on-failed-validation                  do not fail when a test itself could not be made to pass, or was not run
+                                                  because a shared part it uses changed after approval
                                                   (default: fail; --fail-on-failed-validation is the default)
 
 Outputs (all optional):

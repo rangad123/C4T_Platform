@@ -31,6 +31,11 @@ beforeAll(async () => {
         }
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         if (req.url === "/products") return void res.end(`<!doctype html><title>Products</title><h1>Products</h1><a href="/cart">Cart</a>`);
+        // bench-shop's cart totals (server.mjs) and account page, for r4-bshop-2 and -3.
+        if (req.url === "/totals")
+            return void res.end(
+                `<!doctype html><title>Cart</title><header><a href="/">Shop</a></header><main><h1>Cart</h1><dl><dt>Discount (SAVE10)</dt><dd>−$1.25</dd><dt>Total</dt><dd>$61.00</dd></dl><label>Name <input value="Alice Moreau"></label></main>`,
+            );
         if (req.url === "/qty") return void res.end(`<!doctype html><title>Cart</title><h1>Cart</h1><label>Quantity <input type="number" value="9"></label>`);
         if (req.url === "/profile")
             return void res.end(
@@ -139,6 +144,49 @@ describe("authoring guards against false positives (row 228)", () => {
         expect(refused?.observation).toContain(ROLE_MISSING);
         expect(out.steps.filter((s) => s.action === "assert")).toEqual([expect.objectContaining({ locator: expect.objectContaining({ role: "heading" }) })]);
         expect(out.status === "defect" && out.capture).not.toBe("captured");
+    }, 120_000);
+
+    it("refuses checks no app can pass: a term, definition or banner named by its text, and a field's value read as text (r4-bshop-3)", async () => {
+        const actions: Array<{ tool: string; ok: boolean; observation: string }> = [];
+        const out = await authorWebSpec({
+            ctx: ctxFor(
+                scripted([
+                    // WEB-024, WEB-054, WEB-014, WEB-043 of the Haiku trial.
+                    { tool: "assert", input: { check: "exactText", target: { by: "role", role: "term", value: "Total" }, expected: "$61.00", source: "expected:1" } },
+                    { tool: "assert", input: { check: "exactText", target: { by: "role", role: "definition", value: "$61.00" }, expected: "$61.00", source: "expected:1" } },
+                    { tool: "assert", input: { check: "visible", target: { by: "role", role: "banner", value: "Alice Moreau" }, source: "expected:1" } },
+                    { tool: "assert", input: { check: "text", target: { by: "role", role: "main" }, expected: "Alice Moreau", source: "expected:1" } },
+                    { tool: "assert", input: { check: "exactText", target: { by: "text", value: "$61.00" }, expected: "$61.00", source: "expected:1" } },
+                    { tool: "finish", input: { result: "complete", explanation: "The total shows" } },
+                ]),
+            ),
+            browser, baseUrl: BASE, model: emptyModel, scenario: { ...scenario, scenarioId: "S-TOTALS", startPath: "/totals", expectedResults: ["The cart shows its total"] }, onAction: (a) => actions.push(a),
+        });
+        const refused = actions.filter((a) => a.tool === "assert" && !a.ok).map((a) => a.observation);
+        expect(refused).toHaveLength(4);
+        expect(refused[0]).toMatch(/Nothing on this page is a term named "Total"/);
+        expect(refused[1]).toMatch(/Nothing on this page is a definition named/);
+        expect(refused[2]).toMatch(/Nothing on this page is a banner named/);
+        expect(refused[3]).toMatch(/"Alice Moreau" is the value of a field here, not text/);
+        expect(out.steps.filter((s) => s.action === "assert")).toEqual([expect.objectContaining({ check: "exactText", locator: expect.objectContaining({ by: "text", value: "$61.00" }) })]);
+    }, 120_000);
+
+    it("a defect test does not keep a passing check of the wrong amount it reports (r4-bshop-2, WEB-054)", async () => {
+        const out = await authorWebSpec({
+            ctx: ctxFor(
+                scripted([
+                    { tool: "assert", input: { check: "visible", target: { by: "text", value: "Discount (SAVE10)" }, source: "expected:1" } },
+                    { tool: "assert", input: { check: "visible", target: { by: "text", value: "−$1.25" }, source: "expected:1" } },
+                    { tool: "assert", input: { check: "visible", target: { by: "text", value: "−$4.85" }, source: "expected:1" } },
+                    { tool: "finish", input: { result: "defect", explanation: "The discount is −$1.25, 10% of the first line only, instead of −$4.85 (10% of $48.50)." } },
+                ]),
+            ),
+            browser, baseUrl: BASE, model: emptyModel, requirementIds: ["4.1"],
+            scenario: { ...scenario, scenarioId: "S-SAVE10", startPath: "/totals", requirements: ["4.1"], expectedResults: ["The discount equals 10% of the subtotal (requirement 4.1)"] },
+        });
+        expect(out.status).toBe("defect");
+        const asserts = out.steps.filter((s) => s.action === "assert").map((s) => (s.action === "assert" ? s.locator?.value : undefined));
+        expect(asserts).toEqual(["Discount (SAVE10)", "−$4.85"]);
     }, 120_000);
 
     it("keeps the substring match for containers and for a name the writer set exact=false on", async () => {

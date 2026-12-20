@@ -5,7 +5,10 @@
  *
  * Only phones that are already connected are used: no emulator is started for this, and none is stopped.
  */
-import { Adb } from "../device/adb.js";
+import { Adb, type AdbDevice } from "../device/adb.js";
+import { appInstalledFor } from "../device/choose.js";
+import { effectiveRunsOn } from "../phone-settings.js";
+import type { MobileTarget } from "../target.js";
 import type { ScriptInput, ScriptRun } from "../../validation/runner.js";
 
 export const MAX_PARALLEL_PHONES = 10;
@@ -23,16 +26,30 @@ export function shareOut<T>(items: readonly T[], n: number): Array<Array<{ item:
  */
 export async function runOnConnectedPhones(
     scripts: ScriptInput[],
-    o: { parallel?: number | undefined; sourceEnv?: NodeJS.ProcessEnv | undefined; log?: ((m: string) => void) | undefined },
+    o: { target: Pick<MobileTarget, "appPackage" | "apkPath" | "runsOn" | "exploredOn">; noRealPhone?: boolean | undefined; parallel?: number | undefined; sourceEnv?: NodeJS.ProcessEnv | undefined; log?: ((m: string) => void) | undefined },
     run: (group: ScriptInput[], serial: string, systemPort: number) => Promise<ScriptRun[]>,
 ): Promise<ScriptRun[] | undefined> {
     const n = Math.min(MAX_PARALLEL_PHONES, Math.floor(o.parallel ?? 1));
     if (!(n > 1) || scripts.length < 2) return undefined;
     const adb = Adb.locate({ env: o.sourceEnv ?? process.env });
     if (!adb) return undefined;
-    const ready = (await adb.devices().catch(() => [])).filter((d) => d.state === "device").slice(0, n);
+    // A named phone (chosen, or the one the AI explored on) is one device: the one-after-another run picks it (device/choose.ts).
+    const runsOn = effectiveRunsOn(o.target);
+    if (runsOn.kind === "phone" || runsOn.kind === "explored") return undefined;
+    const emulatorsOnly = runsOn.kind === "emulator" || o.noRealPhone;
+    const ready: AdbDevice[] = [];
+    for (const d of await adb.devices().catch(() => [])) {
+        if (ready.length >= n) break;
+        if (d.state !== "device" || (emulatorsOnly && !d.emulator)) continue;
+        // As choose.ts: an emulator gets the uploaded .apk; a real phone is used only when it already has the app (never someone's other phone).
+        if (d.emulator && o.target.apkPath) ready.push(d);
+        else if (o.target.appPackage) {
+            const a = adb.forSerial(d.serial).forReadiness();
+            if (await appInstalledFor((args) => a.setupCall(args, 15_000), o.target.appPackage).catch(() => undefined)) ready.push(d);
+        }
+    }
     if (ready.length < 2) {
-        o.log?.("Only one phone is ready, so the tests run one after another.");
+        o.log?.("Only one phone with the app is ready, so the tests run one after another.");
         return undefined;
     }
     const groups = shareOut(scripts, ready.length);

@@ -14,7 +14,6 @@ import { loadConfig } from "../../../src/config.js";
 import { getAgentServices } from "../../../src/platform/runners/agent-services.js";
 import { deviceNeedOf } from "../../../src/platform/runners/agent-routing.js";
 import { PERMISSIONS } from "../../../src/platform/auth/permissions.js";
-import { accessControlOf } from "../../../src/platform/auth/access.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { defaultCaps, FakeAgent, viaFetch, type Reply } from "../../fixtures/fake-agent.js";
@@ -48,10 +47,8 @@ const call = async (headers: Record<string, string>, method: string, url: string
     const r = await app.inject({ method: method as "GET", url, headers, ...(payload !== undefined ? { payload: payload as object } : {}) });
     return { status: r.statusCode, body: r.body && /^[[{]/.test(r.body) ? JSON.parse(r.body) : r.body } as { status: number; body: any };
 };
-const asKey = (method: string, url: string, payload?: unknown) => call({ "x-api-key": KEY }, method, url, payload);
 const as = (token: string, method: string, url: string, payload?: unknown) => call({ cookie: `c4t_access=${token}`, ...(method === "GET" ? {} : PAGE) }, method, url, payload);
 const personOf = async (token: string): Promise<string> => (await as(token, "GET", "/api/auth/state")).body.me.id;
-const addMember = async (projectId: string, token: string) => accessControlOf(app).projects.store.addMember(projectId, await personOf(token), { role: "owner", projectAdmin: false, source: "added", addedBy: "test" });
 const svc = () => getAgentServices(platform);
 const newProject = async (token: string, name: string) => (await as(token, "POST", "/api/projects", { name })).body.id as string;
 const connect = async (secret: string, name: string, capabilities = defaultCaps(), concurrency = 1) => {

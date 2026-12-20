@@ -21,7 +21,7 @@ const DOES = [
     "Asks for a short list of well-known files that should not be public (for example .env) and notes directory listings.",
     "Notes pages, forms (field names and types only) and API calls it sees, and says plainly what it could not inspect.",
 ];
-/** Runners mode (round 52): where the assessment runs, before the click. */
+/** Runners mode: where the assessment runs, before the click. */
 export const assessesOnRunner = (name: string): string => `Runs on your runner, ${name}. Its browser and every check are sent from that computer, never from the platform.`;
 
 const DOES_NOT = [
@@ -45,7 +45,7 @@ export function NewAssessmentPage({ id }: { id: string }) {
     const [problemLink, setProblemLink] = useState<string | null>(null);
     // The profile (src/security/profile-gate.ts): passive unless chosen; the server refuses any other without its authorization and approval.
     const [kind, setKind] = useState<ProfileKey>("passive");
-    // Round 52: on a platform that runs tests only on runners, the assessment runs on the person's runner (a start is refused without one).
+    // On a platform that runs tests only on runners, the assessment runs on the person's runner (a start is refused without one).
     const ready = useReadiness({ can: ["assessment"] });
     const runnerBlocks = ready.mode === "runners" && !ready.ready;
     const auth = chosen ? authStateOf(chosen, listOf<SecurityAuthorization>(auths.data, "authorizations")) : "none";

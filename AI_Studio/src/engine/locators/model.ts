@@ -36,7 +36,7 @@ export function nameProblem(name: string): string | undefined {
     return undefined;
 }
 
-const clean = (s: string | undefined, max: number): string | undefined => {
+export const clean = (s: string | undefined, max: number): string | undefined => {
     const t = (s ?? "").trim();
     return t === "" ? undefined : t.slice(0, max);
 };
@@ -66,10 +66,10 @@ export function locatorProblem(kind: ElementKind, l: Locator): string | undefine
     return undefined;
 }
 
-/** An element as a person or a file gives it. `locator` is the same shape a spec step uses. */
 /** A concrete locator with no other keys (so no `ref`); `message` is what an extra key is told. */
 const strictLocator = (message: string) => z.strictObject(LocatorSchema.shape, { error: (iss) => (iss.code === "unrecognized_keys" ? message : undefined) });
 
+/** An element as a person or a file gives it. `locator` is the same shape a spec step uses. */
 export const ElementInputSchema = z.object({
     name: z.string().min(1, "Give the element a name.").max(200).transform(normalizeName),
     kind: z.enum(ELEMENT_KINDS),
@@ -79,7 +79,6 @@ export const ElementInputSchema = z.object({
     /** Other ways to find the same element (a repair without AI tries them when the locator finds nothing). Never rendered into a script. */
     alternatives: z.array(strictLocator("Another way to find the element is a concrete locator (by, role, value, exact, nth).")).max(MAX_ALTERNATIVES, `An element can have at most ${MAX_ALTERNATIVES} other ways to find it.`).optional(),
 });
-export type ElementInput = z.infer<typeof ElementInputSchema>;
 
 /** The element with every rule applied, or the first problem in plain words. */
 export function checkElement(input: unknown): { ok: true; element: { name: string; kind: ElementKind; locator: Locator; page?: string; notes?: string; alternatives?: Locator[] } } | { ok: false; error: string } {

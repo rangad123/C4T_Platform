@@ -59,6 +59,27 @@ export interface RunEnv {
      * authorization for the app's own origin or a bench/fixture app). Unset: risky tests skip themselves.
      */
     riskyChecks?: "bench" | "fixture" | "authorization";
+    /** The language and time zone the project's exploring browser used (saved with the project): every run shows dates and numbers the same way. */
+    browserLocale?: BrowserLocale;
+}
+
+export interface BrowserLocale {
+    locale: string;
+    timezoneId: string;
+}
+
+/** A locale and time zone a browser accepts, or undefined (a value from a runner or the database is checked before a run uses it). */
+export function browserLocaleOf(v: unknown): BrowserLocale | undefined {
+    const o = v as Partial<BrowserLocale> | null | undefined;
+    if (typeof o?.locale !== "string" || typeof o.timezoneId !== "string" || o.locale.length > 35 || !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(o.locale)) return undefined;
+    // The runner protocol's rule too (WireRunEnv): an offset zone such as "+05:30" passes Intl but would fail every runner task.
+    if (o.timezoneId.length > 64 || !/^[A-Za-z0-9_+\-/]+$/.test(o.timezoneId)) return undefined;
+    try {
+        new Intl.DateTimeFormat(o.locale, { timeZone: o.timezoneId });
+    } catch {
+        return undefined;
+    }
+    return { locale: o.locale, timezoneId: o.timezoneId };
 }
 
 export interface ScriptInput {
@@ -73,6 +94,8 @@ export interface ScriptInput {
     custom?: boolean;
     /** Start this script signed in with RunEnv.storageState (the project's saved sign-in). Ignored when the run has none. */
     session?: boolean;
+    /** The account it signs in as (./lanes.ts), set only for a runner that keeps lanes itself: scripts of one lane never run at the same time. */
+    lane?: string;
 }
 
 export interface StepResult {
@@ -186,9 +209,11 @@ export default defineConfig({
  * The same config with one Playwright project per browser / screen-size variant. Without projects it is
  * exactly the base config, so the normal validation run is untouched.
  */
-export function configFor(projects: RunnerProject[], testTimeoutMs?: number, browser?: BrowserLaunch): string {
+export function configFor(projects: RunnerProject[], testTimeoutMs?: number, browser?: BrowserLaunch, browserLocale?: BrowserLocale): string {
     // The project's own per-test limit (framework settings); unset, or equal to the usual 60 s, the config is exactly the base one.
-    const timed = testTimeoutMs !== undefined && testTimeoutMs !== 60_000 ? CONFIG.replace("    timeout: 60_000,", () => `    timeout: ${Math.round(testTimeoutMs)},`) : CONFIG;
+    const limited = testTimeoutMs !== undefined && testTimeoutMs !== 60_000 ? CONFIG.replace("    timeout: 60_000,", () => `    timeout: ${Math.round(testTimeoutMs)},`) : CONFIG;
+    // The exploring browser's language and time zone (owner 2026-12-18); a language variant's own `use` still wins over it.
+    const timed = browserLocale ? limited.replace("    use: {\n", () => `    use: {\n        locale: ${JSON.stringify(browserLocale.locale)},\n        timezoneId: ${JSON.stringify(browserLocale.timezoneId)},\n`) : limited;
     // A runner that uses the computer's Chrome or Edge (../browsers/choice.ts): Chromium tests run in it. Firefox and WebKit variants keep their own engine.
     const launch = browser?.channel || browser?.executablePath ? `${browser.channel ? `channel: ${JSON.stringify(browser.channel)}, ` : ""}${browser.executablePath ? `launchOptions: { executablePath: ${JSON.stringify(browser.executablePath)} }, ` : ""}`.replace(/, $/, "") : "";
     const base = launch && projects.length === 0 ? timed.replace("    use: {\n", () => `    use: {\n        ${launch},\n`) : timed;
@@ -201,8 +226,8 @@ export function configFor(projects: RunnerProject[], testTimeoutMs?: number, bro
 
 const TRACE_LINE = `        trace: { mode: "retain-on-failure-and-retries", snapshots: { dom: true, aria: true, screen: true } },\n`;
 /** The run config before the proxy and the overall limit. `video` is kept for callers; no run records one (see CONFIG). `trace: false`: no trace is recorded. */
-export const runConfigOf = (projects: RunnerProject[], opts: { testTimeoutMs?: number; browser?: BrowserLaunch; video?: false; trace?: false }): string => {
-    const config = configFor(projects, opts.testTimeoutMs, opts.browser);
+export const runConfigOf = (projects: RunnerProject[], opts: { testTimeoutMs?: number; browser?: BrowserLaunch; video?: false; trace?: false }, browserLocale?: BrowserLocale): string => {
+    const config = configFor(projects, opts.testTimeoutMs, opts.browser, browserLocale);
     return opts.trace === false ? config.replace(TRACE_LINE, () => `        trace: "off",\n`) : config;
 };
 
@@ -289,7 +314,7 @@ const LIVE_REPORTER_FILE = "live-reporter.mjs";
  * hand-written script's own steps are reported too. It never throws into the run and prints nothing a person reads.
  */
 const LIVE_REPORTER = `import path from "node:path";
-const MARK = ${JSON.stringify("\u001eAITP-LIVE ")};
+const MARK = ${JSON.stringify(LIVE_MARK)};
 const out = (o) => { try { process.stdout.write(MARK + JSON.stringify(o) + "\\n"); } catch { /* a line that cannot be written is simply not live */ } };
 const where = (test) => { const p = test.parent && test.parent.project ? test.parent.project() : undefined; return { file: path.basename(test.location.file), project: p ? p.name : "", title: test.title }; };
 const top = (step) => step && step.category === "test.step" && !step.parent;
@@ -379,9 +404,9 @@ export class LiveParser {
     }
 }
 
-/** The config plus the list reporter, whose output lines say which test just finished. Used only when progress is wanted. */
-function withProgressReporter(config: string): string {
-    return withReporters(config, ['["list"]']);
+/** The risky-check gate for a run's scripts: on, its kind, and the folder that counts the run's identity writes (at most 8). */
+export function riskyEnv(env: Pick<RunEnv, "riskyChecks">, runDir: string): Record<string, string> {
+    return env.riskyChecks ? { TEST_RISKY_CHECKS: "1", TEST_RISKY_GATE: env.riskyChecks, TEST_RISKY_DIR: path.join(runDir, "risky") } : {};
 }
 
 /**
@@ -389,11 +414,6 @@ function withProgressReporter(config: string): string {
  * put them into a report of the same shape, so the one parser reads them. Tests that had not finished are simply absent. Returns
  * whether anything was written.
  */
-/** The risky-check gate for a run's scripts: on, its kind, and the folder that counts the run's identity writes (at most 8). */
-export function riskyEnv(env: Pick<RunEnv, "riskyChecks">, runDir: string): Record<string, string> {
-    return env.riskyChecks ? { TEST_RISKY_CHECKS: "1", TEST_RISKY_GATE: env.riskyChecks, TEST_RISKY_DIR: path.join(runDir, "risky") } : {};
-}
-
 export async function reportFromPartialResults(runDir: string): Promise<boolean> {
     const text = await fs.readFile(path.join(runDir, PARTIAL_FILE), "utf8").catch(() => "");
     const byFile = new Map<string, Array<{ title: string; file: string; tests: unknown[] }>>();
@@ -557,7 +577,7 @@ export async function runScripts(
     // --proxy-tests on a runner (AITP_PROXY_TESTS=1): the browser gets the proxy; otherwise the config is unchanged (engine/net/test-proxy.ts).
     const limit = opts.timeoutMs ?? Math.max(120_000, scripts.length * Math.max(1, projects.length) * (opts.testTimeoutMs ?? 60_000));
     // Just under the kill timer below: Playwright stops the run itself first and still writes report.json for every test.
-    const config = withGlobalTimeout(withTestProxy(runConfigOf(projects, opts), process.env), limit);
+    const config = withGlobalTimeout(withTestProxy(runConfigOf(projects, opts, browserLocaleOf(env.browserLocale)), process.env), limit);
     await fs.writeFile(path.join(runDir, "playwright.config.ts"), withReporters(config, [...(opts.onProgress ? ['["list"]'] : []), ...(opts.signal ? ['["./partial-reporter.mjs"]'] : []), ...(opts.onLive ? [`["./${LIVE_REPORTER_FILE}"]`] : [])]));
     if (opts.signal) await fs.writeFile(path.join(runDir, "partial-reporter.mjs"), PARTIAL_REPORTER);
     if (opts.onLive) await fs.writeFile(path.join(runDir, LIVE_REPORTER_FILE), LIVE_REPORTER);
@@ -660,7 +680,7 @@ export async function runScripts(
     if (opts.signal?.aborted && !timedOut) await reportFromPartialResults(runDir).catch(() => false);
     const evidenceTexts = new Map<string, string>();
     const runs = await parseReport(runDir, scripts, stderr, timedOut, "Playwright", projects.map((p) => p.name), evidenceTexts);
-    await storeEvidence(runDir, runs, evidenceTexts, [...secretsOfRun(env), ...extras.secrets]);
+    await storeEvidence(runDir, runs, evidenceTexts, [...secretsOfRun(env), ...extras.secrets], new Set(scripts.filter((s) => extras.signedIn(s)).map((s) => s.testId)));
     // The page snapshot at the failure is read by repair (an AI prompt): field values and the shared redaction's kinds go as well.
     for (const run of runs) if (run.errorContext) run.errorContext = maskSnapshot(maskSecrets(run.errorContext, [...traceSecretsOfRun(env), ...extras.secrets]));
     // Failure traces keep what the test typed and what the browser sent: masked with the run's secrets, or not kept (../evidence/trace-scrub.ts).
@@ -692,12 +712,14 @@ export async function runScripts(
  * Here, and only here, it becomes a file: parsed against the strict schema, masked again with the credentials of this run,
  * capped. The raw attachment is never written anywhere. Evidence that does not pass is dropped, the run is unaffected.
  */
-async function storeEvidence(runDir: string, runs: ScriptRun[], texts: Map<string, string>, secrets: string[]): Promise<void> {
+async function storeEvidence(runDir: string, runs: ScriptRun[], texts: Map<string, string>, secrets: string[], signedIn: ReadonlySet<string>): Promise<void> {
     for (const run of runs) {
         const text = texts.get(`${run.testId}|${run.variant ?? ""}`);
         if (!text) continue;
         const evidence = parseEvidence(text, secrets);
         if (!evidence) continue;
+        // The test started from the saved sign-in: a sign-in page at its failure means the sign-in ran out (../auth/captcha-run.ts).
+        if (signedIn.has(run.testId)) evidence.savedSignIn = true;
         withStepTimes(evidence, run.steps);
         const file = path.join(runDir, "artifacts", `${run.testId}${run.variant ? `-${run.variant}` : ""}-evidence.json`);
         try {

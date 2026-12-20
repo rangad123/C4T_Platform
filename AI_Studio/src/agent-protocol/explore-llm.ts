@@ -1,5 +1,5 @@
 /**
- * The wire format of one model call made by an exploration on a runner (round 51, docs/features/runners/runner-protocol-2.md).
+ * The wire format of one model call made by an exploration on a runner (docs/features/runners/runner-protocol-2.md).
  *
  * The runner's engine talks to an ordinary AI SDK model whose `doGenerate` posts the call options here; the platform runs them on the job's
  * own model and answers with the result. What crosses the wire:
@@ -145,7 +145,6 @@ export const ExploreLlmRequestSchema = z.object({
      */
     cache: z.string().max(40).optional(),
 });
-export type ExploreLlmRequest = z.infer<typeof ExploreLlmRequestSchema>;
 
 const Count = z.number().nullable().optional();
 export const ExploreLlmResultSchema = z.object({

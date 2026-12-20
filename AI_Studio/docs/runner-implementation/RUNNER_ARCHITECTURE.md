@@ -71,7 +71,7 @@ A runner is a credential (`agent_tokens` row with its `owner_id`). The computer 
 - **Who may have one:** a signed-in person who may run tests (`ai_studio.tests.run`) in at least one project they can open, Crowd4Test testers included (`mayHaveRunner`, `src/platform/runners/runner-health.ts`). On an open server (no access key, nobody signed up yet) the server acts as one person (`OPEN_OWNER_ID`, "open"). The shared access key is nobody's and has no runner.
 - **Whose runs it takes:** a run is its starter's; a schedule's or deploy trigger's is its creator's (`jobOwnerId`). The runner is offered only its owner's tasks (`AgentStore.queuedOfOwner`), and the claim checks the owner again, while the owner may still run that project's tests (`ownerMayRun`). Never anyone else's run.
 - **Up front:** `AgentService.assertJobAllowed` (called by `Repo.createJob`) refuses a person's run when their runner is not set up, offline or cannot run the tests, with a typed code that links to Settings (`RUNNER_NOT_SET_UP`, `RUNNER_OFFLINE`, `RUNNER_CANNOT_RUN`). A schedule's or deploy trigger's run whose owner's computer is off is made and waits for it. A run with no owner (the access key, an orphaned schedule or trigger) is refused with a sentence.
-- **Waiting:** a queued run with no runner able to take it fails after a short grace for a person's run (`AGENT_NO_AGENT_GRACE_SECONDS`, 90 s; they were told up front), and at the queue limit (30 minutes, `QUEUE_MAX_MS`) for a schedule's or trigger's run (`noRunnerWaitMs`). Both end with the same sentence (`noRunnerSentence`), naming the owner for a schedule or trigger. Only a run that never started is ended at the queue limit: one re-queued after a platform restart may still be running on the runner.
+- **Waiting:** a queued run with no runner able to take it fails after a short grace for a person's run (`AGENT_NO_AGENT_GRACE_SECONDS`, 90 s; they were told up front), and at the queue limit (30 minutes, `QUEUE_MAX_MS`) for a schedule's or trigger's run (`noRunnerWaitMs`). Both end with the same sentence (`noRunnerSentence`), naming the owner for a schedule or trigger. Only a run that never started is ended at the queue limit: one re-queued after a platform restart may still be running on the runner. A task waiting behind its owner's busy runner is not ended at 30 minutes: the limit counts from when that runner was last busy, up to 12 hours in all (`QUEUE_BUSY_MAX_MS`).
 - **What it can start now:** `GET /api/me/runner` answers the runner with `can: { web, phone, ios, windows, record, recordHeaded, phoneSession }`, each `{ ok, why? }`, in the words of the server's own refusals (`cannotRunSentence`, `recordProblem`, `hostDeviceProblem`; offline: `RUNNER_OFFLINE`). The website shows what the server would say.
 - **Sessions:** a recording, a live session or a phone session opens on the caller's own runner (`ownHostFor`, `src/platform/recorder/agent-record.ts`): not set up, offline, can't (with the reason), or ok. It is its starter's alone (`maySeeSession`).
 - **The owner's switches** (Settings, Your runner; `PATCH /api/me/runner`): code scripts (hand-written, imported, Git; on by default), private and local addresses (off by default), "Use my connected phone" (off: emulators only). They are enforced when a task is offered (`mayRunCodeScripts`, `targetAllowed`) and again on the runner (`src/agent/address-guard.ts`, `task-runner.ts`). The runner's old `--allow-custom-scripts` flag is accepted and does nothing for a person's runner.
@@ -122,8 +122,8 @@ What this protects against: other users of the computer, and a copied disk (Wind
 
 | System | How it starts | Default | Status |
 |---|---|---|---|
-| Windows | The setup program stays running as a tray app and starts `node runner.mjs` hidden (`installer/win/RunnerHost.cs:115-118`), inside a job object that ends the runner with the tray app (`RunnerHost.cs:269-281`). "Start the runner when I sign in" is a Startup-folder shortcut. | On by default; `--silent` adds it unless `--no-start-at-sign-in` | Built (not run on Windows) |
-| macOS | A LaunchAgent in the person's GUI session (`gui/<uid>`, `runner-setup.sh:1022-1024`), RunAtLoad and KeepAlive (`runner-setup.sh:999-1021`). | The LaunchAgent is the default answer and is used by `--silent`; `--no-autostart` keeps the Terminal window | Built (not run on a Mac) |
+| Windows | The setup program stays running as a tray app and starts `node runner.mjs` hidden (`installer/win/RunnerHost.cs`), inside a job object that ends the runner with the tray app (`RunnerHost.cs`). "Start the runner when I sign in" is a Startup-folder shortcut. | On by default; `--silent` adds it unless `--no-start-at-sign-in` | Built (not run on Windows) |
+| macOS | A LaunchAgent in the person's GUI session (`gui/<uid>`, `runner-setup.sh`), RunAtLoad and KeepAlive (`runner-setup.sh`). | The LaunchAgent is the default answer and is used by `--silent`; `--no-autostart` keeps the Terminal window | Built (not run on a Mac) |
 | Linux | The plain kit's start script in a terminal | No background start | Built (development only) |
 
 The runner works while the person is signed in. A locked screen is fine. It does not run before sign-in or after sign-out.
@@ -145,12 +145,12 @@ Headed runs: browsers run headless unless the run asks for a visible window. A h
 - The deploy signs the update manifest (version, sequence number, file names, sizes, SHA-256) with Ed25519 (`scripts/sign-runner-update.mjs`, key in the `RUNNER_UPDATE_SIGNING_KEY` secret). Without a valid signature the platform offers no update (`src/platform/runners/runner-update.ts`), and Settings says the new version must be downloaded by hand. The runner checks the signature, file list and sequence against a key pinned in it (`src/agent/update-keys.ts`) before downloading anything.
 - The runner stops taking tasks, downloads the files over its authenticated connection, checks each file's SHA-256, runs a self-test, switches, and exits with code 75 so its host starts it again. It rolls back after 3 starts with no connection (`src/agent/updater.ts`). Back-off is 5, 15 and 45 minutes, at most 3 tries an hour.
 - Updates are always on server-side. "Update now" in Settings asks for one at once (`POST /api/me/runner/update`). The one opt-out is the runner's own `AITP_UPDATES=0`.
-- Some platform features take full effect only on a runner that has the update: a test account's saved sign-in (`roles[].storageState`), screenshot and baseline names per machine type, and the recorder's step check (`RecordCommand.at`). A runner without it keeps its earlier behaviour (`AGENT_COMMUNICATION_PROTOCOL.md`, section 4.13).
+- Some platform features take full effect only on a runner that has the update: a test account's saved sign-in (`roles[].storageState`), the project's language and time zone in the test browser (`browserLocale`), screenshot and baseline names per machine type, and the recorder's step check (`RecordCommand.at`). A runner without it keeps its earlier behaviour (`AGENT_COMMUNICATION_PROTOCOL.md`, section 4.13).
 - The installer programs and their private Node.js are not updated by this. OS code signing (Authenticode, Developer ID) is built in the deploy workflow but skipped while its secrets are absent; the download pages say the files are not signed.
 
 ## Adapters: the same engine as the platform
 
-Built. The runner does not have its own test engine. The task child calls `getAdapter(adapterId).execute(...)` from `src/engine/frameworks` (`src/agent/task-child.ts:51-57`), bundled from the same source into `task-child.mjs` by `scripts/build-runner.mjs`. Test tools are pinned to the platform's versions.
+Built. The runner does not have its own test engine. The task child calls `getAdapter(adapterId).execute(...)` from `src/engine/frameworks` (`src/agent/task-child.ts`), bundled from the same source into `task-child.mjs` by `scripts/build-runner.mjs`. Test tools are pinned to the platform's versions.
 
 | Adapter id | Runs | Needs on the runner |
 |---|---|---|
@@ -160,9 +160,9 @@ Built. The runner does not have its own test engine. The task child calls `getAd
 | `taqwright-ios` | iOS tests | A Mac with Xcode, the XCUITest driver and a simulator |
 | `windows-uia` | Windows desktop tests | Windows, a signed-in session, not elevated, the app on the allow list |
 
-Supported list: `src/agent/task-runner.ts:44`. The backend matches a task to a runner's reported capabilities before offering it (`capabilityProblem`, `src/platform/runners/agent-routing.ts:108-133`), so a macOS-only task never reaches a Windows runner.
+Supported list: `src/agent/task-runner.ts`. The backend matches a task to a runner's reported capabilities before offering it (`capabilityProblem`, `src/platform/runners/agent-routing.ts`), so a macOS-only task never reaches a Windows runner.
 
-Each task runs in its own process (`src/agent/task-process.ts`) and its own folder (`tasks/<taskId>`, removed afterwards). On cancel or timeout the whole process tree is ended. The child gets only an allow-listed environment. The runner's own credential is not passed to it (`task-process.ts:35-43`).
+Each task runs in its own process (`src/agent/task-process.ts`) and its own folder (`tasks/<taskId>`, removed afterwards). On cancel or timeout the whole process tree is ended. The child gets only an allow-listed environment. The runner's own credential is not passed to it (`task-process.ts`).
 
 Live step events (built): a small Playwright reporter (`LIVE_REPORTER`, `src/engine/validation/runner.ts`), added only when a runner asks for live events, reports each test, each top-level `test.step` and each failure screenshot of a Playwright web or API run, without changing the scripts. Android, iOS and Windows desktop runs send one `test_finished` per test when the run ends. `AGENT_COMMUNICATION_PROTOCOL.md` has the messages.
 
@@ -192,15 +192,15 @@ The runner never receives a storage path or a storage credential, only safe file
 | Data | Where | Status |
 |---|---|---|
 | Install folder | Windows `%LOCALAPPDATA%\AITestingRunner\`; macOS `~/Library/Application Support/AITestingRunner/` | Built |
-| Task folders | `<work dir>/tasks/<taskId>`, deleted after each task; leftovers wiped at start (`src/agent/agent.ts:222`) | Built |
+| Task folders | `<work dir>/tasks/<taskId>`, deleted after each task; leftovers wiped at start (`src/agent/agent.ts`) | Built |
 | File cache | `<work dir>/cache`, named by SHA-256 and checked on use, size-capped (2048 MB by default) | Built |
 | Credential | The OS store (`runner.credential` on Windows and Linux, the Keychain on macOS); a plain `runner.token` only in older installs | Built |
 | Enrollment code | `runner.enroll`, deleted after use | Built |
 | Install id | `runner.machine`, next to the runner's settings | Built |
 | A finished result waiting to be delivered | `<work folder>/outbox/<task>.json`, kept across an agent restart until the backend answers, dropped after a day (`src/agent/outbox.ts`) | Built |
-| Logs | Windows host log, rotated at 2 MB (`RunnerHost.cs:183`); Mac `runner.log` rotated only when the loop starts | Built; the Mac logs are also rotated while running (5 MB, 3 kept) |
+| Logs | Windows host log, rotated at 2 MB (`RunnerHost.cs`); Mac `runner.log` rotated only when the loop starts | Built; the Mac logs are also rotated while running (5 MB, 3 kept) |
 
-The test accounts in a task travel only over the authenticated connection and reach only the child process environment. The agent does not write them to disk (`src/agent-protocol/schema.ts:19-21`).
+The test accounts in a task travel only over the authenticated connection and reach only the child process environment. The agent does not write them to disk (`src/agent-protocol/schema.ts`).
 
 ## How the website sees a run live
 
@@ -245,7 +245,7 @@ On the runner, `AITP_*` variables (`src/agent/config.ts`, `--help`) mirror its c
 - It exists and works: protocol 1 is built and tested (`src/agent-protocol/schema.ts`, `src/platform/runners/agents-routes.ts`).
 - It passes the production proxy as it is (nginx allows long requests, `proxy_read_timeout 3600s`) and company proxies that only allow ordinary HTTPS.
 - It needs no new package. The project adds no dependencies for this work.
-- The website already uses server-sent events for the browser side (`src/platform/stream/core.ts:1-8` explains that choice). Both directions stay plain HTTP.
+- The website already uses server-sent events for the browser side (`src/platform/stream/core.ts` explains that choice). Both directions stay plain HTTP.
 - The cost is a little delay: commands to a runner ride on the answer to its next heartbeat or poll (about every 10 seconds during a task, one long poll of up to 25 seconds when idle). For test runs this is acceptable.
 
 ## What this design does not cover yet

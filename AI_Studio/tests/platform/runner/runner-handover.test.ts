@@ -452,10 +452,35 @@ describe("the hand-over fence on a job's writes", () => {
     });
 });
 
+describe("a run waiting for its runner", () => {
+    it("says once that the runner is busy with another run, instead of waiting in silence", async () => {
+        const { projectId, agent } = await setup("Busy runner", 1);
+        const first = await jobFor(projectId);
+        const second = await jobFor(projectId);
+        const stop = new AbortController();
+        const b = batchOf([{ testId: "API-001", filename: "API-001.spec.ts", content: "test('a', async () => {});" }]);
+        const one = settle(svc().executorFor({ projectId, jobId: first.id }).execute("playwright-api", b, runEnv(), { workers: 1, signal: stop.signal }));
+        // The runner's only slot is taken by the first run.
+        const busy = await until("the first task", () => svc().store.tasksOfJob(first.id)[0]);
+        const a = svc().store.getAgent(agent.agentId)!;
+        expect(svc().store.claimFor(busy.id, { id: a.id, tokenId: a.tokenId }, 60_000)).toBeTruthy();
+        const two = settle(svc().executorFor({ projectId, jobId: second.id }).execute("playwright-api", b, runEnv(), { workers: 1, signal: stop.signal }));
+        await until("the busy note", () => kinds(second.id).includes("agent_waiting_busy"));
+        await sleep(200); // several more turns of the wait
+        const notes = platform.repo.listEvents(second.id, 0, 5000).filter((e) => e.kind === "agent_waiting_busy");
+        expect(notes).toHaveLength(1);
+        expect(String(notes[0]!.message)).toBe("Waiting for the runner “Busy runner pc”: it is busy with another run. This run starts when it is free; its time limit starts then too.");
+        stop.abort();
+        await Promise.all([one, two]);
+        for (const j of [first, second]) platform.repo.setJobStatus(j.id, "FAILED", "test over");
+    }, 30_000);
+});
+
 describe("the hand-over of a job with two tests going at once (last: it drains this platform for good)", () => {
     it("waits for the writes already going, then releases the lease; nothing of that attempt is written after it", async () => {
         const { projectId, agent } = await setup("Atomic hand-over");
-        const spec = (title: string) => ({ title, kind: "api", category: "API", steps: [{ action: "request", method: "GET", path: "/health" }, { action: "assertResponse", check: "status", expected: 200 }] });
+        // auth "none": API tests that sign in share their account's lane and run one at a time (validation/lanes.ts); these two must run at once.
+        const spec = (title: string) => ({ title, kind: "api", category: "API", steps: [{ action: "request", method: "GET", path: "/health", auth: "none" }, { action: "assertResponse", check: "status", expected: 200 }] });
         const imported = await call("POST", `/api/projects/${projectId}/specs`, { baseUrl: APP, validate: false, specs: [spec("Health answers"), spec("Items are listed")] });
         expect(imported.status).toBe(202);
         const [ta, tb] = imported.body.tests as Array<{ id: string; testId: string }>;

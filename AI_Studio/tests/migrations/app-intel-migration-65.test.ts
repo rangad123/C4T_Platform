@@ -32,10 +32,6 @@ function oldDatabase(file: string): void {
 }
 
 describe("migration 65", () => {
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(65);
-    });
-
     it("keeps every version and rule, with its decision, and adds the workflow decisions empty", () => {
         const file = path.join(dir, "old.db");
         oldDatabase(file);

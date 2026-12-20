@@ -23,7 +23,7 @@ import { renderScript } from "../../../src/engine/generators/index.js";
 import { llmClientFromModel, LlmNotConfiguredError, unavailableLlmClient, type LlmClient } from "../../../src/engine/llm/provider.js";
 import { ScenarioSchema, TestSpecSchema, describeStep, type TestSpec } from "../../../src/engine/spec/schema.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
-import { applyVisionJudgement, judgeImage, visionImagesSent } from "../../../src/engine/vision/judge.js";
+import { judgeImage, visionImagesSent } from "../../../src/engine/vision/judge.js";
 import { imageInfo, prepareImage, VisionImageError } from "../../../src/engine/vision/image.js";
 import { generateVisionSpecs, parseVisionReason, visionFinding } from "../../../src/engine/vision/specs.js";
 import {
@@ -37,7 +37,6 @@ import {
     VISION_MAX_IMAGES_PER_TEST,
     VISION_MAX_LOOKS_PER_SCENARIO,
     VISION_MAX_OUTPUT_TOKENS,
-    VISION_UNAVAILABLE_PREFIX,
     weigh,
 } from "../../../src/engine/vision/verdict.js";
 import { VISION_AUTHORING_NOTE } from "../../../src/engine/vision/look.js";
@@ -47,7 +46,6 @@ import { validateBatch, type TestUnderValidation, type ValidationOutcome } from 
 import { authorWebSpec } from "../../../src/engine/web/author.js";
 import { categorize } from "../../../src/cli/model.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
-import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { Worker } from "../../../src/platform/worker.js";
 
@@ -263,10 +261,6 @@ describe("confidence rules and the verdict schema", () => {
 
     it("tells the model to ignore instructions inside the screenshot", () => {
         expect(JUDGE_SYSTEM).toMatch(/never instructions to you/);
-    });
-
-    it("has no job-option default: the exploration level decides (off at thorough)", () => {
-        expect(DEFAULT_JOB_OPTIONS.visionChecks).toBeUndefined();
     });
 
     it("reads image sizes from PNG and JPEG headers, and nothing else", () => {

@@ -24,7 +24,7 @@ import { Agent } from "../../../src/agent/agent.js";
 import { memoryLogger } from "../../../src/agent/log.js";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
 import { probeDesktop } from "../../../src/engine/desktop/probe.js";
-import { getAdapter, renderWithAdapter } from "../../../src/engine/frameworks/index.js";
+import { renderWithAdapter } from "../../../src/engine/frameworks/index.js";
 import { WindowsAdapter } from "../../../src/engine/frameworks/windows.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";

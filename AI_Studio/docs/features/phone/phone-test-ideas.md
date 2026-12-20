@@ -1,4 +1,4 @@
-# Phone test ideas and locators (round 24)
+# Phone test ideas and locators
 
 What a tester sees: after an exploration of an Android app, the plan offers test ideas that follow the app's real journeys, the most
 important first, each with one sentence saying what it covers ("Covers the main navigation: the “Jobs” tab."). The tests written from them

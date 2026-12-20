@@ -17,7 +17,6 @@ const MAX_JOURNEY_LINES = 15;
 /** Each list is capped; what is left out is counted, never silently dropped. Order: pages, journeys, endpoints. */
 const CAPS = [MAX_PAGE_LINES, MAX_JOURNEY_LINES, MAX_ENDPOINT_LINES];
 
-const list = (items: string[], max: number) => (items.length > max ? `${items.slice(0, max).join("; ")}; and ${items.length - max} more` : items.join("; "));
 const shownOf = (items: string[], shown: number) => (shown >= items.length ? items.join("; ") : [...items.slice(0, shown), `and ${items.length - shown} more`].join("; "));
 
 /**
@@ -47,11 +46,11 @@ export function memoryContext(k: SiteKnowledge, stage: "understanding" | "planni
     let tail: string | undefined;
     if (early) {
         const bits = [
-            early.counts.pagesAdded ? `new pages: ${list(early.pagesAdded, 10)}` : "",
-            early.counts.pagesChanged ? `pages whose structure changed: ${list(early.pagesChanged, 10)}` : "",
-            early.counts.pagesRemoved ? `not found in this crawl: ${list(early.pagesRemoved, 10)}` : "",
-            early.counts.endpointsAdded ? `new endpoints: ${list(early.endpointsAdded, 10)}` : "",
-            early.counts.endpointsRemoved ? `endpoints not seen now: ${list(early.endpointsRemoved, 10)}` : "",
+            early.counts.pagesAdded ? `new pages: ${shownOf(early.pagesAdded, 10)}` : "",
+            early.counts.pagesChanged ? `pages whose structure changed: ${shownOf(early.pagesChanged, 10)}` : "",
+            early.counts.pagesRemoved ? `not found in this crawl: ${shownOf(early.pagesRemoved, 10)}` : "",
+            early.counts.endpointsAdded ? `new endpoints: ${shownOf(early.endpointsAdded, 10)}` : "",
+            early.counts.endpointsRemoved ? `endpoints not seen now: ${shownOf(early.endpointsRemoved, 10)}` : "",
         ].filter(Boolean);
         tail = `- What the new crawl shows compared with that: ${bits.length ? bits.join(" | ") : "nothing structural changed"}`;
     }

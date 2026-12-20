@@ -52,7 +52,6 @@ export function securitySettings(src: Source): SecuritySettings {
     const flag = (v: string | undefined) => (v ?? "").trim().toLowerCase();
     const maxResponseBytes = int(src.SECURITY_MAX_RESPONSE_BYTES, 16 * 1024, 50 * 1024 * 1024, SECURITY_DEFAULTS.maxResponseBytes);
     return {
-        // Default on; only an explicit "off"/"false"/"0" turns it off.
         enabled: !["off", "false", "0", "no"].includes(flag(src.SECURITY_ASSESSMENT)),
         allowPrivateTargets: flag(src.SECURITY_ALLOW_PRIVATE_TARGETS) === "true",
         retentionDays: int(src.SECURITY_RETENTION_DAYS, 1, 3650, SECURITY_DEFAULTS.retentionDays),
@@ -60,10 +59,8 @@ export function securitySettings(src: Source): SecuritySettings {
         maxResponseBytes,
         maxTotalBytes: Math.max(100 * 1024 * 1024, maxResponseBytes * 50),
         assessmentMinutes: int(src.SECURITY_ASSESSMENT_MINUTES, 1, 600, SECURITY_DEFAULTS.assessmentMinutes),
-        // Default off; only an explicit on/true/1/yes sends assessments through the proxy.
         useProxy: ["on", "true", "1", "yes"].includes(flag(src.SECURITY_USE_PROXY)),
         allowPrivateProxy: flag(src.SECURITY_PROXY_ALLOW_PRIVATE) === "true",
-        // Default off; only an explicit on/true/1/yes lets the gate open at all.
         activeProfiles: ["on", "true", "1", "yes"].includes(flag(src.SECURITY_ACTIVE_PROFILES)),
     };
 }

@@ -44,6 +44,11 @@ export interface EngineContext {
     handOverCrossAccount?: (input: { origin: string; rows: readonly import("./identity/access.js").ApiListRow[]; findings: string[] }) => { applicationName: string } | undefined;
     /** C10: the project's read-only database access (its database probe, platform/environments/db-probe-store.ts). Unset: none set up, or a benchmark's own. */
     dbProbe?: import("./database/probe.js").DatabaseProbe;
+    /**
+     * The project's test mailbox for the AI test writer (workflows-8): its email tool reads it, and `address` (`qa+{{unique}}@…`) is the
+     * address it signs up with. Unset: no mailbox, its address is not known (a forwarding address), or the tests run on a runner.
+     */
+    testMailbox?: { source: import("./auth/mail.js").MailSource; address: string };
 }
 
 export function throwIfAborted(signal?: AbortSignal): void {

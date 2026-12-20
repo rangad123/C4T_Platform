@@ -263,12 +263,12 @@ export class ManualCaseStore {
      * not kept back: deleting the highest lets the next case take it again, as test ids (WEB-001) are given. Two writers taking the same
      * number at once meet the unique index; callers run this inside `retryOnUniqueViolation`, which tries the whole transaction again.
      */
-    private insert(projectId: string, input: ManualCaseInput): ManualCase {
+    private insert(projectId: string, input: ManualCaseInput, origin: "person" | "ai" = "person"): ManualCase {
         const id = randomUUID();
         const t = now();
         this.db.run(
-            `INSERT INTO manual_cases (id, project_id, title, area, priority, requirement, steps_json, linked_json, automation, requirement_id, preconditions_json, expected, page, source_ref, test_data_json, number, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(number), 0) + 1 FROM manual_cases WHERE project_id = ?),?,?)`,
+            `INSERT INTO manual_cases (id, project_id, title, area, priority, requirement, steps_json, linked_json, automation, requirement_id, preconditions_json, expected, page, source_ref, test_data_json, origin, number, created_at, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(number), 0) + 1 FROM manual_cases WHERE project_id = ?),?,?)`,
             id,
             projectId,
             input.title,
@@ -284,6 +284,7 @@ export class ManualCaseStore {
             input.page ?? "",
             input.sourceRef ?? "",
             input.testData?.length ? JSON.stringify(input.testData) : null,
+            origin,
             projectId,
             t,
             t,
@@ -366,7 +367,7 @@ export class ManualCaseStore {
                 const room = Math.max(0, MAX_CASES - this.countCases(projectId));
                 const kept = live.slice(0, room);
                 const gone = [...exists].filter(([, there]) => !there).map(([rid]) => rid);
-                return { created: kept.map((c) => this.insert(projectId, c)), duplicates, limited: live.length - kept.length, gone };
+                return { created: kept.map((c) => this.insert(projectId, c, "ai")), duplicates, limited: live.length - kept.length, gone };
             }),
         );
     }

@@ -90,6 +90,9 @@ export interface ReadyInput {
 }
 
 /** The two packages of the test helper Appium installs on the phone (UiAutomator2 server and its instrumentation). */
+/** An emulator the platform starts boots from its clean snapshot every run (emulator.ts), so only an uploaded .apk is there each time. */
+export const EMULATOR_NEEDS_APK = "Upload the app's .apk under Mobile app. The platform starts its emulator from a clean copy for each run, so an app installed on it by hand is not kept.";
+
 export const HELPER_PACKAGES = ["io.appium.uiautomator2.server", "io.appium.uiautomator2.server.test"] as const;
 export const MIN_SDK = 21;
 const LOW_BATTERY = 20;
@@ -115,15 +118,6 @@ export function screenOnFrom(dump: string): boolean | undefined {
     if (d) return d === "ON";
     const i = /mInteractive=(true|false)/.exec(dump)?.[1];
     return i ? i === "true" : undefined;
-}
-
-/**
- * `dumpsys window`: is the lock screen actually in front? The same check the device session uses (uiautomator.ts): a keyguard flag alone is
- * not enough, because some emulator images leave it set on the home screen. A real locked phone has the keyguard/shade focused or nothing
- * focused, so it still reads as locked.
- */
-export function lockedFrom(dump: string): boolean {
-    return isLockedFromWindowDump(dump);
 }
 
 /** `dumpsys battery`: level and whether it is charging. */
@@ -286,7 +280,7 @@ export async function checkPhoneReady(call: ReadyCall, i: ReadyInput): Promise<P
     // Screen on, not locked
     const [power, win] = await Promise.all([safe(call, ["shell", "dumpsys", "power"]), safe(call, ["shell", "dumpsys", "window"])]);
     const on = power === undefined ? undefined : screenOnFrom(power);
-    const locked = win === undefined ? false : lockedFrom(win);
+    const locked = win === undefined ? false : isLockedFromWindowDump(win);
     if (locked) checks.push({ id: "screen", status: "problem", title: "The phone is locked", detail: "Tests cannot unlock a phone with a PIN, pattern or fingerprint.", steps: ["Unlock the phone.", "For a phone used only for tests, set Screen lock to None or Swipe (Settings, Security or Lock screen)."] });
     else if (on === false) checks.push({ id: "screen", status: "attention", title: "The screen is off", detail: "Tests wake the phone before they start, but a screen that locks itself stops them.", steps: ["Press the power button and unlock the phone.", "Turn on “Keep the screen on while charging” below so it stays on."] });
     else checks.push({ id: "screen", status: on === undefined ? "info" : "ok", title: on === undefined ? "The phone did not say whether the screen is on" : "The screen is on and unlocked" });
@@ -347,10 +341,10 @@ export async function checkPhoneReady(call: ReadyCall, i: ReadyInput): Promise<P
                 status: i.hasApk ? "attention" : "problem",
                 title: `${pkg} is installed only for ${nameOf(appFor[0]!)} (user ${appFor[0]}), not for the phone’s main user`,
                 detail: "Tests always use the phone’s current user, so they cannot open a copy that lives only in a second user (a parallel app, app twin or work profile).",
-                steps: i.hasApk ? ["The platform installs the uploaded app for the main user before the first test."] : ["Install the app from the store on the phone’s main user (not as a parallel app), or upload its .apk under Mobile app."],
+                steps: i.hasApk ? ["The platform installs the uploaded app for the main user before the first test."] : [i.emulator ? EMULATOR_NEEDS_APK : "Install the app from the store on the phone’s main user (not as a parallel app), or upload its .apk under Mobile app."],
             });
         } else if (i.hasApk) checks.push({ id: "app", status: "info", title: `${pkg} is not on the phone yet`, detail: "The platform installs it from the uploaded app file before the first test." });
-        else checks.push({ id: "app", status: "problem", title: `${pkg} is not installed on this phone`, steps: ["Install the app on the phone from its store, or upload its .apk under Mobile app."] });
+        else checks.push({ id: "app", status: "problem", title: `${pkg} is not installed on this phone`, steps: [i.emulator ? EMULATOR_NEEDS_APK : "Install the app on the phone from its store, or upload its .apk under Mobile app."] });
 
         if (appFor.includes(current)) {
             const resolve: LauncherResolver = i.resolveLauncher ?? (async (p, u) => launcherFrom(await call(["shell", "cmd", "package", "resolve-activity", "--brief", "--user", String(u), "-c", "android.intent.category.LAUNCHER", p]), p));

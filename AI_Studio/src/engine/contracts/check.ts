@@ -96,7 +96,8 @@ function contractWalk(value, schema, path, out, depth) {
     if (t === "object") {
         const props = schema.properties || {};
         for (const key of schema.required || []) {
-            if (!(key in value)) out.push(["high", path + "." + key + ": is missing, but the documentation marks it required"]);
+            // A required writeOnly field (a password) is required in requests only.
+            if (!(key in value) && !(props[key] && props[key].writeOnly === true)) out.push(["high", path + "." + key + ": is missing, but the documentation marks it required"]);
         }
         for (const key of Object.keys(props)) if (key in value) contractWalk(value[key], props[key], path + "." + key, out, depth + 1);
         if (schema.additionalProperties === false) {
@@ -138,9 +139,3 @@ export const CONTRACT_ADVICE =
     "Either change the API so its responses match the documentation, or update the documentation to describe what the API really returns. Clients written from the documentation break when they differ.";
 
 export const CONTRACT_BASIS = "response differs from the API documentation";
-
-/** Severity tag worst-first, e.g. "- [high] ..." -> "high". */
-export function worstContractTag(text: string): "high" | "medium" | "low" | undefined {
-    for (const s of ["high", "medium", "low"] as const) if (text.includes(`[${s}]`)) return s;
-    return undefined;
-}

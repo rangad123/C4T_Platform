@@ -12,8 +12,8 @@ import path from "node:path";
 import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
-import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations } from "../../../src/engine/a11y/audit.js";
-import { A11Y_ALL_RULES_TAG, A11Y_RULESET, a11yFinding, generateA11ySpecs } from "../../../src/engine/a11y/specs.js";
+import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations } from "../../../src/engine/a11y/audit.js";
+import { A11Y_RULESET, a11yFinding, generateA11ySpecs } from "../../../src/engine/a11y/specs.js";
 import { A11Y_KEYBOARD_TAG } from "../../../src/engine/a11y/keyboard.js";
 import { launchChromium } from "../../../src/engine/discovery/browser.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
@@ -152,6 +152,12 @@ describe("a11y audit execution", () => {
         trapPlain: a11ySpec("WEB-019", "/trap"),
         // Filled in after "load" (a single-page app's data): audited once it is there.
         late: a11ySpec("WEB-020", "/late"),
+        // Judged as the visitor ends up seeing it: a fade-in hero once arrived, a section shown on scroll once scrolled to.
+        anim: a11ySpec("WEB-021", "/anim"),
+        aos: a11ySpec("WEB-022", "/aos"),
+        // A whole page is also audited at a phone's width; generated audits also look for focus that cannot be seen.
+        phoneMenu: a11ySpec("WEB-023", "/phone-menu"),
+        focusKeys: a11ySpec("WEB-024", "/focus", {}, ["a11y", A11Y_KEYBOARD_TAG]),
         missingPage: TestSpecSchema.parse({
             testId: "WEB-010", title: "page never loads", kind: "web", type: "accessibility",
             steps: [{ action: "navigate", url: "/" }, { action: "assert", check: "visible", expected: "Text that is not there" }, { action: "assert", check: "a11y" }],
@@ -168,7 +174,7 @@ describe("a11y audit execution", () => {
         const out = await runScripts(loadConfig({}).scratchDir, scripts, { baseUrl: BASE, headless: true }, { workers: 4 });
         const byId = new Map(out.map((r) => [r.testId, r]));
         runs = Object.fromEntries(Object.entries(cases).map(([k, s]) => [k, byId.get(s.testId)!])) as typeof runs;
-    }, 180_000);
+    }, 300_000); // 26 whole-page audits, each also at phone width (round 3): ~104 s alone, more under a full tier
 
     it("passes on clean pages", () => {
         expect(runs.home.status, runs.home.error).toBe("passed");
@@ -208,6 +214,25 @@ describe("a11y audit execution", () => {
             await executeStep(p, cases.late.steps[0]!, data, BASE);
             const live = await executeStep(p, cases.late.steps[1]!, data, BASE).then(() => undefined, (e: Error) => e.message);
             expect(live).toMatch(/- image-alt \[critical\]/);
+        } finally {
+            await context.close();
+        }
+    }, 60_000);
+
+    it("audits a page as it ends up: a fade-in hero is not caught mid-fade, a section shown on scroll is audited", async () => {
+        expect(runs.anim.status, runs.anim.error).toBe("passed");
+        expect(runs.aos.status).toBe("failed");
+        expect(runs.aos.steps[1]!.error).toMatch(/- color-contrast \[serious\]/);
+        const context = await browser.newContext();
+        try {
+            const p = await context.newPage();
+            for (const c of [cases.anim, cases.aos]) {
+                const data = runtimeData(c.testData);
+                await executeStep(p, c.steps[0]!, data, BASE);
+                const live = await executeStep(p, c.steps[1]!, data, BASE).then(() => undefined, (e: Error) => e.message);
+                if (c === cases.anim) expect(live).toBeUndefined();
+                else expect(live).toMatch(/- color-contrast \[serious\]/);
+            }
         } finally {
             await context.close();
         }
@@ -254,6 +279,19 @@ describe("a11y audit execution", () => {
         expect(rule(runs.loopKeys)).toMatch(/\(2 nodes: #w1, #w2\)$/);
         // A trap is a finding like any rule axe reports.
         expect(a11yFinding(cases.trapKeys, runs.trapKeys)).toContain("- keyboard-trap [serious]");
+    });
+
+    it("audits the whole page at a phone's width too: a menu button shown only on phones is named, marked as seen there", () => {
+        expect(runs.phoneMenu.status).toBe("failed");
+        expect(runs.phoneMenu.steps[1]!.error).toMatch(/- button-name \[critical\]: .*\(1 node: at 390 px: \.burger\)/);
+    });
+
+    it("finds keyboard focus that cannot be seen (WCAG 2.4.7), and not on a page with the browser's focus ring", () => {
+        const rule = (r: ScriptRun) => r.steps[1]?.error?.split("\n").find((l) => l.startsWith("- focus-visible"));
+        expect(runs.focusKeys.status).toBe("failed");
+        // Links count too: Chrome still moves an unseen outline's offset on focus (the layout's two links, the field, the button, the link).
+        expect(rule(runs.focusKeys)).toMatch(/^- focus-visible \[serious\]: Keyboard focus is not visible on these elements \(WCAG 2\.4\.7\) \(5 nodes: header > nav > a:nth-of-type\(1\), header > nav > a:nth-of-type\(2\), #q, \.\.\.\)$/);
+        expect(rule(runs.cleanKeys)).toBeUndefined();
     });
 
     it("a11yFinding reports violations but not other failures", () => {

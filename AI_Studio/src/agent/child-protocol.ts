@@ -61,7 +61,7 @@ export interface ChildRun {
 }
 
 /**
- * Round 51: an exploration (explore task). The child runs the engine's runGeneration; its AI and what it saves go to the platform through the
+ * An exploration (explore task). The child runs the engine's runGeneration; its AI and what it saves go to the platform through the
  * agent (`post` messages answered by `answer`), which holds the credential. The request carries the job's test account secrets: this channel only.
  */
 export interface ChildExplore {

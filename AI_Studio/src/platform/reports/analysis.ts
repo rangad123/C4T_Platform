@@ -16,7 +16,8 @@
  * verified and serious, a recommendation from their own expected and actual result. Nothing here is generic: every sentence names this
  * report's findings, resources, rules or runs, and a theme with nothing concrete to name says nothing.
  */
-import { claim, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity } from "./agent-report.js";
+import { claim, SEV_RANK, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection } from "./agent-report.js";
+import { counted } from "./writing.js";
 
 export interface Analysis {
     sections: ReportSection[];
@@ -27,7 +28,6 @@ export interface Analysis {
 
 export type Theme = "role" | "access" | "session" | "injection" | "exposure" | "concurrency" | "stored-data" | "server-error" | "validation" | "contract" | "rule";
 
-const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const MAX_REFS = 8;
 
 // ── reading a finding ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -127,7 +127,6 @@ const quote = (s: string, max = 90) => {
     const t = s.replace(/^Failed:\s*/, "");
     return `“${(t.length > max ? `${t.slice(0, max - 1)}…` : t).replace(/[.\s]+$/, "")}”`;
 };
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const listOf = (items: readonly string[], max = 4) => {
     const shown = items.slice(0, max);
     const more = items.length - shown.length;
@@ -200,7 +199,7 @@ function hypothesisOf(p: Pattern): { text: string; basis: string } | undefined {
     const pages = p.resources.filter((r) => r.layer === "page").map((r) => r.shown);
     const n = p.members.length;
     const verified = p.members.filter((m) => m.verified).length;
-    const basis = `${plural(n, "finding")} share it${verified ? `, ${verified} verified` : ""}`;
+    const basis = `${counted(n, "finding")} share it${verified ? `, ${verified} verified` : ""}`;
     if (p.kind === "resource") {
         if (!api.length || !pages.length) return undefined;
         return {
@@ -217,7 +216,7 @@ function hypothesisOf(p: Pattern): { text: string; basis: string } | undefined {
         case "validation":
             return api.length >= 2 || where
                 ? {
-                      text: `Server-side input checks are most likely missing or incomplete on ${where}: the application accepts what the requirement refuses${api.length >= 2 ? ` on ${plural(api.length, "endpoint")}, which points to a shared gap rather than one forgotten rule` : ""}.`,
+                      text: `Server-side input checks are most likely missing or incomplete on ${where}: the application accepts what the requirement refuses${api.length >= 2 ? ` on ${counted(api.length, "endpoint")}, which points to a shared gap rather than one forgotten rule` : ""}.`,
                       basis,
                   }
                 : undefined;
@@ -239,7 +238,7 @@ function hypothesisOf(p: Pattern): { text: string; basis: string } | undefined {
             return where ? { text: `The answers of ${where} most likely serialise the whole stored record instead of a chosen set of fields.`, basis } : undefined;
         case "rule":
             return {
-                text: `The same rule (${p.key}) fails on ${plural(n, "page")}${pages.length ? ` (${listOf(pages)})` : ""}; a shared component, template or style most likely causes it, so one fix may clear all of them.`,
+                text: `The same rule (${p.key}) fails on ${counted(n, "page")}${pages.length ? ` (${listOf(pages)})` : ""}; a shared component, template or style most likely causes it, so one fix may clear all of them.`,
                 basis,
             };
         default:
@@ -327,7 +326,7 @@ export function analyse(r: AgentReport): Analysis {
         const seen = p.kind === "resource" ? `are about ${p.key}` : THEME_SEEN[p.theme!];
         const where = p.resources.length ? ` (${listOf(p.resources.map((x) => x.shown), 5)})` : "";
         if (!ev.length) continue; // an observation needs evidence; the members carry none in this report
-        claims.push(claim("observation", `${plural(p.members.length, "finding")} ${seen}${where}: ${listOf(titles, 3)}.`, ev, "rules", p.kind === "rule" ? `rule ${p.key} in each member's evidence` : undefined));
+        claims.push(claim("observation", `${counted(p.members.length, "finding")} ${seen}${where}: ${listOf(titles, 3)}.`, ev, "rules", p.kind === "rule" ? `rule ${p.key} in each member's evidence` : undefined));
         const h = hypothesisOf(p);
         if (h) claims.push(claim("hypothesis", h.text, ev, "rules", h.basis));
         const layered = p.crossLayer ? hypothesisOf({ ...p, kind: "resource", key: p.crossLayer, resources: p.resources.filter((x) => x.key === p.crossLayer) }) : undefined;
@@ -410,8 +409,8 @@ function acrossRuns(r: AgentReport, refs: ReadonlyMap<string, EvidenceRef>): Rep
     const repeated = withRuns.filter((x) => x.runs.size >= 2);
     const claims: Claim[] = [];
     const ev = (xs: typeof withRuns) => [...new Set(xs.flatMap((x) => x.f.evidence.filter((id) => refs.has(id))))].slice(0, MAX_REFS);
-    if (repeated.length) claims.push(claim("observation", `${plural(repeated.length, "finding")} came back in more than one run: ${listOf(repeated.map((x) => quote(x.f.title, 60)), 3)}.`, ev(repeated)));
+    if (repeated.length) claims.push(claim("observation", `${counted(repeated.length, "finding")} came back in more than one run: ${listOf(repeated.map((x) => quote(x.f.title, 60)), 3)}.`, ev(repeated)));
     if (olderOnly.length && inNewest.length)
-        claims.push(claim("observation", `Run ${newest.number} has evidence for ${plural(inNewest.length, "finding")}; ${plural(olderOnly.length, "finding")} ${olderOnly.length === 1 ? "has" : "have"} evidence only from earlier runs (${listOf(olderOnly.map((x) => quote(x.f.title, 60)), 3)}). Run ${newest.number} may not have checked ${olderOnly.length === 1 ? "it" : "them"}, so this does not show a fix.`, ev(olderOnly)));
+        claims.push(claim("observation", `Run ${newest.number} has evidence for ${counted(inNewest.length, "finding")}; ${counted(olderOnly.length, "finding")} ${olderOnly.length === 1 ? "has" : "have"} evidence only from earlier runs (${listOf(olderOnly.map((x) => quote(x.f.title, 60)), 3)}). Run ${newest.number} may not have checked ${olderOnly.length === 1 ? "it" : "them"}, so this does not show a fix.`, ev(olderOnly)));
     return claims.length ? { id: "analysis-runs", kind: "analysis", title: "Across runs", claims } : undefined;
 }

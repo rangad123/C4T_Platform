@@ -94,6 +94,29 @@ describe("a verification yields to a person's Run", () => {
         finish(run.body.jobId);
     });
 
+    it("an agent's run (Run Security, Test Case Generation) is accepted while a verification is still queued (r4-bps-8)", async () => {
+        const p = await project("Verify agent run");
+        const v = await p.verify();
+        const run = await call("POST", `/api/projects/${p.projectId}/test-generation`, { url: "http://127.0.0.1:9/" });
+        expect(run.status, JSON.stringify(run.body)).toBe(202);
+        expect(claimAll()).toEqual([run.body.jobId]);
+        finish(run.body.jobId);
+        expect(claimAll()).toEqual([v]);
+        finish(v);
+    });
+
+    it("a test written as text is saved and its run queued while a verification is still queued", async () => {
+        const p = await project("Verify text test");
+        const v = await p.verify();
+        const made = await call("POST", `/api/projects/${p.projectId}/dsl-tests`, { text: "Test: Home opens\nCategory: Shop\n\nGo to /\n" });
+        expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+        expect(made.body.note).toBeUndefined();
+        expect(claimAll()).toEqual([made.body.jobId]);
+        finish(made.body.jobId);
+        expect(claimAll()).toEqual([v]);
+        finish(v);
+    });
+
     it("a schedule's run is started while a verification holds the project", async () => {
         const p = await project("Verify schedule");
         const v = await p.verify();

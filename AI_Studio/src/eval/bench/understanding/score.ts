@@ -17,7 +17,7 @@
  *   its endpoints, is the key workflow's), together cover all it needs: a key workflow names a feature ("Pay or cancel an order"), and an
  *   analysis that lists each of its actions as its own workflow has identified it (U3 asks whether the workflow is identified, PHASE 2
  *   spec 8.2, not at which granularity). A model workflow that mixes in another feature's writes never contributes, and nothing is
- *   composed from pages. Only screen journeys compose (owner decision): a part needs a step on a page the crawl saw, so a list of one
+ *   composed from pages. Only screen journeys compose: a part needs a step on a page the crawl saw, so a list of one
  *   workflow per endpoint cannot add up to a key workflow.
  * - U3-precision: model workflows that lie wholly inside one key workflow / model workflows (workflowPrecision below). U3 passes only
  *   when recall and precision both meet their targets: recall alone does not count workflows that lie outside the key or mix features.
@@ -58,7 +58,7 @@ export interface Ratio {
 /** A stored rule as the scorer sees it. */
 export type ScoredRule = Rule & { status: RuleStatus; decidedBy: string | null; evidenceGone?: unknown };
 
-const ratio = (found: number, total: number, missed: string[]): Ratio => ({ found, total, value: total === 0 ? null : found / total, missed: [...missed].sort() });
+export const ratio = (found: number, total: number, missed: string[]): Ratio => ({ found, total, value: total === 0 ? null : found / total, missed: [...missed].sort() });
 
 const PARAM = "\u0000";
 function segments(p: string): string[] {

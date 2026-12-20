@@ -9,8 +9,7 @@
  *
  * Neither list is ever given to the AI explorer's session.
  */
-
-const SAFE_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+import { PACKAGE as SAFE_PACKAGE } from "../target.js";
 
 /** The phone's properties the ready check reads. */
 export const READY_PROPS = ["ro.build.version.release", "ro.build.version.sdk", "ro.product.manufacturer", "ro.product.brand", "ro.product.model", "ro.build.display.id"] as const;

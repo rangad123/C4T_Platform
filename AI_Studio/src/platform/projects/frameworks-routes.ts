@@ -42,7 +42,7 @@ export function registerFrameworkRoutes(ctx: RouteCtx): void {
         const svc = agents();
         if (svc.routesToAgent(projectId)) {
             const names = new Set<string>();
-            // The asker's own runner (round 45: the only one their runs go to).
+            // The asker's own runner (the only one their runs go to).
             const owner = ownerIdOfActor(currentActor());
             const own = owner ? svc.store.runnerOf(owner)?.agent : undefined;
             for (const n of own?.capabilities.android?.avds ?? []) names.add(n);
@@ -54,7 +54,7 @@ export function registerFrameworkRoutes(ctx: RouteCtx): void {
     const adaptersFor = (projectId: string) => {
         const svc = agents();
         const onAgent = svc.routesToAgent(projectId);
-        // The asker's own runner when it is online (round 45: the only one their runs go to).
+        // The asker's own runner when it is online (the only one their runs go to).
         const own = svc.ownRunner(ownerIdOfActor(currentActor()), projectId);
         const online = own?.online ? own.agent : undefined;
         const settings = store().get(projectId);

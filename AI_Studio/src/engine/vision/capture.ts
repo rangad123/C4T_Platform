@@ -11,6 +11,8 @@ import { PAGE_FACTS_MARK } from "./verdict.js";
 export const VISION_HELPER_SOURCE = String.raw`async function visionCapture(page, info, index, expected, scope) {
     await page.waitForLoadState("load");
     await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => undefined);
+    // Scroll-revealed sections shown (a picture taken without scrolling shows them as empty bands), fades finished: settleForCheck, pasted with this helper.
+    await settleForCheck(page);
     const shot = { type: "jpeg", quality: 70, animations: "disabled", caret: "hide" };
     // A whole page: the visible area and the screen below it in one picture (a taller one would be shrunk past reading).
     const vp = scope ? null : page.viewportSize();

@@ -63,6 +63,17 @@ describe("the title says what went wrong, not the test's name", () => {
         expect(r.steps[0]).toBe('Send it again with "title" breaking a documented rule with {"title":""}');
     });
 
+    it("a check worded as 'Verify …' is titled by its expectation, an acronym kept in capitals", () => {
+        const spec = apiSpec("Health answers", [
+            { action: "request", method: "GET", path: "/api/health", description: "Read /api/health" },
+            { action: "assertResponse", check: "status", expected: 200, description: "Verify status = 200" },
+        ]);
+        const title = (expected: string) =>
+            buildFindingReport({ members: [view({ title: spec.title, expected: { text: expected, source: null, stated: "explicit" }, observed: "Expected 200, got 500", attempts: failedThrice({ failedStep: 2, requests: [{ method: "GET", path: "/api/health", status: 500, own: true }] }) })], spec, environment: {} }).title[0];
+        expect(title("API returns 200")).toMatch(/^Not as required: API returns 200/);
+        expect(title("The health check answers 200")).toMatch(/^Not as required: the health check answers 200/);
+    });
+
     it("a field the answer must not hold is named in the title and in Actual (S5), with no engine text", () => {
         const r = buildFindingReport({ members: [s5], spec: s5spec, environment: {} });
         expect(r.title).toEqual(["Failed: The answer holds no “password” on GET /api/profile (the answer has “password”)"]);

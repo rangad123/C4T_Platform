@@ -64,7 +64,7 @@ export interface CaseOutcomeCase {
     flags?: string[];
     /** A case written from the requirements alone (SPEC R16): the requirement-area tree node it hangs on (its page stays empty). */
     area?: string;
-    /** The case's own start page, when it is not a page of the tree (`page` is then the nearest page; F3 round 2 L10). */
+    /** The case's own start page, when it is not a page of the tree (`page` is then the nearest page). */
     start?: string;
 }
 
@@ -93,7 +93,7 @@ export interface CaseOutcome {
 }
 
 /**
- * The one count rule (F3 round 2 M5, SPEC P3.2), used by every screen and the Projects row: pages are the tree's real pages; requirement
+ * The one count rule (SPEC P3.2), used by every screen and the Projects row: pages are the tree's real pages; requirement
  * areas (nodes with no page) group test cases but are counted apart, never as pages.
  */
 export const outcomeCounts = (o: Pick<CaseOutcome, "tree" | "cases">): CaseOutcomeCounts["counts"] => ({ cases: o.cases.length, pages: o.tree.filter((n) => n.page).length, areas: o.tree.filter((n) => !n.page).length });

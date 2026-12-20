@@ -12,7 +12,7 @@
 import { resourceName } from "../api/workflows.js";
 import { placeholdersIn, type Step } from "../spec/schema.js";
 import { DatabaseCheckRefused, DB_NAME, type DbSchema, type DbTable } from "./probe.js";
-import type { DbParams, DbTemplate } from "./templates.js";
+import { CREDENTIAL_COLUMN, type DbParams, type DbTemplate } from "./templates.js";
 
 /** The most database check steps one run generates (spec section 5). */
 export const DB_CHECKS_MAX = 40;
@@ -96,8 +96,6 @@ export function integrityChecks(schema: DbSchema): string[] {
     return out;
 }
 
-/** Field names whose values are sign-in details: never compared through the database (a stored one is hashed anyway). */
-const CREDENTIAL = /pass(word)?|secret|token|otp|pin$|key$/i;
 const WRITES = new Set(["POST", "PUT", "PATCH"]);
 type Request = Extract<Step, { action: "request" }>;
 
@@ -116,7 +114,7 @@ function writtenColumns(body: unknown, t: DbTable): DbParams | undefined {
     if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
     const out: DbParams = {};
     for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
-        if (!DB_NAME.test(k) || CREDENTIAL.test(k) || !t.columns.includes(k)) continue;
+        if (!DB_NAME.test(k) || CREDENTIAL_COLUMN.test(k) || !t.columns.includes(k)) continue;
         if ((typeof v === "string" && !v.includes("'") && v.length <= 500) || (typeof v === "number" && Number.isFinite(v))) out[k] = v as string | number;
     }
     return Object.keys(out).length ? out : undefined;
@@ -199,7 +197,7 @@ export function withDatabaseChecks(steps: readonly Step[], schema: DbSchema, abs
 
 /**
  * The duplicate checks (along a declared unique key) whose columns the test's writes all send: a documented 409's database view, so
- * each carries the 409's source (`documented`, else the 409 assertion's own), and runs before that assertion (withDatabaseChecks, BS-17).
+ * each carries the 409's source (`documented`, else the 409 assertion's own), and runs before that assertion (withDatabaseChecks).
  */
 export function duplicateChecksOf(steps: readonly Step[], absence: ReadonlyArray<{ name: string; source?: string }>, documented?: string): Array<{ name: string; source?: string }> {
     const sent = new Set(steps.flatMap((s) => (s.action === "request" && WRITES.has(s.method.toUpperCase()) && s.body && typeof s.body === "object" && !Array.isArray(s.body) ? Object.keys(s.body) : [])));

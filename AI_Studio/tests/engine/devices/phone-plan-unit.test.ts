@@ -20,7 +20,7 @@ import { ModelBudget } from "../../../src/engine/mobile/explore/explorer.js";
 import { landmarksOf } from "../../../src/engine/mobile/explore/graph.js";
 import { chooseLocator, fallbacksFor, isDynamicText, isListId, isObfuscatedId, isStableId, locatorFor, uiSelectorOf, xpathLiteral } from "../../../src/engine/mobile/explore/locators.js";
 import { buildPlan, chooseIdeas, phoneIdeaCap } from "../../../src/engine/mobile/explore/planner.js";
-import { nameScreens, newScreen, storeElements, titleOf } from "../../../src/engine/mobile/explore/screens.js";
+import { nameScreens, newScreen, titleOf } from "../../../src/engine/mobile/explore/screens.js";
 import { buildSpec } from "../../../src/engine/mobile/explore/spec-builder.js";
 import type { Edge, EdgeVia, MobileAppModel, MobileScreen, RecordedAction } from "../../../src/engine/mobile/explore/types.js";
 import { FIRST_OF_HELPER, taqwrightGenerator } from "../../../src/engine/generators/taqwright.js";
@@ -165,6 +165,16 @@ describe("locators from a real-looking hierarchy", () => {
         expect(find(post, "Close").bareId).toBe(true);
         app.restart();
     });
+    it("never falls back to an element's class alone: in a single-activity app another tab's list has the same class under the same container", () => {
+        const el = (o: Partial<ScreenSnapshot["elements"][number]>) => ({ cls: "TextView", text: "", desc: "", id: "", editable: false, password: false, ...o });
+        const list = el({ cls: "RecyclerView", id: "order_list", scopes: ["nav_host_fragment"] });
+        const icon = el({ cls: "ImageButton", id: "filter_button", scopes: ["nav_host_fragment"] });
+        const all = [el({ cls: "FrameLayout", id: "nav_host_fragment" }), list, icon, el({ text: "Orders", id: "tab_orders", scopes: ["bottom_nav"] })];
+        // Only the id names these: a check that the Orders list is there must fail when Favourites opens instead.
+        expect(locatorFor(list, all).loc).toEqual({ by: "testId", value: "order_list" });
+        expect(locatorFor(icon, all).loc).toEqual({ by: "testId", value: "filter_button" });
+    });
+
     it("ranks a designed id first and keeps checked fallbacks: the label, a UiSelector and one anchored on the bottom navigation", async () => {
         const { loc } = locatorFor(find(home, "Jobs"), home.elements);
         expect(loc).toMatchObject({ by: "testId", value: "nav_jobs" });

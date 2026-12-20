@@ -23,7 +23,7 @@ import { CustomScriptStore, HelperLimitError, customInfo, type CustomInfo, type 
 import { HttpError } from "../http/http-error.js";
 import { storeScript } from "../runs/repo-sink.js";
 import { draftRunNote, ReviewStore, trackTestVersion } from "../reviews/store.js";
-import { TERMINAL_STATES, type JobRow, type Repo, type TestRow } from "../repo.js";
+import type { JobRow, Repo, TestRow } from "../repo.js";
 import { slugify } from "../storage/storage.js";
 
 /** The guard refused the code: the routes answer 422 with the diagnostics. */
@@ -107,7 +107,7 @@ export class CustomScripts {
         // rendered by Taqwright) is run by a runner that knows nothing about hand-written code.
         if (t.framework !== "playwright" && t.framework !== "playwright-api") return "Only tests that run with Playwright can be taken over for now.";
         if (!this.repo.getCurrentScript(t.id)) return "This test has no script yet. Run it once, then take it over.";
-        if (this.repo.listJobs(t.projectId).some((j) => !TERMINAL_STATES.includes(j.status))) return "A run is in progress for this project. Wait for it to finish, then take the test over.";
+        if (this.repo.listJobs(t.projectId, { active: true }).length > 0) return "A run is in progress for this project. Wait for it to finish, then take the test over.";
         return undefined;
     }
 
@@ -150,7 +150,7 @@ export class CustomScripts {
         const c = this.store.get(testId);
         if (!c) throw new HttpError(409, "This is not a code test, so there is nothing to restore.");
         if (c.specArchive === undefined) throw new HttpError(409, "This test was written by hand or imported from Git, so it has no generated version to go back to.");
-        if (this.repo.listJobs(t.projectId).some((j) => !TERMINAL_STATES.includes(j.status))) throw new HttpError(409, "A run is in progress for this project. Wait for it to finish, then restore the generated version.");
+        if (this.repo.listJobs(t.projectId, { active: true }).length > 0) throw new HttpError(409, "A run is in progress for this project. Wait for it to finish, then restore the generated version.");
         const parsed = TestSpecSchema.safeParse(c.specArchive);
         if (!parsed.success) throw new HttpError(409, "The saved steps of this test can no longer be read, so it cannot be restored.");
         const spec = parsed.data;
@@ -207,8 +207,7 @@ export class CustomScripts {
     async restoreVersion(testId: string, version: number, by?: string | null): Promise<SaveResult> {
         const old = this.store.getVersion(testId, version);
         if (!old) throw new HttpError(404, "That version does not exist.");
-        const out = await this.saveScript(testId, old.content, { kind: "restored", note: `Restored version ${version}`, by });
-        return out;
+        return this.saveScript(testId, old.content, { kind: "restored", note: `Restored version ${version}`, by });
     }
 
     // ── writing from scratch (and importing) ────────────────────────────────
@@ -302,7 +301,7 @@ export class CustomScripts {
             return { jobId: null, note: `${e instanceof HttpError ? e.message : "The project has no application to run against yet."} The test stays Not validated.` };
         }
         // Synchronous from here: the busy check and the job cannot be interleaved with another request.
-        if (this.repo.listJobs(projectId).some((j) => !TERMINAL_STATES.includes(j.status))) return { jobId: null, note: "A run is in progress. The test is marked Not validated; run it again when it has finished." };
+        if (this.repo.listJobs(projectId, { active: true }).length > 0) return { jobId: null, note: "A run is in progress. The test is marked Not validated; run it again when it has finished." };
         try {
             const job = await this.s.startValidationJob(projectId, application.id, testIds);
             const note = draftRunNote(this.repo.db, testIds);

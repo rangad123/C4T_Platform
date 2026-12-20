@@ -72,16 +72,16 @@ export type PlaceId =
     | "guide"
     | "guide-topic"
     | "guide-words"
-    // Round 25: the global places and the project places that are new.
+    // The global places, and more project places.
     | "dashboard"
     | "runners-global"
-    // Round 37: integrations set up once for an organisation (features/integrations/IntegrationsPage.tsx).
+    // Integrations set up once for an organisation (features/integrations/IntegrationsPage.tsx).
     | "integrations"
     | "folders"
-    // Round 37: Reusable libraries took the Folders place in the menu; project folders open from the Projects page.
+    // Reusable libraries are in the menu; project folders open from the Projects page.
     | "libraries"
     | "library-library"
-    // Round 37: the testing agents (features/testing-agents).
+    // The testing agents (features/testing-agents).
     | "agents"
     | "profile"
     | "requirements"
@@ -612,7 +612,7 @@ export const PLACES: Record<PlaceId, PlaceHelp> = {
         next: [{ text: "Back to the Guide.", button: "Read the start in 10 minutes", to: { topic: "first-steps" } }],
         topic: "help",
     },
-    // ── Round 25: the global places, and the project places that are new ──
+    // ── The global places, and more project places ──
     dashboard: {
         title: "Dashboard",
         what: "How all your projects are doing, the machines that run them, and the AI they use.",
@@ -898,7 +898,7 @@ export function placeOf(route: RouteLike): PlaceId {
     if (a === "guide") return b === "words" ? "guide-words" : b ? "guide-topic" : "guide";
     if (a === "tests" && b) return c === "text" ? "test-text" : c === "code" ? "test-code" : c === "history" ? "test-history" : "test-steps";
     if (a === "projects" && b) {
-        // Round 25 places. A section that moved keeps the help it had in its old place (the same page, under a new name).
+        // A section that moved keeps the help it had in its old place (the same page, under a new name).
         if (c === "tests") return q.get("section") === "manual" ? "release-manual" : "tests";
         if (c === "requirements") return "requirements";
         if (c === "suites") return d ? "suite-detail" : "suites";

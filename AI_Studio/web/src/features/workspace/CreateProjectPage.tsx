@@ -1,15 +1,16 @@
 import { Bot, Bug, Code2, FolderPlus, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { ApiError, MODE_WORDS, PLATFORM_WORDS, api, type Platform, type TestingMode } from "../../api";
+import { ApiError, MODE_WORDS, PLATFORM_WORDS, api, apiErrorText, type Platform, type TestingMode } from "../../api";
 import { usePage } from "../../components/Shell";
 import { Button, Callout, LinkButton, PageHeader } from "../../components/ui";
 import { useDocumentTitle, useFetch } from "../../lib/hooks";
 import { go, routes, useRoute } from "../../lib/router";
 import { useAuth } from "../auth/auth";
 import { sideOf, useCan } from "../auth/permissions";
-import { AppDetailsFields, EMPTY_APP_DRAFT, appDraftBody, appDraftProblem, appErrorText, uploadAppFiles, type AppDraft } from "./AppDetailsFields";
+import { AppDetailsFields, EMPTY_APP_DRAFT, appDraftBody, appDraftProblem, uploadAppFiles, type AppDraft } from "./AppDetailsFields";
 import { SecurityStartGate } from "../security/TestingType";
-import { AgentPicker, defaultAgents, fitsPlatforms, type AgentId, type AgentList } from "../testing-agents/testing-agents";
+import { AgentPicker, type AgentId, type AgentList } from "../testing-agents/testing-agents";
+import { defaultAgents, fitsPlatforms } from "../testing-agents/defaults";
 import { TriageSetupPanel, setupProblem } from "../triage/TriageSetupPanel";
 import { DEFAULT_TRIAGE_SETTINGS, type TriageSettings } from "../triage/types";
 
@@ -29,7 +30,7 @@ interface Organization {
 }
 
 /**
- * Create a project (story US-010): what it is, the one platform it runs on and the one way it is tested (round 37), and the app:
+ * Create a project (story US-010): what it is, the one platform it runs on and the one way it is tested, and the app:
  * its address, or the phone app as a file or a store link. The rest (environments, AI, members) is set up from the project's
  * dashboard, which lists what is still missing. The server checks everything again: a customer's project always goes to their
  * own organisation.
@@ -62,7 +63,7 @@ export function CreateProjectPage() {
     const allAgents = agentList.data?.agents ?? [];
     const agents = (pickedAgents ?? defaultAgents(allAgents, [platform])).filter((id) => allAgents.some((a) => a.id === id && fitsPlatforms(a, [platform])));
 
-    // A Test Case Generation project can write its test cases from a requirements document instead of an address (SPEC R16, F3 round 2 M4).
+    // A Test Case Generation project can write its test cases from a requirements document instead of an address (SPEC R16).
     const fromRequirements = mode === "agent" && agents.includes("test-generation");
     const missing = !name.trim() ? "Give the project a name." : !choice ? "Choose a project type: AI agent, Code or Bug Triage." : choice === "triage" ? setupProblem(triage) : mode === "agent" && agentList.data && agents.length === 0 ? "Choose at least one testing agent." : appDraftProblem(platform, app, { required: !fromRequirements });
 
@@ -94,7 +95,7 @@ export function CreateProjectPage() {
             try {
                 await uploadAppFiles(p.id, platform, app);
             } catch (e) {
-                setError(`The project was created, but the app file was not saved: ${appErrorText(e, "the upload failed")}. Add it in the project’s Settings, General.`);
+                setError(`The project was created, but the app file was not saved: ${apiErrorText(e, "the upload failed")}. Add it in the project’s Settings, General.`);
                 setCreated(p.id);
                 setBusy(false);
                 return;

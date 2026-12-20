@@ -8,7 +8,7 @@
  *   - the workbook opens with the repo's own reader (src/engine/manual/xlsx-read.ts): sheets "Test cases", "Pages", "Tree" in that
  *     order with the Q3 headers, one row per case, and it imports into a new code project with no row refused (SPEC R6, R9);
  *   - nothing runs: no job other than the two plan-only explorations, no test, no runner task, no execution, and "create the tests"
- *     from the plan is refused (SPEC P2, Q4).
+ *     from the plan is refused (SPEC P2, Q4). Exploring by objectives after the plan (owner decision 28) is off for run 2.
  * The scripted planner cites only requirement ids it was shown in the planning prompt, and plans on the apps' public pages.
  * Ports 6611–6612. Run under the browser lock (the explorations start a browser):
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/eval/case-agent-bench.test.ts
@@ -43,7 +43,7 @@ let dir = "";
 let stopBeat: (() => void) | undefined;
 let worker: Worker | undefined;
 
-const call = async (method: "GET" | "POST", url: string, payload?: unknown) => {
+const call = async (method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => {
     const r = await app.inject({ method, url, headers: { "x-api-key": KEY }, ...(payload !== undefined ? { payload: payload as object } : {}) });
     return { status: r.statusCode, body: r.body && /^[[{]/.test(r.body) ? JSON.parse(r.body) : r.body, raw: r.rawPayload } as { status: number; body: any; raw: Buffer };
 };
@@ -53,6 +53,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // with the requirement's own text (a title of the id alone, "Requirement 1.2 holds", is the planner's duplicate of "Requirement 2.1 holds").
 // So every requirement gets a planned case, and none is left for the requirements writer (planner.ts writeUnmappedRequirements), which
 // this model does not answer: a requirement left over fails the run.
+// Its expected result cites the requirement as the planning prompt asks: a requirement only listed counts as not covered (audit oracles-9).
 const scripted: LlmClient = {
     modelName: "scripted",
     model: undefined as never,
@@ -67,7 +68,7 @@ const scripted: LlmClient = {
         const reqs = [...block.matchAll(/^- \[([^\]]+)\] (?:\([^)]*\) )?(.*)$/gm)];
         return {
             scenarios: reqs.map(([, id, text], i) =>
-                ScenarioSchema.omit({ scenarioId: true }).parse({ title: `Requirement ${id}: ${text!.slice(0, 120)}`, description: `Check requirement ${id}`, category: "Requirements", priority: "high", startPath: START_PATHS[i % START_PATHS.length], requirements: [id], expectedResults: [`Requirement ${id} holds`] }),
+                ScenarioSchema.omit({ scenarioId: true }).parse({ title: `Requirement ${id}: ${text!.slice(0, 120)}`, description: `Check requirement ${id}`, category: "Requirements", priority: "high", startPath: START_PATHS[i % START_PATHS.length], requirements: [id], expectedResults: [`Requirement ${id} holds (requirement ${id})`] }),
             ),
         };
     }) as LlmClient["object"],
@@ -128,8 +129,16 @@ describe.each(BENCH_APPS.map((a, i) => [a.id, a, PORT + i] as const))("the Test 
         const nodes1 = first.tree.map((n: { node: string }) => n.node);
         expect(nodes1.length, JSON.stringify(nodes1)).toBeGreaterThanOrEqual(5);
 
+        // With "Explore by objectives" on, the agent explores by objectives after its plan and may save tests (owner decision 28,
+        // tests/platform/agents/case-agent-objectives-unit.test.ts). Run 1 has no analysed model yet and takes its objectives from what it
+        // explored (r4-bps-4); run 2 has it off, so it is the plan-only run this test pins: nothing runs.
+        const kinds = (job: string) => platform.repo.listEvents(job).map((e) => e.kind);
+        expect(kinds(run1)).toContain("objectives_planned");
+        expect(kinds(run1)).not.toContain("objectives_unavailable");
+        expect((await call("PUT", `/api/projects/${pid}/agent-inputs`, { exploreByObjectives: false })).status).toBe(200);
         const run2 = await explore(pid, host.url, signIn);
         const outcome = (await call("GET", `/api/projects/${pid}/outcome`)).body;
+        expect(kinds(run2).filter((k) => k.startsWith("objective"))).toEqual([]);
         expect(outcome.caseAgent).toBe(true);
         expect(outcome.runs.map((r: { jobId: string }) => r.jobId).sort()).toEqual([run1, run2].sort());
         const nodes = new Set<string>(outcome.tree.map((n: { node: string }) => n.node));

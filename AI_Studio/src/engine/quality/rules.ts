@@ -27,7 +27,8 @@ const GENERIC = /^(body|html|main|#root|#app|#__next|\[role=["']?main["']?\])$/i
 function trivialWebAssertion(s: Step): boolean {
     if (s.action !== "assert") return false;
     if (s.check === "url" || s.check === "title") return true;
-    if (s.check === "visible" && (!s.locator || (s.locator.by === "css" && GENERIC.test((s.locator.value ?? "").trim())))) return true;
+    // Without a locator, an expected text is the target (generators/playwright.ts: getByText): a real check, not "the page loaded".
+    if (s.check === "visible" && (!s.locator ? !String(s.expected ?? "").trim() : s.locator.by === "css" && GENERIC.test((s.locator.value ?? "").trim()))) return true;
     return false;
 }
 

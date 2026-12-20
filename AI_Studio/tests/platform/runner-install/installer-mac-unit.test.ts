@@ -394,7 +394,6 @@ function world(): World {
     return { home, install: path.join(root, "My Mac [work] (x)", "Runner (1)"), log: path.join(root, "stub.log"), stubDir };
 }
 const stubLog = (w: World) => (fs.existsSync(w.log) ? read(w.log).replace(/\r/g, "") : "");
-const sameFile = (out: string, p: string) => out.includes(msys(p));
 const SETUP_FLAGS = (w: World) => ["--install-dir", msys(w.install), "--silent", "--no-start"];
 
 describe.skipIf(!BASH)("runner-setup.sh --check: says what would be downloaded and changes nothing", () => {

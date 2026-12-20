@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { cutLockfile, LockCutError, nodeFloor, compareVersions, type Lockfile } from "../../engine/portable/lockfile.js";
 import { OLDEST_PLAYWRIGHT } from "../../engine/portable/playwright-apis.js";
 import { NEEDS_PLAYWRIGHT_LINE } from "../../engine/web/checks.js";
+import type { BrowserLocale } from "../../engine/validation/runner.js";
 
 /** One script as it goes into the download. */
 export interface ExportScript {
@@ -31,6 +32,17 @@ export function exportPath(framework: string, folder: string, filename: string):
     if (framework === "taqwright") return `phone-tests/android/${folder}/${filename}`;
     return `tests/${folder}/${filename}`;
 }
+
+/**
+ * A test's text as it goes into the download. A TypeScript test starts with `// @ts-nocheck`: the platform's helpers pasted into it are
+ * loosely typed, so an editor would mark hundreds of lines red although Playwright runs it as it is. Platform runs use the
+ * stored text unchanged.
+ */
+export const exportContent = (path: string, content: string): string => (/\.[cm]?tsx?$/.test(path) && !content.startsWith("// @ts-nocheck") ? `// @ts-nocheck\n${content}` : content);
+
+/** Scripts in tests/ that Playwright's own file pattern (*.spec.ts, *.test.js and the like) does not pick up: a plug-in framework's. */
+const notRunByPlaywright = (scripts: readonly ExportScript[]): ExportScript[] =>
+    scripts.filter((s) => !isPhoneFramework(s.framework) && !/\/helpers\/[^/]+$/.test(s.path) && !/\.(?:spec|test)\.[cm]?[jt]sx?$/.test(s.path));
 
 // ── the platform's own lockfile ────────────────────────────────────────────
 
@@ -84,13 +96,16 @@ export function packageName(projectName: string): string {
  * The Playwright configuration: the settings the platform itself runs the tests with (time limits, the 1280 x 800 Chrome window,
  * evidence kept only for failures, baselines under tests/__baselines__), one browser project, and on Windows a project for desktop tests.
  */
-export function playwrightConfig(o: { desktopFiles: readonly string[] }): string {
+export function playwrightConfig(o: { desktopFiles: readonly string[]; locale?: BrowserLocale | undefined }): string {
     const desktop = o.desktopFiles.map((f) => JSON.stringify(f.replace(/^tests\//, "")));
     const ignore = desktop.length ? `\n            testIgnore: [${desktop.join(", ")}],` : "";
     const desktopProject = desktop.length
         ? `\n        // Windows desktop tests start a Windows program: they only run on Windows.\n        ...(process.platform === "win32" ? [{ name: "windows-desktop", testMatch: [${desktop.join(", ")}] }] : []),`
         : "";
     return `import { defineConfig, devices } from "@playwright/test";
+
+// A new tag for the data tests generate, once per run (the test processes inherit it): a sign-up or "create" test makes a new record each time.
+process.env.AITP_RUN_TAG ||= "qa" + Math.random().toString(36).slice(2, 6).padEnd(4, "0");
 
 // The settings the platform runs these tests with. Change them freely: this folder is yours now.
 export default defineConfig({
@@ -110,7 +125,7 @@ export default defineConfig({
         actionTimeout: 10_000,
         navigationTimeout: 30_000,
         // As on the platform: a service worker would answer some requests itself, and the test's routes would not see them.
-        serviceWorkers: "block",
+        serviceWorkers: "block",${o.locale ? `\n        // The project's language and time zone, as on the platform: dates and numbers read as they did when the checks were made.\n        locale: ${JSON.stringify(o.locale.locale)},\n        timezoneId: ${JSON.stringify(o.locale.timezoneId)},` : ""}
     },
     projects: [
         {
@@ -184,12 +199,17 @@ const ENV_WORDS: Record<string, string> = {
     MOBILE_SIMULATOR: "The iOS simulator to use (its name).",
     MOBILE_UDID: "A specific phone or simulator, by its id (optional).",
     DESKTOP_ALLOWED_APPS: "Windows programs desktop tests may start (desktop tests only).",
+    TEST_RISKY_CHECKS: "1 runs the tests that send risky writes (several requests at once, writes as another account, repeated sign-ins). Without it they are skipped: set it only against a test copy of the application.",
+    BLOCK_PRIVATE_TARGETS: "true refuses private and loopback addresses other than the site's own (optional).",
 };
 
-/** Environment variable names a script reads, in order of first use. Platform-internal ones (AITP_*) are left out: they are optional here. */
+/** Set by Playwright, by the platform's run or by a script itself: nothing a tester sets (database checks have their own README section). */
+const NOT_SETTINGS = /^(?:AITP_|SYSTEMROOT$|TEST_PARALLEL_INDEX$|TEST_RISKY_GATE$|TEST_RISKY_DIR$|DB_CHECK_|TEST_PROJECT_SIGN_IN_FROM_SETTINGS_)/;
+
+/** Environment variable names a script reads, in order of first use, without the ones a tester does not set (NOT_SETTINGS). */
 export function envNames(scripts: readonly ExportScript[]): string[] {
     const out = new Set<string>();
-    for (const s of scripts) for (const m of s.content.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\b/g)) if (!m[1]!.startsWith("AITP_") && m[1] !== "SYSTEMROOT") out.add(m[1]!);
+    for (const s of scripts) for (const m of s.content.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\b/g)) if (!NOT_SETTINGS.test(m[1]!)) out.add(m[1]!);
     return [...out];
 }
 
@@ -200,6 +220,8 @@ export interface PortableOptions {
     single?: { title: string; testId: string };
     /** The platform's lockfile; by default the one next to the platform's package.json. */
     lock?: Lockfile | undefined;
+    /** The project's language and time zone (repo.projectLocale), which its runs use. */
+    locale?: BrowserLocale | undefined;
 }
 
 export interface PortableResult {
@@ -254,7 +276,7 @@ export function portableFiles(o: PortableOptions): PortableResult {
         "package.json": `${JSON.stringify(pkg, null, 2)}\n`,
         ".nvmrc": `${floor[0]}\n`,
         ".gitignore": "node_modules/\ntest-results/\nplaywright-report/\nblob-report/\nresults/junit.xml\n",
-        "playwright.config.ts": playwrightConfig({ desktopFiles }),
+        "playwright.config.ts": playwrightConfig({ desktopFiles, locale: o.locale }),
     };
     if (lockText) files["package-lock.json"] = lockText;
     if (phone.length) files["taqwright.config.ts"] = taqwrightConfig({ android, ios });
@@ -280,7 +302,7 @@ function readme(r: PortableOptions & { pins: Record<string, string>; node: strin
     if (r.env.length) {
         lines.push("## Settings", "");
         lines.push("The tests read these environment variables. Sign-in details are never in the files: set them yourself, and keep them out of Git.", "");
-        for (const n of r.env) lines.push(`- \`${n}\`: ${ENV_WORDS[n] ?? (n.startsWith("TEST_ENV_") ? "A value of the environment the tests were made for." : /^TEST_[A-Z0-9_]+_(USERNAME|PASSWORD|TOTP_SECRET|API_TOKEN)$/.test(n) ? "A named test account's sign-in detail." : "Read by the tests.")}`);
+        for (const n of r.env) lines.push(`- \`${n}\`: ${ENV_WORDS[n] ?? (n.startsWith("TEST_ENV_") ? "A value of the environment the tests were made for." : /^TEST_[A-Z0-9_]+_(USERNAME|PASSWORD|TOTP_SECRET|API_TOKEN)$/.test(n) ? "A named test account's sign-in detail." : /^TEST_[A-Z0-9_]+_STORAGE_STATE$/.test(n) ? "A named test account's saved sign-in: the path of a Playwright storage state file (for example from `npx playwright codegen --save-storage=account.json`). Without it the test starts signed out." : "Read by the tests.")}`);
         lines.push("", "For example: `BASE_URL=https://staging.example.com npx playwright test` (macOS, Linux), `$env:BASE_URL=\"https://staging.example.com\"; npx playwright test` (PowerShell), or `set \"BASE_URL=https://staging.example.com\" && npx playwright test` (Command Prompt).", "");
     }
     lines.push("## Versions", "");
@@ -295,11 +317,18 @@ function readme(r: PortableOptions & { pins: Record<string, string>; node: strin
         lines.push("## Phone tests", "");
         lines.push(`Phone tests are in phone-tests/ and run with Taqwright (Appium), not with \`npx playwright test\`. They need Node.js ${r.node} or newer, an Android emulator or phone (Android SDK) or, for iOS, a Mac with Xcode and a simulator, and the app installed or its file. Then: \`npm run test:phone\`, with \`MOBILE_AVD\` (or \`MOBILE_SIMULATOR\`), \`MOBILE_APP_PACKAGE\` and optionally \`MOBILE_APK_PATH\` and \`MOBILE_UDID\` set.`, "");
     }
+    const plugin = notRunByPlaywright(r.scripts);
+    const it = plugin.length === 1 ? "it" : "them";
+    if (plugin.length) lines.push("## Plug-in tests", "", `${plugin.map((s) => s.path).join(", ")} ${plugin.length === 1 ? "was" : "were"} made by the plug-in framework ${[...new Set(plugin.map((s) => s.framework))].join(", ")}, and \`npx playwright test\` does not run ${it}. On the platform the plug-in runs ${it} itself; here, run ${it} with that framework's own tool, as the plug-in's README says.`, "");
     if (r.desktop) lines.push("## Windows desktop tests", "", "Desktop tests start a Windows program and only run on Windows (the windows-desktop project). The program must be installed where the test expects it.", "");
     if (r.emails) lines.push("## Email steps", "", "Steps that read an email (a code or a link) read the platform's test mailbox. Outside the platform they fail with a plain message: run those tests on the platform or on a runner.", "");
+    // Both checks need the platform: outside it the test passes without them, so the reader must know they did not run.
+    if (r.scripts.some((s) => s.content.includes("DB_CHECK_URL"))) lines.push("## Database checks", "", "Steps that check the stored data ask the platform's database check service. Outside the platform they are skipped (the test's notes say so) and the test passes without them: run those tests on the platform or on a runner.", "");
+    if (r.scripts.some((s) => s.content.includes("visionCapture("))) lines.push("## AI judgement", "", "\"Looks right\" steps only save a screenshot here; the model that judges it runs inside the platform, so outside it these steps always pass.", "");
     lines.push("## What else is in this folder", "");
     lines.push("- playwright.config.ts: the settings the platform runs the tests with (time limits, browser window, evidence only for failures).");
-    if (!r.single) lines.push("- manifest.json, specs/: what each test is and the steps it was made from (import them into another project with Import).");
+    // Import takes one JSON file of specs (Export, Tests as JSON), not this folder's one file per test.
+    if (!r.single) lines.push("- manifest.json, specs/: what each test is and the steps it was made from. To copy the tests into another project, use Export, Tests as JSON, then Import that file there.");
     lines.push("- .gitignore: so the folder can go into Git as it is (installed packages and results stay out).", "");
     for (const n of r.notes) lines.push(`Note: ${n}`, "");
     return lines.join("\n");

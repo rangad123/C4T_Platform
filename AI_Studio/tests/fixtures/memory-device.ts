@@ -58,6 +58,8 @@ export class MemoryDevice implements DeviceSession {
     /** Real text that went into a field (after placeholder substitution), by field name. */
     realTyped: Array<{ field: string; text: string }> = [];
     closed = false;
+    /** Whether the app's data outlives the session (DeviceSession.appDataKept); a test sets it. */
+    appDataKept?: boolean;
     /** The next this-many actions fail the way a busy phone does. */
     failActs = 0;
     snapshots = 0;
@@ -286,22 +288,6 @@ export function shopApp(o: ShopOptions = {}): AppDef {
                 activity: "Main",
                 els: () => [{ text: "Terms and conditions of Shop", id: "page" }],
             },
-        },
-    };
-}
-
-/** The phone a test opens: an opener that always returns the same device (and remembers the options it was asked for). */
-export function memoryOpener(make: (opts: OpenDeviceOptions) => MemoryDevice): { open: (opts: OpenDeviceOptions) => Promise<DeviceSession>; opened: OpenDeviceOptions[]; devices: MemoryDevice[] } {
-    const opened: OpenDeviceOptions[] = [];
-    const devices: MemoryDevice[] = [];
-    return {
-        opened,
-        devices,
-        open: async (opts) => {
-            opened.push(opts);
-            const d = make(opts);
-            devices.push(d);
-            return d;
         },
     };
 }

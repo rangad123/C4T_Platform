@@ -16,7 +16,6 @@
  *     A sign-in that does not work is a plain validation failure ("Could not sign in as ..."), never a finding.
  */
 import type { Browser, Page } from "playwright";
-import type { DraftSpec } from "../api/test-specs.js";
 import { selectKeyPages, type KeyPage } from "../a11y/specs.js";
 import type { EngineContext } from "../context.js";
 import type { Step, TestSpec } from "../spec/schema.js";
@@ -56,9 +55,20 @@ export interface SignInAccount {
     needsCode: boolean;
     /** A test account signed in by hand: its checks start from its saved sign-in instead of typing the password (savedSignInTags). */
     savedSignIn?: boolean;
+    /** Its sign-in asked for a code sent by email, which a check cannot type: it gets no signed-in checks. */
+    emailCode?: boolean;
 }
 
 export const defaultAccount = (needsCode: boolean): SignInAccount => ({ role: null, who: "the default account", needsCode });
+/**
+ * The project's account as exploration signed in (its `authentication.mechanisms`): with an authenticator code, a code sent by email, or
+ * its saved sign-in ("Signed in by hand"), which its checks then start from, as every other test of the run does.
+ */
+export const projectAccount = (mechanisms: readonly string[]): SignInAccount => ({
+    ...defaultAccount(mechanisms.includes("totp")),
+    ...(mechanisms.includes("email-code") ? { emailCode: true } : {}),
+    ...(mechanisms.includes("saved-session") ? { savedSignIn: true } : {}),
+});
 export const roleAccount = (name: string, needsCode: boolean): SignInAccount => ({ role: name, who: name, needsCode });
 
 const ref = (a: SignInAccount, field: "username" | "password" | "totp") => `{{credentials.${a.role ? `${a.role}.` : ""}${field}}}`;
@@ -193,18 +203,21 @@ export interface VisitorView {
 const DENIED_PATH = /log-?in|sign-?in|auth|forbidden|denied|unauthori[sz]ed|\b40[13]\b/i;
 const DENIED_TEXT = /access denied|forbidden|not authori[sz]ed|insufficient permission|you (?:do not|don't) have (?:access|permission)/i;
 
-/** True when the visitor was not given the page: refused, sent to a sign-in or error page, shown a sign-in form, or told "access denied". */
-export function needsSignIn(path: string, signInPath: string, v: VisitorView): boolean {
+/**
+ * True when the visitor was not given the page: refused, sent to a sign-in or error page, shown a sign-in form, or told "access denied".
+ * `ownForm`: the page has a password form of its own (a sign-up, a profile's change of password), so a password field there proves nothing.
+ */
+export function needsSignIn(path: string, signInPath: string, v: VisitorView, ownForm = false): boolean {
     if (v.status === 0 || v.status >= 500) return false; // could not tell: leave the page where it is
     if (v.status === 401 || v.status === 403 || v.status === 404) return true;
     const asked = pathOnly(path);
     if (v.finalPath !== asked && DENIED_PATH.test(v.finalPath)) return true;
-    if (v.hasPasswordField && asked !== pathOnly(signInPath)) return true;
+    if (v.hasPasswordField && !ownForm && asked !== pathOnly(signInPath)) return true;
     return DENIED_TEXT.test(v.text);
 }
 
 /** Open pages and read the sign-in form as a visitor (a fresh context: no cookies, nothing stored). GET only. */
-async function surveyAsVisitor(browser: Browser, origin: string, signInHint: string | undefined, paths: string[]): Promise<{ form?: LoginForm; gated: Set<string> }> {
+async function surveyAsVisitor(browser: Browser, origin: string, signInHint: string | undefined, paths: string[], ownForm: ReadonlySet<string>): Promise<{ form?: LoginForm; gated: Set<string> }> {
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
     try {
         const page = await context.newPage();
@@ -229,7 +242,7 @@ async function surveyAsVisitor(browser: Browser, origin: string, signInHint: str
             for (const p of paths) {
                 const status = await open(p);
                 const view = await visitorView(page, status);
-                if (needsSignIn(p, form.path, view)) gated.add(p);
+                if (needsSignIn(p, form.path, view, ownForm.has(pathOnly(p)))) gated.add(p);
             }
         }
         return { form, gated };
@@ -256,9 +269,10 @@ const shape = (path: string) =>
 
 /**
  * Candidate pages of the default account: the model's important pages first (most important first), then the other pages that
- * returned a normal answer, shallowest first — with no regard to whether they are public: looking decides that.
+ * returned a normal answer, shallowest first — with no regard to whether they are public: looking decides that. A page with a password
+ * form of its own stays a candidate (bench-practice-12: /account, read as a sign-up page, was audited as a visitor on the sign-in page).
  */
-function modelCandidates(model: AppModel, signInPath: string | undefined): KeyPage[] {
+export function modelCandidates(model: AppModel, signInPath: string | undefined): KeyPage[] {
     // `loggedIn: false` lifts selectKeyPages' rule that drops account / dashboard pages.
     const open: AppModel = { ...model, authentication: { ...model.authentication, loggedIn: false } };
     const ranked = selectKeyPages(open, 40);
@@ -269,7 +283,7 @@ function modelCandidates(model: AppModel, signInPath: string | undefined): KeyPa
         .map((p) => ({ page: p, type: p.type, priority: "medium" as const }));
     const seen = new Set<string>();
     return [...ranked, ...rest]
-        .filter((k) => k.type !== "login" && k.type !== "register" && !(signInPath && pathOnly(k.page.path || "/") === pathOnly(signInPath)))
+        .filter((k) => k.type !== "login" && !(signInPath && pathOnly(k.page.path || "/") === pathOnly(signInPath)))
         .filter((k) => (seen.has(shape(k.page.path || "/")) ? false : (seen.add(shape(k.page.path || "/")), true)))
         .slice(0, 14);
 }
@@ -299,19 +313,25 @@ export async function planSignedIn(ctx: EngineContext, browser: Browser, input: 
         if (r.who === "anonymous" || !input.roles.some((x) => x.name === r.who)) continue;
         const candidates = r.pages.filter((p) => p.path !== (signInHint ?? "") && !NON_HTML.test(p.path)).map((p) => ({ path: p.path, heading: p.heading }));
         const saved = Boolean(input.roles.find((x) => x.name === r.who)?.storageState);
-        who.push({ account: { ...roleAccount(r.who, Boolean(r.needsCode)), ...(saved ? { savedSignIn: true } : {}) }, candidates });
+        who.push({ account: { ...roleAccount(r.who, Boolean(r.needsCode)), ...(saved ? { savedSignIn: true } : {}), ...(r.emailCode ? { emailCode: true } : {}) }, candidates });
     }
     if (who.length === 0) return undefined;
 
     const toProbe = [...new Set(who.flatMap((w) => w.candidates.map((c) => c.path)))].slice(0, MAX_PROBES);
-    const { form, gated } = await surveyAsVisitor(browser, origin, signInHint, toProbe);
+    const ownForm = new Set(input.model.pages.filter((p) => p.type === "register" || p.forms.some((f) => f.purpose === "signup")).map((p) => pathOnly(p.path || "/")));
+    const { form, gated } = await surveyAsVisitor(browser, origin, signInHint, toProbe, ownForm);
     if (!form) {
-        ctx.emit({ stage: "generation", kind: "signed_in_skipped", level: "warn", message: "Speed and visual checks as a signed-in account were skipped: the sign-in form could not be found as a visitor." });
+        ctx.emit({ stage: "generation", kind: "signed_in_skipped", level: "warn", message: "Checks as a signed-in account (speed, visual, accessibility, page health) were skipped: the sign-in form could not be found as a visitor." });
         return undefined;
     }
 
     const accounts: SignedInPlan["accounts"] = [];
+    const emailed: string[] = [];
     for (const w of who) {
+        if (w.account.emailCode) {
+            emailed.push(w.account.role ? `the test account “${w.account.who}”` : w.account.who);
+            continue;
+        }
         const pages = w.candidates
             .filter((c) => gated.has(c.path))
             .slice(0, MAX_SIGNED_IN_PAGES)
@@ -319,6 +339,8 @@ export async function planSignedIn(ctx: EngineContext, browser: Browser, input: 
         if (pages.length) accounts.push({ account: w.account, pages });
         if (accounts.length >= MAX_SIGNED_IN_ACCOUNTS) break;
     }
+    // Such a check would only stop at the code step ("Could not sign in"), so it is not made, and the run says why.
+    if (emailed.length) ctx.emit({ stage: "generation", kind: "signed_in_skipped", level: "warn", message: `Signed-in speed, visual and accessibility checks were skipped for ${emailed.join(" and ")}: the sign-in asks for a code sent by email, which these checks cannot type. To include them, sign in by hand in Settings → Sign-in (“Signed in by hand” under the account).` });
     return { form, accounts, gated };
 }
 

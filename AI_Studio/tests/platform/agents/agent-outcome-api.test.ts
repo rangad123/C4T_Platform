@@ -163,7 +163,8 @@ describe("the API Testing Agent's outcome", () => {
 
     it("opens a failed test's evidence: the request it sent and the response it got; a passed test has none", async () => {
         const r = await get(`/api/projects/${pid}/workspace/api/outcome`);
-        expect(rows(r.body, "GET /health")[0].evidence).toEqual({ request: { method: "GET", path: "/health", query: null, body: null }, response: { statuses: [500], reason: "Server error: GET /health returned 500" } });
+        // Every call the test made is listed too (reports-9: a multi-call test's steps are each of its calls).
+        expect(rows(r.body, "GET /health")[0].evidence).toEqual({ request: { method: "GET", path: "/health", query: null, body: null }, calls: ["send GET /health."], response: { statuses: [500], reason: "Server error: GET /health returned 500" } });
         const order = rows(r.body, "POST /orders")[0];
         expect(order.evidence.request).toMatchObject({ method: "POST", path: "/orders" });
         expect(order.evidence.response.statuses).toEqual([201]);
@@ -298,7 +299,8 @@ describe("what a run did not test, and a failed test's own answer", () => {
         });
         const suite = platform.repo.getOrCreateSuite(project, "API", "api");
         cart = platform.repo.insertTest({ projectId: project, suiteId: suite, jobId: run, spec, framework: "playwright-api", validationStatus: "PENDING", meta: { endpoint: "GET /api/admin/orders", layer: "api" } });
-        platform.repo.updateTest(cart, { validationStatus: "FAILED_VALIDATION", reason: "2. Request succeeds — Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 2\nReceived: 4" });
+        // Judged the application's (NEEDS_REVIEW): a test that could not be validated is not listed as a problem (bench-practice-4).
+        platform.repo.updateTest(cart, { validationStatus: "NEEDS_REVIEW", reason: "2. Request succeeds — Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 2\nReceived: 4" });
         // The run saw 200 (another test, as admin) and 401 (the no-credentials test) for the endpoint; this test itself got 403.
         recordObservations(platform.db, { projectId: project, jobId: run, responses: [{ method: "GET", path: "/api/admin/orders", status: 200, obs: null }, { method: "GET", path: "/api/admin/orders", status: 401, obs: null }] });
         const rel = `${project}/_artifacts/${cart}/attempt-1/responses.json`;

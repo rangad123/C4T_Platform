@@ -11,6 +11,7 @@ import { loadConfig } from "../../../src/config.js";
 import type { EngineContext, EngineEvent } from "../../../src/engine/context.js";
 import { unavailableLlmClient, type LlmClient } from "../../../src/engine/llm/provider.js";
 import { PlanSchema, planScenarios, requirementsCoverage } from "../../../src/engine/planning/planner.js";
+import { toSpec } from "../../../src/engine/web/author.js";
 import { extractDocumentText, MAX_READERS, READERS_BUSY, RequirementsDocumentError } from "../../../src/engine/requirements/extract.js";
 import { parseRequirements, parseRequirementsDeterministic, storedRequirementsText, type Requirement } from "../../../src/engine/requirements/parse.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
@@ -149,6 +150,30 @@ describe("requirement parsing", () => {
     });
 });
 
+// oracles-9: a requirement counts as covered, and a test is linked to it, only through an expected result that cites it (and, for the
+// test, a check recorded for that expected result).
+describe("coverage and links come from cited expected results", () => {
+    const signIn = {
+        scenarioId: "S-001", title: "Sign in", description: "Sign in", category: "Auth", type: "functional" as const, priority: "high" as const, startPath: "/login",
+        preconditions: [], requiresAuth: false, requiredData: [], requirements: ["1.1", "1.4"],
+        expectedResults: ["The dashboard opens (requirement 1.1)", "The account menu shows the user's name"],
+    };
+    const reqs = [{ id: "1.1", text: "A user signs in with email and password." }, { id: "1.4", text: "An account is locked for 15 minutes after 5 failed sign-ins." }] as Requirement[];
+
+    it("a requirement only listed by a scenario is not covered", () => {
+        expect(requirementsCoverage(reqs, [signIn])).toEqual({ covered: ["1.1"], uncovered: [{ id: "1.4", text: reqs[1]!.text }] });
+    });
+
+    it("the saved test is linked to the requirements its recorded checks cite", () => {
+        const steps = [
+            { action: "navigate" as const, url: "/login", description: "Open the sign-in page" },
+            { action: "assert" as const, check: "url" as const, expected: "/dashboard", source: "expected:1", description: "The dashboard opens" },
+        ];
+        expect(toSpec(signIn, { status: "complete", steps, testData: {}, explanation: "" }, "WEB-001").source.requirements).toEqual(["1.1"]);
+        expect(toSpec(signIn, { status: "complete", steps: steps.slice(0, 1), testData: {}, explanation: "" }, "WEB-001").source).not.toHaveProperty("requirements");
+    });
+});
+
 describe("requirement-aware planning", () => {
     const model: AppModel = {
         url: "http://shop.test", origin: "http://shop.test", siteType: "ecommerce", purpose: "Outdoor gear shop", features: ["login", "search"],
@@ -162,7 +187,7 @@ describe("requirement-aware planning", () => {
         let prompt = "";
         const scenario = (title: string, requirements: string[]) => ({
             title, description: title, category: "Auth", type: "functional", priority: "high", startPath: "/login",
-            preconditions: [], expectedResults: ["Something visible"], requiresAuth: false, requiredData: [], requirements,
+            preconditions: [], expectedResults: requirements.map((r) => `Something visible (requirement ${r})`), requiresAuth: false, requiredData: [], requirements,
         });
         const mock = new MockLanguageModelV3({
             doGenerate: async (options) => {
@@ -196,7 +221,7 @@ describe("requirement-aware planning", () => {
     });
 
     it("written cases: a requirement no planned case covers gets cases from the requirements writer, marked unchecked (P2-#7)", async () => {
-        const scenario = (title: string, requirements: string[]) => ({ title, description: title, category: "Auth", startPath: "/login", expectedResults: ["The account page shows"], requirements });
+        const scenario = (title: string, requirements: string[]) => ({ title, description: title, category: "Auth", startPath: "/login", expectedResults: requirements.map((r) => `The account page shows (requirement ${r})`), requirements });
         const asked: string[] = [];
         const llm = {
             modelName: "scripted",

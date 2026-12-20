@@ -19,7 +19,7 @@ export const NEEDS_LOCATOR = new Set<Assert["check"]>(["checked", "unchecked", "
 export const NEEDS_EXPECTED = new Set<Assert["check"]>(["class", "css", "accessibleName", "accessibleErrorMessage", "exactText", "notText", "urlPattern", "ariaSnapshot"]);
 
 /** The checks only a web page can answer (other generators refuse them in plain words). */
-export const WEB_ONLY_CHECKS = new Set<Assert["check"]>([...NEEDS_LOCATOR, "notText", "urlPattern", "ariaSnapshot", "remembered"]);
+export const WEB_ONLY_CHECKS = new Set<Assert["check"]>([...NEEDS_LOCATOR, "notText", "urlPattern", "ariaSnapshot"]);
 
 /**
  * The end of a page's own "still on" pattern (a11y/specs.ts stayedStep), not a glob word people are told about: after the path, only one
@@ -122,8 +122,8 @@ export function ariaTemplate(snapshot: string): string {
 
 // ── the text of a list item or table row ───────────────────────────────────
 
-/** Item roles whose name the test writer reads as a whole (a cart row, a list item): the same set as web/leftovers.ts ITEM_ROLES. */
-const ITEM_TEXT_ROLES = new Set(["row", "listitem", "article", "option", "treeitem", "gridcell"]);
+/** Item roles whose name the test writer reads as a whole: one item of a list the account can hold (a table row, a list item, a card). */
+export const ITEM_ROLES = new Set(["row", "listitem", "article", "option", "treeitem", "gridcell"]);
 
 /**
  * A text check of a whole row or list item (lane I, E2). The writer reads the item by its accessible name, "Desk Lamp $34.50 Quantity 2
@@ -132,7 +132,15 @@ const ITEM_TEXT_ROLES = new Set(["row", "listitem", "article", "option", "treeit
  * ITEM_TEXT_SOURCE's reading, which is what toHaveAccessibleName (Playwright 1.44, newer than the generated code may use) would compare.
  */
 export const isItemTextCheck = (step: Extract<Step, { action: "assert" }>): boolean =>
-    (step.check === "exactText" || step.check === "text") && step.locator?.by === "role" && ITEM_TEXT_ROLES.has(step.locator.role ?? "") && step.expected !== undefined;
+    (step.check === "exactText" || step.check === "text") && step.locator?.by === "role" && ITEM_ROLES.has(step.locator.role ?? "") && step.expected !== undefined;
+
+/**
+ * A text check of an element found by the very text it expects: it says only that the page shows that text, and a page may show it in
+ * more than one place (r4 bench-shop WEB-044: the subtotal $81.50 equals the total once shipping is free), so the first element that
+ * shows it is read instead of failing on Playwright's one-element rule.
+ */
+export const isShownTextCheck = (step: Extract<Step, { action: "assert" }>): boolean =>
+    (step.check === "exactText" || step.check === "text") && step.locator?.by === "text" && step.locator.nth === undefined && step.expected !== undefined && foldSpacing(String(step.expected)) === foldSpacing(step.locator.value ?? "");
 
 /**
  * The item's text as its accessible name reads it (plain JavaScript source of a function, given to `locator.evaluate`: written into
@@ -328,7 +336,7 @@ export const KEPT_CALL_HELPER_SOURCE = `function keepAnswer(page: import("@playw
 
 /** For generators that only render web tests' own steps elsewhere (phone, desktop): why this step cannot be rendered there, or undefined. */
 export function webOnlyProblem(step: Step): string | undefined {
-    if (step.action === "remember") return 'The step "remember" works on web pages only';
+    if (step.action === "remember" || step.action === "back") return `The step "${step.action}" works on web pages only`;
     if (step.action === "wait" && step.until) return `Waiting until ${step.until === "url" ? "an address" : step.until === "response" ? "a response" : `an element is ${step.until}`} works on web pages only`;
     if (step.action === "assert" && WEB_ONLY_CHECKS.has(step.check)) return `The check "${step.check}" works on web pages only`;
     const l = "locator" in step ? step.locator : undefined;

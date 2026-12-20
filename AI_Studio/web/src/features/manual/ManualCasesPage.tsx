@@ -590,7 +590,7 @@ function CaseForm({
         e.preventDefault();
         if (!f.title.trim()) return setError("Give the test case a title, like “Verify sign in with a valid password”.");
         const written = (list: CaseInput["steps"]) => list.filter((s) => s.action.trim() || s.expected.trim());
-        // Every case has steps, Automated or Manual (owner decision 2026-11-26).
+        // Every case has steps, Automated or Manual.
         const steps = written(f.steps);
         if (steps.some((s) => !s.action.trim())) return setError("Every step needs an action. Fill it in or remove the step.");
         setBusy(true);

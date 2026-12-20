@@ -225,6 +225,11 @@ export function sentence(s: string): string {
 
 export const counted = (n: number, word: string, plural = `${word}s`) => `${n} ${n === 1 ? word : plural}`;
 
+/** Text made safe to put in the report pages' HTML. */
+export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+export const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 /** "a", "a and b", "a, b and c"; more than `max` items end in "and N more". */
 export function listWords(items: readonly string[], max = 5): string {
     const shown = items.slice(0, max);

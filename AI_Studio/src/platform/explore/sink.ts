@@ -1,5 +1,5 @@
 /**
- * Round 51: the platform end of what an exploration job on a runner saves (POST /api/agent/tasks/:id/explore/sink, mounted in
+ * The platform end of what an exploration job on a runner saves (POST /api/agent/tasks/:id/explore/sink, mounted in
  * runners/agents-routes.ts, which has already checked the runner token, the task's owner and its attempt).
  *
  * Each task attempt gets the job's own RepoSink, built as job-runner.ts runJobAs builds it, and every call is applied to it in the order
@@ -7,7 +7,7 @@
  * test is this job's project's), script and agent run ids are ones it handed out, and files arrive as bytes, written by the platform into
  * a folder of its own under names it checked. A path from the runner is never used.
  *
- * Round 52, a platform restart: what the sink must remember between calls (the handles it made, the scripts and agent runs it handed out,
+ * A platform restart: what the sink must remember between calls (the handles it made, the scripts and agent runs it handed out,
  * the bytes moved, the number of the last batch applied and its answers) is kept in the task's row of explore_task_state after every
  * batch, so the next platform process carries on where this one stopped. The runner sends a batch that got no answer again with the same
  * number: a number already applied is answered as before (reads are read again), never applied twice. Large evidence arrives in chunks
@@ -55,7 +55,7 @@ interface TaskSink {
 }
 
 const sinks = new Map<string, TaskSink>();
-/** Round 52: tests a task works on that it did not create (a described test being rebuilt), by wire handle; set before the task is offered. */
+/** Tests a task works on that it did not create (a described test being rebuilt), by wire handle; set before the task is offered. */
 const presets = new Map<string, Array<[string, TestHandle]>>();
 
 /** Name an existing test of the job for this task's runner (an opaque handle, as createTest answers). Dropped with dropExplorePresets. */

@@ -20,7 +20,6 @@ export const SERIAL = /^[A-Za-z0-9._:-]{1,80}$/;
 // ── Where phone tests run ───────────────────────────────────────────────────
 
 export const RUNS_ON_KINDS = ["auto", "explored", "phone", "emulator", "farm"] as const;
-export type RunsOnKind = (typeof RUNS_ON_KINDS)[number];
 
 export const PhoneRunsOnSchema = z.discriminatedUnion("kind", [
     /** No choice made: the phone the AI explored on when it was a real phone, else a connected phone that has the app, else an emulator. */
@@ -107,14 +106,6 @@ export function effectiveRunsOn(s: Pick<PhoneSettings, "runsOn" | "exploredOn"> 
     return { kind: "auto" };
 }
 
-/** The serial a choice names directly, when it names one (a phone, or the phone the AI explored on). */
-export function chosenSerial(s: Pick<PhoneSettings, "runsOn" | "exploredOn"> | undefined): string | undefined {
-    const r = effectiveRunsOn(s);
-    if (r.kind === "phone") return r.serial;
-    if (r.kind === "explored") return s?.exploredOn?.serial;
-    return undefined;
-}
-
 /** "CPH2467 (R58N20ABCDE)", or the serial alone. */
 export const deviceWords = (d: { serial: string; model?: string | undefined }): string => (d.model ? `${d.model} (${d.serial})` : d.serial);
 
@@ -133,12 +124,6 @@ export function runsOnSentence(s: Pick<PhoneSettings, "runsOn" | "exploredOn"> |
         default:
             return "Phone tests run on a connected phone that has the app, else on an emulator.";
     }
-}
-
-/** What "Already signed in on this phone" means for a run: the app's data is never cleared and the session keeps it (noReset). */
-export function startRules(s: Pick<PhoneSettings, "keepSignedIn"> & { cleanStart?: boolean | undefined } | undefined): { clearData: boolean; keepAppData: boolean } {
-    const keep = s?.keepSignedIn === true;
-    return { clearData: !keep && s?.cleanStart === true, keepAppData: keep || s?.cleanStart !== true };
 }
 
 /** Why these settings cannot be saved together, in words; undefined when they can. */

@@ -1,6 +1,6 @@
 import { SEVERITIES } from "../engine/validation/severity.js";
 import { buildJunit } from "../platform/reports/junit.js";
-import { isQuarantinedFailure, SEVERITY_RANK, type CiReport, type CiTest } from "./model.js";
+import { isQuarantinedFailure, meetsThreshold, SEVERITY_RANK, type CiReport, type CiTest } from "./model.js";
 
 /** Hidden marker that identifies the one sticky pull-request comment of this tool. */
 export const COMMENT_MARKER = "<!-- ai-testing-platform:ci-report -->";
@@ -111,6 +111,7 @@ export function renderJson(r: CiReport): string {
 
 // ── JUnit ────────────────────────────────────────────────────────────────────
 
+/** The file follows the gate: a finding below `--fail-on` is a passing case with the finding in its output, and a held test fails. */
 export function renderJunit(r: CiReport): string {
     return buildJunit(
         r.project.name,
@@ -122,7 +123,8 @@ export function renderJunit(r: CiReport): string {
             priority: t.priority,
             validationStatus: t.validation,
             validationReason: t.reason ?? null,
-            last: t.outcome === "not_run" ? undefined : { status: t.outcome === "passed" || t.outcome === "finding" ? "passed" : "failed", durationMs: t.durationMs, error: t.reason ?? null },
+            last: t.heldBack && r.gate.failOnFailedValidation ? { status: "failed", durationMs: 0, error: t.reason ?? null } : t.outcome === "not_run" ? undefined : { status: t.outcome === "passed" || t.outcome === "finding" ? "passed" : "failed", durationMs: t.durationMs, error: t.reason ?? null },
+            ...(t.outcome === "finding" && !meetsThreshold(t.severity ?? "medium", r.gate.failOn) ? { belowGate: `${t.severity ?? "medium"} finding below --fail-on ${r.gate.failOn}: ${t.reason ?? ""}` } : {}),
             ...(t.quarantine ? { quarantine: { reason: t.quarantine.reason } } : {}),
         })),
     );

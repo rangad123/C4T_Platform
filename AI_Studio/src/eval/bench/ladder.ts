@@ -60,8 +60,6 @@ export function ladderRuns(rungs: readonly Rung[], apps: readonly string[], tria
     return runs;
 }
 
-export { treeFingerprint } from "./record.js";
-
 /**
  * The flag plan (.scratch/ai-testing-engine/LADDER-FLAGS.md): a flag only the rungs whose engine has it get, each with one value. L0–L2
  * have no database checks (Phase 4) and no verification (Phase 5) and refuse both; L3 has no verification. Every other flag goes to all.

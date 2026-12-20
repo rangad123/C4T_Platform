@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { BENCH_APPS, workflowsReached } from "../../src/eval/bench/apps.js";
 import { parseCatalogue } from "../../src/eval/bench/catalogue.js";
 import { estimate, tokenLimits } from "../../src/eval/bench/cost.js";
-import { benchMetrics, categorize, combineMetrics, costOfTokens } from "../../src/eval/bench/metrics.js";
+import { benchMetrics, categorize, combineMetrics } from "../../src/eval/bench/metrics.js";
 import { execFileSync } from "node:child_process";
 import { engineVersion, promptFingerprints, verifyBaseline, writeBaseline, writeEngineStamp } from "../../src/eval/bench/record.js";
 import { BenchmarkSchema, type BenchFinding } from "../../src/eval/bench/schema.js";
@@ -117,10 +117,6 @@ describe("the whole benchmark from its apps", () => {
 
 describe("cost", () => {
     const price = { model: "m", inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5 };
-    it("prices tokens like the platform: cached reads and writes at their own price", () => {
-        expect(costOfTokens({ inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 500_000, cacheWriteTokens: 100_000 }, price)).toBeCloseTo(0.4 * 2 + 0.5 * 0.1 + 0.1 * 2.5 + 0.1 * 10, 6);
-        expect(costOfTokens({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }, undefined)).toBeNull();
-    });
     it("the estimate grows from low to high and is priced only with a price", () => {
         const e = estimate({ apps: 2, maxScenarios: 50, authoringMaxSteps: 30, price });
         expect(e.low.calls).toBeLessThan(e.mid.calls);

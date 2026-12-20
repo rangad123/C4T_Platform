@@ -92,7 +92,7 @@ export const ProjectDocSchema = z.object({
     description: text(1000).nullable().default(null),
     application: z.object({ url, config: z.record(z.string(), z.unknown()).default({}) }).nullable().default(null),
     retention: z.object({ keepDays: z.number(), keepFailedDays: z.number(), keepLatestRuns: z.number(), maxArtifactMB: z.number().nullable().optional() }).nullable().default(null),
-    /** What the project tests and how (round 26). Absent from older backups: the restore then uses the defaults. */
+    /** What the project tests and how. Absent from older backups: the restore then uses the defaults. */
     platforms: z.array(z.enum(["web", "android", "ios"])).min(1).optional(),
     testingModes: z.array(z.enum(["agent", "code"])).min(1).optional(),
     /** Sheet #8: the project's "Keep page thumbnails" switch (agent-inputs-store.ts). Absent from older backups: on, the default. */
@@ -103,7 +103,6 @@ export const ProjectDocSchema = z.object({
      */
     aiModel: z.object({ provider: z.string().trim().min(1).max(60), model: z.string().trim().min(1).max(200) }).optional(),
 });
-export type ProjectDoc = z.infer<typeof ProjectDocSchema>;
 
 export const TestEntrySchema = z.object({
     testKey: z.string().min(1).max(60),
@@ -121,7 +120,6 @@ export const TestEntrySchema = z.object({
         })
         .optional(),
 });
-export type TestEntry = z.infer<typeof TestEntrySchema>;
 
 const Step = z.object({ action: z.string().max(1000), expected: z.string().max(1000).default("") });
 export const ManualCaseEntrySchema = z.object({
@@ -146,8 +144,9 @@ export const ManualCaseEntrySchema = z.object({
     sourceRef: z.string().max(64).default(""),
     /** Slot 87: the AI's test data for the case. Absent in older backups. */
     testData: CaseTestDataSchema.default([]),
+    /** Slot 89: who wrote the case; an AI case is not read as stated behaviour. Older backups hold no origin. */
+    origin: z.enum(["person", "ai"]).default("person"),
 });
-export type ManualCaseEntry = z.infer<typeof ManualCaseEntrySchema>;
 
 export const ReleaseEntrySchema = z.object({
     name: z.string().min(1).max(300),
@@ -179,7 +178,6 @@ export const ReleaseEntrySchema = z.object({
         .max(500)
         .default([]),
 });
-export type ReleaseEntry = z.infer<typeof ReleaseEntrySchema>;
 
 export const RunbookEntrySchema = z.object({ name: z.string().min(1).max(80), definition: z.unknown() });
 export const EnvironmentEntrySchema = z.object({
@@ -218,8 +216,6 @@ export const FilesIndexSchema = z.object({
     evidence: z.array(z.object({ entry: z.string().max(240), testKey: z.string().max(60).nullable().default(null), kind: z.string().max(40), size: z.number().int().min(0), at: text(40) })).max(20_000).default([]),
 });
 export type FilesIndex = z.infer<typeof FilesIndexSchema>;
-
-export const array = <T extends z.ZodTypeAny>(item: T, max: number) => z.array(item).max(max);
 
 // ── what a name or a value must not carry ───────────────────────────────────
 

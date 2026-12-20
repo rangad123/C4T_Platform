@@ -46,7 +46,7 @@ export function requestIdOf(req: FastifyRequest): string {
 }
 
 let version: string | undefined;
-function platformVersion(): string {
+export function platformVersion(): string {
     if (version) return version;
     try {
         version = String((JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "unknown");

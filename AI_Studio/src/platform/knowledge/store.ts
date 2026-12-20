@@ -20,6 +20,7 @@
  */
 import { createHash } from "node:crypto";
 import { normalizeUrl, urlPattern } from "../../engine/discovery/crawler.js";
+import { pageKey as callsKeyOf } from "../../engine/discovery/network.js";
 import { closedReason, DETECTOR, freshnessOf, localeOf } from "../../engine/memory/knowledge.js";
 import { pageFingerprint, understandingFingerprint } from "../../engine/memory/distill.js";
 import { MAX_REUSES, probesOf, type KnownApis, type KnownPage, type KnownPages, type PageProbes } from "../../engine/memory/probe-reuse.js";
@@ -376,7 +377,7 @@ export class KnowledgeStore {
         const caused = new Set((p.interactions ?? []).map((x) => `${x.method} ${x.path}`));
         const rawPath = (() => {
             try {
-                return new URL(p.url).pathname;
+                return callsKeyOf(p.url);
             } catch {
                 return p.path;
             }

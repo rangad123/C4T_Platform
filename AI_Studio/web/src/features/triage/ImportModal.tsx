@@ -1,6 +1,6 @@
 import { Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { ApiError } from "../../api";
+import { apiErrorText } from "../../api";
 import { Modal } from "../../components/Modal";
 import { Button, Callout, FilePicker } from "../../components/ui";
 import { plural, toBase64 } from "../../lib/format";
@@ -21,7 +21,6 @@ const FIELD_WORDS: Record<ImportField, string> = {
     priority: "Priority",
     category: "Category",
 };
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 /** Import bugs from a CSV or XLSX file: pick it, check which of its columns fill which field, then import. */
 export function ImportModal({ projectId, onClose, onImported }: { projectId: string; onClose: () => void; onImported: () => void }) {
@@ -54,7 +53,7 @@ export function ImportModal({ projectId, onClose, onImported }: { projectId: str
             setPreview(p);
             setMapping(p.mapping);
         } catch (e) {
-            if (latest.current === f) setError(message(e, "The file could not be read. Try again."));
+            if (latest.current === f) setError(apiErrorText(e, "The file could not be read. Try again."));
         } finally {
             if (latest.current === f) setBusy(false);
         }
@@ -69,7 +68,7 @@ export function ImportModal({ projectId, onClose, onImported }: { projectId: str
             setResult(await triageApi.importBugs(projectId, file.name, content, mapping));
             onImported();
         } catch (e) {
-            setError(message(e, "The bugs were not imported. Try again."));
+            setError(apiErrorText(e, "The bugs were not imported. Try again."));
         } finally {
             setBusy(false);
         }

@@ -1,5 +1,5 @@
 /**
- * Which AI a person's work uses, and who pays (round 57). Every person has one chosen key (ai-config-store.ts): one of their own personal keys,
+ * Which AI a person's work uses, and who pays. Every person has one chosen key (ai-config-store.ts): one of their own personal keys,
  * or an organisational key an admin assigned to them. All the AI work they start uses it, in any project; a schedule's or a deploy trigger's
  * work uses its maker's. Read when a job starts, or when a route is about to call the model: the answer is fixed for that piece of work.
  *
@@ -407,8 +407,8 @@ export interface KeyTestResult {
 }
 
 /** One minimal call through the same provider code a job uses: one attempt, no fallback, sent even while the configuration is paused. */
-export async function testConfiguration(d: AiDeps, c: AiConfiguration, o: { now?: () => number } = {}): Promise<KeyTestResult> {
-    const now = o.now ?? Date.now;
+export async function testConfiguration(d: AiDeps, c: AiConfiguration): Promise<KeyTestResult> {
+    const now = Date.now;
     const store = aiConfigStore(d);
     const u = await usable(store, c);
     if (!("key" in u)) return { ok: false, message: `It did not work. ${u.problem}`, model: c.model, latencyMs: 0, problem: u.problem, inputTokens: 0, outputTokens: 0 };

@@ -24,7 +24,7 @@ import { AGENT_VERSION, type AgentConfig } from "./config.js";
 import { FileCache } from "./file-cache.js";
 import { machineIdFor, saveCredential, type StoreDeps } from "./credential-store.js";
 
-/** A runner that stays connected says hello again this often, so a credential due for renewal is renewed (round 39). */
+/** A runner that stays connected says hello again this often, so a credential due for renewal is renewed. */
 const ROTATION_CHECK_MS = 24 * 60 * 60_000;
 /** After a renewal that failed, sooner: the platform keeps the old credential only 24 hours after a rotation whose answer may have been lost. */
 const ROTATION_RETRY_MS = 15 * 60_000;
@@ -161,7 +161,7 @@ export class Agent {
         this.env = opts.env ?? process.env;
         this.ownBlockSetting = this.env.BLOCK_PRIVATE_TARGETS;
         // Only a runner whose credential lives in the computer's store (added with an enrollment code) says which installation it is; a token
-        // given by hand keeps today's behaviour (round 39).
+        // given by hand sends no installation id.
         this.machineId = this.cfg.tokenSource === "store" ? machineIdFor(this.cfg.credentialDir ?? this.cfg.workDir) : undefined;
         this.client = new PlatformClient({ baseUrl: this.cfg.baseUrl, token: this.cfg.token, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
         this.browsers = opts.browsers === false ? undefined : (opts.browsers ?? (opts.probe ? undefined : new BrowserSetup({ ...(this.cfg.browser ? { policy: this.cfg.browser } : {}), env: this.env, log: this.log, workDir: this.cfg.workDir, onChange: () => this.probe.invalidate() })));
@@ -244,7 +244,7 @@ export class Agent {
             this.log.info("A stop was asked for (stop.request).");
             this.stop();
         });
-        // Round 39: a runner added with an enrollment code trades it for its own credential first (retried while the network is down).
+        // A runner added with an enrollment code trades it for its own credential first (retried while the network is down).
         if (!this.cfg.token && this.cfg.enroll) {
             const code = await this.enroll(this.cfg.enroll);
             if (code !== undefined) {
@@ -378,7 +378,7 @@ export class Agent {
         await this.followHello(hello);
     }
 
-    /** Round 39: what this runner is and what its owner allows, and a new credential when the platform says it is due; a failed renewal is asked again sooner. */
+    /** What this runner is and what its owner allows, and a new credential when the platform says it is due; a failed renewal is asked again sooner. */
     private async followHello(hello: Pick<HelloResponse, "runner" | "rotate">): Promise<void> {
         if (hello.runner) this.applyRunnerSwitches(hello.runner);
         const renewed = hello.rotate ? await this.rotateCredential() : true;

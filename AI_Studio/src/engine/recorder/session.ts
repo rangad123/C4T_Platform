@@ -17,7 +17,7 @@ import { cleanLine, decideFill, HIDDEN, imageFits, LIVE_LIMITS, secretKindOfFiel
 import { describeRecStep } from "./describe.js";
 import { hasSavableSteps, pushStep, reindex, type NewStep } from "./normalise.js";
 import {
-    capExpected, clip, isSecretKind, REC_ASSERT_CHECKS, REC_LIMITS, REC_STRATEGIES, SECRET_PLACEHOLDERS, locatorKey,
+    capExpected, clip, isSecretKind, REC_ASSERT_CHECKS, REC_LIMITS, SECRET_PLACEHOLDERS, locatorKey,
     type RecAlternative, type RecAssert, type RecAssertCheck, type RecLocator, type RecStep, type RecStepKind, type SecretKind,
 } from "./model.js";
 import { recorderScript } from "./page-script.js";
@@ -1102,7 +1102,7 @@ export class RecorderSession {
                 // The recorder ended while the action ran (a blocked address, a closed window): say that, not a Playwright detail.
                 if (s.rec.status !== "recording") throw new RecorderError(409, s.rec.error ?? "The recording ended while the action was running.");
                 const why = actionFailure(e);
-                throw new RecorderError(422, `That ${action.action === "navigate" ? "page" : "action"} could not be done: ${typed ? why.split(typed).join("[hidden]") : why}`);
+                throw new RecorderError(422, `That ${action.action === "navigate" ? "page" : "action"} could not be done: ${typed ? why.split(typed).join(HIDDEN) : why}`);
             }
             if (recordable) {
                 await this.stepSettled(before);

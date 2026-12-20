@@ -53,7 +53,7 @@ export interface AssessmentLimits {
     /** Time limit of one assessment in ms (default: the SECURITY_ASSESSMENT_MINUTES setting). */
     timeoutMs: number;
     retries: number;
-    /** Round 21: a signed-in assessment checks every this many pages (and before the read-only checks) that the saved sign-in still works. */
+    /** A signed-in assessment checks every this many pages (and before the read-only checks) that the saved sign-in still works. */
     signInCheckEvery: number;
 }
 
@@ -63,9 +63,9 @@ export interface RunnerDeps {
     db: Db;
     settings: SecuritySettings;
     headless: boolean;
-    /** The scope guard for one assessment (rate limit and request budget are per assessment). `signIn`: round 20, signed-in assessments. */
+    /** The scope guard for one assessment (rate limit and request budget are per assessment). `signIn`: for a signed-in assessment. */
     guardFor(app: SecurityApplication, signal: AbortSignal, signIn?: GuardSignIn): Guard;
-    /** Round 20 (SIGN): the saved sign-in the application names, decrypted and limited to the scope (or the plain reason it is not used). */
+    /** The saved sign-in the application names, decrypted and limited to the scope (or the plain reason it is not used). */
     signInFor?(app: SecurityApplication): ResolvedSignIn | undefined;
     /** Audit + Activity for the assessment's end (CORE's recordSecurityEvent). Failures here never reach the assessment. */
     onFinished?(a: SecurityAssessment, app: SecurityApplication | undefined): void;
@@ -76,20 +76,16 @@ export interface RunnerDeps {
      */
     scanners?: {
         settings?: ScannerSettings;
-        /** The saved sign-in presented to a scanner as one header. Never logged, never in evidence. */
-        authHeader?: { name: string; value: string } | null;
-        /** The AI interface a client configured, if any. Without it the AI scanner refuses to run. */
-        aiInterface?: { kind: "http-chat" | "openai-compatible"; url: string; model?: string | null; messageTemplate?: string | null } | null;
         /** For tests: which adapters to use instead of building them. */
         adapters?: ScannerAdapter[];
         log?(event: string, data: Record<string, unknown>): void;
     };
     /**
-     * Round 52, EXECUTION_MODE=runners: the steps that touch the application (probe.ts) run on the starter's runner instead of here
+     * EXECUTION_MODE=runners: the steps that touch the application (probe.ts) run on the starter's runner instead of here
      * (on-runner.ts). Resolves with what the runner found; rejects with the plain reason it could not, or once `signal` ends it. The task
      * is stopped then, unless `keepTask` says the platform is only stopping (the next loop picks the same task up).
      */
-    /** Round 52: the external scanners were left out because the steps run on a runner: this sentence goes in the coverage list. */
+    /** The external scanners were left out because the steps run on a runner: this sentence goes in the coverage list. */
     scannersLeftOut?: string;
     onRunner?(o: {
         assessment: SecurityAssessment;
@@ -113,7 +109,7 @@ export interface RunnerDeps {
 /** RUN's scratch data kept with the assessment (bounded by the discovery caps). Never shown as it is. */
 interface WorkData {
     attempts: number;
-    /** Round 52 (runners mode): the person who started it (a users.id): its steps run on their runner. Set when it is created. */
+    /** Runners mode: the person who started it (a users.id): its steps run on their runner. Set when it is created. */
     ownerId?: string | null;
     discovery?: DiscoveryResult;
     discoveryDone?: boolean;
@@ -132,7 +128,7 @@ interface WorkData {
 
 type StopReason = "cancel" | "unauthorized" | "timeout" | "lease";
 
-/** Round 20 (SIGN): what the coverage list says about the sign-in and the sensitive workflows. */
+/** What the coverage list says about the sign-in and the sensitive workflows. */
 export interface CoverageContext {
     signIn?: { label: string; used: boolean; problem?: string };
     sensitive?: SensitiveWorkflow[];
@@ -159,7 +155,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const first = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
 
 /**
- * Round 21: the coverage sentence for a saved sign-in that stopped working during the assessment: from which point nothing more was
+ * The coverage sentence for a saved sign-in that stopped working during the assessment: from which point nothing more was
  * inspected signed in, and what to do. The assessment never signs in again by itself.
  */
 export function signInEndedSentence(label: string, e: NonNullable<DiscoveryResult["signInEnded"]>): string {
@@ -182,7 +178,7 @@ export function signInEndedSentence(label: string, e: NonNullable<DiscoveryResul
 /** The plain "what was not inspected" list: never presents the assessment as complete when it was not. */
 export function notInspected(d: DiscoveryResult, outcomes: ScanStepOutcome[], extra: string[], limits: Pick<AssessmentLimits, "maxPages" | "maxDepth">, ctx: CoverageContext = {}): string[] {
     const out: string[] = [...extra];
-    // Round 20 (SIGN): signed in with a saved sign-in, or why not.
+    // Signed in with a saved sign-in, or why not.
     const signed = ctx.signIn;
     if (signed?.problem) out.push(signed.problem);
     else if (signed?.used && d.signedInCheck && !d.signedInCheck.ok)
@@ -284,7 +280,7 @@ export class AssessmentLoop {
         const limits: AssessmentLimits = { ...DEFAULT_LIMITS, timeoutMs: this.deps.settings.assessmentMinutes * 60_000, ...this.deps.limits };
         const work: WorkData = { attempts: 0, ...(store.getWorkData<WorkData>(id) ?? {}) };
         work.attempts++;
-        // Round 20 (SIGN): every value of the saved sign-in is scrubbed from the work data before it is stored (and from the results).
+        // Every value of the saved sign-in is scrubbed from the work data before it is stored (and from the results).
         let secrets: string[] = [];
         const scrub = () => {
             if (!secrets.length) return;
@@ -392,7 +388,7 @@ export class AssessmentLoop {
             }
             if (work.attempts > MAX_ATTEMPTS) return finish("FAILED", { error: "The assessment was interrupted three times (the platform restarted or lost it while it ran), so it was stopped.", progressText: "Failed." });
             if (!a.startedAt) update({ startedAt: new Date().toISOString() });
-            // Round 20 (SIGN): the saved sign-in (or why it is not used), and the sensitive workflows excluded like excluded paths.
+            // The saved sign-in (or why it is not used), and the sensitive workflows excluded like excluded paths.
             const signIn = app.signInAccount ? this.deps.signInFor?.(app) : undefined;
             secrets = signIn?.secrets ?? [];
             const scoped = withSensitiveExclusions(app);
@@ -412,7 +408,7 @@ export class AssessmentLoop {
             };
             let ended: "done" | "aborted";
             if (this.deps.onRunner) {
-                // Round 52 (EXECUTION_MODE=runners): the steps that touch the application run on the starter's runner (on-runner.ts); nothing
+                // EXECUTION_MODE=runners: the steps that touch the application run on the starter's runner (on-runner.ts); nothing
                 // is requested from here. What it found comes back with its result and goes on below exactly as a local one.
                 log("claimed", { assessment: id, attempt: work.attempts, retest: Boolean(a.retestOf), onRunner: true });
                 if (!work.discoveryDone) update({ state: "DISCOVERING", progress: 5, progressText: "Waiting for your runner to take the assessment." });
@@ -481,7 +477,8 @@ export class AssessmentLoop {
             update({ state: "VALIDATING", progress: 85, progressText: "Comparing with earlier findings." });
             scrub();
             // A retest runs the platform's own checks again, and the cross-account step when it ran ("other": its findings' check id); no scanner.
-            const rechecked = [...SECURITY_CHECKS, ...(work.crossAccount?.ran ? ["other"] : [])];
+            // Not the open-redirect probe: a finding keeps its address without the query, so a retest cannot send that probe again.
+            const rechecked = [...SECURITY_CHECKS.filter((c) => c !== "openRedirect"), ...(work.crossAccount?.ran ? ["other"] : [])];
             const summary = await ingest(this.deps.db, a, [...work.scan.results, ...(work.crossAccount?.results ?? [])], { retestComplete: complete, rechecked });
             work.ingested = true;
             save();
@@ -542,9 +539,9 @@ export class AssessmentLoop {
         let results = work.scan?.results;
         if (!results) {
             // Only what was already received is judged: no request is sent after a cancel.
-            const { judgeHeaders, judgeCookies, judgeDisclosure } = await import("./judge.js");
+            const { judgeHeaders, judgeCookies, judgeDisclosure, judgeSecretsInAddresses } = await import("./judge.js");
             const pages = discovery.documents.filter((c) => c.status >= 200 && c.status < 300 && /text\/html/i.test(c.headers["content-type"] ?? ""));
-            results = [...(await judgeHeaders(pages)), ...(await judgeCookies([...discovery.documents, ...discovery.apiAnswers])), ...(await judgeDisclosure([...discovery.documents, ...discovery.apiAnswers]))];
+            results = [...(await judgeHeaders(pages)), ...(await judgeCookies([...discovery.documents, ...discovery.apiAnswers])), ...(await judgeDisclosure([...discovery.documents, ...discovery.apiAnswers])), ...judgeSecretsInAddresses(discovery)];
         }
         const summary = await ingest(this.deps.db, a, scrubSecrets([...results, ...(work.crossAccount?.results ?? [])], secrets), { retestComplete: false });
         const where = { DISCOVERING: "while looking at the pages", SCANNING: "while making the checks", VALIDATING: "while comparing findings", GENERATING_REPORT: "while preparing the report" }[stage as string] ?? "";
@@ -665,7 +662,6 @@ export class AssessmentLoop {
                 target: { urls, origin: new URL(scoped.targetUrl).origin },
                 settings: deps.settings,
                 ...(authHeader ? { authHeader } : {}),
-                ...(deps.aiInterface ? { aiInterface: deps.aiInterface } : {}),
                 onProgress: (text) => update({ progressText: text }),
                 log: (event, data) => deps.log?.(event, data),
                 ...(deps.adapters ? { adapters: deps.adapters } : {}),

@@ -16,6 +16,7 @@
  * the explorer never taps log out (safety.ts). What was done is returned as steps with placeholders, for the explorer to record.
  */
 import type { DeviceAction, DeviceSession, ScreenElement, ScreenSnapshot } from "../device/types.js";
+import { SYSTEM_DIALOG_PACKAGES } from "../device/uiautomator.js";
 import { elementWords, judgeAction, labelOf } from "./safety.js";
 import { PASSWORD_PLACEHOLDER, USERNAME_PLACEHOLDER } from "./types.js";
 
@@ -274,6 +275,9 @@ export async function signInOnPhone(o: SignInOptions): Promise<SignInOutcome> {
         const r = await act({ kind: "tap", index: button.index }, `Tapped “${labelOf(button)}”`, button);
         if (typeof r === "string") return { status: "failed", message: r, snapshot: snap, steps };
         snap = r;
+        // The app closed (a crash) or the phone left it: that is no sign-in (the explorer reads the crash log next). A system dialog in front
+        // (Android's "Save password?" right after a good sign-in, or the crash dialog) goes on to be read as it is.
+        if (snap.outsideApp && !SYSTEM_DIALOG_PACKAGES.has(snap.package)) return { status: "failed", message: `The phone left the app after “${labelOf(button)}” was tapped, so the sign-in was not confirmed.`, snapshot: snap, steps };
         const next = readAuthScreen(snap);
         // The same kind of screen again (and not the password after an e-mail): the details were not accepted.
         if (next.kind === before && next.kind !== "none") return { status: "rejected", message: `The test account's details were not accepted on “${title(snap)}”. Check them under the exploration's Advanced options or Test accounts.`, snapshot: snap, steps };

@@ -9,7 +9,7 @@ import { StartStateFields, type StartStateValue } from "../features/phonestate/S
  * Which Android app mobile tests run against: one already on the emulator (its package name) and/or an APK
  * to install first. Shown only on request, because most projects are web or API projects.
  */
-export function MobileAppPanel({ projectId, current, mobile, onSaved, onClose }: { projectId: string; current: MobileApp | null; mobile: PlatformConfig["mobile"] | undefined; onSaved: () => void; onClose?: () => void }) {
+export function MobileAppPanel({ projectId, current, mobile, onSaved }: { projectId: string; current: MobileApp | null; mobile: PlatformConfig["mobile"] | undefined; onSaved: () => void }) {
     const [pkg, setPkg] = useState(current?.appPackage ?? "");
     const [bundle, setBundle] = useState(current?.iosBundleId ?? "");
     const [apk, setApk] = useState<File | null>(null);
@@ -50,8 +50,6 @@ export function MobileAppPanel({ projectId, current, mobile, onSaved, onClose }:
             <div className="row">
                 <Smartphone size={18} aria-hidden />
                 <h2 className="t-section">Mobile app</h2>
-                <span className="spacer" />
-                {onClose && <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>}
             </div>
             <p className="t-secondary">Mobile tests run on an Android emulator. Tell us which app they should test. Once it is saved, choose Explore with AI and the AI taps through the app and plans the tests for you.</p>
             {mobile && !mobile.available && <Callout tone="warning" title="This computer can’t run mobile tests yet">Install one with “npx @taqwright/taqwright install --with-avd” on the computer that runs the platform. You can still save the app and import mobile tests now; they’ll run once an emulator is available.</Callout>}

@@ -58,9 +58,9 @@ export class SentryStore {
     }
 
     /** A client for new names or address that reuses the stored token (the token was left out when changing a connection). */
-    clientWith(projectId: string, cfg: SentryConfig, opts?: { timeoutMs?: number }): SentryClient | undefined {
+    clientWith(projectId: string, cfg: SentryConfig): SentryClient | undefined {
         const r = this.row(projectId);
-        return r ? new SentryClient(cfg, this.secrets.decrypt<{ token: string }>(r.secret_enc).token, opts) : undefined;
+        return r ? new SentryClient(cfg, this.secrets.decrypt<{ token: string }>(r.secret_enc).token) : undefined;
     }
 
     /** The client for the stored connection (decrypts the token for the duration of the call). */

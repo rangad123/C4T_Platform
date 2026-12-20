@@ -92,8 +92,9 @@ describe("workflow chain detection", () => {
         const [crud] = byTag(specs, "crud");
         expect(crud).toBeDefined();
         const reqs = requests(crud!);
-        // C9 read-back: a second create, then the list holds both; the update is read back too.
-        expect(reqs.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /pets", "GET /pets/{{petId}}", "POST /pets", "GET /pets", "PUT /pets/{{petId}}", "GET /pets/{{petId}}", "DELETE /pets/{{petId}}", "GET /pets/{{petId}}"]);
+        // C9 read-back: a second create, then the list holds both; the update is read back too. Audit workflows-9: the list is read again after the
+        // delete and must no longer hold the record.
+        expect(reqs.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /pets", "GET /pets/{{petId}}", "POST /pets", "GET /pets", "PUT /pets/{{petId}}", "GET /pets/{{petId}}", "DELETE /pets/{{petId}}", "GET /pets/{{petId}}", "GET /pets"]);
         expect(reqs[2]!.extract).toEqual({ petId2: "id" });
         expect(crud!.steps).toContainEqual(expect.objectContaining({ check: "relation", expression: "contains([*].id, $petId) and contains([*].id, $petId2)" }));
         expect(crud!.steps).toContainEqual(expect.objectContaining({ check: "jsonPath", path: "name", expected: (reqs[4]!.body as { name: string }).name }));
@@ -102,7 +103,11 @@ describe("workflow chain detection", () => {
         expect(reqs[0]!.body).not.toHaveProperty("id");
         expect(reqs[0]!.body).toMatchObject({ name: expect.stringContaining("{{unique}}") });
         const asserts = crud!.steps.filter((s) => s.action === "assertResponse");
-        expect(asserts[asserts.length - 1]).toMatchObject({ check: "statusClass", expected: "4xx" });
+        expect(asserts.slice(-3)).toMatchObject([
+            { check: "statusClass", expected: "4xx" },
+            { check: "statusClass", expected: "2xx" },
+            { check: "relation", expression: "contains([*].id, $petId) == false" },
+        ]);
         expect(asserts).toContainEqual(expect.objectContaining({ check: "jsonPath", path: "id", expected: "{{petId}}" }));
     });
 

@@ -4,7 +4,7 @@
 
 Generated tests are driven by steps (a canonical spec), and the platform writes their scripts. Sometimes you want to write the script yourself. You can:
 
-- **Take over** a generated web or API test: its script becomes the thing you edit and run. The steps are kept in the background (archived), and you can go back to the generated version at any time.
+- **Take over** a generated web or API test: its script becomes the thing you edit and run. The steps are kept in the background (archived), and you can go back to the generated version at any time. A taken-over test that types generated data (a sign-up, a "create" form) gets a new run tag on every platform run, as a generated one does: the tag written in its script is swapped for that run only, and your code is not changed.
 - **Write a test from scratch** in the editor.
 - **Import tests from Git** (see `git-import.md`): each file becomes a hand-written test with a link to where it came from.
 - **Share code** between tests in **helpers**: small modules a script imports as `./helpers/<name>`.
@@ -40,13 +40,13 @@ A script or helper is checked when it is saved, when you type (debounced check),
 
 | Refused (error) | Rule id |
 |---|---|
-| imports other than `@playwright/test`, `@axe-core/playwright` and `./helpers/<name>` (static, `export ... from`, `import x = require`, type imports) | `import`, `import-helper`, `require` |
+| imports other than `@playwright/test`, `@axe-core/playwright`, `node:dns/promises` (the address check generated scripts carry) and `./helpers/<name>` (static, `export ... from`, `import x = require`, type imports) | `import`, `import-helper`, `require` |
 | `require`, dynamic `import()`, `import.meta`, `declare module "x"` | `require`, `dynamic-import`, `import-meta`, `declare-module` |
 | `eval`, `new Function`, `Function(...)`, `.constructor`, `__proto__` | `eval`, `function-constructor`, `forbidden-property` |
 | `constructor`, `__proto__`, `getPrototypeOf`, `setPrototypeOf`, `getOwnPropertyDescriptor(s)` and the other names that lead to the Function constructor, also when the name is held in a `const` (or any later `x = "..."`) of the same file, joined (`+`, template, `[...].join("")`, `.concat`, `.toLowerCase()`, `a ? "x" : "y"`), written as a destructuring key (`const { constructor: F } = fn`, `{ ["constructor"]: F }`, `{ [k]: F }`) or reached through element access; a destructuring key that is computed at run time is refused too | `forbidden-property` |
 | `Reflect` | `reflection` |
 | `globalThis`, `global`, `module` | `global` |
-| `process` other than reading `process.env.BASE_URL`, `API_BASE_URL`, `TEST_*`, `API_*` and the platform's `AITP_EVIDENCE`/`AITP_CLEANUP`/`AITP_CREATED_DIR` (also by element access with a literal, by destructuring, and `process.env[prefix + "_USERNAME"]` for named test accounts) | `process`, `env` |
+| `process` other than reading `process.env.BASE_URL`, `API_BASE_URL`, `TEST_*`, `API_*` and the platform's `AITP_EVIDENCE`/`AITP_CLEANUP`/`AITP_CREATED_DIR`/`AITP_RUN_TAG` and `BLOCK_PRIVATE_TARGETS` (also by element access with a literal, by destructuring, and `process.env[prefix + "_USERNAME"]` for named test accounts), and changing any `AITP_*` or `TEST_RISKY_*` value | `process`, `env` |
 | file paths that leave the test's folder in `screenshot`, `pdf`, `attach`, `storageState` (call or option), `saveAs`, `setInputFiles` (every argument), `routeFromHAR`, and the `path` / `dir` / `storageState` options of `newContext`, `newPage`, `launch`, `test.use` (absolute, drive letters, `~`, `..`), also when the path is held in a constant or joined from constants | `path-escape` |
 | `executablePath`, `userDataDir`, `launchServer`, `launchPersistentContext`, `connectOverCDP`, `chromium.connect` | `launch-option`, `launch` |
 | the `args` and `env` options of `launch`, `newContext`, `connect` and `test.use`, and anything inside `launchOptions` (they hand commands and variables to the program that starts the browser) | `launch-option` |
@@ -57,7 +57,7 @@ A script or helper is checked when it is saved, when you type (debounced check),
 
 Warnings: a `while (true)` / `for (;;)` without `await`, `break` or `return` (`infinite-loop`), `__dirname` / `__filename` (`path-building`), and a `./helpers/<name>` the project does not have yet (`helper-missing`).
 
-Code the platform itself pastes into generated scripts (the evidence helper, the load-check helper) is recognised by exact text and passes, so any generated test can be taken over as it is. Change a character of it and it is checked like everything else.
+Code the platform itself pastes into generated scripts (the evidence helper, the load-check helper, and the Node.js imports some generated tests carry: `node:fs` and `node:path` for created-data cleanup, uploads and writes as another account, `node:crypto` for one-time codes and sign-ins as a test account, `node:tls` for security checks; listed in `src/engine/generators/node-imports.ts`) is recognised by exact text and passes, so any generated test can be taken over, or imported from Git, as it is. Change a character of it and it is checked like everything else: `import fs from "node:fs"` written by hand is refused. What the `node:fs` and `node:tls` lines bring in (`cleanupFs`, `riskyFs`, `testFileRead` and the other `testFile*` names, `tls`) may only be used by the platform's own helpers that come with them (rule `node-module`), so pasting the line does not give a script the file system; the upload helper itself only takes plain file names.
 
 The check cannot hang the server or fail loudly. It uses the parser's own diagnostics (not a full compile, whose cost grew with the square of a long expression: one 120 KB line of `1+1+...` once took 49 s), refuses a tree that is too big or too deep before walking it, caps the findings it lists (the verdict is never cut), and turns any failure inside it into one error diagnostic. A script of 190 KB of ordinary code is checked in well under a second. A **Git import** adds a budget of 8 MB of script text per import (files beyond it are listed as left out, with the reason) and gives the server a breath between files; a **backup restore** also yields between hand-written tests.
 

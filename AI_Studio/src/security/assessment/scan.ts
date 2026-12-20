@@ -1,13 +1,15 @@
 /**
  * SCANNING: the same few read-only GETs the platform's security checks make (src/engine/security/specs.ts: the file and folder paths,
- * an ordinary request carrying a made-up Origin, the TLS certificate), all through the scope guard, then the checks' own judging over
- * everything seen (./judge.ts). No payloads, no form submissions, nothing but GET (and one TLS handshake with the site itself).
+ * ordinary requests carrying a made-up Origin and Origin: null, the open-redirect probes of visited addresses, the TLS certificate), all
+ * through the scope guard, then the checks' own judging over everything seen (./judge.ts), plus the saved sign-in's cookie flags. No
+ * payloads, no form submissions, nothing but GET (and one TLS handshake with the site itself).
  */
 import * as tls from "node:tls";
-import { EXPOSED_FILE_GROUPS, LISTING_PATHS, PROBE_ORIGIN, type SecurityCall } from "../../engine/security/checks.js";
+import { EXPOSED_FILE_GROUPS, LISTING_PATHS, PROBE_ORIGIN, redirectProbeUrls, UNSAFE_GET, type SecurityCall } from "../../engine/security/checks.js";
+import type { StorageState } from "../../engine/auth/storage-state.js";
 import type { RawResult } from "../findings/ingest.js";
 import { isExcluded } from "./discover.js";
-import { judgeCookies, judgeCors, judgeDisclosure, judgeExposedFiles, judgeHeaders, judgeTls, type TlsObservation } from "./judge.js";
+import { judgeCookies, judgeCors, judgeDisclosure, judgeExposedFiles, judgeHeaders, judgeRedirects, judgeSavedCookies, judgeSecretsInAddresses, judgeTls, type TlsObservation } from "./judge.js";
 import { RefusedError, RequestCapError, type DiscoveryResult, type Guard, type GuardFetchInit } from "./types.js";
 
 /** One step of the scan, for progress and for the "what was not inspected" list. */
@@ -35,6 +37,8 @@ export interface ScanOptions {
     retries?: number;
     /** For a retest: only these addresses are requested again (the original's open findings). */
     only?: { urls: string[]; categories: string[] };
+    /** The saved sign-in's cookies: the server never sends their Set-Cookie again, so their flags are judged as the browser stored them. */
+    savedCookies?: StorageState["cookies"];
 }
 
 /** Errors worth one more try: the connection dropped or timed out, or the server said it is busy for a moment. */
@@ -142,31 +146,37 @@ export async function scan(guard: Guard, d: DiscoveryResult, opts: ScanOptions):
     const wants = (category: string) => !retest || retest.categories.includes(category);
 
     const filePaths = [...EXPOSED_FILE_GROUPS.secrets, ...EXPOSED_FILE_GROUPS.other];
+    // The app's own API calls, and those to a separate API host ("GET https://api.host/x"): the scope guard refuses hosts out of scope.
     const apiGets = [
         ...new Set(
             d.apiCalls
-                .filter((k) => k.startsWith("GET /") && !k.includes("{"))
-                .map((k) => k.slice(4))
+                .filter((k) => /^GET (?:\/|https?:\/\/)/.test(k) && !k.includes("{"))
+                .map((k) => (k.startsWith("GET /") ? origin + k.slice(4) : k.slice(4)))
                 .slice(0, 3),
         ),
     ];
     // The work list: [label, url, init, kind]. A retest asks only for the addresses its findings were seen on.
-    type Kind = "file" | "listing" | "cors" | "page";
+    type Kind = "file" | "listing" | "cors" | "page" | "redirect";
     const work: Array<{ label: string; url: string; init: GuardFetchInit; kind: Kind }> = [];
+    const corsWork = (url: string, label: string) =>
+        [PROBE_ORIGIN, "null"].map((o) => ({ label, url, init: { headers: { Origin: o }, maxBytes: 4096 }, kind: "cors" as const }));
     if (retest) {
         for (const url of retest.urls) {
             const path = new URL(url).pathname;
             if ((filePaths as readonly string[]).some((p) => p.toLowerCase() === path.toLowerCase())) work.push({ label: `Re-checking ${path}`, url, init: { headers: { Range: "bytes=0-4095" }, maxBytes: 4096 }, kind: "file" });
             else work.push({ label: `Re-checking ${path}`, url, init: { maxBytes: 64_000 }, kind: "page" });
-            if (wants("cors")) work.push({ label: `Re-checking cross-origin answers of ${path}`, url, init: { headers: { Origin: PROBE_ORIGIN }, maxBytes: 4096 }, kind: "cors" });
+            if (wants("cors")) work.push(...corsWork(url, `Re-checking cross-origin answers of ${path}`));
         }
     } else {
         for (const p of filePaths) work.push({ label: `Checking that ${p} cannot be downloaded`, url: origin + p, init: { headers: { Range: "bytes=0-4095" }, maxBytes: 4096 }, kind: "file" });
         for (const p of LISTING_PATHS) work.push({ label: `Checking ${p} for a file listing`, url: origin + p, init: { maxBytes: 64_000 }, kind: "listing" });
-        for (const p of [new URL(home).pathname, ...apiGets]) work.push({ label: `Checking cross-origin answers of ${p}`, url: origin + p, init: { headers: { Origin: PROBE_ORIGIN }, maxBytes: 4096 }, kind: "cors" });
+        for (const url of [origin + new URL(home).pathname, ...apiGets]) work.push(...corsWork(url, `Checking cross-origin answers of ${url.startsWith(origin + "/") ? url.slice(origin.length) : url}`));
+        // Addresses the pages were opened at, their "where to go next" parameter set to an outside address; the 3xx is judged, never followed.
+        const visited = [...d.pages.map((p) => p.url), ...d.documents.map((c) => c.url)].filter((u) => !UNSAFE_GET.test(u));
+        for (const url of redirectProbeUrls(visited, origin)) work.push({ label: `Checking ${new URL(url).pathname} for an open redirect`, url, init: { redirect: "manual", maxBytes: 4096 }, kind: "redirect" });
     }
 
-    const got: Record<Kind, SecurityCall[]> = { file: [], listing: [], cors: [], page: [] };
+    const got: Record<Kind, SecurityCall[]> = { file: [], listing: [], cors: [], page: [], redirect: [] };
     const skipped: string[] = [];
     const total = work.length + 2;
     for (let i = 0; i < work.length; i++) {
@@ -212,10 +222,13 @@ export async function scan(guard: Guard, d: DiscoveryResult, opts: ScanOptions):
     const everything = retest ? [...got.page, ...got.file, ...got.cors] : [...d.documents, ...d.apiAnswers, ...got.listing, ...got.cors];
     const results: RawResult[] = [];
     if (wants("headers")) results.push(...(await judgeHeaders(pages)));
-    if (wants("cookies")) results.push(...(await judgeCookies(everything)));
+    if (wants("cookies")) results.push(...(await judgeCookies(everything)), ...(await judgeSavedCookies(opts.savedCookies ?? [], home)));
     if (wants("cors")) results.push(...(await judgeCors(got.cors)));
+    results.push(...(await judgeRedirects(got.redirect)));
     if (wants("exposed-files")) results.push(...(await judgeExposedFiles(got.file)));
     if (wants("information-disclosure")) results.push(...(await judgeDisclosure(retest ? got.page : [...d.documents, ...d.apiAnswers, ...got.listing])));
     if (tlsObs) results.push(...judgeTls(tlsObs));
+    // Judged from what discovery saw; a retest does not look at the pages again (and leaves these findings open).
+    if (!retest) results.push(...judgeSecretsInAddresses(d));
     return { results, outcomes, requested, capReached };
 }

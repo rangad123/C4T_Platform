@@ -1,5 +1,5 @@
 /**
- * Round 51: an exploration job runs on the runner of the person who started it (docs/features/runners/explore-on-runner.md).
+ * An exploration job runs on the runner of the person who started it (docs/features/runners/explore-on-runner.md).
  *
  * The dispatch worker still looks after the job (runJobAs in job-runner.ts: lease, cancel, time limit, final status). In runners mode it hands the
  * engine's `runGeneration` to that person's runner as one `explore` task and waits for it, like a run waits for its scripts (agent-services.ts
@@ -31,11 +31,10 @@ export const isExploreAdapter = (adapterId: string): boolean => adapterId === EX
 
 export const exploreNeedsUpdate = (runner: string): string => `Your runner “${runner}” is too old to explore an application. Update your runner in Settings, Your runner, then try again.`;
 export const EXPLORE_RUNNER_GONE = "Your runner stopped answering while it explored, so the exploration ended. Its browser went with it, so the work is not moved to another computer. Start the exploration again.";
-export const EXPLORE_PLATFORM_RESTART = "The platform restarted while your runner explored, so the exploration ended. Start it again.";
 export const EXPLORE_NO_SUMMARY = "Your runner finished the exploration but did not say what it found. Update your runner in Settings, Your runner, then try again.";
 /**
- * Round 52: the job kinds that run on a runner as an explore task. "generate" is an exploration; the others need `exploreModes`: "plain" and
- * "agent" (builder A), "mobile" (an exploration of a phone app, on the phone attached to the runner) and "assessment" (a security assessment,
+ * The job kinds that run on a runner as an explore task. "generate" is an exploration; the others need `exploreModes`: "plain" and
+ * "agent", "mobile" (an exploration of a phone app, on the phone attached to the runner) and "assessment" (a security assessment,
  * src/security/assessment/on-runner.ts: its task has no job).
  */
 export type ExploreMode = "generate" | "plain" | "agent" | "mobile" | "assessment";
@@ -54,7 +53,7 @@ export const modeNeedsUpdate = (runner: string, mode: Exclude<ExploreMode, "gene
  */
 export const continueNeedsUpdate = (runner: string): string => `Your runner “${runner}” is too old to continue an exploration; download the runner again, or choose Start over.`;
 
-/** Why this computer cannot do this kind of job (its runner program is older than round 51, or round 52 for the other modes), or undefined. */
+/** Why this computer cannot do this kind of job (its runner program is too old for it), or undefined. */
 export function exploreProblem(agent: { name: string; capabilities: { explore?: boolean; exploreModes?: string[] } }, mode: ExploreMode = "generate"): string | undefined {
     if (agent.capabilities.explore !== true) return mode === "generate" ? exploreNeedsUpdate(agent.name) : modeNeedsUpdate(agent.name, mode);
     if (mode === "generate" || agent.capabilities.exploreModes?.includes(mode)) return undefined;
@@ -73,11 +72,12 @@ export const continuesStopped = (options: { resumeFrom?: string; carryFrom?: str
  * "Explore by objectives" switch is on (Settings → General; never saved means on, agent-inputs-store.ts); every level is Thorough or
  * above (engine/levels.ts). Data-changing operators need the server setting EXPLORE_DATA_OPERATORS=true as well (Decision 6; the engine
  * also needs the run's data-changes setting and reads no environment itself). A check agent's run (Agent Workspace D1: accessibility,
- * security, UX...) runs its own checks only: pursuing objectives writes functional tests, so it never explores by objectives.
+ * security, UX...) runs its own checks only: pursuing objectives writes functional tests, so it never explores by objectives. Nor does a
+ * plan-only run, which creates nothing until the person picks, unless it is Test Case Generation's (owner decision 28, 2026-12-18).
  */
-export function objectivesOf(project: { testingModes: readonly string[]; exploreByObjectives?: boolean }, dataOperatorsAllowed: boolean, run: { agentId?: string } = {}): { objectives?: true; dataOperators?: true } {
+export function objectivesOf(project: { testingModes: readonly string[]; exploreByObjectives?: boolean }, dataOperatorsAllowed: boolean, run: { agentId?: string; planOnly?: boolean } = {}): { objectives?: true; dataOperators?: true } {
     if (!project.testingModes.includes("agent") || project.exploreByObjectives === false) return {};
-    if (run.agentId && run.agentId !== "test-generation") return {};
+    if (run.agentId ? run.agentId !== "test-generation" : run.planOnly) return {};
     return { objectives: true, ...(dataOperatorsAllowed ? { dataOperators: true } : {}) };
 }
 

@@ -3,7 +3,8 @@
  * real discovery of a local site -> a scripted model double (never a real model). Page health checks are on in every case, so the job
  * would otherwise still create tests and end with them.
  *   - an AI model is set up and the reading call fails: the job is FAILED with one sentence naming the cause, and no test is created;
- *   - no AI model is set up (or no key): the job ends as before, with its checks;
+ *   - no AI model is set up: a run that needs the AI (the UX agent with screen review) does not start, and its checks before the run
+ *     say the server has no AI key (r4-walk-1); nothing is created;
  *   - a rule-based agent (Accessibility) asks for no reading at all and runs its checks, also when its starter's AI key cannot be used.
  * Fixture site: port 9831 (tests/fixtures/memory-site.ts). Run under the browser lock:
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/platform/runs/reading-fails.test.ts
@@ -13,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
+import { isPreflightBlocked } from "../../../src/engine/preflight/types.js";
 import { unavailableLlmClient, type LlmClient } from "../../../src/engine/llm/provider.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
@@ -81,10 +83,11 @@ const call = async (method: "GET" | "POST", url: string, payload?: unknown) => {
 /** One exploration of the site by a project tested by the AI agent. */
 async function explore(name: string, agent = "ux") {
     // Not a Test Case Generation project: that one explores plan-only and makes no checks (tests/platform/agents/case-agent-plan-only.test.ts).
+    // The UX agent with AI screen review asked for: without it its checks are rules and it reads nothing with AI (bench-practice-11).
     const made = await call("POST", "/api/projects", { name, platforms: ["web"], testingModes: ["agent"], agents: [agent] });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     readingCalls = 0;
-    const queued = await call("POST", `/api/projects/${made.body.id}/test-generation`, { url: URL, targets: ["web"], maxPages: 10, ...(agent === "ux" ? { healthChecks: true } : {}), inputChecks: false });
+    const queued = await call("POST", `/api/projects/${made.body.id}/test-generation`, { url: URL, targets: ["web"], maxPages: 10, ...(agent === "ux" ? { healthChecks: true, visionChecks: true } : {}), inputChecks: false });
     expect(queued.status, JSON.stringify(queued.body)).toBe(202);
     let job: { status: string; error?: string | null; counters?: { llmInputTokens?: number } } | undefined;
     for (let i = 0; i < 480; i++) {
@@ -140,10 +143,12 @@ describe("a failed AI reading of the application", () => {
         expect([kept.siteType, kept.journeys.map((j) => j.name)]).toEqual(["shop", ["Browse the shop"]]);
     }, 300_000);
 
-    it("with no AI model set up, ends as before with its checks", async () => {
+    it("with no AI model set up, a run that needs the AI does not start, and says why", async () => {
         client = unavailableLlmClient("No AI model is set up for this platform.");
         const r = await explore("No AI");
-        expect(["COMPLETED", "PARTIALLY_COMPLETED"]).toContain(r.job.status);
-        expect(r.tests).toBeGreaterThan(0);
+        expect(r.job.status).toBe("FAILED");
+        expect(isPreflightBlocked(r.job.error), String(r.job.error)).toBe(true);
+        expect(r.job.error).toContain("This server has no AI key of its own.");
+        expect(r.tests).toBe(0);
     }, 300_000);
 });

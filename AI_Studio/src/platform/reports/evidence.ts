@@ -6,7 +6,7 @@
  */
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
-import { CandidateFindingStore, type CandidateFindingRecord } from "../findings/candidate-finding-store.js";
+import type { CandidateFindingRecord } from "../findings/candidate-finding-store.js";
 import type { AgentId } from "../testing-agents/agents.js";
 import type { AgentReport, Claim, EvidenceKind, EvidenceRef } from "./agent-report.js";
 
@@ -92,11 +92,6 @@ export async function artifactsOfRun(p: Pick<Platform, "sql">, testId: string, j
         ...(kinds ?? []),
     );
     return rows.map(toArtifact);
-}
-
-/** The test's newest candidate finding this run saw (its first or last run), or undefined. */
-export async function findingOfRun(p: Pick<Platform, "sql">, projectId: string, testId: string, jobId: string): Promise<CandidateFindingRecord | undefined> {
-    return (await new CandidateFindingStore(p.sql).ofTests(projectId, [testId], jobId))[0];
 }
 
 /** The references a report of `agentId` over `runIds` may cite. The caller passes only that agent's runs (agent-workspace.ts jobBelongsTo). */

@@ -47,6 +47,27 @@ describe("cleanAuthoringPlan", () => {
     });
 });
 
+describe("cleanAuthoringPlan: seeded records named by number (r4-bps-2, bench L S-005/S-006)", () => {
+    const startingIds = new Set(["/1001", "/1002", "/1004", "/12"]);
+
+    it("a scenario about the project login's own orders is written on the shared account", () => {
+        for (const s of [
+            scenario({ title: "Shipped order 1002 hides the cancel button", description: "The order page of a shipped order offers no cancel", expectedResults: ["Status: Shipped", "No Cancel order button"] }),
+            scenario({ title: "Delivered order 1001 shows no cancel button", description: "Open /orders/1001", expectedResults: ["No Cancel order button"] }),
+            scenario({ title: "Order #1004 can be cancelled", description: "A paid order offers cancel", expectedResults: ["A Cancel order button"] }),
+        ]) {
+            const p = cleanAuthoringPlan({ ...base, scenario: s, startingIds });
+            expect(p, s.title).toMatchObject({ register: false, clean: false });
+            expect((p as { why: string }).why).toMatch(/starting data/);
+        }
+    });
+
+    it("a product number, a price or a new order's number is no starting record of the account", () => {
+        const s = scenario({ title: "Place an order for product 12", description: "Add /products/12 twice and check out", expectedResults: ["Order 1009 is listed", "The total is $1,137.14"] });
+        expect(cleanAuthoringPlan({ ...base, scenario: s, startingIds })).toEqual({ register: true, signupPath: "/register" });
+    });
+});
+
 describe("freshAccountScenario", () => {
     it("says the account starts empty, and a total needs two or more lines the test adds", () => {
         const s = freshAccountScenario(scenario({ preconditions: ["Signed in"] }));

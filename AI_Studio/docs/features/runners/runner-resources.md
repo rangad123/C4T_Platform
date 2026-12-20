@@ -9,7 +9,7 @@ Node cannot put a process in a cgroup (Linux) or a job object (Windows) without 
 
 ### What changed for existing runners
 
-Both limits are new in round 40 and are on by default, so a runner that updates behaves differently from before:
+Both limits are on by default. What they change:
 
 - **Below-normal priority reaches more than the browsers.** Everything the task's process starts inherits it: the test runner, its workers, the browsers, and also an Android emulator and the adb server when a phone run starts them, and the iOS tools a run calls (this was not checked on a Mac). An emulator the runner keeps running between runs, and an adb server started during a run, stay at below-normal priority for later runs too. On a busy computer this can make phone runs slower. Set `AITP_AGENT_TEST_PRIORITY=normal` to go back to the old behaviour.
 - **2048 MB is a new heap limit.** Before, the test processes had Node's own limit, which on a computer with plenty of memory is larger than 2048 MB. A suite that needed more heap than that (very large data sets held in memory, many workers' worth of results in one process) now stops with Node's out-of-memory error. Raise `AITP_AGENT_TEST_HEAP_MB`, or set it to `0` for Node's own limit.
@@ -20,7 +20,7 @@ Both limits are new in round 40 and are on by default, so a runner that updates 
 ## Disk use on the runner
 
 - **Task folders** (`<work folder>/tasks/<task>`) are removed when the task ends. All of them are removed when the runner starts, so a crash leaves nothing behind for long. Playwright's own temporary browser profiles are written to the system's temporary folder. A browser that is killed (on stop or a time-out) can leave one there; the runner does not delete them, because they cannot be told apart from other programs' files.
-- **File cache** (`<work folder>/cache`): baselines and app files, capped by `--cache-mb` (default 2048), least recently used first. Since this round the cap is also applied when the runner starts. Half-finished downloads are removed at start.
+- **File cache** (`<work folder>/cache`): baselines and app files, capped by `--cache-mb` (default 2048), least recently used first. The cap is also applied when the runner starts. Half-finished downloads are removed at start.
 - **Outbox** (`<work folder>/outbox`): one small result per task. Each is removed once the platform answers, and dropped after a day.
 
 ## On the platform

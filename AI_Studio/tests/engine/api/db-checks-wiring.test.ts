@@ -14,7 +14,7 @@
  * Ports 9611-9614. Run under the browser lock:
  *   node scripts/with-lock.mjs browser -- npx vitest run tests/engine/api/db-checks-wiring.test.ts
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { parseOpenApi } from "../../../src/engine/api/openapi.js";
 import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
@@ -183,7 +183,8 @@ describe("the stored-data seeds through the generated database checks", () => {
         // The stored-row check of the second order comes before the list check, so it passed.
         const steps = specs.orders!.steps;
         const stored = steps.findIndex((s) => s.action === "assertResponse" && s.check === "dbCheck" && s.name === "exists orders where id = '{{orderId2}}'");
-        const list = steps.findIndex((s) => s.action === "assertResponse" && s.check === "relation");
+        // The list check, not the emptied-cart check after the first order (round 4, r4-plan).
+        const list = steps.findIndex((s) => s.action === "assertResponse" && s.check === "relation" && String(s.expression).startsWith("contains("));
         expect(stored).toBeGreaterThan(-1);
         expect(stored).toBeLessThan(list);
     }, 300_000);

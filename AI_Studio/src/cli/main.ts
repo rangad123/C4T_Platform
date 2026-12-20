@@ -19,8 +19,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         }
         return parsed.command === "run" ? await runCommand(parsed.args, io) : await exportCommand(parsed.args, io);
     } catch (e) {
-        if (e instanceof UsageError) io.err(`ai-test: ${e.message}`);
-        else if (e instanceof InfraError) io.err(`ai-test: ${e.message}`);
+        if (e instanceof UsageError || e instanceof InfraError) io.err(`ai-test: ${e.message}`);
         else io.err(`ai-test: unexpected error: ${e instanceof Error ? e.message : String(e)}`);
         return EXIT.ERROR;
     }

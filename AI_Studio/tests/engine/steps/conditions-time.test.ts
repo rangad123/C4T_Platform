@@ -4,7 +4,8 @@
  *  - dark mode, another locale and time zone, and JavaScript off run as variants (and show they really applied);
  *  - an offline step in the middle of a form shows the app's offline message (script and live interpreter);
  *  - a sign-in kept in IndexedDB and sessionStorage is captured and survives into a run;
- *  - a saved sign-in that has run out is renewed once for the whole run;
+ *  - a saved sign-in that has run out is renewed once for the whole run; one that runs out mid-run labels the failed tests and is renewed
+ *    after the second in a row;
  *  - the WebSocket the app opens is recorded, and the socket and offline faults are caught by a test that checks the live data.
  * Run under the shared browser lock.
  */
@@ -17,12 +18,14 @@ import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { SignInCapture } from "../../../src/engine/auth/capture.js";
+import { savedSignInRanOutIn } from "../../../src/engine/auth/captcha-run.js";
 import { RENEWED_LINE } from "../../../src/engine/auth/run-session.js";
 import { NetworkInterceptor } from "../../../src/engine/discovery/network.js";
 import { renderWithAdapter } from "../../../src/engine/frameworks/index.js";
 import { classifyFaultRun } from "../../../src/engine/mutation/faults.js";
 import { TestSpecSchema, type TestSpec } from "../../../src/engine/spec/schema.js";
 import { runScripts, type RunEnv, type ScriptInput } from "../../../src/engine/validation/runner.js";
+import { classifyFailedRun } from "../../../src/engine/validation/validator.js";
 import { runVariantChecks, type VariantRecord } from "../../../src/engine/validation/variants.js";
 import { executeStep, runtimeData } from "../../../src/engine/web/interpreter.js";
 import { socketFaultScript } from "../../../src/engine/web/socket-faults.js";
@@ -33,6 +36,8 @@ const page = (title: string, body: string) => `<!doctype html><html lang="en"><h
 
 let logins = 0;
 const fresh = new Set<string>();
+/** Sessions that run out: how many more account pages each may open. */
+const short = new Map<string, number>();
 const readBody = (req: http.IncomingMessage) => new Promise<URLSearchParams>((r) => {
     let b = "";
     req.on("data", (d) => (b += d));
@@ -87,7 +92,9 @@ const server = http.createServer(async (req, res) => {
             return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/login"><label for="u">Username</label><input id="u" name="username"><label for="p">Password</label><input id="p" name="password" type="password"><button>Sign in</button></form>`));
         case "/account": {
             const sid = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
-            return fresh.has(sid) ? html(page("Account", "<h1>Your account</h1>")) : html("", 302, { location: "/login" });
+            const left = short.get(sid) ?? 0;
+            if (left > 0) short.set(sid, left - 1);
+            return fresh.has(sid) || left > 0 ? html(page("Account", "<h1>Your account</h1>")) : html("", 302, { location: "/login" });
         }
         case "/live":
             return html(page("Live", `<h1>Prices</h1><p id="p">Waiting</p><script>
@@ -253,6 +260,25 @@ describe("sign-ins beyond cookies", () => {
         const without = await runScripts(scratch, [script(a, { session: true })], { ...env, storageState: JSON.stringify(stale) }, { workers: 1 });
         expect(without[0]!.status).toBe("failed");
         expect(logins).toBe(1);
+    }, 180_000);
+
+    it("a saved sign-in that runs out mid-run: the failed tests say so, and the second in a row signs in again for the tests after it", async () => {
+        // Owner decision 39 (r4-signin-8). Good for two account pages: the run's check before the tests, and the first test.
+        short.set("short-session-1", 2);
+        const state = { cookies: [{ name: "sid", value: "short-session-1", domain: "127.0.0.1", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" as const }], origins: [], checkUrl: `${BASE}/account` };
+        const tests = ["WEB-161", "WEB-162", "WEB-163", "WEB-164"].map((testId) => spec({ testId, steps: [{ action: "navigate", url: "/account" }, { action: "assert", check: "visible", locator: { by: "role", role: "heading", value: "Your account" } }] }));
+        logins = 0;
+        const runs = await runScripts(scratch, tests.map((t) => script(t, { session: true })), { ...env, credentials: { username: "ada", password: "pw-secret-1" }, storageState: JSON.stringify(state) }, { workers: 1 });
+        const by = (i: number) => runs.find((r) => r.testId === tests[i]!.testId)!;
+        expect(by(0).status, by(0).error).toBe("passed");
+        for (const i of [1, 2]) {
+            expect(by(i).status).toBe("failed");
+            expect(savedSignInRanOutIn(tests[i]!, by(i))).toMatch(/^The saved sign-in ran out during the run: .*\(\/login\)/);
+            expect(classifyFailedRun(tests[i]!, by(i))?.status).toBe("FAILED_VALIDATION");
+        }
+        // Signed in again once, after the second test in a row: the last test starts signed in.
+        expect(logins).toBe(1);
+        expect(by(3).status, by(3).error).toBe("passed");
     }, 180_000);
 });
 

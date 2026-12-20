@@ -5,9 +5,9 @@
  * it is trimmed, stripped of control characters and length-capped here, and escaped again wherever it is shown.
  */
 import { z } from "zod";
-import { CASE_DATA_KINDS, MAX_CASE_DATA, type CaseData } from "../spec/schema.js";
+import { CASE_DATA_KINDS, MAX_CASE_DATA, PRIORITIES, type CaseData } from "../spec/schema.js";
 
-export const PRIORITIES = ["critical", "high", "medium", "low"] as const;
+export { PRIORITIES };
 export type CasePriority = (typeof PRIORITIES)[number];
 /** Whether a written case can be checked by a tool (a test script can be made from it) or needs a person. */
 export const CASE_AUTOMATION = ["automated", "manual"] as const;
@@ -48,7 +48,6 @@ export const ManualStepSchema = z.object({
     action: text(MAX_STEP_TEXT, "A step’s action"),
     expected: optionalText(MAX_STEP_TEXT, "A step’s expected result").default(""),
 });
-export type ManualStep = z.infer<typeof ManualStepSchema>;
 
 /** A case's test data as stored (migration slot 87) and backed up; caseDataOf reads it back leniently. */
 export const CaseTestDataSchema = z
@@ -126,7 +125,6 @@ export const ResultInputSchema = z.object({
     note: optionalText(MAX_NOTE, "The note").optional(),
     by: optionalText(MAX_NAME, "The name").optional(),
 });
-export type ResultInput = z.infer<typeof ResultInputSchema>;
 
 /** Rank used to order cases: critical first. */
 export const priorityRank = (p: CasePriority): number => PRIORITIES.indexOf(p);

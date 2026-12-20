@@ -279,11 +279,14 @@ export function startBackupSchedule(job: BackupJob, cadence: BackupCadence, tick
     };
     const timer = cadence.kind === "off" ? undefined : setInterval(() => void tick(), tickMs);
     timer?.unref();
-    if (cadence.kind !== "off") setTimeout(() => void tick(), 5_000).unref();
+    const first = cadence.kind === "off" ? undefined : setTimeout(() => void tick(), 5_000);
+    first?.unref();
     return {
         tick,
         async stop(waitMs = 30_000) {
             if (timer) clearInterval(timer);
+            // The first check too: a schedule stopped in its first 5 s must not start a backup afterwards.
+            if (first) clearTimeout(first);
             if (running) await Promise.race([running, new Promise((r) => setTimeout(r, waitMs).unref())]);
         },
     };

@@ -9,7 +9,6 @@ import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { REPO_ROOT } from "../../../src/config.js";
 import { chooseDevice, exploredOnFromName, ranOnSentence, CHOICE_WORDS, NO_REAL_PHONE, type DeviceFacts } from "../../../src/engine/mobile/device/choose.js";
 import { componentFromDumpsys, componentFromResolve, parseLaunchableActivityNames, resolveLauncher, RESOLVER_ACTIVITY, type LauncherCall } from "../../../src/engine/mobile/device/launcher.js";
 import { preflight, PREFLIGHT_WORDS } from "../../../src/engine/mobile/device/preflight.js";
@@ -19,7 +18,7 @@ import { classifyFailedRun } from "../../../src/engine/validation/validator.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { renderWithAdapter } from "../../../src/engine/frameworks/index.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
-import { LAUNCH_APP_PATCH } from "../../../src/engine/mobile/device/start-script.js";
+import { LAUNCH_APP_PATCH, phoneStartHooks } from "../../../src/engine/mobile/device/start-script.js";
 import { MOBILE_RUN_CONFIG, runTaqwrightCli } from "../../../src/engine/validation/mobile-runner.js";
 import { scratchDir } from "../../helpers/scratch.js";
 
@@ -199,6 +198,10 @@ describe("pre-flight before a phone run", () => {
         expect((await preflight(recorded({ ...fine, "shell dumpsys window": "mDreamingLockscreen=true isKeyguardShowing=true" }), { device: dev, appPackage: PKG })).problem).toBe(PREFLIGHT_WORDS.locked);
         expect((await preflight(recorded({ ...fine, "shell dumpsys battery": "  USB powered: false\n  status: 3\n  level: 6\n" }), { device: dev, appPackage: PKG })).problem).toBe("The phone's battery is at 6% and it is not charging. Charge it, then run the tests again.");
         expect((await preflight(recorded({ ...fine, "shell pm list packages --user 0": "package:com.whatsapp" }), { device: dev, appPackage: PKG })).problem).toMatch(/not installed for the phone's current user \(user 0\)/);
+        // an emulator the platform starts loses a hand-installed app at each run: ask for the .apk instead
+        const onEmulator = (await preflight(recorded({ ...fine, "shell pm list packages --user 0": "package:com.whatsapp" }), { device: phone("emulator-5554", { emulator: true }), appPackage: PKG })).problem;
+        expect(onEmulator).toMatch(/not installed on this emulator\. Upload the app's \.apk/);
+        expect(onEmulator).not.toMatch(/Install it for that user/);
     });
 
     it("wakes a screen that is off once; a screen that stays off is a problem", async () => {
@@ -294,6 +297,34 @@ describe("how a generated phone test starts", () => {
         for (const cap of ['"appium:appActivity": activity', '"appium:appWaitActivity": "*"', '"appium:forceAppLaunch": true', '"appium:noReset": true', '"appium:settings": { waitForIdleTimeout: 100 }', '"appium:disableWindowAnimation": true', '"appium:ignoreUnimportantViews": false'])
             expect(MOBILE_RUN_CONFIG).toContain(cap);
         expect(MOBILE_RUN_CONFIG).toContain('process.env.MOBILE_DEVICE_KIND === "phone" ? "local-device" : "emulator"');
+    });
+
+    it("a permission question still showing is answered as the exploration did: Don't allow, Allow when the app asks the same again (mobile-7)", async () => {
+        // The whole hooks block as the script has it; its test.beforeEach / afterEach registrations go to a stand-in.
+        const js = ts.transpile(phoneStartHooks(), { target: ts.ScriptTarget.ES2022 });
+        const test = { beforeEach: () => undefined, afterEach: () => undefined };
+        const answers = async (permissionAnswer: string, questions: string[]) => {
+            let tick = () => {};
+            const watch = new Function("process", "setInterval", "clearInterval", "test", `${js}\nreturn watchSystemDialogs;`)({ env: { MOBILE_APP_PACKAGE: PKG, MOBILE_PERMISSION_ANSWER: permissionAnswer } }, (f: () => void) => ((tick = f), 1), () => undefined, test);
+            let showing = "";
+            const clicks: string[] = [];
+            const button = (sel: string) => ({ count: async () => (showing ? 1 : 0), nth: () => ({ getText: async () => showing, click: async () => void (clicks.push(sel.includes("deny") ? "Don't allow" : "Allow"), (showing = "")) }) });
+            watch({ raw: { executeScript: async () => (showing ? "com.google.android.permissioncontroller" : PKG) }, getByUiSelector: button });
+            const settle = () => new Promise((r) => setTimeout(r, 5));
+            for (const q of questions) {
+                showing = q;
+                // The first look leaves the question to the test's own permission step; the second answers it.
+                for (let i = 0; i < 2; i++) {
+                    tick();
+                    await settle();
+                }
+            }
+            return clicks;
+        };
+        const location = "Allow Shop to access this device's location?";
+        // What the runner sets (mobile-runner.ts): the exploration's way.
+        expect(await answers("deny", [location, location, "Allow Shop to take pictures and record video?"])).toEqual(["Don't allow", "Allow", "Don't allow"]);
+        expect(await answers("allow", [location, location])).toEqual(["Allow", "Allow"]);
     });
 
     it("the script and the run configuration type-check against Taqwright's real types", () => {

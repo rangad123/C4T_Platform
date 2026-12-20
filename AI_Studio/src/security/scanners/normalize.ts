@@ -227,7 +227,4 @@ export function dedupeFindings(findings: readonly ScannerFinding[]): { findings:
     return { findings: [...byKey.values()], folded, dropped };
 }
 
-/** The most serious severity a run produced, for the one-line summary. */
-export const worstSeverity = (findings: readonly ScannerFinding[]): Severity => findings.reduce<Severity>((worst, f) => (rank(f.severity) > rank(worst) ? f.severity : worst), "info");
-
 export type { Confidence };

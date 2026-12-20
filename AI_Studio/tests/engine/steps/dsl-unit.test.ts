@@ -40,8 +40,8 @@ describe("the grammar follows the schema", () => {
     const ACTIONS = options.map((o) => o.shape.action!.value!);
 
     it("has a phrase for every action of the schema (a new action fails here until the text format covers it)", () => {
-        // 14, plus upload and drag (frames-uploads-popups) and email (hard sign-ins)
-        expect(ACTIONS.length).toBe(22);
+        // 14, plus upload and drag (frames-uploads-popups), email (hard sign-ins), continueAs (workflows-3) and back (owner decision 49)
+        expect(ACTIONS.length).toBe(24);
         for (const a of ACTIONS) expect(PHRASES.some((p) => p.fixed.action === a), `action ${a}`).toBe(true);
     });
 

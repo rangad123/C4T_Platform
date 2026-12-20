@@ -24,7 +24,7 @@ export class OAuth2Error extends Error {
     }
 }
 
-export async function fetchClientCredentialsToken(cfg: OAuth2ClientCredentials, timeoutMs = 15_000): Promise<string> {
+export async function fetchClientCredentialsToken(cfg: OAuth2ClientCredentials): Promise<string> {
     const body = new URLSearchParams({ grant_type: "client_credentials" });
     if (cfg.scope) body.set("scope", cfg.scope);
     if (cfg.audience) body.set("audience", cfg.audience);
@@ -42,7 +42,7 @@ export async function fetchClientCredentialsToken(cfg: OAuth2ClientCredentials, 
     try {
         // Redirects are not followed: a token endpoint that redirects is misconfigured, and following
         // would send the client credentials to wherever it points.
-        res = await fetch(cfg.tokenUrl, { method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+        res = await fetch(cfg.tokenUrl, { method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(15_000) });
     } catch (e) {
         throw new OAuth2Error(`Token request to ${cfg.tokenUrl} failed: ${e instanceof Error ? e.message : String(e)}`);
     }

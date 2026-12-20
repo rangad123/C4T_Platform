@@ -142,6 +142,6 @@ export function MobileTooling() {
     );
 }
 
-// Folders and Profile have their own files (round 34); main.tsx keeps importing them from here.
+// Folders and Profile have their own files; main.tsx imports them from here.
 export { FoldersPage } from "./FoldersPage";
 export { ProfilePage } from "./ProfilePage";

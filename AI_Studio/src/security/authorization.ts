@@ -48,7 +48,7 @@ export function scopeFingerprint(app: ScopeFields): string {
         scope: [...new Set(app.scope.map((s) => s.trim().toLowerCase()).filter(Boolean))].sort(),
         excluded: [...new Set(app.excludedPaths.map((s) => s.trim()).filter(Boolean))].sort(),
         rps: app.maxRequestsPerSecond,
-        // Round 20 (SIGN): the saved sign-in used and the sensitive workflows are part of what was authorized. Only present when set,
+        // The saved sign-in used and the sensitive workflows are part of what was authorized. Only present when set,
         // so the fingerprint of an application without them is exactly what it was (its authorization stays current).
         ...(app.signInAccount ? { signIn: app.signInAccount } : {}),
         ...(app.sensitiveWorkflows?.length
@@ -141,7 +141,7 @@ export function authorizationStatement(
 ): string {
     const scope = app.scope.length ? ` Also in scope: ${app.scope.join(", ")}.` : "";
     const excluded = app.excludedPaths.length ? ` Never requested: ${app.excludedPaths.join(", ")}.` : "";
-    // Round 20 (SIGN): only said when set, so the sentence for an application without them is unchanged.
+    // Only said when set, so the sentence for an application without them is unchanged.
     const sensitive = app.sensitiveWorkflows?.length ? ` Sensitive workflows, never requested: ${app.sensitiveWorkflows.map((w) => `${w.name} (${w.pathPrefixes.join(", ")})`).join("; ")}.` : "";
     const signedIn = app.signInAccount
         ? ` It visits signed in with the saved sign-in of ${signInLabel(app.signInAccount)} (no password is typed and no form is submitted; sign-out links are not followed).`

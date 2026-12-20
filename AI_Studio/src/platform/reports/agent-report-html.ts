@@ -8,10 +8,8 @@
  * Colours and type follow the Crowd4Test tokens (web/src/styles/tokens.css values, copied: the file must stand alone).
  */
 import type { AgentReport, Claim, EvidenceRef, ReportFinding, ReportSection, ReportTable } from "./agent-report.js";
+import { cap, esc, when } from "./writing.js";
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** An anchor id from a section id: letters, digits and dashes only. */
 const anchor = (id: string) => `s-${id.replace(/[^a-zA-Z0-9-]+/g, "-")}`;
 
@@ -44,7 +42,6 @@ export interface AgentReportHtmlOptions {
 }
 
 export function renderAgentReportHtml(r: AgentReport, opts: AgentReportHtmlOptions = {}): string {
-    const ev = new Map(r.evidence.map((e) => [e.id, e]));
     const runNo = new Map(r.scope.runs.map((x) => [x.jobId, x.number]));
     // Evidence is numbered in the order it is listed; a claim cites [E3].
     const evNo = new Map(r.evidence.map((e, i) => [e.id, i + 1]));

@@ -23,25 +23,25 @@ describe("generation rules", () => {
     ];
     const names = (specs: ReturnType<typeof generateApiAccessSpecs>) => specs.map((s) => s.title).sort();
 
+    // Audit security-2: an account the survey saw answered 2xx on an endpoint is allowed to call it (no documented evidence says otherwise),
+    // so "user" gets a check only where it was refused; a visitor is asked to be refused everywhere an account can call.
     it("asks every lesser viewer to be refused by each endpoint the most privileged account can call", () => {
         expect(names(generateApiAccessSpecs(rows))).toEqual(
             [
                 "Not signed in: cannot call GET /api/admin/export",
                 "Not signed in: cannot call GET /api/admin/reports",
                 "Not signed in: cannot call GET /api/admin/users",
-                "“user” account: cannot call GET /api/admin/export",
-                "“user” account: cannot call GET /api/admin/reports",
                 "“user” account: cannot call GET /api/admin/users",
             ].sort(),
         );
     });
 
     it("renders one GET with the account's token (never the default credential) and a refusal check", () => {
-        const spec = generateApiAccessSpecs(rows).find((s) => s.title === "“user” account: cannot call GET /api/admin/reports")!;
+        const spec = generateApiAccessSpecs(rows).find((s) => s.title === "“user” account: cannot call GET /api/admin/users")!;
         expect(spec).toMatchObject({ kind: "api", type: "security", category: "Access control", priority: "high", source: { origin: "access-check" } });
-        expect(spec.steps[0]).toMatchObject({ action: "request", method: "GET", path: "/api/admin/reports", auth: "none", headers: { Authorization: "Bearer {{credentials.user.apiToken}}" } });
+        expect(spec.steps[0]).toMatchObject({ action: "request", method: "GET", path: "/api/admin/users", auth: "none", headers: { Authorization: "Bearer {{credentials.user.apiToken}}" } });
         expect(spec.steps[1]).toMatchObject({ action: "assertResponse", check: "statusDenied" });
-        expect(JSON.parse(String((spec.steps[1] as { expected: string }).expected))).toEqual({ as: "user", path: "/api/admin/reports", by: "admin", sev: "high" });
+        expect(JSON.parse(String((spec.steps[1] as { expected: string }).expected))).toEqual({ as: "user", path: "/api/admin/users", by: "admin", sev: "high" });
         const anon = generateApiAccessSpecs(rows).find((s) => s.title.startsWith("Not signed in"))!;
         expect((anon.steps[0] as { headers?: unknown }).headers).toBeUndefined();
     });
@@ -109,7 +109,7 @@ const api = http.createServer((req, res) => {
     const send = (status: number, body: unknown = { ok: true }) => (res.writeHead(status, { "content-type": "application/json" }), res.end(JSON.stringify(body)));
     if (p === "/openapi.json") return send(200, OPENAPI);
     if (p === "/api/admin/users") return who === "admin" ? send(200) : who === "user" ? send(403) : send(401); // properly protected
-    if (p === "/api/admin/reports") return who === "anonymous" ? send(401) : send(200); // BROKEN: any signed-in user
+    if (p === "/api/admin/reports") return who === "anonymous" ? send(401) : send(200); // any signed-in user: theirs to call (security-2)
     if (p === "/api/admin/export") return send(200); // BROKEN: open to everyone
     if (p === "/api/profile") return who === "anonymous" ? send(401) : send(200); // ordinary: not probed
     send(404);
@@ -145,7 +145,7 @@ describe("on a real API with user and admin tokens", () => {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    it("flags the open and the over-permissive endpoints and passes the protected one", async () => {
+    it("flags the open endpoint and passes the protected ones; one every account was answered is theirs to call (security-2)", async () => {
         projectId = (await call("POST", "/api/projects", { name: "API access" })).body.id as string;
         const saved = await call("PUT", `/api/projects/${projectId}/roles`, { roles: [{ name: "user", username: "u", password: "p", apiToken: "tok-user" }, { name: "admin", username: "a", password: "q", apiToken: "tok-admin" }] });
         expect(saved.body.roles).toEqual([
@@ -165,21 +165,18 @@ describe("on a real API with user and admin tokens", () => {
                 "Not signed in: cannot call GET /api/admin/export",
                 "Not signed in: cannot call GET /api/admin/reports",
                 "Not signed in: cannot call GET /api/admin/users",
-                "“user” account: cannot call GET /api/admin/export",
-                "“user” account: cannot call GET /api/admin/reports",
                 "“user” account: cannot call GET /api/admin/users",
             ].sort(),
         );
         const open = Object.entries(access).filter(([, t]) => t.validationStatus === "NEEDS_REVIEW").map(([title]) => title).sort();
-        expect(open).toEqual(["Not signed in: cannot call GET /api/admin/export", "“user” account: cannot call GET /api/admin/export", "“user” account: cannot call GET /api/admin/reports"].sort());
+        expect(open).toEqual(["Not signed in: cannot call GET /api/admin/export"]);
         for (const [title, t] of Object.entries(access)) if (!open.includes(title)) expect(t.validationStatus, `${title}: ${t.validationReason}`).toBe("VALIDATED");
 
-        const reports = access["“user” account: cannot call GET /api/admin/reports"]!;
-        expect(reports.validationReason).toContain("Access control check failed: 1 endpoint may be open to someone who should not call it");
-        expect(reports.validationReason).toContain("- [high] A caller with the “user” account’s token can call GET /api/admin/reports (HTTP 200). It is normally reached only by “admin”");
-        expect(reports.validationReason).toContain("possible broken access control");
-        expect(reports.severity!.severity).toBe("high");
-        expect(access["Not signed in: cannot call GET /api/admin/export"]!.validationReason).toContain("A caller without credentials can call GET /api/admin/export (HTTP 200)");
+        const exported = access["Not signed in: cannot call GET /api/admin/export"]!;
+        expect(exported.validationReason).toContain("Access control check failed: 1 endpoint may be open to someone who should not call it");
+        expect(exported.validationReason).toContain("- [high] A caller without credentials can call GET /api/admin/export (HTTP 200). It is normally reached only by “admin”");
+        expect(exported.validationReason).toContain("possible broken access control");
+        expect(exported.severity!.severity).toBe("high");
     }, 480_000);
 
     it("only ever sent GET requests, and never probed the ordinary endpoint with the accounts' tokens", () => {
@@ -188,7 +185,7 @@ describe("on a real API with user and admin tokens", () => {
     });
 
     it("keeps tokens out of scripts, specs and every API answer, and uses them from the environment", async () => {
-        const t = access["“user” account: cannot call GET /api/admin/reports"]!;
+        const t = access["“user” account: cannot call GET /api/admin/users"]!;
         const detail = (await call("GET", `/api/tests/${t.id}`)).body;
         const script = detail.scripts[0].content as string;
         expect(script).toContain("process.env.TEST_USER_API_TOKEN");

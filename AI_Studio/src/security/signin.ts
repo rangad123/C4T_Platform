@@ -1,5 +1,5 @@
 /**
- * Round 20 (SIGN): signed-in assessments. The application names one of the project's saved sign-ins ("main" = the project's own, or a
+ * Signed-in assessments. The application names one of the project's saved sign-ins ("main" = the project's own, or a
  * test account's): the browser storage state a person saved after signing in by hand (src/platform/environments/session-store.ts, hard sign-ins).
  *
  * What this file guarantees:

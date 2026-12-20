@@ -12,8 +12,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { generateA11ySpecs, generateSignedInA11ySpecs } from "../../../src/engine/a11y/specs.js";
-import { generateHealthSpecs } from "../../../src/engine/health/specs.js";
-import { defaultAccount, type SignedInPlan } from "../../../src/engine/identity/signed-in.js";
+import { renderScript } from "../../../src/engine/generators/index.js";
+import { generateHealthSpecs, generateSignedInHealthSpecs } from "../../../src/engine/health/specs.js";
+import { defaultAccount, modelCandidates, needsSignIn, type SignedInPlan } from "../../../src/engine/identity/signed-in.js";
 import { TestSpecSchema, type TestSpec } from "../../../src/engine/spec/schema.js";
 import type { AppModel, PageModel } from "../../../src/engine/understanding/app-model.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
@@ -77,6 +78,42 @@ describe("a run that can sign in", () => {
         const navs = s.steps.filter((x) => x.action === "navigate").map((x) => (x as { url: string }).url);
         expect(navs).toEqual(["/login", "/cart"]);
         expect(s.steps.at(-1)).toMatchObject({ action: "assert", check: "a11y" });
+    });
+});
+
+describe("a run that signs in, and a page with a password form of its own (bench-practice-12)", () => {
+    // The practice store's /account (profile and change of password) is read as a sign-up page; /signup is one.
+    const store = { ...model, pages: [...model.pages, page("/account", "register"), page("/signup", "register")] } as AppModel;
+    const view = (finalPath: string) => ({ status: 200, finalPath, hasPasswordField: true, text: "" });
+    it("/account is a candidate for a signed-in audit, and the visitor's trip to the sign-in page is what counts", () => {
+        expect(modelCandidates(store, "/login").map((k) => k.page.path)).toContain("/account");
+        expect(needsSignIn("/account", "/login", view("/login"), true)).toBe(true);
+        // A sign-up page a visitor opens shows its own password form: that is not a sign-in.
+        expect(needsSignIn("/signup", "/login", view("/signup"), true)).toBe(false);
+    });
+    it("a visitor's audit the run could not reach does not ask for sign-in details the project has", () => {
+        const s = spec(byPath(generateA11ySpecs(model, { maxPages: 10, signsIn: true }), "/cart"), 5);
+        const reason = classifyFailedRun(s, redirected(s))!.reason;
+        expect(reason).toMatch(/^Not checked: needs a sign-in\. Opening \/cart as a visitor led to another page/);
+        expect(reason).not.toContain("Add the project's sign-in details");
+    });
+});
+
+describe("page health in a run that can sign in (r4-bps-9: the full pipeline checked /cart and /orders as a visitor)", () => {
+    it("checks the page signed in, judging only that page (not the sign-in page before it), and leaves it out of the visitor's checks", () => {
+        expect(generateHealthSpecs(model, { maxPages: 10, excludePaths: plan.gated }).some((d) => d.title.includes("(/cart)"))).toBe(false);
+        const s = spec(generateSignedInHealthSpecs(plan)[0], 6);
+        expect(s.title).toBe("Cart page is healthy: no script errors, failed requests or broken links (/cart) (signed in as the default account)");
+        expect(s.tags).toContain("signed-in");
+        expect(s.steps.filter((x) => x.action === "navigate").map((x) => (x as { url: string }).url)).toEqual(["/login", "/cart"]);
+        expect(s.steps.at(-1)).toMatchObject({ action: "assert", check: "pageBasics" });
+        const content = renderScript(s, "playwright", { baseUrl: SITE }).content;
+        expect(content).toContain('healthOnlyPage(health, "/cart");');
+        expect(content.indexOf("healthOnlyPage(health,")).toBeLessThan(content.indexOf('healthAssert(page, health, "noConsoleErrors")'));
+    });
+    it("a visitor's health check the run could not reach does not ask for sign-in details the project has", () => {
+        const s = spec(byPath(generateHealthSpecs(model, { maxPages: 10, signsIn: true }), "/cart"), 7);
+        expect(classifyFailedRun(s, redirected(s))!.reason).not.toContain("Add the project's sign-in details");
     });
 });
 

@@ -433,11 +433,11 @@ describe("the ai-test reports with a quarantined finding", () => {
         addTest(platform, gated, "solid");
         await seedRun(platform, gated, { noisy: "flaky", solid: "pass" });
         await seedRun(platform, gated, { noisy: "flaky", solid: "pass" });
-        await seedRun(platform, gated, { noisy: "review:Something odd happened on the page", solid: "pass" });
+        let last = await seedRun(platform, gated, { noisy: "review:Something odd happened on the page", solid: "pass" });
         await server.listen({ port: HTTP_PORT, host: "127.0.0.1" });
         const client = remoteClient(`http://127.0.0.1:${HTTP_PORT}`, API_KEY);
         const report = async (): Promise<CiReport> => {
-            const tests = await collectTests(client, gated.projectId, { files: false });
+            const tests = await collectTests(client, gated.projectId, { files: false, jobId: last.id });
             return {
                 schemaVersion: REPORT_SCHEMA_VERSION,
                 tool: { name: "ai-test" as const, version: "0.0.0" },
@@ -478,7 +478,7 @@ describe("the ai-test reports with a quarantined finding", () => {
         expect(renderMarkdown(after)).toContain("Quarantined, not counted");
         // a test that is not quarantined still fails the gate next to it
         addTest(platform, gated, "real");
-        await seedRun(platform, gated, { noisy: "fail", solid: "pass", real: "fail" });
+        last = await seedRun(platform, gated, { noisy: "fail", solid: "pass", real: "fail" });
         const mixed = await report();
         expect(mixed.gate.exitCode).toBe(1);
         expect(mixed.summary).toMatchObject({ failedValidation: 1, quarantined: 1 });

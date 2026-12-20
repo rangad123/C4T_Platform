@@ -234,7 +234,7 @@ type StructuralElement = Pick<ScreenElement, "id" | "text" | "desc" | "cls" | "e
     Partial<Pick<ScreenElement, "clickable" | "longClickable" | "scrollable" | "checkable" | "bounds" | "inScroll" | "selected">>;
 
 /** Ids that name a heading: their text is part of what a screen is. */
-const HEADING_ID = /(^|[_.\s-])(title|toolbar|header|heading|action_?bar|app_?bar|top_?bar)([_.\s-]|$)|^(title|toolbar|header|heading)/i;
+export const HEADING_ID = /(^|[_.\s-])(title|toolbar|header|heading|action_?bar|app_?bar|top_?bar)([_.\s-]|$)|^(title|toolbar|header|heading)/i;
 /** A heading without such an id: short text whose bottom edge is in the top part of the screen. */
 const TOP_BAND = 0.16;
 /**

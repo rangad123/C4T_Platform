@@ -181,7 +181,7 @@ export class PlatformClient {
         const said = sentence ? ` The platform said: ${sentence}` : "";
         const retry = Number(res.headers.get("retry-after"));
         const retryAfter = Number.isFinite(retry) && retry > 0 ? Math.min(retry, 120) : undefined;
-        // The credential was retired, replaced by another computer of the same person, or is a team or project credential (round 45): the
+        // The credential was retired, replaced by another computer of the same person, or is a team or project credential: the
         // platform's own sentence says which and what to do, so it is shown as it is. The runner then stops (exit code 3).
         if (res.status === 401 || (res.status === 404 && entry)) return new PlatformError("auth", sentence ? `The platform no longer accepts this runner. ${/[.!?]$/.test(sentence) ? sentence : `${sentence}.`}` : ACCESS_REMOVED, res.status);
         // A protocol refusal comes first: the platform answers it with 409 on hello, and it must end with the protocol exit code (4), not 5.
@@ -360,7 +360,7 @@ export class PlatformClient {
 
     /** A batch of live events (the platform keeps each sequence number once, so a batch may be sent again). */
     /**
-     * Round 51: one call of an exploration on this runner (POST .../explore/llm or .../explore/sink), for the current attempt. The answer is the
+     * One call of an exploration on this runner (POST .../explore/llm or .../explore/sink), for the current attempt. The answer is the
      * platform's JSON as it is (the caller's schema checks it). A refusal (409: the task or attempt is no longer ours) is a "rejected" error.
      */
     async explore(taskId: string, attemptId: string, route: "llm" | "sink" | "frame", body: unknown, signal?: AbortSignal): Promise<unknown> {

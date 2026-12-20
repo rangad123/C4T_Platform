@@ -172,9 +172,10 @@ describe("outputs", () => {
         expect(renderJson(r)).not.toContain(png.toString("base64"));
     });
 
-    it("JUnit marks findings and broken tests as failures and unrun tests as skipped", () => {
+    it("JUnit follows the gate: findings at --fail-on and broken tests fail, a finding below it passes, unrun tests are skipped", () => {
         const xml = renderJunit(r);
-        expect(xml).toContain('tests="5" failures="3" skipped="1"');
+        expect(xml).toContain('tests="5" failures="2" skipped="1"');
+        expect(xml).toContain("<system-out>medium finding below --fail-on high: Server error: GET /api/x returned 500</system-out>");
         expect(xml).toContain('type="application-finding"');
         expect(xml).toContain('type="test-failure"');
         expect(xml).toContain('<skipped message="not executed"/>');

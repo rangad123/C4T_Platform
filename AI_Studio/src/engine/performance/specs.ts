@@ -8,7 +8,8 @@ import { savedSignInTags, signedInBudgets, signedInPageSteps, signedInPreconditi
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
-import { PERFORMANCE_ADVICE, PERFORMANCE_FAILURE_PREFIX, worstPerfTag, type PerfSample } from "./checks.js";
+import { PERFORMANCE_ADVICE, PERFORMANCE_FAILURE_PREFIX, type PerfSample } from "./checks.js";
+import { reasonSeverity, stepFinding } from "../check-finding.js";
 
 export interface PerformanceGenOptions {
     maxPages: number;
@@ -78,31 +79,12 @@ export function generateSignedInPerformanceSpecs(plan: SignedInPlan, opts: { bud
     );
 }
 
-/** The failure text of the page-speed step, minus any call log Playwright appended. */
-function ownMessage(text: string): string | undefined {
-    const at = text.indexOf(PERFORMANCE_FAILURE_PREFIX);
-    if (at < 0) return undefined;
-    const lines = text.slice(at).split("\n");
-    const end = lines.findIndex((l, i) => i > 0 && !l.startsWith("- "));
-    return lines
-        .slice(0, end < 0 ? lines.length : end)
-        .join("\n")
-        .trim();
-}
-
 /**
  * When `run` failed because a budget was exceeded (the failing step is the page-speed assert and its error is the
  * check's own message) return the finding with how to fix it; otherwise undefined — e.g. the page did not load.
  */
 export function performanceFinding(spec: TestSpec, run: ScriptRun): string | undefined {
-    if (run.status !== "failed") return undefined;
-    const isStep = (s: Step | undefined) => s?.action === "assert" && s.check === "pageSpeed";
-    let message: string | undefined;
-    for (const st of run.steps) {
-        if (st.status === "failed" && isStep(spec.steps[st.index])) message = ownMessage(st.error ?? "") ?? message;
-    }
-    if (!message && run.steps.length === 0 && spec.steps.some(isStep)) message = ownMessage(run.error ?? "");
-    return message ? `${message}\nHow to fix: ${adviceFor(message)}`.slice(0, 2500) : undefined;
+    return stepFinding(spec, run, (s) => s?.action === "assert" && s.check === "pageSpeed", PERFORMANCE_FAILURE_PREFIX, adviceFor);
 }
 
 /** The first words of each metric's line in the check's message (checks.ts WORDS). */
@@ -129,8 +111,7 @@ export const isTimingSpec = (spec: Pick<TestSpec, "steps">): boolean =>
 
 /** Worst severity of a page-speed finding reason (undefined if it is not one). */
 export function parsePerformanceReason(reason: string): "high" | "medium" | "low" | undefined {
-    if (!reason.includes(PERFORMANCE_FAILURE_PREFIX)) return undefined;
-    return worstPerfTag(reason.split(/^how to fix:/im)[0] ?? "") ?? "low";
+    return reasonSeverity(reason, PERFORMANCE_FAILURE_PREFIX);
 }
 
 /** Metrics attached to a run ("metrics" attachment), parsed defensively. */

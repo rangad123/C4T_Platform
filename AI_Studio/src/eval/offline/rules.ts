@@ -10,7 +10,8 @@ import { a11yThreshold, formatA11yViolations, type A11yViolationLike } from "../
 import { loadHealthRuntime, type HealthCheck } from "../../engine/health/checks.js";
 import { loadPerfRuntime } from "../../engine/performance/checks.js";
 import { measureStable, type RawIssue } from "../../engine/responsive/detect.js";
-import { evaluateSecurity, loadSecurityRuntime, type SecurityCall, type SecurityCheck } from "../../engine/security/checks.js";
+import { loadSecurityRuntime, type SecurityCall, type SecurityCheck } from "../../engine/security/checks.js";
+import { judgeQuietly } from "../../security/assessment/judge.js";
 
 export const RULE_AGENTS = ["accessibility", "security", "responsive-ui", "ux", "performance"] as const;
 export type RuleAgent = (typeof RULE_AGENTS)[number];
@@ -77,7 +78,8 @@ export async function judge(c: RuleCase): Promise<string | undefined> {
             const lines = loadSecurityRuntime().secCertLines({ cert: c.cert! as never }, c.host!, Date.parse(c.now!), 14);
             return lines.length ? lines.join("\n") : undefined;
         }
-        return evaluateSecurity(c.check as SecurityCheck, c.calls ?? [], c.expected);
+        // A check that could not judge the answer (a redirect, no session cookie) flags nothing, as in the passive assessment.
+        return judgeQuietly(c.check as SecurityCheck, c.calls ?? [], c.expected);
     }
     if (c.agent === "ux") {
         const url = c.url!;

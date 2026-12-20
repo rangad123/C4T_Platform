@@ -129,7 +129,7 @@ export function CollapsedSetting({ title, summary, children, defaultOpen, testId
 }
 
 
-/** Shown on every place of an archived project (round 34): it is read-only until a Project Admin restores it. */
+/** Shown on every place of an archived project: it is read-only until a Project Admin restores it. */
 export function ArchivedNote({ id }: { id: string }) {
     return (
         <div style={{ marginBottom: 16 }} data-testid="archived-note">

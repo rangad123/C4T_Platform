@@ -52,7 +52,6 @@ export function makeIcon() {
                 for (let sy = 0; sy < SS; sy++) {
                     for (let sx = 0; sx < SS; sx++) {
                         const u = (x + (sx + 0.5) / SS) / n, v = (y + (sy + 0.5) / SS) / n;
-                        // rounded square, corner radius 0.22
                         const rad = 0.22;
                         const cx = Math.min(Math.max(u, rad), 1 - rad), cy = Math.min(Math.max(v, rad), 1 - rad);
                         if (Math.hypot(u - cx, v - cy) > rad) continue;

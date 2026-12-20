@@ -113,8 +113,8 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         id: "accessibility",
         name: "Accessibility Testing Agent",
         summary: "Checks key pages and phone screens for problems that stop people using assistive technology.",
-        description: "Runs the axe-core accessibility rules on the key pages it finds: missing labels, low contrast, images without text. It also moves through each page with the Tab key to find keyboard traps. On an Android app it checks each screen it explores for labels and touch target sizes; contrast and text size are not checked on phones.",
-        checks: ["Labels, names and roles of controls", "Colour contrast (web pages)", "Text for images", "Keyboard traps (web pages)", "Phone screens: content labels and touch target sizes"],
+        description: "Runs the axe-core accessibility rules on the key pages it finds, at desktop size and again at a phone's width: missing labels, low contrast, images without text. It also moves through each page with the Tab key to find keyboard traps and focus that cannot be seen. A page reached only through a journey that was validated in the same exploration (a checkout with something in the cart) is checked at the end of that journey. On an Android app it checks each screen it explores for labels and touch target sizes; contrast and text size are not checked on phones.",
+        checks: ["Labels, names and roles of controls", "Colour contrast (web pages)", "Text for images", "Keyboard traps and visible keyboard focus (web pages)", "Phone screens: content labels and touch target sizes"],
         platforms: ["web", "android"],
         needs: [RULES_NEEDS, PHONE_NEEDS, "The checks themselves are rules, not AI judgement."],
         available: true,
@@ -157,7 +157,7 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         id: "responsive-ui",
         name: "Responsive UI Testing Agent",
         summary: "Checks each key page at phone, tablet and desktop sizes for layouts that break, and keeps a picture of each.",
-        description: "Opens each key page at eight screen sizes, from a small phone to a wide desktop, and at the widths where the application's own layout changes. It measures what a visitor would meet: a page that scrolls sideways, content cut off, covered buttons, menus that do not open, dialogs that do not fit. At a phone and a tablet size it presses the menu, dropdowns, dialogs, tabs and form fields. A picture that only looks different is shown as a change to look at, never as a defect.",
+        description: "Opens each key page at eight screen sizes, from a small phone to a wide desktop, and at the widths where the application's own layout changes. It measures what a visitor would meet: a page that scrolls sideways, content cut off, covered buttons, menus that do not open, dialogs that do not fit, script errors that happen only at phone and tablet sizes. At a phone and a tablet size it presses the menu, dropdowns, dialogs, tabs and form fields. A page reached only through a journey validated in the same exploration is measured with the state that journey leaves. A picture that only looks different is shown as a change to look at, never as a defect.",
         checks: ["Sideways scrolling, cut-off content and overlapping controls at each size", "Menus, dropdowns, dialogs, tabs and forms at phone and tablet sizes", "The application's own layout breakpoints", "Visual changes against a saved picture of each key page"],
         platforms: ["web"],
         needs: [RULES_NEEDS, "The browsers you pick, on this server or on a runner."],
@@ -172,7 +172,8 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         description: "Checks the key pages for problems a visitor would notice: errors in the page's scripts, requests that fail, broken links. With AI screen review, a model that can read images looks at each key page and says whether it looks right; its verdict is a judgement, shown as such. It is on at Deep and Everything when your model can read images (screenshots go to your AI provider), and you can turn it on or off for any run.",
         checks: ["Script errors and failed requests on key pages", "Broken links", "AI screen review: on at Deep and Everything when your model can read images, or when you turn it on"],
         platforms: ["web"],
-        needs: [EXPLORE_NEEDS, "AI screen review needs a model that can read images, and each picture is a paid AI call."],
+        // Without AI screen review its checks are rules (rule-based.ts ruleBasedRun, owner 2026-12-18).
+        needs: [RULES_NEEDS, "AI screen review needs an AI model that can read images, and each picture is a paid AI call."],
         available: true,
         turnsOn: ["healthChecks"],
         allows: ["visionChecks"],
@@ -194,7 +195,7 @@ export const TESTING_AGENTS: readonly TestingAgent[] = [
         name: "Test Case Generation Agent",
         // Founder 2026-11-19: one job, one outcome. It writes test cases (plain English, no code) and stops; nothing is run here.
         summary: "Explores the application or reads your requirements, builds a tree of its pages and writes test cases for them.",
-        description: "The AI goes through the application like a visitor, or reads a requirements document you give, and builds a tree of the application's pages. It then writes test cases in plain English for the main journeys through them. The outcome is that tree and its test cases: you can download them and import them into a code project to make test scripts there. Each new exploration adds to the same tree.",
+        description: "The AI goes through the application like a visitor, or reads a requirements document you give, and builds a tree of the application's pages. It then writes test cases in plain English for the main journeys through them. The outcome is that tree and its test cases: you can download them and import them into a code project to make test scripts there. Each new exploration adds to the same tree. With Explore by objectives on (Settings → General), it then tries the rules, workflows and field limits it knows about on the website, one at a time, and says what did not behave as expected.",
         checks: ["The application's pages, as a tree", "Test cases for the main journeys through the application", "Requirements from a document you give", "Android: the app's screens and journeys"],
         platforms: ["web", "android"],
         needs: [EXPLORE_NEEDS, "The address of the application, or the Android app. Test accounts if the journeys need signing in."],
@@ -489,7 +490,7 @@ export async function narrowedByChoice(store: TestingAgentStore, row: Row, optio
     return { options: applyAgentChoice(options, n.asked, chosen), dropped: n.dropped };
 }
 
-// ── one run = one agent (Agent Workspace, owner decision D1) ──
+// ── one run = one agent (Agent Workspace) ──
 export const AGENT_RUNS_NEED_WORKSPACE = "A run belongs to one testing agent only in a project tested by the AI agent alone, with its agents chosen in Settings → General.";
 export const agentNotChosen = (a: TestingAgent) => `The ${a.name} is not one of this project's testing agents. Add it in the project's Settings → General first.`;
 const either = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", the ")} or the ${names.at(-1)}` : names[0]!);
@@ -499,7 +500,7 @@ export const chooseAgentToRun = (agents: readonly AgentId[]) => `Choose which te
  * Whose run this is (D1), for a project with the Agent Workspace: tested by the AI agent alone, with a saved choice. Undefined for every
  * other project (code, mixed, or agent with no choice saved), which runs as before; naming an agent there is refused (400). In a Workspace
  * project the agent must be one of the chosen ones (409). Left out, the run is the only chosen agent's, or Test Case Generation's when it
- * is chosen (owner decision Q6: older callers of such a project, the CLI, MCP and old links, keep getting a test case run); else 400.
+ * is chosen (so older callers of such a project, the CLI, MCP and old links, keep getting a test case run); else 400.
  */
 export async function runAgentOf(store: TestingAgentStore, row: Row, asked: string | undefined): Promise<AgentId | undefined> {
     const modes = projectSetupOf(row).testingModes;
@@ -519,7 +520,10 @@ export async function runAgentOf(store: TestingAgentStore, row: Row, asked: stri
     return a.id;
 }
 
-/** A Test Case Generation run: plan-only, with anything that would create from a plan or run test cases left out (case-agent.ts). */
+/**
+ * A Test Case Generation run: plan-only, with anything that would create from a plan or run test cases left out (case-agent.ts). With the
+ * project's "Explore by objectives" on, the engine explores by objectives after the plan (job-runner.ts objectivesOf, orchestrator.ts 4a2).
+ */
 export function caseRunOptions(options: JobOptions): JobOptions {
     const { runTestCases: _r, fromPlan: _f, carryFrom: _c, excludeIdeas: _e, ...rest } = options;
     return { ...rest, mode: "generate", planOnly: true };

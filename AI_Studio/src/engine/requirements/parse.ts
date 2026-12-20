@@ -1006,13 +1006,7 @@ function mergeNormalised(
         out.push(l);
         used.add(l.id);
     }
-    let seq = 0;
-    for (const r of pending) {
-        let id: string;
-        do id = `R-${String(++seq).padStart(3, "0")}`;
-        while (used.has(id) || known.has(id));
-        r.id = id;
-        used.add(id);
-    }
+    const nextId = idMinter(new Set([...used, ...known]));
+    for (const r of pending) r.id = nextId();
     return { requirements: out, dropped };
 }

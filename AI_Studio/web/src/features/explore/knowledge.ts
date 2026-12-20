@@ -3,8 +3,7 @@
  * "Knowledge and reuse" (GET /api/projects/:id/knowledge, knowledge/project-routes.ts): the answers' shapes and every sentence they are
  * explained with (PHASE_3_DESIGN.md §4). Pure (no React, no network), so each sentence is unit-tested against the fact it needs.
  */
-// lib/format's plural, inline: this module is also read by the server's tests (no extension-less imports there).
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+import { plural } from "../../lib/format.js";
 
 export interface KnowledgePage {
     path: string;

@@ -116,7 +116,9 @@ describe("the Objects tab", () => {
         await again.getByLabel("Test id", { exact: true }).fill("pay");
         await again.getByRole("button", { name: "Add element" }).click();
         await pwExpect(again.getByText(/already has an element called/)).toBeVisible();
+        // Escape after typing asks first (owner decision 36), and Discard closes both.
         await page.keyboard.press("Escape");
+        await page.getByRole("dialog", { name: "Discard what you typed?" }).getByRole("button", { name: "Discard" }).click();
         await pwExpect(page.getByRole("dialog")).toHaveCount(0);
     });
 

@@ -111,7 +111,7 @@ export function WriteTestDialog({ projectId, rewrite, busy, onClose, onStarted, 
     const title = rewrite ? "Change the description" : "Write a test";
 
     return (
-        <Modal title={title} titleId="write-test-title" icon={PencilLine} className="write-test" onClose={onClose}>
+        <Modal title={title} titleId="write-test-title" icon={PencilLine} className="write-test" onClose={onClose} askBeforeDiscard={!jobId}>
             {!jobId && (
                 <form className="stack-sm" onSubmit={submit}>
                     <p className="t-secondary">

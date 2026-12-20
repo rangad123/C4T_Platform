@@ -23,8 +23,10 @@ import type { GenerationSink, GenerationSummary, TestHandle } from "../orchestra
 import type { TestSpec } from "../spec/schema.js";
 import { isTimingSpec } from "../performance/specs.js";
 import { hasScreenshotStep } from "../visual/baseline.js";
-import type { RunEnv, RunnerProject, ScriptRun } from "./runner.js";
+import { ANSI, type RunEnv, type RunnerProject, type ScriptRun } from "./runner.js";
 import { laneRounds, sharedLaneCount, testAccountLane } from "./lanes.js";
+import { runTagOf, withFreshRunTag } from "../cleanup/helper.js";
+import { makeRunTag } from "../testdata/generate.js";
 
 // ── The fixed set of variants ───────────────────────────────────────────────
 
@@ -33,7 +35,6 @@ import { laneRounds, sharedLaneCount, testAccountLane } from "./lanes.js";
  * reduced motion, and JavaScript off (content pages only). Same results as a browser variant: a test that fails only under a condition is a finding.
  */
 export const CONDITION_VARIANT_IDS = ["dark", "locale", "high-contrast", "reduced-motion", "no-js"] as const;
-export type ConditionVariantId = (typeof CONDITION_VARIANT_IDS)[number];
 /**
  * The Responsive UI agent's viewports (brief §4A, RESEARCH.md §2): eight width classes, all Chromium. A run of that agent checks them all by
  * default (testing-agents.ts agentRunOptions): the responsive engine (engine/responsive) measures every key page at each.
@@ -204,7 +205,7 @@ export function classifyVariantRun(run: ScriptRun, variant: VariantId): { status
     return { status: "failed", reason: failureReason(run) };
 }
 
-const firstLine = (s: string | undefined) => (s ?? "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").find((l) => l.trim())?.trim().slice(0, 300) ?? "";
+const firstLine = (s: string | undefined) => (s ?? "").replace(ANSI, "").split("\n").find((l) => l.trim())?.trim().slice(0, 300) ?? "";
 
 function failureReason(run: ScriptRun): string {
     const step = run.steps.find((s) => s.status === "failed");
@@ -310,8 +311,9 @@ export async function runVariantChecks(ctx: EngineContext, deps: VariantDeps, te
         throwIfAborted(ctx.signal);
         ctx.emit({ stage: "validation", kind: "variants_started", message: `Checking ${eligible.length} test(s) on ${runnable.map(variantLabel).join(", ")}` });
         const script = (t: VariantTest) => {
-            if (t.custom) return { testId: t.spec.testId, filename: t.custom.filename, content: t.custom.content, custom: true };
-            const s = renderWithAdapter(t.spec, "playwright", deps.render);
+            if (t.custom) return { testId: t.spec.testId, filename: t.custom.filename, content: withFreshRunTag(t.custom.content, runTagOf(t.spec), makeRunTag()), custom: true };
+            // A test that makes records types a run tag of its own on each variant: the main run's (or the stored one) would meet "already exists".
+            const s = renderWithAdapter(t.spec, "playwright", runTagOf(t.spec) ? { ...deps.render, runTag: makeRunTag() } : deps.render);
             return { testId: t.spec.testId, filename: s.filename, content: s.content };
         };
         // Variants that take the same tests run together, one Playwright project each (JavaScript off takes only content-page tests).
@@ -337,7 +339,8 @@ export async function runVariantChecks(ctx: EngineContext, deps: VariantDeps, te
             // group, each variant runs on its own, in rounds of at most one test per account.
             const lanes = g.tests.map((t) => testAccountLane(t));
             // A visual check writes its picture under one name whatever the size: two sizes in one run would compare with each other's.
-            const apart = g.variants.length > 1 && g.tests.some((t) => isVisualCheck(t.spec));
+            // A test that makes records too: one script per variant, so each types its own run tag.
+            const apart = g.variants.length > 1 && g.tests.some((t) => isVisualCheck(t.spec) || runTagOf(t.spec));
             if (!apart && (lanes.every((l) => l === undefined) || (g.variants.length === 1 && !sharedLaneCount(lanes)))) await runOn(g.tests, g.variants);
             else for (const v of g.variants) for (const round of laneRounds(lanes, workers)) await runOn(round.map((i) => g.tests[i]!), [v]);
         }

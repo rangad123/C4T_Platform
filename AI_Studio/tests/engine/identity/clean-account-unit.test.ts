@@ -12,7 +12,6 @@ import { cleanReplayPlan, replayAccountPreparer, signupPathOf, usesTestAccount }
 import { CandidateFindingSchema, confidenceOf, INDEPENDENCE_RESULTS } from "../../../src/engine/explore/finding.js";
 import type { Step } from "../../../src/engine/spec/schema.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
-import { confidenceMeaning } from "../../../web/src/features/runs/findings.js";
 
 const signIn: Step[] = [
     { action: "navigate", url: "/login" },
@@ -42,6 +41,8 @@ describe("cleanReplayPlan", () => {
             [{ signupPath: undefined }, /no sign-up page/],
             [{ roleAccount: true }, /named test account/],
             [{ steps: [...cart, { action: "click", locator: { by: "role", role: "link", value: "ord-1000" } } as Step] }, /starting data, ord-1000/],
+            // A hand-off goes back to the project's own account ("main"), as it was written (review engine-a 2).
+            [{ steps: [...cart, { action: "continueAs", account: "manager" } as Step, { action: "continueAs", account: "main" } as Step] }, /switches between the project's test accounts/],
         ] as const) {
             const p = shared(over as Partial<typeof base>);
             expect(p.register).toBe(false);
@@ -49,6 +50,32 @@ describe("cleanReplayPlan", () => {
             expect(p.why).toMatch(why);
             expect(p.why).toMatch(/^on the shared test account \(.*\), so not checked on clean state$/);
         }
+    });
+});
+
+describe("record numbers of the account's starting data (r4-bps-2)", () => {
+    // The bench store's discovery saw the project login's orders at /orders/1001../orders/1005 and products at /products/1../products/20.
+    const startingIds = new Set(["/1001", "/1002", "/1004", "/12"]);
+
+    it("a replay that opens or names a seeded order by number stays on the shared account", () => {
+        for (const step of [
+            { action: "navigate", url: "/orders/1002" },
+            { action: "click", locator: { by: "role", role: "link", value: "Order #1004" } },
+            { action: "assert", locator: { by: "role", role: "heading", value: "Order 1001" }, check: "visible" },
+        ]) {
+            const p = cleanReplayPlan({ ...base, startingIds, steps: [...cart, step as Step] });
+            expect(p, JSON.stringify(step)).toMatchObject({ register: false, clean: false });
+            expect((p as { why: string }).why).toMatch(/starting data/);
+        }
+    });
+
+    it("numbers that are not the account's starting records still register: a product page, a price, an order the test placed", () => {
+        for (const step of [
+            { action: "navigate", url: "/products/12" },
+            { action: "assert", locator: { by: "text", value: "Total" }, check: "text", expected: "$1,137.14" },
+            { action: "assert", locator: { by: "role", role: "heading", value: "Order 1009" }, check: "visible" },
+        ])
+            expect(cleanReplayPlan({ ...base, startingIds, steps: [...cart, step as Step] }), JSON.stringify(step)).toEqual({ register: true, signupPath: "/register" });
     });
 });
 
@@ -110,6 +137,5 @@ describe("not checked on clean state", () => {
         };
         expect(CandidateFindingSchema.safeParse(finding).success).toBe(true);
         expect(CandidateFindingSchema.safeParse({ ...finding, confidence: "high" }).success).toBe(false);
-        expect(confidenceMeaning({ confidence: "medium", independence: "not_on_clean_state" })).toMatch(/failed the same way when replayed, but on the shared test account/);
     });
 });

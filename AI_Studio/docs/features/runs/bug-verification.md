@@ -44,7 +44,8 @@ rule of its own.
 A person who may change tests (`ai_studio.tests.write`) sees up to four buttons, only where the finding's lifecycle allows a person
 that move (`src/engine/findings/lifecycle.ts`):
 
-- **Confirm**: from Reproduced, Unconfirmed, Needs manual review and the side states. A candidate is verified by the platform first.
+- **Confirm**: from Reproduced, Unconfirmed, Needs manual review and the side states. A candidate is verified by the platform first,
+  except a fixed rule's result (below), which a person may confirm at once.
 - **Not a bug**: asks why; the reason is kept in the finding's history.
 - **Split**: shown for a finding that is in a group; takes it out of the group so it is checked on its own.
 - **File issue**: for a confirmed finding or one that needs manual review, to the project's first connected issue tracker. One issue
@@ -54,13 +55,20 @@ that move (`src/engine/findings/lifecycle.ts`):
 People who may only look see the same findings without buttons. Every control is reachable with the keyboard. A test whose finding is
 Confirmed, Classified or Reported cannot be put in quarantine ([quarantine.md](quarantine.md)).
 
+**Fixed rules' results are facts.** An accessibility rule's result, a security header, cookie, CORS, certificate or exposed-file
+check, and a timing result (speed, API latency, load) are not replayed: running a fixed rule again gives the same answer. Such a
+finding stays a Candidate, shows **High confidence** ("a fixed rule's result: a fact, so it needs no replay"), and offers **Confirm**
+and **Not a bug** at once.
+
 ## How verification works
 
 `src/platform/findings/verify-service.ts`, `src/engine/findings/reproduce.ts`.
 
 - **The job.** Verification is a job of its own (mode `verify`). It never runs at the same time as another job of its project: a run
   started while a verification is queued goes first, and a queued verification waits behind any running job, another verification
-  included (for example a fix check a deployment queued, [change-aware-testing.md](change-aware-testing.md)).
+  included (for example a fix check a deployment queued, [change-aware-testing.md](change-aware-testing.md)). A verification never
+  stops a person from starting work: an exploration or plan (a Test Case Generation run too), an agent run, a retry of a failed
+  agent run, or a test's **Run** is accepted while one is queued or running, and waits in the queue behind a verification that is already running.
 - **Signed in as the run was.** The attempts start with the project's saved sign-in and read its test mailbox, as the run's tests did
   (`prepareJobSignIn`); a script that signs in by itself starts signed out. When the saved sign-in no longer works, nothing is verified
   and the job says why ("sign in again"). An attempt that started signed in is recorded as "signed in as the project's test account", never as a clean,
@@ -75,7 +83,8 @@ Confirmed, Classified or Reported cannot be put in quarantine ([quarantine.md](q
 - **Severity** is scored again at each confirmation, from the same rules the card shows (`src/engine/findings/score.ts`): the business
   severity (the check's assessment or the journey's priority), a security check's own rating where it gives one, data integrity, the users
   affected, and availability (the application's own 5xx, or the browser or phone saying the page or app crashed). Words in the title, such
-  as "account" or "order", raise nothing. No person sets it.
+  as "account" or "order", raise nothing. No person sets it. A finding classed as an incorrect expectation (the test's expected result
+  may be wrong, not the application) starts from low instead of the journey's priority.
 
 ## How findings are matched
 

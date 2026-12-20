@@ -13,6 +13,7 @@ This is the list of the platform's web interface (API) calls, for people who wri
 | GET | `/test-generation/:jobId` | Job status, progress, counts |
 | GET | `/test-generation/:jobId/events` | Activity log |
 | DELETE | `/test-generation/:jobId` | Cancel a job |
+| GET | `/projects/:id/jobs` | The project's runs, newest first: `?limit=` (1-1000) with `&offset=` for one page, `?active=1` for runs not finished yet; without `limit`, every run |
 | GET | `/projects/:id/tests` | List tests (`kind`, `validationStatus`, `suite`, `q` filters) |
 | GET | `/tests/:id` · `/tests/:id/script` | Test detail · script text |
 | POST | `/tests/:id/validate` | Re-validate a test |

@@ -4,7 +4,8 @@
 .trig-row .facts { display: flex; gap: 6px 24px; flex-wrap: wrap; color: var(--text-secondary); font-size: 13.5px; }
 .trig-row .facts b { color: var(--text-primary); font-weight: 500; }
 .trig-row .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.trig-new { display: grid; gap: 10px; padding: 16px 20px; border-top: 1px solid var(--border-default); }
+/* minmax(0, 1fr): the example's long command lines scroll inside it instead of widening the page. */
+.trig-new { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 16px 20px; border-top: 1px solid var(--border-default); }
 .trig-secret { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .trig-secret code { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--code-bg); color: var(--code-text); font: 12.5px/1.5 var(--font-mono); }
 .trig-new pre.code { max-height: 200px; }

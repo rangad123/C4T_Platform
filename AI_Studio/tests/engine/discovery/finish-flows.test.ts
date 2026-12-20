@@ -13,6 +13,7 @@ import type { EngineContext, EngineEvent } from "../../../src/engine/context.js"
 import { BrowserSession, launchChromium } from "../../../src/engine/discovery/browser.js";
 import { crawl } from "../../../src/engine/discovery/crawler.js";
 import { playwrightGenerator } from "../../../src/engine/generators/playwright.js";
+import { fenceFor } from "../../../src/engine/llm/page-fence.js";
 import type { SiteNote } from "../../../src/engine/memory/notes.js";
 import { ScenarioSchema, type Step } from "../../../src/engine/spec/schema.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
@@ -105,6 +106,13 @@ const role = (r: string, value: string) => ({ by: "role", role: r, value });
 const finish = (result = "complete") => ({ tool: "finish", input: { result, explanation: "done" } });
 const text = (value: string) => ({ tool: "assert", input: { check: "visible", expected: value } });
 
+/** What the results hold inside the run's page-content fence (the results are JSON: a line break is "\\n"). */
+const fenced = (results: string) => {
+    const plain = results.replace(/\\n/g, "\n");
+    const f = fenceFor(new RegExp(fenceFor("ID").open.replace("ID", "([0-9a-f]+)")).exec(plain)?.[1] ?? "none");
+    return plain.split(f.open).slice(1).map((b) => b.split(f.close)[0]).join("\n");
+};
+
 const notes: SiteNote[] = [{ text: "Close the newsletter popup with 'No thanks' before reading." }];
 const FLOWS: Array<{ id: string; path: string; calls: Call[]; check: (steps: Step[], results: string) => void }> = [
     {
@@ -117,7 +125,8 @@ const FLOWS: Array<{ id: string; path: string; calls: Call[]; check: (steps: Ste
             finish(),
         ],
         check: (steps, results) => {
-            expect(results).toMatch(/A confirm dialog appeared: \\?"Delete course\?\\?" - it was dismissed/);
+            // The dialog's own words come inside the run's page-content fence.
+            expect(fenced(results)).toContain("Delete course?");
             expect(steps.map((s) => s.action)).toContain("dialog");
         },
     },
@@ -134,7 +143,7 @@ const FLOWS: Array<{ id: string; path: string; calls: Call[]; check: (steps: Ste
         id: "S-TAB", path: "/blank",
         calls: [{ tool: "click", input: { target: role("link", "Open help") } }, { tool: "assert", input: { check: "visible", target: role("heading", "Help centre") } }, finish()],
         check: (steps, results) => {
-            expect(results).toMatch(/A new tab opened: http:\/\/127\.0\.0\.1:9300\/help/);
+            expect(fenced(results)).toContain("http://127.0.0.1:9300/help");
             expect(steps[1]).toMatchObject({ action: "click", opensPopup: true });
             expect(steps[2]).toMatchObject({ action: "assert", inPopup: true });
         },

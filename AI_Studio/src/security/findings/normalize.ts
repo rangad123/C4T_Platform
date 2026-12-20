@@ -11,7 +11,7 @@
  * directory listings and CORS answers are one finding per path.
  */
 import { createHash } from "node:crypto";
-import { SECURITY_CHECKS, type SecurityCall, type SecurityCheck } from "../../engine/security/checks.js";
+import { PROBE_ORIGIN, SECURITY_CHECKS, type SecurityCall, type SecurityCheck } from "../../engine/security/checks.js";
 import { CATEGORIES, SEVERITIES, type Confidence, type Evidence, type FindingCategory, type Severity, type ValidationState } from "../contract.js";
 import { redactEvidence, redactText } from "./redact.js";
 
@@ -40,6 +40,8 @@ export interface CustomProblem {
     reproduction?: string;
     /** "site" = one finding per origin, "path" (default) = one per address. */
     scope?: "site" | "path";
+    /** The platform check's own id (default "other"); a retest marks fixed only findings of the checks it ran again. */
+    check?: string;
     confidence?: Confidence;
     /**
      * Additive (SCAN): the external tool that reported this problem, and the rule id it gave it. When this is present the finding's
@@ -151,7 +153,8 @@ interface Rule {
     confidence?: Confidence;
     /** What to show as evidence from the response. */
     evidence?: (r: ObservedResponse, m: RegExpExecArray, at: string) => Evidence[];
-    repro: (url: string, m: RegExpExecArray) => string;
+    /** Built from the redacted address and the redacted match: it is not redacted again, so its code stays valid. */
+    repro: (url: string, m: ReadonlyArray<string | undefined>) => string;
 }
 
 const DEVTOOLS = "Open the address in Chrome, Edge or Firefox, press F12 to open Developer tools, choose the Network tab and reload the page.";
@@ -249,7 +252,7 @@ const RULES: Record<SecurityCheck, Rule[]> = {
             category: "cors",
             scope: "path",
             impact: "Browsers refuse this pair for signed-in requests, so no other website can read signed-in answers today. It shows the cross-origin policy is not what was meant, and a small change to it (echoing the origin) would open it.",
-            repro: (url) => corsRepro(url, "Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true"),
+            repro: (url) => corsRepro(url, "any-origin-credentials"),
         },
         {
             re: /^(\S+) echoes back any Origin and allows credentials/i,
@@ -258,7 +261,7 @@ const RULES: Record<SecurityCheck, Rule[]> = {
             category: "cors",
             scope: "path",
             impact: "Any website a signed-in visitor opens can read this address's answers with their session, including personal data.",
-            repro: (url) => corsRepro(url, "Access-Control-Allow-Origin repeating the made-up origin, and Access-Control-Allow-Credentials: true"),
+            repro: (url) => corsRepro(url, "echo-credentials"),
         },
         {
             re: /^(\S+) trusts the 'null' origin with credentials/i,
@@ -267,7 +270,7 @@ const RULES: Record<SecurityCheck, Rule[]> = {
             category: "cors",
             scope: "path",
             impact: "Sandboxed pages and local files send the 'null' origin, so any site can use a sandboxed frame to read signed-in answers.",
-            repro: (url) => corsRepro(url, "Access-Control-Allow-Origin: null and Access-Control-Allow-Credentials: true"),
+            repro: (url) => corsRepro(url, "null-credentials"),
         },
         {
             re: /^(\S+) echoes back any Origin in Access-Control-Allow-Origin/i,
@@ -277,7 +280,7 @@ const RULES: Record<SecurityCheck, Rule[]> = {
             scope: "path",
             confidence: "medium",
             impact: "Any website can read this address's answers. That matters when the answers are not meant to be public.",
-            repro: (url) => corsRepro(url, "Access-Control-Allow-Origin repeating the made-up origin"),
+            repro: (url) => corsRepro(url, "echo"),
         },
     ],
     noExposedFiles: [
@@ -397,8 +400,16 @@ const RULES: Record<SecurityCheck, Rule[]> = {
     ],
 };
 
-function corsRepro(url: string, expect: string): string {
-    return `1. Open any page of a different website in Chrome or Edge and press F12, then choose the Console tab.\n2. Paste: fetch(${JSON.stringify(url)}, { credentials: "include" }).then((r) => console.log(r.status))\n3. In the Network tab, select that request: the answer carries ${expect}, so the browser lets the other site read it.\nThe assessment sent the made-up origin https://untrusted-origin.example, which is never contacted.`;
+/** Steps a client can follow per CORS rule: each one's request is what that policy really lets another site do. */
+function corsRepro(url: string, rule: "echo" | "echo-credentials" | "any-origin-credentials" | "null-credentials"): string {
+    const open = "1. Sign in to the site, then open any page of a different website in the same Chrome or Edge window, press F12 and choose the Console tab.";
+    const fetchIt = (creds: boolean) => `fetch(${JSON.stringify(url)}${creds ? ', { credentials: "include" }' : ""}).then((r) => r.text()).then((t) => console.log(t))`;
+    if (rule === "any-origin-credentials")
+        return `${open}\n2. Paste: ${fetchIt(true)}\n3. The request fails with a CORS error, because browsers refuse Access-Control-Allow-Origin: * together with credentials. In the Network tab, select that request: its answer headers show Access-Control-Allow-Origin: * and Access-Control-Allow-Credentials: true, the policy this finding is about.`;
+    if (rule === "null-credentials")
+        return `${open}\n2. Paste: document.body.append(Object.assign(document.createElement("iframe"), { sandbox: "allow-scripts", srcdoc: ${JSON.stringify(`<script>${fetchIt(true)}</script>`)} }))\n3. The sandboxed frame sends the origin "null". The answer carries Access-Control-Allow-Origin: null and Access-Control-Allow-Credentials: true, so the frame reads the signed-in answer and the console shows it.`;
+    const creds = rule === "echo-credentials";
+    return `${open}\n2. Paste: ${fetchIt(creds)}\n3. In the Network tab, select that request: the answer carries Access-Control-Allow-Origin repeating that website's origin${creds ? " and Access-Control-Allow-Credentials: true" : ""}, so the browser lets the other site read it and the console shows it.\nThe assessment sent the made-up origin ${PROBE_ORIGIN}, which is never contacted.`;
 }
 function certRepro(url: string, expect: string): string {
     return `1. Open ${url} in Chrome or Edge.\n2. Click the icon left of the address, then "Connection" and "Certificate".\n3. ${expect}`;
@@ -439,7 +450,7 @@ export function normalize(raw: RawResult, now = new Date().toISOString()): Findi
         const evidence = [...statusEv(raw.response), ...extra].map(redactEvidence);
         const confidence = c.confidence ?? "medium";
         // Additive (SCAN): an external tool's finding keeps its own tool id and rule id, so the stored check_id says where it came from.
-        const checkKey = c.scanner ? redactText(c.scanner.id, 60) : "other";
+        const checkKey = c.scanner ? redactText(c.scanner.id, 60) : (c.check ?? "other");
         const ruleKey = c.key;
         return {
             fingerprint: fingerprintOf(c.category, checkKey, ruleKey, location),
@@ -487,7 +498,8 @@ export function normalize(raw: RawResult, now = new Date().toISOString()): Findi
     return {
         fingerprint: fingerprintOf(category, raw.check, ruleKey, location),
         check: raw.check,
-        rule: redactText(ruleKey, 200),
+        // The rule's own prefix ("cookie:") is not a secret's name: only what follows it is filtered, so "cookie:sid" keeps the cookie's name.
+        rule: ruleKey.replace(/^([a-z-]+:)?([\s\S]*)$/, (_all, prefix: string | undefined, rest: string) => `${prefix ?? ""}${redactText(rest, 200)}`),
         title: redactText(rule && m ? rule.title(m) : clipTitle(problem), 200),
         category,
         severity,
@@ -497,7 +509,7 @@ export function normalize(raw: RawResult, now = new Date().toISOString()): Findi
         description: redactText(problem),
         impact: redactText(rule?.impact ?? "See the description."),
         remediation: redactText(fix || "Change the server setting described above."),
-        reproduction: rule && m ? redactText(rule.repro(redactText(url, 500), m)) : null,
+        reproduction: rule && m ? rule.repro(redactText(url, 500), [...m].map((x) => (x === undefined ? x : redactText(x, 300)))) : null,
         evidence,
         initialValidation: confidence === "high" && evidence.length > 0 ? "probable" : "needs-review",
         source: "built-in",

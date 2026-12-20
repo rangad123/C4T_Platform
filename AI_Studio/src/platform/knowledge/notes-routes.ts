@@ -1,5 +1,5 @@
 /**
- * Notes for the AI (round 53, notes-store.ts): reading needs access to the project; adding, changing and removing need the project
+ * Notes for the AI (notes-store.ts): reading needs access to the project; adding, changing and removing need the project
  * settings permission (auth/roles.ts).
  *
  *   GET    /api/projects/:id/notes              → { notes: [{ id, path, text, createdAt, updatedAt }], max }

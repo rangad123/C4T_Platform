@@ -7,7 +7,7 @@ import { useFetch } from "../../lib/hooks";
 import { useHere } from "../auth/project-access";
 import { describeApiError, friendlyError } from "../../lib/labels";
 import type { WorkspaceAnswer } from "../agent-workspace/workspace";
-import { curlExample, type TriggerList, type TriggerToken } from "./triggers";
+import { curlExample, defaultTokenAgent, type TriggerList, type TriggerToken } from "./triggers";
 import "./triggers.css";
 
 /**
@@ -138,10 +138,10 @@ function TokenRow({ t, projectId, onChanged, mayRevoke, noAgent }: { t: TriggerT
     );
 }
 
-function NewTokenForm({ projectId, agents, onCancel, onCreated }: { projectId: string; agents: Array<{ id: string; name: string }>; onCancel: () => void; onCreated: (token: string, label: string | null) => void }) {
+function NewTokenForm({ projectId, agents, onCancel, onCreated }: { projectId: string; agents: Array<{ id: string; name: string; status?: string }>; onCancel: () => void; onCreated: (token: string, label: string | null) => void }) {
     const [label, setLabel] = useState("");
     const [agentId, setAgentId] = useState("");
-    const agent = agentId || agents[0]?.id;
+    const agent = agentId || defaultTokenAgent(agents);
     const [allowUrl, setAllowUrl] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -189,7 +189,7 @@ function NewTokenForm({ projectId, agents, onCancel, onCreated }: { projectId: s
                 <input type="checkbox" checked={allowUrl} onChange={(e) => setAllowUrl(e.target.checked)} />
                 <span>
                     <span className="title">Let the pipeline send a different address</span>
-                    <span className="hint">For preview deployments. The project’s address and sign-in details then move to the address the pipeline sends, so only turn this on for addresses you control.</span>
+                    <span className="hint">For preview deployments. That run tests the address the pipeline sends with the project’s sign-in details; the project’s own address stays. Only turn this on for addresses you control.</span>
                 </span>
             </label>
             {error && <Callout tone="danger">{error}</Callout>}
@@ -227,7 +227,7 @@ function NewTokenNotice({ token, label, onDone }: { token: string; label: string
             </div>
             <div>
                 <p className="t-secondary" style={{ marginBottom: 6 }}>
-                    Add a step to your deploy pipeline that calls this address after the release. Ask for the result with <code>GET /api/triggers/&lt;token&gt;/status/&lt;jobId&gt;</code>; add <code>callbackUrl</code> to be told when it finishes.
+                    Add this step to your deploy pipeline after the release: it is the supported way to gate a pipeline, and fails the step unless the run passed. Ask for the result yourself with <code>GET /api/triggers/&lt;token&gt;/status/&lt;jobId&gt;</code>; add <code>callbackUrl</code> to be told when it finishes.
                 </p>
                 <pre className="code"><code>{example}</code></pre>
             </div>

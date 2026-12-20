@@ -264,7 +264,8 @@ describe("preflightForJob (service)", () => {
         const projectId = String(repo.createProject({ name: "P" }).id);
         const appId = repo.createApplication(projectId, url, {});
         const job = await repo.createJob(projectId, appId, { maxPages: 1, maxDepth: 1, maxScenarios: 1, targets: ["web"], allowMutatingApiTests: false, ...options } as never);
-        const config = { ...loadConfig(), EXECUTION_MODE: "local" } as ReturnType<typeof loadConfig>;
+        // A key that is never used: the server's own key counts as set up.
+        const config = { ...loadConfig(), EXECUTION_MODE: "local", LLM_API_KEY: "test-key-never-sent" } as ReturnType<typeof loadConfig>;
         return { repo, config, store: new LocalDiskStore(dir), job };
     };
     const okAi = { billing: { owner: "server" }, source: "server" } as never;
@@ -296,6 +297,27 @@ describe("preflightForJob (service)", () => {
         expect(r.items.find((i) => i.id === "input.openapi")!.reason).toContain("OpenAPI document");
         expect(blockedError(r)).toBe(`${PREFLIGHT_BLOCKED}You have no AI key. Choose an AI key in Settings, AI keys, or ask an admin to assign one.`);
         expect(p.repo.listEvents(p.job.id).find((e) => e.kind === "preflight")!.level).toBe("error");
+        // A refusal that already says where to add a key is not followed by the same advice again (audit r4-walk-11).
+        const said = "You have no AI key. Add your own key in Settings, AI keys, or ask an admin to assign an organisational key.";
+        const again = await preflightForJob(p, p.job, { billing: { owner: "server" }, source: "blocked", blocked: said } as never, "server");
+        expect(blockedError(again)).toBe(`${PREFLIGHT_BLOCKED}${said}`);
+    });
+
+    it("blocked by the user: the server's own key is used but the server has none", async () => {
+        const p = await setup();
+        const noKey = { ...p, config: { ...p.config, LLM_PROVIDER: "anthropic", LLM_API_KEY: undefined } as ReturnType<typeof loadConfig> };
+        const saved = process.env.ANTHROPIC_API_KEY;
+        delete process.env.ANTHROPIC_API_KEY;
+        try {
+            const r = await preflightForJob(noKey, p.job, okAi, "server");
+            expect(r).toMatchObject({ readiness: "blocked", blockedBy: "user" });
+            expect(r.items.find((i) => i.id === "ai.provider")).toMatchObject({ result: "missing", reason: "This server has no AI key of its own." });
+            // A run's own client says the same when it is the placeholder for no key.
+            const r2 = await preflightForJob({ ...p, llm: { modelName: "unavailable" } as never }, p.job, okAi, "server");
+            expect(r2.items.find((i) => i.id === "ai.provider")!.result).toBe("missing");
+        } finally {
+            if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+        }
     });
 
     it("blocked by the platform: storage that refuses writes", async () => {

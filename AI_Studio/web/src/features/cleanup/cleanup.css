@@ -4,5 +4,4 @@
 .cleanup-item:last-child { border-bottom: 0; }
 .cleanup-item code { font-size: 12.5px; overflow-wrap: anywhere; }
 .cleanup-item .why { grid-column: 1 / -1; color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
-.cleanup-off { border-color: var(--status-warning-line); }
 @media (max-width: 560px) { .cleanup-item { grid-template-columns: 1fr; } }

@@ -1,12 +1,14 @@
 /**
- * Session ends on sign-out (no LLM): a test account signs in, its session cookies are kept in the script's memory, it signs out, and the
- * old cookies are tried again in a fresh browser context on a signed-in API endpoint (or page). Still signed in is a finding: signing out
- * only cleared the browser, not the session on the server. Made only when the app has a sign-out (a documented endpoint or a control the
- * survey saw). Cookie values are never written into a test, a result or a finding; the check holds only addresses and a control's name.
- * The same sign-in also shows whether a session cookie the browser had before signing in kept its value (session fixation, medium).
+ * Session ends on sign-out (no LLM): a test account signs in, its session cookies (and the app's own API token, for an API target) are
+ * kept in the script's memory, it signs out, and they are tried again in a fresh browser context on a signed-in API endpoint (or page).
+ * Still signed in is a finding: signing out only cleared the browser, not the session on the server. Before signing out, the same is tried
+ * once: a session kept in browser storage that the cookies alone do not carry cannot be judged. Made only when the app has a sign-out (a
+ * documented endpoint or a control the survey saw). Cookie values are never written into a test, a result or a finding; the check holds
+ * only addresses and a control's name. The same sign-in also shows whether an HttpOnly session cookie the browser had before signing in
+ * kept its value (session fixation, medium). Cookie flags are the security check's (security/checks.ts cookieFlags), not reported twice.
  */
 import type { DraftSpec } from "../api/test-specs.js";
-import { SESSION_COOKIE } from "../security/checks.js";
+import { SCRIPT_COOKIE, SESSION_COOKIE } from "../security/checks.js";
 import type { Reach } from "./access.js";
 
 /**
@@ -29,9 +31,11 @@ async function accessSessionEndAssert(page, base, cfg) {
     const signOut = cfg.signOut && cfg.signOut.api ? own(cfg.signOut.api, origin) : null;
     if (!target || (cfg.signOut && cfg.signOut.api && !signOut)) throw new Error("The addresses in this check are not the application's own, so nothing was called.");
     const what = (cfg.api ? "GET " : "the page ") + cfg.path;
-    const probe = async (ctx) => {
+    // The app's own API token, when its calls to the API host carry one: tried with the cookies, before and after signing out.
+    let token = "";
+    const probe = async (ctx, withToken = true) => {
         if (cfg.api) {
-            const r = await ctx.request.get(target.toString(), { maxRedirects: 0, failOnStatusCode: false, timeout: 30000 }).catch(() => null);
+            const r = await ctx.request.get(target.toString(), { headers: token && withToken ? { authorization: token } : {}, maxRedirects: 0, failOnStatusCode: false, timeout: 30000 }).catch(() => null);
             return r ? { on: r.status() >= 200 && r.status() < 300, why: "HTTP " + r.status(), status: r.status() } : { on: false, why: "no answer" };
         }
         const p = await ctx.newPage();
@@ -47,46 +51,76 @@ async function accessSessionEndAssert(page, base, cfg) {
             await p.close().catch(() => undefined);
         }
     };
-    const ctx = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
-    let later;
+    const opened = [];
+    const fresh = async () => {
+        const c = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
+        opened.push(c);
+        return c;
+    };
+    const ctx = await fresh();
     try {
         const p = await ctx.newPage();
+        const seen = (r) => {
+            try {
+                const h = r.headers()["authorization"];
+                if (h && new URL(r.url()).origin === target.origin) token = h;
+            } catch {}
+        };
+        if (cfg.api) p.on("request", seen);
         let pre = [];
         await accessSignIn(p, base, cfg.as, async () => { pre = await ctx.cookies(); });
-        // Only when sign-in set or changed no other session cookie: then the kept one is what carries the signed-in session.
         const post = await ctx.cookies();
-        const isSession = (c) => ${SESSION_COOKIE}.test(c.name) && !/csrf|xsrf/i.test(c.name);
+        // Analytics and payment scripts set session-looking cookies of their own: they are not the sign-in session.
+        const isSession = (c) => ${SESSION_COOKIE}.test(c.name) && !/csrf|xsrf/i.test(c.name) && !${SCRIPT_COOKIE}.test(c.name);
         const same = (a, b) => a.name === b.name && a.domain === b.domain && a.path === b.path && a.value === b.value;
-        const kept = post.some((c) => isSession(c) && !pre.some((b) => same(b, c))) ? [] : pre.filter((c) => isSession(c) && post.some((a) => same(a, c)));
+        const made = post.filter((c) => !pre.some((b) => same(b, c)));
+        // A kept cookie carries the session only when it is HttpOnly (scripts' own cookies never are) and signing in set no new HttpOnly or
+        // session-looking cookie of any name (that one is the session).
+        const kept = made.some((c) => c.httpOnly || isSession(c)) ? [] : pre.filter((c) => isSession(c) && c.httpOnly && post.some((a) => same(a, c)));
         const fixation = kept.length ? "- [medium] Signing in as “" + cfg.as + "” kept the session cookie " + kept.map((c) => "“" + c.name + "”").join(", ") + " the browser had before signing in, so someone who plants a session id in a visitor's browser may use that session once the visitor signs in (session fixation): check that signing in issues a new session id" : "";
-        const unjudged = (why) => new Error(fixation ? ACCESS_PREFIX + " 1 session id is kept at sign-in\n" + fixation : why);
+        const report = (lines, why) => {
+            if (!lines.length) return new Error(why);
+            const head = lines.length > 1 ? lines.length + " session problems" : lines[0] === fixation ? "1 session id is kept at sign-in" : "1 session may still work after signing out";
+            return new Error(ACCESS_PREFIX + " " + head + "\n" + lines.join("\n"));
+        };
+        const found = fixation ? [fixation] : [];
         const before = await probe(ctx);
-        if (!before.on) throw unjudged("Signed in as “" + cfg.as + "”, " + what + " did not answer as signed in (" + before.why + "), so it could not be judged whether the session ends on sign-out.");
+        p.off("request", seen);
+        // Fixation is judged only on a session that works.
+        if (!before.on) throw new Error("Signed in as “" + cfg.as + "”, " + what + " did not answer as signed in (" + before.why + "), so it could not be judged whether the session ends on sign-out.");
         // The session's cookies, held only here in memory.
         const session = await ctx.cookies();
+        // Only the cookies (and the token) are tried after signing out: first they must carry the session alone.
+        const alone = await fresh();
+        await alone.addCookies(session);
+        const carried = await probe(alone);
+        if (!carried.on) throw new Error("Signed in as “" + cfg.as + "”, " + what + " answered as signed in, but not in a fresh browser given only the session's cookies" + (token ? " and API token" : "") + " (" + carried.why + "), so the session is kept in browser storage and it could not be judged whether it ends on sign-out.");
         if (signOut) {
             const r = await ctx.request.post(signOut.toString(), { maxRedirects: 0, failOnStatusCode: false, timeout: 30000 }).catch(() => null);
-            if (!r || r.status() >= 400) throw unjudged("Signing out (POST " + cfg.signOut.api + ") answered " + (r ? "HTTP " + r.status() : "nothing") + ", so it could not be judged whether the session ends on sign-out.");
+            if (!r || r.status() >= 400) throw report(found, "Signing out (POST " + cfg.signOut.api + ") answered " + (r ? "HTTP " + r.status() : "nothing") + ", so it could not be judged whether the session ends on sign-out.");
         } else {
             const name = String(cfg.signOut && cfg.signOut.control || "");
             const control = p.getByRole("button", { name, exact: true }).or(p.getByRole("link", { name, exact: true })).first();
             if (!name || !(await control.isVisible().catch(() => false))) await p.goto(base, { waitUntil: "load" }).catch(() => null);
-            if (!name || !(await control.isVisible().catch(() => false))) throw unjudged("The “" + name + "” control was not found after signing in as “" + cfg.as + "”, so it could not be judged whether the session ends on sign-out.");
+            if (!name || !(await control.isVisible().catch(() => false))) throw report(found, "The “" + name + "” control was not found after signing in as “" + cfg.as + "”, so it could not be judged whether the session ends on sign-out.");
             await control.click({ timeout: 5000 });
             await p.waitForLoadState("load").catch(() => undefined);
             await p.waitForTimeout(500);
         }
-        later = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
+        const later = await fresh();
         await later.addCookies(session);
         const after = await probe(later);
         if (!after.on) {
-            if (fixation) throw unjudged("");
+            if (found.length) throw report(found, "");
             return;
         }
-        throw new Error(ACCESS_PREFIX + (fixation ? " 2 session problems" : " 1 session may still work after signing out") + "\n- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + after.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (after.status ? accessSent("GET", target.pathname, after.status) : "") + (fixation ? "\n" + fixation : ""));
+        // Old cookies that still work are the check's severity. Only the API token still working is medium: a stateless token (a JWT) is
+        // often valid until it expires, by design.
+        const cookiesOnly = token ? await probe(later, false) : after;
+        if (!cookiesOnly.on) throw report(["- [medium] After the “" + cfg.as + "” account signed out, its old API token still opened " + what + " (" + after.why + "), so the token stays valid until it expires: check that signing out revokes it, or that it expires soon" + (after.status ? accessSent("GET", target.pathname, after.status) : ""), ...found], "");
+        throw report(["- [" + cfg.sev + "] After the “" + cfg.as + "” account signed out, its old session cookies still opened " + what + " (" + cookiesOnly.why + "), so signing out may end the session only in the browser: check that signing out ends the session on the server" + (cookiesOnly.status ? accessSent("GET", target.pathname, cookiesOnly.status) : ""), ...found], "");
     } finally {
-        await ctx.close().catch(() => undefined);
-        if (later) await later.close().catch(() => undefined);
+        for (const c of opened) await c.close().catch(() => undefined);
     }
 }
 `;
@@ -94,7 +128,7 @@ async function accessSessionEndAssert(page, base, cfg) {
 const SIGN_OUT_PATH = /(^|\/)(log-?out|sign-?out|log-?off)$/i;
 const SIGN_OUT_NAME = /^(log|sign)\s?(out|off)$/i;
 export const WHO_AM_I = /(^|\/)(me|whoami|session|account|profile|user)$/i;
-const GENERIC = /^(home|welcome|index|menu|dashboard|untitled|page)$/i;
+export const GENERIC_HEADING = /^(home|welcome|index|menu|dashboard|untitled|page)$/i;
 
 /**
  * At most one check that the session ends on sign-out, as the first test account the survey signed in: the sign-out is a documented POST
@@ -111,7 +145,7 @@ export function generateSessionEndSpecs(input: { apis: Array<{ method: string; p
     if (!signOutApi && !control) return [];
     const gets = plain.filter((a) => a.method === "GET" && a.statuses?.includes(401) && !SIGN_OUT_PATH.test(a.path));
     const api = (gets.find((a) => WHO_AM_I.test(a.path)) ?? gets[0])?.path;
-    const page = api || !anon ? undefined : account.pages.find((p) => p.path !== "/" && !anon.pages.some((q) => q.path === p.path) && p.heading.length >= 4 && p.heading.length <= 80 && !GENERIC.test(p.heading));
+    const page = api || !anon ? undefined : account.pages.find((p) => p.path !== "/" && !anon.pages.some((q) => q.path === p.path) && p.heading.length >= 4 && p.heading.length <= 80 && !GENERIC_HEADING.test(p.heading));
     if (!api && !page) return [];
     const what = api ? `GET ${api}` : `the page ${page!.path}`;
     const how = signOutApi ? `signs out (POST ${signOutApi})` : `signs out with its “${control}” control`;

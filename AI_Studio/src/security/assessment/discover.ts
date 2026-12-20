@@ -38,7 +38,7 @@ export interface DiscoverOptions {
     /** For tests: how the browser is started (default: the platform's Chromium). The browser is closed by this module, by its handle. */
     launch?: () => Promise<Browser>;
     /**
-     * Round 20 (SIGN): signed in with a saved sign-in (already limited to the scope). It is loaded into the browser context, the browser's
+     * Signed in with a saved sign-in (already limited to the scope). It is loaded into the browser context, the browser's
      * own cookies (and the credentials a page's script adds) are passed on to the application, the signed-in page is opened first and
      * judged, and sign-out addresses are never requested (the guard refuses them). Nothing is typed, no form is submitted.
      */
@@ -46,7 +46,7 @@ export interface DiscoverOptions {
 }
 
 /**
- * Round 21: how often (in pages) a signed-in assessment checks that the saved sign-in still works: the signed-in page is opened again
+ * How often (in pages) a signed-in assessment checks that the saved sign-in still works: the signed-in page is opened again
  * (signed out when it answers 401/403, asks for a password or moves to a sign-in address), or, without one, the browser must still hold
  * one of the saved cookies. When it stopped working, later pages are visited signed out and the coverage says from which point.
  */
@@ -127,7 +127,7 @@ export async function discover(guard: Guard, opts: DiscoverOptions, partial: Dis
     let capHit: RequestCapError | undefined;
     /** Plain reasons for page loads that failed in the route handler (network errors), by address. */
     const loadErrors = new Map<string, string>();
-    // Round 21: signed in until a re-check finds the saved sign-in no longer working; then the browser's session goes with nothing.
+    // Signed in until a re-check finds the saved sign-in no longer working; then the browser's session goes with nothing.
     let signedInNow = Boolean(opts.signedIn) && !result.signInEnded;
     /** A re-check's page load is not recorded as something the application answered (it was already judged once). */
     let rechecking = false;
@@ -307,7 +307,7 @@ export async function discover(guard: Guard, opts: DiscoverOptions, partial: Dis
         let lastCheckAt = result.signInConfirmedAfter ?? 0;
         while (queue.length && result.pages.length < opts.maxPages && !capHit) {
             if (opts.signal.aborted) throw new Error("Assessment cancelled");
-            // Round 21: still signed in? Every few pages (never signing in again: nothing is typed, no form is submitted).
+            // Still signed in? Every few pages (never signing in again: nothing is typed, no form is submitted).
             if (signedInNow && result.pages.length - lastCheckAt >= every) {
                 lastCheckAt = result.pages.length;
                 await recheckSignIn(page, checkKey);
@@ -340,6 +340,11 @@ export async function discover(guard: Guard, opts: DiscoverOptions, partial: Dis
                     if (fields.some((x) => x.type === "password")) result.signInSeen = true;
                     push(result.forms, { page: finalUrl.split(/[?#]/)[0]!.slice(0, 300), method: (f.method ?? "get").toUpperCase(), action: (f.action ?? "").split("?")[0]!.slice(0, 300), fields: fields.slice(0, 40) }, DISCOVERY_CAPS.forms);
                 }
+                // Only a method attribute written as GET counts: a form without one may be sent by its script as a POST.
+                const getPassword = await page
+                    .evaluate(() => Array.from(document.forms).some((f) => (f.getAttribute("method") ?? "").trim().toLowerCase() === "get" && !!f.querySelector("input[type=password]")))
+                    .catch(() => false);
+                if (getPassword) push((result.getPasswordForms ??= []), finalUrl.split(/[?#]/)[0]!.slice(0, 300), DISCOVERY_CAPS.forms);
                 if (checkKey && next.url === checkKey && !result.signedInCheck) {
                     const hasPasswordField = snap.forms.some((f) => f.fields.some((x) => x.type === "password"));
                     const v = judgeSignedInPage({ status: resp?.status() ?? 0, finalUrl, hasPasswordField }, checkKey);
@@ -361,7 +366,7 @@ export async function discover(guard: Guard, opts: DiscoverOptions, partial: Dis
     }
 
     /**
-     * Round 21: is the saved sign-in still working? The signed-in page (only once its first look found it signed in) is opened again and
+     * Is the saved sign-in still working? The signed-in page (only once its first look found it signed in) is opened again and
      * judged as the first time; and the browser must still hold one of the saved cookies (an application that ends a session usually
      * removes its cookie, which also catches a signed-in page that looks the same signed out, such as a public home page). A load that
      * could not be made decides nothing. Never signs in again.
@@ -458,7 +463,7 @@ export async function discover(guard: Guard, opts: DiscoverOptions, partial: Dis
 }
 
 /**
- * Round 21: "still signed in?" right before the read-only checks, which are plain requests carrying the saved sign-in's cookies: the
+ * "Still signed in?" right before the read-only checks, which are plain requests carrying the saved sign-in's cookies: the
  * signed-in page is requested once more through the guard (GET, redirects followed and checked) and judged the same way as in the
  * browser (401/403, a password field, a sign-in address). Undefined when it cannot tell (refused, not loaded); throws when cancelled or
  * when the request budget is used up.

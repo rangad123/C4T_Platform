@@ -1,9 +1,9 @@
 import { Globe } from "lucide-react";
-import { ApiError, api, uploadApk, type AppDetails, type Platform } from "../../api";
+import { api, uploadApk, type AppDetails, type Platform } from "../../api";
 import { FilePicker } from "../../components/ui";
 
 /**
- * The app a project tests, by its platform (round 37): the address of a web application, an Android app as an .apk or its Google
+ * The app a project tests, by its platform: the address of a web application, an Android app as an .apk or its Google
  * Play link, an iPhone app by its bundle id (iOS tests run the app already installed on the simulator: no file or store link is used).
  * Used by Create a project and by Settings → General. The server checks everything again (projects/app-routes.ts): links must be the
  * real store's https address, uploads must be real app archives, a bundle id must look like one.
@@ -58,8 +58,6 @@ export async function saveAppDraft(projectId: string, platform: Platform | null,
     if (Object.keys(body).length) await api(`/projects/${projectId}/app-details`, { method: "PUT", body });
     return uploadAppFiles(projectId, platform, d);
 }
-
-export const appErrorText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 function HowChoice({ name, value, onChange, disabled, kinds }: { name: string; value: AppHow; onChange: (v: AppHow) => void; disabled?: boolean; kinds: { upload: string; link: string; later?: string } }) {
     const options: Array<[AppHow, string]> = [

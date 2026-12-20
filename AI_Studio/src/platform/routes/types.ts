@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { Platform } from "../bootstrap.js";
 import type { JobRow, Repo } from "../repo.js";
 import type { Row } from "../db/db.js";
@@ -21,3 +22,13 @@ export interface RouteCtx {
     /** The test detail answer of GET /api/tests/:id (throws a 404 HttpError for an unknown id). */
     testDetail(testId: string): Record<string, unknown>;
 }
+
+/**
+ * A run list's query (GET /api/projects/:id/jobs, an agent's runs), newest first: `?limit=200&offset=200` one page and the next older one
+ * (the run lists show 200 at a time), `?active=1` only the runs not finished yet. No limit: every run.
+ */
+export const RunListQuery = z.object({
+    active: z.literal("1").optional(),
+    limit: z.coerce.number().int().min(1).max(1000).optional(),
+    offset: z.coerce.number().int().min(0).default(0),
+});

@@ -22,6 +22,7 @@ import { StopRun } from "./StopDialog";
 import { RunCoverage, useCoverage } from "./ObjectivesPanel";
 import { CandidateFindings } from "./CandidateFindings";
 import { Elapsed, RelTime } from "./RunTime";
+import { exploredWhat } from "./run-text";
 import { announceRunsChanged, ranSentence, runTitle, startedByText, STATE_WORD, stoppedLine, useRunAnswer, whereOf, type RunState } from "./runs";
 import { BadgeKey, keyEntries } from "../../components/Tooltip";
 import { RUN_TEST_STATE } from "../../lib/help";
@@ -115,7 +116,7 @@ function TestRunDetail({ id, jobId }: { id: string; jobId: string }) {
                 <section className="card card-pad stack-sm" aria-label="About this run">
                     <dl className="run-facts">
                         <dt>What ran</dt>
-                        <dd>{verify ? verify.what : exploration ? `The AI explored the app and created ${plural(c.planned, "test")}` : job.mode === "agent" ? "An agent run" : job.mode === "plain" ? "A test built from a description" : job.mode === "variants" ? `${plural(c.planned, "test")} on other browsers and screen sizes` : `${plural(c.planned, "test")}${job.environment ? ` against ${job.environment}` : ""}`}</dd>
+                        <dd>{verify ? verify.what : exploration ? exploredWhat(job.byRules, c.planned) : job.mode === "agent" ? "An agent run" : job.mode === "plain" ? "A test built from a description" : job.mode === "variants" ? `${plural(c.planned, "test")} on other browsers and screen sizes` : `${plural(c.planned, "test")}${job.environment ? ` against ${job.environment}` : ""}`}</dd>
                         <dt>Where</dt>
                         <dd>
                             {whereOf(job) === "this server" ? (
@@ -198,7 +199,7 @@ function TestRunDetail({ id, jobId }: { id: string; jobId: string }) {
 
                 {followsRunner(job) && <LiveRunPanel projectId={id} job={job} active={active} live={runner.live} loaded={runner.loaded} planned={c.planned} answer={a} objectives={explored ? { explores, canStop, ...(coverage.data ? { coverage: coverage.data } : {}) } : undefined} />}
 
-                {explored && !active && <CandidateFindings projectId={id} jobId={jobId} explores={explores} />}
+                {explored && !active && <CandidateFindings projectId={id} jobId={jobId} byRules={job.byRules} explores={explores} />}
 
                 {explored && !active && <RunCoverage coverage={coverage} />}
 

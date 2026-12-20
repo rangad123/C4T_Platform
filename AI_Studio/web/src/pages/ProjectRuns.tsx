@@ -1,5 +1,5 @@
 import { History } from "lucide-react";
-import type { Job, ProjectDetail, TestSummary } from "../api";
+import type { ProjectDetail, TestSummary } from "../api";
 import { usePage } from "../components/Shell";
 import { ScheduledBadge } from "../features/schedules/ScheduledBadge";
 import { DeployBadge } from "../features/triggers/DeployBadge";
@@ -20,11 +20,12 @@ import { ProjectTabs } from "./ProjectOverview";
 import { RunMenu } from "../features/runs/RunMenu";
 import { RunStrip } from "../features/runs/RunStrip";
 import { runCountsLine, runTitle, stoppedLine } from "../features/runs/runs";
+import { OlderRuns, useRunList } from "../features/runs/run-list";
 
 export function ProjectRuns({ id }: { id: string }) {
     const project = useFetch<ProjectDetail>(`/projects/${id}`);
     const tests = useFetch<TestSummary[]>(`/projects/${id}/tests`);
-    const jobs = useFetch<Job[]>(`/projects/${id}/jobs`, (d) => (d?.some((j) => isActive(j.status)) ? 3000 : null));
+    const jobs = useRunList(`/projects/${id}/jobs`);
     // Running jobs update live; the polling above keeps working when the stream is not connected.
     const anyActive = Boolean(jobs.data?.some((j) => isActive(j.status)));
     const live = useProjectStream(id, anyActive, () => void jobs.reload());
@@ -98,6 +99,7 @@ export function ProjectRuns({ id }: { id: string }) {
                             </section>
                         );
                     })}
+                    <OlderRuns list={jobs} />
                 </div>
             )}
             </div>

@@ -19,8 +19,6 @@ import { createPortal } from "react-dom";
 import { placePanel, type Placement } from "./tooltip-place";
 import "./tooltip.css";
 
-export type { Placement } from "./tooltip-place";
-
 /** Hover delays (ms). Moving from one tooltip to another within WARM_MS opens the next without waiting. */
 export const OPEN_DELAY = 400;
 export const CLOSE_DELAY = 100;
@@ -347,7 +345,7 @@ export function keyEntries<K extends string>(order: readonly K[], present: Itera
  * gets one "?" (in its status column heading, or beside the list) that lists the values it shows, each with its definition from
  * help.ts. Renders nothing when there is nothing to explain.
  */
-export function BadgeKey({ label, entries, placement }: { /** What it explains: the button is named "About <label>". */ label: string; entries: Array<KeyEntry | null | undefined | false>; placement?: Placement }) {
+export function BadgeKey({ label, entries }: { /** What it explains: the button is named "About <label>". */ label: string; entries: Array<KeyEntry | null | undefined | false> }) {
     const seen = new Set<string>();
     const rows = entries.filter((e): e is KeyEntry => {
         if (!e || !e.text || seen.has(e.word)) return false;
@@ -358,7 +356,6 @@ export function BadgeKey({ label, entries, placement }: { /** What it explains: 
     return (
         <HelpTip
             label={label}
-            placement={placement}
             wide
             text={
                 <span className="tt-key">

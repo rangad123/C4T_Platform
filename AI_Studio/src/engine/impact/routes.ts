@@ -20,6 +20,7 @@
  * objects (`this.x()`) are not followed; a change reached only that way is reported as not reaching a route. Upgrade with I2 if the PR
  * bench needs them.
  */
+import { HTTP_METHODS } from "../spec/schema.js";
 import { expressionEnd, innermost, isJsLike, scanJs, symbolsOf, type JsScan, type SourceSymbol } from "./diff.js";
 
 export interface RouteEntry {
@@ -33,10 +34,9 @@ export interface RouteEntry {
     /** The handler's first and last line (inclusive). */
     start: number;
     end: number;
-    style: "call" | "route-object" | "next" | "if" | "table";
 }
 
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+const METHODS: readonly string[] = HTTP_METHODS;
 const VAR = "{}";
 
 /** `/orders/:id`, `/orders/{id}`, `/files/*` → `/orders/{}`, `/files/{}`; no trailing slash except the root. */
@@ -46,7 +46,7 @@ export function routeTemplate(path: string): string {
     return out === "" ? "/" : out;
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // ── regular expressions of a path, as the concrete routes they allow ──────────
 
@@ -180,7 +180,7 @@ function callRoutes(file: string, src: string, scan: JsScan): RouteEntry[] {
         const close = pair[open]!;
         if (close < open) continue;
         const verb = m[2]!.toUpperCase();
-        out.push({ file, method: verb === "ALL" ? "*" : verb === "DEL" ? "DELETE" : verb, path: routeTemplate(m[4]!), line: lineAt(m.index!), start: lineAt(m.index!), end: lineAt(close), style: "call" });
+        out.push({ file, method: verb === "ALL" ? "*" : verb === "DEL" ? "DELETE" : verb, path: routeTemplate(m[4]!), line: lineAt(m.index!), start: lineAt(m.index!), end: lineAt(close) });
     }
     for (const m of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*route\s*\(\s*\{/g)) {
         if (!receivers.has(m[1]!)) continue;
@@ -193,7 +193,7 @@ function callRoutes(file: string, src: string, scan: JsScan): RouteEntry[] {
         const one = /\bmethod\s*:\s*(['"])([A-Za-z]+)\1/.exec(body);
         const many = /\bmethod\s*:\s*\[([^\]]*)\]/.exec(body);
         const methods = one ? [one[2]!.toUpperCase()] : many ? [...many[1]!.matchAll(/(['"])([A-Za-z]+)\1/g)].map((x) => x[2]!.toUpperCase()) : [];
-        for (const method of methods) out.push({ file, method, path: routeTemplate(url[2]!), line: lineAt(m.index!), start: lineAt(m.index!), end: lineAt(pair[open]!), style: "route-object" });
+        for (const method of methods) out.push({ file, method, path: routeTemplate(url[2]!), line: lineAt(m.index!), start: lineAt(m.index!), end: lineAt(pair[open]!) });
     }
     return out;
 }
@@ -228,7 +228,7 @@ function tableRoutes(file: string, src: string, scan: JsScan): RouteEntry[] {
                 break;
             }
         }
-        if (path) out.push({ file, method: m[2]!.toUpperCase(), path: routeTemplate(path), line: lineAt(m.index!), start: lineAt(open), end: lineAt(pair[open]!), style: "table" });
+        if (path) out.push({ file, method: m[2]!.toUpperCase(), path: routeTemplate(path), line: lineAt(m.index!), start: lineAt(open), end: lineAt(pair[open]!) });
     }
     return out;
 }
@@ -236,7 +236,7 @@ function tableRoutes(file: string, src: string, scan: JsScan): RouteEntry[] {
 function nextRoutes(file: string, symbols: SourceSymbol[]): RouteEntry[] {
     const path = nextRoutePath(file);
     if (!path) return [];
-    return symbols.filter((s) => s.exported && METHODS.includes(s.name)).map((s) => ({ file, method: s.name, path, line: s.start, start: s.start, end: s.end, style: "next" as const }));
+    return symbols.filter((s) => s.exported && METHODS.includes(s.name)).map((s) => ({ file, method: s.name, path, line: s.start, start: s.start, end: s.end }));
 }
 
 interface Condition {
@@ -342,7 +342,7 @@ function ifRoutes(file: string, src: string, scan: JsScan): RouteEntry[] {
                 const path = routeTemplate(v.text);
                 if (seen.has(`${method} ${path}`)) continue;
                 seen.add(`${method} ${path}`);
-                out.push({ file, method, path, line: lineAt(m.index!), start: lineAt(m.index!), end: lineAt(end), style: "if" });
+                out.push({ file, method, path, line: lineAt(m.index!), start: lineAt(m.index!), end: lineAt(end) });
             }
     }
     return out;

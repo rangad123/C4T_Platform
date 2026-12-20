@@ -21,7 +21,8 @@ import { DEFAULT_JOB_OPTIONS, type JobRow, type ValidationState } from "../../..
 import type { EvidenceRef } from "../../../src/platform/reports/agent-report.js";
 import { analyse } from "../../../src/platform/reports/analysis.js";
 import { composeAgentReport } from "../../../src/platform/reports/compose.js";
-import { assertTraceable, findingOfRun, type EvidenceIndex } from "../../../src/platform/reports/evidence.js";
+import { assertTraceable, type EvidenceIndex } from "../../../src/platform/reports/evidence.js";
+import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { gatherReport, renderReportHtml } from "../../../src/platform/reports/project-report.js";
 import { REPORT_SECTIONS } from "../../../src/platform/reports/sections/index.js";
 import { buildRunDetail } from "../../../src/platform/runs/run-view.js";
@@ -215,13 +216,15 @@ describe("reports-7: a finding a person marked \"not a bug\" is no problem in th
         const { repo, pid, test } = project();
         const t = test("NEEDS_REVIEW", "The total is wrong.");
         const at = new Date().toISOString();
-        const put = (id: string, state: string) =>
+        const put = (id: string, state: string, cls: string | null = null) =>
             platform.db.run(
-                "INSERT INTO candidate_findings (id, project_id, test_id, fingerprint, status, confidence, capture, finding_json, first_seen_at, last_seen_at, created_at, updated_at, state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                id, pid, t, `fp-${id}`, "candidate", "high", "captured", "{}", at, at, at, at, state,
+                "INSERT INTO candidate_findings (id, project_id, test_id, fingerprint, status, confidence, capture, finding_json, first_seen_at, last_seen_at, created_at, updated_at, state, class) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                id, pid, t, `fp-${id}`, "candidate", "high", "captured", "{}", at, at, at, at, state, cls,
             );
         put("step-3", "not_a_bug");
-        put("step-5", "candidate");
+        // An open finding verification classed an application defect: one not verified yet is listed to review instead (owner decision 48,
+        // to-review-unit.test.ts).
+        put("step-5", "reproduced", "app_defect");
         const d = (await gatherReport(repo, platform.store, pid))!;
         expect(d.findings.map((f) => f.key)).toEqual([repo.getTest(t)!.testKey]);
         expect(lead(renderReportHtml(d))).toMatch(/^1 finding \(.*\) needs attention\.$/);
@@ -247,6 +250,6 @@ describe("reports-8: more than 500 findings never hide an older confirmed bug", 
         });
         const d = (await gatherReport(repo, platform.store, pid))!;
         expect(d.confirmed).toHaveLength(1);
-        expect((await findingOfRun(platform, pid, t, j))?.id).toBe("old-bug");
+        expect((await new CandidateFindingStore(platform.sql).ofTests(pid, [t], j))[0]?.id).toBe("old-bug");
     });
 });

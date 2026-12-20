@@ -15,6 +15,7 @@ import { useExecutionMode, workingOn } from "../features/runs/runs-here";
 import { JobExploreTree } from "../features/explore/ExploreTree";
 import { useCaseAgent } from "../features/runs/case-runs";
 import { CaseStages } from "../features/runs/CaseRunDetail";
+import { exploringLine } from "../features/runs/run-text";
 
 /** Live "what is happening" for a running analysis: a checklist, one progress bar, no jargon. */
 export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: () => void }) {
@@ -41,8 +42,8 @@ export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: 
     const phoneJob = isPhoneJob(job) && (job.mode === undefined || job.mode === "generate");
     const phoneAlone = phoneJob && isPhoneOnly(job);
     const screens = phoneCounts(job, undefined).screens;
-    // Runners mode (round 51): an exploration runs on the runner of the person who started it, which the job names once it is handed out.
-    // Round 52: so do a described test and an agent run.
+    // Runners mode: an exploration, a described test and an agent run work on the runner of the person who started them, which the job
+    // names once it is handed out.
     const explores = job.mode === undefined || job.mode === "generate" || job.mode === "plain" || job.mode === "agent";
     // A web or API exploration (a plan, or tests made from one) shows its progress as a tree: stages, pages, test ideas, tests (features/explore).
     const treeFits = (job.mode === undefined || job.mode === "generate") && !phoneJob && isActive(job.status);
@@ -53,7 +54,7 @@ export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: 
             <div className="row">
                 <div className="stack-sm" style={{ gap: 2, flex: 1, minWidth: 0 }}>
                     <h2 className="t-section">{!isActive(job.status) ? "What this run did" : caseAgent ? "Exploring the application" : creating ? "Creating your tests" : phoneAlone ? "Exploring your phone app" : job.mode === "agent" ? "The AI agent is working" : job.mode === "plain" ? "Building your test" : job.mode === "environment" ? `Running your tests on ${job.environment ?? "an environment"}` : job.mode === "variants" ? "Checking other browsers and screen sizes" : job.mode === "validate" ? "Running your tests" : job.mode === "verify" ? "Verifying findings" : "Exploring your application"}</h2>
-                    {isActive(job.status) && <p className="t-secondary">{caseAgent ? "We’re exploring the application, adding to its tree and writing test cases. Nothing is run. You can leave this page." : creating ? "We’re writing the test cases you chose and running the checks. The test cases are not run: you run them when you choose. You can leave this page." : job.mode === "agent" ? "Follow it, approve what it asks and stop it from Agent runs. You can leave this page." : job.planOnly ? (phoneAlone ? "The AI is using the app on a phone or emulator and planning tests. Nothing is created yet. You can leave this page." : "We’re looking at the application and planning tests. Nothing is created yet. You can leave this page.") : job.mode === "plain" ? "We’re doing what you described in a real browser, then running the finished test. This usually takes a minute or two." : job.mode === "environment" ? "We’re running your tests against that environment’s address. Your tests’ main results won’t change." : job.mode === "variants" ? "We’re repeating your validated web tests on the browsers and screen sizes you chose." : job.mode === "validate" ? "We’re running the tests again." : job.mode === "verify" ? "We’re running each new finding’s test again to see whether it reproduces." : "The AI is exploring the application and building your test suite. This usually takes a few minutes. You can leave this page."}</p>}
+                    {isActive(job.status) && <p className="t-secondary">{caseAgent ? "We’re exploring the application, adding to its tree and writing test cases. Nothing is run. You can leave this page." : creating ? "We’re writing the test cases you chose and running the checks. The test cases are not run: you run them when you choose. You can leave this page." : job.mode === "agent" ? "Follow it, approve what it asks and stop it from Agent runs. You can leave this page." : job.planOnly ? (phoneAlone ? "The AI is using the app on a phone or emulator and planning tests. Nothing is created yet. You can leave this page." : "We’re looking at the application and planning tests. Nothing is created yet. You can leave this page.") : job.mode === "plain" ? "We’re doing what you described in a real browser, then running the finished test. This usually takes a minute or two." : job.mode === "environment" ? "We’re running your tests against that environment’s address. Your tests’ main results won’t change." : job.mode === "variants" ? "We’re repeating your validated web tests on the browsers and screen sizes you chose." : job.mode === "validate" ? "We’re running the tests again." : job.mode === "verify" ? "We’re running each new finding’s test again to see whether it reproduces." : exploringLine(job.byRules)}</p>}
                 </div>
                 {isActive(job.status) && (
                     <span className="t-meta" data-testid="elapsed">

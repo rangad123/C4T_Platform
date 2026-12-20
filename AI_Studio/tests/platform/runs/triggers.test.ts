@@ -131,21 +131,22 @@ describe("starting a run with a token", () => {
         expect(JSON.stringify(run.body)).not.toContain(token);
     });
 
-    it("answers 429 with Retry-After while the token's slot is taken, 409 while the project is busy, then runs again", async () => {
+    it("answers 429 with Retry-After while the token's slot is taken, queues a deploy while the project is busy, then runs again", async () => {
         const tooSoon = await asPipeline("POST", `/api/triggers/${token}/run`, {});
         expect(tooSoon.status).toBe(429);
         expect(Number(tooSoon.headers["retry-after"])).toBeGreaterThan(0);
         expect(tooSoon.body.error).toMatch(/one run every 30 seconds/);
 
         clockNow += 31_000; // past the limit; the first run is still queued, so the project is busy
-        const busy = await asPipeline("POST", `/api/triggers/${token}/run`, {});
-        expect(busy.status).toBe(409);
-        expect(busy.body.error).toMatch(/already running/);
-        expect(platform.repo.listJobs(projectId)).toHaveLength(1); // a refused request creates nothing
+        const busy = await asPipeline("POST", `/api/triggers/${token}/run`, { commit: "newer" });
+        expect(busy.status).toBe(202); // queued behind the project's job, not refused
+        expect(busy.body.state).toBe("queued");
+        // One waiting run per token: the newer deploy replaces the one still queued.
+        expect(platform.repo.getJob(firstJob)).toMatchObject({ status: "FAILED", error: "Replaced by a newer deploy (commit newer): only the newest waiting deploy runs." });
 
-        // another token on the same project is not rate-limited by the first one's slot, only by the busy project
+        // another token on the same project is not rate-limited by the first one's slot, and queues its own run
         const other = await makeToken({ label: "second" });
-        expect((await asPipeline("POST", `/api/triggers/${other.token}/run`, {})).status).toBe(409);
+        expect((await asPipeline("POST", `/api/triggers/${other.token}/run`, {})).status).toBe(202);
 
         settleProject();
         const again = await asPipeline("POST", `/api/triggers/${token}/run`, { commit: "next" });

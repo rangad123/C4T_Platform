@@ -13,10 +13,14 @@ import type { Locator, Step } from "../../spec/schema.js";
 import { isScrollingBar } from "../device/uiautomator.js";
 import { listDetails, mainTabs } from "./graph.js";
 import { isDynamicText } from "./locators.js";
-import { nameScreens } from "./screens.js";
+import { idWords, nameScreens, TITLE_ID } from "./screens.js";
 import type { Edge, MobileAppModel, MobileScreen, PhoneFamily, RecordedAction, StoredElement } from "./types.js";
 import type { ExploreLimits } from "./types.js";
 import { DEFAULT_LIMITS, PASSWORD_PLACEHOLDER, USERNAME_PLACEHOLDER } from "./types.js";
+import { FAKE_VALUES } from "./fake-data.js";
+
+/** The explorer's email and username, new on every run of the test: a form that registers or creates with them would meet "already exists". */
+const RUN_OWN = new Map([[FAKE_VALUES.email, "test+{{unique}}@example.com"], [FAKE_VALUES.username, `${FAKE_VALUES.username}{{unique}}`]]);
 
 export interface Candidate {
     id: string;
@@ -73,7 +77,7 @@ export function stepsOf(actions: readonly RecordedAction[], o: { journey?: boole
                 break;
             case "type":
                 if (!a.loc) return { steps, problem: `The field “${a.label}” has no name a test can use to find it` };
-                steps.push({ action: "fill", locator: a.loc, value: a.text, description: "" });
+                steps.push({ action: "fill", locator: a.loc, value: RUN_OWN.get(a.text) ?? a.text, description: "" });
                 break;
             case "scroll": {
                 if (o.journey) {
@@ -103,8 +107,6 @@ export function stepsOf(actions: readonly RecordedAction[], o: { journey?: boole
 }
 
 const norm = (t: string) => t.replace(/\d+/g, "#").trim().toLowerCase();
-const TITLE_ID = /(title|toolbar|header|heading|action.?bar)/i;
-const idWords = (id: string) => id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").trim().toLowerCase();
 const locKey = (e: StoredElement) => `${e.loc!.by}|${e.loc!.role ?? ""}|${e.loc!.value ?? ""}|${e.loc!.nth ?? ""}`;
 /** What a check of the element says in words. */
 const wordsOf = (e: StoredElement) => e.text || e.desc || idWords(e.id);
@@ -255,6 +257,9 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
     /** The way to take `e`: as the explorer took it when it can be followed, else the shortest way to its screen and `e`. */
     const wayTo = (e: Edge, before: Edge[]) => recordedWay(model, e, paths, limits.maxPathEdges, forward) ?? [...before, e];
     const screenOf = (id: string) => model.screens.find((s) => s.id === id);
+    // Tests start signed in (pipeline.ts): screens seen only while signed out cannot be reached from there.
+    const signedInStart = model.signedInStart !== undefined && model.start === model.signedInStart;
+    const firstScreen = signedInStart ? "the screen the app opens on when signed in" : "the first screen";
     const titleOf = (id: string) => screenOf(id)?.title ?? id;
     const seen = new Set<string>();
     const targeted = new Set<string>();
@@ -310,7 +315,7 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
     const toScreen = (screen: MobileScreen, family: PhoneFamily, words: { title: string; goal: string; why: string }, score: number, o: { edges?: Edge[]; extra?: RecordedAction[]; endChecks?: { checks: Step[]; shown: string[] }; checkEvery?: boolean } = {}): void => {
         const edges = o.edges ?? pathTo(screen.id);
         if (!edges) {
-            dropped.push({ title: words.title, reason: "It could not be reached again from the first screen in a few steps" });
+            dropped.push({ title: words.title, reason: `It could not be reached again from ${firstScreen} in a few steps` });
             return;
         }
         const { steps, problem } = walk(edges, o.extra, { checkEvery: o.checkEvery });
@@ -332,6 +337,7 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
     };
 
     // 2. Signing in: every edge that typed the test account and left the sign-in screen.
+    if (signedInStart && model.edges.some((e) => [...e.prelude, e.action].some(isCredential))) dropped.push({ title: "Sign in with the test account", reason: "Tests start signed in, because the app keeps the test account's session" });
     for (const e of model.edges) {
         if (!forward(e) || ![...e.prelude, e.action].some(isCredential)) continue;
         const to = screenOf(e.to);
@@ -420,7 +426,7 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
         const isSearch = [...sub.prelude, sub.tap].some(searched);
         const label = isSearch ? `Search on “${screen.title}”` : sub.filled ? `Fill in the form on “${screen.title}” and send it` : `Send the form on “${screen.title}” without filling it in`;
         if (!edges) {
-            dropped.push({ title: label, reason: "The form's screen could not be reached again from the first screen in a few steps" });
+            dropped.push({ title: label, reason: `The form's screen could not be reached again from ${firstScreen} in a few steps` });
             continue;
         }
         const actions = [...actionsOfPath(edges), ...sub.prelude, sub.tap];
@@ -454,7 +460,7 @@ export function buildCandidates(model: MobileAppModel, limits: Pick<ExploreLimit
         if (screen.id === model.start || targeted.has(screen.id)) continue;
         const edges = pathTo(screen.id);
         if (!edges) {
-            dropped.push({ title: `Open “${screen.title}”`, reason: "It could not be reached again from the first screen in a few steps" });
+            dropped.push({ title: `Open “${screen.title}”`, reason: `It could not be reached again from ${firstScreen} in a few steps` });
             continue;
         }
         const last = edges[edges.length - 1]!;

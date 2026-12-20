@@ -82,7 +82,7 @@ export function refCounts(spec: TestSpec): Map<string, number> {
 /** True when some step still has a reference to resolve. */
 export const hasUnresolvedRefs = (spec: TestSpec): boolean => spec.steps.some((s) => isLocatorRef(locatorOf(s)));
 
-const kindWord = (k: string) => (k === "web" ? "web" : k === "mobile" ? "mobile" : "desktop");
+const kindWord = (k: string) => (k === "web" ? "web" : k === "mobile" ? "mobile" : k === "api" ? "API" : "desktop");
 
 /** Plain-language problems with the references of a spec (unknown name, wrong kind). Empty = every reference can be resolved. */
 export function refProblems(spec: TestSpec, objects: ObjectIndex | undefined): string[] {
@@ -94,7 +94,7 @@ export function refProblems(spec: TestSpec, objects: ObjectIndex | undefined): s
         const msg = !entry
             ? `This test refers to '${l.ref}', which is not in the object repository.`
             : entry.kind !== spec.kind
-              ? `This test refers to '${l.ref}', which is a ${kindWord(entry.kind)} element; a ${kindWord(spec.kind)} test can only use ${kindWord(spec.kind)} elements.`
+              ? `This test refers to '${l.ref}', which is a ${kindWord(entry.kind)} element; ${spec.kind === "api" ? "an" : "a"} ${kindWord(spec.kind)} test can only use ${kindWord(spec.kind)} elements.`
               : undefined;
         if (msg && !out.includes(msg)) out.push(msg);
     }

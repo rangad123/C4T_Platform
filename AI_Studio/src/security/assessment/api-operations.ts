@@ -1,5 +1,5 @@
 /**
- * Round 20 (SIGN): the uploaded API document's operations during an assessment. Only GET operations without required parameters are
+ * The uploaded API document's operations during an assessment. Only GET operations without required parameters are
  * requested (../api-document.ts decides), one plain GET each, through the scope guard: in scope, not excluded, not a sensitive workflow,
  * not a sign-out address, within the request budget. No value from the document is ever sent (no examples, no bodies). The answers are
  * judged like the API answers the pages fetched (cookies, information disclosure, and up to three for the CORS look).

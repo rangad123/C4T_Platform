@@ -33,7 +33,7 @@ import { buildServer } from "../../src/platform/server.js";
 import { saveApiDocument } from "../../src/security/extras.js";
 import { securityStoreFor, type SecurityStore } from "../../src/security/store.js";
 import { readDesignation, writeDesignation } from "../../src/security/cross-account-store.js";
-import { addApproval, currentApproval, listApprovals } from "../../src/security/profile-gate.js";
+import { addApproval, approvalCheck, listApprovals } from "../../src/security/profile-gate.js";
 import { SecurityScheduleStore } from "../../src/security/schedules.js";
 
 const sqlite = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -391,7 +391,7 @@ describe("the newer security tables in backups (profile approvals, schedules, cr
         addApproval(platform.db, a.id, { profile: "conservative-active", environment: "staging", statement: "As a Crowd4Test admin, I approve …", byUserId: admin.id, byName: "Ada Admin" });
         new SecurityScheduleStore(platform.db).set({ id: a.id, projectId: pid }, { type: "weekly", weekday: 2, time: "03:30" }, { id: "u1", name: "Olga" });
         // The original is live: the approval counts and the schedule is on.
-        expect(currentApproval(platform.db, appOf(a.id), "conservative-active")).toBeDefined();
+        expect(approvalCheck(platform.db, appOf(a.id), "conservative-active").approval).toBeDefined();
         expect(new SecurityScheduleStore(platform.db).get(a.id)).toMatchObject({ enabled: true });
     }, 60_000);
     afterAll(async () => {
@@ -438,10 +438,10 @@ describe("the newer security tables in backups (profile approvals, schedules, cr
         expect(approvals).toHaveLength(1);
         expect(approvals[0]).toMatchObject({ profile: "conservative-active", environment: "staging", approvedByName: "Ada Admin", approvedByUserId: null, detailsFingerprint: null, withdrawnBy: "Restored from a backup: a Crowd4Test admin approves again on this server." });
         expect(approvals[0]!.withdrawnAt).not.toBeNull();
-        expect(currentApproval(platform.db, na as never, "conservative-active")).toBeUndefined();
+        expect(approvalCheck(platform.db, na as never, "conservative-active").approval).toBeUndefined();
         // Even if someone cleared the withdrawal by hand, it still could not count: no approver id, no fingerprint.
         platform.db.run("UPDATE security_profile_approvals SET withdrawn_at = NULL WHERE application_id = ?", na.id);
-        expect(currentApproval(platform.db, na as never, "conservative-active")).toBeUndefined();
+        expect(approvalCheck(platform.db, na as never, "conservative-active").approval).toBeUndefined();
 
         const sched = new SecurityScheduleStore(platform.db);
         expect(sched.get(na.id)).toMatchObject({ projectId: np, cadence: { type: "weekly", weekday: 2, time: "03:30" }, enabled: false, nextRunAt: null, lastOutcome: "stopped" });
@@ -450,7 +450,7 @@ describe("the newer security tables in backups (profile approvals, schedules, cr
         expect(readDesignation(platform.db, na.id)).toEqual(designation);
 
         // The original is untouched.
-        expect(currentApproval(platform.db, appOf(appId), "conservative-active")).toBeDefined();
+        expect(approvalCheck(platform.db, appOf(appId), "conservative-active").approval).toBeDefined();
         expect(sched.get(appId)).toMatchObject({ enabled: true });
     });
 

@@ -137,7 +137,8 @@ export async function startScheduledJob(repo: Repo, s: Pick<Schedule, "id" | "pr
     }
 
     // Synchronous from here to the insert: no other job can slip in between the check and the create.
-    const busy = await activeJobOf(repo, s.projectId, { verifyYields: true });
+    // A deploy's run is not refused: it waits in the queue behind the project's running job (repo.ts claimNextJob).
+    const busy = started?.trigger === "deploy" ? undefined : await activeJobOf(repo, s.projectId, { verifyYields: true });
     if (busy) throw new OverlapError(busy.id, busy.status);
     const job = await repo.createJob(s.projectId, app.id as string, options);
     await noteCustomSkipped(repo, job.id, s.projectId);
@@ -174,7 +175,6 @@ export interface SchedulerDeps {
     /** Injectable clock (epoch ms) so tests never wait for real time. */
     clock?: () => number;
     tickMs?: number;
-    onError?: (err: unknown) => void;
     /** Quick housekeeping at the start of every pass (ending expired quarantines). Errors are logged, never thrown into the pass. */
     onTick?: (nowMs: number) => void;
     /** Runs at the end of every pass with the pass's clock reading (epoch ms). Used for the daily retention pass; must not be needed for schedules. */
@@ -204,7 +204,7 @@ export class Scheduler {
     /** Runs a first check right away (boot catch-up), then keeps checking. */
     start(): void {
         if (this.timer) return;
-        const go = () => void this.tick().catch((e) => this.deps.onError?.(e) ?? console.error("[scheduler] tick failed:", e));
+        const go = () => void this.tick().catch((e) => console.error("[scheduler] tick failed:", e));
         this.timer = setInterval(go, this.deps.tickMs ?? 30_000);
         this.timer.unref?.();
         go();
@@ -276,8 +276,7 @@ export class Scheduler {
         try {
             await this.deps.afterPass?.(now);
         } catch (e) {
-            if (this.deps.onError) this.deps.onError(e);
-            else console.error("[scheduler] housekeeping failed:", e);
+            console.error("[scheduler] housekeeping failed:", e);
         }
         return out;
     }

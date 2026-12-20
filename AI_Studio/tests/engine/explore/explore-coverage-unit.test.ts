@@ -136,7 +136,7 @@ describe("coverageOf", () => {
         expect(c.unexplored.find((u) => u.objectiveId === GAP.id)!.status).toMatch(/no source states/i);
     });
 
-    it("lists every operator that did not run with its reason, including the skipped ones and history back (E9)", () => {
+    it("lists every operator that did not run with its reason, including the skipped ones (E9)", () => {
         const c = coverageOf(session());
         const reasonOf = (id: string, op: string) => c.notRun.find((n) => n.objectiveId === id && n.operator === op)?.reason;
         expect(reasonOf(W.id, "double_submit")).toBe("not run: data changes off");
@@ -145,7 +145,8 @@ describe("coverageOf", () => {
         expect(reasonOf(W.id, "back")).toMatch(/^not run/);
         expect(reasonOf(C.id, "boundary_input")).toMatch(/^not run: .*already done/);
         expect(reasonOf(T.id, "as_stated")).toMatch(/^not finished: The browser closed\./);
-        expect(c.notRun.find((n) => n.operator === "history_back")?.reason).toBe("history back not covered");
+        // The back operator presses the browser's Back button (owner decision 50), so no session-wide "history back not covered" note.
+        expect(c.notRun.filter((n) => n.objectiveId === undefined || /history back/i.test(n.reason))).toEqual([]);
         // Every operator of every objective was either exercised or appears here with a reason.
         const ran = new Set([pursuitKey(W.id, "as_stated"), pursuitKey(C.id, "invalid_input"), ...R1.operators.map((op) => pursuitKey(R1.id, op)), ...R2.operators.map((op) => pursuitKey(R2.id, op))]);
         for (const o of objectives)

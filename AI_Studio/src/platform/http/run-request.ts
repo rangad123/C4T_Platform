@@ -1,5 +1,5 @@
 /**
- * `runnerId` in a run-start body (the per-run runner choice of rounds 39-44). Round 45: every run goes to its owner's own runner, so the
+ * `runnerId` in a run-start body (an old per-run runner choice). Every run goes to its owner's own runner, so the
  * field is accepted and ignored: a hook removes it before the route's own body check (strict bodies stay unchanged), so a web page or
  * script that still sends it keeps working. A malformed value is still a plain 400.
  */

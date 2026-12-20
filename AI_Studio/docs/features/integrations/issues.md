@@ -31,6 +31,15 @@ Asking again never creates a duplicate: if the finding (or its group) or test al
 returned. A second bug found by the same test is its own finding and is filed as its own issue. A
 passing or never-run test has nothing to report, so there is no button for it.
 
+A bug that was fixed after it was filed and then comes back (its test fails again and verification confirms it) shows **File issue**
+again. Filing it makes a new issue whose first lines say the bug came back after it was fixed, with a link to the earlier issue; the old
+issue is not reopened. The finding then links to the new issue, and its history keeps both addresses.
+
+Values the test made up itself (an address, phone number or e-mail it typed, such as *726 Oak Lane*) are shown as written in the
+title, steps, expected and actual result, also where a check expects that same value. Everything the application sent back stays
+masked, and so do a value only a check expects (it may be copied from the application's real data), a value typed into a password, PIN,
+code or card field, and one that looks like a key or token.
+
 ### What the issue contains
 
 * **Title**: `[High] Cart loads for a signed-in shopper` — the severity first (`[Failing test] …` for a test that could not be made to

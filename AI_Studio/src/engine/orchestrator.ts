@@ -9,40 +9,40 @@
 import { resolveApiToken, type OAuth2ClientCredentials } from "./api/oauth.js";
 import type { Browser, Page } from "playwright";
 import { shootPage } from "./frames/shoot.js";
-import { fillPath as fillApiPath, generateApiSpecs, type DraftSpec } from "./api/test-specs.js";
+import { fillPath as fillApiPath, generateApiSpecs, templateMatches, type DraftSpec } from "./api/test-specs.js";
 import { probeOpenApi } from "./api/openapi.js";
 import { mapLanes, throwIfAborted, type EngineContext } from "./context.js";
-import { isBudgetExceeded } from "./llm/usage.js";
+import { budgetTokens, isBudgetExceeded } from "./llm/usage.js";
 import { LlmNotConfiguredError } from "./llm/provider.js";
 import { login, type Credentials } from "./discovery/auth.js";
-import { BrowserSession, launchChromium, settle } from "./discovery/browser.js";
+import { BrowserSession, browserLocaleIn, launchChromium, settle, withBrowserLocale } from "./discovery/browser.js";
 import { addSignedOutPages, crawl, normalizeUrl } from "./discovery/crawler.js";
 import { documentedApiModels, scrapeDocumentationPages } from "./discovery/docs.js";
-import type { Framework, RenderedScript } from "./generators/index.js";
+import type { Framework, RenderContext, RenderedScript } from "./generators/index.js";
 import { renderWithAdapter } from "./frameworks/index.js";
-import { deleteOperationsOf } from "./cleanup/helper.js";
+import { deleteOperationsOf, runTagOf } from "./cleanup/helper.js";
 import type { FinishedItem } from "./cleanup/ledger.js";
 import { cleanupHeaders, type CleanupRequest } from "./cleanup/run.js";
-import { generateA11ySpecs, generateSignedInA11ySpecs, selectKeyPages } from "./a11y/specs.js";
+import { barePath, checkedPath, generateA11ySpecs, generateSignedInA11ySpecs, journeyEndA11ySpecs, journeyEndRender, journeyEnds, notReachedReason, selectKeyPages, type JourneyEnd } from "./a11y/specs.js";
 import { followSameSiteRedirect, sameSiteLanding } from "./discovery/start-url.js";
-import { generateHealthSpecs } from "./health/specs.js";
-import { generateAccessSpecs, generateApiAccessSpecs, generateApiListSpecs, rolePageBudget, signedInRequests, surveyAccess, surveyApiAccess, surveyApiLists, type ApiAccessRow, type ApiListRow, type ApiRequester, type Reach, type RoleLogin } from "./identity/access.js";
+import { generateHealthSpecs, generateSignedInHealthSpecs, journeyEndHealthSpecs } from "./health/specs.js";
+import { generateAccessSpecs, generateApiAccessSpecs, generateApiListSpecs, rolePageBudget, signedInRequests, surveyAccess, surveyApiRoles, surveyEndpoint, type ApiAccessRow, type ApiListRow, type Reach, type RoleLogin } from "./identity/access.js";
 import { generateIdentityWriteSpecs } from "./identity/identity-writes.js";
 import { generateSessionEndSpecs } from "./identity/session-end.js";
 import { generateInputSpecs } from "./inputs/specs.js";
 import { generateVisionSpecs } from "./vision/specs.js";
 import { generateLatencySpecs } from "./performance/latency.js";
 import { generateLoadSpecs, LOAD_MAX_ENDPOINTS, LOAD_MAX_REQUESTS } from "./performance/load.js";
-import { defaultAccount, planSignedIn, type SignedInPlan } from "./identity/signed-in.js";
+import { planSignedIn, projectAccount, type SignedInPlan } from "./identity/signed-in.js";
 import { generatePerformanceSpecs, generateSignedInPerformanceSpecs } from "./performance/specs.js";
 import { generateSecuritySpecs } from "./security/specs.js";
 import { generateSignedInVisualSpecs, generateVisualSpecs } from "./visual/baseline.js";
 import { generateApiWorkflowSpecs } from "./api/workflows.js";
 import { fetchClient, probeInvariant, requesterClient, type ProbeEnv, type ProbeHttp } from "./api/probes.js";
-import { MAX_SEQUENCES, runSequences, stateCheckSpecs, stateModels } from "./api/stateful.js";
+import { listedRecords, MAX_SEQUENCES, runSequences, stateCheckSpecs, stateModels } from "./api/stateful.js";
 import { maskSecrets } from "./frameworks/plugin.js";
 import { concurrencyAllowed, generateConcurrencySpecs, riskyGateFor, type ConcurrencyGate } from "./api/concurrency.js";
-import { handOverLine, rateLimitSpec, readAnswers, sensitiveFields, sensitiveFieldSpecs, storedInjectionSpec } from "./security/functional.js";
+import { confirmShapeHits, handOverLine, rateLimitSpec, readAnswers, sensitiveFields, sensitiveFieldSpecs, sensitiveShapes, storedInjectionSpec, type SensitiveHit } from "./security/functional.js";
 import { planScenarios, requirementsCoverage, rulesForScenario } from "./planning/planner.js";
 import type { StoredPlan } from "./planning/preview.js";
 import { openMemory, secretValues, type MemoryStorage } from "./memory/session.js";
@@ -54,7 +54,7 @@ import { levelSettings, visionOn, type ExplorationBudgets, type ExploreLevel } f
 import { buildScreenMap, coverWithTests, rolePagesOf, type CrawlTransition, type RoleCrawl } from "./screenmap/map.js";
 import { asRole, roleCredentials, roleDifferences } from "./identity/role-differences.js";
 import { refusedBy } from "./memory/notes.js";
-import { createTestData } from "./testdata/generate.js";
+import { createTestData, makeRunTag } from "./testdata/generate.js";
 import { parseRequirements, parseRequirementsDeterministic, type Requirement } from "./requirements/parse.js";
 import { assertCredentialsStayHome } from "./spec/credential-origin.js";
 import { TestSpecSchema, type Scenario, type Step, type TestSpec } from "./spec/schema.js";
@@ -64,7 +64,7 @@ import type { ApiEndpointModel, AppModel } from "./understanding/app-model.js";
 import { validateBatch, type TestUnderValidation, type ValidationOutcome } from "./validation/validator.js";
 import { isKeyTest, isSizeVariant, runVariantChecks, type VariantRecord } from "./validation/variants.js";
 import { runResponsiveChecks } from "./responsive/index.js";
-import type { ScriptRun } from "./validation/runner.js";
+import type { BrowserLocale, ScriptRun } from "./validation/runner.js";
 import { authorWebSpec, NOT_A_BUG, statedSource, toSpec, type ActionGate, type AuthorOutcome } from "./web/author.js";
 import { findLeftoverUse, leftoverReason, scenarioWords, startingIdsOf } from "./web/leftovers.js";
 import { checkStrength } from "./mutation/strength.js";
@@ -85,7 +85,8 @@ import { operatorApplied, scenariosFor, type OperatorCheck, type PerturbOptions 
 import { coverageOf, pursuitKey, type CoverageModel, type CoverageRecord, type CoverageTest, type SkippedOperator } from "./explore/coverage.js";
 import { addressState, pathPattern } from "./explore/state.js";
 import { senderName } from "./explore/request-target.js";
-import { usableRules, type AppKnowledge } from "./planning/planner.js";
+import { objectiveInputsOf, usableRules, type AppKnowledge, type ObjectiveInputs } from "./planning/planner.js";
+import { fragmentFromExploration } from "./intel/from-exploration.js";
 import { runMobileGeneration } from "./mobile/explore/pipeline.js";
 import { createThumbnailer } from "./discovery/thumbnails.js";
 import { layerOfSpec, layerReport, layersOfSpec, type Layer, type LayerReport } from "./validation/layers.js";
@@ -130,6 +131,8 @@ export interface GenerationRequest {
      * options (job-runner.ts riskyChecksGateOf). Absent: those checks are not generated.
      */
     riskyChecksGate?: ConcurrencyGate;
+    /** The language and time zone saved with the project (its first exploration's). Absent: this browser's own, which the model then carries. */
+    browserLocale?: BrowserLocale;
     openApiUrl?: string;
     /** Where the project's OpenAPI document was last found (platform http-reuse.ts): tried first when there is no openApiUrl. */
     openApiHint?: string;
@@ -341,7 +344,7 @@ export interface GenerationSink {
     startAgentRun(role: string, subject: string): Promise<string>;
     agentAction(runId: string, a: { tool: string; args: unknown; ok: boolean; observation: string }): void;
     finishAgentRun(runId: string, status: string, summary?: string): Promise<void>;
-    /** Round 24 (optional): keep what a phone exploration or run learned about the device with the project's mobile app (platform/mobile/phone-run-store.ts). */
+    /** Optional: keep what a phone exploration or run learned about the device with the project's mobile app (platform/mobile/phone-run-store.ts). */
     rememberPhone?(d: PhoneMemory): Promise<void>;
 }
 
@@ -399,6 +402,13 @@ export function boundedActionLog(rows: readonly ActionLogRow[], secrets: readonl
     return { actionLog: maskActionLog(rows.slice(0, ACTION_LOG_CAP), secrets), actionLogOmitted: Math.max(0, rows.length - ACTION_LOG_CAP) };
 }
 
+/** The objective inputs of this run's own exploration, made as the application's analysis makes them from it (app-analysis.ts): no source is read. */
+export function explorationObjectiveInputs(model: AppModel): ObjectiveInputs {
+    const explored = fragmentFromExploration({ model, ref: model.url, now: new Date().toISOString() }).model;
+    // Journeys the exploration found are guesses no source states: their pages may be explored, nothing more (planner.ts usableWorkflows).
+    return objectiveInputsOf(explored, [], explored.workflows);
+}
+
 /**
  * The model coverage is measured against: the crawled pages with their named elements (a page the objectives know by id keeps that id,
  * so workflow steps naming it match), objective pages the crawl did not reach, the endpoints, and the knowledge's transitions and
@@ -430,22 +440,20 @@ export interface PursuitResult {
 
 const NOISE_PATH = /^\/(_next|static|assets|cdn-cgi|__|favicon|sockjs|hot-update)/i;
 
-const templateKey = (method: string, p: string) => `${method} ${p.replace(/\{[^}]*\}/g, "{}")}`;
+const templateKey = (e: Pick<ApiEndpointModel, "method" | "path" | "graphql">) => `${e.method} ${e.path.replace(/\{[^}]*\}/g, "{}")}${e.graphql ? `#${e.graphql.operation}` : ""}`;
 
-function mergeApis(openapi: ApiEndpointModel[], observed: ApiEndpointModel[], allowedOrigins: Set<string>): ApiEndpointModel[] {
+export function mergeApis(openapi: ApiEndpointModel[], observed: ApiEndpointModel[], allowedOrigins: Set<string>): ApiEndpointModel[] {
     const out = [...openapi];
-    const have = new Set(openapi.map((o) => templateKey(o.method, o.path)));
     for (const o of observed) {
         if (!allowedOrigins.has(o.origin) || NOISE_PATH.test(o.path)) continue;
-        const k = templateKey(o.method, o.path);
-        if (have.has(k)) {
-            // Enrich the documented operation with what was seen on the wire.
-            const doc = out.find((x) => templateKey(x.method, x.path) === k)!;
-            doc.usedIn = [...new Set([...doc.usedIn, ...o.usedIn])];
-            doc.requiresAuth ||= o.requiresAuth;
+        const k = templateKey(o);
+        // The same operation: same template first (a documented /products/featured before /products/{slug}), then a documented template.
+        const same = out.find((x) => templateKey(x) === k) ?? openapi.find((x) => x.method === o.method && !x.graphql && x.path.includes("{") && templateMatches(x.path, o.path));
+        if (same) {
+            // Only the pages that call it: whether it needs sign-in stays the document's, since apps send their token to public calls too.
+            same.usedIn = [...new Set([...same.usedIn, ...o.usedIn])];
             continue;
         }
-        have.add(k);
         out.push(o);
     }
     return out;
@@ -486,9 +494,15 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
     const dataChanges = req.allowMutatingApiTests === true;
     const testData = req.allowMutatingApiTests ? createTestData() : undefined;
     const wantApi = req.targets.includes("api");
-    const creds: Credentials | undefined = req.credentials?.username && req.credentials.password ? { username: req.credentials.username, password: req.credentials.password, ...(req.credentials.totpSecret ? { totpSecret: req.credentials.totpSecret } : {}) } : undefined;
+    // An emailed one-time code is read from the project's IMAP test mailbox (Credentials.mailbox).
+    const creds: Credentials | undefined = req.credentials?.username && req.credentials.password ? { username: req.credentials.username, password: req.credentials.password, ...(req.credentials.totpSecret ? { totpSecret: req.credentials.totpSecret } : {}), ...(ctx.testMailbox ? { mailbox: ctx.testMailbox.source } : {}) } : undefined;
 
-    const browser = await launchChromium(ctx.config.HEADLESS);
+    const launched = await launchChromium(ctx.config.HEADLESS);
+    // Every page and run of this job in the project's saved language and time zone, or in this browser's own, which the model carries so
+    // the platform saves it with the project for the runs that follow (owner 2026-12-18).
+    const browserLocale = req.browserLocale ?? (await browserLocaleIn(launched));
+    const browser = browserLocale ? withBrowserLocale(launched, browserLocale) : launched;
+    const runLocale = browserLocale ? { browserLocale } : {};
     // An address the site moves to on the same host (http to https, "www."): explored there, or every page counts as another site's.
     // A run from a plan or a checkpoint (Retry) goes where that exploration landed, or its tests would aim at the address it left.
     const earlier = req.plan ?? req.resume;
@@ -584,8 +598,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         maxPerPattern: levelSettings(req).perPattern,
                         includePaths: req.includePaths,
                         seedUrls: landingUrl ? [landingUrl] : undefined,
-                        // Signed in with the project's credentials: a session that ends mid-crawl is renewed once.
-                        ...(creds && authState.loggedIn ? { relogin: async () => (await login(session, req.url, creds, undefined, authState.loginPath ? { loginPath: authState.loginPath } : {})).ok } : {}),
+                        // Signed in with the project's credentials: a session that ends mid-crawl is renewed (checked against the page the sign-in opened).
+                        ...(creds && authState.loggedIn ? { relogin: async () => (await login(session, req.url, creds, undefined, authState.loginPath ? { loginPath: authState.loginPath } : {})).ok, ...(landingUrl ? { signedInUrl: landingUrl } : {}) } : {}),
                         ...(req.siteNotes?.length ? { refuse: refusedBy(req.siteNotes) } : {}),
                         ...(req.pageUnderstanding === false ? { pageUnderstanding: false } : {}),
                         ...(known ? { known } : {}),
@@ -645,7 +659,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
 
                 // API discovery: OpenAPI/Swagger documents + traffic observed while crawling.
                 const apiOrigin = req.apiBaseUrl ? new URL(req.apiBaseUrl).origin : origin;
-                let probe = wantApi || wantWeb ? await probeOpenApi(session.context.request, apiOrigin, req.openApiUrl, req.openApiHint) : null;
+                let probe = wantApi || wantWeb ? await probeOpenApi(session.context.request, req.apiBaseUrl ?? apiOrigin, req.openApiUrl, req.openApiHint) : null;
                 if (!probe && !req.openApiUrl) {
                     // Swagger-UI style apps fetch their own spec; try spec-looking URLs seen on the wire.
                     const ours = new Set([origin, apiOrigin]);
@@ -680,40 +694,34 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 // An API-only run crawls no pages: the calls earlier explorations captured on this site are its calls too (Agent Workspace D4).
                 const carriedApis = [...(known?.reused.length ? known.reusedApis() : []), ...(!wantWeb && req.knownApis?.origin === origin ? req.knownApis.apis : [])];
                 if (carriedApis.length) {
-                    const have = new Set(apis.map((a) => templateKey(a.method, a.path)));
+                    const have = new Set(apis.map((a) => templateKey(a)));
                     for (const a of carriedApis) {
-                        if (!allowed.has(a.origin) || have.has(templateKey(a.method, a.path))) continue;
-                        have.add(templateKey(a.method, a.path));
+                        if (!allowed.has(a.origin) || have.has(templateKey(a))) continue;
+                        have.add(templateKey(a));
                         apis.push(a);
                     }
                 }
-                // Who is answered by privileged-looking endpoints: one GET each as a visitor and per account with an API token, or, when
-                // nothing has a token, per account signed in with a session of its own. The same accounts read the documented lists.
-                const projectCred = req.credentials;
-                const noTokens = !projectCred?.apiToken && !projectCred?.apiAuthHeader && !projectCred?.oauth2 && !req.roles?.some((r) => r.apiToken);
-                if (wantApi && req.accessChecks !== false && req.roles?.length && (noTokens || req.roles.some((r) => r.apiToken))) {
-                    const signed = noTokens ? await signedInRequests(ctx, browser, req.url, req.roles).catch((e: unknown) => (ctx.emit({ stage: "discovery", kind: "api_access_survey_failed", level: "warn", message: `Signing in the test accounts for the API access checks failed: ${e instanceof Error ? e.message : String(e)}` }), undefined)) : undefined;
+                // Who is answered by privileged-looking endpoints: one GET each as a visitor and per account (with its API token, else
+                // signed in with a session of its own). The same accounts read the documented lists.
+                if (wantApi && req.accessChecks !== false && req.roles?.length) {
                     try {
-                        if (!noTokens || signed) {
-                            const callable = apis.flatMap((a) => {
-                                if (a.method !== "GET") return [];
-                                const called = a.source === "openapi" ? fillApiPath(a.path, a) : (a.examplePath ?? a.path);
-                                return called && !called.includes("{") ? [{ method: a.method, path: a.path, called, statuses: a.statuses }] : [];
-                            });
-                            const sessions = signed?.sessions;
-                            apiAccess = await surveyApiAccess(session.context.request, apiOrigin, callable, req.roles, 12, sessions);
-                            const viewers = req.roles.flatMap((r): Array<{ name: string; request: ApiRequester; headers?: Record<string, string> }> => (r.apiToken ? [{ name: r.name, request: session.context.request, headers: { Authorization: `Bearer ${r.apiToken}` } }] : sessions?.has(r.name) ? [{ name: r.name, request: sessions.get(r.name)! }] : []));
-                            apiLists = await surveyApiLists(viewers, apiOrigin, apis.map((a) => ({ method: a.method, path: a.path, called: a.path, statuses: a.statuses })));
-                            ctx.emit({ stage: "discovery", kind: "api_access_survey_done", message: `API access survey: ${apiAccess.length} privileged-looking endpoints and ${apiLists.length} lists called as ${["a visitor", ...viewers.map((v) => v.name)].join(", ")}` });
+                        const callable = apis.flatMap((a) => surveyEndpoint(a) ?? []);
+                        const signIn = (roles: RoleLogin[]) => signedInRequests(ctx, browser, req.url, roles).catch((e: unknown) => (ctx.emit({ stage: "discovery", kind: "api_access_survey_failed", level: "warn", message: `Signing in the test accounts for the API access checks failed: ${e instanceof Error ? e.message : String(e)}` }), undefined));
+                        // The project's own sign-in reads the lists too (as "main", the name its scripts sign it in by): its records are
+                        // compared with the test accounts' (bench-practice-7). Not when a test account is the same person.
+                        const main = creds && !req.roles.some((r) => r.name === "main" || r.username === creds.username) ? [{ name: "main", ...creds }] : [];
+                        const got = await surveyApiRoles(session.context.request, apiOrigin, callable, apis.map((a) => ({ method: a.method, path: a.path, called: a.path, statuses: a.statuses })), req.roles, signIn, main);
+                        if (got) {
+                            apiAccess = got.access;
+                            apiLists = got.lists;
+                            ctx.emit({ stage: "discovery", kind: "api_access_survey_done", message: `API access survey: ${apiAccess.length} privileged-looking endpoints and ${apiLists.length} lists called as ${["a visitor", ...got.viewers.map((v) => (v === "main" ? "the project's sign-in" : v))].join(", ")}` });
                         }
                     } catch (e) {
                         ctx.emit({ stage: "discovery", kind: "api_access_survey_failed", level: "warn", message: `API access survey failed: ${e instanceof Error ? e.message : String(e)}` });
-                    } finally {
-                        await signed?.close();
                     }
                 }
                 for (const a of apis.filter((x) => x.source === "network")) {
-                    ctx.emit({ stage: "discovery", kind: "api_discovered", message: `Observed ${a.method} ${a.path} → ${a.statuses.join("/")}` });
+                    ctx.emit({ stage: "discovery", kind: "api_discovered", message: `Observed ${a.method} ${a.path}${a.graphql ? ` ${a.graphql.operation}` : ""} → ${a.statuses.join("/")}` });
                 }
                 if (authState.loggedIn === false && session.network.getAuthSchemes().length) authState.mechanisms = [...new Set([...authState.mechanisms, ...session.network.getAuthSchemes()])];
 
@@ -723,9 +731,9 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 if (wantWeb) {
                     const docs = await scrapeDocumentationPages(session, ctx, origin, pages.flatMap((p) => p.links));
                     documentedTestCases = docs.testCases;
-                    const have = new Set(apis.map((a) => templateKey(a.method, a.path)));
+                    const have = new Set(apis.map((a) => templateKey(a)));
                     for (const a of documentedApiModels(docs.apis, origin)) {
-                        const k = templateKey(a.method, a.path);
+                        const k = templateKey(a);
                         if (!allowed.has(a.origin) || have.has(k)) continue;
                         have.add(k);
                         apis.push(a);
@@ -739,6 +747,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 const base: Omit<AppModel, "siteType" | "purpose" | "features" | "journeys"> = maskValue({
                     url: req.url,
                     origin,
+                    ...runLocale,
                     pages,
                     navigation,
                     apis,
@@ -906,18 +915,23 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             throw new Error(`No test ideas were planned because planning failed: ${planningFailed.trim().replace(/\.+$/, "")}.`);
         }
 
-        if (req.planOnly) {
+        // A plan-only run that explores by objectives (the Test Case Generation agent's, owner 2026-12-18) goes on to step 4a2 after its
+        // plan, and to nothing else: the plan's ideas are not written and nothing else is made or run.
+        const objectivesAfterPlan = req.planOnly === true && wantWeb && req.objectives === true;
+        const planReady = async (): Promise<GenerationSummary> => {
             // What was learned is saved now: a plan run explores and understands as fully as any. Nothing was run, so journeys keep the
             // validated tests known before (a creation from this plan, or a person's Run, updates them).
             await memory.remember([]);
             // The person looks at the plan and chooses; nothing is generated or run until they do.
-            await sink.phase("GENERATING", "generation", "skipped");
+            await sink.phase("GENERATING", "generation", objectivesAfterPlan ? "done" : "skipped");
             await sink.phase("VALIDATING", "validation", "skipped");
             summary.plan = { version: 1, createdAt: new Date().toISOString(), model, scenarios, analysed, ...(requirementIds.length ? { requirementIds } : {}), specBaseTrusted, accessReach, apiAccess, apiLists, warnings: [...summary.errors] };
             await sink.counters({ llmInputTokens: ctx.llm.usage.inputTokens, llmOutputTokens: ctx.llm.usage.outputTokens });
-            ctx.emit({ stage: "orchestration", kind: "plan_ready", message: `Plan ready: ${pages.length} pages, ${apis.length} API endpoints and ${scenarios.length} journeys planned. Nothing was created yet.` });
+            const made = summary.testsGenerated ? `Exploring by objectives saved ${summary.testsGenerated} test(s).` : "Nothing was created yet.";
+            ctx.emit({ stage: "orchestration", kind: "plan_ready", message: `Plan ready: ${pages.length} pages, ${apis.length} API endpoints and ${scenarios.length} journeys planned. ${made}` });
             return summary;
-        }
+        };
+        if (req.planOnly && !objectivesAfterPlan) return planReady();
 
         // ── 4. GENERATION ─────────────────────────────────────────────────────
         await sink.phase("GENERATING", "generation", "running");
@@ -925,7 +939,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         const handles = new Map<string, TestHandle>();
         /** Current script row per test, so executions always reference the script version that ran. */
         const scriptIds = new Map<string, string>();
-        const renderCtx = { baseUrl: origin, apiBaseUrl: req.apiBaseUrl ?? (specBaseTrusted ? model.openApi?.baseUrl : undefined) ?? origin, deleteOps: deleteOperationsOf(model.apis), ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}) };
+        // The job's own tag (as validate-only.ts): its validation must not type the tag the writer already used (bench-seeded-9, "already exists").
+        const renderCtx = { baseUrl: origin, apiBaseUrl: req.apiBaseUrl ?? (specBaseTrusted ? model.openApi?.baseUrl : undefined) ?? origin, deleteOps: deleteOperationsOf(model.apis), ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}), runTag: makeRunTag() };
 
         /** What each new test was created with, so later additions (its strength) keep the rest. */
         const metas = new Map<string, Record<string, unknown>>();
@@ -947,6 +962,14 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         const dbSchemaOnce = () => (dbSchemaRead ??= dbProbe && dataChanges ? dbProbe.schema().catch(() => undefined) : Promise.resolve(undefined));
         /** T25: functional security checks made from what authoring captured, by title (one each), and the stored-markup tests left. */
         const securityMade = new Set<string>();
+        /** A GET reader as the project's account: by its API credential, else signed in through the browser (undefined when that fails), else as a visitor. */
+        const projectReader = async (): Promise<{ reader?: ProbeHttp; close(): Promise<void> }> => {
+            const headers = cleanupHeaders({ apiToken: req.credentials?.apiToken || req.credentials?.oauth2 ? await resolveApiToken(ctx, req.credentials) : undefined, apiAuthHeader: req.credentials?.apiAuthHeader });
+            if (Object.keys(headers).length || !creds) return { reader: fetchClient(renderCtx.apiBaseUrl, headers, req.cleanup?.fetch), close: async () => {} };
+            const signed = await signedInRequests(ctx, browser, req.url, [{ name: "project", ...creds }]).catch(() => undefined);
+            const viaBrowser = signed?.sessions.get("project");
+            return { reader: viaBrowser ? requesterClient(viaBrowser, renderCtx.apiBaseUrl) : undefined, close: async () => void (await signed?.close()) };
+        };
         let injectionLeft = INJECTION_TESTS_MAX;
         /** C3 list checks (identity/access.ts generateApiListSpecs): a failed one is a finding the cross-account hand-over names. */
         const listCheckKeys = new Set<string>();
@@ -1013,7 +1036,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             ctx.emit({ stage: "generation", kind: "creation_resumed", message: `Continuing the stopped creation: its ${req.carry.length} test(s) are kept and not made again${req.carry.length - kept ? `; the ${req.carry.length - kept} without a result yet are run now` : ""}.`, data: { carried: req.carry.length, toRun: req.carry.length - kept } });
         }
         // The ideas this job writes, for the progress tree (web/src/features/explore/explore-tree.ts): each then starts and ends with an event.
-        if (scenarios.length) ctx.emit({ stage: "generation", kind: "scenarios_queued", message: `${scenarios.length} test idea(s) to write`, data: { scenarios: scenarios.slice(0, 500).map((x) => ({ scenarioId: x.scenarioId, title: x.title })) } });
+        if (scenarios.length && !req.planOnly) ctx.emit({ stage: "generation", kind: "scenarios_queued", message: `${scenarios.length} test idea(s) to write`, data: { scenarios: scenarios.slice(0, 500).map((x) => ({ scenarioId: x.scenarioId, title: x.title })) } });
         /**
          * Row 235 (fix 2): the account a test is written as. A test that changes cart, orders or account state, and every objective
          * pursuit, is written as a newly registered account when row 229's conditions hold (explore/clean-account.ts cleanAuthoringPlan),
@@ -1043,7 +1066,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             if (!calls.length) return;
             const drafts = sensitiveFieldSpecs(sensitiveFields(calls), requirementList);
             if (outcome.status === "complete" && injectionLeft > 0) {
-                const injection = storedInjectionSpec({ title: written.title, steps: written.steps, calls, requirements: requirementList, dataChanges });
+                const injection = storedInjectionSpec({ title: written.title, steps: written.steps, calls, requirements: requirementList, dataChanges, ...(written.testData.runTag ? { runTag: written.testData.runTag } : {}) });
                 if (injection) {
                     injectionLeft--;
                     // The workflow's own test data goes with its steps.
@@ -1103,11 +1126,20 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 };
                 const fault = capture === "captured" ? authoredCheckFault(spec, outcome.capturedCheck) : undefined;
                 if (fault) return notReported(fault);
-                const replayed = { steps: written.steps, testData: written.testData, ...(outcome.status === "defect" && outcome.capturedCheck ? { capturedSource: outcome.capturedCheck.source, capturedObserved: outcome.capturedCheck.observed } : {}), ...(asAccount ? { credentials: asAccount.credentials } : creds && authState.loggedIn ? { credentials: creds } : {}) };
+                const replayed = {
+                    steps: written.steps,
+                    testData: written.testData,
+                    ...(outcome.status === "defect" && outcome.capturedCheck ? { capturedSource: outcome.capturedCheck.source, capturedObserved: outcome.capturedCheck.observed } : {}),
+                    ...(asAccount ? { credentials: asAccount.credentials } : creds && authState.loggedIn ? { credentials: creds } : {}),
+                    // A hand-off or mailbox test replays its continueAs and email steps as the writer ran them (workflows-3, workflows-8).
+                    ...(written.steps.some((s) => s.action === "continueAs") ? { accounts: switchableAccounts(req.roles, creds) } : {}),
+                    // A continueAs reads an emailed sign-in code from it too.
+                    ...(ctx.testMailbox && written.steps.some((s) => s.action === "email" || s.action === "continueAs") ? { mailbox: ctx.testMailbox.source } : {}),
+                };
                 // An observed-only defect test holds only steps that passed while authoring: replayed once (no AI), a step it stops at means
                 // the test cannot pass its own steps, so it is a broken test, not a finding. Saved as a failed test, without a candidate finding.
                 // A replay that throws or cannot start did not pass either (N-9): the test is not reported as a finding, and the reason says why.
-                const replaySecrets = [replayed.credentials?.password ?? "", replayed.credentials?.totpSecret ?? ""].filter(Boolean);
+                const replaySecrets = [replayed.credentials?.password ?? "", replayed.credentials?.totpSecret ?? "", ...(replayed.accounts ?? []).map((a) => a.password)].filter(Boolean);
                 // Row 229 (1b): a replay that signs in as the main account does so as a newly registered account, when the project allows
                 // tests that change data and the exploration found a sign-up page (explore/clean-account.ts); otherwise it runs on the shared
                 // account and its verdict says it was not checked on clean state (never independent / high).
@@ -1220,8 +1252,24 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         /** The job's requirements (C5 invariants, C10 rules and C11 checks cite them). */
         const requirementList = parsedRequirements ?? (req.requirements ? parseRequirementsDeterministic(req.requirements.text) : []);
 
-        // 4a. Web: author every scenario in a real browser, one agent run per scenario.
-        if (scenarios.length) {
+        // C7 (4b0b): the state models, and the project's account's records they check, read before any test below can move one (a test
+        // that finds BS-05 cancels the Shipped order it opened, and the check would then be written for Cancelled).
+        const states = !req.planOnly && wantApi && req.apiTests !== false && dataChanges ? stateModels(apis, req.appKnowledge?.objectiveInputs?.transitions ?? []) : [];
+        let listedBefore: ProbeHttp | undefined;
+        // Only as the project's account: a visitor has no records of its own to check.
+        if (states.some((sm) => sm.list) && (creds || req.credentials?.apiToken || req.credentials?.oauth2 || req.credentials?.apiAuthHeader)) {
+            const p = await projectReader();
+            try {
+                listedBefore = p.reader ? await listedRecords(states, p.reader) : undefined;
+            } catch {
+                listedBefore = undefined;
+            } finally {
+                await p.close();
+            }
+        }
+
+        // 4a. Web: author every scenario in a real browser, one agent run per scenario (a plan's ideas wait for the person's choice).
+        if (scenarios.length && !req.planOnly) {
             // One lane per account: scenarios that sign in as the same account share its state on the server (cart, discount,
             // profile), so they are written one at a time; signed-out ones and other accounts' run beside them, up to CONCURRENCY.
             const laneOf = (scenario: Scenario): string | undefined => scenarioAccountLane(scenario, roleCredentials(scenario, req.roles, creds?.username)?.name, Boolean(creds && authState.loggedIn));
@@ -1293,15 +1341,25 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         // time, written by the test writer inside the level's session budgets. Objectives and budgets are fixed here, before any page of
         // the session is read; the loop (explore/loop.ts) counts actions and AI calls itself and ends the session with one stop reason.
         if (wantWeb && req.objectives === true) {
-            const knowledge = req.appKnowledge;
-            if (!knowledge?.objectiveInputs) {
-                ctx.emit({ stage: "generation", kind: "objectives_unavailable", level: "warn", message: "Exploring by objectives needs an analysed model of the application, and there is none yet, so this exploration ran without objectives." });
-            } else {
+            let inputs = req.appKnowledge?.objectiveInputs;
+            // A project's first run: its application's analysis is saved only after the run, so the objectives come from what this run
+            // explored (its pages' forms; the journeys it found as pages to explore only), as that analysis would make them.
+            if (!inputs) {
+                try {
+                    inputs = explorationObjectiveInputs(model);
+                } catch (e) {
+                    ctx.emit({ stage: "generation", kind: "objectives_unavailable", level: "warn", message: `Exploring by objectives was skipped: the objectives could not be made from what this run explored (${e instanceof Error ? e.message : String(e)}).` });
+                }
+            }
+            if (inputs) {
+                const knowledge = { modelVersionId: "", rules: [], workflows: [], ...req.appKnowledge, objectiveInputs: inputs };
                 const lv = levelSettings(req);
                 const b = lv.exploration;
                 const dataOperators = req.dataOperators === true && dataChanges;
                 const requiresAuth = Boolean(creds && authState.loggedIn);
-                const built = objectivePursuits(knowledge, { maxObjectives: b.objectives, steps: lv.authoringMaxSteps, perObjective: b.perObjective, dataChanges, dataOperators, requiresAuth, ...(req.exploredObjectives ? { explored: req.exploredObjectives } : {}) });
+                // The project's own sign-in and its test accounts, two people or more: a pursuit may hand off between them (workflows-3).
+                const accounts = requiresAuth ? switchableAccounts(req.roles, creds) : [];
+                const built = objectivePursuits(knowledge, { maxObjectives: b.objectives, steps: lv.authoringMaxSteps, perObjective: b.perObjective, dataChanges, dataOperators, requiresAuth, accounts: accounts.map((a) => a.name), ...(req.exploredObjectives ? { explored: req.exploredObjectives } : {}) });
                 const budgets = sessionBudgets(b, built.pursuits.length, built.objectives.length);
                 ctx.emit({
                     stage: "generation",
@@ -1313,7 +1371,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 const calls = { n: 0 };
                 // The tests this stage saved, for the coverage record.
                 const saved: CoverageTest[] = [];
-                const tokensNow = () => ctx.llm.usage.inputTokens + ctx.llm.usage.outputTokens;
+                const tokensNow = () => explorationTokens(ctx.llm);
                 const pursue = async (p: ObjectivePursuit, loop: ObjectiveContext): Promise<ObjectiveRun<PursuitResult>> => {
                     const startedAt = Date.now();
                     const tokensAt = tokensNow();
@@ -1348,20 +1406,24 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     // A page only another test account reached: the pursuit signs in as that account, and its test runs as it (asRole).
                     const accountName = requiresAuth ? pursuitAccount(pursuitPaths(p, knowledge.objectiveInputs!), knowledge.objectiveInputs!.accountPages ?? [], req.roles, creds?.username) : undefined;
                     const roleAs = accountName ? roleCredentials({ role: accountName }, req.roles, creds?.username) : undefined;
-                    const as = await authoringAccount(p.scenario, { objective: true, roleAccount: Boolean(roleAs), signsInAsMain: requiresAuth && !roleAs });
+                    // A hand-off is written on the project's own accounts, never a newly registered one: "main" is then the same person while
+                    // writing, validating and replaying, and the other account can see what it did (a manager has no stranger in their team).
+                    const as = p.handOff ? { scenario: p.scenario } : await authoringAccount(p.scenario, { objective: true, roleAccount: Boolean(roleAs), signsInAsMain: requiresAuth && !roleAs });
                     let outcome: AuthorOutcome;
+                    let written = as.scenario;
+                    // The objective's step budget holds across every pass of this pursuit, not per pass (CP2 M-5).
+                    const stepBudget = { left: Math.min(lv.authoringMaxSteps, p.objective.budget.steps) };
                     try {
-                        outcome = await authorWebSpec({
+                        const write = (scenario: Scenario, credentials: ReplayCredentials | undefined) => authorWebSpec({
                             ctx: { ...ctx, llm: gatedLlm(ctx.llm, gate), signal },
                             browser,
                             baseUrl: origin,
                             model,
-                            scenario: as.scenario,
-                            credentials: roleAs?.credentials ?? as.credentials ?? (requiresAuth ? creds : undefined),
+                            scenario,
+                            credentials,
                             onAction: (a) => sink.agentAction(runId, a),
                             gate: actionGate,
-                            // The objective's step budget holds across every pass of this pursuit, not per pass (CP2 M-5).
-                            stepBudget: { left: Math.min(lv.authoringMaxSteps, p.objective.budget.steps) },
+                            stepBudget,
                             vision: wantVision,
                             maxSteps: Math.min(lv.authoringMaxSteps, p.objective.budget.steps),
                             review: true,
@@ -1371,7 +1433,12 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                             ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}),
                             ...(rules.length ? { rules } : {}),
                             secrets: authoringSecretsOf(req),
+                            ...(p.handOff ? { accounts } : {}),
                         });
+                        const shared = { scenario: p.scenario, credentials: roleAs?.credentials ?? (requiresAuth ? creds : undefined) };
+                        const r = await writeFreshThenShared(p, as, shared, write, () => loop.signal.aborted);
+                        ({ outcome, scenario: written } = r);
+                        if (r.retried) ctx.emit({ stage: "generation", kind: "authoring_account", message: `${p.scenario.scenarioId}: not finished as a newly registered account, so written again on the shared test account, not checked on clean state.`, data: { scenarioId: p.scenario.scenarioId, fresh: false } });
                     } catch (err) {
                         const msg = err instanceof Error ? err.message : String(err);
                         await sink.finishAgentRun(runId, "error", msg);
@@ -1392,7 +1459,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         ctx.emit({ stage: "generation", kind: "objective_not_written", message: `${p.scenario.scenarioId}: no test was saved (${loop.signal.aborted ? "the exploration ended this pursuit" : outcome.explanation}).` });
                         return unsaved!;
                     }
-                    const testKey = await keepAuthored(as.scenario, outcome, roleAs, rules, actionGate.replay);
+                    const testKey = await keepAuthored(written, outcome, roleAs, rules, actionGate.replay);
                     saved.push({ objective: { id: p.objective.id, operator: p.operator }, steps: outcome.steps });
                     return { status: "completed", result: { applied: true, authoring: outcome.status, testKey } };
                 };
@@ -1442,11 +1509,13 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             }
         }
 
+        if (req.planOnly) return planReady();
+
         // 4b. API: deterministic from OpenAPI / observed traffic.
         if (wantApi && apis.length) {
             // Agent Workspace: a Performance agent run keeps the API target for its speed and load checks (4b2, 4b3), not the API tests.
             const ownApiTests = req.apiTests !== false;
-            const { specs, skippedMutating, skipped, capped } = generateApiSpecs(ownApiTests ? apis : [], { allowMutating: req.allowMutatingApiTests, maxPerEndpoint: 6, contractChecks: req.contractChecks !== false, ...(req.requirements ? { requirementsText: req.requirements.text } : {}) });
+            const { specs, skippedMutating, skipped, capped } = generateApiSpecs(ownApiTests ? apis : [], { allowMutating: req.allowMutatingApiTests, maxPerEndpoint: 6, contractChecks: req.contractChecks !== false, signedIn: authState.loggedIn, ...(req.requirements ? { requirementsText: req.requirements.text } : {}) });
             if (skippedMutating) {
                 ctx.emit({ stage: "generation", kind: "api_mutating_skipped", message: `Skipped ${skippedMutating} state-changing endpoints (enable allowMutatingApiTests to include them)` });
             }
@@ -1459,7 +1528,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     const schema = await dbProbe.schema();
                     // A customer's probe runs the key and persistence checks only: no relation over rows is proposed for it.
                     const rows = dbProbe.rowRelations === false ? { report: { proposed: 0, kept: 0, dropped: [] } as RowRelationReport, checks: [] } : await proposeRowRelations(ctx, { requirements: requirementList, schema, secrets: authoringSecretsOf(req), probe: dbProbe });
-                    if (rows.report.proposed || rows.report.error) ctx.emit({ stage: "generation", kind: "db_rules_proposed", ...(rows.report.error ? { level: "warn" as const } : {}), message: rows.report.error ?? `${rows.report.kept} of ${rows.report.proposed} proposed stored-data rules kept (${rows.report.dropped.length} dropped)` });
+                    if (rows.report.proposed || rows.report.error || rows.report.notShown) ctx.emit({ stage: "generation", kind: "db_rules_proposed", ...(rows.report.error ? { level: "warn" as const } : {}), message: rows.report.error ?? `${rows.report.kept} of ${rows.report.proposed} proposed stored-data rules kept (${rows.report.dropped.length} dropped)${rows.report.notShown ? `; ${rows.report.notShown.requirements} requirement(s) and ${rows.report.notShown.tables} table(s) were left out of the proposal for length` : ""}`, ...(rows.report.notShown ? { data: { notShown: rows.report.notShown } } : {}) });
                     db = { schema, absence: [...integrityChecks(schema).map((name) => ({ name })), ...rows.checks], budget: dbBudget };
                 } catch (e) {
                     const why = `the database could not be read (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`;
@@ -1476,7 +1545,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 if (await carried(d, { endpointDoc })) continue;
                 const key = await sink.nextTestKey("API");
                 // A documented 409 (a repeat, the same email in other letter case) gets the database's duplicate checks over the fields it
-                // sends, before its 409 assertion: an accepted repeat then fails at the database layer (L8, BS-17).
+                // sends, before its 409 assertion: an accepted repeat then fails at the database layer.
                 // Its source is the API document's 409, as withStatedSources names it (persistNew adds those later, so not yet on the step).
                 const doc409 = ep?.spec?.responses.some((r) => r.status === "409") ? `API document: ${ep.method.toUpperCase()} ${ep.path} 409` : undefined;
                 const dup = db && d.steps.some((x) => x.action === "assertResponse" && x.check === "status" && Number(x.expected) === 409) ? duplicateChecksOf(d.steps, db.absence, doc409) : [];
@@ -1520,29 +1589,20 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 }
             }
 
-            // 4b0b. C7 stateful sequences on a fresh account, then the states a new account cannot reach, on the project's account's records.
-            const states = ownApiTests && dataChanges ? stateModels(apis, req.appKnowledge?.objectiveInputs?.transitions ?? []) : [];
+            // 4b0b. C7 stateful sequences on a fresh account, then the states a new account cannot reach, on the project's account's records as they were before 4a.
             if (states.length) {
                 const headers = cleanupHeaders({ apiToken: req.credentials?.apiToken || req.credentials?.oauth2 ? await resolveApiToken(ctx, req.credentials) : undefined, apiAuthHeader: req.credentials?.apiAuthHeader });
                 const env: ProbeEnv = { apis, dataChanges, newClient: async (credential) => fetchClient(renderCtx.apiBaseUrl, credential ? headers : {}, req.cleanup?.fetch) };
-                // The project's account reads its lists with its token, else signed in through the browser (as the access survey does).
-                const signed = !Object.keys(headers).length && creds ? await signedInRequests(ctx, browser, req.url, [{ name: "project", ...creds }]).catch(() => undefined) : undefined;
-                const viaBrowser = signed?.sessions.get("project");
-                const main: ProbeHttp | undefined = Object.keys(headers).length ? fetchClient(renderCtx.apiBaseUrl, headers, req.cleanup?.fetch) : viaBrowser ? requesterClient(viaBrowser, renderCtx.apiBaseUrl) : undefined;
                 const made: DraftSpec[] = [];
                 let left = MAX_SEQUENCES;
-                try {
-                    for (const sm of states) {
-                        throwIfAborted(ctx.signal);
-                        if (left <= 0) break;
-                        const r = await runSequences(sm, env, { maxSequences: left }).catch((e: unknown) => ({ outcome: "skipped" as const, reason: `the sequences could not reach the application: ${maskSecrets(e instanceof Error ? e.message : String(e), authoringSecretsOf(req)).slice(0, 200)}`, sequences: 0, seed: 0, seen: [] as string[], spec: undefined }));
-                        left -= r.sequences;
-                        ctx.emit({ stage: "generation", kind: "sequences_run", ...(r.outcome === "skipped" ? { level: "warn" as const } : {}), message: `${sm.entity}: ${r.outcome === "skipped" ? `no sequence run: ${r.reason}` : `${r.sequences} sequences, ${r.outcome === "failed" ? "one broke the documented states" : "all followed the documented states"} (seed ${r.seed})`}`, data: { entity: sm.entity, outcome: r.outcome, sequences: r.sequences, seed: r.seed } });
-                        if (r.spec) made.push(r.spec);
-                        if (main) made.push(...(await stateCheckSpecs(sm, main, r.seen, dataChanges).catch(() => [])));
-                    }
-                } finally {
-                    await signed?.close();
+                for (const sm of states) {
+                    throwIfAborted(ctx.signal);
+                    if (left <= 0) break;
+                    const r = await runSequences(sm, env, { maxSequences: left }).catch((e: unknown) => ({ outcome: "skipped" as const, reason: `the sequences could not reach the application: ${maskSecrets(e instanceof Error ? e.message : String(e), authoringSecretsOf(req)).slice(0, 200)}`, sequences: 0, seed: 0, seen: [] as string[], spec: undefined }));
+                    left -= r.sequences;
+                    ctx.emit({ stage: "generation", kind: "sequences_run", ...(r.outcome === "skipped" ? { level: "warn" as const } : {}), message: `${sm.entity}: ${r.outcome === "skipped" ? `no sequence run: ${r.reason}` : `${r.sequences} sequences, ${r.outcome === "failed" ? "one broke the documented states" : "all followed the documented states"} (seed ${r.seed})`}`, data: { entity: sm.entity, outcome: r.outcome, sequences: r.sequences, seed: r.seed } });
+                    if (r.spec) made.push(r.spec);
+                    if (listedBefore) made.push(...(await stateCheckSpecs(sm, listedBefore, r.seen, dataChanges).catch(() => [])));
                 }
                 for (const d of made) {
                     if (await carried(d)) continue;
@@ -1652,11 +1712,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             // 4c3. T25 sensitive fields in the Security agent's run: it writes no test, so it reads the safe GET answers itself (read-only),
             // signed in as the project's account by its API credential, else through the sign-in form, as the stateful stage does.
             if (securityRun && (creds || req.credentials?.apiToken || req.credentials?.apiAuthHeader || req.credentials?.oauth2)) {
-                const headers = cleanupHeaders({ apiToken: req.credentials?.apiToken || req.credentials?.oauth2 ? await resolveApiToken(ctx, req.credentials) : undefined, apiAuthHeader: req.credentials?.apiAuthHeader });
-                const signed = !Object.keys(headers).length && creds ? await signedInRequests(ctx, browser, req.url, [{ name: "project", ...creds }]).catch(() => undefined) : undefined;
+                const { reader, close } = await projectReader();
                 try {
-                    const viaBrowser = signed?.sessions.get("project");
-                    const reader = Object.keys(headers).length ? fetchClient(renderCtx.apiBaseUrl, headers, req.cleanup?.fetch) : viaBrowser ? requesterClient(viaBrowser, renderCtx.apiBaseUrl) : undefined;
                     const paths = apis.flatMap((a) => {
                         const called = a.method === "GET" ? (a.source === "openapi" ? fillApiPath(a.path, a) : (a.examplePath ?? a.path)) : undefined;
                         return called && called.startsWith("/") && !called.includes("{") ? [called] : [];
@@ -1673,31 +1730,31 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                     }
                     ctx.emit({ stage: "generation", kind: "sensitive_fields_read", message: reader ? `${calls.length} API answers read signed in for passwords and other sign-in secrets; ${drafts.length} held one` : "The project's account could not sign in, so API answers were not read for passwords and other sign-in secrets." });
                 } finally {
-                    await signed?.close();
+                    await close();
                 }
             }
         }
 
-        // 4d3a. Pages behind a login (only when speed, visual or the Accessibility agent's checks are on and someone can sign in): which pages need a
-        // sign-in, so those get signed-in specs and the anonymous speed / visual / accessibility specs leave them out.
+        // 4d3a. Pages behind a login (when speed, visual, accessibility or page health checks are on and someone can sign in): which pages need a
+        // sign-in, so those get signed-in specs (not checks made as a visitor) and the anonymous ones leave them out.
         let signedIn: SignedInPlan | undefined;
-        if (wantWeb && model.pages.length && (req.performanceChecks === true || req.visual || req.a11yAllRules === true) && (creds || accessReach.length > 1)) {
+        if (wantWeb && model.pages.length && (req.performanceChecks === true || req.visual || req.accessibility !== false || req.healthChecks !== false) && (creds || accessReach.length > 1)) {
             try {
                 signedIn = await planSignedIn(ctx, browser, {
                     model,
-                    defaultAccount: creds && authState.loggedIn ? defaultAccount(authState.mechanisms.includes("totp")) : undefined,
+                    defaultAccount: creds && authState.loggedIn ? projectAccount(authState.mechanisms) : undefined,
                     roles: req.roles ?? [],
                     reach: accessReach,
                 });
             } catch (e) {
-                ctx.emit({ stage: "generation", kind: "signed_in_failed", level: "warn", message: `Signed-in speed and visual checks were skipped: ${e instanceof Error ? e.message : String(e)}` });
+                ctx.emit({ stage: "generation", kind: "signed_in_failed", level: "warn", message: `Checks as a signed-in account were skipped: ${e instanceof Error ? e.message : String(e)}` });
             }
         }
 
         // 4d. Accessibility audits (deterministic, axe-core) for key discovered pages.
         if (wantWeb && req.accessibility !== false && model.pages.length) {
             const allRules = req.a11yAllRules === true;
-            const a11y = [...generateA11ySpecs(model, { maxPages: levelSettings(req).checkPages, perTypeScale: levelSettings(req).perTypeScale, allRules, excludePaths: signedIn?.gated }), ...(signedIn ? generateSignedInA11ySpecs(signedIn, { allRules }) : [])];
+            const a11y = [...generateA11ySpecs(model, { maxPages: levelSettings(req).checkPages, perTypeScale: levelSettings(req).perTypeScale, allRules, excludePaths: signedIn?.gated, signsIn: Boolean(signedIn) }), ...(signedIn ? generateSignedInA11ySpecs(signedIn, { allRules }) : [])];
             for (const d of a11y) {
                 if (await carried(d)) continue;
                 const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("WEB") });
@@ -1709,11 +1766,11 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
 
         // 4d2. Page health checks (deterministic): script errors, failed requests, broken links, mixed content, basics.
         if (wantWeb && req.healthChecks !== false && model.pages.length) {
-            const health = generateHealthSpecs(model, { maxPages: levelSettings(req).checkPages, perTypeScale: levelSettings(req).perTypeScale });
+            const health = [...generateHealthSpecs(model, { maxPages: levelSettings(req).checkPages, perTypeScale: levelSettings(req).perTypeScale, excludePaths: signedIn?.gated, signsIn: Boolean(signedIn) }), ...(signedIn ? generateSignedInHealthSpecs(signedIn) : [])];
             for (const d of health) {
                 if (await carried(d)) continue;
                 const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("WEB") });
-                await persistNew(spec, "playwright", "PENDING", undefined, { health: true });
+                await persistNew(spec, "playwright", "PENDING", undefined, { health: true, ...(d.tags.includes("signed-in") ? { signedIn: true } : {}) });
                 pending.push({ spec, framework: "playwright" });
             }
             if (health.length) ctx.emit({ stage: "generation", kind: "health_tests_generated", message: `${health.length} page health checks generated` });
@@ -1776,7 +1833,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         }
 
         if (req.securityChecks !== false) {
-            const security = generateSecuritySpecs(model);
+            const security = generateSecuritySpecs(model, req.apiBaseUrl ? { apiOrigin: new URL(req.apiBaseUrl).origin } : {});
             for (const d of security) {
                 if (await carried(d)) continue;
                 const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("API") });
@@ -1806,6 +1863,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         throwIfAborted(ctx.signal);
 
         // ── 5. VALIDATION ─────────────────────────────────────────────────────
+        /** Pages a visitor reaches only through a validated journey, with the journey that reaches each. */
+        let journeyPages: JourneyEnd[] = [];
         if (pending.length) {
             await sink.phase("VALIDATING", "validation", "running");
             const validationStartedAt = new Date().toISOString();
@@ -1815,49 +1874,106 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             // The run's gate for risky checks (validation/risky.ts): the scripts skip themselves without it.
             const riskyGate = riskyGateFor(req.riskyChecksGate, origin, renderCtx.apiBaseUrl);
             const runRiskyGate = concurrencyAllowed({ dataChanges, appUrl: renderCtx.apiBaseUrl, gate: riskyGate }).allowed ? riskyGate : undefined;
-            const outcomes: ValidationOutcome[] = await validateBatch(
-                ctx,
-                {
-                    browser,
-                    scratchDir: ctx.config.scratchDir,
-                    env: { baseUrl: origin, apiBaseUrl: renderCtx.apiBaseUrl, credentials: creds, roles: req.roles, apiToken: await resolveApiToken(ctx, req.credentials), apiAuthHeader: req.credentials?.apiAuthHeader, headless: ctx.config.HEADLESS, ...(dbService ? { dbCheck: { url: dbService.url, token: dbService.token } } : {}), ...(runRiskyGate ? { riskyChecks: runRiskyGate } : {}) },
-                    render: renderCtx,
-                    model,
-                    // The level decides; a setting below the default (tests, the local CLI) lowers it.
-                    maxRepairAttempts: ctx.config.MAX_REPAIR_ATTEMPTS < 2 ? ctx.config.MAX_REPAIR_ATTEMPTS : levelSettings(req).repairAttempts,
-                    // A new test that still fails runs once more, so its reason says flaky or broken.
-                    confirmFailures: true,
-                    // A new test that passed runs the level's number of times more; any failure makes it flaky.
-                    repeatPasses: levelSettings(req).repeatPasses,
-                    workers: ctx.config.CONCURRENCY,
-                    cleanup: req.cleanup,
-                    allowPurchases: dataChanges,
+            /** T25 from the GET answers the API tests received (field names only): no request of its own. */
+            const leaked = new Map<string, SensitiveHit>();
+            const deps: Parameters<typeof validateBatch>[1] = {
+                browser,
+                scratchDir: ctx.config.scratchDir,
+                env: { baseUrl: origin, apiBaseUrl: renderCtx.apiBaseUrl, credentials: creds, roles: req.roles, apiToken: await resolveApiToken(ctx, req.credentials), apiAuthHeader: req.credentials?.apiAuthHeader, headless: ctx.config.HEADLESS, ...runLocale, ...(dbService ? { dbCheck: { url: dbService.url, token: dbService.token } } : {}), ...(runRiskyGate ? { riskyChecks: runRiskyGate } : {}) },
+                render: renderCtx,
+                model,
+                // The level decides; a setting below the default (tests, the local CLI) lowers it.
+                maxRepairAttempts: ctx.config.MAX_REPAIR_ATTEMPTS < 2 ? ctx.config.MAX_REPAIR_ATTEMPTS : levelSettings(req).repairAttempts,
+                // A new test that still fails runs once more, so its reason says flaky or broken.
+                confirmFailures: true,
+                // A new test that passed runs the level's number of times more; any failure makes it flaky.
+                repeatPasses: levelSettings(req).repeatPasses,
+                workers: ctx.config.CONCURRENCY,
+                cleanup: req.cleanup,
+                allowPurchases: dataChanges,
+            };
+            const hooks: Parameters<typeof validateBatch>[3] = {
+                onCleanup: sink.saveCleanup ? (items) => sink.saveCleanup!(items) : undefined,
+                async onAttempt(t, attempt, _script, run) {
+                    if (t.framework === "playwright-api") for (const hit of sensitiveShapes(run.responses ?? [])) if (!leaked.has(hit.path)) leaked.set(hit.path, hit);
+                    const h = handles.get(t.spec.testId)!;
+                    await sink.recordExecution(h, scriptIds.get(t.spec.testId) ?? null, attempt, run, attempt === 1 ? validationStartedAt : new Date(Date.now() - run.durationMs).toISOString());
+                    await sink.updateTest(h, { attempts: attempt });
                 },
-                pending,
-                {
-                    onCleanup: sink.saveCleanup ? (items) => sink.saveCleanup!(items) : undefined,
-                    async onAttempt(t, attempt, _script, run) {
-                        const h = handles.get(t.spec.testId)!;
-                        await sink.recordExecution(h, scriptIds.get(t.spec.testId) ?? null, attempt, run, attempt === 1 ? validationStartedAt : new Date(Date.now() - run.durationMs).toISOString());
-                        await sink.updateTest(h, { attempts: attempt });
-                    },
-                    async onRepaired(t, spec) {
-                        const h = handles.get(t.spec.testId)!;
-                        scrubSecretValues(spec, authoringSecretsOf(req));
-                        await sink.updateTest(h, { spec });
-                        const script = renderWithAdapter(spec, t.framework, renderCtx);
-                        scriptIds.set(t.spec.testId, await sink.saveScript(h, script, true));
-                    },
-                    async onFinal(t, outcome) {
-                        const h = handles.get(t.spec.testId)!;
-                        await sink.updateTest(h, { validation: outcome.status, reason: outcome.reason ?? null, attempts: outcome.attempts, spec: outcome.spec });
-                    },
-                    async onNewBaselines(t, files) {
-                        await sink.saveBaselines(handles.get(t.spec.testId)!, files);
-                    },
-                    onNotRun: async (t) => await sink.restoreTest?.(handles.get(t.spec.testId)!),
+                async onRepaired(t, spec) {
+                    const h = handles.get(t.spec.testId)!;
+                    scrubSecretValues(spec, authoringSecretsOf(req));
+                    await sink.updateTest(h, { spec });
+                    const script = renderWithAdapter(spec, t.framework, renderCtx);
+                    scriptIds.set(t.spec.testId, await sink.saveScript(h, script, true));
                 },
+                async onFinal(t, outcome) {
+                    const h = handles.get(t.spec.testId)!;
+                    await sink.updateTest(h, { validation: outcome.status, reason: outcome.reason ?? null, attempts: outcome.attempts, spec: outcome.spec });
+                },
+                async onNewBaselines(t, files) {
+                    await sink.saveBaselines(handles.get(t.spec.testId)!, files);
+                },
+                onNotRun: async (t) => await sink.restoreTest?.(handles.get(t.spec.testId)!),
+            };
+            const validate = async (tests: TestUnderValidation[], render: RenderContext = renderCtx) => validateBatch(ctx, render === renderCtx ? deps : { ...deps, render }, tests, hooks);
+            const outcomes: ValidationOutcome[] = await validate(pending);
+            // An API test's GET answer that held a sign-in secret becomes the same check a written test's capture makes, run here (at most
+            // SENSITIVE_SPECS_MAX): the API tests read those answers anyway, and nothing else would look at their fields.
+            const leaks: TestUnderValidation[] = [];
+            let confirmed: SensitiveHit[] = [];
+            if (leaked.size) {
+                const { reader, close } = await projectReader();
+                try {
+                    confirmed = reader ? await confirmShapeHits(reader, [...leaked.values()]) : [];
+                } finally {
+                    await close();
+                }
+            }
+            for (const d of sensitiveFieldSpecs(confirmed, requirementList)) {
+                if (securityMade.has(d.title)) continue;
+                securityMade.add(d.title);
+                if (await carried(d)) continue;
+                const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("API") });
+                await persistNew(spec, "playwright-api", "PENDING", undefined, { security: "functional" });
+                leaks.push({ spec, framework: "playwright-api" });
+            }
+            if (leaks.length) {
+                ctx.emit({ stage: "validation", kind: "sensitive_fields_read", message: `${leaks.length} API answer${leaks.length === 1 ? "" : "s"} the API tests received held a password or other sign-in secret; ${leaks.length === 1 ? "its check runs" : "their checks run"} now` });
+                pending.push(...leaks);
+                for (const t of leaks) await sink.updateTest(handles.get(t.spec.testId)!, { validation: "VALIDATING" });
+                outcomes.push(...(await validate(leaks)));
+            }
+            // Pages a visitor reaches only through a validated journey (a11y/specs.ts journeyEnds): the Accessibility and UX agents check each
+            // through its journey (the Responsive UI agent measures it below); the checks are validated here like the others.
+            // Reached by address: a page check that got there, or a page the crawl landed on directly; first, those a page check could not reach.
+            const pageChecks = outcomes.filter((o) => o.status !== "NOT_RUN" && (o.spec.source.origin === "a11y-audit" || o.spec.source.origin === "health-check"));
+            const unreached = new Set(pageChecks.flatMap((o) => (notReachedReason(o.spec, o.lastRun) ? [barePath(checkedPath(o.spec.steps))] : [])));
+            journeyPages = journeyEnds(
+                outcomes.flatMap((o) => (o.status === "VALIDATED" && o.spec.kind === "web" && pending.find((t) => t.spec.testId === o.spec.testId)?.scenario ? [o.spec] : [])),
+                origin,
+                new Set([...pageChecks.flatMap((o) => (notReachedReason(o.spec, o.lastRun) ? [] : [barePath(checkedPath(o.spec.steps))])), ...model.pages.flatMap((p) => (p.status > 0 && p.status < 400 ? [barePath(p.path || "/")] : []))].filter((p) => !unreached.has(p))),
+                unreached,
             );
+            const throughJourneys: TestUnderValidation[] = [];
+            for (const [d, meta] of [
+                ...(req.accessibility !== false ? journeyEndA11ySpecs(journeyPages, { allRules: req.a11yAllRules === true }).map((d) => [d, { accessibility: true }] as const) : []),
+                ...(req.healthChecks !== false ? journeyEndHealthSpecs(journeyPages).map((d) => [d, { health: true }] as const) : []),
+            ]) {
+                const spec = TestSpecSchema.parse({ ...d, testId: await sink.nextTestKey("WEB") });
+                await persistNew(spec, "playwright", "PENDING", undefined, meta);
+                await sink.updateTest(handles.get(spec.testId)!, { validation: "VALIDATING" });
+                throughJourneys.push({ spec, framework: "playwright" });
+            }
+            if (throughJourneys.length) {
+                ctx.emit({ stage: "validation", kind: "journey_end_checks", message: `${journeyPages.length} page(s) reached only through a journey are checked through it: ${journeyPages.map((j) => j.path).join(", ")}` });
+                // A check through a journey that makes records signs up again under a new run tag of its own (one batch each), so it does
+                // not meet "already exists" from the journey's own runs.
+                const tagged = throughJourneys.filter((t) => runTagOf(t.spec));
+                const plain = throughJourneys.filter((t) => !runTagOf(t.spec));
+                if (plain.length) outcomes.push(...(await validate(plain)));
+                for (const t of tagged) outcomes.push(...(await validate([t], journeyEndRender(renderCtx, t.spec))));
+            }
             for (const o of outcomes) {
                 if (o.status === "NOT_RUN") continue;
                 const ranFor = pending.find((t) => t.spec.testId === o.spec.testId)?.scenario;
@@ -1895,7 +2011,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 throwIfAborted(ctx.signal);
                 await runVariantChecks(
                     ctx,
-                    { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS }, render: renderCtx, workers: ctx.config.CONCURRENCY, sink },
+                    { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS, ...runLocale }, render: renderCtx, workers: ctx.config.CONCURRENCY, sink },
                     outcomes.flatMap((o) => (o.status === "NOT_RUN" ? [] : [{ handle: handles.get(o.spec.testId)!, spec: o.spec, validationStatus: o.status, scriptId: scriptIds.get(o.spec.testId) }])),
                     req.variants,
                 );
@@ -1906,7 +2022,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 throwIfAborted(ctx.signal);
                 await runVariantChecks(
                     ctx,
-                    { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS }, render: renderCtx, workers: ctx.config.CONCURRENCY, sink },
+                    { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS, ...runLocale }, render: renderCtx, workers: ctx.config.CONCURRENCY, sink },
                     outcomes.flatMap((o) => (o.status === "NOT_RUN" || !isKeyTest(o.spec) ? [] : [{ handle: handles.get(o.spec.testId)!, spec: o.spec, validationStatus: o.status, scriptId: scriptIds.get(o.spec.testId) }])),
                     levelConditions,
                 );
@@ -1915,7 +2031,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             throwIfAborted(ctx.signal);
             const strength = await checkStrength(
                 ctx,
-                { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, apiBaseUrl: renderCtx.apiBaseUrl, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS }, render: renderCtx, workers: ctx.config.CONCURRENCY, browser, baseUrl: origin, model, credentials: creds && authState.loggedIn ? creds : undefined, maxSteps: levelSettings(req).authoringMaxSteps, secrets: authoringSecretsOf(req), limit: levelSettings(req).strengthTests, webSockets: Boolean(model.webSockets?.length) },
+                { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, apiBaseUrl: renderCtx.apiBaseUrl, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS, ...runLocale }, render: renderCtx, workers: ctx.config.CONCURRENCY, browser, baseUrl: origin, model, credentials: creds && authState.loggedIn ? creds : undefined, maxSteps: levelSettings(req).authoringMaxSteps, secrets: authoringSecretsOf(req), limit: levelSettings(req).strengthTests, webSockets: Boolean(model.webSockets?.length) },
                 outcomes.flatMap((o) => (o.status === "NOT_RUN" ? [] : [{ spec: o.spec, validationStatus: o.status, scenario: pending.find((t) => t.spec.testId === o.spec.testId)?.scenario }])),
                 {
                     async onStrengthened(testId, spec, run) {
@@ -1941,10 +2057,14 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         if (wantWeb && req.visual && model.pages.length) {
             throwIfAborted(ctx.signal);
             const sizes = (req.variants ?? []).filter(isSizeVariant);
-            const paths = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => page.path || "/").filter((p) => !signedIn?.gated.has(p));
+            // A page reached only through a journey is measured through it (the journey's state), not by its address.
+            const viaJourney = new Set(journeyPages.map((j) => j.path));
+            const paths = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => page.path || "/").filter((p) => !signedIn?.gated.has(p) && !viaJourney.has(barePath(p)));
+            // A role's journey signs in with that role's details, which the layout checks do not have: its page is left to the other agents.
+            const journeys = journeyPages.filter((j) => !j.journey.tags.some((t) => t.startsWith("role:"))).map(({ path, journey }) => ({ path, title: journey.title, steps: journey.steps, testData: journey.testData, ...(creds ? { credentials: creds } : {}) }));
             // Signed-in key pages: measured with the run's saved sign-in when there is one (no new sign-in), else named as not measured.
             const behindSignIn = [...(signedIn?.gated ?? []), ...(model.authentication.loggedIn ? model.pages.filter((p) => p.type === "account" || p.type === "dashboard").map((p) => p.path || "/") : [])];
-            await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession || discoveryState ? { storageState: req.savedSession?.storageState ?? discoveryState } : {}) }, pressPlainButtons: dataChanges });
+            await runResponsiveChecks(ctx, { baseUrl: origin, paths, sink, browser, headless: ctx.config.HEADLESS, viewports: sizes.length ? sizes : ["laptop"], secrets: authoringSecretsOf(req), signedIn: { paths: behindSignIn, ...(req.savedSession || discoveryState ? { storageState: req.savedSession?.storageState ?? discoveryState } : {}) }, pressPlainButtons: dataChanges, ...(journeys.length ? { journeys } : {}) });
         }
 
         // The screen map: which transitions the authored web tests follow (and the ones they took that the crawl did not see).
@@ -2088,6 +2208,8 @@ export interface ObjectivePursuit extends LoopObjective {
     operator: ObjectiveOperator;
     scenario: Scenario;
     check: OperatorCheck;
+    /** Written as more than one test account (perturb.ts): the writer may switch with continueAs. */
+    handOff?: boolean;
 }
 
 const normRef = (t: string) => t.replace(/\s+/g, " ").trim();
@@ -2115,7 +2237,7 @@ function pageAddressOf(step: { page?: string; path?: string }, pages: ReadonlyAr
  */
 export function objectivePursuits(
     k: Pick<AppKnowledge, "rules" | "workflows" | "objectiveInputs">,
-    opts: { maxObjectives: number; steps: number; perObjective: { minutes: number; tokens: number }; /** The project's "Include API tests that change data". */ dataChanges?: boolean; dataOperators: boolean; requiresAuth: boolean; /** GenerationRequest.exploredObjectives. */ explored?: readonly string[] },
+    opts: { maxObjectives: number; steps: number; perObjective: { minutes: number; tokens: number }; /** The project's "Include API tests that change data". */ dataChanges?: boolean; dataOperators: boolean; requiresAuth: boolean; /** GenerationRequest.exploredObjectives. */ explored?: readonly string[]; /** The test accounts a pursuit may switch between (`switchableAccounts`). */ accounts?: readonly string[] },
 ): { objectives: Objective[]; overCap: number; pursuits: ObjectivePursuit[]; skipped: SkippedOperator[] } {
     const inputs = k.objectiveInputs ?? { pages: [], transitions: [], workflowSteps: [] };
     // From the request: only refs an objective could have (a longer one names nothing), at most MAX_EXPLORED.
@@ -2126,12 +2248,12 @@ export function objectivePursuits(
     const pursuits: ObjectivePursuit[] = [];
     const skipped: SkippedOperator[] = [];
     for (const o of objectives) {
-        const options: PerturbOptions = { dataChanges: opts.dataChanges === true, dataOperators: opts.dataOperators, requiresAuth: opts.requiresAuth };
+        const options: PerturbOptions = { dataChanges: opts.dataChanges === true, dataOperators: opts.dataOperators, requiresAuth: opts.requiresAuth, ...(opts.accounts ? { accounts: opts.accounts } : {}) };
         if (o.kind === "workflow") {
             const wf = k.workflows.find((w) => normRef(w.id) === normRef(o.source.ref));
             const paged = inputs.workflowSteps.find((w) => normRef(w.workflowId) === normRef(o.source.ref))?.steps;
             // Steps name pages by the model's id; the scenario's start and a direct URL need the page's address.
-            if (wf) options.workflow = { preconditions: wf.preconditions ?? [], steps: paged ? paged.map((s) => ({ order: s.order, action: s.action, ...pageAddressOf(s, inputs.pages) })) : wf.steps };
+            if (wf) options.workflow = { preconditions: wf.preconditions ?? [], postconditions: wf.postconditions ?? [], steps: paged ? paged.map((s) => ({ order: s.order, action: s.action, ...pageAddressOf(s, inputs.pages) })) : wf.steps, ...(wf.roles?.length ? { roles: wf.roles } : {}) };
         }
         if (o.kind === "rule") {
             // A rule about a page only another test account reached ("The People page lets an admin change each role") starts there, so
@@ -2158,10 +2280,21 @@ export function objectivePursuits(
                 operator: r.operator,
                 scenario: r.scenario,
                 check: r.check,
+                ...(r.handOff ? { handOff: true } : {}),
             });
         }
     }
     return { objectives, overCap, pursuits, skipped };
+}
+
+/**
+ * The test accounts a test writer may switch between with continueAs (workflows-3), when there are two people or more among them: the
+ * project's own sign-in as "main" (a name no test account may take; a script signs it in with TEST_USERNAME / TEST_PASSWORD), then the
+ * named test accounts a script can read the details of. None otherwise.
+ */
+export function switchableAccounts(roles: readonly RoleLogin[] | undefined, main: Credentials | undefined): RoleLogin[] {
+    const accounts = [...(main ? [{ name: "main", ...main }] : []), ...(roles ?? []).filter((r) => r.name !== "main" && /^[a-z][a-z0-9_-]{0,59}$/.test(r.name))];
+    return new Set(accounts.map((a) => a.username)).size >= 2 ? accounts : [];
 }
 
 /**
@@ -2213,6 +2346,9 @@ export function sessionBudgets(b: Omit<ExplorationBudgets, "perObjective">, purs
     return { objectives: Math.max(1, pursuits), actions: b.actions, aiCalls: b.aiCalls, tokens: b.tokens, minutes: b.minutes, depth: b.depth, objectiveActions: objectiveActionShare(b.actions, objectives) };
 }
 
+/** The AI tokens the session's and each objective's token limits count: cache reads and writes at their weight, as every other limit. */
+export const explorationTokens = (llm: Pick<LlmClient, "usage">): number => budgetTokens(llm.usage);
+
 /** No objective's share of the session's actions is below this (fix 4 of ROW233-ROOT-CAUSE.md). */
 export const OBJECTIVE_ACTIONS_FLOOR = 20;
 /**
@@ -2253,6 +2389,23 @@ export function unsavedPursuit(outcome: AuthorOutcome, p: Pick<ObjectivePursuit,
         return { status: "writer_stopped", reason: OPERATOR_NOT_APPLIED, result: { applied: false, authoring: outcome.status } };
     }
     return undefined;
+}
+
+/**
+ * Writes a pursuit's test as a newly registered account (`fresh.credentials`) and, when that ends unsaved (blocked, or the operator was
+ * not applied), once more on the shared test account: a state only time, a back office or another role makes (a shipped order) is never
+ * on a new, empty account. The objective's own budgets hold across both passes. Without a new account it writes once.
+ */
+export async function writeFreshThenShared(
+    p: Pick<ObjectivePursuit, "operator" | "check">,
+    fresh: { scenario: Scenario; credentials?: ReplayCredentials },
+    shared: { scenario: Scenario; credentials?: ReplayCredentials },
+    write: (scenario: Scenario, credentials: ReplayCredentials | undefined) => Promise<AuthorOutcome>,
+    ended: () => boolean,
+): Promise<{ outcome: AuthorOutcome; scenario: Scenario; retried: boolean }> {
+    const first = await write(fresh.scenario, fresh.credentials ?? shared.credentials);
+    if (!fresh.credentials || ended() || unsavedPursuit(first, p, false)?.status !== "writer_stopped") return { outcome: first, scenario: fresh.scenario, retried: false };
+    return { outcome: await write(shared.scenario, shared.credentials), scenario: shared.scenario, retried: true };
 }
 
 /**
@@ -2343,14 +2496,15 @@ export function gatedLlm(base: LlmClient, gate: () => void): LlmClient {
  *
  * The request bound (CP3b R-2), which names the page cannot change: the page controls an element's name and what lies between two
  * clicks, so the tracker also counts, for the whole pursuit (no state, read, navigation or fresh pass resets it), the state-changing
- * requests each action sent (`request`, by method and address pattern: explore/request-target.ts), and what sent them (`senderOf`): an
+ * requests each action sent, per page the action ran on (its address with ids, without the query: one control on three product pages is
+ * three senders), (`request`, by method and address pattern: explore/request-target.ts), and what sent them (`senderOf`): an
  * element by its anchor (its form and landmark ancestry, labelled containers included, and its own tag, type and a field's name) with its
  * role and accessible name as first seen, kept on the element itself while it stays on the page (web/author.ts), so a page that renames
  * the control it was asked to click (a counter in its text) does not make a new sender, and every number and amount in a name is folded
  * anyway (`senderName`, CP3d U-3), with the element's place among its siblings of its kind keeping "Tab 1" and "Tab 2" apart; else the action's key; a navigation by its address pattern. The anchor alone is no sender (CP3c T-1): a page's form-less buttons often share one (BenchShop's
  * nine submit buttons in <main>), and one control's history must not refuse another. `before` gives a refusal for an action that is not
  * a read and would send a request target again past REQUEST_REPEAT_LIMIT: the same sender, once it has sent that target the limit's number
- * of times itself, or a click or key press on a form whose target was sent that often in all (the form is the page's own record of
+ * of times itself, or a click or key press on a form whose target was sent that often in all from this page (the form is the page's own record of
  * where it sends, whatever its buttons are called). A target many senders send (an analytics call on every click) is so counted per
  * sender and refuses no other control. A page that replaces a form-less control with a new element of another name
  * (other words, not only other numbers or prices) after every click (a re-render, a reload), or puts it in another place among its
@@ -2388,10 +2542,15 @@ export function actionTracker(startUrl: string, secrets: readonly string[] = [],
     let url = startUrl;
     let previous = "";
     let pending = "";
-    /** Per pursuit: each request target, how often it was sent, and how often by each sender. */
-    const sent = new Map<string, { count: number; by: Map<string, number> }>();
-    /** The senders of the action running now (set by `before` for an action that is not a read). */
+    /**
+     * Per pursuit and per page (its address with ids, without the query; owner 2026-12-18, workflows-5): each request target, how
+     * often it was sent from that page, and how often by each sender. The same Add to cart on three product pages is three pages' sends.
+     */
+    const sent = new Map<string, Map<string, { count: number; by: Map<string, number> }>>();
+    const sentOn = (page: string) => sent.get(page) ?? new Map<string, { count: number; by: Map<string, number> }>();
+    /** The senders of the action running now and the page it runs on (set by `before` for an action that is not a read). */
     let senders: string[] = [];
+    let sendingPage = withoutQuery(startUrl);
     /** The run's own sign-in: each request target, and the form(s) (`formId`) whose own submit sends it uncounted. */
     const signIn = new Map<string, Set<string>>();
     /** The form whose submit is running now (a click or key press on it, not a read), for the sign-in exemption. */
@@ -2413,11 +2572,11 @@ export function actionTracker(startUrl: string, secrets: readonly string[] = [],
     /** How often the requests this action would send were sent already (by it, or by its form for a submit), at most once less than the limit. */
     const sentBefore = (a: { tool: string; anchor?: { form?: string } }, mine: readonly string[]): number => {
         let n = 0;
-        for (const [target, t] of sent) if ((SUBMITS.has(a.tool) && a.anchor?.form === target) || mine.some((m) => t.by.has(m))) n = Math.max(n, t.count);
+        for (const [target, t] of sentOn(withoutQuery(url))) if ((SUBMITS.has(a.tool) && a.anchor?.form === target) || mine.some((m) => t.by.has(m))) n = Math.max(n, t.count);
         return Math.min(n, REQUEST_REPEAT_LIMIT - 1);
     };
     const overLimit = (a: { tool: string; anchor?: { form?: string; formId?: string } }, mine: readonly string[]): string | undefined => {
-        for (const [target, t] of sent) {
+        for (const [target, t] of sentOn(withoutQuery(url))) {
             if (t.count < REQUEST_REPEAT_LIMIT) continue;
             // The run's own sign-in form submitted again (another form sent its target to the limit): not refused.
             if (SUBMITS.has(a.tool) && isSignIn(target, a.anchor?.formId)) continue;
@@ -2425,7 +2584,7 @@ export function actionTracker(startUrl: string, secrets: readonly string[] = [],
             // Counted per sender (CP3c T-1): only this control's own sends of the target refuse it.
             const bySender = mine.some((m) => (t.by.get(m) ?? 0) >= REQUEST_REPEAT_LIMIT);
             if (byForm || bySender)
-                return maskAction(`The request ${target} was already sent ${t.count} times in this pursuit, and this action (${byForm ? "on the form that sends it" : "what sent it before"}) would send it again; it is not performed.`, secrets);
+                return maskAction(`The request ${target} was already sent ${t.count} times in this pursuit, and this action (${byForm ? "on the form that sends it" : "what sent it before"}) would send it again from the same page; it is not performed.`, secrets);
         }
         return undefined;
     };
@@ -2472,6 +2631,7 @@ export function actionTracker(startUrl: string, secrets: readonly string[] = [],
                 .slice(0, 12);
             const refusal = read ? undefined : overLimit(a, mine);
             if (!read) senders = refusal ? [] : mine;
+            if (!read) sendingPage = withoutQuery(url);
             if (!read) submitting = !refusal && SUBMITS.has(a.tool) ? a.anchor?.formId : undefined;
             return { state: `${pathPattern(url)}|${digest}`, action, read, ...(refusal ? { refusal } : {}) };
         },
@@ -2485,12 +2645,15 @@ export function actionTracker(startUrl: string, secrets: readonly string[] = [],
         },
         request: (target) => {
             if (isSignIn(target, submitting)) return;
-            const t = sent.get(target) ?? { count: 0, by: new Map<string, number>() };
+            // Counted on the page the action ran on, even when the request arrives after the page moved on (a submit that redirects).
+            const onPage = sentOn(sendingPage);
+            const t = onPage.get(target) ?? { count: 0, by: new Map<string, number>() };
             t.count += 1;
             for (const s of senders) t.by.set(s, (t.by.get(s) ?? 0) + 1);
-            sent.set(target, t);
+            onPage.set(target, t);
+            sent.set(sendingPage, onPage);
         },
-        limitReached: () => [...sent.values()].some((t) => t.count >= REQUEST_REPEAT_LIMIT),
+        limitReached: () => [...sent.values()].some((onPage) => [...onPage.values()].some((t) => t.count >= REQUEST_REPEAT_LIMIT)),
         after: (a) => {
             if (!a.read) previous = pending;
             if (a.ok) moveTo(a.url);

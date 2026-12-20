@@ -134,6 +134,20 @@ describe("the request bound", () => {
         expect(act(t, btn("Add to cart"))).toMatch(/^The request POST http:\/\/shop\.test\/api\/cart\/items was already sent 2 times/);
     });
 
+    it("counted per page (workflows-5): the same Add to cart on a third product page is allowed, a third time on one page is not", () => {
+        const t = actionTracker("http://shop.test/products/p1");
+        const D = "10b18dcf3c8e";
+        const ADD = "POST http://shop.test/api/cart/items";
+        const add = (page: string) => ({ ...click("Add to cart", D, null), target: `button "Add to cart" @${D}`, url: `http://shop.test/products/${page}`, anchor: { anchor: D, sender: "same-control" } });
+        expect(act(t, add("p1"), [ADD])).toBeUndefined();
+        expect(act(t, add("p2"), [ADD])).toBeUndefined();
+        expect(act(t, add("p3"), [ADD])).toBeUndefined();
+        // A form posting there, submitted on a fourth page, is not refused by the other pages' sends either.
+        expect(act(t, { ...click("Add", "f1", ADD), url: "http://shop.test/products/p4?ref=home" }, [ADD])).toBeUndefined();
+        expect(act(t, add("p1"), [ADD])).toBeUndefined();
+        expect(act(t, add("p1?ref=x"))).toMatch(/^The request POST http:\/\/shop\.test\/api\/cart\/items was already sent 2 times in this pursuit/);
+    });
+
     it("a form-less button whose name carries a counter is one sender: the third click is refused", () => {
         const t = actionTracker(START);
         const BUY = "POST http://shop.test/api/orders/:id";

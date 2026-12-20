@@ -3,9 +3,10 @@
  *
  * Works on the documents alone (no running application). Conventions, stated so results are predictable:
  *  - breaking = a client written against the OLD description can stop working;
- *  - request side (what clients send): a new required parameter/field, a removed or retyped one, a narrowed enum;
- *  - response side (what clients read): a removed or retyped field, a field that stopped being guaranteed, a success status
- *    that disappeared, a widened enum (clients may not handle the new value);
+ *  - request side (what clients send): a new required parameter/field, a removed or retyped one (integer to number widens), a narrowed
+ *    enum, a narrower length, range, pattern or text format;
+ *  - response side (what clients read): a removed or retyped field (number to integer narrows), a field that stopped being guaranteed
+ *    or can now be null, a success status that disappeared, a widened enum (clients may not handle the new value);
  *  - an operation that disappeared, or that now needs authentication, is breaking;
  *  - everything that only adds capability (new operation, new optional input, new response field) is non-breaking.
  */
@@ -89,14 +90,32 @@ function diffSchema(a: Json, b: Json, where: string, side: "request" | "response
     if (depth > 5) return;
     const ta = typeOf(a);
     const tb = typeOf(b);
+    const label = `${side} ${where ? where.replace(/\.$/, "") : "value"}`;
     if (ta !== "any" && tb !== "any" && ta !== tb) {
-        out.push({ breaking: true, operation: op, message: `${side} ${where ? where.replace(/\.$/, "") : "body"} changed type from ${ta} to ${tb}` });
-        return;
+        // Every integer is a number: a request field may widen to number, a response field may narrow to integer.
+        const widened = side === "request" ? ta === "integer" && tb === "number" : ta === "number" && tb === "integer";
+        out.push({ breaking: !widened, operation: op, message: `${side} ${where ? where.replace(/\.$/, "") : "body"} changed type from ${ta} to ${tb}` });
+        if (!widened) return;
     }
+    if (side === "request") {
+        // A narrower rule refuses values old clients send.
+        const lower = (k: string) => typeof b[k] === "number" && (typeof a[k] !== "number" || b[k] < a[k]);
+        const higher = (k: string) => typeof b[k] === "number" && (typeof a[k] !== "number" || b[k] > a[k]);
+        if (lower("maxLength")) out.push({ breaking: true, operation: op, message: `${label} now accepts at most ${b.maxLength} characters` });
+        if (higher("minLength")) out.push({ breaking: true, operation: op, message: `${label} now needs at least ${b.minLength} characters` });
+        if (lower("maximum")) out.push({ breaking: true, operation: op, message: `${label} now accepts at most ${b.maximum}` });
+        if (higher("minimum")) out.push({ breaking: true, operation: op, message: `${label} now needs at least ${b.minimum}` });
+        // A new rule is breaking; a changed one may accept more (^[a-z]+$ to ^[a-z0-9]+$), which this diff cannot tell, so it is only noted.
+        if (b.pattern !== undefined && b.pattern !== a.pattern)
+            out.push(a.pattern === undefined ? { breaking: true, operation: op, message: `${label} must now match the pattern ${b.pattern}` } : { breaking: false, operation: op, message: `${label} pattern changed from ${a.pattern} to ${b.pattern}` });
+        if (tb === "string" && b.format !== undefined && b.format !== a.format)
+            out.push(a.format === undefined ? { breaking: true, operation: op, message: `${label} must now be a valid ${b.format}` } : { breaking: false, operation: op, message: `${label} format changed from ${a.format} to ${b.format}` });
+    }
+    const nullable = (s: Json) => s.nullable === true || (Array.isArray(s.type) && s.type.includes("null"));
+    if (side === "response" && nullable(b) && !nullable(a)) out.push({ breaking: true, operation: op, message: `${label} can now be null, which existing clients may not handle` });
     if (Array.isArray(a.enum) && Array.isArray(b.enum)) {
         const added = b.enum.filter((v: unknown) => !a.enum.includes(v));
         const removed = a.enum.filter((v: unknown) => !b.enum.includes(v));
-        const label = `${side} ${where ? where.replace(/\.$/, "") : "value"}`;
         if (side === "request" && removed.length) out.push({ breaking: true, operation: op, message: `${label} no longer accepts ${removed.map(String).join(", ")}` });
         if (side === "request" && added.length) out.push({ breaking: false, operation: op, message: `${label} now also accepts ${added.map(String).join(", ")}` });
         if (side === "response" && added.length) out.push({ breaking: true, operation: op, message: `${label} can now also be ${added.map(String).join(", ")}, which existing clients may not handle` });

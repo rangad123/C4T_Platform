@@ -147,7 +147,7 @@ export async function checkDialogs(page: Page, url: string, pressPlain: boolean,
         const opened = await page.locator(dialog).first().waitFor({ state: "visible", timeout: 1_000 }).then(() => true).catch(() => false);
         if (!opened) continue;
         const steps = [`Tap "${name}"`, "Look at the dialog that opens"];
-        for (const d of (await measureStable(page, { touch: true, openedDialog: true })).filter((x) => x.kind === "modal-overflow")) issues.push(await shot(shoot, { ...d, steps }));
+        for (const d of (await measureStable(page, { touch: true })).filter((x) => x.kind === "modal-overflow")) issues.push(await shot(shoot, { ...d, steps }));
         await page.keyboard.press("Escape").catch(() => undefined);
         await page.waitForTimeout(200);
         if (await page.locator(dialog).first().isVisible().catch(() => false)) {

@@ -7,9 +7,9 @@
  * A typed value that IS a secret is left as it is: that is the sign-in itself, the job of the credential placeholders.
  */
 import type { TestSpec } from "./schema.js";
+import { HIDDEN } from "../../shared/redact-text.js";
 
 export const GENERATED_WRONG_VALUE = "wrong-{{unique}}";
-const HIDDEN = "[hidden]";
 
 /** Scrubs `spec` in place; the number of strings changed. Secrets shorter than 4 characters are not looked for. */
 export function scrubSecretValues(spec: TestSpec, secrets: readonly string[]): number {

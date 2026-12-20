@@ -16,7 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadConfig, type Config } from "../../../src/config.js";
 import { JobMeter, type MeterBackend } from "../../../src/engine/llm/metered.js";
-import { addUsage, cacheStyleFor, envPromptCache, markAnthropicRequest, markChatCompletionsBody, promptCacheSetting, setPromptCacheSource } from "../../../src/engine/llm/prompt-cache.js";
+import { addUsage, cacheStyleFor, markAnthropicRequest, markChatCompletionsBody, promptCacheSetting, setPromptCacheSource } from "../../../src/engine/llm/prompt-cache.js";
 import { createLlmClient, PROVIDER_OPTIONS, type LlmClient, type LlmProviderId, type Usage } from "../../../src/engine/llm/provider.js";
 import { resetBreakers } from "../../../src/engine/llm/resilience.js";
 import { budgetTokens, costOf, decideBudget, totalsOf } from "../../../src/engine/llm/usage.js";
@@ -102,8 +102,6 @@ describe("which providers get markers", () => {
 
     it("the switch: on by default, LLM_PROMPT_CACHE turns it off, a choice saved in Settings wins over both", () => {
         expect(promptCacheSetting({ LLM_PROMPT_CACHE: undefined })).toEqual({ enabled: true, source: "default" });
-        for (const off of ["false", "off", "0", "no", " OFF "]) expect(envPromptCache(off)).toBe(false);
-        for (const on of ["true", "on", "1", "", "yes"]) expect(envPromptCache(on)).toBe(true);
         expect(promptCacheSetting({ LLM_PROMPT_CACHE: "off" })).toEqual({ enabled: false, source: "environment" });
         setPromptCacheSource(() => true);
         expect(promptCacheSetting({ LLM_PROMPT_CACHE: "off" })).toEqual({ enabled: true, source: "app" });

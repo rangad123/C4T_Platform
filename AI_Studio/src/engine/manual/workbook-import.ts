@@ -8,7 +8,7 @@
  * - Type is Automated or Manual and Priority critical, high, medium or low, both without regard to case; an empty Type is Manual (the
  *   platform's default for a new case), an empty Priority medium; any other word skips the row with a reason.
  * - Steps, one per line as `action => expected` (the rule the platform has always used), numbered or not, are kept on every row,
- *   Automated or Manual (owner decision 2026-11-26).
+ *   Automated or Manual.
  * - Preconditions are one per line; Expected result is kept as written; Page is the page's path; ID is kept as the case's source ID.
  * - The case's area is its page (its first 80 characters), so cases are grouped by page and two cases with the same title on two pages
  *   are two cases (an import leaves out a case whose title and area the project already has); a row without a page is in "General".

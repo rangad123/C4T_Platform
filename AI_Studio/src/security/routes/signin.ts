@@ -1,5 +1,5 @@
 /**
- * Round 20 (SIGN) routes: the saved sign-ins an assessment can use, uploading one for an application, and the uploaded API document.
+ * Routes for the saved sign-ins an assessment can use, uploading one for an application, and the uploaded API document.
  * The application's own fields (`signInAccount`, `sensitiveWorkflows`) go through CORE's application routes (core.ts).
  *
  *   GET    /api/v1/security/projects/:id/sign-ins                  viewer   { signIns: SignInStatus[] }   (?applicationId= judges them for it)

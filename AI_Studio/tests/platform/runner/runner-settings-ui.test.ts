@@ -451,6 +451,8 @@ describe("the rest of Settings for someone who may run tests but not change the 
         await pwExpect(page.getByRole("heading", { name: "Test formats", exact: true })).toHaveCount(0);
         await tabs.getByRole("link", { name: "Platform" }).click();
         await pwExpect(page.getByRole("heading", { name: "Test formats", exact: true })).toBeVisible();
+        // The built-in Windows format is for desktop applications, not phones (audit r4-walk-6).
+        await pwExpect(page.locator("li.list-row", { hasText: "Windows UI Automation" })).toContainText("Desktop tests");
         await pwExpect(page.getByTestId("mobile-tooling")).toHaveCount(0);
         await pwExpect(page.locator("aside.sidebar a.nav-item", { hasText: /^Settings$/ })).toBeVisible();
         fake.permissions = null;

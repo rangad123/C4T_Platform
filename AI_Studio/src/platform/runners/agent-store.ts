@@ -226,7 +226,7 @@ CREATE INDEX idx_runner_enrollments_creator ON runner_enrollments(created_by_id)
 `;
 
 /**
- * The person a job belongs to, whose runner takes it (round 45: every run is on its owner's own computer): who started it (a person, or
+ * The person a job belongs to, whose runner takes it (every run is on its owner's own computer): who started it (a person, or
  * their own API token), the creator of the schedule or deploy trigger that did, or the open server (OPEN_OWNER_ID). Else null: the server's
  * shared access key, or a schedule or trigger with no recorded creator.
  */
@@ -678,6 +678,8 @@ export const NEVER_ACCEPTED = `The run was offered to a runner ${MAX_ACCEPT_TIME
 export const refusalsOf = (t: Pick<TaskRecord, "rejections">): TaskRejection[] => t.rejections.filter((r) => r.reason !== ACCEPT_TIMEOUT_REASON);
 /** A task nobody picked up in this long fails with a plain message. */
 export const QUEUE_MAX_MS = 30 * 60_000;
+/** A task waiting behind its owner's busy runner waits for it (QUEUE_MAX_MS counts from when the runner is free), up to this long. */
+export const QUEUE_BUSY_MAX_MS = 12 * 60 * 60_000;
 /** Finished tasks, their payloads and files are removed after this long. */
 export const TASK_KEEP_MS = 24 * 60 * 60_000;
 /** Agents not seen for this long are forgotten. */
@@ -1014,7 +1016,7 @@ export class AgentStore {
 
     /**
      * Take a queued task for an agent, holding the device it needs, in one transaction: of two claims (or two tasks wanting the same phone)
-     * exactly one wins; the other task stays queued. Round 45: only a person's own runner takes work, and only its owner's tasks
+     * exactly one wins; the other task stays queued. Only a person's own runner takes work, and only its owner's tasks
      * (agent_tasks.owner_id), while its credential is live and its owner is active and still reaches the project (for the open server: while
      * it is open). offerTo checks the same first, for its reasons; this is the guard.
      */
@@ -1187,7 +1189,7 @@ export class AgentStore {
                 this.db.run("UPDATE agent_tasks SET status = 'cancelled', finished_ms = ?, lease_until = NULL, phase = 'cancelled', phase_ms = ?, rejections_json = ? WHERE id = ?", now, now, JSON.stringify(rejections), taskId);
                 return { outcome: "cancelled", task: this.getTask(taskId) };
             }
-            // Only one runner may explore for its person (round 51): a refusal ends the task, as for a recording or a phone session.
+            // Only one runner may explore for its person: a refusal ends the task, as for a recording or a phone session.
             if (t.adapterId.startsWith("record:") || t.adapterId.startsWith("device:") || t.adapterId === "explore") {
                 this.db.run("UPDATE agent_tasks SET status = 'failed', error = ?, finished_ms = ?, lease_until = NULL, phase = 'rejected', phase_ms = ?, rejections_json = ? WHERE id = ?", why.message.slice(0, 500), now, now, JSON.stringify(rejections), taskId);
                 return { outcome: "failed", task: this.getTask(taskId) };
@@ -1227,7 +1229,7 @@ export class AgentStore {
      * Housekeeping that is safe to run from anywhere, any number of times:
      *  - a protocol-2 attempt not accepted in time goes back to the queue without using up an offer;
      *  - a running task with no heartbeat past its lease goes back to the queue once; after that it fails (lost connection);
-     *  - a task nobody picked up for 30 minutes fails (timed out);
+     *  - a task nobody picked up for 30 minutes fails (timed out); behind its owner's busy runner, 30 minutes from when it is free, 12 hours at most;
      *  - a task whose job is over (cancelled, or the worker is gone) is cancelled.
      * `changes` names every task it moved, so the caller can say so in the run's events.
      */
@@ -1261,11 +1263,18 @@ export class AgentStore {
                 else notAccepted++;
                 changes.push({ kind: last ? "never_accepted" : "accept_timeout", taskId: r.id, jobId: r.job_id, agentId: r.agent_id ?? null, attempt: Number(r.attempt ?? 0) });
             }
-            // A record task is never re-offered: a recording cannot move to another computer (adapter_id "record:<agentId>"); the same holds for a phone session ("device:<agentId>") and an exploration ("explore", round 51: its browser is on that computer).
+            // A record task is never re-offered: a recording cannot move to another computer (adapter_id "record:<agentId>"); the same holds for a phone session ("device:<agentId>") and an exploration ("explore": its browser is on that computer).
             const requeued = move("requeued", "status = 'running' AND lease_until < ? AND offers < ? AND adapter_id NOT LIKE 'record:%' AND adapter_id NOT LIKE 'device:%' AND adapter_id <> 'explore'", [now, MAX_OFFERS], "status = 'queued', agent_id = NULL, lease_until = NULL, phase = 'queued', phase_ms = ?", [now]);
             const lost = move("lost", "status = 'running' AND lease_until < ? AND (offers >= ? OR adapter_id LIKE 'record:%' OR adapter_id LIKE 'device:%' OR adapter_id = 'explore')", [now, MAX_OFFERS], "status = 'failed', error = 'The runner agent stopped responding while it was running these tests.', finished_ms = ?, lease_until = NULL, phase = 'lost_connection', phase_ms = ?", [now, now]);
             // Counted from when it last went into the queue (phase_ms, set by every re-queue), so a task re-offered after a long run still gets its wait.
-            const stale = move("stale", "status = 'queued' AND COALESCE(phase_ms, created_ms) < ?", [now - QUEUE_MAX_MS], "status = 'failed', error = 'No runner took this run within 30 minutes.', finished_ms = ?, phase = 'timed_out', phase_ms = ?", [now, now]);
+            // While the owner's runner is busy (a task of theirs running, or one ended within QUEUE_MAX_MS) the task waits, as the run says, up to QUEUE_BUSY_MAX_MS.
+            const stale = move(
+                "stale",
+                `status = 'queued' AND (COALESCE(phase_ms, created_ms) < ? OR (COALESCE(phase_ms, created_ms) < ? AND NOT EXISTS (SELECT 1 FROM agent_tasks b WHERE b.owner_id = agent_tasks.owner_id AND b.agent_id IS NOT NULL AND (b.status = 'running' OR b.finished_ms >= ?))))`,
+                [now - QUEUE_BUSY_MAX_MS, now - QUEUE_MAX_MS, now - QUEUE_MAX_MS],
+                "status = 'failed', error = CASE WHEN COALESCE(phase_ms, created_ms) < ? THEN 'Your runner was busy with other runs for 12 hours, so this run never started.' ELSE 'No runner took this run within 30 minutes.' END, finished_ms = ?, phase = 'timed_out', phase_ms = ?",
+                [now - QUEUE_BUSY_MAX_MS, now, now],
+            );
             const orphaned = move("cancelled", `status IN ('queued','running') AND job_id IN (SELECT id FROM generation_jobs WHERE status IN ${TERMINAL_JOB_SQL})`, [], "status = 'cancelled', finished_ms = ?, lease_until = NULL, phase = 'cancelled', phase_ms = ?", [now, now]);
             this.releaseDevices();
             return { requeued: requeued + notAccepted, failed: lost + stale + neverAccepted, cancelled: cancelledLost + orphaned, changes };

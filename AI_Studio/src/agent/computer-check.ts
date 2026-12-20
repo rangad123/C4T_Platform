@@ -31,7 +31,7 @@ import { detectBrowsers, expectedRevisions, type ExecFn } from "./capabilities.j
 import { AGENT_VERSION, parseAgentArgs, type AgentConfig } from "./config.js";
 import { loadCredential } from "./credential-store.js";
 import { applyKitDefaults, KIT_CONFIG_FILE } from "./kit.js";
-import { addWindowsProxy, applyRunnerNetwork, kitNetworkDefaults, type NetworkSettings } from "./net.js";
+import { addWindowsProxy, applyRunnerNetwork, kitNetworkDefaults, SOURCE_WORDS, type NetworkSettings } from "./net.js";
 import { phoneToolsPolicy } from "./phone-tools.js";
 import { phoneReadyLines } from "./phone-ready-lines.js";
 
@@ -41,7 +41,7 @@ export const CHECK_MARKER = "aitp-computer-check/1";
 export const CHECK_NODE_MIN = 24;
 /** The bundle files a download's version hash covers, sorted as scripts/build-runner.mjs hashes them. */
 export const BUNDLE_FILES = ["LICENSES.txt", "package.json", "record-child.mjs", "runner.mjs", "task-child.mjs"] as const;
-/** Covered too when the download has it (every build from round 39 on): the test tools' lock file. */
+/** Covered too when the download has it (current builds do): the test tools' lock file. */
 export const BUNDLE_LOCK_FILE = "package-lock.json";
 /** Less free space than this in the runner's folder is "missing": a browser download alone is about 150 MB, and runs keep their files there. */
 export const DISK_MIN_BYTES = 1024 ** 3;
@@ -166,8 +166,6 @@ export function enginesLine(present: ReadonlyArray<string>): CheckLine {
     return line("engines", "optional", `${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} not here yet (only runs on other browsers need ${missing.length === 1 ? "it" : "them"})`, `Nothing to do: the runner downloads ${missing.length === 1 ? "it" : "them"} when such a run arrives.`);
 }
 
-const SOURCE_WORDS: Record<string, string> = { flag: "--proxy", env: "HTTPS_PROXY / HTTP_PROXY", file: "runner.json", windows: "the Windows proxy setting" };
-
 /** The proxy and certificates the runner uses (the address with its password as ***). */
 export function networkLine(s: NetworkSettings, o: { nodeVersion: string; systemCertificates?: number; extraCertificates?: boolean }): CheckLine {
     const trusts = ["Node.js's own certificates"];
@@ -176,7 +174,7 @@ export function networkLine(s: NetworkSettings, o: { nodeVersion: string; system
     if (o.extraCertificates) trusts.push("NODE_EXTRA_CA_CERTS");
     const [maj, min] = majorMinor(o.nodeVersion);
     const proxy = s.proxy?.https ?? s.proxy?.http;
-    const how = proxy ? `through the proxy ${proxy.display}, from ${SOURCE_WORDS[s.proxy!.source] ?? s.proxy!.source}` : s.proxyNone ? "directly (--proxy none)" : "directly, no proxy set";
+    const how = proxy ? `through the proxy ${proxy.display}, from ${SOURCE_WORDS[s.proxy!.source]}` : s.proxyNone ? "directly (--proxy none)" : "directly, no proxy set";
     const title = `Network: connects ${how}; trusts ${trusts.join(", ")}`;
     if (proxy && (maj < 24 || (maj === 24 && min < 14))) return line("network", "missing", `${title}. This Node.js (${o.nodeVersion}) cannot use a proxy: that needs 24.14 or newer`, "Download the complete runner from the platform (it brings a new enough Node.js), or update Node.js.", s.notes);
     return line("network", "ok", title, undefined, s.notes);
@@ -205,7 +203,7 @@ export function tokenLine(a: TokenAnswer): CheckLine {
     if ("skipped" in a) return line("token", "optional", "The token was not checked, because the platform could not be reached", "Fix the platform line first, then run this check again.");
     if ("error" in a) return line("token", "missing", a.error.replace(/\.$/, ""), "Check the network, then run this check again.");
     if (a.status >= 200 && a.status < 300) return line("token", "ok", `The platform accepts this runner's token${a.project ? ` (project "${a.project}")` : ""}; the token is not shown`);
-    // Round 45: a team or project credential is refused with 401 and the platform's own sentence (set up your own runner); that is shown.
+    // A team or project credential is refused with 401 and the platform's own sentence (set up your own runner); that is shown.
     if (a.status === 401 && a.sentence && !/token/i.test(a.sentence)) return line("token", "missing", `The platform does not accept this runner: ${a.sentence.replace(/\.$/, "")}`, "Set up your runner from the platform (Settings, Your runner).");
     if ((a.status === 404 || a.status === 401) && /token/i.test(a.sentence ?? "")) return line("token", "missing", "The platform does not accept this runner's credential: it was removed, or another computer was set up in its place", "Download the new runner in Settings, Your runner, and use that one instead.");
     if (a.status === 429) return line("token", "optional", "The platform asked to slow down, so the token was not checked", "Run this check again in a minute.");
@@ -473,7 +471,7 @@ export async function checkComputer(input: { argv: string[]; env: NodeJS.Process
     const env = kitNet?.ok ? kitNet.env : kit.kit === "broken" ? input.env : kit.env;
     const parsed = kit.kit === "broken" || (kitNet && !kitNet.ok) ? undefined : parseAgentArgs(input.argv.filter((a) => a !== "--check"), env);
     const cfg = parsed?.kind === "run" ? parsed.config : undefined;
-    // Round 39: a runner added with an enrollment code keeps its credential in this computer's store (credential-store.ts).
+    // A runner added with an enrollment code keeps its credential in this computer's store (credential-store.ts).
     if (cfg && cfg.tokenSource === "store") {
         cfg.token = (await loadCredential(cfg.credentialDir ?? cfg.workDir).catch(() => null)) ?? "";
         if (cfg.enroll) secrets.push(cfg.enroll.code);

@@ -29,6 +29,9 @@ const isOpenRouter = (baseURL: string | undefined): boolean => {
     }
 };
 
+/** Claude 3 and 4, which think only when asked; Claude from 5 on thinks without being asked (Opus 5.5 cannot be stopped). */
+const isClaudeBefore5 = (modelName: string) => /^claude-(?:[a-z]+-)?[34](?![0-9])/i.test(modelName);
+
 /** What one model is sent for a low-effort call, by provider (see the file comment); undefined = nothing. */
 export function lowEffortOptions(provider: LlmProviderId, modelName: string, baseURL: string | undefined): ProviderOptions | undefined {
     switch (provider) {
@@ -38,7 +41,7 @@ export function lowEffortOptions(provider: LlmProviderId, modelName: string, bas
             // The SDK sends it as `reasoning_effort`: only a marker here, openRouterReasoningFetch sends what the model takes.
             return isOpenRouter(baseURL) ? { openai: { reasoningEffort: "low" } } : undefined;
         case "anthropic":
-            return /^claude-/i.test(modelName) && !/claude-(?:[a-z]+-)?[34](?![0-9])/i.test(modelName) ? { anthropic: { effort: "low" } } : undefined;
+            return /^claude-/i.test(modelName) && !isClaudeBefore5(modelName) ? { anthropic: { effort: "low" } } : undefined;
         case "google":
             // shortcut: Gemini's thinkingConfig differs per model generation (budget vs level, 2.5 Pro cannot turn it off); add when triage runs on Gemini.
             return undefined;
@@ -59,6 +62,36 @@ export function withLowEffort<M>(model: M, provider: LlmProviderId, modelName: s
             for (const [k, v] of Object.entries(add)) merged[k] = { ...po?.[k], ...v };
             return { ...params, providerOptions: merged };
         },
+    };
+    return wrapLanguageModel({ model: m, middleware }) as unknown as M;
+}
+
+/**
+ * Tokens added to a call's answer limit for a model on Anthropic's Messages API that thinks without being asked, which counts the
+ * thinking in that limit: a gateway model (MiniMax thought 1,000-9,700 tokens a call on the bench, so a 600-token review or an 8,000-token
+ * rules answer was cut off) and Claude from 5 on (Haiku 5.5 at low effort can use up a 200-token defect verdict thinking).
+ * A limit stays what the answer itself may use; the provider bills only the tokens used. Claude 3 and 4 and the other providers are
+ * sent their limits unchanged.
+ */
+export const THINKING_ROOM_TOKENS = 12_000;
+/** The highest answer limit the room may raise a call to (a model refuses a limit above its own). */
+const ROOM_CEILING = 64_000;
+
+export function thinkingRoom(provider: string, modelName: string): number {
+    return provider === "anthropic" && !isClaudeBefore5(modelName) ? THINKING_ROOM_TOKENS : 0;
+}
+
+/** The limit a call with answer limit `limit` is sent with (thinkingRoom). */
+export const withRoom = (limit: number, room: number) => (room ? Math.max(limit, Math.min(limit + room, ROOM_CEILING)) : limit);
+
+/** The model, with its thinking room (thinkingRoom) added to every call that sets an answer limit. */
+export function withThinkingRoom<M>(model: M, provider: LlmProviderId, modelName: string): M {
+    const room = thinkingRoom(provider, modelName);
+    const m = model as unknown as ModelV3;
+    if (!room || typeof m !== "object" || m?.specificationVersion !== "v3") return model;
+    const middleware: LanguageModelMiddleware = {
+        specificationVersion: "v3",
+        transformParams: async ({ params }) => (params.maxOutputTokens === undefined ? params : { ...params, maxOutputTokens: withRoom(params.maxOutputTokens, room) }),
     };
     return wrapLanguageModel({ model: m, middleware }) as unknown as M;
 }

@@ -1,5 +1,5 @@
 /**
- * Phones, round 24 (DEVICE): the project's phone settings, "Is this phone ready?", the two reversible phone changes, and a person's answer when a
+ * Phones (DEVICE): the project's phone settings, "Is this phone ready?", the two reversible phone changes, and a person's answer when a
  * phone exploration waits for a one-time code.
  *
  *   GET  /api/projects/:id/phone-settings                  where phone tests run, how thorough, already signed in (+ what they mean)

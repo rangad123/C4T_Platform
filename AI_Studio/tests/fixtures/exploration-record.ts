@@ -28,6 +28,7 @@ export function sampleExploration(over: Partial<ExplorationSummary> = {}): Explo
             uniqueScenarios: 1,
             unexplored: [{ objectiveId: "OBJ-0123456789abcdef", kind: "workflow", source: "checkout", priority: 3, reason: "A workflow the application states.", status: "not_reached" }],
             unexploredMore: 0,
+            // The second as an older runner sends it: a note for the whole session, no objective id.
             notRun: [{ objectiveId: "OBJ-0123456789abcdef", operator: "double_submit", reason: "data changes off" }, { operator: "back", reason: "history back not covered" }],
             notRunMore: 0,
         },

@@ -25,7 +25,7 @@ import type { LanguageModel } from "ai";
 import type { Config } from "../../config.js";
 import type { EngineEvent } from "../context.js";
 import { CLASS_RULES, classifyLlmError } from "./errors.js";
-import { createLlmClient, describeFallbacks, LlmNotConfiguredError, parseFallbackModels, type CreateClientOptions, type LlmClient, type LlmProviderId, type Usage } from "./provider.js";
+import { createLlmClient, describeFallbacks, LlmNotConfiguredError, MAIN_ALREADY, parseFallbackModels, type CreateClientOptions, type LlmClient, type LlmProviderId, type Usage } from "./provider.js";
 import { answeredSlot, type ModelV3 } from "./resilience.js";
 import { modelCallPurpose } from "./metered.js";
 import { isBudgetExceeded, normalisePurpose, type LlmPurpose } from "./usage.js";
@@ -305,7 +305,7 @@ export class RoutedModel implements ModelV3 {
         private readonly fast: ModelV3,
         private readonly names: { main: string; fast: string },
         private readonly decide: (scope: RouteScope | undefined) => RouteTarget,
-        private readonly escalate: (scope: RouteScope | undefined, reason: string, retried: boolean) => void,
+        private readonly escalate: (scope: RouteScope | undefined, reason: string) => void,
         /** The planning and review model, for direct calls whose purpose is one of STRONG_TASKS (a runner's proxied calls); absent: main. */
         private readonly strong?: { model: ModelV3; name: string; fellBack: (reason: string) => void },
     ) {}
@@ -349,8 +349,7 @@ export class RoutedModel implements ModelV3 {
             return await call(this.fast, options);
         } catch (e) {
             if (final(e, options.abortSignal)) throw e;
-            // The same step, asked again on the main model.
-            this.escalate(scope, reasonOf(e), true);
+            this.escalate(scope, reasonOf(e));
             tellSlot(this.names.main);
             return call(this.main, options);
         }
@@ -540,9 +539,6 @@ export function configuredPlanningModel(cfg: Config): PlanningModelView {
     const [d] = describeFallbacks(cfg, [entry]);
     return { provider: entry.provider, model: entry.model, ready: d!.ready, ...(d!.reason ? { reason: d!.reason } : {}) };
 }
-
-/** The reason provider.ts gives for an entry that names the main model itself. */
-const MAIN_ALREADY = "This is the main model already.";
 
 const truthy = (v: string | undefined) => ["true", "1", "yes", "on"].includes((v ?? "").trim().toLowerCase());
 

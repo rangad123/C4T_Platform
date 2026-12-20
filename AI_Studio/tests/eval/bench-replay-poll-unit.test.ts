@@ -29,4 +29,25 @@ describe("replay polling", () => {
         expect(verdicts?.get("t1")).toBe("failed");
         expect(reads).toBe(3);
     });
+
+    it("says it is still running every 2 minutes, so with-lock does not stop a long silent stage", async () => {
+        vi.useFakeTimers();
+        const client: PlatformClient = {
+            mode: "in-process",
+            upload: async () => ({ status: 500, body: null }),
+            async call(method, url): Promise<Answer> {
+                if (method === "POST") return { status: 202, body: { jobId: "j1" } };
+                if (url.startsWith("/api/test-generation/")) return { status: 200, body: { status: "RUNNING" } };
+                return { status: 200, body: { tests: [] } };
+            },
+        };
+        const lines: string[] = [];
+        const stop = new AbortController();
+        const done = replay(client, "p1", ["t1"], { log: (l: string) => lines.push(l) } as never, stop.signal).catch(() => undefined);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        stop.abort();
+        await vi.advanceTimersByTimeAsync(200);
+        await done;
+        expect(lines).toEqual(["  replay still running, 120 s", "  replay still running, 240 s"]);
+    });
 });

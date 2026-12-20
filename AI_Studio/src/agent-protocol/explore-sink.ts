@@ -1,5 +1,5 @@
 /**
- * Round 51: what an exploration job running on a runner saves, sent to the platform (POST /api/agent/tasks/:id/explore/sink).
+ * What an exploration job running on a runner saves, sent to the platform (POST /api/agent/tasks/:id/explore/sink).
  *
  * One message per GenerationSink method (src/engine/orchestrator.ts), a union on `method`, sent in batches in the order the engine made
  * them: `{ calls: [...] }`, answered `{ results: [...] }` (one entry per call, null for the methods that return nothing). What the platform
@@ -116,10 +116,10 @@ export const SinkCall = z.discriminatedUnion("method", [
     z.object({ method: z.literal("startAgentRun"), role: Id, subject: Text(500) }),
     z.object({ method: z.literal("agentAction"), runId: Id, a: z.object({ tool: Text(100), args: z.unknown(), ok: z.boolean(), observation: Text(20_000) }) }),
     z.object({ method: z.literal("finishAgentRun"), runId: Id, status: Text(40), summary: Text(4000).optional() }),
-    // Round 52: a piece of a large evidence file, written at `offset` (so sending it again changes nothing); a later run names it by `upload`.
+    // A piece of a large evidence file, written at `offset` (so sending it again changes nothing); a later run names it by `upload`.
     z.object({ method: z.literal("fileChunk"), upload: UploadId, offset: z.number().int().min(0), data: Base64 }),
     z.object({ method: z.literal("rememberPhone"), d: z.object({ exploredOn: ExploredOnSchema.optional(), appActivity: z.object({ appPackage: Text(200), activity: Text(300) }).optional() }) }),
-    // Round 52: an AI agent run on the runner (agent-on-runner.ts). The run is the job's own (its options.agentRunId): no run id comes from the runner.
+    // An AI agent run on the runner (agent-on-runner.ts). The run is the job's own (its options.agentRunId): no run id comes from the runner.
     z.object({ method: z.literal("agentStep"), s: z.object({ seq: z.number().int().min(0), tool: Text(100), summary: Text(2000), status: z.enum(["done", "failed", "refused"]), detail: Text(4000).optional(), url: Text(4000), step: StepSchema.optional(), picture: WireFile.optional() }) }),
     z.object({ method: z.literal("agentTokens"), used: z.object({ inputTokens: z.number().int().min(0), outputTokens: z.number().int().min(0) }) }),
     z.object({ method: z.literal("agentApproval"), r: z.object({ action: Text(1000), kind: z.enum(["delete", "pay", "send", "submit"]), why: Text(1000), url: Text(4000), seconds: z.number().int().min(1).max(600) }) }),
@@ -130,10 +130,9 @@ export const SinkCall = z.discriminatedUnion("method", [
     }),
 ]);
 export type SinkCall = z.infer<typeof SinkCall>;
-export type SinkMethod = SinkCall["method"];
 
 /**
- * `seq` (round 52): the batch's number in this attempt, 1, 2, 3... The runner sends a batch again with the same number when it got no answer
+ * `seq`: the batch's number in this attempt, 1, 2, 3... The runner sends a batch again with the same number when it got no answer
  * (the platform restarted); the platform applies each number once and answers a repeat with what it answered the first time. Uploads go
  * without one (a chunk is written at its offset, so a repeat changes nothing).
  */

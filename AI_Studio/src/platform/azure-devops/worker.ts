@@ -6,7 +6,7 @@
  */
 import { classifyLlmError } from "../../engine/llm/errors.js";
 import { TriageAiAnswerError } from "../triage/ai.js";
-import { MAX_ATTEMPTS, type AdoItem, type AdoConnection } from "./store.js";
+import { LEASE_MS, MAX_ATTEMPTS, type AdoItem, type AdoConnection } from "./store.js";
 import { AdoLeaseLost, AdoTriageFailure, markFailed, triageWorkItem, type AdoDeps, type AdoLease } from "./process.js";
 import { AdoError } from "./types.js";
 
@@ -47,37 +47,51 @@ export function createAdoWorker(deps: AdoDeps, o: { pollMs?: number } = {}): Ado
     const work = async (row: AdoItem & { claimedAt: string; connection: AdoConnection }) => {
         const started = Date.now();
         const tag = `[azure-devops] work item ${row.workItemId} (connection ${row.connectionId})`;
-        // Every write of the row names this worker's claim, so a worker whose lease ran out changes nothing.
+        // Every write of the row names this worker's claim, so a worker whose lease ran out changes nothing. The writes go one after another,
+        // so the lease beat below never changes the claim while another write is on its way.
         let claim = row.claimedAt;
+        let writes: Promise<unknown> = Promise.resolve();
+        const held = <T>(write: () => Promise<T>): Promise<T> => {
+            const next = writes.catch(() => undefined).then(write);
+            writes = next;
+            return next;
+        };
         const lease: AdoLease = {
             saved: row.result,
             attemptKey: row.attemptKey,
-            async renew() {
-                const next = await deps.store.renew(row.id, claim);
-                if (!next) throw new AdoLeaseLost();
-                claim = next;
-            },
-            async save(result) {
-                if (!(await deps.store.progress(row.id, claim, result))) throw new AdoLeaseLost();
-            },
+            renew: () =>
+                held(async () => {
+                    const next = await deps.store.renew(row.id, claim);
+                    if (!next) throw new AdoLeaseLost();
+                    claim = next;
+                }),
+            save: (result) =>
+                held(async () => {
+                    if (!(await deps.store.progress(row.id, claim, result))) throw new AdoLeaseLost();
+                }),
         };
+        // The lease is renewed while the triage goes, AI calls included (one may take minutes): only a process that died lets the next poll
+        // take the row again (else a slow answer starts the same work item a second time, and after five such it is Failed).
+        const beat = setInterval(() => void lease.renew().catch(() => undefined), LEASE_MS / 3);
         const lost = () => console.warn(`${tag}: another worker has taken it over; this attempt stops`);
         try {
             const r = await triageWorkItem(deps, row.connection, row.workItemId, lease);
+            clearInterval(beat);
             // Nothing to keep for an item that is gone or not a Bug: a later delivery of a real one is queued afresh.
-            if ("ignored" in r) await deps.store.forget(row.id, claim);
-            else if (!(await deps.store.finish(row.id, claim, r.status, r.result))) return lost();
+            if ("ignored" in r) await held(() => deps.store.forget(row.id, claim));
+            else if (!(await held(() => deps.store.finish(row.id, claim, r.status, r.result)))) return lost();
             console.log(`${tag}: ${"ignored" in r ? `ignored (${r.ignored})` : r.status} in ${Date.now() - started} ms`);
         } catch (e) {
+            clearInterval(beat);
             if (e instanceof AdoLeaseLost) return lost();
             const f = failureOf(e);
             if (f.retry && row.attempts < MAX_ATTEMPTS) {
                 const delay = Math.max(BACKOFF_MS * 2 ** (row.attempts - 1), f.retryAfterMs ?? 0);
-                if (!(await deps.store.retryLater(row.id, claim, delay, f.words))) return lost();
+                if (!(await held(() => deps.store.retryLater(row.id, claim, delay, f.words)))) return lost();
                 console.warn(`${tag}: attempt ${row.attempts} failed (${f.cls}), trying again in ${Math.round(delay / 1000)} s`);
                 return;
             }
-            if (!(await deps.store.finish(row.id, claim, "Failed", null, f.words))) return lost();
+            if (!(await held(() => deps.store.finish(row.id, claim, "Failed", null, f.words)))) return lost();
             console.warn(`${tag}: Failed after ${row.attempts} attempt(s) (${f.cls})`);
             await failOnItem(tag, row.connection, row.workItemId);
         }

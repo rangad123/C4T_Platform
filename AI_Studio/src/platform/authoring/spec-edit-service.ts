@@ -31,7 +31,7 @@ import { LocatorStore } from "./locator-store.js";
 import { placeholderCanMoveAddress } from "../../engine/spec/run-address.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import { storeScript } from "../runs/repo-sink.js";
-import { TERMINAL_STATES, type TestRow } from "../repo.js";
+import type { TestRow } from "../repo.js";
 import { dataDrivenSpecIssues, dataSetsFor } from "../environments/routes.js";
 import { locatorServices } from "./locators-routes.js";
 import type { RouteCtx } from "../routes/types.js";
@@ -76,7 +76,7 @@ export class SpecEditService {
     }
 
     private projectBusy(projectId: string): boolean {
-        return this.repo.listJobs(projectId).some((j) => !TERMINAL_STATES.includes(j.status));
+        return this.repo.listJobs(projectId, { active: true }).length > 0;
     }
 
     /** Can this test's steps be edited right now, and if not, why not in plain words. */
@@ -246,7 +246,7 @@ export class SpecEditService {
     }
 
     /** `opts.run: false` saves without starting a run ("Save" next to "Save and run"): the test stays "Not run yet" and says so. */
-    async save(testId: string, input: unknown, note?: string, by?: string, opts?: { run?: boolean }) {
+    async save(testId: string, input: unknown, note?: string, opts?: { run?: boolean }) {
         const t = this.test(testId);
         this.assertEditable(t);
         const r = await this.evaluate(t, input);
@@ -267,7 +267,7 @@ export class SpecEditService {
             if (this.versions.latest(t.id) === 0) this.versions.add(t.id, t.spec, "Before the first edit");
             this.versions.add(t.id, spec, note ?? null);
             this.repo.updateTest(t.id, { spec, validationStatus: "PENDING", reason: "The steps were changed. Run this test again." });
-            this.custom.store.audit(t.projectId, t.id, "edit-steps", `${t.testKey} steps changed${by ? ` by ${by}` : ""}`);
+            this.custom.store.audit(t.projectId, t.id, "edit-steps", `${t.testKey} steps changed`);
         });
         // Scripts are rendered again from the stored spec (every framework the test has one for).
         const problems = await locatorServices(this.ctx).rerender(t.projectId, [t.id]);

@@ -21,16 +21,15 @@ import { passRate } from "../../engine/summary/pass-rate.js";
 import { isReproduced, reproduction } from "../../engine/findings/classify.js";
 import { rootCause, type RootCause } from "../../engine/findings/root-cause.js";
 import type { FindingView } from "../../engine/findings/view.js";
-import { FINDING_STATES } from "../../engine/findings/lifecycle.js";
+import { FINDING_STATES, toReviewReason } from "../../engine/findings/lifecycle.js";
 import { confidenceScore, label, severityOf } from "../../engine/findings/score.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import { fromCandidate } from "../findings/adapters.js";
-import { findingAnswers, findingRunFiles } from "../findings/report-facts.js";
+import { findingAnswers, findingAppUrl, findingRunFiles, VERIFY_BROWSER } from "../findings/report-facts.js";
 import { latestExplanation } from "../findings/explanation-read.js";
-import { buildFindingReport, NEVER_ATTACHED, REPORT_FIELD_LABEL, REPORT_FIELDS, type FindingReport } from "../issues/content.js";
+import { buildFindingReport, NEVER_ATTACHED, REPORT_FIELD_LABEL, REPORT_FIELDS, RULE_SOURCE, type FindingReport } from "../issues/content.js";
+import { cap, esc } from "./writing.js";
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * Screenshots are never put into an exported report: a report leaves AI Studio, and a screenshot shows whatever the page showed (no visual
@@ -69,9 +68,14 @@ export interface ProjectReportData {
     findings: Finding[];
     /** Tests whose finding a person marked "not a bug": left out of findings and bySeverity, their status kept as it ran. */
     dismissed: number;
-    /** Confirmed bugs: one report per finding group (the 13 fields), most severe first; text masked as for an issue. */
-    confirmed: FindingReport[];
+    /**
+     * Confirmed bugs: one report per finding group (the 13 fields), most severe first; text masked as for an issue. Each names its test
+     * and links to the run page in AI Studio that holds its evidence. Their tests are not listed again under What needs attention.
+     */
+    confirmed: Array<FindingReport & { testKey?: string; evidenceUrl?: string }>;
     failedTests: Array<{ key: string; title: string; area: string; reason: string; evidence?: string }>;
+    /** Failed tests whose finding is not an application defect, or not verified yet: listed apart, not counted. */
+    toReview: Array<{ key: string; title: string; area: string; why: string; reason: string }>;
     areas: Array<{ name: string; total: number; validated: number; attention: number }>;
     compliance: Array<{ framework: string; covered: number; attention: number; gap: number; total: number }>;
     weak: Array<{ key: string; title: string; reason: string }>;
@@ -87,7 +91,8 @@ function seconds(ms: number): string {
     return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
 }
 
-export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: string, now = new Date(), causeOf: (members: FindingView[]) => Promise<RootCause> = (members) => rootCause({ members }), accounts?: ReadonlyMap<string, string>): Promise<ProjectReportData | undefined> {
+/** `base`: AI Studio's own address, for the link from each confirmed bug to its run page. */
+export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: string, now = new Date(), causeOf: (members: FindingView[]) => Promise<RootCause> = (members) => rootCause({ members }), accounts?: ReadonlyMap<string, string>, base?: string): Promise<ProjectReportData | undefined> {
     const project = repo.getProject(projectId);
     if (!project) return undefined;
     // Judged on the steps a test really has, reusable steps included.
@@ -99,27 +104,76 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     const bySeverity: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
     const findings: Finding[] = [];
     const failedTests: ProjectReportData["failedTests"] = [];
+    const toReview: ProjectReportData["toReview"] = [];
     const areas = new Map<string, { name: string; total: number; validated: number; attention: number }>();
     // A finding a person marked "not a bug" is no problem to list or count (as in the agent reports); the test's status stays as it ran.
     // A test is left out only when none of its other findings (one per failing check) is in another state.
     const all = await new CandidateFindingStore(repo.db.sql).inStates(projectId, FINDING_STATES);
     const live = new Set(all.flatMap((f) => (f.testId && f.state !== "not_a_bug" ? [f.testId] : [])));
     const notABug = new Set(all.flatMap((f) => (f.testId && f.state === "not_a_bug" && !live.has(f.testId) ? [f.testId] : [])));
+    const findingsOf = new Map<string, typeof all>();
+    for (const f of all) if (f.testId) findingsOf.set(f.testId, [...(findingsOf.get(f.testId) ?? []), f]);
     let dismissed = 0;
+
+    // Confirmed bugs (Phase 5): candidate findings shown as "Confirmed" (score.ts label), one per group.
+    const confirmed: Array<{ rank: number; report: ProjectReportData["confirmed"][number] }> = [];
+    const seenGroups = new Set<string>();
+    // The tests of the bugs listed here: their failing test is the same bug, so it is not listed again under What needs attention.
+    const confirmedTests = new Set<string>();
+    const app0 = repo.getLatestApplicationPublic(projectId);
+    // Every confirmed finding, however old (list() keeps the newest 500 only); label() below still decides "Confirmed".
+    for (const r of await new CandidateFindingStore(repo.db.sql).inStates(projectId, ["confirmed", "classified", "reported"])) {
+        if (r.groupId && seenGroups.has(r.groupId)) {
+            if (r.testId) confirmedTests.add(r.testId);
+            continue;
+        }
+        const t = r.testId ? tests.find((x) => x.id === r.testId) : undefined;
+        const view = fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason } : undefined);
+        const severity = severityOf(view).severity;
+        const confidence = r.confidenceDetail?.confidence ?? confidenceScore(view).confidence;
+        if (!label({ state: r.state, severity, confidence, security: false, reproduced: isReproduced(reproduction(view.attempts)) }).startsWith("Confirmed")) continue;
+        if (r.groupId) seenGroups.add(r.groupId);
+        if (r.testId) confirmedTests.add(r.testId);
+        const runId = r.lastJobId ?? r.firstJobId;
+        const evidenceUrl = base && runId ? `${base}/#/projects/${projectId}/runs/${runId}` : undefined;
+        const report = buildFindingReport({
+            members: [view],
+            spec: t?.spec,
+            area: t?.suite,
+            environment: { appUrl: findingAppUrl(repo.db, r) ?? (app0?.url as string | undefined), appVersion: r.appVersion, browser: t?.kind === "web" ? VERIFY_BROWSER : null },
+            ...(evidenceUrl ? { evidenceUrl } : {}),
+            rootCause: r.rootCause ?? (await causeOf([view])),
+            answers: await findingAnswers(repo.db, store, r),
+            // The finding's own run and the files it kept, never another run's files of the same test.
+            ...(await findingRunFiles(repo.db.sql, r)),
+            // The stored AI explanation of this finding, when there is one (shown as a reading of the evidence, not verified).
+            ...(await latestExplanation(repo.db.sql, projectId, r.id).then((x) => (x ? { analysis: { text: x.explanation, next: x.next } } : {}))),
+            ...(accounts ? { accounts } : {}),
+            // The report says once, above its findings, that screenshots are never attached (FILES_NOTE).
+            neverAttachedSaidOnce: true,
+        });
+        confirmed.push({ rank: SEVERITIES.indexOf(severity), report: { ...report, ...(t ? { testKey: t.testKey } : {}), ...(evidenceUrl ? { evidenceUrl } : {}) } });
+    }
+    confirmed.sort((a, b) => a.rank - b.rank);
 
     for (const t of tests) {
         const a = areas.get(t.suite) ?? { name: t.suite, total: 0, validated: 0, attention: 0 };
         a.total++;
+        const why = t.validationStatus === "NEEDS_REVIEW" ? toReviewReason(findingsOf.get(t.id) ?? []) : undefined;
         if (t.validationStatus === "VALIDATED") (counts.validated++, a.validated++);
-        else if (t.validationStatus === "NEEDS_REVIEW") (counts.needsReview++, notABug.has(t.id) ? dismissed++ : a.attention++);
+        else if (t.validationStatus === "NEEDS_REVIEW") (counts.needsReview++, notABug.has(t.id) ? dismissed++ : why ? undefined : a.attention++);
         else if (t.validationStatus === "FAILED_VALIDATION") (counts.failed++, a.attention++);
         else counts.notRun++;
         areas.set(t.suite, a);
 
-        if (t.validationStatus === "NEEDS_REVIEW" && !notABug.has(t.id)) {
+        if (why && !notABug.has(t.id) && !confirmedTests.has(t.id)) {
+            toReview.push({ key: t.testKey, title: t.title, area: t.suite, why, reason: cleanReason(t.validationReason) ?? "" });
+        } else if (t.validationStatus === "NEEDS_REVIEW" && !notABug.has(t.id) && !confirmedTests.has(t.id)) {
             const sev = assessSeverity(t.spec, t.validationStatus, t.validationReason) ?? { severity: "medium" as Severity, basis: "defect found" };
             bySeverity[sev.severity]++;
-            findings.push({ key: t.testKey, title: t.title, area: t.suite, severity: sev.severity, basis: sev.basis, reason: cleanReason(t.validationReason) ?? "" });
+            // A stated rule's test is titled by the rule's id ("As stated: rule "R-…""): the rule's own words say what it checks.
+            const rule = /^As stated: rule\b/i.test(t.title) ? t.spec.expectedResults[0]?.replace(RULE_SOURCE, "") : undefined;
+            findings.push({ key: t.testKey, title: rule || t.title, area: t.suite, severity: sev.severity, basis: sev.basis, reason: cleanReason(t.validationReason) ?? "" });
         } else if (t.validationStatus === "FAILED_VALIDATION") {
             failedTests.push({ key: t.testKey, title: t.title, area: t.suite, reason: cleanReason(t.validationReason) ?? "" });
         }
@@ -149,38 +203,6 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     for (const f of findings.slice(0, 15)) f.evidence = await evidenceSentence(repo, store, tests.find((t) => t.testKey === f.key)!.id);
     for (const f of failedTests.slice(0, 15)) f.evidence = await evidenceSentence(repo, store, tests.find((t) => t.testKey === f.key)!.id);
 
-    // Confirmed bugs (Phase 5): candidate findings shown as "Confirmed" (score.ts label), one per group.
-    const confirmed: Array<{ rank: number; report: FindingReport }> = [];
-    const seenGroups = new Set<string>();
-    const app0 = repo.getLatestApplicationPublic(projectId);
-    // Every confirmed finding, however old (list() keeps the newest 500 only); label() below still decides "Confirmed".
-    for (const r of await new CandidateFindingStore(repo.db.sql).inStates(projectId, ["confirmed", "classified", "reported"])) {
-        if (r.groupId && seenGroups.has(r.groupId)) continue;
-        const t = r.testId ? tests.find((x) => x.id === r.testId) : undefined;
-        const view = fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta } : undefined);
-        const severity = severityOf(view).severity;
-        const confidence = r.confidenceDetail?.confidence ?? confidenceScore(view).confidence;
-        if (!label({ state: r.state, severity, confidence, security: false, reproduced: isReproduced(reproduction(view.attempts)) }).startsWith("Confirmed")) continue;
-        if (r.groupId) seenGroups.add(r.groupId);
-        const report = buildFindingReport({
-            members: [view],
-            spec: t?.spec,
-            area: t?.suite,
-            environment: { appUrl: app0?.url as string | undefined, appVersion: r.appVersion },
-            rootCause: r.rootCause ?? (await causeOf([view])),
-            answers: await findingAnswers(repo.db, store, r),
-            // The finding's own run and the files it kept, never another run's files of the same test.
-            ...(await findingRunFiles(repo.db.sql, r)),
-            // The stored AI explanation of this finding, when there is one (shown as a reading of the evidence, not verified).
-            ...(await latestExplanation(repo.db.sql, projectId, r.id).then((x) => (x ? { analysis: { text: x.explanation, next: x.next } } : {}))),
-            ...(accounts ? { accounts } : {}),
-            // The report says once, above its findings, that screenshots are never attached (FILES_NOTE).
-            neverAttachedSaidOnce: true,
-        });
-        confirmed.push({ rank: SEVERITIES.indexOf(severity), report });
-    }
-    confirmed.sort((a, b) => a.rank - b.rank);
-
     const mapped = complianceReport(tests.map((t) => ({ id: t.id, testKey: t.testKey, spec: t.spec, validationStatus: t.validationStatus })));
     const slowest = (await projectSlowest(repo.db.sql, projectId)).map((r) => ({
         key: r.testKey,
@@ -209,6 +231,7 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
         dismissed,
         confirmed: confirmed.map((c) => c.report),
         failedTests,
+        toReview,
         areas: [...areas.values()].sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name)),
         compliance: mapped.map((f) => ({ framework: f.framework, ...f.summary })),
         weak: tests.filter((t) => quality.get(t.id)?.level === "weak").map((t) => ({ key: t.testKey, title: t.title, reason: quality.get(t.id)!.reasons[0] ?? "" })),
@@ -232,6 +255,10 @@ function trendSvg(points: ProjectReportData["trend"]): string {
 
 export function renderReportHtml(d: ProjectReportData): string {
     const sev = SEVERITIES.filter((s) => d.bySeverity[s] > 0).map((s) => `${d.bySeverity[s]} ${s}`).join(", ");
+    const tests = (n: number) => `${n} test${n === 1 ? " is" : "s are"}`;
+    // Tests listed apart from the findings, said after them: to review, then could not be validated.
+    const apart = [d.toReview.length ? `${tests(d.toReview.length)} to review` : "", d.counts.failed ? `${d.counts.failed} test${d.counts.failed === 1 ? "" : "s"} could not be validated` : ""].filter(Boolean);
+    const andAlso = (parts: string[]) => (parts.length ? `, ${parts.length === 2 ? `${parts[0]}, and ${parts[1]}` : `and ${parts[0]}`}` : "");
     // Open confirmed bugs lead: a test linked to a bug that is still there passes ("failed as expected"), so "all passed" alone would hide it.
     const bugs = d.confirmed.length ? `${d.confirmed.length} confirmed bug${d.confirmed.length === 1 ? " is" : "s are"} open; ` : "";
     const rest =
@@ -241,8 +268,8 @@ export function renderReportHtml(d: ProjectReportData): string {
               ? `${d.total === 1 ? "The test has not" : `None of the ${d.total} tests has`} run yet.`
               : d.counts.needsReview + d.counts.failed === 0
                 ? `All ${d.counts.validated} tests that ran passed.`
-                : `${d.findings.length} finding${d.findings.length === 1 ? "" : "s"}${sev ? ` (${sev})` : ""} need${d.findings.length === 1 ? "s" : ""} attention${d.counts.failed ? `, and ${d.counts.failed} test${d.counts.failed === 1 ? "" : "s"} could not be validated` : ""}.${d.dismissed ? ` ${d.dismissed} ${d.dismissed === 1 ? "was" : "were"} marked not a bug by a person.` : ""}`;
-    const headline = bugs ? `${bugs}${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : rest;
+                : `${d.findings.length ? `${d.findings.length} ${bugs ? "other " : ""}finding${d.findings.length === 1 ? "" : "s"}${sev ? ` (${sev})` : ""} need${d.findings.length === 1 ? "s" : ""}` : `no ${bugs ? "other " : ""}finding needs`} attention${andAlso(apart)}.${d.dismissed ? ` ${d.dismissed} ${d.dismissed === 1 ? "was" : "were"} marked not a bug by a person.` : ""}`;
+    const headline = bugs ? `${bugs}${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : cap(rest);
     const list = (items: string[]) => (items.length ? `<ul>${items.join("")}</ul>` : "");
     const table = (head: string[], rows: string[][]) =>
         `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -274,7 +301,8 @@ export function renderReportHtml(d: ProjectReportData): string {
                     const lines = r[k].filter((x) => !common.get(k)?.includes(x));
                     return lines.length || !common.has(k) ? dd(lines) : `<span class="meta">common to all, see above</span>`;
                 };
-                return `<article class="card"><header><strong>${esc(r.title[0])}</strong></header><dl>${fields.map((k) => `<dt>${esc(REPORT_FIELD_LABEL[k])}</dt><dd>${own(k)}</dd>`).join("")}</dl></article>`;
+                const link = r.evidenceUrl ? `<p class="meta"><a href="${esc(r.evidenceUrl)}">Open the evidence in AI Studio</a></p>` : "";
+                return `<article class="card"><header><strong>${esc(r.title[0])}</strong>${r.testKey ? ` <span class="meta">${esc(r.testKey)}</span>` : ""}</header><dl>${fields.map((k) => `<dt>${esc(REPORT_FIELD_LABEL[k])}</dt><dd>${own(k)}</dd>`).join("")}</dl>${link}</article>`;
             })
             .join("");
 
@@ -310,6 +338,7 @@ ${d.trend.length > 1 ? `<h2>Pass rate over recent runs</h2>${trendSvg(d.trend)}`
 ${d.confirmed.length || d.findings.slice(0, 15).some((f) => f.hasScreenshot) ? `<p class="meta">${esc(FILES_NOTE)}</p>` : ""}
 ${d.confirmed.length ? `<h2>Confirmed bugs (${d.confirmed.length}${d.confirmed.length > 15 ? ", most serious 15 shown" : ""})</h2>${confirmedCards}` : ""}
 ${d.findings.length ? `<h2>What needs attention (${d.findings.length}${d.findings.length > 15 ? ", most serious 15 shown" : ""})</h2>${findings}` : ""}
+${d.toReview.length ? `<h2>To review (${d.toReview.length})</h2><p class="meta">Failed tests that are not counted as findings: verification has not shown them to be a defect of the application. Check each against the requirement.</p>${list(d.toReview.slice(0, 15).map((t) => `<li><strong>${esc(t.title)}</strong> <span class="meta">${esc(t.key)} · ${esc(t.area)}</span><br>${esc(t.why)}<br><span class="reason">${esc(t.reason)}</span></li>`))}` : ""}
 ${d.failedTests.length ? `<h2>Tests that could not be validated (${d.failedTests.length})</h2>${list(d.failedTests.slice(0, 15).map((t) => `<li><strong>${esc(t.title)}</strong> <span class="meta">${esc(t.key)} · ${esc(t.area)}</span><br><span class="reason">${esc(t.reason)}</span>${t.evidence ? `<br><span class="meta">What the page did: ${esc(t.evidence)}</span>` : ""}</li>`))}` : ""}
 ${d.areas.length ? `<h2>Coverage by area</h2>${table(["Area", "Tests", "Passed", "Need attention"], d.areas.map((a) => [esc(a.name), String(a.total), String(a.validated), String(a.attention)]))}` : ""}
 ${d.compliance.length && d.total ? `<h2>Security control coverage</h2><p class="meta">An indicative mapping of tests to control topics, not a compliance assessment.</p>${table(["Framework", "Covered", "Need attention", "No tests yet"], d.compliance.map((c) => [esc(c.framework), `${c.covered} of ${c.total}`, String(c.attention), String(c.gap)]))}` : ""}

@@ -6,7 +6,7 @@ import { detectKind, NO_MODEL_MESSAGE, PLAIN_MAX_LENGTH, PLAIN_MIN_LENGTH, PLAIN
 import { HttpError } from "../http/http-error.js";
 import { CASE_AGENT_PLAN_REFUSED, refuseTestsInCaseAgentProject } from "../cases/agent.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
-import { environmentFor } from "./plain-run.js";
+import { environmentFor, PLAIN_NOT_MOBILE } from "./plain-run.js";
 import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../repo.js";
 import { PLAIN_OFF_MESSAGE, refuseUnlessRunsStart } from "../runs/suite-run.js";
 import type { RouteCtx } from "../routes/types.js";
@@ -64,7 +64,7 @@ export function plainStarter(ctx: RouteCtx) {
         }
         // Guards the address and creates the application row when a new address was given.
         const application = await ctx.applicationFor(projectId, baseUrl);
-        if (application.url.startsWith("android-app://") || application.url.startsWith("ios-app://")) throw new HttpError(422, "Plain-English tests are built for web and API applications, not mobile apps.");
+        if (application.url.startsWith("android-app://") || application.url.startsWith("ios-app://")) throw new HttpError(422, PLAIN_NOT_MOBILE);
         // The test is written by exploring the page from THIS machine (even when its scripts later run on a runner agent), so the usual outbound guard applies.
         await assertAllowedTarget(application.url);
 
@@ -98,7 +98,7 @@ export function plainStarter(ctx: RouteCtx) {
 }
 
 export function registerAuthoringRoutes(ctx: RouteCtx): void {
-    const { app, p, repo } = ctx;
+    const { app, repo } = ctx;
     const { prepare, start } = plainStarter(ctx);
 
     app.post("/api/projects/:id/plain-tests", async (req, reply) => {

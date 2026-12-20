@@ -27,17 +27,21 @@ export function setWithoutAiSource(fn: ((s: WithoutAiSaving) => boolean | undefi
     appSource = fn;
 }
 
-export function withoutAiSetting(cfg: Partial<Pick<Config, "LLM_DETERMINISTIC_REPAIR" | "LLM_EXPLORATION_REUSE">>, s: WithoutAiSaving): { enabled: boolean; source: SavingSource } {
-    let fromApp: boolean | undefined;
+/** An on-by-default switch: the Settings choice (`fromApp`; one that cannot be read counts as none), else the environment value, else on. */
+export function switchSetting(fromApp: () => boolean | undefined, env: string | undefined): { enabled: boolean; source: SavingSource } {
+    let app: boolean | undefined;
     try {
-        fromApp = appSource?.(s);
+        app = fromApp();
     } catch {
-        fromApp = undefined;
+        app = undefined;
     }
-    if (fromApp !== undefined) return { enabled: fromApp, source: "app" };
-    const env = cfg[SAVING_ENV[s]];
+    if (app !== undefined) return { enabled: app, source: "app" };
     if ((env ?? "").trim()) return { enabled: envSwitch(env), source: "environment" };
     return { enabled: true, source: "default" };
+}
+
+export function withoutAiSetting(cfg: Partial<Pick<Config, "LLM_DETERMINISTIC_REPAIR" | "LLM_EXPLORATION_REUSE">>, s: WithoutAiSaving): { enabled: boolean; source: SavingSource } {
+    return switchSetting(() => appSource?.(s), cfg[SAVING_ENV[s]]);
 }
 
 export const deterministicRepairOn = (cfg: Partial<Config> | undefined): boolean => withoutAiSetting(cfg ?? {}, "deterministicRepair").enabled;

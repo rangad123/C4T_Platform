@@ -40,7 +40,7 @@ import "./setup.css";
 
 function FrameworksSetting({ id }: { id: string }) {
     const settings = useFetch<FrameworkSettingsAnswer>(`/projects/${id}/framework-settings`);
-    const jobs = usePolled<Job[]>(`/projects/${id}/jobs`);
+    const jobs = usePolled<Job[]>(`/projects/${id}/jobs?active=1`);
     const running = !!jobs.data?.some((j) => isActive(j.status));
     const d = settings.data;
     const changed = d ? settingsSentence(d.settings, d.defaults) : "";
@@ -68,7 +68,7 @@ function MobileSetting({ id }: { id: string }) {
                 {/* Device farms run Android phones only. */}
                 {project.data && !projectShape(project.data).platforms.every((p) => p === "ios") && <DeviceFarmPanel projectId={id} />}
             </CollapsedSetting>
-            {/* Round 24: is the phone ready, where phone tests run, how thorough, already signed in (features/phonedevice). Android apps only. */}
+            {/* Is the phone ready, where phone tests run, how thorough, already signed in (features/phonedevice). Android apps only. */}
             {hasAndroidApp(m) && <PhoneDeviceSection projectId={id} cleanStart={m?.cleanStart === true} />}
         </>
     );
@@ -124,7 +124,7 @@ function GeneralSetting({ id }: { id: string }) {
 /**
  * The project's Settings place (it used to be called Setup): General (with frameworks and storage), Members, Sign-in (the project's
  * sign-in and the other test accounts), Environments, Test data, Connections (alerts and the issue tracker), and Mobile app for a
- * project that tests a phone app. Runners are per person: each person sets up their own runner in Settings (round 45).
+ * project that tests a phone app. Runners are per person: each person sets up their own runner in Settings.
  * Settings that rarely change sit behind a titled row with "Change".
  */
 export function SetupPage({ id }: { id: string }) {

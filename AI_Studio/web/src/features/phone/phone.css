@@ -6,11 +6,6 @@ dialog.ph-dialog { width: min(560px, calc(100vw - 32px)); }
 .ph-dialog form .foot { position: sticky; bottom: 0; padding: 12px 0 0; background: var(--surface-raised); border-top: 1px solid var(--border-default); }
 .ph-dialog .foot .btn { min-height: 44px; }
 
-/* ── the welcome card's choice ── */
-.welcome-kind { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.welcome-kind-opt { flex: 1 1 150px; align-items: center; min-height: 44px; padding: 10px 14px; }
-.welcome-kind-opt .title { display: inline-flex; align-items: center; gap: 6px; }
-
 /* ── while the AI explores ── */
 .ph-progress { display: grid; gap: 12px; padding-top: 4px; border-top: 1px solid var(--border-default); }
 .ph-progress > p { margin: 12px 0 0; }

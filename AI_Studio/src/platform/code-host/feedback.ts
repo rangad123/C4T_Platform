@@ -14,16 +14,17 @@ import type { Platform } from "../bootstrap.js";
 import { trackerRequest, TrackerError } from "../issues/http.js";
 import type { RunSummary } from "../quality/trends.js";
 import type { JobRow } from "../repo.js";
+import { leftOutTests } from "../runs/run-view.js";
 import { SecretBox } from "../secrets/secrets.js";
+import { SHA } from "./github.js";
 import { CodeHostStore } from "./store.js";
 
 const CHECK_NAME = "AI Studio";
-const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 export type CheckOutcome = { posted: "check_run" | "status" } | { posted: false; warning: string };
 export type FeedbackOutcome = { skipped: string } | { comment: CommentOutcome; check?: CheckOutcome };
 
-const why = (e: unknown) => (e instanceof TrackerError || e instanceof Error ? e.message : String(e));
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export async function postPrFeedback(store: CodeHostStore, projectId: string, f: { pr: number; headSha: string; report?: CiReport; selection?: string }): Promise<FeedbackOutcome> {
     if (!Number.isInteger(f.pr) || f.pr < 1 || !SHA.test(f.headSha) || !(f.report || f.selection)) return { skipped: "No pull request number or head commit to report on." };
@@ -84,6 +85,8 @@ export async function postRunFeedback(p: Platform, job: JobRow, summary: RunSumm
         attempts: 1,
         evidence: [],
     }));
+    // A test held because a shared part it uses changed after approval did not run: it fails the check, as it fails the trigger's status.
+    for (const t of leftOutTests(p.repo, job)) if (t.held) tests.push({ id: t.id, testId: t.testId, title: t.title, suite: "", kind: "", type: "", priority: "", outcome: "not_run", validation: "PENDING", reason: t.why, heldBack: true, durationMs: 0, attempts: 0, evidence: [] });
     const gate = evaluateGate(tests, "low", true);
     if (job.status === "FAILED") gate.reasons.push(`The run ended with an error: ${redactText(job.error ?? "unknown error", 300)}`);
     const passed = gate.reasons.length === 0;

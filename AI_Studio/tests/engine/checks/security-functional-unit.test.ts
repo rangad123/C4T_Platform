@@ -8,7 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
-import { RATE_LIMIT_MAX_ATTEMPTS, SENSITIVE_READS_MAX, rateLimitSpec, readAnswers, sensitiveFieldSpecs, sensitiveFields, statedSignInLimit, storedInjectionSpec } from "../../../src/engine/security/functional.js";
+import { confirmShapeHits, RATE_LIMIT_MAX_ATTEMPTS, SENSITIVE_READS_MAX, rateLimitSpec, readAnswers, sensitiveFieldSpecs, sensitiveFields, sensitiveShapes, statedSignInLimit, storedInjectionSpec } from "../../../src/engine/security/functional.js";
+import { loadDriftRuntime } from "../../../src/engine/contracts/drift.js";
 import type { Step } from "../../../src/engine/spec/schema.js";
 import type { CapturedCall } from "../../../src/engine/web/correlation.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
@@ -57,6 +58,39 @@ describe("sensitive fields in captured answers", () => {
         expect(specs[0]!.steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "jsonType", path: "password", expected: "undefined", source: "8.6" }));
         expect(sensitiveFieldSpecs([{ method: "GET", path: "/api/me", fields: ["password"], status: 200, shape: "object" }])[0]!.source).toEqual({ origin: "security-check" });
     });
+    it("the API tests' own GET answers, as their scripts report them (field names and types only), give the same check (bench-seeded-4)", () => {
+        // The exact shape helper the generated API scripts carry: BS-20's answer of GET /api/profile.
+        const { driftShape } = loadDriftRuntime();
+        const seen = (body: unknown, more: Partial<{ method: string; path: string; status: number }> = {}) => ({ method: "GET", path: "/api/profile", status: 200, obs: driftShape(body), ...more });
+        const hits = sensitiveShapes([
+            seen({ name: "Alice", email: "a@shop.test", address: "1 Quay Road", password: "secret1" }),
+            seen([{ id: 1, user: { passwordHash: "x" } }], { path: "/api/orders?page=1" }),
+            seen({ name: "Alice" }, { path: "/api/me" }),
+            seen({ password: null, hasPassword: true, pin: "1234" }, { path: "/api/settings" }),
+            seen({ password: "x" }, { path: "/api/admin", status: 403 }),
+            { method: "POST", path: "/api/profile2", status: 200, obs: driftShape({ password: "x" }) },
+            { method: "GET", path: "/api/profile3", status: 200 },
+        ]);
+        expect(hits).toEqual([
+            { method: "GET", path: "/api/profile", fields: ["password"], status: 200, shape: "object" },
+            { method: "GET", path: "/api/orders", fields: ["0.user.passwordHash"], status: 200, shape: "array" },
+        ]);
+        expect(sensitiveFieldSpecs(hits, [R_86]).map((s) => s.title)).toEqual(["GET /api/profile returns no password or other sign-in secret", "GET /api/orders returns no password or other sign-in secret"]);
+    });
+    it("a shape hit is read again and judged on its value: an empty or masked password holds nothing (review 2, finding 2)", async () => {
+        const { driftShape } = loadDriftRuntime();
+        const answers: Record<string, unknown> = { "/api/me": { name: "Alice", password: "" }, "/api/smtp": { host: "mail.test", password: "********" }, "/api/profile": { name: "Alice", password: "secret1" } };
+        const shapes = sensitiveShapes(Object.entries(answers).map(([path, body]) => ({ method: "GET", path, status: 200, obs: driftShape(body) })));
+        // The shapes alone cannot tell: all three look held.
+        expect(shapes.map((h) => h.path)).toEqual(["/api/me", "/api/smtp", "/api/profile"]);
+        const sent: string[] = [];
+        const http = { send: async (method: string, path: string) => (sent.push(`${method} ${path}`), { status: 200, json: answers[path] }) };
+        expect((await confirmShapeHits(http, shapes)).map((h) => h.path)).toEqual(["/api/profile"]);
+        // Bounded: never more reads than saved checks a run may make (4).
+        sent.length = 0;
+        await confirmShapeHits(http, Array.from({ length: 9 }, (_, i) => ({ ...shapes[2]!, path: `/api/profile${i}` })));
+        expect(sent).toHaveLength(4);
+    });
     it("the Security agent reads the answers itself: GET only, never a sign-out, people first, at most the cap, JSON answers only", async () => {
         const sent: string[] = [];
         const answers: Record<string, unknown> = { "/api/profile": { name: "Alice", password: "Password1!" }, "/api/notes": [{ id: 1 }] };
@@ -95,23 +129,34 @@ describe("rate limit: only from a stated limit, bounded, on a throwaway account"
         expect(statedSignInLimit([{ id: "8", text: "A wrong password is answered with 401. After 5 failed sign-ins the account is locked and further attempts get 423." }])).toEqual({ req: expect.anything(), fails: 5, status: 423 });
         expect(statedSignInLimit([{ id: "1", text: "Failed sign-ins are refused with a message." }, { id: "2", text: "Sign-in should be rate limited." }])).toBeUndefined();
     });
+    it("reads a limit on every sign-in attempt, failed or not (bench-practice-8)", () => {
+        const r39 = { id: "3.9", text: "More than 10 sign-in attempts per minute from one IP address must be refused with 429." };
+        expect(statedSignInLimit([r39])).toEqual({ req: r39, fails: 10, status: 429 });
+        // Past the attempt cap, so no check: the run log gives that reason, not "no requirement states a sign-in limit".
+        expect(rateLimitSpec({ apis: signInApis, requirements: [r39], gate: true }).skipped).toMatch(/^Requirement 3\.9 allows 10 /);
+        expect(statedSignInLimit([{ id: "4", text: "The account page lists the last 5 sign-in attempts." }])).toBeUndefined();
+    });
     it("no stated limit, no gate, a limit past the cap, no sign-up: no check, and the reason", () => {
         expect(rateLimitSpec({ apis: signInApis, requirements: [R_86], gate: true })).toEqual({ skipped: expect.stringMatching(/No requirement states a sign-in limit/) });
         expect(rateLimitSpec({ apis: signInApis, requirements: [R_214], gate: false })).toEqual({ skipped: expect.stringMatching(/authorization/) });
-        expect(rateLimitSpec({ apis: signInApis, requirements: [{ id: "x", text: "After 7 failed sign-ins it is refused (429)." }], gate: true })).toEqual({ skipped: expect.stringMatching(/8 attempts, more than the 7/) });
+        expect(rateLimitSpec({ apis: signInApis, requirements: [{ id: "x", text: "After 7 failed sign-ins it is refused (429)." }], gate: true })).toEqual({ skipped: expect.stringMatching(/9 attempts, more than the 7/) });
         // Only the admin's create-a-user has a password field: that is no sign-up, and the shared account is never used instead.
         expect(rateLimitSpec({ apis: signInApis.filter((a) => a.path !== "/api/register"), requirements: [R_214], gate: true })).toEqual({ skipped: expect.stringMatching(/no documented sign-up/) });
     });
-    it("a fresh account, then the stated failures and one more: at most 7 attempts, never a test account's credentials", () => {
+    it("a fresh account that is shown to sign in, then the stated failures and one more: at most 7 attempts, never a test account's credentials", () => {
         const { spec } = rateLimitSpec({ apis: signInApis, requirements: [R_214], gate: true });
-        const steps = spec!.steps as Array<Step & { path?: string; body?: Record<string, string> }>;
+        const steps = spec!.steps as Array<Step & { path?: string; body?: Record<string, string>; source?: string }>;
         const signIns = steps.filter((s) => s.action === "request" && s.path === "/api/login");
-        expect(signIns).toHaveLength(6);
+        expect(signIns).toHaveLength(7);
+        // security-6: the right password works before any failure; that step is a test problem when it fails (no requirement source).
+        expect(steps[2]).toMatchObject({ action: "request", path: "/api/login", body: { password: steps[0]!.body!.password } });
+        expect(steps[3]).toEqual(expect.objectContaining({ action: "assertResponse", check: "statusClass", expected: 2 }));
+        expect(steps[3]!.source).toBeUndefined();
         expect(signIns.length).toBeLessThanOrEqual(RATE_LIMIT_MAX_ATTEMPTS);
         expect(steps[0]).toMatchObject({ action: "request", method: "POST", path: "/api/register", auth: "none", body: { name: expect.any(String), email: "rate-limit-{{unique}}@example.test", password: expect.stringContaining("{{unique}}") } });
         // "even with the right password" (2.14): the last attempt uses the fresh account's own password.
         expect(signIns.at(-1)!.body).toEqual({ email: "rate-limit-{{unique}}@example.test", password: steps[0]!.body!.password });
-        expect(signIns.slice(0, 5).every((s) => s.body!.password !== steps[0]!.body!.password)).toBe(true);
+        expect(signIns.slice(1, 6).every((s) => s.body!.password !== steps[0]!.body!.password)).toBe(true);
         expect(steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "status", expected: 429, source: "2.14" }));
         expect(JSON.stringify(spec)).not.toMatch(/credentials\.|"auth":"default"/);
     });
@@ -127,7 +172,7 @@ describe("rate limit: only from a stated limit, bounded, on a throwaway account"
         expect(rateLimitSpec({ apis: named, requirements: [R_214], gate: true, calledOnly: true }).spec).toBeUndefined();
         const called = signInApis.map((a) => (a.path === "/api/login" ? { ...a, source: "openapi" as const, usedIn: ["/login"] } : a));
         const { spec } = rateLimitSpec({ apis: called, requirements: [R_214], gate: true, calledOnly: true });
-        expect((spec!.steps as Array<Step & { path?: string }>).filter((s) => s.action === "request" && s.path === "/api/login")).toHaveLength(6);
+        expect((spec!.steps as Array<Step & { path?: string }>).filter((s) => s.action === "request" && s.path === "/api/login")).toHaveLength(7);
         // The gate still holds there.
         expect(rateLimitSpec({ apis: called, requirements: [R_214], gate: false, calledOnly: true }).spec).toBeUndefined();
     });
@@ -167,6 +212,21 @@ describe("stored injection: the written workflow with a marker", () => {
         // The writer's own check of the old value is gone; the last check is the marker's, sourced from 3.15.
         expect(spec.steps.some((s) => s.action === "assert" && s.check === "visible")).toBe(false);
         expect(spec.steps.at(-1)).toEqual(expect.objectContaining({ action: "assert", check: "count", locator: { by: "css", value: "[data-c4t-probe][onmouseover]" }, expected: 0, source: "3.15" }));
+    });
+    // r4-flaky-3: the copy runs in the same run as its workflow, and a run gives both one tag: with the same values one sign-up met
+    // "already registered" (measured: the copy failed 28 of 30 runs before its marker was typed, and twice the workflow itself failed).
+    it("types values of its own: the workflow's tagged values get one more letter, and still carry the tag a run replaces", () => {
+        const signUp = [
+            { action: "navigate", url: "/register" },
+            { action: "fill", locator: { by: "label", value: "Name" }, value: "Lucas Patel qar7eh" },
+            { action: "fill", locator: { by: "label", value: "Email" }, value: "lucas.patel.qar7eh.4@example.com" },
+            { action: "click", locator: { by: "role", role: "button", value: "Create account" } },
+        ] as Step[];
+        const made = call({ id: "u3" }, { step: 3, method: "POST", path: "/register", status: 201 });
+        const spec = storedInjectionSpec({ title: "Sign up", steps: signUp, calls: [made], dataChanges: true, runTag: "qar7eh" })!;
+        const email = spec.steps.find((s): s is Extract<Step, { action: "fill" }> => s.action === "fill" && s.locator.value === "Email")!.value;
+        expect(email).not.toBe("lucas.patel.qar7eh.4@example.com");
+        expect(email).toContain("qar7eh");
     });
     it("nothing without data changes, without a successful write, or without a free-text field before it", () => {
         expect(storedInjectionSpec({ title: "t", steps: workflow, calls: [created], dataChanges: false })).toBeUndefined();

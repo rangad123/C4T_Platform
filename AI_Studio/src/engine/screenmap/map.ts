@@ -146,6 +146,18 @@ export class ScreenIndex {
         const parent = parentOf(pat);
         return parent && this.slugParents.has(parent) ? `${parent}/${SLUG}` : undefined;
     }
+
+    /**
+     * Whether a visited page has this address pattern. Not the {slug} guess of keyOf: an admin's /settings/billing has the shape of a
+     * user's /settings/profile and /settings/notifications, yet it is a page of its own.
+     */
+    knows(url: string): boolean {
+        try {
+            return this.byPattern.has(urlPattern(norm(url)));
+        } catch {
+            return false;
+        }
+    }
 }
 
 export interface RoleCrawl {
@@ -158,7 +170,7 @@ export interface RoleCrawl {
 export const ROLE_PAGES_MAX = 50;
 
 /**
- * The pages a test account reached whose screen the main crawl never saw (an admin's People page when the project signs in as a user),
+ * The pages a test account reached whose address pattern the main crawl never saw (an admin's People page when the project signs in as a user),
  * one per address pattern, with the accounts that reached it. Sign-in and error pages are left out, as the map leaves them out.
  */
 export function rolePagesOf(main: PageModel[], roles: RoleCrawl[]): Array<PageModel & { reachedBy: string[] }> {
@@ -166,7 +178,7 @@ export function rolePagesOf(main: PageModel[], roles: RoleCrawl[]): Array<PageMo
     const out = new Map<string, PageModel & { reachedBy: string[] }>();
     for (const r of roles)
         for (const p of r.pages) {
-            if (p.type === "error" || p.type === "login" || index.keyOf(p.url)) continue;
+            if (p.type === "error" || p.type === "login" || index.knows(p.url)) continue;
             let pat: string;
             try {
                 pat = urlPattern(norm(p.url));
@@ -308,13 +320,6 @@ export function uncoveredTransitions(map: ScreenMap | undefined, scenarios: Arra
         });
     }
     return out;
-}
-
-/** Plain lines about forms whose later fields depend on an earlier answer, for the planner. */
-export function conditionalNotes(map: ScreenMap | undefined, path: string, origin: string): string[] {
-    if (!map?.conditional.length) return [];
-    const key = keyFromMap(map, path, origin);
-    return map.conditional.filter((c) => c.screen === key).map((c) => `after choosing ${c.when}, the form shows: ${c.shows.join(", ")}`);
 }
 
 /** The numbers the exploration's result shows. */

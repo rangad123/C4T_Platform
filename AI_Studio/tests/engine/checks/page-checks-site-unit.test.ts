@@ -7,35 +7,48 @@ import { describe, expect, it } from "vitest";
 import { notReachedReason, stayedStep } from "../../../src/engine/a11y/specs.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { loadHealthRuntime, type HealthCheck } from "../../../src/engine/health/checks.js";
+import { SETTLE_HELPER_SOURCE } from "../../../src/engine/responsive/settle.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
+import { VISION_HELPER_SOURCE } from "../../../src/engine/vision/capture.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 
 type Answer = { status: number; location?: string };
 
-function fakePage(pageUrl: string, links: Record<string, Answer> = {}) {
+/** What the page shows: its broken pictures, its header and menu links, and, per address opened in a tab, its title and first heading. */
+type Shown = { brokenImages?: Array<{ src: string; alt: string }>; menuLinks?: string[]; render?: (url: string) => { title: string; h1: string } };
+
+function fakePage(pageUrl: string, links: Record<string, Answer> = {}, shown: Shown = {}) {
     const handlers: Record<string, Array<(x: unknown) => void>> = {};
     const answer = async (url: string) => {
         const a = links[url] ?? { status: 200 };
         return { status: () => a.status, headers: () => (a.location ? { location: a.location } : {}) };
     };
+    const render = shown.render ?? (() => ({ title: "Shop", h1: "Welcome" }));
+    let at = "";
+    const tab = { goto: async (url: string) => void opened.push((at = url)), waitForSelector: async () => undefined, evaluate: async () => render(at), close: async () => undefined };
     const page = {
         mainFrame: () => MAIN,
         on: (event: string, fn: (x: unknown) => void) => void (handlers[event] ??= []).push(fn),
         waitForLoadState: async () => undefined,
         url: () => pageUrl,
-        $$eval: async () => Object.keys(links).map((href) => ({ raw: new URL(href).pathname, href })),
+        $$eval: async (selector: string) => (selector === "a[href]" ? Object.keys(links).map((href) => ({ raw: new URL(href).pathname, href })) : (shown.menuLinks ?? [])),
+        evaluate: async () => shown.brokenImages ?? [],
+        context: () => ({ newPage: async () => tab }),
         request: { head: answer, get: answer },
     };
     return { page: page as unknown as Page, emit: (event: string, x: unknown) => handlers[event]?.forEach((fn) => fn(x)) };
 }
+/** The addresses the last fake page opened in a tab. */
+const opened: string[] = [];
 const MAIN = { name: "main frame" };
 const response = (url: string, status: number, resourceType = "fetch", html = "", frame: object = MAIN) => ({ url: () => url, status: () => status, frame: () => frame, text: async () => html, request: () => ({ method: () => "GET", resourceType: () => resourceType }) });
-const consoleError = (text: string, url: string) => ({ type: () => "error", text: () => text, location: () => ({ url }) });
+const consoleError = (text: string, url: string, lineNumber?: number) => ({ type: () => "error", text: () => text, location: () => ({ url, lineNumber }) });
+const thrown = (message: string, ...frames: string[]) => ["pageerror", Object.assign(new Error(message), { stack: `TypeError: ${message}\n${frames.map((f) => `    at x (${f})`).join("\n")}` })] as [string, unknown];
 
 /** The check's failure message, or undefined when it passes. */
-async function check(collectorOrigin: string, pageUrl: string, name: HealthCheck, events: Array<[string, unknown]>, links?: Record<string, Answer>) {
+async function check(collectorOrigin: string, pageUrl: string, name: HealthCheck, events: Array<[string, unknown]>, links?: Record<string, Answer>, shown?: Shown) {
     const rt = loadHealthRuntime();
-    const { page, emit } = fakePage(pageUrl, links);
+    const { page, emit } = fakePage(pageUrl, links, shown);
     const health = rt.installHealthCollector(page, collectorOrigin);
     for (const [event, x] of events) emit(event, x);
     return rt.healthAssert(page, health, name).then(
@@ -107,6 +120,59 @@ describe("health checks judge the page's own site", () => {
     });
 });
 
+describe("health checks on real-world pages", () => {
+    const shop = "https://shop.test";
+    const agent = "https://js-agent.newrelic.com/nr-spa-1.2.3.min.js";
+
+    it("report the app's errors on a page with an error-monitoring agent, which wraps its timers and console", async () => {
+        const events = [thrown("Cannot read properties of undefined (reading 'total')", "https://shop.test/app.js:1:40", `${agent}:2:900`), ["console", consoleError("Checkout config failed to load", agent)]] as Array<[string, unknown]>;
+        const msg = await check(shop, `${shop}/`, "noConsoleErrors", events);
+        expect(msg).toContain("2 JavaScript errors were reported on this page");
+        expect(msg).toContain("Uncaught error: Cannot read properties of undefined (reading 'total')");
+        expect(msg).toContain("console.error: Checkout config failed to load");
+        // Thrown inside the agent's own file is the agent's.
+        expect(await check(shop, `${shop}/`, "noConsoleErrors", [thrown("agent broke", `${agent}:1:5`)])).toBeUndefined();
+        // A tag's error that passes through the agent's wrapper names the tag's host: not the page's.
+        expect(await check(shop, `${shop}/`, "noConsoleErrors", [["console", consoleError("Failed to load https://www.googletagmanager.com/gtm.js?id=GTM-X1", agent)]])).toBeUndefined();
+    });
+
+    it("say which of the site's scripts and which line an error came from", async () => {
+        const msg = await check(shop, `${shop}/`, "noConsoleErrors", [thrown("total is undefined", "https://cdn.jsdelivr.net/npm/lib.js:9:9", "https://shop.test/app.js:1:40"), ["console", consoleError("no basket", "https://static.shop.test/js/cart.js", 11)]]);
+        expect(msg).toContain("- [medium] Uncaught error: total is undefined (at /app.js:1)");
+        expect(msg).toContain("- [medium] console.error: no basket (at static.shop.test/js/cart.js:12)");
+    });
+
+    it("do not count a payment or captcha widget loaded with a <script src> in the HTML as the app's own script, but do count its bundle on a CDN", async () => {
+        const html = `<script src="https://js.stripe.com/v3/"></script><script src="https://d111.cloudfront.net/app.js"></script>`;
+        const doc = ["response", response(`${shop}/checkout`, 200, "document", html)] as [string, unknown];
+        expect(await check(shop, `${shop}/checkout`, "noConsoleErrors", [doc, ["console", consoleError("[PayWidget] Unrecognized integration option: 'locale'", "https://js.stripe.com/v3/")]])).toBeUndefined();
+        expect(await check(shop, `${shop}/checkout`, "noConsoleErrors", [doc, thrown("bundle boom", "https://d111.cloudfront.net/app.js:1:2")])).toContain("Uncaught error: bundle boom");
+    });
+
+    it("on a single-page app (every address answers 200), report a link to a page that says it was not found", async () => {
+        // The app's router knows /spa/ and /spa/about; every other address draws its "Page not found" view.
+        const known: Record<string, string> = { "/spa/": "Acme", "/spa/about": "About us" };
+        const render = (url: string) => ({ title: "Acme", h1: known[new URL(url).pathname] ?? "Page not found" });
+        const links = { [`${shop}/spa/about`]: { status: 200 }, [`${shop}/spa/pricing-2023`]: { status: 200 } };
+        const msg = await check(shop, `${shop}/spa/`, "noBrokenLinks", [], links, { render });
+        expect(msg).toContain("1 link on this page is broken (checked 2)");
+        expect(msg).toContain('- [medium] /spa/pricing-2023 shows a "not found" page');
+        expect(msg).not.toContain("/spa/about");
+    });
+
+    it("on a single-page app, opens at most 5 links, and leaves the header's links to the home page's check", async () => {
+        const render = (url: string) => ({ title: "Acme", h1: new URL(url).pathname === "/spa/" ? "Acme" : "Page not found" });
+        const links = Object.fromEntries([...Array.from({ length: 7 }, (_, i) => `${shop}/spa/gone-${i}`), `${shop}/spa/menu-gone`].map((u) => [u, { status: 200 }]));
+        opened.length = 0;
+        const msg = await check(shop, `${shop}/spa/`, "noBrokenLinks", [], links, { render, menuLinks: [`${shop}/spa/menu-gone#top`] });
+        expect(msg).toContain("5 links on this page are broken");
+        expect(msg).not.toContain("menu-gone");
+        expect(opened.filter((u) => u.includes("/spa/"))).toHaveLength(5);
+        // The home page's own check opens the header's links.
+        expect(await check(shop, `${shop}/`, "noBrokenLinks", [], { [`${shop}/spa/menu-gone`]: { status: 200 } }, { render, menuLinks: [`${shop}/spa/menu-gone`] })).toContain("menu-gone");
+    });
+});
+
 describe("the 'Still on <page>' address step", () => {
     const spec = TestSpecSchema.parse({ testId: "WEB-001", title: "a11y /cart", kind: "web", type: "accessibility", steps: [{ action: "navigate", url: "/cart" }, ...stayedStep("/cart"), { action: "assert", check: "a11y" }] });
     const script = renderScript(spec, "playwright", { baseUrl: "https://shop.test" }).content;
@@ -130,5 +196,40 @@ describe("the 'Still on <page>' address step", () => {
         const at = spec.steps.findIndex((s) => s.action === "assert" && s.check === "urlPattern");
         const run = { status: "failed", failedStepIndex: at, steps: [{ index: at, title: `${at + 1}. x`, status: "failed", error: "Expected pattern" }] } as unknown as ScriptRun;
         expect(notReachedReason(spec, run)).toMatch(/^Not checked: needs a sign-in\. Opening \/cart as a visitor led to another page/);
+    });
+
+    it("a page reached only through a journey names where it led, and does not ask for sign-in details", () => {
+        const checkout = TestSpecSchema.parse({ ...spec, steps: [{ action: "navigate", url: "/checkout" }, ...stayedStep("/checkout"), { action: "assert", check: "a11y" }] });
+        const at = checkout.steps.findIndex((s) => s.action === "assert" && s.check === "urlPattern");
+        const failed = (landed: string) => ({ status: "failed", failedStepIndex: at, steps: [{ index: at, title: `${at + 1}. x`, status: "failed", error: `Error: expect(page).toHaveURL(expected) failed\n\nExpected pattern: /x/\nReceived string:  "${landed}"\nTimeout: 8000ms` }] }) as unknown as ScriptRun;
+        const reason = notReachedReason(checkout, failed("https://shop.test/cart"))!;
+        expect(reason).toMatch(/^Not checked: /);
+        expect(reason).toContain("led to /cart");
+        expect(reason).not.toContain("sign-in details");
+        // Sent to the sign-in page: the sign-in advice stands.
+        expect(notReachedReason(checkout, failed("https://shop.test/login?next=/checkout"))).toMatch(/^Not checked: needs a sign-in\./);
+    });
+});
+
+describe("accessibility audits and AI screen pictures see the page as a visitor ends up seeing it", () => {
+    const script = (check: "a11y" | "looksRight") =>
+        renderScript(TestSpecSchema.parse({ testId: "WEB-001", title: "The home page", kind: "web", type: check === "a11y" ? "accessibility" : "visual", steps: [{ action: "navigate", url: "/" }, { action: "assert", check, expected: check === "a11y" ? "serious" : "" }] }), "playwright", { baseUrl: "https://shop.test" }).content;
+
+    it("the AI screen picture is taken after the page was scrolled through and its fades stopped", async () => {
+        // The script carries the settle step next to the picture helper (the a11y half runs in a11y.test.ts on /anim and /aos).
+        expect(script("looksRight")).toContain(SETTLE_HELPER_SOURCE);
+        const calls: string[] = [];
+        const page = {
+            waitForLoadState: async () => undefined,
+            evaluate: async (_fn: unknown, arg?: unknown) => void calls.push(typeof arg === "string" && arg.includes("animation-duration:0s") ? "settle" : "evaluate"),
+            viewportSize: () => null,
+            screenshot: async () => void calls.push("screenshot"),
+            url: () => "https://shop.test/",
+            title: async () => "Home",
+        };
+        const capture = new Function(`${SETTLE_HELPER_SOURCE}\n${VISION_HELPER_SOURCE}\nreturn visionCapture;`)() as (...a: unknown[]) => Promise<void>;
+        await capture(page, { attach: async () => undefined, annotations: [] }, 1, "The home page", null);
+        expect(calls.indexOf("settle")).toBeGreaterThanOrEqual(0);
+        expect(calls.indexOf("settle")).toBeLessThan(calls.indexOf("screenshot"));
     });
 });

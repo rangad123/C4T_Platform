@@ -13,6 +13,11 @@ import { SecretBox } from "../../../src/platform/secrets/secrets.js";
 import { claim, type AgentReport, type EvidenceRef, type ReportFinding } from "../../../src/platform/reports/agent-report.js";
 import { composeAgentReport, type ComposeParts, type EvidenceSource, type SectionBuilder } from "../../../src/platform/reports/compose.js";
 import { dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, plainWords } from "../../../src/platform/reports/writing.js";
+import type { ApiOutcome } from "../../../src/platform/agent-outcomes/api.js";
+import { apiSections } from "../../../src/platform/reports/sections/api.js";
+import type { AccessibilityOutcome } from "../../../src/platform/agent-outcomes/accessibility.js";
+import { accessibilitySections } from "../../../src/platform/reports/sections/accessibility.js";
+import { foundProblemsNote } from "../../../src/platform/testing-agents/rule-based.js";
 
 // ── writing rules ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -318,5 +323,90 @@ describe("composeAgentReport", () => {
 
     it("writes no stock filler of its own", async () => {
         await expect(composeAgentReport(ctx(), { now: NOW, strict: true }, parts())).resolves.toBeDefined();
+    });
+});
+
+describe("bench-practice-4: the API agent's own broken tests are not the application's problems", () => {
+    it("a correct API whose failed tests could not be validated gets no 'problems need attention', and the tests are listed as not judged", async () => {
+        const row = (n: number, result: "pass" | "fail") => ({
+            testId: `t${n}`, testKey: `API-0${10 + n}`, title: `POST /api/cart/discount: case ${n}`, method: "POST", path: "/api/cart/discount", expectedStatus: "200", contract: "not-checked" as const, contractNote: null, result, jobId: "j1", answered: [result === "pass" ? 200 : 400], checks: ["happy-path"],
+            ...(result === "fail" ? { couldNotValidate: true, evidence: { request: { method: "POST", path: "/api/cart/discount", query: null, body: '{"code":"test-code-1"}' }, response: { statuses: [400], reason: "Expected 200, got 400" } } } : { evidence: null }),
+        });
+        const tests = [...[1, 2, 3, 4].map((n) => row(n, "pass")), ...[5, 6, 7, 8, 9, 10, 11, 12, 13].map((n) => row(n, "fail"))];
+        const api: ApiOutcome = { runs: 1, headline: "13 API tests: 4 passed, 9 failed", summary: { tests: 13, passed: 4, failed: 9, notRun: 0 }, tests, findings: [] };
+        const module: AgentOutcomeModule<ApiOutcome> = { outcome: async () => api, runOutcome: async () => api, headline: (o) => o.headline };
+        const refs = (runs: readonly string[]) => {
+            const all = new Map<string, EvidenceRef>();
+            const put = (id: string, kind: EvidenceRef["kind"], label: string, jobId: string | null) => (jobId === null || runs.includes(jobId) ? (all.set(id, { id, kind, label, jobId, agentId: "api" }), all.get(id)) : undefined);
+            return {
+                refs: () => [...all.values()],
+                get: (id: string) => all.get(id),
+                test: (x: { testId: string; jobId: string | null; label: string }) => put(`test:${x.testId}`, "test", x.label, x.jobId),
+                request: (x: { testId: string; jobId: string | null; n: number; line: string }) => put(`req:${x.testId}:${x.n}`, "request", x.line, x.jobId),
+                response: (x: { testId: string; jobId: string | null; n: number; line: string }) => put(`res:${x.testId}:${x.n}`, "response", x.line, x.jobId),
+                run: (jobId: string, label: string) => put(`run:${jobId}`, "run", label, jobId),
+                finding: () => undefined,
+            };
+        };
+        const r = (await composeAgentReport(ctx([job("j1", "COMPLETED", "2026-11-26T09:00:00Z")]), { now: NOW }, { evidenceIndex: async (_p, _pid, _a, runs) => refs(runs) as never, sections: { api: apiSections as never }, outcomes: { api: module } }))!;
+        expect(r.findings).toEqual([]);
+        expect(r.summary.verdict).toBe("incomplete");
+        expect(r.summary.headline).not.toMatch(/problems? needs? attention/);
+        expect(r.summary.headline).toBe("No problem was found, but part of the result could not be judged (13 API tests: 4 passed, 9 failed): see the limitations.");
+        expect(r.limitations.map((l) => l.text).join("\n")).toContain("9 tests could not be validated: each failed because of its own data or set-up, not an answer the application got wrong");
+    });
+});
+
+describe("an Accessibility report over its real section builder (owner decisions 43 and 44)", () => {
+    const moderate = { rule: "html-xml-lang-mismatch", severity: "moderate" as const, help: "HTML elements with lang and xml:lang must have the same base language", elements: 1, where: "html" };
+    const serious = { rule: "color-contrast", severity: "serious" as const, help: "Elements must meet minimum color contrast ratio thresholds", elements: 2, where: "a.nav" };
+    const page = (path: string, issues: Array<typeof moderate | typeof serious>, testId: string) => ({ path, state: issues.length ? ("issues" as const) : ("clean" as const), issues, review: [], moreRules: 0, note: null, run: 1, jobId: "j1", testId });
+    /** /levels passed the "serious" threshold with one moderate issue (below the level); with `failing`, / failed it on a serious one. */
+    const outcomeOf = (failing: boolean): AccessibilityOutcome => ({
+        runs: 1,
+        pages: [...(failing ? [page("/", [serious], "a0")] : []), page("/levels", [moderate], "a1"), page("/about", [], "a2"), page("/contact", [], "a3")],
+        rules: [...(failing ? [{ rule: serious.rule, severity: serious.severity, help: serious.help, pages: 1, elements: 2 }] : []), { rule: moderate.rule, severity: moderate.severity, help: moderate.help, pages: 1, elements: 1, belowLevel: true }],
+        counts: { issues: failing ? 2 : 1, clean: 2, notChecked: 0, dismissed: 0, needsCheck: 0 },
+    });
+    const index = (runs: readonly string[]) => {
+        const all = new Map<string, EvidenceRef>();
+        const put = (id: string, kind: EvidenceRef["kind"], label: string, jobId: string | null) => (jobId === null || runs.includes(jobId) ? (all.set(id, { id, kind, label, jobId, agentId: "accessibility" }), all.get(id)) : undefined);
+        return {
+            refs: () => [...all.values()],
+            get: (id: string) => all.get(id),
+            check: (x: { testId: string; jobId: string; kind?: EvidenceRef["kind"]; key: string; text: string }) => put(`check:${x.testId}:${x.key}`, x.kind ?? "check", x.text, x.jobId),
+            test: (x: { testId: string; jobId: string; label: string }) => put(`test:${x.testId}`, "test", x.label, x.jobId),
+            run: (jobId: string, label: string) => put(`run:${jobId}`, "run", label, jobId),
+        };
+    };
+    const report = (o: AccessibilityOutcome, run: JobRow) =>
+        composeAgentReport({ ...ctx([run]), agentId: "accessibility" } as AgentOutcomeCtx, { now: NOW }, {
+            evidenceIndex: async (_p, _pid, _a, runs) => index(runs) as never,
+            sections: { accessibility: accessibilitySections as never },
+            outcomes: { accessibility: { outcome: async () => o, runOutcome: async () => o, headline: () => null } },
+        }).then((r) => r!);
+
+    it("headlines issues below the failing level as ones to consider, with no Problems found verdict (43)", async () => {
+        const r = await report(outcomeOf(false), job("j1", "COMPLETED", "2026-11-26T09:00:00Z"));
+        expect(r.summary.verdict).toBe("no-problems-found");
+        expect(r.summary.headline).toBe("1 moderate issue to consider; start with “HTML elements with lang and xml:lang must have the same base language (html-xml-lang-mismatch)”.");
+        expect(r.summary.claims.map((c) => c.text)).toContain("Of the 1 issue: 1 rule-based fact (a fixed rule's result, which needs no replay).");
+        // Still listed, so a person can act on it.
+        expect(r.findings.map((f) => [f.id, f.toConsider])).toEqual([["rule:html-xml-lang-mismatch", true]]);
+    });
+
+    it("keeps Problems found for an issue at the failing level, counting only those as problems (43)", async () => {
+        const r = await report(outcomeOf(true), job("j1", "COMPLETED", "2026-11-26T09:00:00Z"));
+        expect(r.summary.verdict).toBe("problems-found");
+        expect(r.summary.headline).toBe("1 problem needs attention (1 serious); start with “Elements must meet minimum color contrast ratio thresholds (color-contrast)”.");
+    });
+
+    it("says a run that ran every check and found problems completed, never partly (44)", async () => {
+        const r = await report(outcomeOf(true), job("j1", "PARTIALLY_COMPLETED", "2026-11-26T09:00:00Z", { error: foundProblemsNote(1, 4) }));
+        expect(r.sections[0]!.claims[0]!.text).toMatch(/^Run 1 \(completed, found problems, started 2026-11-26\) checked 4 pages/);
+        expect(JSON.stringify(r)).not.toMatch(/partly/);
+        // A run with a check that has no result stays partly completed.
+        const partial = await report(outcomeOf(true), job("j1", "PARTIALLY_COMPLETED", "2026-11-26T09:00:00Z", { error: "Not every one of its 4 tests has a clear result: 1 failed." }));
+        expect(partial.sections[0]!.claims[0]!.text).toMatch(/^Run 1 \(partly completed, started 2026-11-26\)/);
     });
 });

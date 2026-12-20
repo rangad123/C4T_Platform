@@ -209,9 +209,12 @@ export async function scoreTests(ctx: EngineContext, deps: FaultDeps, specs: Tes
         return input ? [{ spec, fault, input }] : [];
     }));
     // The replays of tests that sign in as one account never overlap, a test's own faults included (./validation/lanes.ts).
+    const executor = deps.executor ?? ctx.executor ?? localExecutor;
     const runs = jobs.length
-        ? await runInLanes(jobs, jobs.map((j) => testAccountLane({ spec: j.spec })), deps.workers, (batch) =>
-              (deps.executor ?? ctx.executor ?? localExecutor).execute("playwright", { scratchDir: deps.scratchDir, scripts: batch.map((j) => j.input) }, { run: deps.env }, { workers: Math.max(1, deps.workers), signal: ctx.signal, trace: false }),
+        ? await runInLanes(jobs.map((j) => j.input), jobs.map((j) => testAccountLane({ spec: j.spec })), deps.workers, (batch) =>
+              executor.execute("playwright", { scratchDir: deps.scratchDir, scripts: batch }, { run: deps.env }, { workers: Math.max(1, deps.workers), signal: ctx.signal, trace: false }),
+              undefined,
+              executor.keepsLanes === true,
           )
         : [];
     const byId = new Map(runs.map((r) => [r.testId, r]));

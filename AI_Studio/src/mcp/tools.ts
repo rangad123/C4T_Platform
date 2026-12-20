@@ -254,7 +254,7 @@ const analyzeApplication = defineTool({
 
 const COUNTER_KEYS = ["pagesDiscovered", "apisDiscovered", "scenariosPlanned", "testsGenerated", "testsValidated", "testsNeedingReview", "testsFailedValidation"] as const;
 
-async function jobText(ctx: ToolContext, job: Row, withEvents = true): Promise<string> {
+async function jobText(ctx: ToolContext, job: Row): Promise<string> {
     const phases = Object.entries((job.progress ?? {}) as Record<string, string>)
         .map(([k, v]) => `${k} ${v}`)
         .join(", ");
@@ -262,15 +262,13 @@ async function jobText(ctx: ToolContext, job: Row, withEvents = true): Promise<s
     const lines = [`Job ${job.jobId}  ${job.status}  (${job.mode}, project ${job.projectId}${job.environment ? `, environment ${job.environment}` : ""})`, `Steps: ${phases || "none yet"}`];
     if (counts.length) lines.push(`So far: ${counts.join(", ")}`);
     if (job.error) lines.push(`Problem: ${oneLine(job.error, 400)}`);
-    if (withEvents) {
-        try {
-            const events = (await ctx.client.json("GET", `/test-generation/${enc(job.jobId)}/events`)) as Row[];
-            const notable = events.filter((e) => e.level === "warn" || e.level === "error").slice(-3);
-            const recent = [...new Map([...notable, ...events.slice(-3)].map((e) => [e.id, e])).values()].sort((x, y) => x.id - y.id);
-            if (recent.length) lines.push("Recent:", ...recent.map((e) => `- ${e.level === "info" ? "" : `${e.level}: `}${oneLine(e.message, 160)}`));
-        } catch {
-            /* the events are a nicety; the job state above is what matters */
-        }
+    try {
+        const events = (await ctx.client.json("GET", `/test-generation/${enc(job.jobId)}/events`)) as Row[];
+        const notable = events.filter((e) => e.level === "warn" || e.level === "error").slice(-3);
+        const recent = [...new Map([...notable, ...events.slice(-3)].map((e) => [e.id, e])).values()].sort((x, y) => x.id - y.id);
+        if (recent.length) lines.push("Recent:", ...recent.map((e) => `- ${e.level === "info" ? "" : `${e.level}: `}${oneLine(e.message, 160)}`));
+    } catch {
+        /* the events are a nicety; the job state above is what matters */
     }
     if (TERMINAL.includes(job.status)) {
         lines.push(job.mode === "generate" ? `Next: list_tests or get_failures with projectId ${job.projectId}.` : `Next: get_failures with projectId ${job.projectId}.`);

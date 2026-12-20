@@ -56,7 +56,11 @@ describe("scenarioFor", () => {
         }
         expect(ready(scenarioFor(o, "double_submit", on)).scenario.description).toMatch(/twice/i);
         expect(ready(scenarioFor(o, "refresh", on)).scenario.description).toMatch(/reload/i);
-        expect(ready(scenarioFor(o, "back", on)).scenario.description).toMatch(/address of the previous page/i);
+        // Owner decision 50: back is the browser's own Back button (a back step), not the previous page's address opened again.
+        const back = ready(scenarioFor(o, "back", on)).scenario;
+        expect(back.description).toMatch(/with a back step, as the browser's Back button does/);
+        expect(back.description).not.toMatch(/by address|address of the previous page/i);
+        expect(back.expectedResults[0]).toMatch(/^After going back to the previous page with the browser's Back button/);
         expect(ready(scenarioFor(o, "repeat", on)).scenario.description).toMatch(/again/i);
         expect(ready(scenarioFor(o, "cancel", on)).scenario.description).toMatch(/cancel/i);
     });
@@ -81,15 +85,14 @@ describe("scenarioFor", () => {
         expect(new Set(all.map((r) => (r.status === "ready" ? r.scenario.description : "")).values()).size).toBe(3);
     });
 
-    it("skips data-changing operators with 'data changes off' and the project's setting unless data changes are allowed, and runs the others", () => {
+    // Quality round 3, workflows-2: a workflow's back and refresh carry on through its steps, and a direct URL acts on a later one, so on a
+    // workflow every operator submits forms; a transition's direct URL only opens an address.
+    it("skips every operator of a workflow with 'data changes off' unless data changes are allowed; a transition's direct URL still runs", () => {
         const o = workflowObjective();
-        for (const op of o.operators) {
-            const r = scenarioFor(o, op, off);
-            if (DATA_CHANGING[op]) expect(r).toEqual({ status: "skipped", operator: op, reason: SKIP_REASONS.dataOff });
-            else expect(r.status).toBe("ready");
-        }
-        expect(DATA_CHANGING.double_submit && DATA_CHANGING.repeat && DATA_CHANGING.cancel && DATA_CHANGING.boundary_input).toBe(true);
-        expect(DATA_CHANGING.refresh || DATA_CHANGING.back || DATA_CHANGING.direct_url).toBe(false);
+        for (const op of o.operators) expect(scenarioFor(o, op, off), op).toEqual({ status: "skipped", operator: op, reason: SKIP_REASONS.dataOff });
+        for (const op of ["back", "refresh", "direct_url"] as const) expect(ready(scenarioFor(o, op, { ...off, dataChanges: true }))).toMatchObject({ operator: op, dataChanging: true });
+        const t = objectivesFrom({ transitions: [{ entity: "order", from: "placed", to: "paid", trigger: "Pay", sourceType: "requirement", expectation: true, evidence: [{ ref: "6.1" }] }] }, [], [], { maxObjectives: 10, budget }).objectives[0]!;
+        expect(ready(scenarioFor(t, "direct_url", { ...off, workflow: workflowContext }))).toMatchObject({ operator: "direct_url", dataChanging: false });
         // Absent means off.
         expect(scenarioFor(o, "double_submit", { workflow: workflowContext })).toMatchObject({ status: "skipped", reason: SKIP_REASONS.dataOff });
         // Each reason names the setting that is off.
@@ -133,7 +136,7 @@ describe("scenarioFor", () => {
 
     it("skips an objective that needs a second account, whatever the operator", () => {
         const o = ruleObjective("A user cannot open another user's invoices", "The invoice of another account is refused");
-        expect(scenarioFor(o, "as_stated", on)).toEqual({ status: "skipped", operator: "as_stated", reason: "needs a second account" });
+        expect(scenarioFor(o, "as_stated", on)).toEqual({ status: "skipped", operator: "as_stated", reason: "needs a second account: the project has fewer than two test accounts" });
         expect(ready(scenarioFor(ruleObjective("A user can open their own invoices", "The invoice list shows the user's invoices"), "as_stated", on)).scenario.objective?.operator).toBe("as_stated");
     });
 
@@ -207,15 +210,21 @@ describe("operatorApplied", () => {
         expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "refresh")).toBe(true);
     });
 
-    it("back (by address): an address the page was on is opened again from a different one", () => {
-        expect(operatorApplied([nav("/cart"), click("Next"), nav("/checkout"), click("Pay"), nav("/cart")], "back")).toBe(true);
-        expect(operatorApplied([nav("/cart"), click("Next"), nav("/checkout")], "back")).toBe(false);
-        expect(operatorApplied([nav("/cart"), click("Pay"), nav("/cart")], "back", { addresses: ["/cart", "/cart", "/cart"] })).toBe(false);
-        // Workflows move by clicks: the click took the page to /checkout, and /cart was opened again by its address.
-        const steps = [nav("/cart"), click("Checkout"), nav("/cart")];
-        const addresses = ["https://shop.test/cart", "https://shop.test/checkout", "https://shop.test/cart"];
-        expect(operatorApplied(steps, "back", { addresses })).toBe(true);
-        expect(operatorApplied(steps, "refresh", { addresses })).toBe(false);
+    it("back: the browser's Back button (a back step) is pressed after the page moved to another address", () => {
+        const back: Step = { action: "back", description: "" };
+        // Workflows move by clicks: the click took the page to /checkout, then Back.
+        expect(operatorApplied([nav("/cart"), click("Checkout"), back, click("Pay")], "back", { addresses: ["https://shop.test/cart", "https://shop.test/checkout", "https://shop.test/cart", "https://shop.test/cart"] })).toBe(true);
+        // Without the addresses only navigate steps move the page.
+        expect(operatorApplied([nav("/cart"), nav("/checkout"), back], "back")).toBe(true);
+        expect(operatorApplied([nav("/cart"), click("Checkout"), back], "back")).toBe(false);
+        // Nothing to go back to: Back right after the first page opened, or the page never left its address.
+        expect(operatorApplied([nav("/cart"), back], "back")).toBe(false);
+        expect(operatorApplied([nav("/cart"), click("Pay"), back], "back", { addresses: ["/cart", "/cart", "/cart"] })).toBe(false);
+        // Re-opening the previous page by its address is not the browser's Back (owner decision 50): it no longer counts.
+        expect(operatorApplied([nav("/cart"), click("Next"), nav("/checkout"), click("Pay"), nav("/cart")], "back")).toBe(false);
+        expect(operatorApplied([nav("/cart"), click("Checkout"), nav("/cart")], "back", { addresses: ["/cart", "/checkout", "/cart"] })).toBe(false);
+        // A Back step is not a reload.
+        expect(operatorApplied([nav("/cart"), click("Pay"), back], "refresh", { addresses: ["/cart", "/checkout", "/cart"] })).toBe(false);
     });
 
     it("direct URL: the later page is the first address opened, before any other action", () => {

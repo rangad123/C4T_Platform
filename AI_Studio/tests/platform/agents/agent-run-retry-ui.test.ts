@@ -6,6 +6,7 @@
  * - The failed run's page and the agent's Outcome say where it stopped, why in plain words, the journeys that could not become test
  *   scripts (progress.journeys, when the run says), what Retry keeps, and offer Retry.
  * - Retry opens the new run, which explores nothing again (no page_visited, the same AI reading count) and completes.
+ * The UX runs ask for AI screen review: without it the UX agent runs on fixed rules and the AI reads nothing (owner decision 30).
  * Port 7766 (platform), 6766 (site). Requires web/dist:
  *   node scripts/with-lock.mjs build,browser -- sh -c "npx vite build web && npx vitest run tests/platform/agents/agent-run-retry-ui.test.ts"
  * Set S2_SHOTS=<folder> to write screenshots there.
@@ -176,7 +177,7 @@ describe("a UX run whose Create test scripts step failed", () => {
 
     it("its run page and Outcome say where it stopped, why, and what Retry keeps; Retry explores nothing again and completes", async () => {
         scriptsBroken = true;
-        const s = await api("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false });
+        const s = await api("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false, visionChecks: true });
         expect(s.status, JSON.stringify(s.body)).toBe(202);
         const first = await finished(s.body.jobId);
         scriptsBroken = false;

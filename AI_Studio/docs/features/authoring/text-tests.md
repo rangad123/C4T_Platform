@@ -76,6 +76,7 @@ The list below is generated from the grammar table (`tests/engine/steps/dsl-unit
 ### Go to a page
 
 - `Go to /login`: Open an address or a path of the site.
+- `Go back`: Go back to the previous page, as the browser's Back button does.
 
 ### Do something on the page
 
@@ -100,6 +101,7 @@ The list below is generated from the grammar table (`tests/engine/steps/dsl-unit
 - `Wait for an email to "qa+{{unique}}@example.test" and type its code after "Your code is" into the "Code" field`: Wait for an email to an address of the test mailbox, then type the code that follows this text into a field (see `hard-sign-ins.md`).
 - `Wait for an email to "qa+{{unique}}@example.test" and type its code into the "Code" field`: Wait for an email to an address of the test mailbox, then type the code it contains (4 to 8 digits after a word such as code) into a field.
 - `Wait for an email to "qa+{{unique}}@example.test" and open its link containing "sign-in"`: Wait for an email to an address of the test mailbox, then open its link (only a link to the application's own site). Optionally the link whose address or words contain a text.
+- `Continue as the test account "manager"`: From here on, act as another of the project's test accounts: the session is cleared and that account signs in (submit as one account, approve as another).
 - Frames and popups (see `frames-uploads-popups.md`): an element inside a frame is written with the frame after it, `the "Pay" button inside the frame "checkout"` (or `inside the frame titled "Payment"`, `inside the frame at "pay.example.com/form"`; inner frame first), and any page step can end with `in the popup`.
 - `Take over the clock from "2025-01-15T09:00:00Z"`: Take over the page's clock from a date and time: time then moves only when a step moves it.
 - `Take over the clock`: Take over the page's clock from now.

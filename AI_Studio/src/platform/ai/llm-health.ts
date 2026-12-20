@@ -15,7 +15,7 @@ import { healthLog, HEALTH_WINDOW_MS, summariseHealth, type HealthSample, type M
 import { configuredFallbacks, createLlmClient, describeFallbacks, LlmNotConfiguredError, parseFallbackModels, setFallbackModelSource, type FallbackModel, type LlmProviderId } from "../../engine/llm/provider.js";
 import { breakerStates } from "../../engine/llm/resilience.js";
 import type { Db } from "../db/db.js";
-import { SettingsCache } from "./settings-cache.js";
+import { aiSetting, deleteAiSetting, putAiSetting, SettingsCache } from "./settings-cache.js";
 import { usageStoreFor } from "./usage-store.js";
 
 const FALLBACK_KEY = "llm_fallback_models";
@@ -32,23 +32,11 @@ export const CONNECTION_CHECK_JOB = "connection-check";
 
 const instanceKey = `${HEALTH_PREFIX}${randomUUID()}`;
 
-function setting(db: Db, key: string): string | null | undefined {
-    try {
-        const row = db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", key);
-        return row ? row.value : undefined;
-    } catch {
-        return undefined;
-    }
-}
-function putSetting(db: Db, key: string, value: string | null): void {
-    db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
-}
-
 // ── fallback models saved in Settings ────────────────────────────────────────
 
 /** The list saved in the app, or undefined when nobody saved one (then the environment's list is used). */
 export function savedFallbacks(db: Db): string[] | undefined {
-    const raw = setting(db, FALLBACK_KEY);
+    const raw = aiSetting(db, FALLBACK_KEY);
     if (raw === undefined || raw === null) return undefined;
     try {
         const v = JSON.parse(raw) as unknown;
@@ -61,12 +49,12 @@ export function savedFallbacks(db: Db): string[] | undefined {
 /** Save the list (`null` = forget it and use the environment's again). Returns the entries as they will be used. */
 export function saveFallbacks(db: Db, config: Config, models: string[] | null): Array<{ provider: LlmProviderId; model: string }> {
     if (models === null) {
-        db.run("DELETE FROM ai_settings WHERE key = ?", FALLBACK_KEY);
+        deleteAiSetting(db, FALLBACK_KEY);
         void fallbackCache?.refresh();
         return configuredFallbacks(config).entries;
     }
     const entries = parseFallbackModels(models, config.LLM_PROVIDER);
-    putSetting(db, FALLBACK_KEY, JSON.stringify(entries.map((e) => (e.provider === config.LLM_PROVIDER ? e.model : `${e.provider}:${e.model}`))));
+    putAiSetting(db, FALLBACK_KEY, JSON.stringify(entries.map((e) => (e.provider === config.LLM_PROVIDER ? e.model : `${e.provider}:${e.model}`))));
     void fallbackCache?.refresh();
     return entries;
 }
@@ -93,7 +81,7 @@ export function flushLlmHealth(db: Db | undefined = installedDb): void {
             .filter((s) => now - s.at <= HEALTH_WINDOW_MS)
             .sort((a, b) => a.at - b.at)
             .slice(-MAX_STORED);
-        putSetting(db, instanceKey, JSON.stringify({ updatedAt: now, samples, breakers: breakerStates() }));
+        putAiSetting(db, instanceKey, JSON.stringify({ updatedAt: now, samples, breakers: breakerStates() }));
     } catch {
         // Health is a convenience: never a reason for a model call to fail.
     }
@@ -131,7 +119,7 @@ function allHealth(db: Db, now: number): { samples: HealthSample[]; breakers: Re
         }
         if (!h || typeof h.updatedAt !== "number" || now - h.updatedAt > STALE_MS) {
             try {
-                db.run("DELETE FROM ai_settings WHERE key = ?", r.key);
+                deleteAiSetting(db, r.key);
             } catch {
                 /* another process may have removed it */
             }
@@ -211,8 +199,8 @@ export class CheckRefused extends Error {
  * One tiny request to the main model alone (no fallback, one attempt), sent even while the provider is paused. It counts as AI usage
  * and respects the monthly AI limit.
  */
-export async function checkConnection(db: Db, config: Config, opts: { baseURLFor?: (p: LlmProviderId) => string | undefined; now?: () => number } = {}): Promise<CheckResult> {
-    const now = opts.now ?? Date.now;
+export async function checkConnection(db: Db, config: Config): Promise<CheckResult> {
+    const now = Date.now;
     if (checkRunning) throw new CheckRefused(409, "A connection check is already running.");
     if (now() - lastCheckAt < CHECK_MIN_INTERVAL_MS) throw new CheckRefused(429, "Wait a few seconds before checking again.");
     const usage = usageStoreFor(db, config);
@@ -220,7 +208,7 @@ export async function checkConnection(db: Db, config: Config, opts: { baseURLFor
     if (block) throw new CheckRefused(409, "The AI token limit for this month was reached, so the connection was not checked. Raise the limit in Settings or wait until next month.");
     let client;
     try {
-        client = createLlmClient(config, { fallbacks: [], baseURLFor: opts.baseURLFor, resilience: { probe: true, policy: { attempts: 1, attemptTimeoutMs: 20_000, deadlineMs: 25_000 } } });
+        client = createLlmClient(config, { fallbacks: [], resilience: { probe: true, policy: { attempts: 1, attemptTimeoutMs: 20_000, deadlineMs: 25_000 } } });
     } catch (e) {
         if (e instanceof LlmNotConfiguredError) throw new CheckRefused(409, "No AI model is set up on this server yet, so there is nothing to check.");
         throw e;

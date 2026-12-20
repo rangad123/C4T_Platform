@@ -49,7 +49,7 @@ UI Automation needs the desktop of a logged-in user. It does not work from a Win
 | `assert` with `check` = `visible`, `hidden`, `text`, `value`, `enabled`, `disabled`, `count` | `text` is "contains" on the element's name or value; `value` is "equals" on its value; `count` is the number of matching elements. Checks wait up to 8 seconds. |
 | `closeApp` | Close the application. Optional, last. (The test closes it anyway.) |
 
-Not allowed (the import says why): `navigate`, `press`, `hover`, API steps, page checks (`url`, `title`, `a11y`, `screenshot`, health checks, ...), css and placeholder locators, text data sets.
+Not allowed (the import says why): `navigate`, `back`, `press`, `hover`, API steps, page checks (`url`, `title`, `a11y`, `screenshot`, health checks, ...), css and placeholder locators, text data sets.
 
 ### Locators
 

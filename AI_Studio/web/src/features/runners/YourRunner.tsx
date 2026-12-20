@@ -1,6 +1,6 @@
 import { ChevronRight, Download, Laptop, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api } from "../../api";
+import { api, apiErrorText } from "../../api";
 import { Badge, Button, Callout, ErrorState, Skeleton } from "../../components/ui";
 import { relativeTime } from "../../lib/format";
 import { useFetch } from "../../lib/hooks";
@@ -35,7 +35,6 @@ import {
 import "./runners.css";
 
 const POLL_MS = 3000;
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 /** The system a runner reported (Node's name for it), as offlineSteps() and OS_WORDS take it. */
 const nodeOs = (os: string | null | undefined): RunnerOs | null => {
@@ -120,7 +119,7 @@ function RunnerDetails({ runner: r, onChanged, onSetUpAgain }: { runner: RunnerM
             setConfirming(false);
             await onChanged();
         } catch (e) {
-            setNote({ tone: "danger", text: message(e, failed) });
+            setNote({ tone: "danger", text: apiErrorText(e, failed) });
         } finally {
             setBusy(false);
         }

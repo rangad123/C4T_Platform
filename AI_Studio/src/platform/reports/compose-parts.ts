@@ -3,17 +3,10 @@
  * the evidence index and traceability check (reports/evidence.ts, RQ-B), the agent section builders (reports/sections/index.ts, RQ-D),
  * and the analysis (reports/analysis.ts, RQ-A).
  */
-import type { EvidenceRef } from "./agent-report.js";
 import { analyse } from "./analysis.js";
-import type { ComposeParts, EvidenceSource } from "./compose.js";
+import type { ComposeParts } from "./compose.js";
 import { assertTraceable, evidenceIndex } from "./evidence.js";
 import { REPORT_SECTIONS } from "./sections/index.js";
-
-/** An index with nothing registered (tests, and agents whose evidence is only their runs). */
-export function emptyEvidence(): EvidenceSource {
-    const refs: EvidenceRef[] = [];
-    return { refs: () => [...refs], get: (id) => refs.find((r) => r.id === id) };
-}
 
 export const REPORT_PARTS: ComposeParts<Awaited<ReturnType<typeof evidenceIndex>>> = {
     evidenceIndex,

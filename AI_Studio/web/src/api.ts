@@ -68,6 +68,8 @@ export interface Job {
     targets?: Array<"web" | "api" | "mobile">;
     /** Whose run it is (Agent Workspace D1): absent for runs of projects without the Workspace and for older runs. */
     agentId?: string;
+    /** Its checks are fixed rules, not the AI (the server decides: testing-agents/rule-based.ts ruleBasedRun). */
+    byRules?: true;
     /** Deploy runs: what the pipeline said about the deploy. */
     deploy?: { commit?: string; environment?: string; label?: string } | null;
     /** Each phase's state, and the checks made before the run (preflight; the server and the runner's results merged, src/platform/preflight). */
@@ -132,7 +134,7 @@ export interface ProjectRow {
     validated_count: number;
     url: string | null;
     last_job_status: JobStatus | null;
-    /** Round 34: the folder the project is in, and when it was archived (archived ones are listed only with ?archived=include). */
+    /** The folder the project is in, and when it was archived (archived ones are listed only with ?archived=include). */
     folder_id?: string | null;
     archived_at?: string | null;
     organization_id?: string | null;
@@ -158,7 +160,7 @@ export interface ProjectDetail {
     latestJob: Job | null;
     suites: Array<{ id: string; name: string; slug: string; total: number; validated: number }>;
     mobile: MobileApp | null;
-    /** Round 26 (US-010): what the project tests and how. Absent from older servers; read through `projectShape`. */
+    /** What the project tests and how (US-010). Absent from older servers; read through `projectShape`. */
     platforms?: Platform[];
     testingModes?: TestingMode[];
     codeEngines?: { web?: "playwright"; mobile?: "taqwright" };
@@ -167,7 +169,7 @@ export interface ProjectDetail {
     c4tProject?: { id: string; reference: string | null; title: string | null } | null;
     /** What the person asking may do on this project, and whether they are its Project Admin. */
     access?: { projectAdmin: boolean; permissions: string[] };
-    /** Round 34: set while the project is archived (read-only, no runs). */
+    /** Set while the project is archived (read-only, no runs). */
     archived_at?: string | null;
     folder_id?: string | null;
     projectType?: ProjectType;
@@ -212,7 +214,7 @@ export interface MobileApp {
     /** Android: clear the app's data before every test, and permissions granted before every test (present only when on). */
     cleanStart?: boolean;
     grantPermissions?: string[];
-    /** Android (round 24): the screen that opens the app, as the last run resolved it on the phone (read-only). */
+    /** Android: the screen that opens the app, as the last run resolved it on the phone (read-only). */
     appActivity?: string;
 }
 
@@ -334,13 +336,13 @@ export function crowd4testSignInHref(signInUrl: string): string {
     return `${signInUrl}?to=${encodeURIComponent(page)}`;
 }
 
-const signInEndedListeners = new Set<(links: Crowd4TestLinks) => void>();
-/** Told when a request came back "signed out on Crowd4Test" even after renewing. Returns the unsubscribe. */
-export function onSignInEnded(listener: (links: Crowd4TestLinks) => void): () => void {
+const signInEndedListeners = new Set<(links?: Crowd4TestLinks) => void>();
+/** Told when a request came back "signed out on Crowd4Test" even after renewing, or "sign in first" here. Returns the unsubscribe. */
+export function onSignInEnded(listener: (links?: Crowd4TestLinks) => void): () => void {
     signInEndedListeners.add(listener);
     return () => void signInEndedListeners.delete(listener);
 }
-function noteSignInEnded(links: Crowd4TestLinks): void {
+function noteSignInEnded(links?: Crowd4TestLinks): void {
     for (const l of signInEndedListeners) l(links);
 }
 
@@ -386,6 +388,9 @@ export class ApiError extends Error {
     }
 }
 
+/** The server's sentence for a refused request, else `fallback` (the server was not reached, or something broke in the page). */
+export const apiErrorText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+
 /** A refused request: an expired Crowd4Test session is renewed and the request sent once more (`again`); signed out there, sign in there. */
 async function refused<T>(res: Response, data: unknown, again: (() => Promise<T>) | undefined): Promise<T> {
     const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
@@ -397,6 +402,8 @@ async function refused<T>(res: Response, data: unknown, again: (() => Promise<T>
     // Never a page change from here: this may be a background read (a poll, a stream's ticket) while the person is mid-form. The
     // sign-in gate checks once more and, only when the session really ended, says so over the page (features/auth/AuthGate.tsx).
     if (c4t && (c4t.crowd4test === "sign-in" || c4t.crowd4test === "renew")) noteSignInEnded(c4t);
+    // This server's own session ended (idle, signed out everywhere): the gate checks and shows sign-in. A wrong password is not that.
+    else if (res.status === 401 && !res.url.includes("/api/auth/")) noteSignInEnded();
     // A proxy's own page (a 502, 504 or 413 in HTML) has no error, and over HTTP/2 no status text either: never an empty message.
     throw new ApiError(res.status, (typeof body.error === "string" && body.error) || res.statusText || `The server could not answer (${res.status}). Try again in a moment.`, body.details, body);
 }
@@ -463,7 +470,7 @@ export async function uploadApk(projectId: string, file: File): Promise<{ apkPac
     return (await res.json().catch(() => ({}))) as { apkPackage?: string; notice?: string };
 }
 
-/** Round 37: the app a project tests, by platform (GET /api/projects/:id/app-details). */
+/** The app a project tests, by platform (GET /api/projects/:id/app-details). */
 export interface AppDetails {
     webUrl: string | null;
     android: { apk: string | null; appPackage: string | null; playStoreUrl: string | null };

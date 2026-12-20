@@ -7,6 +7,7 @@
  * - Retry runs it again from that step with the same inputs: no page is explored again and the AI does not read the application again
  *   (exploration_resumed and understanding_resumed, no page_visited, the same AI call count for the reading); the run completes.
  * - Retry is refused for a run that did not fail, and for a run that is not this agent's.
+ * The UX runs ask for AI screen review: without it the UX agent runs on fixed rules and the AI reads nothing (owner decision 30).
  *
  * node scripts/with-lock.mjs browser -- npx vitest run tests/platform/agents/agent-run-retry.test.ts
  * Ports: fixture site 6765.
@@ -126,7 +127,7 @@ describe("a run whose Create test scripts step failed, then Retry", () => {
 
     it("fails with a reason, at that step, and its progress is not 100%", async () => {
         scriptsBroken = true;
-        const s = await call("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false });
+        const s = await call("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false, visionChecks: true });
         expect(s.status, JSON.stringify(s.body)).toBe(202);
         failedJob = s.body.jobId;
         const j = await finished(failedJob);
@@ -172,7 +173,7 @@ describe("a run whose Create test scripts step failed, then Retry", () => {
     }, 60_000);
 
     it("an older failed run whose checkpoint a newer run of the agent replaced: Retry says, and does, explore again", async () => {
-        const newer = await call("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false });
+        const newer = await call("POST", `/api/projects/${pid}/test-generation`, { url: SITE, agentId: "ux", useMemory: false, visionChecks: true });
         expect(newer.status, JSON.stringify(newer.body)).toBe(202);
         await finished(newer.body.jobId);
         expect((await call("GET", `/api/projects/${pid}/workspace/ux/runs/${failedJob}/retry`)).body).toEqual({ from: "start" });
@@ -196,7 +197,7 @@ describe("a run that made no script, then Retry", () => {
         noKeyPages = true;
         try {
             const before = calls.analysis;
-            const s = await call("POST", `/api/projects/${other}/test-generation`, { url: SITE, agentId: "ux", useMemory: false });
+            const s = await call("POST", `/api/projects/${other}/test-generation`, { url: SITE, agentId: "ux", useMemory: false, visionChecks: true });
             expect(s.status, JSON.stringify(s.body)).toBe(202);
             const j = await finished(s.body.jobId);
             expect(j.status, JSON.stringify(j)).toBe("FAILED");

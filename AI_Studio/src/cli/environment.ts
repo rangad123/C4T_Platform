@@ -5,7 +5,7 @@
  */
 import type { Severity } from "../engine/validation/severity.js";
 import type { ApiClient } from "./client.js";
-import { categorize, cleanReason, type CiTest, type CollectOptions, type EvidenceItem, type TestOutcome } from "./model.js";
+import { categorize, cleanReason, heldBackReasons, type CiTest, type CollectOptions, type EvidenceItem, type TestOutcome } from "./model.js";
 
 interface EnvironmentResults {
     environment: { name: string; production: boolean };
@@ -20,6 +20,7 @@ interface EnvironmentResults {
         result: {
             status: "passed" | "failed" | "finding" | "skipped";
             reason?: string;
+            jobId?: string | null;
             durationMs: number | null;
             failedStep?: { index: number; title: string };
             artifacts: Array<{ id: string; kind: string }>;
@@ -41,9 +42,11 @@ const OUTCOME: Record<string, { outcome: TestOutcome; validation: string }> = {
 
 export async function collectEnvironmentTests(client: ApiClient, projectId: string, environment: string, opts: CollectOptions): Promise<CiTest[]> {
     const data = await client.json<EnvironmentResults>("GET", `/projects/${projectId}/environments/${encodeURIComponent(environment)}/results`);
+    const whyNotRun = await heldBackReasons(client, projectId, opts.jobId);
     const out: CiTest[] = [];
     for (const t of data.tests) {
-        const r = t.result;
+        // Only this run's results: an older result of a test the run left out (held for approval, ...) is not run here.
+        const r = t.result?.jobId === opts.jobId ? t.result : null;
         const mapped = r ? OUTCOME[r.status]! : { outcome: "not_run" as TestOutcome, validation: "PENDING" };
         const test: CiTest = {
             id: t.id,
@@ -57,6 +60,7 @@ export async function collectEnvironmentTests(client: ApiClient, projectId: stri
             validation: mapped.validation,
             // A skipped test says why it was skipped; a passed one has nothing to explain.
             reason: r && r.status !== "passed" ? cleanReason(r.reason) : undefined,
+            ...(r ? {} : whyNotRun(t.id)),
             durationMs: r?.durationMs ?? 0,
             attempts: r && r.status !== "skipped" ? 1 : 0,
             evidence: [],

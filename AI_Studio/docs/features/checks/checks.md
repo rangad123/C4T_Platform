@@ -27,7 +27,7 @@ a page with a script error and a broken link shows both.
 |---|---|---|
 | Script errors | Uncaught JavaScript errors and `console.error` messages from your site's own scripts | Medium |
 | Failed requests | Requests to your own site that failed or answered an error. A server error (HTTP 5xx) or a network failure is more serious than a "not found" (4xx) | High (5xx / network), Medium (4xx) |
-| Broken links | Links on the page to your own site's pages that answer "not found" (404 / 410), a server error or nothing | Medium |
+| Broken links and pictures | Links on the page to your own site's pages that answer "not found" (404 / 410), a server error or nothing; in a single-page app, links whose page says "not found"; pictures that did not load, from any host (your CDN too) | Medium |
 | Insecure content | `http://` images, scripts, styles or frames on an `https://` page | Medium |
 | Page basics | A page title, the page language, a viewport setting for phones, exactly one main heading (`<h1>`) | Low |
 
@@ -36,18 +36,23 @@ The finding takes the severity of its worst problem.
 **Your own site** is the page's host without `www.` and, for a domain name, its last two labels (three under suffixes such as
 `co.uk`), by either scheme: `api.shop.example`, `www.shop.example` and `https://shop.example` are all the site of
 `http://shop.example`. An IP address or `localhost` keeps its port. A script counts as your site's own when it is on your site, or on a
-host that the page's HTML (as served) loads a `<script src>` from, such as your bundle on a CDN. An error thrown where none of your own
+host that the page's HTML (as served) loads a `<script src>` from, such as your bundle on a CDN, unless that host is a known payment,
+captcha, map, video or chat widget's (Stripe, PayPal, reCAPTCHA, Google Maps, YouTube, Intercom and similar). An error thrown where none of your own
 scripts take part (an embedded video player, a chat widget a snippet adds later, a frame's scripts) is not your page's error. An error
 with no script address is counted.
 
 **A page behind a sign-in is not checked.** After opening the page the test waits a second, then checks that the address is still the
 page's own path (only `/`, `?…` or `#…` may follow it, so `/login?redirect=/cart` is not `/cart`). If the page moved to a sign-in page,
-the test says "Not checked: needs a sign-in" instead of reporting that page's problems.
+the test says "Not checked: needs a sign-in" instead of reporting that page's problems. When the run signs in, the page health check
+and the accessibility audit check such pages signed in instead (at most 3 for each account, a page with a password form of its own such as an account page
+included); a page left out says it was not among them, rather than asking for sign-in details the project already has.
 
 **What is ignored (known noise).** Requests for the favicon and touch icons, browser-extension scripts, the
 browser's own "Failed to load resource" lines (failed requests are reported by their own check), and common
 analytics and tag-manager services (Google Analytics / Tag Manager, Hotjar, Sentry, Segment, Mixpanel and
-similar). Requests to other websites are never counted as failures of yours, and neither is a background request (fetch or XHR) your
+similar). An error thrown inside a monitoring agent's own file (Sentry, Datadog, New Relic, FullStory) is ignored, but a
+`console.error` that only passes through the agent's wrapper counts as your page's, unless its text names an analytics, tag or widget
+host. Requests to other websites are never counted as failures of yours, and neither is a background request (fetch or XHR) your
 site refuses with 401 or 403: a visitor asking for `/api/me` is meant to be refused (access is the Security agent's question).
 
 **How links are checked.** Only links to your own site, de-duplicated and at most 40 per page. Anchors
@@ -56,7 +61,10 @@ something when opened (a path segment such as `logout`, `sign-out`, `delete`, `r
 `cancel` or `reset`). Each link gets a lightweight `HEAD` request; anything suspicious is confirmed with one
 `GET`. A redirect is followed, at most 5 hops, while it stays on your site and does not lead to such a path; a redirect that leaves the
 site, or the hop limit, counts as fine. 401 and 403 are fine too (the page exists, you just can't open it). Nothing is clicked or
-submitted.
+submitted. When a made-up address of your site answers 200 and shows a "not found" page (a single-page app), up to 5 of the page's
+working links are also opened in a browser tab, which runs their scripts, and one that shows "not found" in its title or main heading
+is broken. Header and menu links are the same on every page, so only the home page's check opens them. Pictures are scrolled into view
+first (lazy ones too); a 1×1 tracking pixel is not a picture.
 
 **Single-page apps.** The check waits for the page to load and for the network to go quiet (at most five
 seconds), not for a fixed delay.
@@ -69,7 +77,7 @@ no credentials sent, no attack payloads, nothing created or changed.
 | Test | What it checks | Severity |
 |---|---|---|
 | Browser security headers are set | `Content-Security-Policy` (a `<meta http-equiv>` policy in the page counts too; framing is read from the header only, as browsers ignore `frame-ancestors` in a meta tag); protection against being shown in a frame (`X-Frame-Options` or CSP `frame-ancestors`); `X-Content-Type-Options: nosniff`; `Referrer-Policy`; on https sites also `Strict-Transport-Security` (at least six months) | Medium if the Content-Security-Policy is missing, otherwise Low |
-| Session cookies are protected | Cookies the site sets that look like session cookies (name contains `sess`, `sid`, `auth`, `token`, `jwt`, `login`, `sso`) must have `HttpOnly`, `Secure` (https only) and `SameSite`. CSRF cookies are skipped because scripts must read them, and so is a `Set-Cookie` that deletes the cookie (no value, or already expired by `Max-Age` or `Expires`) | Medium (HttpOnly / Secure), Low (SameSite) |
+| Session cookies are protected | Cookies the site sets that look like session cookies (name contains `sess`, `sid`, `auth`, `token`, `jwt`, `login`, `sso`) must have `HttpOnly`, `Secure` (https only) and `SameSite`. CSRF cookies are skipped because scripts must read them, and so is a `Set-Cookie` that deletes the cookie (no value, or already expired by `Max-Age` or `Expires`). With a sign-in, the cookies the signed-in browser holds are judged too, except those analytics and payment scripts set (Hotjar, Adobe, Optimizely, Pendo, Stripe and similar). A site with no session cookie passes | Medium (HttpOnly / Secure), Low (SameSite) |
 | Cross-origin access (CORS) is not wide open | Sends a harmless made-up `Origin` and checks the site does not echo it back or trust every website. `null` or the echoed origin together with credentials lets another site read signed-in answers; an echoed origin without credentials reaches what `*` reaches; `*` with credentials is refused by browsers, so it is only a policy that is not what was meant | High (`null` or echoed, with credentials), Low (echoed, without), Info (`*` with credentials) |
 | Secret and source-control files cannot be downloaded | `/.env`, `/.git/HEAD`, `/.git/config`, `/.svn/entries`, `/wp-config.php.bak`, `/.htpasswd` | Critical (`.svn` and `.htpasswd`: High) |
 | Backups and server diagnostic pages cannot be downloaded | `/backup.zip`, `/.DS_Store`, `/server-status`, `/phpinfo.php` | High, Medium or Low by file |
@@ -114,9 +122,16 @@ exist only for https. On an `http://` address they are not checked at all, and t
   in is not seen.
 - Only the application's own address is checked. An API on another address is not covered unless you analyze that
   address as well.
-- Health checks cover pages anyone can open. Pages that need a sign-in are not checked.
+- Health checks cover pages anyone can open, and the pages a journey validated in the same exploration ends on
+  (up to five, such as a checkout with something in the cart): those are checked at the end of the journey. Only what
+  happens on that page counts: errors on the pages before it, the journey's own submissions on it (an expected
+  refusal), and a 4xx the page itself answered (the journey meant to open it, such as a "not found" page) do not; a 5xx
+  does. Other pages that need a sign-in are not checked.
+  The Accessibility agent audits the same journey pages.
 - A page's behaviour **after** the first load (clicking, scrolling, timers that fire later) is not observed. A
-  script error that happens only when you click something is not found.
+  script error that happens only when you click something is not found here; the **Responsive UI** agent reports
+  one that happens only at a phone or tablet size, also when it presses the menu, dropdowns, dialogs and tabs
+  ("A script fails at this size").
 - The "known noise" list is short and fixed. A site's own analytics endpoint on its own address is counted like
   any other request of that site.
 - The link check covers at most 40 links per page and only those on the page as loaded; links added after a

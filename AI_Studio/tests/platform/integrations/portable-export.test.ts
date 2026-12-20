@@ -215,6 +215,9 @@ describe("the download routes", () => {
         const names = Object.keys(files);
         for (const f of ["package.json", "package-lock.json", ".nvmrc", ".gitignore", "playwright.config.ts", "README.md", "manifest.json", "results/validation-junit.xml", "tests/shop/helpers/shop.ts"]) expect(names, f).toContain(f);
         expect(names.filter((n) => n.endsWith(".spec.ts"))).toHaveLength(6);
+        // an editor does not type-check the pasted helpers (r4-export-7); the shared helper is the person's own code, left as it is
+        for (const n of names.filter((x) => x.endsWith(".spec.ts"))) expect(files[n]!.split("\n")[0], n).toBe("// @ts-nocheck");
+        expect(files["tests/shop/helpers/shop.ts"]).not.toContain("@ts-nocheck");
         expect(names.some((n) => n.startsWith("phone-tests/"))).toBe(false);
         // what the person's computer gets is checked by the same function the real-machine check uses
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-portable-dl-"));
@@ -251,6 +254,7 @@ describe("the download routes", () => {
         const code = await call("GET", `/api/tests/${codeId}/download`);
         const cf = unzip(code.raw);
         expect(Object.keys(cf).filter((n) => n.startsWith("tests/")).sort()).toEqual(["tests/shop/WEB-004.spec.ts", "tests/shop/helpers/shop.ts"]);
+        expect(cf["tests/shop/WEB-004.spec.ts"]!.split("\n")[0]).toBe("// @ts-nocheck");
         expect(Object.keys(cf).some((n) => n.startsWith("specs/"))).toBe(false);
 
         expect((await call("GET", "/api/tests/no-such-test/download")).status).toBe(404);

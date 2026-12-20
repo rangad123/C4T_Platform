@@ -186,8 +186,8 @@ type, the switch off), `tests/security/security-browser-guard.test.ts` (the guar
 - The guard covers HTTP(S) requests; see "Not covered by the guard" above.
 - Roles are platform-wide (as everywhere in the platform); there is no per-project membership, so "tenant isolation" means every object
   is reached through, and checked against, its own project.
-- Security data is part of a project backup since round 20 (OPS); a backup that holds it cannot be restored by an older platform version,
-  so a backup can leave it out for one (round 21, see "Backups (OPS)").
+- Security data is part of a project backup (OPS); a backup that holds it cannot be restored by an older platform version,
+  so a backup can leave it out for one (see "Backups (OPS)").
 
 ## Findings (FIND)
 
@@ -287,7 +287,7 @@ All under `/api/v1/security`, JSON unless stated.
 | `PATCH /findings/:fid` | editor (`ai_studio.tests.approve` in the project for *accepted risk*) | `{ finding, history }`; body `{ validation, comment? }` |
 | `POST /applications/:appId/findings` | editor | 201 `{ finding }` (manual entry) |
 | `GET /projects/:id/overview` | viewer | `{ risk: { level, label, reason, openBySeverity, rules }, counts, applications, needsAttention, fixedRecently }` |
-| `GET /assessments/:aid/report` | viewer | `?format=html` (default) \| `pdf` \| `csv` \| `xlsx` (round 20, see "Excel export"), `&download=1` for an HTML file |
+| `GET /assessments/:aid/report` | viewer | `?format=html` (default) \| `pdf` \| `csv` \| `xlsx` (see "Excel export"), `&download=1` for an HTML file |
 | `GET /projects/:id/report` | viewer | same formats, every finding of the project |
 
 For the assessment job: `ingest(store | db, assessment, results, { retestComplete? })`, `fromCheckFailure(check, message, call)` (one
@@ -329,7 +329,11 @@ route, no secret in any answer or in Activity).
    paths (first 4 KB only), the folder-listing paths, an ordinary GET with a made-up Origin to the home page and up to three API
    addresses, and one TLS handshake with the site (https only, to the address the guard checked). Then the existing checks' own judging
    (`src/engine/security/checks.ts`) runs over every response seen, one response at a time, so each problem is tied to where it was
-   seen. Transient network errors (connection reset, timeout, 502/503/504) are retried twice.
+   seen. Transient network errors (connection reset, timeout, 502/503/504) are retried twice. Secrets in addresses are judged from what
+   discovery saw, with no request (`judgeSecretsInAddresses`): a form whose method attribute says GET and that has a password field
+   (high, per page), and app addresses carrying a credential-named parameter such as `token`, `access_token`, `api_key`, `session` or
+   `;jsessionid` (medium, one per site; CSRF and paging tokens and one-time links such as password reset are left out). The evidence
+   names the parameters and the paths, never a value. A retest does not look at the pages again, so it leaves these findings open.
 4. **Validating.** FIND's `ingest` turns the results into findings (redacted, deduplicated, people's validation kept).
 5. **Generating report.** Checks that the report can be built; it is built when someone opens or downloads it.
 6. **Completed**, or **Partially completed** with the reason (a check that kept failing, a page that could not be loaded, the request
@@ -366,7 +370,7 @@ are kept in the assessment's work data, so a restarted loop continues from the l
 times fails with that reason. Logs are one JSON line per event with ids, states and counts only (no addresses with queries, headers or
 bodies). No temporary files are written (the browser's profile is Playwright's own and goes with the browser).
 
-**On a runner (round 52, `EXECUTION_MODE=runners`).** The loop runs in the API process whatever `WORKER_EMBEDDED` says and keeps every rule
+**On a runner (`EXECUTION_MODE=runners`).** The loop runs in the API process whatever `WORKER_EMBEDDED` says and keeps every rule
 above, but sends the steps that touch the application (`assessment/probe.ts`: discovery, the API document's operations, the sign-in check,
 the read-only checks) to the starter's runner as an explore task of mode `assessment` (`assessment/on-runner.ts`); the platform requests
 nothing itself. The runner builds the same scope guard, with private addresses under its owner's switch instead of
@@ -390,7 +394,7 @@ An assessment is the contract's `SecurityAssessment` plus `applicationName` and 
 
 ### What is not covered (RUN)
 
-- Signed-in areas: without a saved sign-in no account is used, so nothing behind a sign-in is looked at (round 20: see "Signed-in assessments" below).
+- Signed-in areas: without a saved sign-in no account is used, so nothing behind a sign-in is looked at (see "Signed-in assessments" below).
 - Anything that needs an interaction: menus, tabs, buttons and forms are never used, so content they reveal is not seen.
 - WebSocket traffic, and what blocked writes would have done.
 - The judging is the existing checks' (headers, cookies, CORS answer to an ordinary request, exposed files by content signature,
@@ -460,10 +464,10 @@ with `?type=security`).
 
 - The role shown is the person's platform role; a project-level role that differs is enforced by the server (the page then shows the
   refusal) rather than predicted by the page.
-- (Round 20: the Activity list of security events now has its own page; see "Round 20 screens".)
+- The Activity list of security events has its own page; see "More screens and the Excel export".
 - The report frame is excluded from the automated accessibility check (nothing can run inside it); the report's own HTML is FIND's.
 
-## Round 20 screens and the Excel export (UI2)
+## More screens and the Excel export (UI2)
 
 Code: `web/src/features/security/` (`Activity.tsx`, `Notifications.tsx`, `ApplicationExtras.tsx`, additions to `Applications.tsx`,
 `Reports.tsx`, `SecurityChrome.tsx`, `SecurityPage.tsx`, `security.ts`); the report workbook `src/security/findings/xlsx.ts` (its writer is `src/shared/xlsx.ts`) and one
@@ -481,7 +485,7 @@ anchored addition to FIND's `routes/findings.ts`.
   cannot be ticked). No channel yet: the page says messages go nowhere and links to Setup, Alerts. A warning when no channel would
   receive anything. The last 20 messages with their channel, reason and whether the channel took them. Editors and owners change it;
   viewers read it.
-- **Application form** (SIGN's fields, sent only when set or changed, so a plain registration sends exactly the round-18 body):
+- **Application form** (SIGN's fields, sent only when set or changed, so a plain registration sends only the basic fields):
   - **Signed-in assessment (optional)**: no sign-in (an anonymous visitor), the project's own sign-in (`main`) or a test account, each
     with the server's judgement from `GET /projects/:id/sign-ins` (ready, not checked yet, expired, none saved, saved for another site,
     cannot be read) and, for the chosen one, the server's own sentence; an unusable one links to Test accounts.
@@ -575,11 +579,11 @@ codes), `auth/roles.ts` (two routes).
   assessment*), so starting an assessment answers 409 until a person records a new one; an assessment that had not finished comes back
   **Cancelled** (*Restored from a backup before it had finished; it was not run again*). Evidence, finding texts, comments and trail lines
   are redacted again (a backup is a file someone may have edited). The trail gets *Restored the security assessment data from a project
-  backup …*, by the person restoring. Restore notes say what to do next. The restore message names what came back (round 21): a project
+  backup …*, by the person restoring. Restore notes say what to do next. The restore message names what came back: a project
   with security data and no tests says *"Restored the security assessment data into a new project, “Client A copy”: 1 application, 1
   authorization (withdrawn: record a new one before the next assessment), 3 assessments and 3 findings. Nothing has been run."* (not
   "Restored 0 tests"); a project with tests keeps its sentence and adds *"Security assessment data: …"*.
-- **Without the security data (round 21)**, for restoring on a platform version from before round 20:
+- **Without the security data**, for restoring on an older platform version that cannot read it:
   `GET /api/projects/:id/backup?withoutSecurity=true` (owner, like every backup; on the page *Leave out the security assessment data*, shown only when the project has
   some). The file is exactly the earlier format: no `security.json`, no security counts in the manifest, no security sign-in among the
   secrets to enter again; everything else is byte for byte what the full backup holds. Each such download is recorded: in the project's
@@ -601,7 +605,7 @@ Through the project's existing alert channels (Setup, Alerts: webhook, Slack, Mi
 
 | Switch | Default | Sends when |
 |---|---|---|
-| `newCriticalHigh` | on | the assessment found critical or high findings that were not known before (new in this assessment), or (round 21) saw again critical or high findings marked fixed: they "came back" (reason `reopened-critical-high`) |
+| `newCriticalHigh` | on | the assessment found critical or high findings that were not known before (new in this assessment), or saw again critical or high findings marked fixed: they "came back" (reason `reopened-critical-high`) |
 | `failed` | on | the assessment **failed** (cancelled or finished with gaps is not a failure) |
 | `everyFinish` | off | every end: completed, completed with gaps, failed, cancelled |
 
@@ -623,7 +627,7 @@ The webhook body:
                   "reopenedFindings": { "critical": 0, "high": 0 } } }
 ```
 
-**Came back (round 21).** A finding a person marked *fixed* that an assessment sees again is reopened by FIND's ingest (*needs review*,
+**Came back.** A finding a person marked *fixed* that an assessment sees again is reopened by FIND's ingest (*needs review*,
 with a history line naming the assessment). When it is critical or high, it counts for the `newCriticalHigh` switch with its own reason
 `reopened-critical-high` (in `events`, in the alert log's event `security:…`, and in the Notifications page's recent list as "critical or
 high findings came back"). The message says *"1 critical or high finding came back: marked fixed, then seen again (0 critical, 1 high)."*,
@@ -681,7 +685,7 @@ finish off; sent to every alert channel of the project.*). Storage: the key/valu
 - `tests/security/security-ops-notify.test.ts` (8, under the lock: a local webhook receiver and the fake mail server): defaults, combined reasons,
   the four channel kinds' bodies, nothing of the evidence, locations, target address or error text in any of them, chosen and turned-off
   channels, the loop's end hook, the alert log and `recent`, roles, strict validation, tenant check, the audit line, the switch off.
-- Round 21 additions: `tests/security/security-ops-notify.test.ts` (+1: a finding marked fixed and seen again, through FIND's real ingest, is sent
+- Also: `tests/security/security-ops-notify.test.ts` (+1: a finding marked fixed and seen again, through FIND's real ingest, is sent
   as came back on every channel kind, not for one seen again while open, and not when the switch is off), `tests/security/security-ops-backup.test.ts`
   (+2: the restore message with and without tests; the backup without security data: only the earlier documents, unchanged otherwise, no
   security counts or sign-in need, the trail and Activity lines, restored here without security data, a functional project's Activity-only
@@ -700,7 +704,7 @@ finish off; sent to every alert channel of the project.*). Storage: the key/valu
   answer (https addresses are not affected: the tunnel either opens or the request fails).
 - Messages: a channel that does not answer is retried like run alerts; there is no "send a test message" for the security message (the
   channel's own test exists under Setup, Alerts). Teams, Slack and email were checked against local fakes only.
-- A project backup with security data cannot be restored by a platform version from before round 20 (it answers *"The file is not a
+- A project backup with security data cannot be restored by an older platform version that cannot read it (it answers *"The file is not a
   backup this platform made: it holds “security.json”, which a backup never contains."*); that cannot be changed there, so make the backup
   **without the security data** for it (below). The saved signed-in state and alert channels must be entered again after a restore.
 - The setting lives in `ai_settings`, which a project deletion does not clean up (a few bytes per deleted project; never shown).
@@ -725,7 +729,7 @@ the document, which operations may be requested), `src/security/assessment/api-o
 - The page the person was on when saving the sign-in is opened right after the target; if it answers 401/403, asks for a password or
   moves to a sign-in address, the coverage says *"Signed-in pages may not have been inspected: with the saved sign-in for …, the
   signed-in page /account answered HTTP 401. Sign in again in Setup."*
-- **Still signed in? (round 21).** While the assessment runs, the saved sign-in is checked again every 5 pages and once more right before
+- **Still signed in?** While the assessment runs, the saved sign-in is checked again every 5 pages and once more right before
   the read-only checks: the signed-in page is opened again and judged the same way (401/403, a password field, a move to a sign-in
   address, also one outside the scope such as a single sign-on page), and the browser must still hold one of the saved cookies (an
   application that ends a session usually removes its cookie; this also catches a signed-in page that looks the same signed out). Before
@@ -811,7 +815,7 @@ assessment that reaches the signed-in pages with the cookie and never requests a
 GET/HEAD/OPTIONS, only the document's GET operations without required parameters, coverage, no value in any table, answer, report or
 export, an expired sign-in, and a sign-in the app rejects).
 
-Round 21: `tests/security/security-signin-expiry.test.ts` (4, under the browser lock, the fixture app on 7210/7211 ending its session on the server
+`tests/security/security-signin-expiry.test.ts` (4, under the browser lock, the fixture app on 7210/7211 ending its session on the server
 mid-run and removing its cookie): found by opening the signed-in page again, found by the browser's cookies without a signed-in page,
 found only before the read-only checks, and a session that keeps working; each time no request carries the session after the point it
 ended (the read-only checks included), only GET/HEAD/OPTIONS, never a sign-in or sign-out address, and the coverage sentence. And
@@ -821,7 +825,7 @@ against the fixture, the guard sending no saved cookie afterwards, the restore w
 ### What is not covered (SIGN)
 
 - Signed in means "with a saved browser state": nothing signs in by itself, and a session that runs out during the assessment is not
-  renewed. Since round 21 it is noticed (every 5 pages and before the read-only checks) and the rest is done signed out, but pages between
+  renewed. It is noticed (every 5 pages and before the read-only checks) and the rest is done signed out, but pages between
   the last good check and the one that noticed it may have been seen signed out (the coverage names that window). When the signed-in page
   is the application's own address (the default when none was given) and looks the same signed out, an ending session is noticed only
   when the application removes its cookie; give a page only a signed-in person sees, such as /account.

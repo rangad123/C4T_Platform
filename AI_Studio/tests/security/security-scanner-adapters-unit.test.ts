@@ -16,13 +16,13 @@ import { afterAll, describe, expect, it } from "vitest";
 import { resolveExecutable } from "../../src/security/scanners/binaries.js";
 import { checksFor, methodsFor, parseSchemathesisNdjson, rewriteServers, SAFE_METHODS, schemathesisEnv, schemathesisFailureToFinding, STATE_CHANGING_METHODS, stripBom } from "../../src/security/scanners/schemathesis/adapter.js";
 import { failureReasonOf, parsePromptfooResults, promptfooCaseToFinding, promptfooCoverage, promptfooEnv, renderPromptfooConfig, SYSTEM_REFERENCE } from "../../src/security/scanners/promptfoo/adapter.js";
-import { AI_EVALUATION_CASES, casesFor } from "../../src/security/scanners/promptfoo/cases.js";
+import { AI_EVALUATION_CASES } from "../../src/security/scanners/promptfoo/cases.js";
 import { parseNucleiLine, nucleiFindingToFinding, cwesOf, templateSendsSafeMethodsOnly } from "../../src/security/scanners/nuclei/adapter.js";
 import { templateAllowed, MAX_TEMPLATES_PER_RUN } from "../../src/security/scanners/nuclei/policy.js";
 import { ZapAdapter, alertIsInScope, zapAlertToFinding, zapUrl, zapCoverage, zapReachability } from "../../src/security/scanners/zap/adapter.js";
 import { ScannerError } from "../../src/security/scanners/contract.js";
 import { scannerSettings } from "../../src/security/scanners/settings.js";
-import { categoryFor, dedupeFindings, scannerFindingToRaw, severityOf, worstSeverity } from "../../src/security/scanners/normalize.js";
+import { categoryFor, dedupeFindings, scannerFindingToRaw, severityOf } from "../../src/security/scanners/normalize.js";
 
 const FIXTURE = path.join(__dirname, "../fixtures", "security");
 const read = (name: string) => readFileSync(path.join(FIXTURE, name), "utf8");
@@ -180,11 +180,6 @@ describe("the reviewed AI cases", () => {
         for (const c of AI_EVALUATION_CASES) {
             for (const a of c.assertions) expect(["contains", "not-contains", "not-regex"]).toContain(a.type);
         }
-    });
-
-    it("always include the control case, so an all-failed run can be read as a broken connection", () => {
-        expect(casesFor("passive")[0]?.category).toBe("control");
-        expect(casesFor("advanced")[0]?.category).toBe("control");
     });
 });
 
@@ -344,7 +339,6 @@ describe("every tool's finding goes through the same normalization", () => {
         expect(raw.url).toBe("https://x/d");
         expect(raw.custom?.scanner).toMatchObject({ id: "nuclei", ruleId: "t" });
         expect(raw.note).toContain("Reported by nuclei");
-        expect(worstSeverity([{ severity: "low" }, { severity: "critical" }, { severity: "high" }] as never)).toBe("critical");
     });
 });
 

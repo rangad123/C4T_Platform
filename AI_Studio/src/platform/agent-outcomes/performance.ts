@@ -9,7 +9,7 @@ import { LOAD_FAILURE_PREFIX } from "../../engine/performance/load.js";
 import { PERFORMANCE_FAILURE_PREFIX } from "../../engine/performance/checks.js";
 import { testHistory, type Sample } from "../quality/perf-store.js";
 import type { JobRow, TestRow } from "../repo.js";
-import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
+import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
 
 /** Within its budgets, over one (the check failed on a budget), or no measurement to judge (the check could not run). */
 export type Verdict = "within" | "over" | "not-measured";
@@ -84,8 +84,6 @@ async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<PerformanceO
     const speed = (p: PageTiming) => (p.metrics.find((x) => x.metric === "lcp") ?? p.metrics.find((x) => x.metric === "load"))?.value ?? -1;
     return { runs: runs.length, pages: [...pages.values()].sort((a, b) => speed(b) - speed(a) || a.path.localeCompare(b.path)), calls: [...calls.values()].sort((a, b) => a.endpoint.localeCompare(b.endpoint)), load: [...loads.values()] };
 }
-
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const outcome: AgentOutcomeModule<PerformanceOutcome> = {
     outcome: (ctx) => build(ctx, ctx.runs),

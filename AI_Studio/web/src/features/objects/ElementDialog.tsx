@@ -74,7 +74,7 @@ export function ElementDialog({ projectId, element, onClose, onDone, readOnly = 
 
     const users = element?.usedBy.count ?? 0;
     return (
-        <Modal title={readOnly ? "Element" : element ? "Edit element" : "Add element"} titleId="obj-dialog-title" onClose={onClose} onSubmit={submit}>
+        <Modal title={readOnly ? "Element" : element ? "Edit element" : "Add element"} titleId="obj-dialog-title" onClose={onClose} onSubmit={submit} askBeforeDiscard>
             <div className="field">
                 <label htmlFor="obj-name">Name</label>
                 <input disabled={readOnly} id="obj-name" className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Cart / Checkout button" aria-describedby="obj-name-help" />

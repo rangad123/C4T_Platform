@@ -6,7 +6,8 @@
  * - An endpoint an OpenAPI document describes takes the document's record; traffic that showed it stays as evidence. An endpoint seen
  *   only in traffic stays "observed". Only endpoints a fragment lists are recorded: a request named elsewhere (a control, a rule, a
  *   workflow step) never becomes one.
- * - A workflow only the exploration found becomes stated when stated rules read from a document belong to it: it cites their lines.
+ * - A workflow only the exploration found becomes stated when stated rules read from a document belong to it: it cites their lines, and
+ *   their expected results are its end state (postconditions).
  * - Rules are one per fingerprint; a rule a source states wins over a guessed one. An entity takes the source type of a source that
  *   names it over one that only infers it.
  * - The result does not depend on the order of the fragments: they are put in one fixed order first.
@@ -130,7 +131,10 @@ export function merge(previous: AppModel | undefined, fragments: readonly ModelF
         const quotes = cites.map((r) => ({ ev: r.evidence[0]!, anchor: { ref: r.evidence[0]!.ref, ...r.anchor! } }));
         const ev = evidence([quotes.map((q) => q.ev), ...g.map((w) => w.evidence)]);
         const anchors = union(quotes.filter((q) => ev.some((e) => stable(e) === stable(q.ev))).map((q) => q.anchor)).slice(0, 20);
-        return { ...kept, steps, sourceType: (cites.find((r) => r.sourceType === "requirement") ?? cites[0]!).sourceType, evidence: ev, anchors };
+        // The citing rules' expected results are the workflow's stated end state: without one, no perturbation of it can capture a finding.
+        const ends = union(kept.postconditions, cites.map((r) => r.expected.trim().slice(0, 500)).filter(Boolean));
+        const postconditions = cap(ends, 30, "Workflow end states", "workflow");
+        return { ...kept, steps, sourceType: (cites.find((r) => r.sourceType === "requirement") ?? cites[0]!).sourceType, evidence: ev, anchors, postconditions };
     });
 
     const scenarios = group(all("scenarios"), (s) => s.id).map((g) => {

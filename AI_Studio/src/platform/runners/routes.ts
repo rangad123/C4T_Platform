@@ -1,5 +1,5 @@
 /**
- * One runner per person, set up in Settings and used for every run they start (round 45; docs/features/runners/runner-settings.md). The rows are
+ * One runner per person, set up in Settings and used for every run they start (docs/features/runners/runner-settings.md). The rows are
  * in agent-store.ts; the download that carries the one-time code is runner-kit/routes.ts (POST /api/me/runner/download).
  *
  *   GET    /api/me/runner                       → { runner: null | RunnerMine }; RunnerMine.can says what it can start now
@@ -24,7 +24,7 @@ import { accessControlOf, actorOf } from "../auth/access.js";
 import { currentActor, type Actor } from "../auth/actor.js";
 import { exploreProblem } from "../explore/task.js";
 import { HttpError } from "../http/http-error.js";
-import { CANNOT_HAVE_RUNNER, checkView, KEY_CANNOT_HAVE_RUNNER, networkSentence, RUNNER_NOT_FOUND, RUNNER_RETIRED, runnerState } from "./runner-health.js";
+import { CANNOT_HAVE_RUNNER, checkView, KEY_CANNOT_HAVE_RUNNER, networkSentence, RUNNER_RETIRED, runnerState } from "./runner-health.js";
 import { runnerUpdatesFor } from "./runner-update.js";
 import { parsePlain } from "../projects/routes.js";
 import type { RouteCtx } from "../routes/types.js";
@@ -73,12 +73,12 @@ export function registerRunnerRoutes(ctx: RouteCtx): void {
             record: can(recordProblem(latest, false)),
             recordHeaded: can(recordProblem(latest, true)),
             phoneSession: can(hostDeviceProblem({ ...latest, personal: true, allowRealPhone: t.allowRealPhone })),
-            // Round 51: exploring an application on this runner (the AI stays on the platform; explore-task.ts). An older runner: "Update your runner".
+            // Exploring an application on this runner (the AI stays on the platform; explore-task.ts). An older runner: "Update your runner".
             explore: can(exploreProblem(latest)),
-            // Round 52: a test described in words, and an AI agent run, on this runner (the same kind of task).
+            // A test described in words, and an AI agent run, on this runner (the same kind of task).
             plain: can(exploreProblem(latest, "plain")),
             agent: can(exploreProblem(latest, "agent")),
-            // Round 52: exploring a phone app on the phone attached to this runner (a program that knows it, and a phone or an emulator), and a
+            // Exploring a phone app on the phone attached to this runner (a program that knows it, and a phone or an emulator), and a
             // security assessment run from this runner (a program that knows it, and a browser).
             phoneExplore: can(exploreProblem(latest, "mobile") ?? hostDeviceProblem({ ...latest, personal: true, allowRealPhone: t.allowRealPhone }) ?? oldRunnerPhoneProblem(latest.capabilities, t.allowRealPhone)),
             assessment: can(exploreProblem(latest, "assessment") ?? tests("playwright").why),

@@ -33,7 +33,10 @@ The `ai-test` CLI files crashes as `app-crash` (SARIF rule `AppCrash`), a slow s
 - **In an exploration** the explorer calls three hooks (`explore/explorer.ts` → `quality/explore.ts`): at the start the cold start is measured and the
   screen density read; every new screen is checked for accessibility from the description the explorer already has; after every action the log is
   read; on a crash the finding is recorded with the screen before it (name and a few visible texts) and the steps since the last start, and the app
-  is restarted (`restart`: force-stop and start, the configured package only). At most 5 distinct crashes are kept; the same crash again is counted.
+  is restarted (`restart`: force-stop and start, the configured package only). The map explorer also reads the log after the actions it does
+  on its own (signing in, walking a recorded way back to a screen, answering a dialog outside the app, a fresh start, and once more before it
+  stops because the phone stayed outside the app), so a crash is put on the step that caused it; a crash while the app is opened again is a
+  start crash. A sign-in whose tap leaves the app is not reported as signed in. At most 5 distinct crashes are kept; the same crash again is counted.
 - **Start-up time**: `cmd package resolve-activity --brief -c android.intent.category.LAUNCHER <pkg>` finds the launcher activity, then
   `am start -S -W -n <pkg>/<activity>` stops the app and starts it cold; Android's `TotalTime` is the number. Budget per project
   (`PUT /api/projects/:id/mobile-app` with `startupBudgetMs`, 500 to 60000; `null` resets) and 5 s by default. In a test run it is measured once,

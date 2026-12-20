@@ -381,6 +381,12 @@ class P {
         this.eat(")");
         return { by: "nth", of: l, n };
     }
+    /** The generator's `, { exact: false }` (a script written from a test case matches part of the text). */
+    private exact(): boolean {
+        if (!this.peek(", { exact: false }")) return true;
+        this.eat(", { exact: false }");
+        return false;
+    }
     private single(): FarmLocator {
         this.eat("mobile.");
         const fn = this.ident();
@@ -388,7 +394,7 @@ class P {
         let out: FarmLocator;
         switch (fn) {
             case "getByText":
-                out = { by: "text", value: this.expr(), exact: true };
+                out = { by: "text", value: this.expr(), exact: this.exact() };
                 break;
             case "getByLabel":
                 out = { by: "label", value: this.expr() };
@@ -397,7 +403,7 @@ class P {
                 out = { by: "testId", value: this.expr() };
                 break;
             case "getByPlaceholder":
-                out = { by: "placeholder", value: this.expr(), exact: true };
+                out = { by: "placeholder", value: this.expr(), exact: this.exact() };
                 break;
             case "getByRole": {
                 const role = this.string();

@@ -58,7 +58,7 @@ export function registerAgentRunRoutes(ctx: RouteCtx): void {
         const environments = repo.db.all<{ name: string; production: number }>("SELECT name, production FROM project_environments WHERE project_id = ? ORDER BY name", id);
         return {
             runs,
-            canStart: await agentRunsCanStart(p, id),
+            canStart: await agentRunsCanStart(p),
             agentModeOn: projectSetupOf(project).testingModes.includes("agent"),
             whereItRuns: runnersOnly(p.config) ? ON_YOUR_RUNNER : NO_RUNNER_YET,
             // Named as a cost field, so people who may not see AI usage do not get the token bounds.
@@ -75,7 +75,7 @@ export function registerAgentRunRoutes(ctx: RouteCtx): void {
         const body = StartBody.parse(req.body);
         if (!projectSetupOf(project).testingModes.includes("agent")) throw new HttpError(409, "Agent mode is off for this project. Turn it on in the project's settings to start agent runs.");
         await refuseTestsInCaseAgentProject(repo, id); // a Test Case Generation project runs no tests (case-agent.ts)
-        const can = await agentRunsCanStart(p, id);
+        const can = await agentRunsCanStart(p);
         if (!can.ok) throw new HttpError(409, can.reason);
         const misuse = misuseRefusal(`${body.objective}\n${body.successCriteria ?? ""}`);
         if (misuse) throw new HttpError(422, misuse, { refused: true });
@@ -115,7 +115,7 @@ export function registerAgentRunRoutes(ctx: RouteCtx): void {
         });
         try {
             // Right before creating the job, with no await in between (one active job per project).
-            await ctx.assertNoActiveJob(id);
+            await ctx.assertNoActiveJob(id, { verifyYields: true });
             const job = await repo.createJob(id, application.id, { ...DEFAULT_JOB_OPTIONS, mode: "agent", targets: ["web"], agentRunId: run.id, ...(body.environment ? { environment: body.environment } : {}) });
             await store.setJob(run.id, job.id);
             return await reply.code(202).send({ ...run, jobId: job.id });

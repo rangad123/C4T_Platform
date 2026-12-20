@@ -1,5 +1,5 @@
 /** Storage and backup: shapes the API answers with, and the small pure helpers the screens use. */
-import { formatBytes } from "../../lib/format.js";
+import { formatBytes, plural } from "../../lib/format.js";
 
 export const KINDS = ["screenshot", "video", "trace", "evidence", "report", "apk", "baseline", "script", "other"] as const;
 export type StorageKind = (typeof KINDS)[number];
@@ -61,7 +61,7 @@ export interface ProjectStorage {
     removed: { files: number; bytes: number; text: string };
     retention: { enabled: boolean; source: "project" | "platform" | "default" };
     needsSecrets: Array<{ id: number; kind: string; label: string; detail: string | null }>;
-    /** Round 21: the project has security assessment data (a backup can leave it out for an older platform). Absent on older servers. */
+    /** The project has security assessment data (a backup can leave it out for an older platform). Absent on older servers. */
     securityData?: boolean;
 }
 
@@ -120,27 +120,25 @@ export interface Preview {
     sizeLimitNote?: string | null;
 }
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** The extra lines of a preview, in plain words: other records cleared, what the first 14 days keep (with the end date), unreadable times. */
 export function previewNotes(p: Preview): string[] {
     const out: string[] = [];
     const records = p.records ?? 0;
     const agentRuns = p.agentRuns ?? 0;
     if (records > 0) {
-        const agents = agentRuns > 0 ? ` (${count(agentRuns, "AI agent run")} among them)` : "";
-        out.push(`The failure details of ${count(records, "other record")}${agents} are replaced with “Details expired.”: job messages, test reasons and AI agent runs. The records stay.`);
+        const agents = agentRuns > 0 ? ` (${plural(agentRuns, "AI agent run")} among them)` : "";
+        out.push(`The failure details of ${plural(records, "other record")}${agents} are replaced with “Details expired.”: job messages, test reasons and AI agent runs. The records stay.`);
     }
     const files = p.grace ?? 0;
     const held = p.graceRecords ?? 0;
     if (files > 0 || held > 0) {
-        const what = [files ? count(files, "file") : "", held ? `the details of ${count(held, "record")}` : ""].filter(Boolean).join(" and ");
+        const what = [files ? plural(files, "file") : "", held ? `the details of ${plural(held, "record")}` : ""].filter(Boolean).join(" and ");
         const until = p.graceUntil ? ` until ${formatDate(p.graceUntil)}` : " for now";
         out.push(`Kept${until}: ${what} from before retention was first switched on. Nothing from before then is removed in the first 14 days.`);
     }
     if (p.findingHeldNote) out.push(p.findingHeldNote);
     if (p.sizeLimitNote) out.push(p.sizeLimitNote);
-    if ((p.undated ?? 0) > 0) out.push(p.undatedNote ?? `${count(p.undated!, "file")} kept: the time of the run could not be read.`);
+    if ((p.undated ?? 0) > 0) out.push(p.undatedNote ?? `${plural(p.undated!, "file")} kept: the time of the run could not be read.`);
     return out;
 }
 

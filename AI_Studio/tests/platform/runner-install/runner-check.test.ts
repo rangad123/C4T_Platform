@@ -34,7 +34,6 @@ const COMPANY = companyTls();
 if (!COMPANY) console.warn(TLS_SKIP_REASON);
 const CA = COMPANY?.ca ?? "";
 const FAKE_REG = path.join(ROOT, "tests/fixtures/fake-reg.mjs");
-const API_KEY = "chk-admin-key-2b7e";
 const PLATFORM_PORT = 8802;
 const STUB_PORT = 8803;
 const FRONT_PORT = 8804;

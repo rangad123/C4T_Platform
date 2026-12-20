@@ -321,6 +321,35 @@ describe("Bug Triage dashboard", () => {
         expect(posts.bug).toEqual([{ title: "Search shows old prices", steps: "Search for a shoe", priority: "P1" }]);
     });
 
+    it("Escape asks before it throws away a typed bug; an empty form closes at once (r4-walk-3, owner decision 36)", async () => {
+        await visit(`#/projects/${pid}`);
+        const form = page.getByTestId("bug-form");
+        const ask = page.getByRole("dialog", { name: "Discard what you typed?" });
+        await quick().getByRole("button", { name: "Add bug" }).click();
+        await pwExpect(form).toBeVisible();
+        await page.keyboard.press("Escape");
+        await pwExpect(form).toHaveCount(0);
+        await pwExpect(ask).toHaveCount(0);
+        await quick().getByRole("button", { name: "Add bug" }).click();
+        await form.getByLabel("Title").fill("Cart forgets items");
+        await form.getByLabel("Steps to reproduce").fill("Add a shoe, reload the page");
+        await page.keyboard.press("Escape");
+        await pwExpect(ask).toBeVisible();
+        await pwExpect(ask.getByRole("button", { name: "Keep editing" })).toBeFocused();
+        expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+        await ask.getByRole("button", { name: "Keep editing" }).click();
+        await pwExpect(ask).toHaveCount(0);
+        await pwExpect(form.getByLabel("Title")).toHaveValue("Cart forgets items");
+        await pwExpect(form.getByLabel("Steps to reproduce")).toBeFocused();
+        await page.keyboard.press("Escape");
+        await ask.getByRole("button", { name: "Discard" }).click();
+        await pwExpect(form).toHaveCount(0);
+        await pwExpect(ask).toHaveCount(0);
+        expect(posts.bug).toBeUndefined();
+        await quick().getByRole("button", { name: "Add bug" }).click();
+        await pwExpect(form.getByLabel("Title")).toHaveValue("");
+    });
+
     it("hides or switches off quick actions by permission and source, with a reason", async () => {
         summary.settings = { sources: ["import"], options: { ...ALL_ON } };
         summary.can = { write: false, approve: false, run: true, export: false };

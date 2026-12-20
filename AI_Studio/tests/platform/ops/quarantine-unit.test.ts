@@ -33,7 +33,7 @@ import {
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { QuarantineStore, quarantineGate } from "../../../src/platform/quality/quarantine-store.js";
-import { eligibilityOf, quarantineTest } from "../../../src/platform/quality/quarantine-service.js";
+import { eligibilityOf, quarantineTest, viewEntry } from "../../../src/platform/quality/quarantine-service.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { addTest, seedProject, seedRun, type Seed } from "../../fixtures/dashboard-seed.js";
 
@@ -312,6 +312,24 @@ describe("the store", () => {
         expect(() => quarantineTest(platform.repo, store, seed.projectId, { testId: t.id, by: "Dana" })).toThrow("Its failure is a confirmed bug. Fix the bug or close the finding first; a confirmed bug cannot be put in quarantine.");
         expect(eligibilityOf(platform.repo, test).eligibility.code).toBe("confirmed-finding");
         expect(store.activeFor(t.id)).toBeUndefined();
+    });
+
+    it("drops a quarantine from the gate once its finding is confirmed, and says it counts again", async () => {
+        const t = fresh("later");
+        make(t);
+        expect(quarantineGate(platform.db, Date.now(), seed.projectId).has(t.id)).toBe(true);
+        const finding = {
+            objective: null, actions: { stepCount: 2 }, expected: { text: "The order is placed", source: "R-2" }, observed: "The server answered 500",
+            evidence: { screenshots: [], requests: [], console: [] }, capture: "captured", independence: "independent", confidence: "high",
+            fingerprint: "f".repeat(64), modelVersion: null, replays: [],
+        };
+        const { finding: row } = await new CandidateFindingStore(platform.sql).upsert({ projectId: seed.projectId, testId: t.id, finding });
+        platform.db.run("UPDATE candidate_findings SET state = 'confirmed' WHERE id = ?", row.id);
+        const gate = quarantineGate(platform.db, Date.now(), seed.projectId);
+        expect(gate.has(t.id)).toBe(false);
+        const view = viewEntry(platform.repo, store.activeFor(t.id)!, gate, Date.now());
+        expect(view).toMatchObject({ gating: false });
+        expect(view.note).toMatch(/confirmed bug.*It counts again/);
     });
 
     it("drops a quarantine from the gate when its test now fails every run", async () => {

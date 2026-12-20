@@ -19,8 +19,14 @@ import { dialogProblem, downloadProblem, generatedSample } from "./interruptions
 import { labelledField, LABEL_WAIT_MS, type FieldClue } from "./label-fallback.js";
 import { applyClock, applyCondition } from "./conditions.js";
 import { interpolate, ROLE_MISSING, type Locator, type PlainLocator, type Step } from "../spec/schema.js";
-import { ARIA_TEMPLATE_MAX, classPattern, ariaTemplate, DB_CHECK_NOT_YET, foldSpacing, isItemTextCheck, ITEM_TEXT_SOURCE, numberIn, urlPatternRegex, WEB_REQUEST_RULE, WEB_RESPONSE_CHECKS } from "./checks.js";
+import { ARIA_TEMPLATE_MAX, classPattern, ariaTemplate, DB_CHECK_NOT_YET, foldSpacing, isItemTextCheck, isShownTextCheck, ITEM_TEXT_SOURCE, numberIn, urlPatternRegex, WEB_REQUEST_RULE, WEB_RESPONSE_CHECKS } from "./checks.js";
 import { checkRelation } from "../validation/relation.js";
+import { readEmail } from "../auth/mail-rpc.js";
+import type { MailSource } from "../auth/mail.js";
+import { parseStorageState, playwrightState } from "../auth/storage-state.js";
+import { login } from "../discovery/auth.js";
+import type { BrowserSession } from "../discovery/browser.js";
+import type { RoleLogin } from "../identity/access.js";
 
 export type RuntimeData = Record<string, string>;
 
@@ -40,9 +46,11 @@ export function runtimeData(testData: Record<string, string>, credentials?: { us
     return data;
 }
 
+/** An element inside frames is found through each frame in turn, as the rendered script does (see ./pages.ts). */
+const frameScope = (top: Page, l: Locator): Page | FrameLocator => (l.frame ?? []).reduce<Page | FrameLocator>((r, f) => r.frameLocator(frameSelector(f)), top);
+
 export function locate(top: Page, l: Locator, data: RuntimeData): PwLocator {
-    // An element inside frames is found through each frame in turn, as the rendered script does (see ./pages.ts).
-    const scope: Page | FrameLocator = (l.frame ?? []).reduce<Page | FrameLocator>((r, f) => r.frameLocator(frameSelector(f)), top);
+    const scope = frameScope(top, l);
     // Container, strategy, filter, nth: the order the generator writes them (../generators/render-utils.ts locatorCall).
     const own = locatePlain(l.within ? locatePlain(scope, l.within, data, true) : scope, l, data, false);
     const f = l.filter;
@@ -63,7 +71,7 @@ export function locate(top: Page, l: Locator, data: RuntimeData): PwLocator {
  */
 async function actOn(top: Page, l: Locator, data: RuntimeData, timeout: number, near: readonly FieldClue[] = []): Promise<PwLocator> {
     if (l.by !== "label" || l.filter || l.nth !== undefined) return locate(top, l, data);
-    const scope: Page | FrameLocator = (l.frame ?? []).reduce<Page | FrameLocator>((r, f) => r.frameLocator(frameSelector(f)), top);
+    const scope = frameScope(top, l);
     const root = l.within ? locatePlain(scope, l.within, data, true) : scope;
     return labelledField(root, interpolate(l.value ?? "", data), l.exact === true, !!l.within, Math.min(timeout, LABEL_WAIT_MS), [...near]);
 }
@@ -134,11 +142,15 @@ function keep(top: Page, res: { status: number; headers: Record<string, string>;
 /** The popup an earlier step opened, per page the steps run on (the same rule as the rendered script: "in the popup" means the latest one). */
 const popups = new WeakMap<Page, Page>();
 
-/** Where an upload step finds a test file on this machine; without one, upload steps are refused (the interpreter never guesses a path). */
 export interface StepOptions {
+    /** Where an upload step finds a test file on this machine; without one, upload steps are refused (the interpreter never guesses a path). */
     testFile?: (name: string) => string | undefined;
     /** What the test's neighbouring steps act on (nearbyTargets in ./label-fallback.ts), as the rendered script gets them. */
     near?: readonly FieldClue[];
+    /** The browser session and the test accounts a continueAs step may sign in (workflows-3); absent, the step is refused. */
+    accounts?: { session: BrowserSession; list: readonly RoleLogin[] };
+    /** The project's test mailbox an email step reads, only emails that arrived after `since` (workflows-8); absent, the step is refused. */
+    mailbox?: { source: MailSource; since: number; stopped?: () => boolean };
 }
 
 /** A popup the authoring session saw a click open (the click is then recorded with opensPopup): later "in the popup" steps work in it. */
@@ -201,11 +213,14 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
             // A load cut off by the previous page's scripted redirect (net::ERR_ABORTED) is tried once more (row 236), as the crawler does.
             await gotoOnceMore(page, await checkedAddress(interpolate(step.url, data), baseUrl));
             return;
+        case "back":
+            // As the generated script does (page.goBack()); a single-page app's history step answers no load, which is fine.
+            await page.goBack({ timeout: Math.max(timeout, 10_000) });
+            return;
         case "click":
             if (step.opensPopup) {
-                const opened = page.waitForEvent("popup", { timeout: Math.max(timeout, 10_000) });
-                await (await actOn(page, step.locator, data, timeout, options.near)).click(opt);
-                const p = await opened;
+                // Waited on together with the click: a click that fails must not leave the wait to reject later unheard, which ends Node.
+                const [p] = await Promise.all([page.waitForEvent("popup", { timeout: Math.max(timeout, 10_000) }), actOn(page, step.locator, data, timeout, options.near).then((t) => t.click(opt))]);
                 await p.waitForLoadState("domcontentloaded").catch(() => undefined);
                 popups.set(top, p);
                 return;
@@ -224,9 +239,8 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
             const isFileInput = await target.evaluate((el) => el instanceof HTMLInputElement && el.type === "file", undefined, opt).catch(() => false);
             if (isFileInput) await target.setInputFiles(file, opt);
             else {
-                const chooser = page.waitForEvent("filechooser", opt);
-                await target.click(opt);
-                await (await chooser).setFiles(file);
+                const [chooser] = await Promise.all([page.waitForEvent("filechooser", opt), target.click(opt)]);
+                await chooser.setFiles(file);
             }
             return;
         }
@@ -237,9 +251,8 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
             return;
         }
         case "download": {
-            const started = page.waitForEvent("download", { timeout: Math.max(timeout, 10_000) });
-            await (await actOn(page, step.locator, data, timeout, options.near)).click(opt);
-            const problem = await downloadProblem(await started, step.filename !== undefined ? interpolate(step.filename, data) : undefined);
+            const [download] = await Promise.all([page.waitForEvent("download", { timeout: Math.max(timeout, 10_000) }), actOn(page, step.locator, data, timeout, options.near).then((t) => t.click(opt))]);
+            const problem = await downloadProblem(download, step.filename !== undefined ? interpolate(step.filename, data) : undefined);
             if (problem) throw new Error(problem);
             return;
         }
@@ -288,7 +301,7 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
         }
         case "remember": {
             const target = await actOn(page, step.locator, data, timeout, options.near);
-            data[step.name] = step.from === "value" ? await target.inputValue(opt) : (await target.innerText(opt)).replace(/\s+/g, " ").trim();
+            data[step.name] = step.from === "value" ? await target.inputValue(opt) : foldSpacing(await target.innerText(opt));
             return;
         }
         case "assert":
@@ -344,9 +357,19 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
         case "useBlock":
             // Reusable steps are put in place before anything runs (engine/blocks/expand.ts). Doing nothing here would let a test pass without running them.
             throw new Error(`The reusable steps “${step.block}” were not put in place before this step ran`);
-        case "email":
-            // Waiting for an email needs the project's test mailbox, which only a real run reads (see ../auth/run-session.ts): never faked here.
-            throw new Error("Waiting for an email works only when the test runs, not while steps are tried one by one");
+        case "email": {
+            // Waiting for an email needs the project's test mailbox (a run reads it through ../auth/run-session.ts): never faked here.
+            if (!options.mailbox) throw new Error("Waiting for an email works only when the test runs, not while steps are tried one by one");
+            const got = await readEmail(options.mailbox.source, { to: interpolate(step.to, data), use: step.use, ...(step.after ? { after: step.after } : {}), since: options.mailbox.since, origin: new URL(baseUrl).origin }, { ...(options.mailbox.stopped ? { stopped: options.mailbox.stopped } : {}) });
+            if (!got.ok) throw new Error(got.error);
+            await runOneStep(top, step.use === "code" ? { action: "fill", locator: step.locator!, value: got.value, description: step.description } : { action: "navigate", url: got.value, description: step.description }, data, baseUrl, timeout, options);
+            return;
+        }
+        case "continueAs":
+            // Another account's sign-in needs its details, which only a run, the AI test writer and its replays have: never faked here.
+            if (!options.accounts) throw new Error("Continuing as another test account works only when the test runs, not while steps are tried one by one");
+            await continueAs(options.accounts.session, baseUrl, options.accounts.list, step.account, options.mailbox?.source);
+            return;
         case "clock":
             await applyClock(page, step);
             return;
@@ -356,6 +379,44 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
     }
 }
 
+/**
+ * A continueAs step (workflows-3): the session's cookies and the page's storage cleared, then the account signed in: from its saved sign-in
+ * when it has one (cookies, and the localStorage an app may keep its token in), else through the sign-in form. As CONTINUE_AS_HELPER_SOURCE
+ * (identity/access.ts) does in a script.
+ */
+async function continueAs(session: BrowserSession, baseUrl: string, accounts: readonly RoleLogin[], name: string, mailbox: MailSource | undefined): Promise<void> {
+    const account = accounts.find((a) => a.name === name);
+    if (!account) throw new Error(`There is no test account “${name}”.`);
+    const { page } = session;
+    await session.context.clearCookies();
+    await page
+        .evaluate(() => {
+            try {
+                localStorage.clear();
+                sessionStorage.clear();
+            } catch {
+                /* a page without storage */
+            }
+        })
+        .catch(() => undefined);
+    if (account.storageState) {
+        const state = playwrightState(parseStorageState(account.storageState));
+        await session.context.addCookies(state.cookies);
+        await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+        const saved = state.origins.find((o) => o.origin === new URL(page.url()).origin)?.localStorage ?? [];
+        if (saved.length) {
+            await page.evaluate((items) => {
+                for (const i of items) localStorage.setItem(i.name, i.value);
+            }, saved);
+            await page.reload({ waitUntil: "domcontentloaded" });
+        }
+        if ((await page.locator("input[type=password]:visible").count()) === 0) return;
+    }
+    // An emailed one-time code is read from the project's test mailbox, as every other sign-in of a test account reads it (identity/access.ts credsOf).
+    const r = await login(session, baseUrl, { username: account.username, password: account.password, ...(account.totpSecret ? { totpSecret: account.totpSecret } : {}), ...(mailbox ? { mailbox } : {}) });
+    if (!r.ok) throw new Error(`Could not sign in as the test account “${account.name}”: ${r.error ?? "the sign-in did not work"}`);
+}
+
 /** ITEM_TEXT_SOURCE as a function: `locator.evaluate` runs a function it is given, not one written as text. */
 const readItemText = new Function(`return ${ITEM_TEXT_SOURCE}`)() as (el: Element) => string;
 
@@ -363,7 +424,9 @@ async function executeAssert(page: Page, step: Extract<Step, { action: "assert" 
     const opt = { timeout };
     const exp = step.expected !== undefined ? interpolate(String(step.expected), data) : "";
     const target = step.locator
-        ? locate(page, step.locator, data)
+        ? isShownTextCheck(step)
+            ? locate(page, step.locator, data).first()
+            : locate(page, step.locator, data)
         : step.expected !== undefined && (step.check === "visible" || step.check === "hidden")
           ? page.getByText(exp)
           : page.locator("body");
@@ -380,6 +443,8 @@ async function executeAssert(page: Page, step: Extract<Step, { action: "assert" 
             await page.waitForTimeout(250);
         }
     }
+    // As the rendered script (generators/playwright.ts renderAssert): an absence check waits for the page's own requests first.
+    if (step.check === "hidden" || step.check === "notText" || (step.check === "count" && Number(step.expected ?? 0) === 0)) await page.waitForLoadState("networkidle", { timeout: Math.min(5000, timeout) }).catch(() => undefined);
     switch (step.check) {
         case "visible":
             return expect(target).toBeVisible(opt);
@@ -487,8 +552,8 @@ async function executeAssert(page: Page, step: Extract<Step, { action: "assert" 
 }
 
 /** The ARIA snapshot of a region as a template a later run still matches (numbers, dates, ids as /regex/): what the author records for "ariaSnapshot". */
-export async function captureAriaTemplate(page: Page, l: Locator, data: RuntimeData, timeout = 6_000): Promise<string> {
-    const snap = await locate(page, l, data).ariaSnapshot({ timeout });
+export async function captureAriaTemplate(page: Page, l: Locator, data: RuntimeData): Promise<string> {
+    const snap = await locate(page, l, data).ariaSnapshot({ timeout: 6_000 });
     const template = ariaTemplate(snap);
     if (template.length > ARIA_TEMPLATE_MAX) throw new Error(`This region's snapshot is too large (${template.length} characters, at most ${ARIA_TEMPLATE_MAX}): pick the list, table or summary that shows the result`);
     return template;

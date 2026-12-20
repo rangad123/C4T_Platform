@@ -29,13 +29,12 @@ export type DbTemplate = z.infer<typeof DbTemplateSchema>;
 /** A value a `where` column is compared with: text, a number or null (no objects, no lists). */
 export const DbParamsSchema = z.record(z.string().max(63), z.union([z.string().max(2000), z.number().finite(), z.null()]));
 export type DbParams = z.infer<typeof DbParamsSchema>;
-export type DbValue = DbParams[string];
 
 /** A template that passed validateCheck: every name is in the schema and the params bind exactly its `where` columns. */
 export type ValidCheck = { template: DbTemplate; params: DbParams; table: DbTable; parent?: DbTable; columnsRead: string[] };
 
-/** Column names that hold sign-in details (as database/checks.ts leaves them out of generated checks). */
-const CREDENTIAL_COLUMN = /pass(word)?|secret|token|otp|pin$|key$/i;
+/** Column names that hold sign-in details: never compared through the database (a stored one is hashed anyway). */
+export const CREDENTIAL_COLUMN = /pass(word)?|secret|token|otp|pin$|key$/i;
 /** The names of a template as text for a message (the caller's own names, shortened; never a param value). */
 const named = (v: unknown) => JSON.stringify(String(v).slice(0, 60));
 

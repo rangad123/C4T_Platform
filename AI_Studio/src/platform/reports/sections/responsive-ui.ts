@@ -41,6 +41,7 @@ const KIND_WORDS: Record<ResponsiveFindingRow["kind"], string> = {
     "breakpoint-transition": "Layout breaks between sizes",
     "small-text": "Text too small to read",
     "meta-viewport": "Page not set up for phones (meta viewport)",
+    "script-error": "Script error at this size",
 };
 
 function sizes(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection {

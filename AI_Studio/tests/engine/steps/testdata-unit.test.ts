@@ -140,9 +140,11 @@ describe("the test data generator", () => {
         });
         const one = playwrightGenerator.render(spec, { baseUrl: "http://x.test", runTag: "qa0001" }).content;
         const two = playwrightGenerator.render(spec, { baseUrl: "http://x.test", runTag: "qa0002" }).content;
-        expect(one).toContain('"ada.lovelace.qa0001.1@example.com"');
-        expect(two).toContain('"ada.lovelace.qa0002.1@example.com"');
-        expect(two).toContain('"Welcome ada_qa0002_1"');
+        // The values carry the tag as RUN_TAG, read when the script runs; the run sets none, so it is the tag this render was given (audit r4-export-2).
+        expect(one).toContain('const RUN_TAG = process.env.AITP_RUN_TAG || "qa0001";');
+        expect(two).toContain('const RUN_TAG = process.env.AITP_RUN_TAG || "qa0002";');
+        expect(two).toContain(".fill(`ada.lovelace.${RUN_TAG}.1@example.com`)");
+        expect(two).toContain(".toContainText(`Welcome ada_${RUN_TAG}_1`)");
         // The records it makes are written down with the tag it typed.
         expect(two).toContain('const CLEANUP_TAG = "qa0002"');
         expect(one).not.toContain("qa7k2q");

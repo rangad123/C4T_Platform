@@ -68,6 +68,7 @@ export interface PreviewAnswer {
 
 export const ACTION_LABEL: Record<string, string> = {
     navigate: "Open a page",
+    back: "Go back",
     click: "Click",
     fill: "Type text",
     select: "Choose an option",
@@ -80,6 +81,7 @@ export const ACTION_LABEL: Record<string, string> = {
     dialog: "Answer the next dialog",
     download: "Download a file",
     email: "Use an emailed code or link",
+    continueAs: "Continue as another test account",
     clock: "Control the clock",
     condition: "Change a condition",
     wait: "Wait",
@@ -206,6 +208,7 @@ export interface FieldDef {
 /** The fields each action shows, in order. `assert` and `assertResponse` add or drop fields by their check (see `fieldsFor`). */
 export const FIELDS: Record<string, FieldDef[]> = {
     navigate: [{ name: "url", kind: "text", label: "Address", help: "A path such as /login, or a full address.", placeholder: "/login", required: true, placeholders: true }, IN_POPUP],
+    back: [IN_POPUP],
     click: [
         { name: "locator", kind: "locator", label: "Element to click", required: true },
         { name: "opensPopup", kind: "flag", label: "Opens a popup", help: "Tick when this click opens a new window or tab. Later steps can then be done in the popup window." },
@@ -260,6 +263,7 @@ export const FIELDS: Record<string, FieldDef[]> = {
         { name: "locator", kind: "optLocator", label: "Field to type the code into (for a code)" },
         { name: "after", kind: "text", label: "Only after this text (optional)", help: "For a code: the code that follows this text. For a link: the link whose address or words contain it." },
     ],
+    continueAs: [{ name: "account", kind: "text", label: "Test account", help: "The name of one of the project's test accounts (Test accounts), such as manager. The browser's session is cleared and that account signs in.", required: true }],
     clock: [
         { name: "op", kind: "choice", label: "What to do with the clock", required: true, options: [["install", "Take it over (time moves only when a step moves it)"], ["fastForward", "Move it ahead"], ["pauseAt", "Stop it at a moment"], ["resume", "Let it run again"]] },
         { name: "time", kind: "text", label: "Date and time (to take over from, or stop at)", help: "For example 2025-01-15 or 2025-01-15T09:30:00Z. Empty when taking over: from now.", placeholder: "2025-01-15T09:30:00Z" },
@@ -384,7 +388,7 @@ const responseItem = (check: string): PaletteItem => ({ id: `assertResponse:${ch
 
 export const PALETTE: Record<Kind, PaletteGroup[]> = {
     web: [
-        { id: "go", title: "Go to", items: [{ id: "navigate", label: "Open a page", make: () => ({ action: "navigate", url: "/" }) }] },
+        { id: "go", title: "Go to", items: [{ id: "navigate", label: "Open a page", make: () => ({ action: "navigate", url: "/" }) }, { id: "back", label: "Go back", make: () => ({ action: "back" }) }] },
         {
             id: "interact",
             title: "Interact",
@@ -399,6 +403,7 @@ export const PALETTE: Record<Kind, PaletteGroup[]> = {
                 { id: "drag", label: "Drag and drop", make: () => ({ action: "drag", locator: loc("text", { value: "" }), target: loc("text", { value: "" }) }) },
                 { id: "email-code", label: "Type an emailed code", make: () => ({ action: "email", use: "code", to: "", locator: loc("label", { value: "" }) }) },
                 { id: "email-link", label: "Open an emailed link", make: () => ({ action: "email", use: "link", to: "" }) },
+                { id: "continueAs", label: "Continue as another test account", make: () => ({ action: "continueAs", account: "" }) },
             ],
         },
         {
@@ -475,7 +480,8 @@ export interface Draft {
     testData: Record<string, string>;
     steps: Step[];
 }
-const canon = (v: unknown): string => JSON.stringify(v, (_k, val) => (val && typeof val === "object" && !Array.isArray(val) ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => (a < b ? -1 : 1))) : val));
+/** Same value, whatever the order of keys. */
+export const canon = (v: unknown): string => JSON.stringify(v, (_k, val) => (val && typeof val === "object" && !Array.isArray(val) ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => (a < b ? -1 : 1))) : val));
 export const isDirty = (base: Draft, now: Draft): boolean => canon(base) !== canon(now);
 
 /** The spec to send: the loaded spec with the parts the editor owns replaced. */

@@ -1,7 +1,5 @@
 # First run: three starts, a plan before anything is created, live progress, next steps
 
-What changed for the tester (UX-E, round 15).
-
 ## For the tester
 
 - **Welcome.** A new project (first visit, or New project) starts at three equal cards: **Explore my app** (a URL; says it uses the AI model and that nothing is created or run until you say so), **Record a test** (opens the recorder for a new project with the address filled in) and **Start from tests I have** (import chooser, or an empty Test scripts list to write a test by hand). Without an AI model the first card says so and links to Settings; the other two work. **Choose what to test first** opens the Explore page (the address and one optional **Focus**) with a Back button. Which checks run is set by the project's testing agents, and sign-in details, API access and the OpenAPI document are kept on the project's Requirements tab.
@@ -27,7 +25,7 @@ What changed for the tester (UX-E, round 15).
 - Changing sign-in details, test accounts or data-changing tests means exploring again; the plan editor only chooses among what was found.
 - Not verified: a very large site's plan page (page list is capped at 50, shown with a note).
 
-## How much to explore (exploration levels, round 53)
+## How much to explore (exploration levels)
 
 How much one AI exploration does. The table lives in `src/engine/levels.ts`; every count that grows with an exploration reads it.
 
@@ -52,7 +50,7 @@ markup. Thorough takes a few pages of each kind (up to 3 forms, 1 detail page...
 Explicit `maxPages`, `maxDepth` and `maxScenarios` still win over the level, but never go below Thorough's (60, 4, 50); the most
 they can ask for is Everything's (250, 6, 150).
 
-An exploration on a runner (round 51) carries the level in its request, so the runner explores at the same level.
+An exploration on a runner carries the level in its request, so the runner explores at the same level.
 
 ### Explore every page again
 

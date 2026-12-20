@@ -77,8 +77,11 @@ export async function checkStrength(ctx: EngineContext, deps: StrengthDeps, test
             const s = renderWithAdapter(p.spec, "playwright", deps.render);
             return { testId: p.spec.testId, filename: s.filename, content: s.content, framework: "playwright" };
         });
+        const executor = deps.executor ?? ctx.executor ?? localExecutor;
         const runs = await runInLanes(scripts, proposals.map((p) => testAccountLane(p)), deps.workers, (batch) =>
-            (deps.executor ?? ctx.executor ?? localExecutor).execute("playwright", { scratchDir: deps.scratchDir, scripts: batch }, { run: deps.env }, { workers: Math.max(1, deps.workers), signal: ctx.signal }),
+            executor.execute("playwright", { scratchDir: deps.scratchDir, scripts: batch }, { run: deps.env }, { workers: Math.max(1, deps.workers), signal: ctx.signal }),
+            undefined,
+            executor.keepsLanes === true,
         );
         const passing = proposals.filter((_, i) => runs[i]?.status === "passed");
         const again = await scoreTests(ctx, deps, passing.map((p) => p.spec));

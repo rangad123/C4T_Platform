@@ -30,16 +30,6 @@ export function allAdapters(settings: ScannerSettings): ScannerAdapter[] {
 
 export const adapterOf = (adapters: readonly ScannerAdapter[], id: ScannerId): ScannerAdapter | undefined => adapters.find((a) => a.id === id);
 
-/**
- * The adapters that may consider running for this project, in run order, already filtered by the platform switch and the project's own
- * allow-list. Returns them whether or not they are installed; use `usableAdapters` for the ones that can actually run now.
- */
-export function adaptersForProject(settings: ScannerSettings, projectAllowed: readonly ScannerId[]): ScannerAdapter[] {
-    const all = allAdapters(settings);
-    const allowed = new Set(projectAllowed);
-    return SCANNER_IDS.filter((id) => settings.enabled.includes(id) && allowed.has(id)).map((id) => adapterOf(all, id)!).filter(Boolean);
-}
-
 export interface ScannerHealth {
     id: ScannerId;
     name: string;

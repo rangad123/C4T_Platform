@@ -24,7 +24,8 @@ import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 
 type Assert = Extract<Step, { action: "assert" }>;
 const role = (r: string, value: string) => ({ by: "role" as const, role: r, value, exact: true });
-const rule = (ref: string, description: string, expected = ""): KnowledgeRule => ({ ref, kind: "calculation" as KnowledgeRule["kind"], description, expected, explicitness: "explicit", status: "unverified", workflows: [] });
+// A plain rule (no relation) unless a kind is given: a calculation or invariant rule is exempt from row 229 (owner decision 41, r4-bshop-6).
+const rule = (ref: string, description: string, expected = "", kind: KnowledgeRule["kind"] = "constraint"): KnowledgeRule => ({ ref, kind, description, expected, explicitness: "explicit", status: "unverified", workflows: [] });
 const TOTAL_RULE = rule("R-9ce8c0e32a7d", "The cart total is the subtotal minus the discount plus shipping");
 const SHIPPING_RULE = rule("R-5ship", "Shipping costs $5.00 when the subtotal is below 50.00", "Shipping: $5.00");
 const ORDER_RULE = rule("R-order", "After placing an order the confirmation page names the new order");
@@ -118,6 +119,36 @@ describe("repairWeb: a test-fault triage on a computed value is kept (row 229, 1
         authoring.calls = 0;
         const c = check({ expected: "Discount applied", source: "R-9ce8c0e32a7d" });
         expect((await repair(ctxWith(testData), c, [TOTAL_RULE])).verdict).toBe("app_defect");
+        expect(authoring.calls).toBe(0);
+    });
+});
+
+describe("repairWeb: a check of a stated relation stays a possible app defect (owner decision 41, r4-bshop-6)", () => {
+    it("a calculation rule's check expects an amount its text does not give; triage test_data: an app defect, disputed, never repaired", async () => {
+        authoring.calls = 0;
+        const c = check({ expected: "$664.99", source: "expected:1" });
+        const events: Array<{ kind: string; data?: unknown }> = [];
+        const r = await repair(ctxWith(testData, events), c, [{ ...TOTAL_RULE, kind: "calculation" }]);
+        expect(r.verdict).toBe("app_defect");
+        expect(r.reason).toMatch(/a stated expectation is not met \(expected:1\), but the failure analysis reads the test as wrong \(test_data\)/);
+        expect(events.some((e) => e.kind === "computed_value_test_fault")).toBe(false);
+        expect(authoring.calls).toBe(0);
+    });
+
+    it("WEB-061: an invariant rule as the check's own source, $81.50 for the lines' subtotal; triage assertion: an app defect", async () => {
+        authoring.calls = 0;
+        const subtotal = rule("R-8fe83acd83b6", "The cart subtotal equals the line totals added up", "", "invariant");
+        const c = check({ expected: "$81.50", source: "R-8fe83acd83b6" });
+        const r = await repair(ctxWith({ ...testData, category: "assertion" }), c, [subtotal]);
+        expect(r.verdict).toBe("app_defect");
+        expect(authoring.calls).toBe(0);
+    });
+
+    it("a rule of another kind whose words state a relation the requirement readers know (sum of the line totals): an app defect", async () => {
+        authoring.calls = 0;
+        const sum = rule("R-sum", "The cart's subtotal is the sum of its line totals");
+        const c = check({ expected: "$81.50", source: "R-sum" });
+        expect((await repair(ctxWith(testData), c, [sum])).verdict).toBe("app_defect");
         expect(authoring.calls).toBe(0);
     });
 });

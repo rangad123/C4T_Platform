@@ -52,7 +52,22 @@ describe("a partly completed run says what was partial (MM-LIVE B14)", () => {
     it("names its tests without a clear result, never an empty reason", async () => {
         const { partialNote } = await import("../../../src/platform/runs/job-runner.js");
         // a11yB: 12 tests, 11 validated, 1 needs review, no stage error.
-        expect(partialNote({ testsNeedingReview: 1, testsFailedValidation: 0 }, 12)).toBe("Not every one of its 12 tests has a clear result: 1 needs review.");
-        expect(partialNote({ testsNeedingReview: 2, testsFailedValidation: 3 }, 9)).toBe("Not every one of its 9 tests has a clear result: 2 need review, 3 failed.");
+        expect(partialNote({ testsValidated: 11, testsNeedingReview: 1, testsFailedValidation: 0 }, 12)).toBe("Not every one of its 12 tests has a clear result: 1 needs review.");
+        expect(partialNote({ testsValidated: 4, testsNeedingReview: 2, testsFailedValidation: 3 }, 9)).toBe("Not every one of its 9 tests has a clear result: 2 need review, 3 failed.");
+    });
+
+    it("says a rule-based run that ran every check and found problems completed (owner decision 44)", async () => {
+        const { partialNote } = await import("../../../src/platform/runs/job-runner.js");
+        const { completedWithProblems } = await import("../../../src/platform/testing-agents/rule-based.js");
+        // A Security run: 6 checks, 5 passed, 1 found a problem (a fixed rule's fact).
+        const note = partialNote({ testsValidated: 5, testsNeedingReview: 1, testsFailedValidation: 0 }, 6, true);
+        expect(note).toBe("Every test ran and gave a result: 1 of 6 found a problem.");
+        expect(completedWithProblems({ status: "PARTIALLY_COMPLETED", error: note })).toBe(true);
+        // "Partly" stays for a check without a result: one that failed, or one that did not run.
+        expect(partialNote({ testsValidated: 4, testsNeedingReview: 1, testsFailedValidation: 1 }, 6, true)).toBe("Not every one of its 6 tests has a clear result: 1 needs review, 1 failed.");
+        expect(partialNote({ testsValidated: 4, testsNeedingReview: 1, testsFailedValidation: 0 }, 6, true)).toBe("Not every one of its 6 tests has a clear result: 1 needs review.");
+        // A run the AI judged keeps its words: its findings wait for a person's review.
+        expect(partialNote({ testsValidated: 5, testsNeedingReview: 1, testsFailedValidation: 0 }, 6)).toBe("Not every one of its 6 tests has a clear result: 1 needs review.");
+        expect(completedWithProblems({ status: "PARTIALLY_COMPLETED", error: "Not every one of its 6 tests has a clear result: 1 needs review." })).toBe(false);
     });
 });

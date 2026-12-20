@@ -31,7 +31,7 @@ import { blockSecretProblems, codeSecretProblems } from "../../engine/builder/in
 import { checkScript, describeErrors } from "../../engine/custom/guard.js";
 import { isHelperName, MAX_HELPER_BYTES } from "../../engine/custom/helpers.js";
 import { printStep } from "../../engine/dsl/printer.js";
-import { checkElement, ELEMENT_KINDS } from "../../engine/locators/index.js";
+import { checkElement } from "../../engine/locators/index.js";
 import { accessControlOf, actorOf } from "../auth/access.js";
 import { actorLabel, currentActor, permissionsOf, sideOf, type Actor } from "../auth/actor.js";
 import { visibleProjectsOf } from "../auth/project-scope.js";

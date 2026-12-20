@@ -387,7 +387,7 @@ export async function benchMain(argv: string[], deps: BenchDeps = {}): Promise<n
     const previous = previousCalibration(args.out);
 
     const startedAt = state?.startedAt ?? new Date().toISOString();
-    const dataDir = state?.dataDir ?? args.dataDir ?? path.join(REPO_ROOT, "eval/.data-bench", slugDate(startedAt).replace(/:/g, ""));
+    const dataDir = state?.dataDir ?? args.dataDir ?? path.join(REPO_ROOT, "eval/.data-bench", slugDate(startedAt));
     let stop: (() => Promise<void>) | undefined;
     const ac = new AbortController();
     deps.signal?.addEventListener("abort", () => ac.abort(), { once: true });
@@ -642,7 +642,7 @@ export const verifierOf = (platform: Platform, attempts: number, root = REPO_ROO
         for (const id of jobIds) {
             const job = platform.repo.getJob(id);
             // A bench trial verifies every candidate (V2, V3): the product's per-run budget would leave some waiting, unscored.
-            if (job) await verifyAfterJob(platform, job, { attempts, budget: BENCH_VERIFY_BUDGET, ...(findingTests ? { findingTests } : {}), ...(reset ? { reset } : {}), ...(llm ? { llm } : {}) });
+            if (job) await verifyAfterJob(platform, job, { inProcess: true, attempts, budget: BENCH_VERIFY_BUDGET, ...(findingTests ? { findingTests } : {}), ...(reset ? { reset } : {}), ...(llm ? { llm } : {}) });
         }
     } finally {
         meter?.finish();
@@ -681,7 +681,7 @@ export async function withRootCauses(platform: Platform, projectId: string, v: V
             for (const f of v.findings.filter((x) => groupOf(x) === key)) {
                 const r = await store.get(projectId, f.id);
                 const t = r?.testId ? platform.repo.getTest(r.testId) : undefined;
-                if (r) views.push(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta } : undefined));
+                if (r) views.push(fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason } : undefined));
             }
             if (!views.length) continue;
             const rc = await rootCause({ members: views, code, ...(llm ? { llm } : {}) }).catch(() => undefined);
@@ -877,9 +877,7 @@ export async function benchReportMain(argv: string[], deps: { log?: (line: strin
         try {
             const trials = targets.map((t) => {
                 const file = trialFile(t);
-                const parsed = BenchmarkSchema.safeParse((JSON.parse(fs.readFileSync(file, "utf8")) as { benchmark?: unknown }).benchmark);
-                if (!parsed.success) throw new Error(`${file} is not a benchmark result: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`);
-                return { name: path.relative(process.cwd(), file) || file, benchmark: parsed.data };
+                return { name: path.relative(process.cwd(), file) || file, benchmark: readResult(file) };
             });
             log(verificationMarkdown(trials));
             return 0;
@@ -897,13 +895,11 @@ export async function benchReportMain(argv: string[], deps: { log?: (line: strin
         const trials: Array<{ name: string; observed: ReturnType<typeof observedOf>; notes?: string[] }> = [];
         for (const t of targets) {
             const file = trialFile(t);
-            const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { benchmark?: unknown };
-            const parsed = BenchmarkSchema.safeParse(raw.benchmark);
-            if (!parsed.success) throw new Error(`${file} is not a benchmark result: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`);
-            const problem = trialProblem(parsed.data);
+            const data = readResult(file);
+            const problem = trialProblem(data);
             if (problem) throw new Error(`${file}: ${problem}`);
-            const l = labels ? withLabels(parsed.data, labels) : undefined;
-            const b: Benchmark = l ? l.benchmark : parsed.data;
+            const l = labels ? withLabels(data, labels) : undefined;
+            const b: Benchmark = l ? l.benchmark : data;
             trials.push({ name: path.relative(process.cwd(), file) || file, observed: observedOf(b), ...(l?.notes.length ? { notes: l.notes } : {}) });
         }
         log(observedMarkdown(trials));

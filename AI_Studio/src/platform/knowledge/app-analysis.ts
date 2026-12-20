@@ -441,7 +441,8 @@ export class AppAnalysis {
             if (fresh.source.status === "failed") {
                 const error = fresh.source.error ?? "It could not be read.";
                 failed.push({ kind: u.kind, ref: u.ref, error });
-                const stays = last ? { ...last, source: { ...last.source, status: "failed" as const, error } } : fresh;
+                // Read in part (rules.ts): what the parts that were read state, and what the last reading knew of the rest.
+                const stays = fresh.read?.length ? withRestOf(fresh, last) : last ? { ...last, source: { ...last.source, status: "failed" as const, error } } : fresh;
                 processed.push({ unit: u, fragment: stays });
                 return stays;
             }
@@ -541,6 +542,25 @@ function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
     });
 }
 
+/**
+ * A source read in part (some of its parts failed): its fresh fragment, plus the last reading's rules from documents this reading did
+ * not read in full (Rule.anchor.text is not in `read`) and its other items not found again, so a failed part does not mark those rules
+ * as having lost their evidence. Read again in full, the source replaces all of it.
+ */
+function withRestOf(fresh: ModelFragment, last: ModelFragment | undefined): ModelFragment {
+    if (!last) return fresh;
+    const read = new Set(fresh.read);
+    const rest = <T extends { evidence: { ref: string }[] }>(f: T[], l: T[]) => {
+        const have = new Set(f.map((x) => x.evidence[0]?.ref));
+        return [...f, ...l.filter((x) => !have.has(x.evidence[0]?.ref))];
+    };
+    return {
+        ...fresh,
+        rules: [...fresh.rules, ...last.rules.filter((r) => !(r.anchor && read.has(r.anchor.text)) && !fresh.rules.some((x) => x.ref === r.ref))],
+        model: { ...fresh.model, workflows: rest(fresh.model.workflows, last.model.workflows), roles: rest(fresh.model.roles, last.model.roles), transitions: rest(fresh.model.transitions, last.model.transitions), entities: rest(fresh.model.entities, last.model.entities) },
+    };
+}
+
 function failedFragment(kind: SourceKind, ref: string, error: string, now: string): ModelFragment {
     return { source: { kind, ref: ref.slice(0, 500), fingerprint: "", status: "failed", error: error.slice(0, 500), processedAt: now }, model: emptyModel(), rules: [], notes: [] };
 }
@@ -573,15 +593,13 @@ export const PERSON_ORIGINS: ReadonlySet<string> = new Set(["manual", "recorded"
 /** Largest OpenAPI document fetched for an analysis, and how long the fetch may take. */
 export const OPENAPI_LIMITS = { bytes: 2 * 1024 * 1024, timeoutMs: 30_000 };
 
-/** The project's OpenAPI document through the guarded fetch (no redirects, public addresses only when the install blocks private ones). */
-export async function fetchOpenApiText(url: string, fetchImpl: typeof fetch = guardedFetch, signal?: AbortSignal): Promise<string> {
-    return ((await fetchOpenApi(url, fetchImpl, signal)) as { text: string }).text;
-}
-
 /** One read of the OpenAPI document: its text and the validators that may be kept, or "not modified" when `validators` were sent and still hold. */
 export type OpenApiRead = { text: string; validators: HttpValidators | null } | { notModified: true };
 
-/** fetchOpenApiText as a conditional GET (http-reuse.ts): no cookies, no authorization, the same request headers every time. */
+/**
+ * The project's OpenAPI document through the guarded fetch (no redirects, public addresses only when the install blocks private ones), as a
+ * conditional GET (http-reuse.ts): no cookies, no authorization, the same request headers every time.
+ */
 export async function fetchOpenApi(url: string, fetchImpl: typeof fetch = guardedFetch, signal?: AbortSignal, validators?: HttpValidators | null): Promise<OpenApiRead> {
     const ask = conditionalHeaders(validators);
     const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(OPENAPI_LIMITS.timeoutMs)]) : AbortSignal.timeout(OPENAPI_LIMITS.timeoutMs), headers: { accept: "application/json, application/yaml, text/yaml, */*", ...ask } });
@@ -653,7 +671,11 @@ export async function gatherAnalysisInputs(p: Pick<Platform, "db" | "sql" | "rep
     const requirements = (await new RequirementStore(p.sql).list(projectId)).filter((r) => r.status !== "retired");
     // Only tests a person wrote, recorded or imported state what is expected. What the AI or an exploration wrote reflects what the
     // application did (or a guess), so it is not read at all: reading it would feed generated tests back as stated behaviour.
-    const generatedCases = new Set(p.db.all<{ id: string }>("SELECT manual_case_id AS id FROM requirement_links WHERE project_id = ? AND origin = 'generated' AND manual_case_id IS NOT NULL", projectId).map((r) => r.id));
+    // By who wrote the case (it stays 'ai' when its requirement is deleted, the link removed or the project restored); a generated link
+    // counts too, for cases written before cases had an origin.
+    const generatedCases = new Set(
+        p.db.all<{ id: string }>("SELECT id FROM manual_cases WHERE project_id = ? AND origin = 'ai' UNION SELECT manual_case_id AS id FROM requirement_links WHERE project_id = ? AND origin = 'generated' AND manual_case_id IS NOT NULL", projectId, projectId).map((r) => r.id),
+    );
     const cases = new ManualCaseStore(p.db).listCases(projectId).filter((c) => !generatedCases.has(c.id));
     // The AI's scripts are recognised by authorship, not by their origin field (an AI script for a written case is saved as imported or
     // manual): a test any version of which the AI wrote, or one a generation job made, is not a person's.

@@ -6,6 +6,7 @@ import { getGenerator, renderScript } from "../generators/index.js";
 import type { Framework } from "../generators/types.js";
 import { runMobileScripts } from "../validation/mobile-runner.js";
 import { runScripts, type ScriptRun } from "../validation/runner.js";
+import { infrastructureRuns } from "./plugin.js";
 import type { AdapterDescription, AdapterTraits, ExecutionBatch, ExecutionEnv, ExecutionOptions, FrameworkAdapter, GeneratedScript, RenderContext, RunnerNeeds } from "./types.js";
 import type { TestKind, TestSpec } from "../spec/schema.js";
 
@@ -47,7 +48,7 @@ const runPlaywright = (batch: ExecutionBatch, env: ExecutionEnv, opts: Execution
 const runTaqwright = async (batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> =>
     env.mobile
         ? runMobileScripts(batch.scratchDir, batch.scripts, env.mobile.credentials || !env.run?.credentials ? env.mobile : { ...env.mobile, credentials: { username: env.run.credentials.username, password: env.run.credentials.password } }, { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), signal: opts.signal, ...(opts.testTimeoutMs !== undefined ? { testTimeoutMs: opts.testTimeoutMs } : {}) })
-        : batch.scripts.map((s): ScriptRun => ({ testId: s.testId, status: "error", durationMs: 0, error: "No Android device is set up for this run.", failedStepIndex: -1, steps: [], artifacts: [], responses: [] }));
+        : infrastructureRuns(batch.scripts, "No Android device is set up for this run.");
 
 export const playwrightAdapter: FrameworkAdapter = new GeneratorAdapter(
     "playwright",

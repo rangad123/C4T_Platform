@@ -20,7 +20,7 @@ RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund \
 COPY scripts/chromium-starts.mjs ./scripts/chromium-starts.mjs
 RUN node scripts/chromium-starts.mjs
 
-COPY tsconfig.json vitest.config.ts ./
+COPY tsconfig.json ./
 COPY src ./src
 COPY web ./web
 COPY scripts ./scripts

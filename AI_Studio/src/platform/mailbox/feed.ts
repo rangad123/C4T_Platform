@@ -15,3 +15,15 @@ export function mailSourceFor(store: SessionStore, projectId: string, o: ImapOpt
     if (box.kind === "imap") return imapSource(box.imap, o);
     return async ({ to, since }) => store.newestInbound(projectId, to, since - INBOUND_CLOCK_ALLOWANCE_MS);
 }
+
+/**
+ * The address the AI test writer signs up with: the IMAP user name, when it is an email address, with a `+{{unique}}` tag (most mail
+ * services deliver plus-addresses to the same mailbox). Undefined for a forwarding address: the platform does not know which addresses
+ * your mail service forwards.
+ */
+export function mailboxAddressFor(store: SessionStore, projectId: string): string | undefined {
+    const box = store.mailbox(projectId);
+    if (box?.kind !== "imap") return undefined;
+    const m = /^([^@\s+]+)(?:\+[^@\s]*)?@([^@\s]+\.[^@\s]+)$/.exec(box.imap.user.trim());
+    return m ? `${m[1]}+{{unique}}@${m[2]}` : undefined;
+}

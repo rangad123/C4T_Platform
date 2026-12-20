@@ -1,7 +1,7 @@
 /** Which tests and which other blocks use which block: computed from the specs and the blocks, never typed in by hand. */
 import type { TestSpec } from "../spec/schema.js";
-import { BlockError, blockCounts, expandBlocks, isUseBlock } from "./expand.js";
-import { blockUses, MAX_ARG_LENGTH, MAX_BLOCK_DEPTH, MAX_EXPANDED_STEPS, type BlockDef, type BlockIndex } from "./model.js";
+import { BlockError, blockCounts, blockNames, expandBlocks, isUseBlock } from "./expand.js";
+import { indexBlocks, MAX_ARG_LENGTH, MAX_BLOCK_DEPTH, MAX_EXPANDED_STEPS, type BlockDef, type BlockIndex } from "./model.js";
 
 export interface BlockUsageTest {
     id: string;
@@ -26,7 +26,7 @@ export function blockClosure(names: Iterable<string>, index: BlockIndex): Set<st
         if (seen.has(n)) continue;
         seen.add(n);
         const def = index.get(n);
-        if (def) for (const next of blockUses(def.steps)) stack.push(next);
+        if (def) for (const next of blockNames(def)) stack.push(next);
     }
     return seen;
 }
@@ -34,14 +34,14 @@ export function blockClosure(names: Iterable<string>, index: BlockIndex): Set<st
 /** Block name -> its users. Names nothing uses are absent. */
 export function scanBlockUsage(tests: BlockUsageTest[], blocks: Iterable<BlockDef>): Map<string, BlockUsage> {
     const defs = [...blocks];
-    const index = new Map(defs.map((b) => [b.name, b]));
+    const index = indexBlocks(defs);
     const out = new Map<string, BlockUsage>();
     const entry = (name: string): BlockUsage => {
         let e = out.get(name);
         if (!e) out.set(name, (e = { tests: [], blocks: [] }));
         return e;
     };
-    for (const b of defs) for (const used of blockUses(b.steps)) if (used !== b.name) entry(used).blocks.push(b.name);
+    for (const b of defs) for (const used of blockNames(b)) if (used !== b.name) entry(used).blocks.push(b.name);
     for (const t of tests) {
         const direct = blockCounts(t.spec);
         if (!direct.size) continue;
@@ -126,7 +126,7 @@ export function blockGraphProblems(index: BlockIndex): string[] {
         state.set(name, "open");
         path.push(name);
         let deepest = 0;
-        for (const next of blockUses(def.steps)) deepest = Math.max(deepest, visit(next));
+        for (const next of blockNames(def)) deepest = Math.max(deepest, visit(next));
         path.pop();
         state.set(name, "done");
         depth.set(name, deepest + 1);

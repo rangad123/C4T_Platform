@@ -15,6 +15,7 @@ export const MAX_PATH_LENGTH = 300;
 
 const BUILTINS = new Set(builtinModules);
 const TEST_FILE = /\.(spec|test)\.(ts|js)$/;
+const HELPER_IMPORT = /^\.\/helpers\/([^/]+?)(?:\.ts|\.js)?$/;
 
 /** A path as listed by git (forward slashes, relative). False when it cannot be a path inside the repository. */
 export function isSafeRepoPath(p: string): boolean {
@@ -110,9 +111,9 @@ export function scanTestFile(content: string, fileName: string): FileScan {
         ts.forEachChild(node, visit);
     };
     visit(sf);
-    const helpers = [...new Set(imports.map((i) => /^\.\/helpers\/([^/]+?)(?:\.ts|\.js)?$/.exec(i)?.[1]).filter((n): n is string => !!n))];
-    const base = path.posix.basename(fileName).replace(/\.(spec|test)\.(ts|js)$/, "");
-    const raw = firstDescribe ?? firstTest ?? base.replace(/[-_.]+/g, " ").trim() ?? base;
+    const helpers = [...new Set(imports.map((i) => HELPER_IMPORT.exec(i)?.[1]).filter((n): n is string => !!n))];
+    const base = path.posix.basename(fileName).replace(TEST_FILE, "");
+    const raw = firstDescribe ?? firstTest ?? base.replace(/[-_.]+/g, " ").trim();
     return { title: cleanTitle(raw || base), tests, imports, helpers };
 }
 
@@ -136,7 +137,7 @@ export function importProblems(scan: FileScan, existingHelpers: ReadonlySet<stri
     };
     for (const spec of scan.imports) {
         if (spec === "@playwright/test" || spec === "@axe-core/playwright" || spec.startsWith("node:") || BUILTINS.has(spec) || !spec) continue; // Node built-ins are the guard's to explain
-        const helper = /^\.\/helpers\/([^/]+?)(?:\.ts|\.js)?$/.exec(spec);
+        const helper = HELPER_IMPORT.exec(spec);
         if (helper) {
             if (!existingHelpers.has(helper[1]!)) add(`These files use a helper named ${helper[1]} that doesn't exist yet. Add it under Helpers first.`);
             continue;

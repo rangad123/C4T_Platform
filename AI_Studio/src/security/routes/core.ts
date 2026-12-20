@@ -124,7 +124,7 @@ const nullableText = (max: number, what: string) =>
         .optional()
         .transform((v) => (v ? v : v === undefined ? undefined : null));
 
-/** Round 20 (SIGN): the saved sign-in an assessment loads ("main" or a test account's name; never a password), and sensitive workflows. */
+/** The saved sign-in an assessment loads ("main" or a test account's name; never a password), and sensitive workflows. */
 const SignInAccount = z.string().trim().regex(ACCOUNT_NAME, "Choose “main” (the project's own sign-in) or the name of a test account.").nullable();
 const SensitiveWorkflowBody = z
     .object({
@@ -249,7 +249,7 @@ const FIELD_WORDS: Record<keyof ApplicationPatch, string> = {
 
 export function registerSecurityCoreRoutes(ctx: SecurityRouteCtx): void {
     const { app, store, settings } = ctx;
-    // Round 52: on a platform that runs tests only on runners, nothing is sent from the platform: a private or local address is the runner's to
+    // On a platform that runs tests only on runners, nothing is sent from the platform: a private or local address is the runner's to
     // allow (its owner's switch, checked when an assessment starts and again on the runner), so it is accepted here. Cloud metadata never is.
     const allowPrivate = settings.allowPrivateTargets || runnersOnly(ctx.p.config);
     const params = (req: { params: unknown }) => req.params as Record<string, string>;
@@ -273,7 +273,7 @@ export function registerSecurityCoreRoutes(ctx: SecurityRouteCtx): void {
         }
     };
 
-    /** Round 20 (SIGN): a named sign-in must be the project's own, one of its test accounts, or one with a saved sign-in. */
+    /** A named sign-in must be the project's own, one of its test accounts, or one with a saved sign-in. */
     const assertAccount = (projectId: string, account: string | null | undefined) => {
         if (!account) return;
         const saved = ctx.p.db.get("SELECT 1 AS x FROM saved_sessions WHERE project_id = ? AND account = ?", projectId, account) !== undefined;

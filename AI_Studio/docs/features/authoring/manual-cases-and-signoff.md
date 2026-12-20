@@ -13,8 +13,8 @@ Every project has a **Releases** tab.
   "3 of 14 manual checks left, automated tests ready". With no release it explains what a release is.
 * **Manual cases** (button on the tab) is where you write the checks: title, area, priority (critical, high, medium, low), steps
   (what to do, what should happen, up to 30), an optional requirement and optional related automated tests. Add, edit, delete,
-  **Import** (the test case workbook, .xlsx, or a JSON file) and **Export** (JSON). CSV was removed on 2026-11-20 (owner decision):
-  the workbook replaced it.
+  **Import** (the test case workbook, .xlsx, or a JSON file) and **Export** (JSON). There is no CSV:
+  the workbook covers it.
 * **A release page** shows, top to bottom:
   1. the sentence "Release 2.4: 3 of 14 manual checks left, automated tests ready";
   2. **Automated tests**: the run ribbon, the verdict (Ready, Needs attention, Blocked, Unknown) with the same reasons the

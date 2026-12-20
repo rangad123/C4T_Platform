@@ -3,6 +3,7 @@ import type { Page } from "playwright";
 import { describe, expect, it } from "vitest";
 import { documentedApiModels, isDocumentationPath, looksLikeDocumentation } from "../../../src/engine/discovery/docs.js";
 import { NetworkInterceptor, normalizeApiPath, redactQuery } from "../../../src/engine/discovery/network.js";
+import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
 
 /** Just enough of a Playwright request/response pair for the interceptor. */
 function exchange(o: { url: string; method?: string; type?: string; status?: number; body?: unknown; sent?: string; headers?: Record<string, string> }) {
@@ -11,6 +12,7 @@ function exchange(o: { url: string; method?: string; type?: string; status?: num
         method: () => o.method ?? "GET",
         resourceType: () => o.type ?? "fetch",
         headers: () => o.headers ?? {},
+        allHeaders: async () => o.headers ?? {},
         postData: () => o.sent ?? null,
     };
     const response = {
@@ -102,5 +104,77 @@ describe("documentation pages", () => {
             ["GET", "/api/feed", "/api/feed?page=2", [], "The feed"],
         ]);
         expect(models[2]!.queryParams).toEqual(["page"]);
+    });
+});
+
+describe("GraphQL and hash-routed apps", () => {
+    const gql = (operationName: string | undefined, query: string) => ({ url: "http://h.test/graphql", method: "POST", body: { data: {} }, sent: JSON.stringify({ ...(operationName ? { operationName } : {}), query, variables: {} }) });
+
+    it("each GraphQL operation is an endpoint of its own; only queries are made with data changes off", async () => {
+        const net = await watch("http://h.test/shop", [
+            gql("Products", "query Products { products { id } }"),
+            gql("Order", "query Order($id: ID!) { order(id: $id) { total } }"),
+            gql("PlaceOrder", "mutation PlaceOrder($cart: ID!) { placeOrder(cart: $cart) { id } }"),
+            gql(undefined, "{ viewer { name } }"),
+        ]);
+        const eps = net.getDiscoveredEndpoints();
+        expect(eps.map((e) => [e.method, e.path, e.graphql])).toEqual([
+            ["POST", "/graphql", { operation: "Products", kind: "query" }],
+            ["POST", "/graphql", { operation: "Order", kind: "query" }],
+            ["POST", "/graphql", { operation: "PlaceOrder", kind: "mutation" }],
+            ["POST", "/graphql", { operation: "viewer", kind: "query" }],
+        ]);
+        expect((eps[2]!.sampleRequestBody as { query: string }).query).toContain("mutation PlaceOrder");
+        const off = generateApiSpecs(eps, { allowMutating: false, maxPerEndpoint: 6 });
+        expect(off.skippedMutating).toBe(1);
+        const titled = off.specs.map((t) => t.title);
+        expect(titled.some((t) => t.startsWith("POST /graphql Products:"))).toBe(true);
+        expect(titled.some((t) => t.includes("PlaceOrder"))).toBe(false);
+    });
+
+    it("a document that holds a mutation anywhere is not taken as a read", async () => {
+        const net = await watch("http://h.test/shop", [gql("Products", "query Products { products { id } } mutation Wipe { wipe }")]);
+        expect(net.getDiscoveredEndpoints()[0]!.graphql).toEqual({ operation: "Products", kind: "mutation" });
+    });
+
+    it("a search sent as {query: ...} is not GraphQL", async () => {
+        const net = await watch("http://h.test/shop", [
+            { url: "http://h.test/api/search", method: "POST", body: [], sent: JSON.stringify({ query: "shoes" }) },
+            { url: "http://h.test/api/search?query=hats", body: [] },
+        ]);
+        expect(net.getDiscoveredEndpoints().map((e) => [e.method, e.path, e.graphql])).toEqual([
+            ["POST", "/api/search", undefined],
+            ["GET", "/api/search", undefined],
+        ]);
+    });
+
+    it("each view of a hash-routed app lists only the calls made on it", async () => {
+        const page = new EventEmitter();
+        const net = new NetworkInterceptor();
+        net.attach(page as unknown as Page);
+        for (const [route, api] of [["#/inbox", "/api/messages"], ["#/billing", "/api/invoices"], ["#/team", "/api/members"]] as const) {
+            net.setCurrentPage(`http://h.test/app/${route}`);
+            page.emit("response", exchange({ url: `http://h.test${api}`, body: [] }).response);
+            await new Promise((r) => setTimeout(r, 0));
+        }
+        expect(net.getDiscoveredEndpoints().map((e) => [e.path, e.usedIn])).toEqual([
+            ["/api/messages", ["/app/#/inbox"]],
+            ["/api/invoices", ["/app/#/billing"]],
+            ["/api/members", ["/app/#/team"]],
+        ]);
+    });
+
+    it("a call answered after the crawl moved on belongs to the page that made it", async () => {
+        const page = new EventEmitter();
+        const net = new NetworkInterceptor();
+        net.attach(page as unknown as Page);
+        net.setCurrentPage("http://h.test/orders");
+        let answer!: (v: unknown) => void;
+        const slow = exchange({ url: "http://h.test/api/orders", body: [] }).response;
+        page.emit("response", { ...slow, json: () => new Promise((r) => (answer = r)) });
+        net.setCurrentPage("http://h.test/team");
+        answer([]);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(net.getDiscoveredEndpoints()[0]!.usedIn).toEqual(["/orders"]);
     });
 });

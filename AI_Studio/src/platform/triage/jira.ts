@@ -5,7 +5,7 @@
  */
 import { HttpError } from "../http/http-error.js";
 import type { Block, IssueDraft } from "../issues/content.js";
-import { TrackerError } from "../issues/http.js";
+import { TrackerError, trackerUpstream } from "../issues/http.js";
 import { JiraProvider } from "../issues/jira.js";
 import type { IntegrationStore } from "../issues/store.js";
 import type { Sql } from "../db/sql.js";
@@ -41,12 +41,6 @@ export function jiraFor(store: IntegrationStore, projectId: string): JiraProvide
     return provider;
 }
 
-/** Upstream failures are 502 with Jira's plain sentence, as for issues filed from a test (issues/routes.ts). */
-const upstream = (e: unknown): never => {
-    if (e instanceof TrackerError) throw new HttpError(502, e.message, { code: e.code, upstreamStatus: e.upstreamStatus });
-    throw e;
-};
-
 export function bugDraft(bug: TriageBugForJira, bugUrl: string): IssueDraft {
     const blocks: Block[] = [{ t: "paragraph", text: bug.description?.trim() || "No description was given." }];
     const steps = (bug.steps ?? "")
@@ -77,14 +71,14 @@ async function save(sql: Sql, bug: TriageBugForJira, jira: { key: string; url: s
 
 export async function createInJira(sql: Sql, jira: JiraProvider, bug: TriageBugForJira, bugUrl: string, actorId: string | null): Promise<void> {
     if (bug.jira_key) throw new HttpError(409, `This bug is already in Jira as ${bug.jira_key}.`);
-    const made = await jira.createIssue(bugDraft(bug, bugUrl)).catch(upstream);
+    const made = await jira.createIssue(bugDraft(bug, bugUrl)).catch(trackerUpstream);
     // A new issue's status is whatever the Jira project starts with; the next refresh reads it.
     await save(sql, bug, { key: made.externalId, url: made.url, status: null }, "Created in Jira", actorId);
 }
 
 export async function linkToJira(sql: Sql, jira: JiraProvider, bug: TriageBugForJira, key: string, actorId: string | null): Promise<void> {
     // The key must exist in Jira: reading its status proves it.
-    const found = await jira.issueStatus(key).catch(upstream);
+    const found = await jira.issueStatus(key).catch(trackerUpstream);
     await save(sql, bug, { key, url: found.url, status: found.status }, "Linked to Jira", actorId);
 }
 

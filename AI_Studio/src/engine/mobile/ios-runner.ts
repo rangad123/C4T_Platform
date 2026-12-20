@@ -45,6 +45,8 @@ export interface IosRunEnv {
     platform?: NodeJS.Platform;
     /** Progress messages (a first simulator boot can take minutes). */
     log?: (message: string) => void;
+    /** The project's test account (frameworks/ios.ts takes it from the run). Goes to the child's environment only, never into a script. */
+    credentials?: { username: string; password: string };
 }
 
 export interface IosRunOptions {
@@ -52,8 +54,6 @@ export interface IosRunOptions {
     signal?: AbortSignal;
     /** Per-test time limit in ms (project setting); unset = 180 s. */
     testTimeoutMs?: number;
-    /** How long to wait for a simulator to finish booting (default 5 minutes). */
-    bootTimeoutMs?: number;
 }
 
 /** Test seam: a node script that stands in for `xcrun` (it receives the arguments after `xcrun`). */
@@ -106,7 +106,7 @@ const why = (r: { stderr: string; stdout: string }): string => (r.stderr || r.st
  * Find the simulator to use and make sure it is running. Throws an Error with a plain sentence when that is not possible.
  * Boots only a simulator that is shut down; shuts down (in `stop`) only one it booted, by the udid it recorded.
  */
-export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, opts: { signal?: AbortSignal; bootTimeoutMs?: number; log?: (m: string) => void; onBoot?: (udid: string) => Promise<void> } = {}): Promise<SimulatorHandle> {
+export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, opts: { signal?: AbortSignal; log?: (m: string) => void; onBoot?: (udid: string) => Promise<void> } = {}): Promise<SimulatorHandle> {
     const log = opts.log ?? (() => undefined);
     const listed = await xcrun(["simctl", "list", "devices", "-j"], 30_000);
     if (!listed.ok) throw new Error(`Xcode's simulator tool did not answer (${why(listed) || "xcrun simctl failed"}). Check that Xcode is installed and its license accepted.`);
@@ -138,8 +138,7 @@ export async function ensureSimulator(wanted: string | undefined, xcrun: Xcrun, 
     const shutdown = async () => void (await xcrun(["simctl", "shutdown", sim.udid], 60_000));
     try {
         if (opts.signal?.aborted) throw new Error("Job cancelled");
-        const deadline = opts.bootTimeoutMs ?? 5 * 60_000;
-        const ready = await xcrun(["simctl", "bootstatus", sim.udid], deadline);
+        const ready = await xcrun(["simctl", "bootstatus", sim.udid], 5 * 60_000);
         if (!ready.ok) throw new Error(`The simulator ${sim.name} did not finish starting (${why(ready) || "it took too long"}).`);
         if (opts.signal?.aborted) throw new Error("Job cancelled");
         log(`Simulator ready (${sim.name})`);
@@ -196,7 +195,7 @@ export async function runIosScripts(scratchDir: string, scripts: ScriptInput[], 
             try {
                 // A simulator this run boots is written down at once: if the run is killed (cancel, time limit), the agent shuts it down (shutdownLeftSimulator).
                 const onBoot = env.keepSimulator ? undefined : (udid: string) => fs.writeFile(path.join(scratchDir, BOOTED_SIMULATOR_FILE), udid);
-                handle = await ensureSimulator(wanted, env.xcrun ?? defaultXcrun(source), { signal: opts.signal, ...(opts.bootTimeoutMs !== undefined ? { bootTimeoutMs: opts.bootTimeoutMs } : {}), log: env.log, ...(onBoot ? { onBoot } : {}) });
+                handle = await ensureSimulator(wanted, env.xcrun ?? defaultXcrun(source), { signal: opts.signal, log: env.log, ...(onBoot ? { onBoot } : {}) });
             } catch (e) {
                 if (opts.signal?.aborted) throw e;
                 return failAll(scripts, e instanceof Error ? e.message : String(e));
@@ -226,6 +225,7 @@ async function execute(scratchDir: string, scripts: ScriptInput[], env: IosRunEn
             ...(env.target.iosBundleId ? { bundleId: env.target.iosBundleId } : {}),
             port: await freePort(),
             testTimeoutMs: opts.testTimeoutMs !== undefined ? opts.testTimeoutMs : Math.min(opts.timeoutMs ?? DEFAULT_IOS_TEST_TIMEOUT_MS, DEFAULT_IOS_TEST_TIMEOUT_MS),
+            credentials: env.credentials,
         }),
     };
     return runTaqwrightCli({ runDir, childEnv, cliPath: env.cliPath, scripts, timeoutMs: opts.timeoutMs, testTimeoutMs: opts.testTimeoutMs, signal: opts.signal });

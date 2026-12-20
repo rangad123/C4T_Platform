@@ -1,6 +1,6 @@
 /**
  * The COMPLETE runner download, platform side: a zip that already holds its own Node.js and every pinned package for one system and
- * processor, so the first start downloads nothing (see docs/features/runners/runner-complete-kit.md). Since round 45 it is not a choice: the one
+ * processor, so the first start downloads nothing (see docs/features/runners/runner-complete-kit.md). It is not a choice: the one
  * download of a system (runner-kit/routes.ts) is built this way, with the installer inside, whenever this server has built it.
  *
  * `npm run build:runner -- --complete` writes dist/runner-complete/<target>/: pack.bin (every file already compressed, one after another)
@@ -21,7 +21,7 @@ import { z } from "zod";
 import { REPO_ROOT } from "../../config.js";
 import type { InstallerPart } from "./installer.js";
 import { linuxScript } from "./linux-script.js";
-import { KIT_SLUG, kitCredentialFile, type Bundle } from "./kit.js";
+import { KIT_SLUG, kitCredentialFile, REQUIRED_FILES, sha256, type Bundle } from "./kit.js";
 import { readme, START_CMD, START_COMMAND, START_SH, withLineEnding } from "./scripts.js";
 import { CHECK_FILES } from "./check-scripts.js";
 
@@ -96,8 +96,6 @@ const CompleteManifest = z.object({
 export type CompleteManifest = z.infer<typeof CompleteManifest>;
 
 export type CompleteBuild = { ok: true; target: CompleteTarget; manifest: CompleteManifest; packPath: string } | { ok: false; target: CompleteTarget; reason: string };
-
-const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 
 /** Checking a 60 MB pack takes a moment; a pack is checked again only when its file changes (size or time). */
 const verified = new Map<string, string>();
@@ -218,15 +216,15 @@ export interface BuildCompleteInput {
     installer?: Extract<InstallerPart, { ok: true }>;
     /**
      * How the download is laid out. "folder": one folder with the start scripts, the check and a README (today's zip). "linux": one sh
-     * script with the kit as a gzip tar at its end (linux-script.ts, round 50). "mac-pkg" (round 55): the part of the Mac package
+     * script with the kit as a gzip tar at its end (linux-script.ts). "mac-pkg": the part of the Mac package
      * that is the same for everyone, a zip of the app and `kit/` WITHOUT runner.json and runner.enroll (mac-pkg.ts adds those
      * beside it, per download; needs `installer`).
      */
     layout?: "folder" | "mac-pkg" | "linux";
-    /** Left out: the runner uses the computer's own name (round 45). */
+    /** Left out: the runner uses the computer's own name. */
     runnerName?: string;
     platformUrl: string;
-    /** The single-use enrollment code (aite_...), written as runner.enroll; every download carries one (round 39). See kit.ts kitCredentialFile. */
+    /** The single-use enrollment code (aite_...), written as runner.enroll; every download carries one. See kit.ts kitCredentialFile. */
     enrollCode?: string;
     /** The signed-update sequence of this server's runner files (runner-update.ts downloadSequence): a fresh download refuses older signed updates. */
     updateSequence?: number;
@@ -263,7 +261,7 @@ export function buildCompleteZip(i: BuildCompleteInput): { stream: Readable; byt
     // The runtime and the packages, straight from the pack.
     if (manifest) for (const f of manifest.files) push(prefix + f.path, { mode: f.mode, crc: f.crc, size: f.size, csize: f.csize, packOffset: f.offset });
     // The runner programs: exactly the prebuilt bytes.
-    for (const name of ["runner.mjs", "task-child.mjs", "record-child.mjs", "package.json", "LICENSES.txt"]) small(prefix + name, i.bundle.files.get(name)!);
+    for (const name of REQUIRED_FILES) small(prefix + name, i.bundle.files.get(name)!);
     // The lock file goes in every layout: the kit version counts it, so a download without it fails the runner's own file check
     // ("Runner files do not match this download") although nothing is damaged. A complete download never runs npm with it.
     const lock = i.bundle.files.get("package-lock.json");

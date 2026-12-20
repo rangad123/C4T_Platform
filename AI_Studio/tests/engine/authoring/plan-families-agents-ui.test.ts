@@ -224,7 +224,7 @@ describe("the explore form of a Test Case Generation project (P4.3)", () => {
 
     it("with other agents chosen as well, says they come back later (Q6)", async () => {
         await page.goto(`${BASE}/#/new?project=${ids.tcgPlus}`);
-        await pwExpect(page.getByTestId("explore-agents")).toHaveText("The Test Case Generation Agent writes this project’s test cases. The Accessibility Testing Agent and Security Testing Agent come back in a later update.");
+        await pwExpect(page.getByTestId("explore-agents")).toHaveText("The Test Case Generation Agent writes this project’s test cases. The Accessibility Testing Agent and Security Testing Agent each run on their own, from the Workspace.");
     });
 
     it("an Accessibility-only project's form still names its agent", async () => {

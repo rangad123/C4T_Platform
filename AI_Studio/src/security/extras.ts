@@ -1,5 +1,5 @@
 /**
- * Round 20 (SIGN): what an application keeps beyond CORE's columns, in two tables of their own (migration slot 33):
+ * What an application keeps beyond CORE's columns, in two tables of their own (migration slot 33):
  *
  *   security_application_extras   the saved sign-in the assessment loads (an account name, never a value) and the sensitive workflows
  *   security_api_documents        the uploaded API document (OpenAPI / Swagger text, at most 2 MB) and its summary

@@ -28,6 +28,7 @@ import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
 import type { Config } from "../../config.js";
 import type { LlmProviderId, Usage } from "./provider.js";
 import type { ModelV3 } from "./resilience.js";
+import { switchSetting } from "./without-ai.js";
 
 type CallOptions = Parameters<ModelV3["doGenerate"]>[0];
 type PromptMessage = CallOptions["prompt"][number];
@@ -90,11 +91,6 @@ export function describeCacheStyle(style: CacheStyle): string {
 
 // ── the switch ───────────────────────────────────────────────────────────────
 
-/** `LLM_PROMPT_CACHE` from the environment: on unless it says off. */
-export function envPromptCache(value: string | undefined): boolean {
-    return !/^\s*(false|off|0|no)\s*$/i.test(value ?? "");
-}
-
 /**
  * Where the Settings value comes from. The platform installs it (platform/prompt-cache-store.ts); `undefined` means nobody set it in
  * the app, and LLM_PROMPT_CACHE is used.
@@ -106,15 +102,7 @@ export function setPromptCacheSource(fn: (() => boolean | undefined) | undefined
 
 /** Whether caching markers are sent now, and where that comes from. */
 export function promptCacheSetting(cfg: Pick<Config, "LLM_PROMPT_CACHE">): { enabled: boolean; source: "app" | "environment" | "default" } {
-    let fromApp: boolean | undefined;
-    try {
-        fromApp = appSource?.();
-    } catch {
-        fromApp = undefined;
-    }
-    if (fromApp !== undefined) return { enabled: fromApp, source: "app" };
-    if ((cfg.LLM_PROMPT_CACHE ?? "").trim()) return { enabled: envPromptCache(cfg.LLM_PROMPT_CACHE), source: "environment" };
-    return { enabled: true, source: "default" };
+    return switchSetting(() => appSource?.(), cfg.LLM_PROMPT_CACHE);
 }
 
 // ── marking a request ────────────────────────────────────────────────────────

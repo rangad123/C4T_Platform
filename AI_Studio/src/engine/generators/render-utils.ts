@@ -1,5 +1,6 @@
 import { isLocatorRef, repeatOf, ROLE_MISSING, type Locator, type PlainLocator, type TestSpec } from "../spec/schema.js";
 import { DATA_SET_KEY, dataSetNameOf, resolveRows, type DataSet } from "../testdata/dataset.js";
+import { runTagOf } from "../cleanup/helper.js";
 import { frameSelector } from "../web/pages.js";
 import type { FieldClue } from "../web/label-fallback.js";
 
@@ -37,6 +38,8 @@ export function expr(value: string, inDataInitializer = false): string {
 
 function varExpr(name: string, inDataInitializer: boolean): string {
     if (name === "unique") return "unique";
+    // The run tag of generated data (runTagLine): read when the script runs, so a download makes new records on every run.
+    if (name === "runTag") return "RUN_TAG";
     // {{repeat.a.2001}}: a long input value written short (spec/schema.ts repeatOf); the character is a letter or digit, the count a number.
     const repeat = repeatOf(name);
     if (repeat) return `${lit(repeat.char)}.repeat(${repeat.count})`;
@@ -70,12 +73,18 @@ const UNIQUE_LINE = 'const unique = String(Date.now()) + (process.env.TEST_PARAL
 /** Phone and desktop scripts run one at a time: their output stays exactly as it was. */
 const UNIQUE_LINE_ALONE = "const unique = String(Date.now());";
 
+/**
+ * `const RUN_TAG`, for a spec with generated data (testData.runTag): AITP_RUN_TAG when the run sets it (a downloaded project's config sets a
+ * new one for each run), else the tag the script was rendered with. Empty for every other spec, so those scripts stay exactly as they were.
+ */
+const runTagLine = (spec: TestSpec): string => (runTagOf(spec) ? `const RUN_TAG = process.env.AITP_RUN_TAG || ${lit(runTagOf(spec)!)};\n` : "");
+
 /** `data` object literal: spec.testData with {{unique}} always available (`perWorker`: Playwright scripts, see UNIQUE_LINE). */
 export function dataDeclaration(spec: TestSpec, perWorker = false): string {
     const entries = Object.entries(spec.testData)
         .map(([k, v]) => `    ${lit(k)}: ${expr(v, true)},`)
         .join("\n");
-    return `${perWorker ? UNIQUE_LINE : UNIQUE_LINE_ALONE}\nconst data: Record<string, string> = {\n    unique,\n${entries}\n};`;
+    return `${perWorker ? UNIQUE_LINE : UNIQUE_LINE_ALONE}\n${runTagLine(spec)}const data: Record<string, string> = {\n    unique,\n${entries}\n};`;
 }
 
 /** The rows a data-driven spec is rendered for (`testData.dataSet`), or undefined for an ordinary spec. */
@@ -87,6 +96,7 @@ export function dataRowsFor(spec: TestSpec, ctx: { dataSets?: Record<string, Dat
 /**
  * `data` for a data-driven script: the spec's own testData (without the data set's name) plus one object per row. `data` is a
  * `let`, reset at the start of every row's test (a worker runs the tests of a file one after another, so rows never see each other's values).
+ * Each row has its own {{unique}} (the file's value and the row number), so a sign-up or create in row 2 does not meet row 1's record.
  */
 export function dataSetDeclaration(spec: TestSpec, set: NonNullable<ReturnType<typeof dataRowsFor>>): string {
     const entries = Object.entries(spec.testData)
@@ -96,19 +106,19 @@ export function dataSetDeclaration(spec: TestSpec, set: NonNullable<ReturnType<t
     const note = set.truncated ? ` Only the first ${set.rows.length} of ${set.total} rows are rendered.` : "";
     const rows = set.rows.map((r) => `    { ${set.columns.map((c) => `${lit(c)}: ${lit(r[c] ?? "")}`).join(", ")} },`).join("\n");
     return [
-        UNIQUE_LINE,
-        `const baseData: Record<string, string> = {\n${entries}\n};`,
+        UNIQUE_LINE.replace("const unique", "const runUnique") + (runTagOf(spec) ? `\n${runTagLine(spec).trimEnd()}` : ""),
+        `const baseDataOf = (unique: string): Record<string, string> => ({\n${entries}\n});`,
         `// Test data set ${commentSafe(JSON.stringify(dataSetNameOf(spec.testData) ?? ""))}: one test per row.${commentSafe(note)} Plain values only; secrets never belong here.`,
         `const ROWS: Array<Record<string, string>> = [\n${rows}\n];`,
-        `let data: Record<string, string> = { unique, ...baseData };`,
+        `let data: Record<string, string> = { unique: runUnique, ...baseDataOf(runUnique) };`,
     ].join("\n");
 }
 
 /** Title of one row's test; the row number is the only thing that varies, so it is built at run time from a safe literal. */
 export const rowTitle = (spec: TestSpec): string => `${lit(`${spec.testId}: ${spec.title}`)} + \` [row \${rowIndex + 1}/\${ROWS.length}]\``;
 
-/** First statement of a row's test: this row's values become `data`. */
-export const ROW_SETUP = "data = { ...baseData, ...row, unique };";
+/** First statements of a row's test: the row's own {{unique}} (still digits: at most 25 rows, two digits each), then its values become `data`. */
+export const ROW_SETUP = 'const unique = runUnique + String(rowIndex).padStart(2, "0");\n    data = { ...baseDataOf(unique), ...row, unique };';
 
 /**
  * Make text safe inside a `//` comment. \r, U+2028 and U+2029 also terminate a JS line comment, so

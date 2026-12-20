@@ -64,7 +64,7 @@ export class TaskProcess {
     readonly done: Promise<TaskOutcome>;
     /** Protocol 2: the child's live events (set before `start`). */
     onLive?: (e: LiveRunEvent) => void;
-    /** Explore tasks (round 51): the child's calls for the platform and its engine events (set before `start`). */
+    /** Explore tasks: the child's calls for the platform and its engine events (set before `start`). */
     onExplore?: (m: Extract<FromChild, { type: "post" | "post-abort" | "engine" }>) => void;
 
     constructor(source: NodeJS.ProcessEnv, private readonly onLog: (line: string) => void, entry: string = ENTRY, limits: ProcessLimits = {}) {

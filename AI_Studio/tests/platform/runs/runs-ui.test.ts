@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { getScheduleServices, type ScheduleServices } from "../../../src/platform/automation/schedule-services.js";
+import { emptyCounters } from "../../../src/platform/repo.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { Worker } from "../../../src/platform/worker.js";
 import { planSentence, ranSentence, runCountsLine, runningLine, stopQuestion, stoppedLine } from "../../../web/src/features/runs/run-text.js";
@@ -642,7 +643,7 @@ describe("the test page", () => {
         let held = false;
         let heldSeen!: () => void;
         const heldArrived = new Promise<void>((r) => (heldSeen = r));
-        const jobsRoute = `**/api/projects/${projectId}/jobs`;
+        const jobsRoute = (u: URL) => u.pathname === `/api/projects/${projectId}/jobs`;
         await page.route(jobsRoute, async (route) => {
             if (held) return route.continue();
             held = true;
@@ -678,7 +679,7 @@ describe("the test page", () => {
 
     it("Run again shows how a run ended even when it finished before the page looked for a running run", async () => {
         // A one-step test can end in under a second: here no look ever sees the run going, as when it ends between looks.
-        const jobsRoute = `**/api/projects/${projectId}/jobs`;
+        const jobsRoute = (u: URL) => u.pathname === `/api/projects/${projectId}/jobs`;
         await page.route(jobsRoute, (route) => route.fulfill({ json: [] }));
         try {
             await visit(`#/tests/${idOf["Fast one"]}`);
@@ -712,4 +713,50 @@ describe("the test page", () => {
         await page.setViewportSize({ width: 1280, height: 900 });
         expect(consoleErrors).toEqual([]);
     }, 180_000);
+});
+
+describe("a long run history (owner decision 32)", () => {
+    it("All runs shows the newest 200 with Show older runs, and follows a run going with the runs not finished only", async () => {
+        const pid = (await api("POST", "/api/projects", { name: "Long history" })).body.id as string;
+        const app = platform.repo.createApplication(pid, APP, {});
+        const insert = platform.db.raw.prepare(
+            "INSERT INTO generation_jobs (id, project_id, application_id, status, options_json, progress_json, counters_json, created_at, updated_at, finished_at, lease_until, lease_owner) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        );
+        const t0 = Date.parse("2026-06-01T00:00:00Z");
+        for (let i = 0; i < 204; i++) {
+            const at = new Date(t0 + i * 60_000).toISOString();
+            insert.run(`old-${String(i).padStart(3, "0")}`, pid, app, "COMPLETED", JSON.stringify({ mode: "validate", testIds: [] }), "{}", JSON.stringify(emptyCounters()), at, at, at, null, null);
+        }
+        // A run going, held by no worker of this platform (its lease is far away), so only this test ends it.
+        const now = new Date().toISOString();
+        insert.run("going-1", pid, app, "VALIDATING", JSON.stringify({ mode: "validate", testIds: [] }), "{}", JSON.stringify(emptyCounters()), now, now, null, Date.now() + 3_600_000, "ui-test");
+        const asked: string[] = [];
+        const onRequest = (r: { url: () => string }) => {
+            const u = new URL(r.url());
+            if (u.pathname === `/api/projects/${pid}/jobs`) asked.push(u.search);
+        };
+        page.on("request", onRequest);
+        try {
+            await visit(`#/projects/${pid}/runs`);
+            const going = page.locator('section[data-run="going-1"]');
+            await pwExpect(going).toContainText("Running tests");
+            await pwExpect(page.locator("section[data-run]")).toHaveCount(200);
+            // While it goes the page asks for the runs not finished only.
+            await pwExpect.poll(() => asked.filter((q) => q === "?active=1").length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+            expect(asked.filter((q) => q === "?limit=200")).toHaveLength(1);
+            expect(asked.every((q) => q !== "")).toBe(true);
+            // It ends: the newest page is read again for how it ended, and the asking stops.
+            platform.db.raw.prepare("UPDATE generation_jobs SET status = 'COMPLETED', finished_at = ?, lease_until = NULL WHERE id = 'going-1'").run(new Date().toISOString());
+            await pwExpect(going).not.toContainText("Running tests", { timeout: 15_000 });
+            await pwExpect(going).toBeVisible();
+            // Older runs on request, oldest last; then nothing more to load.
+            await page.getByRole("button", { name: "Show older runs" }).click();
+            await pwExpect(page.locator("section[data-run]")).toHaveCount(205);
+            await pwExpect(page.locator("section[data-run]").last()).toHaveAttribute("data-run", "old-000");
+            await pwExpect(page.getByRole("button", { name: "Show older runs" })).toHaveCount(0);
+            expect(asked).toContain("?limit=200&offset=200");
+        } finally {
+            page.off("request", onRequest);
+        }
+    }, 120_000);
 });

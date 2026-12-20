@@ -6,13 +6,13 @@ import { Tooltip } from "../../components/Tooltip";
 import { StopRun } from "../runs/StopDialog";
 import { useExplorerFrames, useNow, useTabVisible, useThrottled } from "./explorer";
 import { phoneFinishedWords, isPhoneJob, isPhoneOnly } from "../phone/phone";
-import { ELSEWHERE, EXPLAIN, EXPLAIN_FINISHED, EXPLAIN_RUNNER, EXPLAIN_RUNNER_FINISHED, EXPLAIN_PHONE, EXPLAIN_PHONE_FINISHED, NOTHING, WAITING, canOfferWatch, finishedWords, forget, keptFor, pagesWords, phaseWords, readWatch, updatedWords, writeWatch } from "./explorer-text";
+import { ELSEWHERE, EXPLAIN_PHONE, EXPLAIN_PHONE_FINISHED, NOTHING, WAITING, browserExplain, canOfferWatch, finishedWords, forget, keptFor, pagesWords, phaseWords, readWatch, updatedWords, watchHint, writeWatch } from "./explorer-text";
 import "./explorer.css";
 
 type Stoppable = Pick<Job, "jobId" | "projectId" | "mode"> & { planOnly?: boolean };
 
 /** A labelled switch (a button with role "switch"), off until asked for. */
-function WatchSwitch({ on, onChange, phone }: { on: boolean; onChange: (v: boolean) => void; phone?: boolean }) {
+function WatchSwitch({ on, onChange, phone, rules }: { on: boolean; onChange: (v: boolean) => void; phone: boolean; rules: boolean }) {
     return (
         <div className="ex-toggle">
             <Tooltip content="Remembered in this browser. While it is off, nothing is asked for and the platform takes no pictures.">
@@ -25,7 +25,7 @@ function WatchSwitch({ on, onChange, phone }: { on: boolean; onChange: (v: boole
                 </button>
             </Tooltip>
             <span id="ex-watch-hint" className="hint">
-                {phone ? "See the phone screen the AI is using." : "See the browser the AI is using."}
+                {watchHint(phone, rules)}
             </span>
         </div>
     );
@@ -159,7 +159,7 @@ function Panel({ job, running, onStopped }: { job: Job; running: boolean; onStop
                 </p>
             )}
 
-            <p className="hint ex-explain" data-testid="explorer-explain">{phone ? (running ? EXPLAIN_PHONE : EXPLAIN_PHONE_FINISHED) : shown?.onRunner ? (running ? EXPLAIN_RUNNER : EXPLAIN_RUNNER_FINISHED) : running ? EXPLAIN : EXPLAIN_FINISHED}</p>
+            <p className="hint ex-explain" data-testid="explorer-explain">{phone ? (running ? EXPLAIN_PHONE : EXPLAIN_PHONE_FINISHED) : browserExplain(running, Boolean(shown?.onRunner), Boolean(job.byRules))}</p>
         </section>
     );
 }
@@ -195,6 +195,7 @@ export function ExplorerWatch({ job, onPanel }: { job: Job; onPanel?: (open: boo
         <div className="ex-watch" data-tour="explorer-view">
             <WatchSwitch
                 phone={isPhoneJob(job)}
+                rules={Boolean(job.byRules)}
                 on={on}
                 onChange={(v) => {
                     setOn(v);

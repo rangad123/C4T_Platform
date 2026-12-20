@@ -18,7 +18,7 @@ import { BlockNameTakenError, BlockStore, type StoredBlock } from "./block-store
 import { CustomScriptStore } from "../custom-scripts/store.js";
 import { HttpError } from "../http/http-error.js";
 import type { TestRow } from "../repo.js";
-import { locatorServices, type Propagation } from "./locators-routes.js";
+import { briefTest, locatorServices, testsLine, type Propagation } from "./locators-routes.js";
 import type { RouteCtx } from "../routes/types.js";
 import { SpecEditService } from "./spec-edit-service.js";
 
@@ -26,11 +26,6 @@ const SHOWN_TESTS = 5;
 /** A value for a parameter that has none, when a block is checked on its own: a placeholder is never mistaken for a typed secret. */
 const EXAMPLE_VALUE = "{{env.EXAMPLE}}";
 
-const briefTest = (u: { id: string; testKey: string; title: string }) => ({ id: u.id, testId: u.testKey, title: u.title });
-const testsLine = (users: Array<{ testKey: string; title: string }>): string => {
-    const shown = users.slice(0, SHOWN_TESTS).map((u) => `${u.testKey} ${u.title}`);
-    return shown.join(", ") + (users.length > shown.length ? ` and ${users.length - shown.length} more` : "");
-};
 const namesLine = (names: string[]): string => names.slice(0, SHOWN_TESTS).map((n) => `“${n}”`).join(", ") + (names.length > SHOWN_TESTS ? ` and ${names.length - SHOWN_TESTS} more` : "");
 
 /** The same steps without the notes the engine adds to expanded ones, in one comparable text. */
@@ -107,7 +102,7 @@ export class BlockService {
     }
 
     /** The tests among `users` that would no longer be valid with the proposed blocks, each with the first reason. */
-    private async breaking(projectId: string, proposed: BlockIndex, users: TestRow[], rename?: { from: string; to: string }): Promise<Array<{ test: TestRow; message: string }>> {
+    private async breaking(proposed: BlockIndex, users: TestRow[], rename?: { from: string; to: string }): Promise<Array<{ test: TestRow; message: string }>> {
         const out: Array<{ test: TestRow; message: string }> = [];
         for (const t of users) {
             const spec = rename ? renameBlockRefs(t.spec, rename.from, rename.to) : t.spec;
@@ -171,7 +166,7 @@ export class BlockService {
 
     // ── create ──────────────────────────────────────────────────────────────
 
-    async create(projectId: string, input: unknown, by?: string): Promise<StoredBlock> {
+    async create(projectId: string, input: unknown): Promise<StoredBlock> {
         const c = checkBlockInput(input);
         if (!c.ok) throw new HttpError(400, c.error);
         if (this.store.count(projectId) >= MAX_BLOCKS) throw new HttpError(400, `A project can have at most ${MAX_BLOCKS} sets of reusable steps.`);
@@ -179,7 +174,7 @@ export class BlockService {
         const proposed = indexBlocks([...this.store.list(projectId), this.draft(c.block)]);
         await this.assertSound(projectId, proposed, [c.block.name]);
         const made = this.ctx.p.db.tx(() => this.store.create(projectId, c.block));
-        this.custom.audit(projectId, null, "block-create", `Reusable steps “${made.name}” created${by ? ` by ${by}` : ""}`);
+        this.custom.audit(projectId, null, "block-create", `Reusable steps “${made.name}” created`);
         return made;
     }
 
@@ -253,7 +248,7 @@ export class BlockService {
 
     // ── change ──────────────────────────────────────────────────────────────
 
-    async update(projectId: string, name: string, input: unknown, o: { expectedVersion?: number; by?: string } = {}): Promise<{ block: StoredBlock; outcome: Propagation }> {
+    async update(projectId: string, name: string, input: unknown, o: { expectedVersion?: number } = {}): Promise<{ block: StoredBlock; outcome: Propagation }> {
         const cur = this.store.get(projectId, name);
         if (!cur) throw new HttpError(404, "Reusable steps not found");
         if (o.expectedVersion !== undefined && o.expectedVersion !== cur.version) throw new HttpError(409, "Someone changed these reusable steps since you opened them. Reload them and try again.");
@@ -281,7 +276,7 @@ export class BlockService {
 
         if (stepsChanged || renamed) {
             await this.assertSound(projectId, proposed, [next.name, ...affectedBlocks]);
-            const broken = await this.breaking(projectId, proposed, users, renamed ? { from: cur.name, to: next.name } : undefined);
+            const broken = await this.breaking(proposed, users, renamed ? { from: cur.name, to: next.name } : undefined);
             if (broken.length) {
                 throw new HttpError(
                     409,
@@ -308,7 +303,7 @@ export class BlockService {
                 }
                 return u;
             });
-        this.custom.audit(projectId, null, "block-update", `Reusable steps “${updated.name}” changed${renamed ? ` (was “${cur.name}”)` : ""}${o.by ? ` by ${o.by}` : ""}`);
+        this.custom.audit(projectId, null, "block-update", `Reusable steps “${updated.name}” changed${renamed ? ` (was “${cur.name}”)` : ""}`);
 
         // Tests that use the block, directly or through another block, are rendered again; when the steps changed they are validated again.
         const fresh = this.usage(projectId).get(updated.name);
@@ -321,7 +316,7 @@ export class BlockService {
 
     // ── delete ──────────────────────────────────────────────────────────────
 
-    delete(projectId: string, name: string, by?: string): void {
+    delete(projectId: string, name: string): void {
         const b = this.store.get(projectId, name);
         if (!b) throw new HttpError(404, "Reusable steps not found");
         const u = this.usage(projectId).get(b.name);
@@ -330,12 +325,12 @@ export class BlockService {
             throw new HttpError(409, `“${b.name}” is used by ${parts.join(" and by ")}. Change those first, then delete these steps.`, { tests: u.tests.map(briefTest), blocks: u.blocks });
         }
         this.store.remove(b.id);
-        this.custom.audit(projectId, null, "block-delete", `Reusable steps “${b.name}” deleted${by ? ` by ${by}` : ""}`);
+        this.custom.audit(projectId, null, "block-delete", `Reusable steps “${b.name}” deleted`);
     }
 
     // ── extract steps of a test ─────────────────────────────────────────────
 
-    async extract(projectId: string, body: ExtractBody, by?: string): Promise<{ block: StoredBlock; testId: string; steps: number }> {
+    async extract(projectId: string, body: ExtractBody): Promise<{ block: StoredBlock; testId: string; steps: number }> {
         const t = this.repo.getTest(body.testId);
         if (!t || t.projectId !== projectId) throw new HttpError(404, "Test not found");
         if (this.custom.isCustom(t.id)) throw new HttpError(409, "This is a code test, so it has no steps to turn into reusable steps.");
@@ -389,7 +384,7 @@ export class BlockService {
             if (this.edit.versions.latest(t.id) === 0) this.edit.versions.add(t.id, t.spec, "Before the first edit");
             this.edit.versions.add(t.id, nextSpec, `Steps ${body.from + 1} to ${body.to + 1} became the reusable steps “${b.name}”`);
             this.repo.updateTest(t.id, { spec: nextSpec });
-            this.custom.audit(projectId, t.id, "block-extract", `${t.testKey} steps ${body.from + 1} to ${body.to + 1} became “${b.name}”${by ? ` by ${by}` : ""}`);
+            this.custom.audit(projectId, t.id, "block-extract", `${t.testKey} steps ${body.from + 1} to ${body.to + 1} became “${b.name}”`);
             return b;
         });
         // Same script, so the validation result stays; the stored copy is rendered again for every framework the test has.

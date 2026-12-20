@@ -1,5 +1,5 @@
 /**
- * Where a runner keeps its credential (round 39): the `aitg_` token it got by trading its enrollment code, in the computer's own store.
+ * Where a runner keeps its credential: the `aitg_` token it got by trading its enrollment code, in the computer's own store.
  *
  *   Windows  a file `runner.credential` in the runner's folder holding the token protected with DPAPI for the current user (PowerShell's
  *            System.Security.Cryptography.ProtectedData, CurrentUser scope). Only this Windows account on this computer can read it back.
@@ -20,7 +20,6 @@ import { keychainCommands, dpapiCommands, dpapiHelperCommands, runCommand, type 
 
 export const CREDENTIAL_FILE = "runner.credential";
 export const MACHINE_ID_FILE = "runner.machine";
-export const ENROLL_FILE = "runner.enroll";
 export const KEYCHAIN_SERVICE = "Crowd4Test AI Studio runner";
 
 const TOKEN_SHAPE = /^aitg_[A-Za-z0-9_-]{20,200}$/;

@@ -26,7 +26,9 @@ The tables stay on the test page.
    nothing is written, and nothing is sent anywhere.
 2. When the test ends and **failed**, an `afterEach` hook masks everything it recorded and attaches it to the result as `evidence`.
    A passing test attaches nothing (set `AITP_EVIDENCE=always` to keep it for passing tests too). The script works on its own: run
-   with plain `npx playwright test` it produces the same attachment in the Playwright report.
+   with plain `npx playwright test` it produces the same attachment in the Playwright report. When the page shows a password field
+   as the test fails, its path is kept too, so a test that started from the saved sign-in and was signed out on the way is told
+   apart from an application problem ([hard-sign-ins.md](../authoring/hard-sign-ins.md)).
 3. The platform runner takes the attachment out of the report, parses it against a strict schema, masks it **again** (this time
    also with the exact credentials of the run), caps it and stores it as an `evidence` artifact of that execution. The raw
    attachment is never written anywhere else. Evidence that does not fit the schema is dropped and the result is unaffected.
@@ -45,7 +47,7 @@ the platform and on a person's runner (both run the same Playwright configuratio
 - **Covered while it is taken.** Fields that are secret by kind (password fields, one-time codes, card numbers and codes; the recorder's
   rule in `src/engine/recorder/act.ts`) are painted over, in frames and shadow roots too (`src/engine/evidence/proof-style.ts`). A stored
   secret typed into an ordinary text field is not found.
-- **No video is recorded** (owner decision 2026-11-24, V9): a recording shows every value on screen and cannot be masked. Page text
+- **No video is recorded**: a recording shows every value on screen and cannot be masked. Page text
   outside the covered fields shows in the screenshot as it was on screen; text that looks like a secret is masked everywhere else.
 - **Where it shows.** The Run page lists, under each test, its screenshots as thumbnails (a click opens the picture larger, with a link to
   open it in a new tab); a recording kept from before 2026-11-24 still has its Watch the recording button. `GET /api/projects/:id/runs/:jobId`

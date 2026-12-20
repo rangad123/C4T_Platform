@@ -11,7 +11,7 @@ import { ignoredNote } from "../../engine/quarantine/rules.js";
 import type { Severity } from "../../engine/validation/severity.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Db, Row } from "../db/db.js";
-import { buildEmail, mergeSmtp, publicSmtp, sendEmail, type EmailDeliveryOptions, type MessageContent, type SmtpPatchT, type SmtpSettings } from "./email.js";
+import { buildEmail, DEFAULT_BACKOFF, mergeSmtp, publicSmtp, sendEmail, wait, type MessageContent, type SmtpPatchT, type SmtpSettings } from "./email.js";
 import { HttpError } from "../http/http-error.js";
 import { guardedFetch } from "../http/guarded-fetch.js";
 import { EVERYONE_OPTED_OUT, wantedRecipients, type EmailKind } from "../projects/folders.js";
@@ -100,23 +100,7 @@ export class AlertStore {
     }
 
     createEmail(input: { projectId: string; name: string; recipients: string[]; smtp?: SmtpSettings; events: AlertEvent[]; minSeverity?: Severity | null; enabled?: boolean }): AlertChannel {
-        const id = randomUUID();
-        const t = nowIso();
-        this.db.run(
-            "INSERT INTO alert_channels (id, project_id, kind, name, url_enc, url_host, events_json, min_severity, enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            id,
-            input.projectId,
-            "email",
-            input.name,
-            this.secrets.encrypt({ email: { to: input.recipients, ...(input.smtp ? { smtp: input.smtp } : {}) } }),
-            input.recipients.join(", "),
-            JSON.stringify(input.events),
-            input.minSeverity ?? null,
-            input.enabled === false ? 0 : 1,
-            t,
-            t,
-        );
-        return this.get(id)!;
+        return this.insert({ ...input, kind: "email" }, this.secrets.encrypt({ email: { to: input.recipients, ...(input.smtp ? { smtp: input.smtp } : {}) } }), input.recipients.join(", "));
     }
 
     /** Change an email channel's recipients and/or own mail settings (`null` goes back to the server's). */
@@ -145,6 +129,10 @@ export class AlertStore {
     }
 
     create(input: { projectId: string; kind: ChannelKind; name: string; url: string; events: AlertEvent[]; minSeverity?: Severity | null; enabled?: boolean }): AlertChannel {
+        return this.insert(input, this.secrets.encrypt({ url: input.url }), new URL(input.url).host);
+    }
+
+    private insert(input: { projectId: string; kind: ChannelKind; name: string; events: AlertEvent[]; minSeverity?: Severity | null; enabled?: boolean }, urlEnc: string, urlHost: string): AlertChannel {
         const id = randomUUID();
         const t = nowIso();
         this.db.run(
@@ -153,8 +141,8 @@ export class AlertStore {
             input.projectId,
             input.kind,
             input.name,
-            this.secrets.encrypt({ url: input.url }),
-            new URL(input.url).host,
+            urlEnc,
+            urlHost,
             JSON.stringify(input.events),
             input.minSeverity ?? null,
             input.enabled === false ? 0 : 1,
@@ -201,14 +189,14 @@ export class AlertStore {
         return this.secrets.decrypt<{ url: string }>(r.url_enc).url;
     }
 
-    // ── what each channel was last told ──
-    state(channelId: string, event: AlertEvent): string | undefined {
+    // ── what each channel was last told (a run against a named environment keeps its own, as `<event>@<environment>`) ──
+    state(channelId: string, event: string): string | undefined {
         return this.db.get<{ fingerprint: string }>("SELECT fingerprint FROM alert_state WHERE channel_id = ? AND event = ?", channelId, event)?.fingerprint;
     }
-    setState(channelId: string, event: AlertEvent, fingerprint: string): void {
+    setState(channelId: string, event: string, fingerprint: string): void {
         this.db.run("INSERT INTO alert_state (channel_id, event, fingerprint) VALUES (?,?,?) ON CONFLICT(channel_id, event) DO UPDATE SET fingerprint = excluded.fingerprint", channelId, event, fingerprint);
     }
-    clearState(channelId: string, events: AlertEvent[]): void {
+    clearState(channelId: string, events: string[]): void {
         for (const e of events) this.db.run("DELETE FROM alert_state WHERE channel_id = ? AND event = ?", channelId, e);
     }
 
@@ -267,8 +255,6 @@ export interface DeliveryResult {
     error?: string;
 }
 
-const DEFAULT_BACKOFF = [500, 2_000];
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const retryable = (status: number) => status >= 500 || status === 429 || status === 408;
 
 /**
@@ -625,7 +611,7 @@ export class AlertService {
     constructor(private readonly deps: AlertServiceDeps) {}
 
     /** Deliver one message the way the channel's kind wants it: JSON to a URL (webhook, Slack, Teams) or an email over SMTP. */
-    private async send(ch: AlertChannel, out: { slack: () => unknown; webhook: () => unknown; content: () => MessageContent }, opts?: DeliveryOptions & EmailDeliveryOptions, everyone = false): Promise<DeliveryResult> {
+    private async send(ch: AlertChannel, out: { slack: () => unknown; webhook: () => unknown; content: () => MessageContent }, opts?: DeliveryOptions, everyone = false): Promise<DeliveryResult> {
         const { store } = this.deps;
         if (ch.kind === "email") {
             const smtp = store.smtpFor(ch.id);
@@ -653,24 +639,26 @@ export class AlertService {
     /**
      * Tell every interested channel about a finished run. An alert goes out once per distinct situation: a
      * failure that is still the same as the one the channel was last told about is not repeated, and the
-     * memory is dropped when the situation clears, so the next failure is announced again.
+     * memory is dropped when the situation clears, so the next failure is announced again. A run against a named `environment` has its
+     * own memory: the main run failing does not silence the environment's alert, and the environment passing does not reset the main run's.
      */
-    async notifyRun(subject: AlertSubject, s: RunSummary): Promise<SentAlert[]> {
+    async notifyRun(subject: AlertSubject, s: RunSummary, environment?: string): Promise<SentAlert[]> {
         const { store, config } = this.deps;
+        const key = (e: AlertEvent) => (environment ? `${e}@${environment}` : e);
         const sent: SentAlert[] = [];
         for (const ch of store.list(s.projectId)) {
             if (!ch.enabled) continue;
             const min = ch.minSeverity ?? config.ALERT_MIN_SEVERITY;
             const triggered = triggeredEvents(s, min);
             // A job that ran no tests says nothing about the situations of the tests: leave their memory alone.
-            if (s.total > 0) store.clearState(ch.id, ALERT_EVENTS.filter((e) => e !== API_DRIFT_EVENT && !triggered.has(e)));
-            const fresh = PRIORITY.filter((e) => ch.events.includes(e) && triggered.has(e) && store.state(ch.id, e) !== triggered.get(e)!);
+            if (s.total > 0) store.clearState(ch.id, ALERT_EVENTS.filter((e) => e !== API_DRIFT_EVENT && !triggered.has(e)).map(key));
+            const fresh = PRIORITY.filter((e) => ch.events.includes(e) && triggered.has(e) && store.state(ch.id, key(e)) !== triggered.get(e)!);
             if (fresh.length === 0) continue;
 
             const view = viewFor(s, fresh, min);
             const result = await this.send(ch, { slack: () => slackPayload(subject, view), webhook: () => webhookPayload(subject, view), content: () => runContent(subject, view) }, this.deps.delivery);
             store.log({ projectId: s.projectId, channelId: ch.id, channelName: ch.name, channelKind: ch.kind, event: fresh.join(","), jobId: s.jobId, status: result.ok ? "sent" : "failed", httpStatus: result.status ?? null, attempts: result.attempts, error: result.error ?? null, summary: headline(subject, view) });
-            if (result.ok) for (const e of fresh) store.setState(ch.id, e, triggered.get(e)!);
+            if (result.ok) for (const e of fresh) store.setState(ch.id, key(e), triggered.get(e)!);
             sent.push({ channelId: ch.id, events: fresh, ok: result.ok });
         }
         return sent;

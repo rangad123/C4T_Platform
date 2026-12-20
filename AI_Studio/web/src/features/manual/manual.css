@@ -48,10 +48,6 @@
 /* The decision dialog */
 
 /* Manual cases */
-.mc-case { display: flex; align-items: center; gap: 12px; padding: 12px 18px; flex-wrap: wrap; }
-.mc-case-main { flex: 1 1 280px; min-width: 0; display: grid; gap: 2px; }
-.mc-case-main .title { font-weight: 600; overflow-wrap: anywhere; }
-.mc-case-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 fieldset.mc-steps { margin: 0; padding: 0; border: 0; display: grid; gap: 12px; min-width: 0; }
 fieldset.mc-steps > legend { padding: 0; font-weight: 600; font-size: 13.5px; margin-bottom: 8px; }
 .mc-step { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; padding-bottom: 12px; border-bottom: 1px solid var(--border-default); }
@@ -61,7 +57,7 @@ fieldset.mc-linked { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; 
     .mc-step .btn { justify-self: start; }
 }
 
-/* The Test cases list (round 38): one table of written cases. */
+/* The Test cases list: one table of written cases. */
 .tc-head { align-items: center; margin-bottom: 0; flex-wrap: wrap; }
 .tc-table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--surface-raised); }
 .tc-table { width: 100%; border-collapse: collapse; font-size: var(--type-body-sm-size); }

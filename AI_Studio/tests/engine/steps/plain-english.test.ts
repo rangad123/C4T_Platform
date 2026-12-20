@@ -44,7 +44,7 @@ const seenPrompts: string[] = [];
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
 const model = new MockLanguageModelV3({
     doGenerate: async (options) => {
-        seenPrompts.push(JSON.stringify(options.prompt).slice(0, 6000));
+        seenPrompts.push(JSON.stringify(options.prompt).slice(0, 30000)); // the author's system prompt alone is over 6000 characters
         const next = queue.shift();
         if (next && "hang" in next) {
             await new Promise((_, reject) => {

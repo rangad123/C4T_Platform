@@ -288,10 +288,11 @@ describe("scheduled backups", () => {
         try {
             const t1 = new Date(Date.UTC(2026, 9, 18, 3, 0, 0));
             const [a, b] = await Promise.all([sched.tick(t1), sched.tick(t1)]);
-            expect([a?.ok, b]).toEqual([true, undefined]);
+            // A failed backup says why only in its log line: show the log with the verdict.
+            expect([a?.ok, b], log.join("\n")).toEqual([true, undefined]);
             expect(await sched.tick(new Date(Date.UTC(2026, 9, 18, 23, 0, 0)))).toBeUndefined();
             const next = await sched.tick(new Date(Date.UTC(2026, 9, 19, 2, 30, 0)));
-            expect(next?.ok).toBe(true);
+            expect(next?.ok, log.join("\n")).toBe(true);
             expect(listBackups(dir).map((n) => new Date(backupTime(n)!).toISOString())).toEqual(["2026-10-19T02:30:00.000Z", "2026-10-18T03:00:00.000Z"]);
         } finally {
             await sched.stop();

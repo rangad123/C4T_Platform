@@ -45,7 +45,7 @@ export interface ExploreQualityHooks {
     atStart?(): Promise<void>;
     /** A screen the exploration has not seen before (its first snapshot). */
     onNewScreen?(snap: ScreenSnapshot, screen: { id: string; title: string }): void;
-    /** After every action the AI chose. "restart": the app crashed or froze, the explorer starts it again from its first screen. */
+    /** After every action on the phone. "restart": the app crashed or froze, the explorer starts it again from its first screen. Screen id "": the app was being opened. */
     afterAction?(info: { before: ScreenSnapshot; screen: { id: string; title: string }; path: readonly string[]; prelude: readonly RecordedAction[]; action?: RecordedAction }): Promise<"restart" | undefined>;
     /** The app did not open: the crash that kept it closed, when the phone logged one. */
     startCrash?(): Promise<AppStartCrash | undefined>;
@@ -119,6 +119,12 @@ export class QualityCollector {
                     return undefined;
                 }
                 const steps = info.path.slice(this.since);
+                this.since = info.path.length + 1;
+                // Screen id "": the app crashed as it was opened (again), the same finding as a crash at the first start.
+                if (!info.screen.id) {
+                    for (const crash of found) if (this.record({ crash, screen: { id: "", title: "App start", texts: [] }, steps: ["Started the app"] })) this.emit("mobile_app_crashed", `${crashHeadline(crash)} (as the app started)`, "warn");
+                    return "restart";
+                }
                 const texts = info.before.elements
                     .map((e) => cleanAppText(e.text || e.desc, 40))
                     .filter((t) => t.length >= 2)
@@ -127,7 +133,6 @@ export class QualityCollector {
                     const isNew = this.record({ crash, screen: { id: info.screen.id, title: info.screen.title, texts }, steps: [...steps], repro: { screen: info.screen.id, prelude: [...info.prelude], ...(info.action ? { action: info.action } : {}) } });
                     if (isNew) this.emit("mobile_app_crashed", `${crashHeadline(crash)} (after: ${steps[steps.length - 1] ?? "an action"}). The app was started again and the exploration goes on.`, "warn");
                 }
-                this.since = info.path.length + 1;
                 return "restart";
             },
             startCrash: async () => {
@@ -239,5 +244,3 @@ export function addAppFileChecks(phone: PhonePlan, found: MobileAppModel, r: App
     else q.appFile = r.issues;
     Object.assign(q, qualityTests(found, q, { appPackage: phone.appPackage }));
 }
-
-export { qualityCounts } from "./findings.js";

@@ -389,7 +389,7 @@ export class CandidateFindingStore {
     async transition(
         projectId: string,
         id: string,
-        input: { to: FindingState; by: Actor; actor?: { id?: string | null; label: string }; reason?: string | null; stepFault?: string | null; set?: FindingFacts },
+        input: { to: FindingState; by: Actor; actor?: { id?: string | null; label: string }; reason?: string | null; stepFault?: string | null; fact?: boolean; set?: FindingFacts },
     ): Promise<CandidateFindingRecord | undefined> {
         const reason = input.reason?.trim() ? redactText(input.reason, REASON_MAX) : null;
         const at = this.now();
@@ -399,7 +399,7 @@ export class CandidateFindingStore {
             if (!(FINDING_STATES as readonly string[]).includes(input.to)) throw new Error(`"${input.to}" is not a finding state.`);
             // The engine confirms only at high confidence: the level is the one this move sets, else the one already stored.
             const confidence = (input.set?.confidence ?? (cur.confidence_json === null ? null : (JSON.parse(cur.confidence_json) as ConfidenceScore)))?.confidence;
-            const refusal = checkTransition({ from: cur.state as FindingState, to: input.to, by: input.by, reason, stepFault: input.stepFault, confidence });
+            const refusal = checkTransition({ from: cur.state as FindingState, to: input.to, by: input.by, reason, stepFault: input.stepFault, confidence, fact: input.fact });
             if (refusal) throw new Error(refusal);
             const f = input.set ?? {};
             await t.run(

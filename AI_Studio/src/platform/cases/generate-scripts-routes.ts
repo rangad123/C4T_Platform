@@ -27,7 +27,7 @@ import type { RouteCtx } from "../routes/types.js";
  * "Generate test scripts using AI" (Test cases, code-based projects): each chosen written case of type Automated that has no script yet
  * gets one, linked to its case (`linkedTestIds`, one script per case) and to the case's requirements. How follows the project's
  * platform:
- *  - web (also a project from before round 37 with web and a phone app): built exactly as Test scripts, Describe it builds a test
+ *  - web (also an older project with web and a phone app): built exactly as Test scripts, Describe it builds a test
  *    (plainStarter in ./authoring.ts, ../case-scripts.ts): the case's words go to the authoring agent, which signs in with the project's
  *    sign-in and does the steps in a real browser against the application, so every check is something it saw on the page. One plain
  *    job per case, one after the other; the answer names the first job (`started`) and the cases queued after it;
@@ -67,7 +67,6 @@ export const ANOTHER_RUN = "Another run of this project is going on, and test sc
 export const IOS_PROJECT = "The AI writes phone test scripts for Android apps only for now. This project tests an iOS app: write its scripts by hand or import them.";
 export const NO_APP_FOR_SCRIPTS = "This project has no Android app yet, and a phone test script is saved for the app it tests. Add the app under Settings, Mobile app, then generate the test scripts.";
 /** What the AI writes for this project: text steps (web and API) or a phone test (Android). */
-export type ScriptForm = "text" | "phone";
 type Target = { form: "text"; address: string } | { form: "phone"; appPackage: string | null };
 /** Cases written at the same time (each one or two model calls). */
 const CONCURRENCY = 3;
@@ -158,7 +157,7 @@ export function registerGenerateScriptRoutes(ctx: RouteCtx): void {
         }
         if (!queued.length) return { form: "text" as const, created: [], skipped };
         // Said in the page's words before the shared start refuses with the job's id: scripts still being built, or another run.
-        const active = repo.listJobs(pid).find((j) => !["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(j.status));
+        const active = repo.listJobs(pid, { active: true })[0];
         if (active) throw new HttpError(409, active.options.plainCaseId ? SCRIPTS_BEING_WRITTEN : ANOTHER_RUN);
         const [first, ...rest] = queued;
         const { job } = await plain.start(pid, { description: caseDescription(byId.get(first!)!) }, { plainCaseId: first!, plainCaseQueue: rest });

@@ -16,7 +16,7 @@ import "./phone.css";
 /**
  * The panel before an exploration of a phone app starts: what will happen, what it needs, where it will run, and one button.
  * It runs where the project runs its tests (this server or the person's runner); this panel never changes that. It uses the plan mode,
- * so nothing is created until the person has seen the plan. In runners mode (round 52) it runs on the person's runner, on the phone attached to it.
+ * so nothing is created until the person has seen the plan. In runners mode it runs on the person's runner, on the phone attached to it.
  */
 export function PhoneStartDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
     const ref = useRef<HTMLDialogElement>(null);

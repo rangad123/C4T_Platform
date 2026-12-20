@@ -119,12 +119,12 @@ async function waitJob(jobId: string): Promise<string> {
     return "TIMEOUT";
 }
 const QUIET = { healthChecks: false, securityChecks: false, performanceChecks: false, inputChecks: false, contractChecks: false, accessChecks: false, visionChecks: false, accessibility: false };
-async function run(projectId: string, appId: string, agentId: AgentId): Promise<Ran> {
+async function run(projectId: string, appId: string, agentId: AgentId, extra: Record<string, unknown> = {}): Promise<Ran> {
     toolQueue.length = 0;
     site.more.clear();
     loads.clear();
     const base = { ...DEFAULT_JOB_OPTIONS, ...QUIET, maxPages: 10, targets: ["web" as const] };
-    const options = { ...agentRunOptions(agentId, base, { targets: ["web"] }), startedBy: { kind: "key", id: null } };
+    const options = { ...agentRunOptions(agentId, base, { targets: ["web"] }), ...extra, startedBy: { kind: "key", id: null } };
     const jobId = (await platform.repo.createJob(projectId, appId, options as never)).id;
     const status = await waitJob(jobId);
     const events = platform.repo.listEvents(jobId, 0, 10_000) as unknown as Ev[];
@@ -171,7 +171,9 @@ describe("Phase 3 recorded facts on real runs", () => {
         expect(await knowledge.refresh(projectId, { pageKey: before.get("/d")!.page_key }, refreshReason(new Date()))).toBe(1);
         // /c stays renamed from here on (run 3 must see it unchanged since run 2).
         site.heading["/c"] = "Page c, renamed";
-        const second = await run(projectId, appId, "ux");
+        // The UX agent with AI screen review asked for reads the pages with AI, so the job saves its model more than once (N1 below);
+        // without it the UX run is rule-based and reads nothing with AI (decision 30, bench-practice-11). This test's model reads no image.
+        const second = await run(projectId, appId, "ux", { visionChecks: true });
         // N2: the one stale row, because someone asked, by path.
         expect(all(second, "knowledge_stale").map((e) => e.data)).toEqual([{ pages: 1, reasons: { refresh: 1, notSeen: 0, detector: 0, gone: 0, refused: 0 }, paths: ["/d"] }]);
         expect(last(second, "knowledge_stale")!.message).toBe("1 stored page is not taken as it was this run: 1 because a refresh was asked for.");

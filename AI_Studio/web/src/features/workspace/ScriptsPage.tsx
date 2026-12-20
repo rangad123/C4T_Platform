@@ -12,7 +12,7 @@ import { ScriptsInCodeProjects, useProjectAgentView } from "../testing-agents/ca
 import { Skeleton } from "../../components/ui";
 
 /**
- * The Test scripts place: the runnable scripts (round 38: running, New test script and importing live here, not in Test cases),
+ * The Test scripts place: the runnable scripts (running, New test script and importing live here, not in Test cases),
  * the review of their versions, and the building blocks scripts share.
  */
 export function ScriptsPage({ id }: { id: string }) {

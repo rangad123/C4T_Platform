@@ -9,12 +9,11 @@ import type { MemberHistory } from "./analyse.js";
 import { extractErrorSignature, parseEnvironment } from "./extract.js";
 import { CONTEXT_MAX, HOT_AREA_MIN, REPEAT_ENV_MIN, SAME_EVENT_MS, SIMILAR_MAX, WINDOW_DAYS } from "./history-constants.js";
 import { BARE_STATUS } from "./score.js";
-import type { HistorySignal } from "./store.js";
+import { norm, type HistorySignal } from "./store.js";
 import { bugRef, type BugStatus, type Category } from "./types.js";
 
 const SETTLED: readonly BugStatus[] = ["verified", "closed"];
 const DAY_MS = 86_400_000;
-const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 const short = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 

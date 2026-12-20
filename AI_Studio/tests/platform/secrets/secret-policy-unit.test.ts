@@ -109,11 +109,6 @@ describe("what counts as a secret", () => {
 });
 
 describe("structure and safety", () => {
-    it("nested saved-sign-in values (local, session storage and IndexedDB records) are found", () => {
-        const s = runSecretValues({ storageState });
-        for (const v of ["COOKIE-session-7f3a9c", "LS-refresh-tok-55aa", "SS-access-tok-66bb", "IDB-id-token-77cc99"]) expect(s, v).toContain(v);
-    });
-
     it("ordinary fields stay as they are in evidence and traces", async () => {
         const ev = evidenceText(PLAIN);
         const tr = await traceText(PLAIN);

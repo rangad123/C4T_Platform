@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
+import { weakensApiTest } from "../../../src/engine/validation/repair.js";
 import { apiFinding } from "../../../src/engine/validation/validator.js";
+import { assessSeverity } from "../../../src/engine/validation/severity.js";
 
 const spec = (tags: string[], auth: "default" | "none") =>
     TestSpecSchema.parse({
@@ -32,8 +34,12 @@ describe("apiFinding", () => {
     it("flags any 5xx as a server error", () => {
         expect(apiFinding(spec(["api"], "default"), run(500))).toMatch(/Server error.*500/);
     });
-    it("flags a no-credentials test that got 2xx as a security issue", () => {
+    it("flags a no-credentials test of a documented operation that got 2xx as a security issue", () => {
+        expect(apiFinding({ ...spec(["api", "auth"], "none"), source: { origin: "openapi" } }, run(200))).toMatch(/security issue/);
+        // A person's own test states the rule too (api-1 left only observed calls out): written here, or imported from a file.
         expect(apiFinding(spec(["api", "auth"], "none"), run(200))).toMatch(/security issue/);
+        expect(apiFinding({ ...spec(["api", "auth"], "none"), source: { origin: "imported" } }, run(200))).toMatch(/security issue/);
+        expect(apiFinding({ ...spec(["api", "auth"], "none"), source: { origin: "exploration" } }, run(200))).toBeUndefined();
     });
     it("a documented case (C2) whose documented status was answered with a success: the API does not keep a rule its document states", () => {
         const documented = (tags: string[]) =>
@@ -43,6 +49,16 @@ describe("apiFinding", () => {
         expect(apiFinding(documented(["validation", "documented"]), run(422))).toBeUndefined();
         expect(apiFinding(documented(["validation"]), run(201))).toBeUndefined();
         expect(apiFinding(spec(["documented"], "default"), run(200))).toBeUndefined();
+    });
+    it("a documented refusal answered with another refusal is a low finding, and a repair may not rewrite it (owner 2026-12-18)", () => {
+        const doc = TestSpecSchema.parse({ testId: "API-001", title: "POST /x: rejects", kind: "api", tags: ["validation"], steps: [{ action: "request", method: "POST", path: "/x" }, { action: "assertResponse", check: "status", expected: 400, source: "API document: POST /x 400" }] });
+        const reason = apiFinding(doc, run(422));
+        expect(reason).toMatch(/^The API document and the application disagree: the document says HTTP 400 for this request, and GET \/x answered HTTP 422/);
+        expect(assessSeverity(doc, "NEEDS_REVIEW", reason)).toMatchObject({ severity: "low" });
+        // The caller's or the rate's refusal says nothing about this request: left as a failure.
+        for (const status of [401, 403, 429]) expect(apiFinding(doc, run(status))).toBeUndefined();
+        const to422 = doc.steps.map((st) => (st.action === "assertResponse" ? { ...st, expected: 422 } : st));
+        expect(weakensApiTest(doc, to422)).toMatch(/sourced check API document: POST \/x 400 was changed/);
     });
     it("a probe case (C5, tag invariant) whose stated relation failed on an accepted answer: the API breaks a stated rule", () => {
         const probe = (tags: string[]) =>
@@ -96,3 +112,68 @@ describe("apiFinding", () => {
     });
 });
 
+// oracles-1: a read-back whose stored value is wrong is a finding, and a repair may not make the wrong value the stated expectation.
+describe("read-back (C9) of an accepted write", () => {
+    const READ_BACK = "standard rule: read-back equals what was written";
+    const readback = (expected: string, source?: string) =>
+        TestSpecSchema.parse({
+            testId: "API-002",
+            title: "Workflow: what is written is read back",
+            kind: "api",
+            type: "workflow",
+            tags: ["readback", "mutating"],
+            steps: [
+                { action: "request", method: "PUT", path: "/api/profile", body: { displayName: "New name" } },
+                { action: "assertResponse", check: "statusClass", expected: "2xx" },
+                { action: "request", method: "GET", path: "/api/profile" },
+                { action: "assertResponse", check: "statusClass", expected: "2xx" },
+                { action: "assertResponse", check: "jsonPath", path: "displayName", expected, ...(source ? { source } : {}) },
+            ],
+        });
+    const ran = (writeStatus: number): ScriptRun => ({
+        testId: "API-002",
+        status: "failed",
+        durationMs: 1,
+        failedStepIndex: 4,
+        steps: [0, 1, 2, 3].map((index) => ({ index, title: `${index + 1}. ok`, status: "passed" as const })).concat({ index: 4, title: "5. The read returns the written displayName", status: "failed", error: 'Error: expect(received).toEqual(expected)\nExpected: "New name"\nReceived: "Old name"' } as never),
+        artifacts: [],
+        responses: [{ method: "PUT", path: "/api/profile", status: writeStatus }, { method: "GET", path: "/api/profile", status: 200 }],
+    });
+
+    it("a sourced read-back that returns another value after a 2xx write is a finding, not a test to repair", () => {
+        expect(apiFinding(readback("New name", READ_BACK), ran(200))).toMatch(/does not keep what was written: PUT \/api\/profile was accepted with HTTP 200.*Expected: "New name" Received: "Old name"/);
+        // the write was refused, or the check states nothing: left to the repair loop as before
+        expect(apiFinding(readback("New name", READ_BACK), ran(400))).toBeUndefined();
+        expect(apiFinding(readback("New name"), ran(200))).toBeUndefined();
+    });
+
+    it("the same value written another way is not a finding, and a repair may write it the application's way (review)", () => {
+        const answered = (expected: string, received: string): ScriptRun => {
+            const r = ran(200);
+            return { ...r, steps: r.steps.map((st) => (st.index === 4 ? { ...st, error: `Error: expect(received).toEqual(expected)\nExpected: ${expected}\nReceived: ${received}` } : st)) };
+        };
+        const finding = (expected: string, received: string) => apiFinding(readback("x", READ_BACK), answered(expected, received));
+        // a time with milliseconds or another offset, a number as text, a trailing space: kept as written
+        expect(finding('"2024-05-01T10:00:00Z"', '"2024-05-01T10:00:00.000Z"')).toBeUndefined();
+        expect(finding('"2024-05-01T12:00:00+02:00"', '"2024-05-01T10:00:00.000Z"')).toBeUndefined();
+        expect(finding('"2024-05-01T10:00:00Z"', "1714557600000")).toBeUndefined();
+        expect(finding('"42"', "42")).toBeUndefined();
+        expect(finding('"New name"', '"New name "')).toBeUndefined();
+        // real differences stay findings
+        expect(finding('"2024-05-01T10:00:00Z"', '"2024-05-01T10:00:01Z"')).toMatch(/does not keep what was written/);
+        expect(finding('"42"', "43")).toMatch(/does not keep what was written/);
+        expect(finding('"New name"', '"new name"')).toMatch(/does not keep what was written/);
+        const timed = (expected: string) =>
+            TestSpecSchema.parse({ ...readback("x", READ_BACK), steps: readback("x", READ_BACK).steps.map((st, i) => (i === 4 ? { ...st, path: "updatedAt", expected } : st)) });
+        expect(weakensApiTest(timed("2024-05-01T10:00:00Z"), timed("2024-05-01T10:00:00.000Z").steps)).toBeUndefined();
+        expect(weakensApiTest(timed("2024-05-01T10:00:00Z"), timed("2024-05-02T10:00:00Z").steps)).toMatch(/sourced check/);
+    });
+
+    it("a repair may not change a sourced check's expected value to what the application answered", () => {
+        const proposal = (expected: string) => readback(expected).steps;
+        expect(weakensApiTest(readback("New name", READ_BACK), proposal("Old name"))).toMatch(/sourced check standard rule: read-back equals what was written was changed/);
+        expect(weakensApiTest(readback("New name", READ_BACK), proposal("New name"))).toBeUndefined();
+        // an unsourced check may still be corrected
+        expect(weakensApiTest(readback("New name"), proposal("Old name"))).toBeUndefined();
+    });
+});

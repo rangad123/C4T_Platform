@@ -8,14 +8,14 @@
 import { CONTRACT_FAILURE_PREFIX } from "../../engine/contracts/check.js";
 import { operationKey } from "../../engine/contracts/drift.js";
 import { reproduction } from "../../engine/findings/classify.js";
-import { STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
+import { STATE_LABEL, toReviewReason, type FindingState } from "../../engine/findings/lifecycle.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { jobBelongsTo } from "../testing-agents/workspace.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import { listSnapshots } from "../quality/drift-store.js";
-import { fromCandidate } from "../findings/adapters.js";
+import { fromCandidate, hideSecrets } from "../findings/adapters.js";
 import type { JobRow, TestRow } from "../repo.js";
-import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
+import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
 import { statedExpectation, VERIFIED_STATES as VERIFIED } from "./security.js";
 
 export type ContractMatch = "matches" | "differs" | "not-checked";
@@ -23,7 +23,10 @@ export type ApiResult = "pass" | "fail" | "not-run";
 
 /** What a failed API test sent and what came back: the request as the test states it, the statuses answered, and why it failed. */
 export interface ApiEvidence {
+    /** The call the failing check judged (the last call at or before the step that failed). */
     request: { method: string; path: string; query: Record<string, string> | null; body: string | null };
+    /** Every call the test sends, in order, in words: a multi-call check (a sign-in limit, a workflow) is repeated only by all of them. */
+    calls?: string[];
     response: { statuses: number[]; reason: string };
 }
 
@@ -39,6 +42,10 @@ export interface ApiTestRow {
     /** What differs from the document, when it differs. */
     contractNote: string | null;
     result: ApiResult;
+    /** A failure the run judged the test's own (its data or set-up, "could not be validated"), not an answer the application got wrong. */
+    couldNotValidate?: boolean;
+    /** A failed test whose finding is not an application defect yet: why it is listed to review, not as a problem. */
+    toReview?: string;
     /** The run this row comes from. */
     jobId: string;
     /** The statuses that run saw for its endpoint (the report's and the Workspace card's "actual"). */
@@ -127,16 +134,30 @@ export function endpointIn(title: string): string | undefined {
 }
 
 const RESULT: Record<string, ApiResult> = { VALIDATED: "pass", FAILED_VALIDATION: "fail", NEEDS_REVIEW: "fail" };
-const firstStep = <A extends TestSpec["steps"][number]["action"]>(t: TestRow, action: A, ok: (s: Extract<TestSpec["steps"][number], { action: A }>) => boolean = () => true) =>
-    t.spec.steps.find((s): s is Extract<TestSpec["steps"][number], { action: A }> => s.action === action && ok(s as never));
+type Step = TestSpec["steps"][number];
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+/** A call in words: what it is for, then the method, path and body (secret-named values hidden, {{placeholders}} kept). */
+const callWords = (s: Extract<Step, { action: "request" }>) =>
+    `${s.description ? `${s.description.replace(/[.\s]+$/, "")}: ` : ""}send ${s.method} ${s.path}${s.query ? `?${new URLSearchParams(s.query)}` : ""}${s.body === undefined ? "" : ` with ${clip(JSON.stringify(hideSecrets(s.body)), 300)}`}.`;
 
-function rowOf(t: TestRow, job: JobRow, ops: Record<string, { statuses: number[] }> | undefined): ApiTestRow {
-    const req = firstStep(t, "request");
-    // A multi-call test without its endpoint saved names it in its title; its first call is often only the set-up (a sign-up).
+/** The index of the step the test's newest run failed at, when that run recorded one. */
+function failedStepOf(ctx: AgentOutcomeCtx, testId: string): number | undefined {
+    const r = ctx.p.repo.db.get<{ idx: number }>(
+        "SELECT idx FROM test_execution_steps WHERE status = 'failed' AND execution_id = (SELECT id FROM test_executions WHERE test_case_id = ? AND variant IS NULL AND environment IS NULL ORDER BY started_at DESC LIMIT 1) ORDER BY idx LIMIT 1",
+        testId,
+    );
+    return r ? Number(r.idx) : undefined;
+}
+
+function rowOf(t: TestRow, job: JobRow, ops: Record<string, { statuses: number[] }> | undefined, failedAt?: number): ApiTestRow {
+    // The call the failing check judged: the last one at or before the failed step, else the last one (a multi-call test's first call is
+    // often only its set-up, a sign-up), and the status check that follows it.
+    const steps = t.spec.steps;
+    const isReq = (s: Step): s is Extract<Step, { action: "request" }> => s.action === "request";
+    const req = steps.slice(0, failedAt === undefined ? steps.length : failedAt + 1).findLast(isReq) ?? steps.findLast(isReq);
+    const status = steps.slice(req ? steps.indexOf(req) + 1 : 0).find((s): s is Extract<Step, { action: "assertResponse" }> => s.action === "assertResponse" && (s.check === "status" || s.check === "statusClass"));
     const [method = req?.method ?? "", ...rest] = (endpointOf(t) ?? endpointIn(t.title) ?? `${req?.method ?? ""} ${req?.path ?? ""}`).split(" ");
     const path = rest.join(" ");
-    const status = firstStep(t, "assertResponse", (s) => s.check === "status" || s.check === "statusClass");
     const reason = t.validationReason ?? "";
     const contract: ContractMatch = reason.includes(CONTRACT_FAILURE_PREFIX) ? "differs" : hasContract(t) && t.validationStatus === "VALIDATED" ? "matches" : "not-checked";
     const result = RESULT[t.validationStatus] ?? "not-run";
@@ -148,15 +169,17 @@ function rowOf(t: TestRow, job: JobRow, ops: Record<string, { statuses: number[]
         title: t.title,
         method,
         path,
-        expectedStatus: status?.expected === undefined ? null : String(status.expected),
+        // A status-class check may store the hundreds digit: "2" is said "2xx" ("2xx" stays as it is).
+        expectedStatus: status?.expected === undefined ? null : status.check === "statusClass" && /^\d$/.test(String(status.expected)) ? `${String(status.expected)}xx` : String(status.expected),
         contract,
         contractNote: contract === "differs" ? contractNote(reason) : null,
         result,
+        ...(t.validationStatus === "FAILED_VALIDATION" ? { couldNotValidate: true } : {}),
         jobId: job.id,
         answered,
         evidence:
             result === "fail"
-                ? { request: { method: req?.method ?? method, path: req?.path ?? path, query: req?.query ?? null, body }, response: { statuses: answered, reason: clip(reason.trim(), 1500) } }
+                ? { request: { method: req?.method ?? method, path: req?.path ?? path, query: req?.query ?? null, body }, calls: steps.filter(isReq).map(callWords), response: { statuses: answered, reason: clip(reason.trim(), 1500) } }
                 : null,
         checks: t.spec.tags.filter((x) => x !== "api"),
     };
@@ -173,7 +196,7 @@ function testsOf(ctx: AgentOutcomeCtx, runs: JobRow[]): ApiTestRow[] {
             const key = endpointOf(t) ?? t.title;
             if (claimed.has(key)) continue;
             mine.add(key);
-            out.push(rowOf(t, job, snapshots.get(job.id)));
+            out.push(rowOf(t, job, snapshots.get(job.id), RESULT[t.validationStatus] === "fail" ? failedStepOf(ctx, t.id) : undefined));
         }
         for (const k of mine) claimed.add(k);
     }
@@ -187,7 +210,7 @@ async function findingsOf(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiFind
         const t = r.testId ? tests.get(r.testId) : undefined;
         if (!t) return [];
         // The view redacts and cuts the texts (findings/adapters.ts).
-        const v = fromCandidate(r, { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta });
+        const v = fromCandidate(r, { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason });
         return [{ id: r.id, testId: t.id, endpoint: endpointOf(t), title: v.title, state: r.state, stateLabel: STATE_LABEL[r.state], severity: r.severity, expected: statedExpectation(v.expected.text), observed: inWords(v.observed), reproduced: reproduction(v.attempts), firstJobId: r.firstJobId, lastJobId: r.lastJobId }];
     });
 }
@@ -224,17 +247,26 @@ function notTestedOf(ctx: AgentOutcomeCtx, job: JobRow | undefined): NonNullable
 async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiOutcome> {
     const tests = testsOf(ctx, runs);
     await Promise.all(tests.map((t) => ownAnswers(ctx, t)));
+    const failed = tests.filter((t) => t.result === "fail" && !t.couldNotValidate);
+    const found = await new CandidateFindingStore(ctx.p.sql).ofTests(ctx.projectId, failed.map((t) => t.testId));
+    for (const t of failed) {
+        const why = toReviewReason(found.filter((f) => f.testId === t.testId));
+        if (why) t.toReview = why;
+    }
     const n = (r: ApiResult) => tests.filter((t) => t.result === r).length;
     const summary = { tests: tests.length, passed: n("pass"), failed: n("fail"), notRun: n("not-run") };
     const findings = await findingsOf(ctx, runs);
-    return { runs: runs.length, headline: apiHeadline({ summary, findings }), summary, tests, findings, notTested: notTestedOf(ctx, runs[0]) };
+    return { runs: runs.length, headline: apiHeadline({ summary, findings, tests }), summary, tests, findings, notTested: notTestedOf(ctx, runs[0]) };
 }
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** The one line the Workspace card shows, and the Outcome tab above its table: "12 API tests: 10 passed, 2 failed, 1 verified finding". */
-export function apiHeadline(o: Pick<ApiOutcome, "summary" | "findings">): string {
+/**
+ * The one line the Workspace card shows, and the Outcome tab above its table: "12 API tests: 10 passed, 2 failed (1 to review), 1 verified
+ * finding". The failed tests to review are the ones the report lists apart, not as problems.
+ */
+export function apiHeadline(o: Pick<ApiOutcome, "summary" | "findings" | "tests">): string {
     const s = o.summary;
-    const parts = [`${s.passed} passed`, `${s.failed} failed`, s.notRun ? `${s.notRun} not run` : null, o.findings.length ? counted(o.findings.length, "verified finding") : null].filter(Boolean);
+    const review = o.tests.filter((t) => t.toReview).length;
+    const parts = [`${s.passed} passed`, `${s.failed} failed${review ? ` (${review} to review)` : ""}`, s.notRun ? `${s.notRun} not run` : null, o.findings.length ? counted(o.findings.length, "verified finding") : null].filter(Boolean);
     return `${counted(s.tests, "API test")}: ${parts.join(", ")}`;
 }
 

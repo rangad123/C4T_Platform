@@ -53,6 +53,11 @@ export interface FormModel {
     purpose: "login" | "signup" | "search" | "contact" | "checkout" | "other";
     /** Fields that appear only after a choice in this form (found by the crawl; see discovery/crawler.ts probeConditionalFields). */
     conditional?: Array<{ when: string; shows: string[] }>;
+    /**
+     * The tab, menu or dialog button that shows this form, when the page renders it only after that click (discovery/crawler.ts
+     * exploreSafeInteractions). Such forms come after the page's own and are a probe result: not in the page's fingerprint.
+     */
+    openedBy?: string;
 }
 
 export interface ComponentModel {
@@ -74,7 +79,8 @@ export interface PageModel {
     headings: string[];
     forms: FormModel[];
     components: ComponentModel[];
-    links: Array<{ text: string; href: string }>;
+    /** `row`: the words of the list or table row around the link (snapshot.ts), so the crawl can tell records in different states apart. */
+    links: Array<{ text: string; href: string; row?: string }>;
     /** Truncated accessibility snapshot, kept for planning/authoring prompts. */
     aria: string;
     /** Visible text excerpt. */
@@ -120,11 +126,15 @@ export interface ApiEndpointModel {
     examplePath?: string;
     queryParams: string[];
     requiresAuth?: boolean;
+    /** Seen on the wire with a cookie (a cookie-session app sends no token): it gets the no-credentials check, like a token call. */
+    sentCookie?: boolean;
     source: "network" | "openapi" | "documentation";
     summary?: string;
     /** OpenAPI parameter / body detail when source = openapi. */
     spec?: OpenApiOperation;
     usedIn: string[];
+    /** A GraphQL operation seen on the wire (each is an endpoint of its own); `query` only when its document holds nothing else. */
+    graphql?: { operation: string; kind: "query" | "mutation" };
 }
 
 export interface OpenApiParameter {
@@ -201,6 +211,8 @@ export interface AppModel {
      * (../screenmap/map.ts rolePagesOf). Not part of `pages`: checks made from `pages` run as the project's own account. Absent on older models.
      */
     rolePages?: Array<PageModel & { reachedBy: string[] }>;
+    /** The language and time zone the exploring browser used; the platform saves the first one with the project for every run. Absent on older models. */
+    browserLocale?: import("../validation/runner.js").BrowserLocale;
 }
 
 /** Schema the analyzer asks the LLM to fill in. */

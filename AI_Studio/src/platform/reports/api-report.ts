@@ -5,8 +5,8 @@
  */
 import type { ApiOutcome, ApiTestRow } from "../agent-outcomes/api.js";
 import type { AgentReport } from "./agent-report.js";
+import { esc } from "./writing.js";
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const RESULT = { pass: "PASS", fail: "FAIL", "not-run": "Not run" } as const;
 const CONTRACT = { matches: "Matches", differs: "Differs", "not-checked": "Not checked" } as const;
 

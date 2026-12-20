@@ -39,6 +39,22 @@ export const runTagOf = (spec: Pick<TestSpec, "testData">): string | undefined =
     return typeof t === "string" && RUN_TAG.test(t) ? t : undefined;
 };
 
+/** Where a generated script names the tag it was rendered with: its cleanup block, or its RUN_TAG line. */
+const SCRIPT_TAG = /const (?:CLEANUP_TAG = |RUN_TAG = process\.env\.AITP_RUN_TAG \|\| )"(qa[0-9a-z]{4})"/;
+
+/**
+ * A script taken over as code, with `fresh` in place of the tag it was rendered with (else the spec's, which API scripts carry), for one
+ * run: take-over copies the script with its tag written out, so a sign-up would meet "already registered" from its second run on
+ * The stored code is not changed. A script with no tag of its own is returned as it is.
+ */
+export function withFreshRunTag(content: string, specTag: string | undefined, fresh: string): string {
+    const stored = SCRIPT_TAG.exec(content)?.[1] ?? specTag;
+    return stored ? content.split(stored).join(fresh) : content;
+}
+
+/** Steps with one run tag written as another: the tag sits inside typed values, so it is swapped in the steps' text (one rule for every copy). */
+export const retagSteps = (steps: readonly Step[], from: string, to: string): Step[] => JSON.parse(JSON.stringify(steps).split(from).join(to)) as Step[];
+
 /** Cap on the records kept per test (a runaway loop must not fill the ledger). */
 export const MAX_RECORDS_PER_TEST = 200;
 
@@ -191,6 +207,22 @@ export function mergeOperations(...lists: Array<string[] | undefined>): string[]
 }
 
 /**
+ * Writes one line of the created-records ledger, only when the platform asked (AITP_CLEANUP platform or off), into the run's folder
+ * (AITP_CREATED_DIR) under the script's own CLEANUP_FILE name. Fixed text: the code-test guard trusts exactly this function with `cleanupFs`.
+ */
+export const CLEANUP_LOG_SOURCE = String.raw`function cleanupLog(line: Record<string, unknown>): void {
+    const dir = process.env.AITP_CREATED_DIR;
+    if (!dir || !process.env.AITP_CLEANUP || process.env.AITP_CLEANUP === "self") return;
+    try {
+        cleanupFs.mkdirSync(dir, { recursive: true });
+        cleanupFs.appendFileSync(cleanupPath.join(dir, cleanupPath.basename(CLEANUP_FILE)), JSON.stringify(line) + "\n");
+    } catch {
+        /* the ledger is best effort: a test never fails because it could not be written */
+    }
+}
+`;
+
+/**
  * The script-only part. `Call`, `test`, `API_BASE_URL`, `IGNORE_HTTPS_ERRORS` and `cleanupFs`/`cleanupPath` (node:fs / node:path)
  * exist in the script. The header comment is part of the script on purpose: a person reading a downloaded test sees why it deletes.
  */
@@ -218,17 +250,8 @@ const CLEANUP_BY_SCRIPT = !process.env.AITP_CLEANUP || process.env.AITP_CLEANUP 
 const CLEANUP_SIGNED_IN = process.env.AITP_CLEANUP === "platform" && !process.env.API_TOKEN && !process.env.API_AUTH_HEADER;`
             : ""
     }
-function cleanupLog(line: Record<string, unknown>): void {
-    const dir = process.env.AITP_CREATED_DIR;
-    if (!dir || CLEANUP_BY_SCRIPT) return;
-    try {
-        cleanupFs.mkdirSync(dir, { recursive: true });
-        cleanupFs.appendFileSync(cleanupPath.join(dir, ${JSON.stringify(createdFileName(opts.testId))}), JSON.stringify(line) + "\\n");
-    } catch {
-        /* the ledger is best effort: a test never fails because it could not be written */
-    }
-}
-/** Called by call() after every response. */
+const CLEANUP_FILE = ${JSON.stringify(createdFileName(opts.testId))};
+${CLEANUP_LOG_SOURCE}/** Called by call() after every response. */
 function cleanupObserve(method: string, path: string, res: Call): void {
     const m = method.toUpperCase();
     const p = cleanupPathOf(path, API_BASE_URL);
@@ -299,17 +322,8 @@ const CLEANUP_OPS: string[] = ${JSON.stringify(opts.ops)};
 const cleanupMade: string[] = [];
 const cleanupDeleted = new Set<string>();
 let cleanupCount = 0;
-function cleanupLog(line: Record<string, unknown>): void {
-    const dir = process.env.AITP_CREATED_DIR;
-    if (!dir || !process.env.AITP_CLEANUP || process.env.AITP_CLEANUP === "self") return;
-    try {
-        cleanupFs.mkdirSync(dir, { recursive: true });
-        cleanupFs.appendFileSync(cleanupPath.join(dir, ${JSON.stringify(createdFileName(opts.testId))}), JSON.stringify(line) + "\\n");
-    } catch {
-        /* the ledger is best effort: a test never fails because it could not be written */
-    }
-}
-test.beforeEach(async ({ page }) => {
+const CLEANUP_FILE = ${JSON.stringify(createdFileName(opts.testId))};
+${CLEANUP_LOG_SOURCE}test.beforeEach(async ({ page }) => {
     page.on("response", async (res) => {
         try {
             const method = res.request().method();

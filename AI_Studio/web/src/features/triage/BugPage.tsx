@@ -505,7 +505,8 @@ function DuplicateSection({ detail, projectId, can, busy, decide }: Part & { pro
                         ))}
                     </ul>
                 ) : (
-                    !detail.duplicateOf && <p>No duplicates found.</p>
+                    // Duplicates are looked for only when AI triage analyses the bug (triage/analyse.ts).
+                    !detail.duplicateOf && <p>{detail.analysed ? "No duplicates found." : "Not checked yet. AI triage looks for duplicates when it analyses this bug."}</p>
                 )}
                 {pages > 1 && (
                     <nav className="row" aria-label="Pages of matches">
@@ -865,6 +866,7 @@ function AskDialog({ action, team, busy, failure, onClose, decide }: { action: D
             titleId={`${id}-title`}
             onClose={onClose}
             onSubmit={submit}
+            askBeforeDiscard
             foot={
                 <>
                     <Button type="button" onClick={onClose}>

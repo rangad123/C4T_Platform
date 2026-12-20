@@ -237,6 +237,7 @@ import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
 import type { ApiEndpointModel } from "../../../src/engine/understanding/app-model.js";
 import { asAnswered, proposeInvariants, type Invariant } from "../../../src/engine/validation/invariants.js";
+import { checkRelation } from "../../../src/engine/validation/relation.js";
 import { maskedExpectation, withStatedCheckKinds } from "../../../src/engine/web/author.js";
 import { catalogueRoles } from "../../../src/eval/bench/controller.js";
 import { BENCH_SHOP_INVARIANTS } from "../../../src/eval/bench/layers-only.js";
@@ -341,6 +342,16 @@ describe("the expectation check before the vote (V1, V4)", () => {
         expect(apiOnAmount(web053.steps, "expected:1", [])).toBeUndefined();
         expect(apiOnAmount(web053.steps, "expected:9", cart(470))).toBeUndefined();
     });
+    // oracles-8: a number that equals the amount by chance (a listed product's price, a stock count) does not hold it.
+    it("apiOnAmount counts only amount fields of the test's own answers, and not the records a read lists", () => {
+        const cart = { step: 2, method: "POST", path: "/api/cart/discount", status: 200, body: JSON.stringify({ subtotal: 1250, discount: 125, shipping: 500, total: 1625 }) };
+        const products = { step: 0, method: "GET", path: "/api/products", status: 200, body: JSON.stringify({ products: [{ id: 1, price: 470, stock: 470 }] }) };
+        const stock = { step: 0, method: "GET", path: "/api/stock", status: 200, body: JSON.stringify({ stock: 470 }) };
+        const unsaved = { method: "POST", path: "/api/cart/discount", status: 200, body: JSON.stringify({ discount: 470 }) };
+        for (const other of [products, stock, unsaved]) expect(apiOnAmount(web053.steps, "expected:1", [cart, other])).toBe("lacks");
+        // a read's own amount still counts
+        expect(apiOnAmount(web053.steps, "expected:1", [cart, { step: 3, method: "GET", path: "/api/cart", status: 200, body: JSON.stringify({ discount: 470 }) }])).toBe("holds");
+    });
 });
 
 describe("the deterministic invariant proposal joins the model's (shop BS-01 / BS-11, requirements 4.1 and 4.5)", () => {
@@ -357,23 +368,58 @@ describe("the deterministic invariant proposal joins the model's (shop BS-01 / B
         { id: "4.5", text: "Shipping is free when the subtotal after the discount is $50.00 or more." },
     ];
     const llm = (invariants: unknown[]): LlmClient => ({ modelName: "scripted", model: undefined as never, usage: { inputTokens: 0, outputTokens: 0 }, text: async () => "", object: (async (a: { schema: { parse(v: unknown): unknown } }) => a.schema.parse({ invariants: (invariants as Invariant[]).map(asAnswered) })) as LlmClient["object"] });
+    /** 4.1, 4.5 and 3.9 in that order, judged by what each expression says of sample carts (amounts in cents). */
+    const expectStated = ([discount, shipping, subtotal]: string[]) => {
+        const held = (e: string | undefined, body: unknown) => checkRelation(e!, { body }).held;
+        expect([held(discount, { subtotal: 4250, discount: 425 }), held(discount, { subtotal: 4250, discount: 400 })]).toEqual([true, false]);
+        expect([held(shipping, { subtotal: 6000, discount: 600, shipping: 0 }), held(shipping, { subtotal: 6000, discount: 600, shipping: 500 }), held(shipping, { subtotal: 5000, discount: 500, shipping: 500 })]).toEqual([true, false, true]);
+        const lines = [{ lineTotal: 1000 }, { lineTotal: 2000 }];
+        expect([held(subtotal, { subtotal: 3000, lines }), held(subtotal, { subtotal: 3100, lines })]).toEqual([true, false]);
+    };
 
     it("a model that proposes only 3.9 still gets 4.1 and 4.5, as the scripted bench proposal has them", async () => {
         const r = await proposeInvariants({ llm: llm([BENCH_SHOP_INVARIANTS[0]]) }, { requirements, apis, origins: new Set([O]), dataChanges: true, secrets: [] });
         expect(r.report).toMatchObject({ proposed: 3, kept: 3, dropped: [] });
-        expect(r.invariants.map((i) => [i.requirementId, i.expression])).toEqual([
-            ["4.1", "discount == round(subtotal * 0.1)"],
-            ["4.5", "(subtotal - discount >= 5000) implies shipping == 0"],
-            ["3.9", "subtotal == sum(lines[*].lineTotal)"],
-        ]);
+        expect(r.invariants.map((i) => i.requirementId)).toEqual(["4.1", "4.5", "3.9"]);
+        expectStated(r.invariants.map((i) => i.expression));
         expect(r.invariants[0]).toMatchObject({ setup: ["POST /api/cart/discount"], setupBodies: [{ code: "SAVE10" }], write: "POST /api/cart/items" });
-        // The model's own proposal for a requirement wins; a failed model call still leaves the stated ones.
+        // A model proposal that says what a stated one says is left out (0.10 is 0.1, 5000 is 50 * 100); a failed model call still leaves the stated ones.
         const own = await proposeInvariants({ llm: llm(BENCH_SHOP_INVARIANTS) }, { requirements, apis, origins: new Set([O]), dataChanges: true, secrets: [] });
-        expect(own.invariants.map((i) => i.expression)).toEqual(BENCH_SHOP_INVARIANTS.map((i) => i.expression));
+        expect(own.invariants).toHaveLength(3);
+        expectStated(own.invariants.map((i) => i.expression));
         const failing: LlmClient = { ...llm([]), object: (async () => { throw new Error("rate limited"); }) as LlmClient["object"] };
         const off = await proposeInvariants({ llm: failing }, { requirements, apis, origins: new Set([O]), dataChanges: true, secrets: [] });
-        expect(off.invariants.map((i) => i.requirementId)).toEqual(["4.1", "4.5"]);
+        // 3.9 too: the subtotal as the sum of the line totals is read from the text (bench-seeded-8).
+        expect(off.invariants.map((i) => i.requirementId)).toEqual(["4.1", "4.5", "3.9"]);
+        expectStated(off.invariants.map((i) => i.expression));
         expect(off.report.error).toMatch(/rate limited/);
+    });
+});
+
+// oracles-4 and oracles-7: the model's reading of a requirement does not replace the stated one, its numbers must be the requirement's, and a
+// percentage off fixes no rounding the requirement does not state.
+describe("stated invariants keep their place and state no more than the text", () => {
+    const O = "http://127.0.0.1:7600";
+    const cart = { type: "object", properties: { subtotal: { type: "integer" }, discount: { type: "integer" }, shipping: { type: "integer" } } };
+    const op = (method: string, path: string, body?: Record<string, unknown>): ApiEndpointModel => ({
+        method, path, origin: O, statuses: [200], queryParams: [], source: "openapi", usedIn: [],
+        spec: { tags: [], parameters: [], ...(body ? { requestBody: { required: true, contentType: "application/json", schema: { type: "object", properties: body } } } : {}), responses: [{ status: "200", description: "ok", schema: cart }], security: [] },
+    });
+    const apis = [op("POST", "/api/cart/items", { productId: { type: "string" }, quantity: { type: "integer" } }), op("POST", "/api/cart/discount", { code: { type: "string" } })];
+    const llm = (invariants: unknown[]): LlmClient => ({ modelName: "scripted", model: undefined as never, usage: { inputTokens: 0, outputTokens: 0 }, text: async () => "", object: (async (a: { schema: { parse(v: unknown): unknown } }) => a.schema.parse({ invariants: (invariants as Invariant[]).map(asAnswered) })) as LlmClient["object"] });
+    const input = { requirements: [{ id: "4.1", text: "SAVE10 takes 10% off the order subtotal." }], apis, origins: new Set([O]), dataChanges: true, secrets: [] };
+    const fifteen: Invariant = { requirementId: "4.1", endpoint: "POST /api/cart/discount", setup: ["POST /api/cart/discount"], setupBodies: [{ code: "SAVE10" }], write: "POST /api/cart/items", expression: "discount == round(subtotal * 0.15)" };
+
+    it("a model expression with a number the requirement does not give is dropped, and the stated one is kept", async () => {
+        const r = await proposeInvariants({ llm: llm([fifteen]) }, input);
+        expect(r.invariants.map((i) => i.expression)).toEqual(["discount > subtotal * 0.1 - 1 and discount < subtotal * 0.1 + 1"]);
+        expect(r.report.dropped).toEqual([expect.objectContaining({ requirementId: "4.1", reason: "the number 0.15 is not stated in requirement 4.1" })]);
+    });
+
+    it("10% off with no rounding stated holds for 42 or 43 cents off 425, not for 41 or 44", async () => {
+        const [inv] = (await proposeInvariants({ llm: llm([]) }, input)).invariants;
+        const holds = (discount: number) => checkRelation(inv!.expression, { body: { subtotal: 425, discount } }).held;
+        expect([41, 42, 43, 44].map(holds)).toEqual([false, true, true, false]);
     });
 });
 

@@ -16,7 +16,9 @@ Only websites the AI agent explores show it (a project tested only by code scrip
   - whether an analysis is running, when the last one ran, and the version label of the build it describes;
   - how many pages, workflows, endpoints and rules it holds, and how many rules are stated by a source, inferred, and still waiting
     for a person;
-  - each source with its state (waiting, processed, failed) and, for a failed one, the sentence saying why;
+  - each source with its state (waiting, processed, failed) and, for a failed one, the sentence saying why. A long document is read
+    in parts: when some parts fail, the sentence names them, the rules of the parts that were read are kept, and the source is read
+    again next time. The run's log says the same;
   - what is missing: plain sentences naming what the analysis could not work out and which source would answer it (for example
     "No API description: 14 observed endpoints have no response schema. Add the OpenAPI document to fill them in.");
   - "Read again" while nothing runs, "Stop" while one runs.
@@ -41,6 +43,24 @@ None is required: an application address alone works.
 | Database schema file | entities, fields, types, constraints, relationships, enumerations | no |
 | Source repository | API descriptions, schema files, documents and tests found in it, each handled as its own source | only through documents and tests |
 | Existing tests | workflows and the outcomes they check | yes |
+
+Exploring opens menus, tabs and dialogs. It also clicks a page's own New, Add and Create buttons to read the form they open, then closes
+it, and opens the first row of each table and the first item or card of each list to reach its detail page, once for each kind of page
+(the second product page is not clicked again). While it does, the browser refuses every request that would change data and every
+sign-out or payment address, in that page and in any window a click opens; those windows are closed, and the page is loaded again before
+requests are allowed again, so a save the page put off for later is dropped. A page that keeps a WebSocket open (Blazor Server, Phoenix
+LiveView, Meteor) is not clicked this way, because what goes through a WebSocket cannot be refused. It never clicks the entries of a row's
+menu, a row's buttons or checkboxes, or Add to cart. Nor does it click Log out, Log off, Sign out or Sign off.
+
+**Signing in while exploring.** With the project's sign-in details, exploring looks for the sign-in form through a "Log in" or "Sign in"
+link or button first, and "My account" after it ("Create account" opens a sign-up form, so it is not used). A sign-in that asks for the
+user name first and the password on the next step is filled in both steps. The details are typed only on the start address's own origin
+(the same scheme, host and port): when the sign-in is on another site, also `www.` or `https://` of the same name, nothing is typed and
+the job says "The sign-in is on another site (…), which exploration does not sign in to. Sign in once yourself in Settings → Sign-in
+(“Signed in by hand”), then explore again." A one-time code comes from the authenticator secret, or from an emailed code in the IMAP
+test mailbox ([identity.md](../checks/identity.md)). When a page sends the signed-in crawl back to the sign-in form (or answers 401),
+and a page the sign-in opened no longer opens either, the session has ended: it signs in again, at most 3 times, and after that
+explores the rest signed out and says so.
 
 Without an AI key the deterministic sources are still processed, and the analysis notes that rules were not read from documents, tests
 or pages. AI work uses the

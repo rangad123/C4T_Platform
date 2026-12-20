@@ -11,12 +11,13 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
-import { EXPOSED_FILE_GROUPS, LISTING_PATHS, MAX_REDIRECT_PROBES, PROBE_ORIGIN, PROBE_REDIRECT, REDIRECT_PARAMS, SECURITY_FAILURE_PREFIX, TLS_WARN_DAYS, isSecurityCheck, securityCheckOf, type SecurityCheck } from "./checks.js";
+import { ownMessage } from "../check-finding.js";
+import { EXPOSED_FILE_GROUPS, LISTING_PATHS, PROBE_ORIGIN, PROBE_REDIRECT, redirectProbeUrls, SECURITY_FAILURE_PREFIX, TLS_WARN_DAYS, isSecurityCheck, securityCheckOf, type SecurityCheck } from "./checks.js";
 import { worstTag } from "../health/checks.js";
 
 export interface SecurityGenOptions {
-    /** Most API endpoints (GET, same origin) added to the CORS probe. */
-    maxCorsEndpoints?: number;
+    /** The project's API address's origin, when it is not the app's: its GETs are probed for CORS too (a separate API host is where CORS matters). */
+    apiOrigin?: string;
 }
 
 /** The page the headers are judged on: the first page the crawl loaded successfully, else "/". */
@@ -32,32 +33,22 @@ function homePath(model: AppModel): string {
     return path && path.startsWith("/") ? path : "/";
 }
 
-/** Crawled addresses on the app's own origin with a redirect-like parameter, that parameter set to PROBE_REDIRECT: one per path and name. */
+/** Crawled addresses on the app's own origin with a redirect-like parameter, that parameter set to each probe value (redirectProbeUrls). */
 export function redirectProbes(model: AppModel): string[] {
-    const names = new Set<string>(REDIRECT_PARAMS.map((p) => p.toLowerCase()));
     const addresses = [
         ...model.pages.flatMap((p) => [p.url, ...p.links.map((l) => l.href), ...(p.revealedLinks ?? []).map((l) => l.href)].map((a) => [a, model.origin] as const)),
         ...model.apis.flatMap((a) => (a.examplePath ? [[a.examplePath, a.origin] as const] : [])),
-    ];
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const [address, base] of addresses) {
-        let u: URL;
+    ].flatMap(([address, base]) => {
         try {
-            u = new URL(address, base);
+            return [new URL(address, base).toString()];
         } catch {
-            continue;
+            return [];
         }
-        if (u.origin !== model.origin) continue;
-        for (const name of new Set(u.searchParams.keys())) {
-            if (out.length >= MAX_REDIRECT_PROBES || !names.has(name.toLowerCase()) || seen.has(`${u.pathname}|${name}`)) continue;
-            seen.add(`${u.pathname}|${name}`);
-            const probe = new URL(u.pathname + u.search, model.origin);
-            probe.searchParams.set(name, PROBE_REDIRECT);
-            out.push(probe.pathname + probe.search);
-        }
-    }
-    return out;
+    });
+    return redirectProbeUrls(addresses, model.origin).map((u) => {
+        const probe = new URL(u);
+        return probe.pathname + probe.search;
+    });
 }
 
 const get = (path: string, description: string, headers?: Record<string, string>): Step => ({ action: "request", method: "GET", path, headers, auth: "none", description });
@@ -74,7 +65,13 @@ interface Draft {
 export function generateSecuritySpecs(model: AppModel, opts: SecurityGenOptions = {}): DraftSpec[] {
     const https = new URL(model.origin).protocol === "https:";
     const home = homePath(model);
-    const apiGets = [...new Set(model.apis.filter((a) => a.method === "GET" && a.origin === model.origin && !a.path.includes("{") && !a.path.includes("?")).map((a) => a.path))].slice(0, opts.maxCorsEndpoints ?? 2);
+    const apiGets = [
+        ...new Set(
+            model.apis
+                .filter((a) => a.method === "GET" && (a.origin === model.origin || (!!opts.apiOrigin && a.origin === opts.apiOrigin)) && !a.path.includes("{") && !a.path.includes("?"))
+                .map((a) => (a.origin === model.origin ? a.path : a.origin + a.path)),
+        ),
+    ].slice(0, 2); // at most two API endpoints (GET, same origin or the project's API address) join the CORS probe
     const drafts: Draft[] = [];
 
     drafts.push({
@@ -88,20 +85,25 @@ export function generateSecuritySpecs(model: AppModel, opts: SecurityGenOptions 
     });
     drafts.push({
         title: `Session cookies are protected (${home})`,
-        description: `Looks at the cookies ${home} sets and checks that session-looking ones carry HttpOnly${https ? ", Secure" : ""} and SameSite. Cookies are only inspected, never reused. Read-only: one GET request.`,
+        description: `Looks at the cookies ${home} sets, and at those the signed-in session holds when the project has a sign-in, and checks that session-looking ones carry HttpOnly${https ? ", Secure" : ""} and SameSite. Cookie values are never kept. Read-only: two GET requests, the second one signed in.`,
         priority: "medium",
-        steps: [get(home, `Request ${home} (read-only)`), check("cookieFlags", "Session cookies have the protective flags", https ? "httponly,secure,samesite" : "httponly,samesite")],
+        steps: [
+            get(home, `Request ${home} (read-only)`),
+            // Signed in (the project's account, when the run has one): sign-in sets the session cookie, which a visitor's request never sees.
+            { action: "request", method: "GET", path: home, auth: "default", description: `Request ${home} signed in (read-only)` },
+            check("cookieFlags", "Session cookies have the protective flags", https ? "httponly,secure,samesite" : "httponly,samesite"),
+        ],
         expected: ["Session cookies are HttpOnly", ...(https ? ["Session cookies are Secure"] : []), "Session cookies have a SameSite setting"],
     });
     drafts.push({
         title: "Cross-origin access (CORS) is not wide open",
-        description: `Sends a harmless made-up Origin (${PROBE_ORIGIN}, never contacted) with GET requests to ${[home, ...apiGets].join(", ")} and checks the site does not echo it back or allow any website to use visitors' credentials. Read-only.`,
+        description: `Sends a harmless made-up Origin (${PROBE_ORIGIN}, never contacted), then Origin: null (what sandboxed frames send), with GET requests to ${[home, ...apiGets].join(", ")} and checks the site does not echo it back or allow any website to use visitors' credentials. Read-only.`,
         priority: "high",
         steps: [
-            ...[home, ...apiGets].map((p) => get(p, `Request ${p} from another origin (read-only)`, { Origin: PROBE_ORIGIN })),
+            ...[home, ...apiGets].flatMap((p) => [get(p, `Request ${p} from another origin (read-only)`, { Origin: PROBE_ORIGIN }), get(p, `Request ${p} from a sandboxed frame (Origin: null, read-only)`, { Origin: "null" })]),
             check("corsPolicy", "The made-up origin is not trusted"),
         ],
-        expected: ["The server does not echo an unknown Origin back", "Credentials are not allowed for every website"],
+        expected: ["The server does not echo an unknown Origin back", "Credentials are not allowed for every website", "The 'null' origin is not trusted with credentials"],
     });
     for (const [group, title, description] of [
         ["secrets", "Secret and source-control files cannot be downloaded", "configuration and source-control files (.env, .git, .svn, wp-config backups, .htpasswd)"],
@@ -127,7 +129,7 @@ export function generateSecuritySpecs(model: AppModel, opts: SecurityGenOptions 
     if (redirects.length) {
         drafts.push({
             title: "Links cannot send visitors to an outside site (open redirect)",
-            description: `Sets the "where to go next" parameter of ${redirects.length === 1 ? "an address" : `${redirects.length} addresses`} the crawl found to ${PROBE_REDIRECT} (an address that cannot exist, never contacted) and checks the site does not redirect there. Read-only: ${redirects.length} GET request${redirects.length === 1 ? "" : "s"}, redirects not followed.`,
+            description: `Sets the "where to go next" parameter of addresses the crawl found to ${PROBE_REDIRECT} and to its //host form (an address that cannot exist, never contacted) and checks the site does not redirect there. Read-only: ${redirects.length} GET request${redirects.length === 1 ? "" : "s"}, redirects not followed.`,
             priority: "medium",
             steps: [...redirects.map((p) => get(p, `Request ${p} (read-only)`)), check("openRedirect", "No redirect to the outside address")],
             expected: ["The site does not redirect to an address given in the link"],
@@ -169,15 +171,7 @@ export function securityFinding(spec: TestSpec, run: ScriptRun): string | undefi
     const isSecurityStep = (s: Step | undefined) => s?.action === "assertResponse" && isSecurityCheck(s.check);
     const failed = run.steps.find((s) => s.status === "failed");
     const text = failed ? (isSecurityStep(spec.steps[failed.index]) ? failed.error : undefined) : run.steps.length === 0 && spec.steps.some(isSecurityStep) ? run.error : undefined;
-    const at = (text ?? "").indexOf(SECURITY_FAILURE_PREFIX);
-    if (!text || at < 0) return undefined;
-    const lines = text.slice(at).split("\n");
-    const end = lines.findIndex((l, i) => i > 0 && !l.startsWith("- "));
-    return lines
-        .slice(0, end < 0 ? lines.length : end)
-        .join("\n")
-        .trim()
-        .slice(0, 1500);
+    return ownMessage(text ?? "", SECURITY_FAILURE_PREFIX)?.slice(0, 1500);
 }
 
 /** Worst severity tag and the check behind a security finding reason (undefined fields if it is not one). */

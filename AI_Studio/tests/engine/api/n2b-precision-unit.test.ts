@@ -103,9 +103,12 @@ describe("1. an expectation the API document contradicts", () => {
         const titles = generateApiSpecs(STORE, { allowMutating: true, maxPerEndpoint: 6 }).specs.map((s) => s.title);
         expect(titles).toContain("POST /api/cart/discount: rejects the same request twice (a duplicate)");
         expect(titles).not.toContain("POST /api/cart/items: rejects the same request twice (a duplicate)");
-        // C6: the same write twice expects no 409 from POST /api/cart/items either (API-157).
-        const dup = backendOpsChains(STORE).map((c) => c.spec).filter((s) => s.title.startsWith("Backend: the same write twice"));
-        for (const s of dup) expect(s.steps.some((x) => x.action === "assertResponse" && x.check === "status" && x.expected === 409), s.title).toBe(false);
+        // C6: no test, the backend chains included, expects a 409 from POST /api/cart/items (API-157).
+        const all = [...generateApiSpecs(STORE, { allowMutating: true, maxPerEndpoint: 6 }).specs, ...backendOpsChains(STORE).map((c) => c.spec)];
+        const expects409 = (path: string) => all.filter((s) => s.title.includes(`POST ${path}`)).some((s) => s.steps.some((x) => x.action === "assertResponse" && x.check === "status" && x.expected === 409));
+        expect(expects409("/api/cart/items")).toBe(false);
+        // The once-only code does.
+        expect(expects409("/api/cart/discount")).toBe(true);
     });
 
     it("API-157's comparison: a field the cart read leaves out before and after the refused write is unchanged; one that went missing is not", () => {
@@ -251,7 +254,7 @@ describe("3. a refusal with another status than the document names (NOTE_403)", 
     const NOTE = { api: true, refuse: true, as: "customer", path: "/api/notes/3", by: "admin", of: "admin", sev: "high", documented: "401 or 404" };
     // The helpers the scripts carry, compiled from their constant text when a case runs.
     const web = (cfg: object, status: number) => (new Function(`${ACCESS_HELPER_SOURCE}\nreturn accessOffDocument;`)() as (cfg: object, status: number) => string | undefined)(cfg, status);
-    const api = (last: { status: number }, spec: string) => (new Function(`${ACCESS_API_HELPER_SOURCE}\nreturn accessStatusAssert;`)() as (last: { status: number }, spec: string) => void)(last, spec);
+    const api = (last: { status: number; json?: unknown }, spec: string) => (new Function(`${ACCESS_API_HELPER_SOURCE}\nreturn accessStatusAssert;`)() as (last: { status: number }, spec: string) => void)(last, spec);
 
     it("names the mismatch, at medium severity, in the access check's own words; a documented refusal passes", () => {
         const said = web(NOTE, 403);
@@ -268,7 +271,8 @@ describe("3. a refusal with another status than the document names (NOTE_403)", 
         const spec = JSON.stringify({ as: "customer", path: "/api/notes/3", by: "admin", of: "admin", sev: "high", documented: "401 or 404" });
         expect(() => api({ status: 403 }, spec)).toThrow(/1 refusal differs from the API document\n- \[medium\]/);
         expect(() => api({ status: 404 }, spec)).not.toThrow();
-        expect(() => api({ status: 200 }, spec)).toThrow(/1 record may be open to another account\n- \[high\]/);
+        // A 200 holding the record is open (one without it is not: security-3 of quality round 3).
+        expect(() => api({ status: 200, json: { id: 3, title: "x" } }, spec)).toThrow(/1 record may be open to another account\n- \[high\]/);
         // The token checks carry the documented refusals too.
         const [t] = generateApiListSpecs([{ list: "/api/notes", detail: "/api/notes/{id}", documented: [401, 404], items: { customer: [{ id: "1" }], admin: [{ id: "3" }] } }], { tokens: ["customer"] });
         expect(JSON.parse(String((t!.steps[1] as { expected: string }).expected))).toMatchObject({ documented: "401 or 404" });
@@ -454,6 +458,21 @@ describe("6. a test that ends a session never uses the shared credentials (API-0
         }
         expect(new Set(reasons.map((r) => r[1])).size).toBe(1);
         expect(events.filter((e) => e.kind === "api_token_refused")).toHaveLength(1);
+    });
+
+    it("a 403 counts only for a call the token was served earlier in the run; one it never had permission for stays its own result (review 2, finding 5)", async () => {
+        const forbidden = (id: string, path: string): ScriptRun => ({ ...refused(id), responses: [{ method: "GET", path, status: 403 }] });
+        const getAdmin = getCart.map((s) => (s.action === "request" ? { ...s, path: "/api/admin/report" } : s));
+        // Session ended part way (Django REST Framework answers 403): the cart answered 2xx, then 403.
+        const ended: Array<{ kind: string; message: string }> = [];
+        const a = await validateApi([1, 2, 3].map((n) => apiTest(n, getCart)), { "API-001": passed("API-001"), "API-002": forbidden("API-002", "/api/cart/items"), "API-003": forbidden("API-003", "/api/cart/items") }, ended);
+        expect(a.outcomes.slice(1).map((o) => o.reason)).toEqual([expect.stringMatching(/API token stopped being accepted/), expect.stringMatching(/API token stopped being accepted/)]);
+        expect(ended.filter((e) => e.kind === "api_token_refused")).toHaveLength(1);
+        // An admin call this token never had permission for: one result per test, never "the token stopped".
+        const never: Array<{ kind: string; message: string }> = [];
+        const b = await validateApi([apiTest(1, getCart), apiTest(2, getAdmin), apiTest(3, getAdmin)], { "API-001": passed("API-001"), "API-002": forbidden("API-002", "/api/admin/report"), "API-003": forbidden("API-003", "/api/admin/report") }, never);
+        expect(b.outcomes.slice(1).every((o) => !/API token stopped being accepted/.test(o.reason ?? ""))).toBe(true);
+        expect(never.filter((e) => e.kind === "api_token_refused")).toEqual([]);
     });
 });
 

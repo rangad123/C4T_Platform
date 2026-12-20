@@ -7,8 +7,11 @@ import type { Explanation } from "../../engine/findings/explain.js";
 import { ROOT_CAUSE_LABEL_TEXT, type RootCause } from "../../engine/findings/root-cause.js";
 import { confidenceScore, severityOf } from "../../engine/findings/score.js";
 import type { FindingView } from "../../engine/findings/view.js";
-import { describeStep, type TestSpec } from "../../engine/spec/schema.js";
-import { HIDDEN, redactText } from "../../shared/redact-text.js";
+import { describeStepWithData, type TestSpec } from "../../engine/spec/schema.js";
+import { FRESH_ACCOUNT_PRECONDITION, TOTAL_PRECONDITION, writtenOnFreshAccount } from "../../engine/explore/clean-account.js";
+import { HIDDEN, redactText, withoutPersonalData } from "../../shared/redact-text.js";
+import { namesSecretField } from "../../shared/secret-field.js";
+import { NO_ACCOUNT } from "../findings/adapters.js";
 
 export type Block =
     | { t: "heading"; text: string }
@@ -48,7 +51,7 @@ const SEVERITY_WORD: Record<string, string> = { critical: "Critical", high: "Hig
 
 // eslint-disable-next-line no-control-regex
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** The failure message without terminal colour codes or Playwright's call log. */
 export function failureText(reason: string | null): string {
@@ -70,7 +73,7 @@ export function buildIssueDraft(src: IssueSource): IssueDraft {
     const steps = src.spec.steps.map((s, i) => {
         const r = src.stepResults.find((x) => x.index === i);
         const mark = r?.status === "passed" ? "" : r?.status === "failed" ? "  ← failed here" : "";
-        return `${clip(describeStep(s), 200)}${mark}`;
+        return `${clip(describeStepWithData(s), 200)}${mark}`;
     });
 
     const blocks: Block[] = [];
@@ -82,9 +85,12 @@ export function buildIssueDraft(src: IssueSource): IssueDraft {
             : "An automated test could not be made to pass. It may need changes, or the application may be broken.",
     });
     blocks.push({ t: "code", text: failureText(src.reason) });
+    // What the page did and the Sentry issue are the app's own text: the test's values are never shown in them (reports-7).
+    const appText = new Set<Block>();
     if (src.evidenceSummary) {
         blocks.push({ t: "heading", text: "What the page did" });
         blocks.push({ t: "paragraph", text: clip(src.evidenceSummary, 600) });
+        appText.add(blocks.at(-1)!);
     }
 
     blocks.push({ t: "heading", text: "Details" });
@@ -113,11 +119,19 @@ export function buildIssueDraft(src: IssueSource): IssueDraft {
     if (src.relatedSentry) {
         blocks.push({ t: "paragraph", text: "This Sentry issue might be related (it was seen around the time of the failed run; that does not mean it caused it):" });
         blocks.push({ t: "link", label: clip(src.relatedSentry.title, 200), url: src.relatedSentry.url });
+        appText.add(blocks.at(-1)!);
     }
     blocks.push({ t: "paragraph", text: "Created automatically by the AI Testing Platform." });
     // Masked as a finding's report is (one-time tokens, reset links); the link addresses are AI Studio's and Sentry's own.
-    const m = maskForTracker;
-    return { title: m(title), labels, blocks: blocks.map((b) => (b.t === "list" ? { ...b, items: b.items.map(m) } : b.t === "link" ? { ...b, label: m(b.label) } : { ...b, text: m(b.text) })) };
+    const keep = testWrittenValues(src.spec);
+    return {
+        title: maskForTracker(title, keep),
+        labels,
+        blocks: blocks.map((b) => {
+            const m = (s: string) => maskForTracker(s, appText.has(b) ? [] : keep);
+            return b.t === "list" ? { ...b, items: b.items.map(m) } : b.t === "link" ? { ...b, label: m(b.label) } : { ...b, text: m(b.text) };
+        }),
+    };
 }
 
 /**
@@ -213,7 +227,7 @@ export interface FindingReportInput {
     spec?: TestSpec;
     area?: string | null;
     environment: { appUrl?: string | null; appVersion?: string | null; browser?: string | null };
-    /** Where the evidence is kept (the test's page in AI Studio); left out of the report when empty. */
+    /** Where the evidence is kept (the finding's run page in AI Studio); left out of the report when empty. */
     evidenceUrl?: string;
     explanation?: Explanation;
     rootCause?: RootCause;
@@ -242,7 +256,7 @@ export interface FindingReportInput {
  * pattern filter (redactText: cards, phones, addresses, API keys among them), after URL-decoding so an encoded value is seen, then
  * token-like words (10+ characters mixing upper case, lower case and digits, no hyphen), which stored text keeps readable.
  */
-export function maskForTracker(s: string): string {
+export function maskForTracker(s: string, keep: readonly string[] = []): string {
     const decoded = s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => {
         try {
             return decodeURIComponent(m);
@@ -250,11 +264,31 @@ export function maskForTracker(s: string): string {
             return m;
         }
     });
-    return redactText(decoded, 4000)
+    // A value the test wrote itself (testWrittenValues) stands in as one private-use character while the rules run, then comes back. Only a
+    // whole occurrence: "poweruser@example.com" or "112 Oak Lane" in the app's text is not the test's "user@example.com" or "12 Oak Lane".
+    const mark = (i: number) => String.fromCharCode(0xe000 + i);
+    const whole = (v: string) => new RegExp(`(?<![\\w.@+-])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w@-]|\\.\\w)`, "g");
+    const marked = keep.length ? keep.reduce((t, v, i) => t.replace(whole(v), mark(i)), decoded.replace(/[\uE000-\uF8FF]/g, "")) : decoded;
+    const masked = redactText(marked, 4000)
         .replace(/(?<![\w-])(?=[\w!@#$%^&*+=~]*[A-Z])(?=[\w!@#$%^&*+=~]*[a-z])(?=[\w!@#$%^&*+=~]*\d)[\w!@#$%^&*+=~]{10,}(?![\w-])/g, HIDDEN);
+    return keep.reduce((t, v, i) => t.split(mark(i)).join(v), masked);
 }
 
-const line = (s: string | null | undefined, max = 600) => clip(maskForTracker(String(s ?? "").replace(/\s+/g, " ").trim()), max);
+/**
+ * The values the test made up itself: what its fill steps type (not into a secret field, not a {{placeholder}}); a select's value is an
+ * option the app offered, so it stays hidden. An assert expecting the same value shows it too. A value only an assert expects stays hidden: it may be copied from
+ * the app's real data. Shown as written when the masking would hide it as personal data only (an invented address, phone number or
+ * e-mail); one that also looks like a credential stays hidden, as does all text the app sent back. Longest first, so a value holding
+ * another is kept whole.
+ */
+export function testWrittenValues(spec: TestSpec | undefined): string[] {
+    const written = (spec?.steps ?? []).flatMap((s) => (s.action === "fill" && !namesSecretField(JSON.stringify(s.locator)) ? [s.value] : []));
+    return [...new Set(written.map((v) => v.trim()))]
+        .filter((v) => !v.includes("{{") && maskForTracker(v) !== v && maskForTracker(withoutPersonalData(v)) === withoutPersonalData(v))
+        .sort((a, b) => b.length - a.length);
+}
+
+const line = (s: string | null | undefined, max = 600, keep: readonly string[] = []) => clip(maskForTracker(String(s ?? "").replace(/\s+/g, " ").trim(), keep), max);
 
 /** What to look at next when the AI wrote nothing: from the cause's location, else from the class. */
 const NEXT_BY_CLASS: Record<string, string> = {
@@ -272,6 +306,10 @@ const NEXT_APP_DEFECT_NO_REQUESTS = "Follow the steps on the application and com
 
 /** The check's own value pasted after the expected text by an adapter: a settings object, a list, or "undefined". Engine text, not a result. */
 const RAW_VALUE = /\s*\((?:\{.*?\}|\[.*?\]|undefined|null)\)(?=\s*(?:\(source:|$))/g;
+/** A check's value pasted after the expected text that spans lines (a page outline): a raw value, not words a reader needs. */
+const MULTILINE_VALUE = /\s\((?=[^)]*\n)[\s\S]*\)\s*$/;
+/** A rule's internal id quoted as the source of a stated rule ("… (source: R-6722c50a0ffc)"): means nothing outside AI Studio. */
+export const RULE_SOURCE = /\s*\(source: R-[0-9a-f]{8,}\)/g;
 const comparable = (s: string) => s.replace(/^Error:\s*/i, "").replace(/\bHTTP (?=\d{3}\b)/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** Playwright's matcher sentence ("expect(received).toBe(expected) // Object.is equality"): runner wording, not a result. */
@@ -329,12 +367,19 @@ function reportTitle(f: FindingView, spec: TestSpec | undefined, failed: Finding
     const api = spec?.steps.some((s) => s.action === "request") ? failed?.requests.filter((r) => r.own).at(-1) : undefined;
     const at = api && !check.includes(api.path) ? ` on ${api.method} ${api.path}` : "";
     const got = gotPhrase(f, failed);
-    return `Failed: ${check.replace(/[.\s]+$/, "")}${at}${got ? ` (${got})` : ""}`;
+    // An assertion's own wording ("Verify url = /login") says how it was checked, not what is wrong: the expectation it checks says that.
+    const wanted = f.expected.text.replace(RAW_VALUE, "").replace(MULTILINE_VALUE, "").replace(RULE_SOURCE, "").trim().replace(/^"(.+)"$/s, "$1");
+    // "The page …" reads on after the colon in lower case; an acronym ("API returns 200", "URL stays …") keeps its capitals.
+    const head = /^(?:Verify|Expected)\b/.test(check) && wanted ? `Not as required: ${/^[A-Z][a-z]/.test(wanted) ? wanted[0]!.toLowerCase() + wanted.slice(1) : wanted}` : `Failed: ${check}`;
+    return `${head.replace(/[.\s]+$/, "")}${at}${got ? ` (${got})` : ""}`;
 }
 
-/** A step in words; a request step also names the body it sends when its own words leave it out (the discount code, the broken value). */
+/**
+ * A step in words with the data it types (describeStepWithData); a request step also names the body it sends when its own words leave it
+ * out (the discount code, the broken value).
+ */
 function stepWords(s: TestSpec["steps"][number]): string {
-    const words = describeStep(s);
+    const words = describeStepWithData(s);
     if (s.action !== "request" || s.body === undefined || s.body === null || words.includes("{")) return words;
     return `${words} with ${typeof s.body === "string" ? s.body : JSON.stringify(s.body)}`;
 }
@@ -355,6 +400,7 @@ const KEPT_WORDS: Record<string, [string, string]> = {
     "visual-diff": ["visual difference", "visual differences"],
     evidence: ["network and console record", "network and console records"],
 };
+const FRESH_ACCOUNT_WORDS = "Start with a newly registered account (register one first).";
 const runName = (jobId: string) => `run ${jobId.slice(0, 8)}`;
 
 /**
@@ -366,7 +412,7 @@ export const NEVER_ATTACHED = "Screenshots are never attached to a report.";
 
 function keptLines(kept: FindingReportInput["kept"], run: FindingReportInput["run"], evidenceUrl: string | undefined, saidOnce = false): string[] {
     const ofRun = run ? runName(run.jobId) : "the finding's run";
-    if (!kept) return evidenceUrl ? ["The files its run kept, if any, are on the finding's page in AI Studio (link below)."] : [];
+    if (!kept) return evidenceUrl ? ["The files its run kept, if any, are on the finding's run page in AI Studio (link below)."] : [];
     const counts = new Map<string, number>();
     for (const k of kept) if (KEPT_WORDS[k.kind]) counts.set(k.kind, (counts.get(k.kind) ?? 0) + 1);
     if (!counts.size) return [`No screenshot, trace or network record was kept for ${ofRun}.`];
@@ -386,9 +432,15 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
     const cls = src.explanation?.class ?? classify(f).class;
     const rep = reproduction(f.attempts);
     const failed = f.attempts.find((a) => a.outcome !== "passed");
+    // The test's own data reads as written in the title, steps, expected and actual (reports-7); evidence is the app's and stays masked.
+    const keep = testWrittenValues(src.spec);
+    // The runner's "Expected" line is the failing assert's own value, stored masked: it is put back when the test typed that value.
+    const failStep = failed?.failedStep ? src.spec?.steps[failed.failedStep - 1] : undefined;
+    const wrote = failStep?.action === "assert" && typeof failStep.expected === "string" && keep.includes(failStep.expected.trim()) ? failStep.expected.trim() : undefined;
+    const error = wrote ? failed?.error?.replace(/((?:^|\n)Expected(?: string| value| substring)?:\s*"?)\[hidden\]/, (_m, head: string) => `${head}${wrote}`) : failed?.error;
 
     const steps = src.spec
-        ? src.spec.steps.map((s, i) => `${line(stepWords(s), 300)}${failed?.failedStep === i + 1 ? "  ← failed here" : ""}`)
+        ? src.spec.steps.map((s, i) => `${line(stepWords(s), 300, keep)}${failed?.failedStep === i + 1 ? "  ← failed here" : ""}`)
         : f.steps.map((s, i) => `${line(`${s.action}${s.target ? ` ${s.target}` : ""}${s.url ? ` ${s.url}` : ""}`, 200)}${failed?.failedStep === i + 1 ? "  ← failed here" : ""}`);
     const area = src.area ?? src.spec?.category ?? failed?.page ?? null;
     const env = [
@@ -402,10 +454,10 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
     // The failure's own text once: the error when it holds the headline (or is the headline, rawer), else both.
     // Runner matcher output becomes plain words here; its raw form is kept once, under Evidence ("Test runner output").
     const saidP = plainFailure(f.observed, failed?.check);
-    const errP = failed?.error ? plainFailure(failed.error, failed.check) : { plain: "", raw: false };
-    const said = line(saidP.raw && errP.plain ? errP.plain : saidP.plain, 1000);
-    const err = errP.plain ? line(errP.plain, 600) : "";
-    const runnerOutput = [saidP.raw ? f.observed : "", errP.raw ? failed!.error! : ""].filter(Boolean).map((x) => x.replace(/^Error:\s*/i, ""));
+    const errP = error ? plainFailure(error, failed!.check) : { plain: "", raw: false };
+    const said = line(saidP.raw && errP.plain ? errP.plain : saidP.plain, 1000, keep);
+    const err = errP.plain ? line(errP.plain, 600, keep) : "";
+    const runnerOutput = [saidP.raw ? f.observed : "", errP.raw ? error! : ""].filter(Boolean).map((x) => x.replace(/^Error:\s*/i, ""));
     const rawLines = [...new Set(runnerOutput.map((x) => line(x, 600)))].filter((x, _, all) => !all.some((y) => y !== x && comparable(y).includes(comparable(x)))).map((x) => `Test runner output: ${x}`);
     const jsonField = failed?.check === "jsonType" && failed.value === "undefined" && failed.target ? `The answer has a “${line(failed.target, 100)}” field; it should have none.` : "";
     const actual = jsonField
@@ -425,19 +477,25 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
     const stack = failed?.stack.length ? [`Stack: ${failed.stack.slice(0, 4).map((s) => line(s, 120)).join(" < ")}`] : [];
     // Said, never left blank: a reader must see that the failing attempt recorded no request, not guess it.
     const recorded = requests.length || answers.length || stack.length ? [] : ["No request or answer was recorded for the failing attempt."];
+    // A test written on a newly registered account carries the writer's instruction for it, and runs as a new account, never the shared one.
+    const fresh = src.spec ? writtenOnFreshAccount(src.spec) : false;
+    const stated = [...new Set((src.spec?.preconditions ?? []).map((p) => (p === FRESH_ACCOUNT_PRECONDITION || p === TOTAL_PRECONDITION ? FRESH_ACCOUNT_WORDS : line(p, 300))))];
+    const signedIn = !f.account || fresh ? [] : f.account === NO_ACCOUNT ? ["Starts signed out."] : [`Signed in as ${withSignIn(f.account, src.accounts)}.`];
+    const preconditions = [...(stated.length ? stated : ["None stated: the steps start in a new browser session."]), ...signedIn];
+    // The expectation's source in words: a plan's own "expected:N" adds nothing, and a rule's id means nothing outside AI Studio.
+    const reqs = src.spec?.source.requirements ?? [];
+    const readable = (s: string) => s.replace(/\bR-[0-9a-f]{8,}\b/g, reqs.length ? `requirement ${reqs.join(", ")}` : "a rule read from the requirements");
+    const source = f.expected.source && !/^expected:\d+$/.test(f.expected.source) ? readable(f.expected.source) : "";
 
     return {
-        title: [line(reportTitle(f, src.spec, failed), 240)],
+        title: [line(reportTitle(f, src.spec, failed), 240, keep)],
         severity: [`${SEVERITY_WORD[sev.severity] ?? sev.severity}: ${line(sev.basis, 300)}`],
         confidence: [`${conf.confidence[0]!.toUpperCase()}${conf.confidence.slice(1)}: ${line(conf.basis, 300)}`],
         area: area ? [line(area, 200)] : [],
         environment: env,
-        preconditions: [
-            ...(src.spec?.preconditions.length ? src.spec.preconditions.map((p) => line(p, 300)) : ["None stated: the steps start in a new browser session."]),
-            ...(f.account ? [`Signed in as ${withSignIn(f.account, src.accounts)}.`] : []),
-        ],
+        preconditions,
         steps,
-        expected: [`${line(f.expected.text.replace(RAW_VALUE, ""), 600)}${f.expected.source ? ` (source: ${line(f.expected.source, 100)})` : ""}`],
+        expected: [`${line(readable(f.expected.text.replace(RAW_VALUE, "").replace(MULTILINE_VALUE, "")), 600, keep)}${source ? ` (source: ${line(source, 100)})` : ""}`],
         actual: actual.filter(Boolean),
         reproduction: rep.of ? [`${rep.same} of ${rep.of} attempts failed the same way.`] : [],
         evidence: [...requests, ...answers, ...stack, ...recorded, ...rawLines, ...keptLines(src.kept, src.run, src.evidenceUrl, src.neverAttachedSaidOnce)],
@@ -459,10 +517,15 @@ export function missingFields(r: FindingReport): ReportField[] {
     });
 }
 
-/** The issue a tracker gets for a finding group. */
-export function findingIssueDraft(r: FindingReport, evidenceUrl?: string): IssueDraft {
+/** The issue a tracker gets for a finding group; `cameBack` when the bug was filed before, fixed, and seen again (reports-8). */
+export function findingIssueDraft(r: FindingReport, evidenceUrl?: string, cameBack?: { url: string; fixedAt: string; runId: string | null }): IssueDraft {
     const sev = r.severity[0]!.split(":")[0]!;
     const blocks: Block[] = [];
+    if (cameBack) {
+        const seen = cameBack.runId ? ` and seen again in run ${cameBack.runId.slice(0, 8)}` : "";
+        blocks.push({ t: "paragraph", text: `This bug came back after it was fixed: it was filed before as the issue linked below, fixed on ${cameBack.fixedAt.slice(0, 10)}${seen}.` });
+        blocks.push({ t: "link", label: "The earlier issue", url: cameBack.url });
+    }
     for (const k of REPORT_FIELDS) {
         if (k === "title") continue;
         blocks.push({ t: "heading", text: REPORT_FIELD_LABEL[k] });

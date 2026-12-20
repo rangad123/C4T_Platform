@@ -152,6 +152,8 @@ describe("deploy triggers panel", () => {
         token = (await fresh.getByTestId("new-token").innerText()).trim();
         expect(token).toMatch(/^aitt_[A-Za-z0-9_-]{43}$/);
         await pwExpect(fresh).toContainText(`/api/triggers/${token}/run`); // the ready-to-paste example
+        // Its long command lines scroll inside the example: the page itself never scrolls sideways (audit r4-walk-4).
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
         await fresh.getByRole("button", { name: "I have copied it" }).click();
 
         await pwExpect(page.getByText(token)).toHaveCount(0);

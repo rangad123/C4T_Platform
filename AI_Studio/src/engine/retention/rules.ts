@@ -33,6 +33,8 @@
  * requests). `expiredRuns` lists the runs past their period that still hold such details; the platform clears them in the same pass.
  */
 import { A11Y_FAILURE_PREFIX } from "../a11y/audit.js";
+import { DOCUMENT_DISAGREES, DOCUMENTED_REFUSAL } from "../api/documented-status.js";
+import { OPEN_WITHOUT_CREDENTIALS } from "../api/test-specs.js";
 import { CONTRACT_FAILURE_PREFIX } from "../contracts/check.js";
 import { HEALTH_FAILURE_PREFIX, healthCheckOf } from "../health/checks.js";
 import { ACCESS_FAILURE_PREFIX } from "../identity/access.js";
@@ -215,7 +217,7 @@ export function planPrune(input: RetentionInput): PrunePlan {
 
     prune.sort((x, y) => x.at - y.at || (x.id < y.id ? -1 : 1));
     // Strictly more than N whole days, as for files: a run exactly N days old keeps its details.
-    const pastPeriod = input.executions.filter((e) => e.details !== false && known(e.startedAt) && now - e.startedAt > (e.passed ? policy.keepDays : policy.keepFailedDays) * DAY_MS);
+    const pastPeriod = input.executions.filter((e) => e.details !== false && isExpired(e.startedAt, e.passed, policy, now));
     const expiredRuns = pastPeriod
         .filter((e) => !graceHolds(e.startedAt, input.graceFrom, now) && !heldByFinding(e.testId, e.passed))
         .map((e) => e.id)
@@ -303,7 +305,7 @@ const FAMILY_HEADS = [
 ];
 const START_HEADS = [
     PHONE_CRASH_PREFIX.trim(), PHONE_ANR_PREFIX.trim(), PHONE_SLOW_START_PREFIX.trim(), PHONE_A11Y_PREFIX.trim(),
-    "Possible security issue:", "Server error:", "Visual change:", KNOWN_BUG_FIXED, "Flaky:", "Validation crashed:",
+    "Possible security issue:", OPEN_WITHOUT_CREDENTIALS, DOCUMENT_DISAGREES, DOCUMENTED_REFUSAL, "Server error:", "Visual change:", KNOWN_BUG_FIXED, "Flaky:", "Validation crashed:",
 ];
 const withExpired = (text: string) => (text.endsWith(DETAILS_EXPIRED) ? text : `${text}${/[:.]$/.test(text) ? " " : ". "}${DETAILS_EXPIRED}`);
 const TAG = /\[(critical|high|medium|low)\]/;

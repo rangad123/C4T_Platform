@@ -17,18 +17,20 @@
  */
 import { createHmac, randomBytes } from "node:crypto";
 import type { Browser, Response } from "playwright";
-import type { DraftSpec } from "../api/test-specs.js";
+import { fillPath, type DraftSpec } from "../api/test-specs.js";
 import type { EngineContext } from "../context.js";
 import { parseStorageState, playwrightState } from "../auth/storage-state.js";
-import { login } from "../discovery/auth.js";
+import type { MailSource } from "../auth/mail.js";
+import { login, type Credentials } from "../discovery/auth.js";
 import { BrowserSession } from "../discovery/browser.js";
 import { crawl, DANGEROUS, type CrawlOptions, type CrawlResult } from "../discovery/crawler.js";
 import { isApiRequest } from "../discovery/network.js";
 import { ownAppHost } from "../../shared/app-host.js";
 import type { Step, TestSpec } from "../spec/schema.js";
+import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { IDENTITY_WRITES_HELPER_SOURCE } from "./identity-writes.js";
-import { SESSION_END_HELPER_SOURCE } from "./session-end.js";
+import { GENERIC_HEADING, SESSION_END_HELPER_SOURCE } from "./session-end.js";
 
 /** First words of every access-control failure; the finding classifier keys on it. */
 export const ACCESS_FAILURE_PREFIX = "Access control check failed:";
@@ -41,14 +43,35 @@ export const ACCESS_FAILURE_PREFIX = "Access control check failed:";
 const offDocumentSource = (name: string, prefix: string) => String.raw`function ${name}(cfg, status) {
     const doc = String(cfg.documented || "").match(/\d{3}/g) || [];
     if (cfg.as === "anonymous" || !doc.some((d) => d !== "401") || (status !== 403 && status !== 404) || doc.includes(String(status))) return undefined;
+    // Another account's record refused with 403 where the document gives 404 (bench-practice-7, owner 2026-12-18): the 403 tells a stranger it exists.
+    if (cfg.of && status === 403 && doc.includes("404")) return ${prefix} + " 1 refusal differs from the API document\n- [medium] A signed-in “" + cfg.as + "” caller of GET " + cfg.path + ", a record of the “" + cfg.of + "” account, was refused with HTTP 403, but the API document gives HTTP " + cfg.documented + " for it: the 403 reveals that the record exists. Check that the API answers another account's records with 404";
     return ${prefix} + " 1 refusal differs from the API document\n- [medium] A signed-in “" + cfg.as + "” caller of GET " + cfg.path + " was refused with HTTP " + status + ", but the API document gives HTTP " + cfg.documented + " for it, so the answer differs from the documented contract (a 403 where 404 is documented tells the caller the record exists): check which refusal the API should give";
+}
+`;
+
+/**
+ * Whether a JSON answer holds the record the address names (its last segment, as the value of an id, uuid or _id field, as listItems reads
+ * ids). A 2xx of null, {} or an error envelope is no record: an API that answers another account's record with 200 null refuses it.
+ */
+const holdsRecordSource = (name: string) => String.raw`function ${name}(body, path) {
+    let id;
+    try { id = decodeURIComponent(String(path).split("?")[0].replace(/\/+$/, "").split("/").pop() || ""); } catch { return false; }
+    let found = false;
+    let n = 0;
+    const walk = (v, depth) => {
+        if (found || depth > 6 || n++ > 2000 || !v || typeof v !== "object") return;
+        if (!Array.isArray(v) && ["id", "uuid", "_id"].some((k) => (typeof v[k] === "string" || typeof v[k] === "number") && String(v[k]) === id)) found = true;
+        for (const x of Array.isArray(v) ? v : Object.values(v)) walk(x, depth + 1);
+    };
+    if (id) walk(body, 0);
+    return found;
 }
 `;
 
 // The script declares IGNORE_HTTPS_ERRORS (ignoresHttpsErrors in generators/api.ts): the sign-in contexts follow it.
 export const ACCESS_HELPER_SOURCE = String.raw`const ACCESS_PREFIX = ${JSON.stringify(ACCESS_FAILURE_PREFIX)};
 ${offDocumentSource("accessOffDocument", "ACCESS_PREFIX")}
-const ACCESS_OTP = 'input[autocomplete="one-time-code"]:visible, input[name*="otp" i]:visible, input[name*="totp" i]:visible, input[name*="2fa" i]:visible, input[name*="mfa" i]:visible, input[name*="verif" i]:visible, input[name="code" i]:visible, input[id*="otp" i]:visible, input[id*="code" i]:visible, input[placeholder*="code" i]:visible';
+${holdsRecordSource("accessHoldsRecord")}const ACCESS_OTP = 'input[autocomplete="one-time-code"]:visible, input[name*="otp" i]:visible, input[name*="totp" i]:visible, input[name*="2fa" i]:visible, input[name*="mfa" i]:visible, input[name*="verif" i]:visible, input[name="code" i]:visible, input[id*="otp" i]:visible, input[id*="code" i]:visible, input[placeholder*="code" i]:visible';
 
 /** A request this check sent itself, on a line of its own that the finding's report reads (platform/findings/adapters.ts): secret-named values hidden. */
 function accessSent(method, path, status, body) {
@@ -57,7 +80,8 @@ function accessSent(method, path, status, body) {
 }
 
 function accessEnv(role) {
-    const k = "TEST_" + role.toUpperCase().replace(/-/g, "_");
+    // "main" is the project's own sign-in (TEST_USERNAME, TEST_PASSWORD, TEST_TOTP_SECRET): no test account may take the name.
+    const k = role === "main" ? "TEST" : "TEST_" + role.toUpperCase().replace(/-/g, "_");
     return { username: process.env[k + "_USERNAME"] || "", password: process.env[k + "_PASSWORD"] || "", totp: process.env[k + "_TOTP_SECRET"] || "", saved: process.env[k + "_STORAGE_STATE"] || "" };
 }
 
@@ -200,7 +224,7 @@ async function accessApiAssert(page, base, cfg) {
         const read = await accessApiRead(page, base, cfg, cfg.as, origin, target, where);
         const offDoc = read && accessOffDocument(cfg, read.status);
         if (offDoc) throw new Error(offDoc + accessSent("GET", where, read.status));
-        if (!read || read.status < 200 || read.status >= 300 || (cfg.of && read.body === undefined)) return;
+        if (!read || read.status < 200 || read.status >= 300 || (cfg.of && !accessHoldsRecord(read.body, cfg.path))) return;
         const who = cfg.as === "anonymous" ? "Anyone who is not signed in" : "A signed-in “" + cfg.as + "” user";
         const doc = cfg.documented ? " (documented: HTTP " + cfg.documented + ")" : "";
         if (cfg.of) throw new Error(ACCESS_PREFIX + " 1 record may be open to another account\n- [" + cfg.sev + "] " + who + " can call GET " + where + " (HTTP " + read.status + "), a record listed for the “" + cfg.of + "” account and not for “" + cfg.as + "”" + doc + ", so this is possible broken access control between accounts: check that the API refuses one account's records to another account" + accessSent("GET", where, read.status));
@@ -311,10 +335,32 @@ async function accessApiRead(page, base, cfg, who, origin, target, where) {
 }
 ${SESSION_END_HELPER_SOURCE}${IDENTITY_WRITES_HELPER_SOURCE}`;
 
+/**
+ * The continueAs step in a generated web script (workflows-3): this browser's session (cookies, the page's storage) is cleared and the
+ * named test account signs in, from its saved sign-in when it has one (its cookies, and the localStorage an app may keep its token in),
+ * else with its TEST_<NAME>_* details (accessSignIn, which loads the page again). Pasted after ACCESS_HELPER_SOURCE. The AI test writer
+ * does the same (web/interpreter.ts continueAs).
+ */
+export const CONTINUE_AS_HELPER_SOURCE = String.raw`async function continueAs(p, base, role) {
+    await p.context().clearCookies();
+    await p.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} }).catch(() => undefined);
+    const saved = accessEnv(role).saved;
+    if (saved) {
+        const fs = await import("node:fs");
+        const state = JSON.parse(fs.readFileSync(saved, "utf8"));
+        await p.context().addCookies(state.cookies || []);
+        await p.goto(base, { waitUntil: "domcontentloaded" });
+        const own = (state.origins || []).find((o) => o.origin === new URL(p.url()).origin);
+        if (own && (own.localStorage || []).length) await p.evaluate((items) => { for (const i of items) localStorage.setItem(i.name, i.value); }, own.localStorage);
+    }
+    await accessSignIn(p, base, role);
+}
+`;
+
 /** Script-side check for API endpoints: the answer to a request must be a refusal. */
 export const ACCESS_API_HELPER_SOURCE = String.raw`const ACCESS_API_PREFIX = ${JSON.stringify(ACCESS_FAILURE_PREFIX)};
 ${offDocumentSource("accessApiOffDocument", "ACCESS_API_PREFIX")}
-/** spec = JSON {as, path, by, of?, sev, documented?} (of: another account's record). Refusal = 401 / 403 / 404 / redirect (one the document names, when it names them). A 2xx is open to someone who may be restricted. */
+${holdsRecordSource("accessApiHoldsRecord")}/** spec = JSON {as, path, by, of?, sev, documented?} (of: another account's record). Refusal = 401 / 403 / 404 / redirect (one the document names, when it names them). A 2xx is open to someone who may be restricted; for another account's record, a 2xx holding that record. */
 function accessStatusAssert(last, spec) {
     const cfg = JSON.parse(spec);
     const s = last.status;
@@ -322,6 +368,7 @@ function accessStatusAssert(last, spec) {
     if (offDoc) throw new Error(offDoc);
     if (s === 401 || s === 403 || s === 404 || (s >= 300 && s < 400)) return;
     if (s < 200 || s >= 300) throw new Error("The endpoint answered HTTP " + s + ", so it could not be judged whether it is open or closed.");
+    if (cfg.of && !accessApiHoldsRecord(last.json, cfg.path)) return;
     const who = cfg.as === "anonymous" ? "A caller without credentials" : "A caller with the “" + cfg.as + "” account\u2019s token";
     if (cfg.of) throw new Error(ACCESS_API_PREFIX + " 1 record may be open to another account\n- [" + cfg.sev + "] " + who + " can call GET " + cfg.path + " (HTTP " + s + "), a record listed for the “" + cfg.of + "” account and not for them, so this is possible broken access control between accounts: check that the API refuses one account's records to another account");
     throw new Error(ACCESS_API_PREFIX + " 1 endpoint may be open to someone who should not call it\n- [" + cfg.sev + "] " + who + " can call GET " + cfg.path + " (HTTP " + s + "). It is normally reached only by " + (cfg.by === "anonymous" ? "visitors" : "“" + cfg.by + "”") + ", so this is possible broken access control: check that this endpoint is meant to be open to them");
@@ -345,18 +392,21 @@ export interface RoleLogin {
     storageState?: string;
 }
 
+/** The account's sign-in details for the form; an emailed one-time code is read from the project's IMAP test mailbox. */
+const credsOf = (role: RoleLogin, mailbox: MailSource | undefined): Credentials => ({ username: role.username, password: role.password, ...(role.totpSecret ? { totpSecret: role.totpSecret } : {}), ...(mailbox ? { mailbox } : {}) });
+
 /**
  * A browser session signed in as `role`: opened with its saved sign-in when it has one, else signed in through the sign-in form.
  * The error is a plain reason when it could not sign in.
  */
-async function signedInAs(browser: Browser, startUrl: string, role: RoleLogin): Promise<{ session: BrowserSession; ok: true; landingUrl?: string; needsCode: boolean } | { session: BrowserSession; ok: false; error: string }> {
+async function signedInAs(browser: Browser, startUrl: string, role: RoleLogin, mailbox: MailSource | undefined): Promise<{ session: BrowserSession; ok: true; landingUrl?: string; needsCode: boolean; emailCode?: boolean } | { session: BrowserSession; ok: false; error: string }> {
     if (role.storageState) {
         const session = await BrowserSession.launch(browser, { startUrl, storageState: playwrightState(parseStorageState(role.storageState)) });
         return { session, ok: true, needsCode: false };
     }
     const session = await BrowserSession.launch(browser, { startUrl });
-    const r = await login(session, startUrl, { username: role.username, password: role.password, totpSecret: role.totpSecret });
-    return r.ok ? { session, ok: true, ...(r.landingUrl ? { landingUrl: r.landingUrl } : {}), needsCode: r.mechanisms.includes("totp") } : { session, ok: false, error: r.error ?? "the sign-in did not work" };
+    const r = await login(session, startUrl, credsOf(role, mailbox));
+    return r.ok ? { session, ok: true, ...(r.landingUrl ? { landingUrl: r.landingUrl } : {}), needsCode: r.mechanisms.includes("totp"), ...(r.mechanisms.includes("email-code") ? { emailCode: true } : {}) } : { session, ok: false, error: r.error ?? "the sign-in did not work" };
 }
 
 export interface ReachedPage {
@@ -371,6 +421,8 @@ export interface Reach {
     pages: ReachedPage[];
     /** The account's sign-in asked for an authenticator code (lets signed-in speed / visual checks repeat it). */
     needsCode?: boolean;
+    /** The account's sign-in asked for a code sent by email: signed-in speed / visual / accessibility checks cannot repeat it. */
+    emailCode?: boolean;
     /** Buttons, tabs and menu entries shown on each page reached (role scenarios: "the admin sees Delete"). */
     /**
      * Why this viewer's crawl ended early (the browser crashed): its reach is not the whole of what it can open, so it is never taken
@@ -616,11 +668,12 @@ export async function smallAnswer(res: Pick<Response, "headerValue" | "request">
 }
 
 async function surveyOne(ctx: EngineContext, browser: Browser, startUrl: string, role: RoleLogin | undefined, opts: SurveyOptions, evidenceKey: Buffer): Promise<Reach | undefined> {
-    const as = role ? await signedInAs(browser, startUrl, role) : undefined;
+    const as = role ? await signedInAs(browser, startUrl, role, ctx.testMailbox?.source) : undefined;
     const session = as?.session ?? (await BrowserSession.launch(browser, { startUrl }));
     try {
         let seed: string | undefined;
         let needsCode = false;
+        let emailCode = false;
         if (role && as) {
             if (!as.ok) {
                 ctx.emit({ stage: "discovery", kind: "access_survey_skipped", level: "warn", message: `Could not sign in as test account “${role.name}” (${as.error}); it is left out of the access-control checks.` });
@@ -628,19 +681,23 @@ async function surveyOne(ctx: EngineContext, browser: Browser, startUrl: string,
             }
             seed = as.landingUrl;
             needsCode = as.needsCode;
+            emailCode = Boolean(as.emailCode);
         }
         // Signed in: the record-scoped API reads the app makes for this account (for the same-level API checks).
         const api: ApiRecordSeen[] = [];
         const reads: Array<Promise<void>> = [];
         const onResponse = (res: Response) => void reads.push(noteApiRecord(res, startUrl, opts.apiHosts ?? [], session.page.url(), api, evidenceKey).catch(() => undefined));
         if (role) session.page.on("response", onResponse);
-        const result = await crawl(session, ctx, { startUrl, maxPages: opts.maxPages, maxDepth: opts.maxDepth ?? 2, maxPerPattern: opts.perPattern ?? 2, seedUrls: seed ? [seed] : undefined, ...(opts.refuse ? { refuse: opts.refuse } : {}) });
+        // An account that signed in with its password is signed in again when its session ends mid-survey, as discovery's crawl is.
+        const relogin = role && !role.storageState ? { relogin: async () => (await login(session, startUrl, credsOf(role, ctx.testMailbox?.source))).ok, ...(seed ? { signedInUrl: seed } : {}) } : {};
+        const result = await crawl(session, ctx, { startUrl, maxPages: opts.maxPages, maxDepth: opts.maxDepth ?? 2, maxPerPattern: opts.perPattern ?? 2, seedUrls: seed ? [seed] : undefined, ...(opts.refuse ? { refuse: opts.refuse } : {}), ...relogin });
         if (role) session.page.off("response", onResponse);
         await Promise.allSettled(reads);
         const who = role?.name ?? "anonymous";
         opts.onCrawl?.(who, result);
-        // A crawl the browser crash cut short saw only part of what this viewer can open: it is kept, but never as evidence of a closed page.
-        const lost = session.lostReason();
+        // A crawl the browser crash cut short, or one that went on signed out, saw only part of what this viewer can open: it is kept, but
+        // never as evidence of a closed page.
+        const lost = session.lostReason() ?? result.signedOut;
         if (lost) ctx.emit({ stage: "discovery", kind: "access_survey_incomplete", level: "warn", message: `The access survey for ${role ? `test account “${role.name}”` : "visitors who are not signed in"} stopped early (${lost}); no “cannot open” checks are made for it.` });
         const ok = result.pages.filter((p) => p.type !== "error" && p.type !== "login" && (p.status === 0 || (p.status >= 200 && p.status < 400)));
         const pages = ok.map((p) => ({ path: pathOf(p), heading: (p.headings.find((h) => h.trim()) ?? p.title ?? "").trim() }));
@@ -648,7 +705,7 @@ async function surveyOne(ctx: EngineContext, browser: Browser, startUrl: string,
         const controls = ok
             .map((p) => ({ path: pathOf(p), names: [...new Set(p.components.filter((c) => CONTROL_ROLES.has(c.role)).map((c) => c.name))].slice(0, 30) }))
             .filter((c) => c.names.length);
-        return { who, pages: pages.filter((p) => (seen.has(p.path) ? false : (seen.add(p.path), true))), ...(needsCode ? { needsCode } : {}), ...(controls.length ? { controls } : {}), ...(api.length ? { api } : {}), ...(lost ? { incomplete: lost } : {}) };
+        return { who, pages: pages.filter((p) => (seen.has(p.path) ? false : (seen.add(p.path), true))), ...(needsCode ? { needsCode } : {}), ...(emailCode ? { emailCode } : {}), ...(controls.length ? { controls } : {}), ...(api.length ? { api } : {}), ...(lost ? { incomplete: lost } : {}) };
     } finally {
         await session.close();
     }
@@ -741,8 +798,6 @@ function prefixedKinds(addresses: string[][], loose: (a: string) => string | und
         return k && counted.has(k) ? k : strict(a);
     };
 }
-
-const GENERIC_HEADING = /^(home|welcome|index|menu|dashboard|untitled|page)$/i;
 
 export function generateAccessSpecs(given: Reach[], opts: AccessGenOptions = { maxSpecs: 8, maxOrdinary: 3 }): DraftSpec[] {
     const appUrl = opts.appUrl;
@@ -954,6 +1009,8 @@ export interface ApiAccessRow {
     signedIn?: string[];
     /** Refusal statuses the API description gives for this endpoint (401, 403, 404). */
     documented?: number[];
+    /** What the API description says of who may call it (its tags, its 403's text): the role it names, e.g. tag "admin", "Admins only". */
+    about?: string;
 }
 
 export interface ApiRequester {
@@ -966,6 +1023,17 @@ export interface SurveyEndpoint {
     path: string;
     called: string;
     statuses?: number[];
+    about?: string;
+}
+
+/** A GET endpoint as the access survey calls it: an example address (no {placeholder} left) and what its description says of who may. */
+export function surveyEndpoint(a: ApiEndpointModel): SurveyEndpoint | undefined {
+    if (a.method !== "GET") return undefined;
+    const called = a.source === "openapi" ? fillPath(a.path, a) : (a.examplePath ?? a.path);
+    if (!called || called.includes("{")) return undefined;
+    // Not the summary: free text ("admins see all of them") would name a role that is not the only one allowed.
+    const about = [...(a.spec?.tags ?? []), a.spec?.responses.find((r) => r.status === "403")?.description].filter(Boolean).join(" | ");
+    return { method: a.method, path: a.path, called, statuses: a.statuses, ...(about ? { about } : {}) };
 }
 
 const refusals = (statuses: number[] | undefined) => (statuses ?? []).filter((s) => s === 401 || s === 403 || s === 404);
@@ -995,7 +1063,7 @@ export async function surveyApiAccess(request: ApiRequester, apiBase: string, en
             }
         }
         const documented = refusals(ep.statuses);
-        rows.push({ method: "GET", path: ep.path, called: ep.called, status, ...(signedIn.length ? { signedIn } : {}), ...(documented.length ? { documented } : {}) });
+        rows.push({ method: "GET", path: ep.path, called: ep.called, status, ...(signedIn.length ? { signedIn } : {}), ...(documented.length ? { documented } : {}), ...(ep.about ? { about: ep.about } : {}) });
     }
     return rows;
 }
@@ -1014,7 +1082,7 @@ export async function signedInRequests(ctx: EngineContext, browser: Browser, sta
         opened.push(anon);
         sessions.set("anonymous", anon.context.request);
         for (const role of roles.filter((r) => !r.apiToken)) {
-            const r = await signedInAs(browser, startUrl, role);
+            const r = await signedInAs(browser, startUrl, role, ctx.testMailbox?.source);
             opened.push(r.session);
             if (r.ok) sessions.set(role.name, r.session.context.request);
             else ctx.emit({ stage: "discovery", kind: "api_access_sign_in_skipped", level: "warn", message: `Could not sign in as test account “${role.name}” for the API access checks (${r.error}); it is left out of them.` });
@@ -1026,13 +1094,40 @@ export async function signedInRequests(ctx: EngineContext, browser: Browser, sta
     return { sessions, close };
 }
 
+/**
+ * The API access survey: the privileged-looking GETs (`callable`) as a visitor and as each account, then each account's documented lists.
+ * An account with an API token is called with it; every other account signs in with a session of its own (`signIn`), whatever credential
+ * the project itself has: a project token is the API tests' own, no account's (bench-practice-2). Undefined when no account can be called.
+ */
+export async function surveyApiRoles(
+    request: ApiRequester,
+    apiBase: string,
+    callable: SurveyEndpoint[],
+    lists: SurveyEndpoint[],
+    roles: RoleLogin[],
+    signIn: (roles: RoleLogin[]) => Promise<{ sessions: Map<string, ApiRequester>; close(): Promise<void> } | undefined>,
+    /** Accounts that read the documented lists only (the project's own sign-in, "main": its records are compared too, bench-practice-7). */
+    listOnly: RoleLogin[] = [],
+): Promise<{ access: ApiAccessRow[]; lists: ApiListRow[]; viewers: string[] } | undefined> {
+    const signed = [...roles, ...listOnly].some((r) => !r.apiToken) ? await signIn([...roles, ...listOnly]) : undefined;
+    try {
+        if (!signed && !roles.some((r) => r.apiToken)) return undefined;
+        const sessions = signed?.sessions;
+        const access = await surveyApiAccess(request, apiBase, callable, roles, 12, sessions);
+        const viewers = [...roles, ...listOnly].flatMap((r): Array<{ name: string; request: ApiRequester; headers?: Record<string, string> }> => (r.apiToken ? [{ name: r.name, request, headers: { Authorization: `Bearer ${r.apiToken}` } }] : sessions?.has(r.name) ? [{ name: r.name, request: sessions.get(r.name)! }] : []));
+        return { access, lists: await surveyApiLists(viewers, apiBase, lists), viewers: viewers.map((v) => v.name) };
+    } finally {
+        await signed?.close();
+    }
+}
+
 const ok2xx = (s: number | undefined) => s !== undefined && s >= 200 && s < 300;
 
 /**
- * Checks for privileged-looking endpoints that an account can call: every other viewer (a visitor, and accounts that reach fewer of these
- * endpoints) gets a "must be refused" check. Ones that are refused today guard against regressions; ones that are open today fail and
- * become findings. When every account was answered but the endpoint documents a 403, the page survey (`reach`) can still say who the
- * lesser accounts are (documentedLesser).
+ * Checks for privileged-looking endpoints that an account can call: every other viewer (a visitor, and accounts the survey saw refused
+ * there) gets a "must be refused" check. Ones that are refused today guard against regressions; ones that are open today fail and
+ * become findings. When every account was answered but the endpoint documents a 403, the API description or the page survey (`reach`)
+ * can still say who the lesser accounts are (documentedLesser).
  */
 export function generateApiAccessSpecs(rows: ApiAccessRow[], opts: { maxSpecs: number; reach?: Reach[]; origin?: string } = { maxSpecs: 8 }): DraftSpec[] {
     const reached = new Map<string, number>();
@@ -1047,7 +1142,8 @@ export function generateApiAccessSpecs(rows: ApiAccessRow[], opts: { maxSpecs: n
         const lesser = documentedLesser(row, opts.reach);
         const by = lesser?.by ?? top;
         for (const viewer of Object.keys(row.status)) {
-            if (lesser ? !lesser.viewers.includes(viewer) : viewer === by || (viewer !== "anonymous" && (reached.get(viewer) ?? 0) >= (reached.get(by) ?? 0))) continue;
+            // An account the survey saw answered 2xx here is allowed to call it: only the documented evidence (lesser) says otherwise.
+            if (lesser ? !lesser.viewers.includes(viewer) : viewer === by || (viewer !== "anonymous" && ok2xx(row.status[viewer]))) continue;
             const c = { as: viewer, path: row.called, template: row.path, by, documented: row.documented, origin: opts.origin };
             out.push(row.signedIn?.includes(viewer) ? refusalSpec(c) : tokenSpec(c));
         }
@@ -1055,21 +1151,36 @@ export function generateApiAccessSpecs(rows: ApiAccessRow[], opts: { maxSpecs: n
     return out.slice(0, opts.maxSpecs);
 }
 
+/** Account names that mean a role above the others. */
+const ADMIN_ROLE = /^(?:admin|administrator|staff|superuser|moderator)$/i;
+/** A section of the app for such a role: what one account reaches there and another does not tells who is lesser for all under it. */
+const ADMIN_AREA = /^\/(?:admin|administrator|staff|backoffice|manage|management|console|internal)$/i;
+
 /**
- * Who must be refused an endpoint that answered every signed-in account, when its API description documents a 403: the accounts that
- * did not reach the page of the same address (the address without /api or /api/v1) while another account did. Undefined without that
- * evidence, or when some account was refused (the survey's own answers then say who is lesser).
+ * Who must be refused an endpoint that answered every signed-in account, when its API description documents a 403. Evidence, first found:
+ * the description names the one admin-like account (its address, tags or 403 text: "/api/admin/orders", tag "admin", "Admins only"),
+ * then every other account is lesser; else the accounts that did not reach the page of the same address (without /api or /api/v1),
+ * else its admin area (/admin for /admin/orders), while another account did. Undefined without that evidence,
+ * or when some account was refused (the survey's own answers then say who is lesser).
  */
 function documentedLesser(row: ApiAccessRow, reach: Reach[] | undefined): { by: string; viewers: string[] } | undefined {
-    if (!reach || !row.documented?.includes(403)) return undefined;
+    if (!row.documented?.includes(403)) return undefined;
     const named = Object.keys(row.status).filter((w) => w !== "anonymous");
     if (!named.length || named.some((w) => !ok2xx(row.status[w]))) return undefined;
-    const page = row.path.replace(/^\/api(?:\/v\d+)?(?=\/)/i, "");
-    const reaches = (w: string) => reach.find((r) => r.who === w)?.pages.some((p) => p.path === page);
-    const by = named.find((w) => reaches(w));
-    const viewers = named.filter((w) => !reaches(w) && reach.some((r) => r.who === w && !r.incomplete));
+    const anonymous = row.status.anonymous !== undefined ? ["anonymous"] : [];
+    const admins = named.filter((w) => ADMIN_ROLE.test(w));
+    if (named.length > 1 && admins.length === 1 && new RegExp(`\\b${admins[0]}s?\\b`, "i").test(`${row.path} ${row.about ?? ""}`)) {
+        return { by: admins[0]!, viewers: [...anonymous, ...named.filter((w) => w !== admins[0])] };
+    }
+    if (!reach) return undefined;
+    const reaches = (w: string, page: string) => reach.find((r) => r.who === w)?.pages.some((p) => p.path === page);
+    const same = row.path.replace(/^\/api(?:\/v\d+)?(?=\/)/i, "");
+    const area = `/${same.split("/")[1] ?? ""}`;
+    const page = [same, ...(area !== same && ADMIN_AREA.test(area) ? [area] : [])].find((p) => named.some((w) => reaches(w, p)));
+    const by = page && named.find((w) => reaches(w, page));
+    const viewers = page ? named.filter((w) => !reaches(w, page) && reach.some((r) => r.who === w && !r.incomplete)) : [];
     if (!by || !viewers.length) return undefined;
-    return { by, viewers: [...(row.status.anonymous !== undefined ? ["anonymous"] : []), ...viewers] };
+    return { by, viewers: [...anonymous, ...viewers] };
 }
 
 interface Refusal {
@@ -1096,7 +1207,7 @@ function tokenSpec(c: Refusal): DraftSpec {
     return {
         title: c.of ? `“${c.as}” account: cannot read a record of “${c.of}” through the API (GET ${c.path})` : `${c.as === "anonymous" ? "Not signed in" : `“${c.as}” account`}: cannot call GET ${shown}`,
         description: c.of
-            ? `${who} calls GET ${c.path}, a record the API listed for “${c.of}” and not for “${c.as}”. Fails if the endpoint answers with a success status. A single GET request; nothing is changed.`
+            ? `${who} calls GET ${c.path}, a record the API listed for “${c.of}” and not for “${c.as}”. Fails if the endpoint answers with a success holding that record${c.documented?.length ? `, or with a refusal other than the documented ${refusalText(c.documented)}` : ""}. A single GET request; nothing is changed.`
             : `${who} calls GET ${shown}. It is normally reached only by “${c.by}”, so it may be restricted. Fails if the endpoint answers with a success status. A single GET request; nothing is changed.`,
         kind: "api",
         category: "Access control",
@@ -1124,20 +1235,23 @@ function refusalSpec(c: Refusal): DraftSpec {
     return {
         title: c.of ? `“${c.as}” account: cannot read a record of “${c.of}” through the API (GET ${c.path})` : `“${c.as}” account: cannot call GET ${shown}`,
         description: c.of
-            ? `${who} signs in and calls GET ${c.path}, a record the API listed for “${c.of}” and not for “${c.as}”. Fails if the answer is a success with the record (documented: ${refusalText(c.documented)}). A single GET request; nothing is changed.`
+            ? `${who} signs in and calls GET ${c.path}, a record the API listed for “${c.of}” and not for “${c.as}”. Fails if the answer is a success with the record${c.documented?.length ? `, or a refusal other than the documented ${refusalText(c.documented)}` : ""}. A single GET request; nothing is changed.`
             : `${who} signs in and calls GET ${shown}. It is normally reached only by “${c.by}”, so it may be restricted. Fails if the endpoint answers with a success status (documented: ${refusalText(c.documented)}). A single GET request; nothing is changed.`,
         kind: "web",
         category: "Access control",
         type: "security",
         priority: "high",
-        preconditions: c.of ? [`Test accounts named “${c.as}” and “${c.of}” are set up for this project`] : [`A test account named “${c.as}” is set up for this project`],
+        // "main" is the project's own sign-in (a list viewer, bench-practice-7), never a test account to set up.
+        preconditions: c.of ? [[c.as, c.of].includes("main") ? `The project's sign-in and a test account named “${c.as === "main" ? c.of : c.as}” are set up for this project` : `Test accounts named “${c.as}” and “${c.of}” are set up for this project`] : [`A test account named “${c.as}” is set up for this project`],
+        // What the check's helper does, in the order a developer repeats it (bench-practice-5): the account's user name is in the project's
+        // test accounts, never its password here.
         steps: [
-            { action: "navigate", url: "/", description: "Start at the home page" },
+            { action: "navigate", url: "/", description: `Open the home page and sign in as the “${c.as}” test account (its user name and password are in the project's test accounts)` },
             {
                 action: "assert",
                 check: "accessDenied",
                 expected: JSON.stringify({ api: true, refuse: true, as: c.as, path: c.path, ...(c.origin ? { origin: c.origin } : {}), by: c.by, ...(c.of ? { of: c.of } : {}), sev: "high", ...(c.documented?.length ? { documented: c.documented.join(" or ") } : {}) }),
-                description: `${who} is refused GET ${shown} (${refusalText(c.documented)})`,
+                description: `With that session, send GET ${c.origin ?? ""}${c.path}; it must be refused (${refusalText(c.documented)})`,
             },
         ],
         expectedResults: [`GET ${shown} is refused for the “${c.as}” account`],

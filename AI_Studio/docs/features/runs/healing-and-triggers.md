@@ -121,7 +121,8 @@ POST /api/triggers/<token>/run
 { "commit": "9b1f0c2", "environment": "staging", "callbackUrl": "https://ci.example.com/hooks/qa", "url": "https://pr-42.example.com" }
 ```
 
-All four fields are optional. `environment` is a label (shown, never interpreted). `commit` is shown too, and when it
+All four fields are optional. `environment` is a label (shown, never interpreted). An empty `commit` counts as not given
+(a CI's commit variable is often unset). `commit` is shown too, and when it
 is a pull request's head commit (at least its first 7 characters) in a project with GitHub feedback on, the run's result
 goes back to that pull request as a comment and a check ([change-aware-testing.md](change-aware-testing.md)). Answers:
 
@@ -129,9 +130,15 @@ goes back to that pull request as a comment and a check ([change-aware-testing.m
 |---|---|
 | `202` `{ jobId, state: "queued", testCount, commit, environment }` | The run was queued. `ignored` lists anything that was left out (see `url` below). |
 | `404` | Unknown **or revoked** token (the same answer, so a token cannot be probed for). |
-| `409` | Tests are already running for this project (try again when they finish), or the project has no application or no runnable tests yet. |
+| `409` | The project has no application or no runnable tests yet; or the token starts a run sequence and the project is busy (a run sequence is not queued). |
 | `429` with `Retry-After` | One run per token every 30 seconds. |
 | `400` | A field is malformed, or `callbackUrl` is not an allowed address. |
+
+A deploy that arrives while the project is busy (a person's run, a schedule, an exploration) is not refused: its run waits
+in the queue (`state: "queued"`) and starts when the running job ends. A token keeps one waiting run: a newer deploy
+replaces it, and the replaced run ends with `state: "error"` and a message naming the newer deploy's commit (it raises no
+alert and adds no run to the trends). A token that starts a run sequence is the exception: it still answers `409` while
+the project is busy.
 
 ```
 GET /api/triggers/<token>/status/<jobId>
@@ -147,6 +154,20 @@ GET /api/triggers/<token>/status/<jobId>
 20), `error` (the run could not complete; `message` says why) or `cancelled`. `passed` is `null` until the run has
 finished. A token can only read the runs it started (anything else is `404`).
 
+Once finished, `notRun` lists (up to 20, present only when there are some) the tests the run was given and did not run,
+each with `why`: waiting for approval, held because a shared part it uses changed after approval, or not runnable here.
+They are not counted as passed or failed, and an older result of theirs is never reported. A test **held because a shared
+part it uses changed** fails the run (`state: "failed"`, `passed: false`, and `message` says to approve it again): the
+pipeline cannot vouch for it. A test still waiting for its first approval does not. While the run waits for its
+owner's runner, which is busy with other work, `state` is `running` and `message` says so (without the runner's name);
+the run's time limit starts when the runner takes it.
+
+The example shown with a new token is **the supported way to gate a pipeline** on the platform's tests (the `ai-test`
+command is not published as a package; see [ci.md](../integrations/ci.md)). It is a gate: it takes the commit from GitHub Actions (`GITHUB_SHA`), GitLab
+(`CI_COMMIT_SHA`), Azure Pipelines (`BUILD_SOURCEVERSION`) or Jenkins (`GIT_COMMIT`), fails the step when the run cannot
+start (any answer other than 2xx, which it prints), reads the status every 20 seconds until the run has finished, prints
+it, and fails the step unless `passed` is true. It works with any curl (it reads the status code with `-w`).
+
 **Callback.** With `callbackUrl`, when the run ends (also when it is stopped while queued, or ends at the 30-minute
 wait for its owner's runner) the platform POSTs a JSON body with `event:
 "deploy_run_finished"`, the same fields as the status answer, the project name and a link to its runs. It goes through
@@ -157,9 +178,9 @@ arrived is recorded; a callback that cannot be delivered never affects the run. 
 
 **`url`.** A pipeline can run the tests against another address (a preview deployment) **only** if the token was
 created with *Let the pipeline send a different address* **and** the address passes the platform's rules; otherwise it
-is ignored (and `ignored` says so). When honoured, that address becomes the project's address from then on, and its
-saved sign-in details move with it, which is why the option is off by default: only enable it for addresses you
-control.
+is ignored (and `ignored` says so). When honoured, that run tests the address with the project's sign-in details; the
+project's own address stays what schedules, other deploys and re-runs test. The option is off by default because the
+sign-in details are sent to that address: only enable it for addresses you control.
 
 ### Management API (needs the API key like every project route)
 

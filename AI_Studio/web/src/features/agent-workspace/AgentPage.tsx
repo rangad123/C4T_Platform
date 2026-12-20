@@ -58,7 +58,7 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                     {view && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}
                     {view ? <view.Outcome projectId={id} /> : <NotShownYet name={a!.name} />}
                     {/* What a check agent found, to Confirm, call Not a bug or file as an issue; shown only when it found any. */}
-                    {agentId !== "test-generation" && <CandidateFindings projectId={id} agentId={agentId} explores={false} />}
+                    {agentId !== "test-generation" && <CandidateFindings projectId={id} agentId={agentId} byRules={a!.lastRun?.byRules} explores={false} />}
                 </div>
             )),
         },

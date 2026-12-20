@@ -1,6 +1,6 @@
 /**
  * The part of a passive assessment that touches the application: discovery (the browser and the uploaded API document's read-only operations),
- * the sign-in check and the read-only checks. Every request goes through the assessment's Guard. Split from runner.ts (round 52) so that the
+ * the sign-in check and the read-only checks. Every request goes through the assessment's Guard. Kept apart from runner.ts so that the
  * same steps run either in the platform's loop (local mode) or on the starter's runner (EXECUTION_MODE=runners: `runAssessmentOnRunner`, called
  * by the runner's explore child), where the probes leave from the runner's network under its own address rule.
  *
@@ -85,7 +85,7 @@ async function steps(i: ProbeInput, work: ProbeWork, extra: string[]): Promise<"
     // Discovery interrupted half-way starts again from the beginning (its queue is not kept); a finished one is reused.
     const discovery = work.discoveryDone && work.discovery ? work.discovery : emptyDiscovery(app.targetUrl);
     work.discovery = discovery;
-    // Round 21: picked up again after the saved sign-in had stopped working: nothing more goes out signed in.
+    // Picked up again after the saved sign-in had stopped working: nothing more goes out signed in.
     if (discovery.signInEnded) guard.endSignIn?.();
     if (retest) {
         discovery.startUrl = app.targetUrl;
@@ -126,7 +126,7 @@ async function steps(i: ProbeInput, work: ProbeWork, extra: string[]): Promise<"
             if (e instanceof RequestCapError) extra.push("The most requests one assessment may send was reached while looking at the pages, so discovery stopped early.");
             else if (!signal.aborted) throw e;
         }
-        // Round 20 (SIGN): the uploaded API document's GET operations without required parameters, through the guard.
+        // The uploaded API document's GET operations without required parameters, through the guard.
         if (i.document && !signal.aborted) {
             update({ progress: 46, progressText: "Requesting the API document's read-only operations." });
             try {
@@ -144,7 +144,7 @@ async function steps(i: ProbeInput, work: ProbeWork, extra: string[]): Promise<"
 
     // ── SCANNING ──
     if (!work.scan) {
-        // Round 21: the read-only checks carry the saved sign-in's cookies: first make sure it still works (never signing in again).
+        // The read-only checks carry the saved sign-in's cookies: first make sure it still works (never signing in again).
         if (signIn?.state && !discovery.signInEnded && discovery.signedInCheck?.ok !== false) {
             update({ progress: 48, progressText: "Checking that the saved sign-in still works." });
             let verdict: { ok: boolean; reason: string } | undefined;
@@ -175,6 +175,7 @@ async function steps(i: ProbeInput, work: ProbeWork, extra: string[]): Promise<"
                 excludedPaths: app.excludedPaths,
                 retries: limits.retries,
                 only: retest ? { urls: [...new Set(retest.flatMap((t) => t.urls))], categories: [...new Set(retest.map((t) => t.category))] } : undefined,
+                ...(signIn?.state ? { savedCookies: signIn.state.cookies } : {}),
                 onProgress: (done, total, text) => update({ progress: 50 + Math.round((done / Math.max(1, total)) * 30), progressText: text }),
             });
             work.scan = { results: s.results, outcomes: s.outcomes, capReached: s.capReached, requested: s.requested.length };

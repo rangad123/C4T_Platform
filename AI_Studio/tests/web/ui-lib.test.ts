@@ -7,7 +7,8 @@ import { duration, plural, relativeTime } from "../../web/src/lib/format.js";
 import { cleanReason, friendlyError, friendlyJobErrors, jobLabel, phaseText, progressPercent, stepSentence } from "../../web/src/lib/labels.js";
 import { normalizeUrl } from "../../web/src/lib/url.js";
 import { pollDelay } from "../../web/src/lib/hooks.js";
-import { api } from "../../web/src/api.js";
+import { api, onSignInEnded } from "../../web/src/api.js";
+import { aiProblemOf } from "../../web/src/features/aiconfig/aiconfig.js";
 
 const counters = { pagesDiscovered: 6, apisDiscovered: 4, journeysIdentified: 8, scenariosPlanned: 10, testsGenerated: 16, testsValidated: 14, testsFailedValidation: 0, testsNeedingReview: 2, scenariosSkipped: 0 };
 
@@ -154,5 +155,32 @@ describe("a refusal with no words of its own (api.ts, audit web-ui-2)", () => {
     it("keeps the server's own sentence", async () => {
         vi.stubGlobal("fetch", async () => Response.json({ error: "The bug moved on." }, { status: 409 }));
         await expect(api("/projects/p1/triage/bugs/b1/decisions", { method: "POST", body: { action: "APPROVE" } })).rejects.toMatchObject({ status: 409, message: "The bug moved on." });
+    });
+});
+
+describe("this server's own session ending (api.ts, audit r4-walk-2)", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const answer = (url: string) => async () => Object.defineProperty(Response.json({ error: "Sign in first, or send an access key or a personal API token" }, { status: 401 }), "url", { value: url });
+    it("a 401 tells the sign-in gate, which then shows sign-in instead of an error page", async () => {
+        const heard = vi.fn();
+        const stop = onSignInEnded(heard);
+        vi.stubGlobal("fetch", answer("http://localhost/api/projects"));
+        await expect(api("/projects")).rejects.toMatchObject({ status: 401 });
+        stop();
+        expect(heard).toHaveBeenCalledTimes(1);
+    });
+    it("a wrong password on the sign-in form does not", async () => {
+        const heard = vi.fn();
+        const stop = onSignInEnded(heard);
+        vi.stubGlobal("fetch", answer("http://localhost/api/auth/sign-in"));
+        await expect(api("/auth/sign-in", { method: "POST", body: {} })).rejects.toMatchObject({ status: 401 });
+        stop();
+        expect(heard).not.toHaveBeenCalled();
+    });
+});
+
+describe("an open server without a key of its own (aiconfig.ts, audit r4-walk-8)", () => {
+    it("points to adding your own key first, which works here too", () => {
+        expect(aiProblemOf({ openServer: { configured: false } } as never)).toMatch(/^This server has no AI key of its own\. Add your own key in Settings, AI keys/);
     });
 });

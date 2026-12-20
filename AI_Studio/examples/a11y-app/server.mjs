@@ -12,6 +12,12 @@
 //   /trap-loop    two buttons that send focus to each other: a keyboard trap
 //   /modal        the same two buttons inside a modal dialog: keeping focus there is right, no trap
 //   /late         clean when "load" fires; its product card (an image without alt) arrives from /api/products 400 ms later
+//   /anim         a hero that fades in over 3 s: clean once it has arrived (mid-fade it would fail contrast)
+//   /aos          a section below the fold shown only when scrolled to (opacity 0 until then): its faint text fails contrast
+//   /phone-menu   a menu button with no name, shown only below 700 px: clean at 1280 px, fails button-name at a phone's width (a named
+//                 Search button beside it, so axe has to name the menu button by its class)
+//   /focus        ":focus { outline: none }" and nothing else marks focus: keyboard focus cannot be seen (WCAG 2.4.7); the link's
+//                 outline offset still changes on focus, which shows nothing
 import http from "node:http";
 
 const PORT = Number(process.argv[2] ?? process.env.PORT ?? 5111);
@@ -80,6 +86,26 @@ const PAGES = {
 <script>fetch("/api/products").then((r) => r.json()).then((p) => { const img = document.createElement("img"); img.src = ${JSON.stringify(PIXEL)}; document.getElementById("list").replaceChildren(img, p.name); });</script>`,
     ),
     "/modal": layout("Dialog", `<h1>Dialog</h1>${looping(`<div role="dialog" aria-modal="true" aria-label="Choose">${BUTTONS}</div>`)}`),
+    "/anim": layout(
+        "Sale",
+        `<style>@keyframes up{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}.hero{color:#595959;animation:up 3s .5s both}</style>
+<h1>Sale</h1><p class="hero">Big savings on every shoe this week</p>`,
+    ),
+    "/aos": layout(
+        "Story",
+        `<style>.reveal{opacity:0;transition:opacity .6s}.reveal.shown{opacity:1}</style>
+<h1>Our story</h1><div style="height:2400px">Scroll down to read more.</div><section class="reveal"><p style="color:#b3b3b3">Made by hand in small batches</p></section>
+<script>new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && e.target.classList.add("shown"))).observe(document.querySelector(".reveal"));</script>`,
+    ),
+    "/phone-menu": layout(
+        "Menu",
+        `<style>.burger{display:none}@media (max-width:699px){.burger{display:block}}</style>
+<h1>Menu</h1><button type="button">Search</button> <button type="button" class="burger"><svg aria-hidden="true" width="20" height="20"><rect width="20" height="20"/></svg></button>`,
+    ),
+    "/focus": layout(
+        "Focus",
+        `<style>:focus{outline:none}</style><h1>Focus</h1><p><label for="q">Search</label> <input id="q"> <button id="buy" type="button">Buy</button> <a id="more" href="#more">More</a></p>`,
+    ),
 };
 
 http.createServer((req, res) => {

@@ -85,7 +85,17 @@ describe("the R1 fixture corpus", () => {
 
     it("never keeps half a string or number of a cut-off answer", () => {
         const [c] = candidates('{"scenarios":[{"title":"Done","n":12');
-        expect(c).toEqual({ value: { scenarios: [{ title: "Done" }] }, truncated: true });
+        expect(c).toMatchObject({ value: { scenarios: [{ title: "Done" }] }, truncated: true });
+    });
+
+    it("drops the item a cut-off list was writing, even when the fields it reached pass on their own", () => {
+        // The second scenario is cut while its "requiresAuth" is written: kept, it would run signed out with no role and no requirements.
+        const text = `{"scenarios":[${JSON.stringify(scenario(1))},${JSON.stringify({ ...scenario(2, { role: "admin" }), requiresAuth: undefined, requiredData: undefined, requirements: undefined }).slice(0, -1)},"requiresAuth":tr`;
+        const got = tolerate(text, PlanSchema, "scenarios");
+        expect(got).toMatchObject({ kind: "salvaged", dropped: 1 });
+        expect((got!.value as { scenarios: Array<{ title: string }> }).scenarios.map((s) => s.title)).toEqual(["Scenario 1"]);
+        // Cut between items or after the list: every item is whole and kept.
+        expect((tolerate(`{"scenarios":[${JSON.stringify(scenario(1))},${JSON.stringify(scenario(2))},`, PlanSchema, "scenarios")!.value as { scenarios: unknown[] }).scenarios).toHaveLength(2);
     });
 
     it("removes only leading thinking: the same words inside a value stay", () => {

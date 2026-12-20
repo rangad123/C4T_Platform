@@ -63,6 +63,7 @@ export function SaveAsBlockDialog({ projectId, testId, steps, onClose, onDone }:
             titleId="blk-save-title"
             wide
             onClose={onClose}
+            askBeforeDiscard
             foot={
                 <>
                     <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>

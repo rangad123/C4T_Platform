@@ -17,7 +17,7 @@
  */
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
-import { freshAccountSteps, referenceIds, signUpOf, type DraftSpec } from "./test-specs.js";
+import { freshAccountSteps, observedBody, queryFor, referenceIds, signUpOf, SIGN_UP, uniqueByDocument, withRequiredHeaders, type DraftSpec } from "./test-specs.js";
 import { backendOpsChains } from "./backend-ops.js";
 
 export interface WorkflowGenOptions {
@@ -215,15 +215,6 @@ function fillPath(path: string, values: Record<string, string>): string | null {
     return ok ? out : null;
 }
 
-export function queryFor(ep: ApiEndpointModel): Record<string, string> | undefined {
-    const q: Record<string, string> = {};
-    for (const p of ep.spec?.parameters ?? []) {
-        if (p.location !== "query" || !p.required) continue;
-        q[p.name] = String(p.example ?? p.enum?.[0] ?? (p.type === "integer" || p.type === "number" ? 1 : "test"));
-    }
-    return Object.keys(q).length ? q : undefined;
-}
-
 const USERNAME_FIELD = /^(email|e-?mail|username|user_?name|user|login)$/i;
 const PASSWORD_FIELD = /^(password|pass|passwd|pwd)$/i;
 
@@ -276,8 +267,8 @@ function sample(schema: Schema | undefined, name: string, credentials: boolean, 
 
 function bodyFor(ep: ApiEndpointModel, credentials = false): unknown {
     const schema = ep.spec?.requestBody?.schema as Schema | undefined;
-    if (schema) return sample(schema, "body", credentials);
-    const observed = ep.sampleRequestBody;
+    if (schema) return uniqueByDocument(ep, sample(schema, "body", credentials));
+    const observed = observedBody(ep.sampleRequestBody);
     if (credentials && observed && typeof observed === "object" && !Array.isArray(observed)) {
         // Observed login bodies are redacted; swap the credential fields for the configured ones.
         return Object.fromEntries(
@@ -291,13 +282,37 @@ const hasBody = (m: string) => m === "POST" || m === "PUT" || m === "PATCH";
 
 // ── Read-back (C9) helpers ───────────────────────────────────────────────────
 
-const SIGN_UP = /\/(?:register|sign-?up)(?:\/|$)/i;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const FREE_TEXT = /name|title|description|note|comment|bio|label/i;
 
 /** The same values with a different {{unique}} ("{{unique}}w"), so a second write is told apart from the first one. */
 export function marked(body: unknown, mark: string): unknown {
     return body === undefined ? undefined : JSON.parse(JSON.stringify(body).replaceAll("{{unique}}", `{{unique}}${mark}`));
 }
+
+/**
+ * The body with another valid value in each number and text (a number one up within its range, a text with another {{unique}} mark, or
+ * one added to a free-text field such as a name), so a read after this write cannot pass on the value an earlier write left. Booleans and
+ * listed values stay as they are: on the shared test account, flipping "active", "twoFactorEnabled" or "role" could lock it or make it an
+ * admin. A reference ({{productId}}), a formatted text (date, address) or a documented code ("USD") stays too.
+ */
+export function changed(body: unknown, schema: Schema | undefined): unknown {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+    const props = propsOf(schema);
+    const other = (k: string, v: unknown, s: Schema | undefined): unknown => {
+        if (Array.isArray(s?.enum) || typeof v === "boolean") return v;
+        if (typeof v === "number") return typeof s?.maximum !== "number" || v + 1 <= s.maximum ? v + 1 : typeof s?.minimum !== "number" || v - 1 >= s.minimum ? v - 1 : v;
+        if (typeof v !== "string" || s?.format || s?.pattern) return v;
+        if (v.includes("{{unique}}")) return v.replace(/\{\{unique\}\}([a-z]*)/g, "{{unique}}$1n");
+        // Only free text takes a mark: a documented code ("USD", "active") the app must accept is sent as it is.
+        return FREE_TEXT.test(k) && /^\p{L}[\p{L}\p{N} '-]{2,}$/u.test(v) && !(typeof s?.maxLength === "number" && v.length + 30 > s.maxLength) ? `${v} {{unique}}n` : v;
+    };
+    return Object.fromEntries(Object.entries(body as Record<string, unknown>).map(([k, v]) => [k, other(k, v, props[k])]));
+}
+
+/** The fields of `body` whose value differs from the one `was` sent: the only ones a read-back after it can prove were written. */
+const differing = (body: unknown, was: unknown): unknown =>
+    body && typeof body === "object" && !Array.isArray(body) ? Object.fromEntries(Object.entries(body).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((was as Record<string, unknown> | undefined)?.[k]))) : body;
 
 /** A write's body with real ids for its reference fields (productId from GET /products), and the steps that take them. */
 export function writeBody(ep: ApiEndpointModel, endpoints: ApiEndpointModel[], mark = ""): { before: Step[]; body: unknown } {
@@ -347,11 +362,38 @@ export function writtenChecks(body: unknown, read: ApiEndpointModel, what: strin
 }
 
 /** "orders.0.id" → "orders[*].id": the ids of every listed record, as a relation path; undefined if a part is not a plain name. */
-function listIdsPath(itemPath: string): string | undefined {
+export function listIdsPath(itemPath: string): string | undefined {
     const parts = itemPath.split(".");
     const i = parts.indexOf("0");
     if (i < 0 || parts.some((p, j) => j !== i && !NAME.test(p))) return undefined;
     return parts.map((p, j) => (j === i ? "[*]" : j ? `.${p}` : p)).join("");
+}
+
+/** "Place an order (empties the cart)", "and empty the basket": the record a write's document says it leaves empty. */
+const EMPTIES = /\b(?:empties|clears)\s+(?:(?:the|your|its|their)\s+)?([a-z]+)|\b(?:empty|clear)\s+(?:the|your|its|their)\s+([a-z]+)/gi;
+
+/**
+ * After a write whose document says it empties another record ("empties the cart"): read that record, and each of its lists is empty.
+ * The record is a documented GET with no path parameter named by the word, never the write's own collection. Without
+ * it, an order that keeps the cart passes every API check.
+ */
+function emptiedReads(ep: ApiEndpointModel, endpoints: ApiEndpointModel[]): Step[] {
+    const steps: Step[] = [];
+    for (const m of (ep.summary ?? "").matchAll(EMPTIES)) {
+        const noun = singular(m[1] ?? m[2]!);
+        const read = endpoints.find((e) => e.method === "GET" && !e.path.includes("{") && trimSlash(e.path) !== trimSlash(ep.path) && singular(trimSlash(e.path).split("/").pop() ?? "") === noun);
+        const schema = read && okSchemas(read)[0];
+        if (!read || !schema) continue;
+        const props = propsOf(schema);
+        const lists = schema.type === "array" || schema.items ? ["[*]"] : Object.keys(props).filter((k) => NAME.test(k) && (props[k]?.type === "array" || props[k]?.items));
+        if (!lists.length) continue;
+        steps.push(
+            req("GET", trimSlash(read.path), { query: queryFor(read) }, `Read GET ${read.path} after the write`),
+            resp("statusClass", "2xx", undefined, `GET ${read.path} succeeds`),
+            ...lists.map((l): Step => ({ action: "assertResponse", check: "relation", expression: `count(${l}) == 0`, description: `The ${noun} is empty after the write ("${l}" holds nothing)`, source: `API document: ${ep.method} ${ep.path}` })),
+        );
+    }
+    return steps;
 }
 
 // ── Spec builders ────────────────────────────────────────────────────────────
@@ -505,7 +547,7 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
             ];
         };
 
-        const steps: Step[] = [...(signUp && creator !== signUp ? freshAccountSteps(endpoints) : []), ...create("", v)];
+        const steps: Step[] = [...(signUp && creator !== signUp ? freshAccountSteps(endpoints) : []), ...create("", v), ...emptiedReads(creator, endpoints)];
         const used = [creator];
         const readPath = read && pathOf(read);
         if (read && readPath) {
@@ -521,10 +563,10 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
         const list = endpoints.find((e) => e.method === "GET" && trimSlash(e.path) === base);
         const listItem = list && first(okSchemas(list), (s) => listItemIdPath(s, resource, consumers[0]!.param));
         const ids = listItem && listIdsPath(listItem);
+        // A paged list may hold the new records on a later page: each is then read by its own address instead (no list check).
+        const paged = list && pagedList(list);
         if (list && ids) {
             const v2 = `${v}2`;
-            // A paged list may hold the new records on a later page: each is then read by its own address instead (no list check).
-            const paged = pagedList(list);
             const readIdPath = read && first(okSchemas(read.ep), (s) => idPathIn(s, resource, read.param));
             if (paged && read && readIdPath) {
                 steps.push(...create("b", v2));
@@ -545,13 +587,16 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
             used.push(update.ep);
             // An update that documents no body of its own takes the create's fields (a bodiless PUT is refused by any app that validates it).
             // Its reference fields get real ids too, else the app refuses the made-up one and the read-back never runs.
-            const { before, body } = writeBody(bodyFor(update.ep) !== undefined ? update.ep : creator, endpoints, "u");
+            const from = bodyFor(update.ep) !== undefined ? update.ep : creator;
+            const { before, body: sent } = writeBody(from, endpoints, "u");
+            const body = changed(sent, from.spec?.requestBody?.schema as Schema | undefined);
             steps.push(
                 ...before,
                 req(update.ep.method, updatePath, { query: queryFor(update.ep), ...(body !== undefined ? { body } : {}) }, `Update the created ${resource}`),
                 resp("statusClass", "2xx", undefined, `${resource} is updated`),
             );
-            const back = read && readPath ? writtenChecks(body, read.ep, "The read after the update") : [];
+            // Only what the update changed proves it was stored (a field the create already wrote reads back the same either way).
+            const back = read && readPath ? writtenChecks(differing(body, writeBody(creator, endpoints).body), read.ep, "The read after the update") : [];
             if (back.length) steps.push(req("GET", readPath!, { query: queryFor(read!.ep) }, `Read the updated ${resource} back`), resp("statusClass", "2xx", undefined, `Updated ${resource} is readable`), ...back);
         }
         const delPath = del && pathOf(del);
@@ -561,6 +606,13 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
             if (read && readPath) {
                 steps.push(req("GET", readPath, { query: queryFor(read.ep) }, `Read the deleted ${resource} again`), resp("statusClass", "4xx", undefined, `Deleted ${resource} is no longer found`));
             }
+            // A soft delete that hides the detail but still lists the record is caught here.
+            if (list && ids && !paged)
+                steps.push(
+                    req("GET", trimSlash(createPath), { query: queryFor(list) }, `List ${resource} items after the delete`),
+                    resp("statusClass", "2xx", undefined, "List request succeeds"),
+                    { action: "assertResponse", check: "relation", expression: `contains(${ids}, $${v}) == false`, description: `The list no longer holds the deleted ${resource}` },
+                );
         }
         if (used.length < 2) continue;
         const methods = used.map((e) => e.method).concat(del && read && readPath ? ["GET"] : []);
@@ -585,14 +637,18 @@ function crudChains(endpoints: ApiEndpointModel[]): Chain[] {
 /** MUTATING, C9: PUT/PATCH a record that has a GET at the same path (/profile), then read it back: the written fields are stored. */
 function writeReadChains(endpoints: ApiEndpointModel[]): Chain[] {
     const chains: Chain[] = [];
-    const signUp = signUpOf(endpoints);
     for (const ep of endpoints) {
-        if (ep.method !== "PUT" && ep.method !== "PATCH") continue;
+        // Owner 2026-12-11: never a record this test did not create (the example id is often a real one, such as user 1); the CRUD chain
+        // writes to records it created.
+        if ((ep.method !== "PUT" && ep.method !== "PATCH") || ep.path.includes("{")) continue;
         const read = endpoints.find((e) => e.method === "GET" && trimSlash(e.path) === trimSlash(ep.path));
-        const path = read && fillPath(ep.path, { ...paramValues(read), ...paramValues(ep) });
-        if (!read || !path) continue;
-        const { before, body } = writeBody(ep, endpoints, "w");
-        const back = writtenChecks(body, read, "The read");
+        if (!read) continue;
+        const path = ep.path;
+        // Two writes: the second changes each number and text the first wrote, so a write that stores nothing reads back the first's values, never
+        // the second's (a single write of the same example values would pass from the second run on).
+        const { before, body: first } = writeBody(ep, endpoints, "w");
+        const body = changed(first, ep.spec?.requestBody?.schema as Schema | undefined);
+        const back = writtenChecks(differing(body, first), read, "The read");
         if (!back.length) continue;
         chains.push({
             name: `readback_${slug(ep.method + "_" + ep.path)}`,
@@ -604,9 +660,11 @@ function writeReadChains(endpoints: ApiEndpointModel[]): Chain[] {
                 "high",
                 ["Mutating API tests are allowed — this test changes data"],
                 [
-                    ...(signUp ? freshAccountSteps(endpoints) : []),
+                    ...freshAccountSteps(endpoints),
                     ...setupFor(ep, endpoints),
                     ...before,
+                    req(ep.method, path, { query: queryFor(ep), body: first }, `Write first values with ${ep.method}`),
+                    resp("statusClass", "2xx", undefined, "The first write is accepted"),
                     req(ep.method, path, { query: queryFor(ep), body }, `Write new values with ${ep.method}`),
                     resp("statusClass", "2xx", undefined, "The write is accepted"),
                     req("GET", path, { query: queryFor(read) }, "Read the same record back"),
@@ -626,7 +684,8 @@ function authChains(endpoints: ApiEndpointModel[]): Chain[] {
     const chains: Chain[] = [];
     const logins = endpoints.filter((e) => e.method === "POST" && AUTH_PATH.test(e.path) && first(okSchemas(e), tokenPathIn));
     const protectedEps = endpoints
-        .filter((e) => (e.requiresAuth || (e.spec?.security.length ?? 0) > 0) && ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(e.method) && !AUTH_PATH.test(e.path))
+        // A write only where it names no record: the example id would be a record this test did not create (owner 2026-12-11).
+        .filter((e) => (e.requiresAuth || (e.spec?.security.length ?? 0) > 0) && (e.method === "GET" || (["POST", "PUT", "PATCH", "DELETE"].includes(e.method) && !e.path.includes("{"))) && !AUTH_PATH.test(e.path))
         .sort((a, b) => Number(a.method !== "GET") - Number(b.method !== "GET") || a.path.length - b.path.length);
     for (const login of logins) {
         const tokenPath = first(okSchemas(login), tokenPathIn)!;
@@ -739,11 +798,6 @@ function nestedChains(endpoints: ApiEndpointModel[]): Chain[] {
 }
 
 /**
- * Detect multi-request workflows across `endpoints` and turn them into canonical API specs.
- * Safe list → detail chains come first; mutating chains are counted in `skippedMutating` instead
- * of being generated unless `opts.allowMutating`.
- */
-/**
  * MUTATING, C10: a record that documents a sub-resource create (POST /notes/{id}/share) and a delete: create the record, add the
  * sub-resource, delete the record, and it is gone. The database checks withDatabaseChecks appends then show whether the sub-resource's
  * stored rows were left behind (orphans). A field of the sub-resource that takes an email names another person, registered first through
@@ -787,7 +841,7 @@ function subResourceChains(endpoints: ApiEndpointModel[]): Chain[] {
         const { before, body: createBody } = writeBody(creator, endpoints);
         const steps: Step[] = [
             ...person,
-            ...(signUp ? freshAccountSteps(endpoints) : []),
+            ...freshAccountSteps(endpoints),
             ...setupFor(creator, endpoints),
             ...before,
             req("POST", createPath, { query: queryFor(creator), body: createBody, extract: { [v]: idPath } }, `Create a ${resource} and capture its id as {{${v}}}`),
@@ -817,6 +871,11 @@ function subResourceChains(endpoints: ApiEndpointModel[]): Chain[] {
     return chains;
 }
 
+/**
+ * Detect multi-request workflows across `endpoints` and turn them into canonical API specs.
+ * Safe list → detail chains come first; mutating chains are counted in `skippedMutating` instead
+ * of being generated unless `opts.allowMutating`.
+ */
 export function generateApiWorkflowSpecs(endpoints: ApiEndpointModel[], opts: WorkflowGenOptions): WorkflowGenResult {
     const all = [...listDetailChains(endpoints), ...crudChains(endpoints), ...writeReadChains(endpoints), ...backendOpsChains(endpoints), ...authChains(endpoints), ...nestedChains(endpoints), ...subResourceChains(endpoints)];
     // Deduplicate by name (same resource may match several heuristics) — as chain_detector does.
@@ -824,7 +883,7 @@ export function generateApiWorkflowSpecs(endpoints: ApiEndpointModel[], opts: Wo
     const unique = all.filter((c) => (seen.has(c.name) ? false : (seen.add(c.name), true)));
     const allowed = unique.filter((c) => !c.mutating || opts.allowMutating);
     return {
-        specs: allowed.slice(0, Math.max(0, opts.maxWorkflows)).map((c) => c.spec),
+        specs: withRequiredHeaders(allowed.slice(0, Math.max(0, opts.maxWorkflows)).map((c) => c.spec), endpoints),
         skippedMutating: unique.length - allowed.length,
     };
 }

@@ -13,7 +13,6 @@
  * file says, and a backup without a policy leaves the project on the default, which is on.
  */
 import { randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { Unzip, UnzipInflate, strFromU8, strToU8, zipSync, type Zippable } from "fflate";
 import { z } from "zod";
@@ -38,7 +37,6 @@ import type { Framework } from "../../engine/generators/index.js";
 import { listAdapters } from "../../engine/frameworks/index.js";
 import { ADAPTER_ID } from "../../engine/frameworks/plugin.js";
 import { DATA_SET_NAME } from "../../engine/testdata/dataset.js";
-import { REPO_ROOT } from "../../config.js";
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db/db.js";
 import { DataSetStore, scheduleEnvironment, setScheduleEnvironment } from "../environments/store.js";
@@ -46,6 +44,7 @@ import { HttpError } from "../http/http-error.js";
 import { IdentityStore } from "../environments/identity-store.js";
 import { ManualCaseStore } from "../cases/manual-case-store.js";
 import { backupRequirements, MAX_REQUIREMENTS, refKey, RequirementBackupSchema, restoreRequirements } from "../cases/requirement-store.js";
+import { platformVersion } from "../ops/routes.js";
 import { retentionStore } from "./runner.js";
 import { RunbookStore } from "../automation/runbook-store.js";
 import { CadenceSchema, ScheduleStore } from "../automation/schedule-store.js";
@@ -58,17 +57,6 @@ import { exportSecurityData, forgetSecurityData, importSecurityData, SecurityBac
 
 const now = () => new Date().toISOString();
 
-let versionCache: string | undefined;
-async function platformVersion(): Promise<string> {
-    if (versionCache) return versionCache;
-    try {
-        versionCache = String((JSON.parse(await fs.readFile(path.join(REPO_ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "unknown");
-    } catch {
-        versionCache = "unknown";
-    }
-    return versionCache;
-}
-
 // ═══ export ═════════════════════════════════════════════════════════════════
 
 export interface BackupOptions {
@@ -76,8 +64,8 @@ export interface BackupOptions {
     evidence: boolean;
     maxEvidenceMB: number;
     /**
-     * Round 21: leave the Security Assessment data out (no security.json, no security counts, no security sign-in to enter again), so the
-     * file is exactly what a platform from before round 20 wrote and can restore. The route records it (owner only).
+     * Leave the Security Assessment data out (no security.json, no security counts, no security sign-in to enter again), so the
+     * file is exactly what an older platform without Security Assessment wrote and can restore. The route records it (owner only).
      */
     withoutSecurity?: boolean;
 }
@@ -169,6 +157,7 @@ export async function buildBackup(p: Platform, projectId: string, opts: BackupOp
     const manual = new ManualCaseStore(db);
     const cases = manual.listCases(projectId);
     const refOfRequirement = new Map(db.all<{ id: string; ref: string }>("SELECT id, ref FROM requirements WHERE project_id = ?", projectId).map((r) => [r.id, r.ref]));
+    const originOf = new Map(db.all<{ id: string; origin: "person" | "ai" }>("SELECT id, origin FROM manual_cases WHERE project_id = ?", projectId).map((r) => [r.id, r.origin]));
     const caseDocs = cases.map((c) => ({
         ref: c.id,
         title: c.title,
@@ -184,6 +173,7 @@ export async function buildBackup(p: Platform, projectId: string, opts: BackupOp
         page: c.page,
         sourceRef: c.sourceRef,
         testData: c.testData,
+        origin: originOf.get(c.id) ?? "person",
         ...(c.requirementId && refOfRequirement.has(c.requirementId) ? { requirementRef: refOfRequirement.get(c.requirementId) } : {}),
     }));
     const requirementDocs = backupRequirements(db, projectId, keyOfId);
@@ -333,7 +323,7 @@ export async function buildBackup(p: Platform, projectId: string, opts: BackupOp
         ...(blockDocs.length ? { blocks: blockDocs.length } : {}),
         ...(requirementDocs.length ? { requirements: requirementDocs.length } : {}),
     };
-    const manifest: Manifest = { kind: BACKUP_KIND, format: BACKUP_FORMAT, platformVersion: await platformVersion(), createdAt: now(), project: { name: projectDoc.name }, includesFiles: opts.evidence, counts };
+    const manifest: Manifest = { kind: BACKUP_KIND, format: BACKUP_FORMAT, platformVersion: platformVersion(), createdAt: now(), project: { name: projectDoc.name }, includesFiles: opts.evidence, counts };
 
     const zip: Zippable = {
         "manifest.json": json(manifest),
@@ -600,7 +590,7 @@ export async function restoreBackup(p: Platform, data: Uint8Array, opts: { name?
         // From here to the return there is no await: nothing else can run between these statements. If one fails, the project is removed again.
         const stamp = now();
         db.run("INSERT INTO projects (id, owner_id, name, description, created_at, updated_at) VALUES (?,?,?,?,?,?)", pid, repo.ensureDefaultUser(), name, projectDoc.description, stamp, stamp);
-        // A backup from round 26 on carries what the project tests and how; an older one keeps the defaults.
+        // A backup that carries what the project tests and how sets it; an older one keeps the defaults.
         if (projectDoc.platforms || projectDoc.testingModes) repo.updateProject(pid, { ...(projectDoc.platforms ? { platforms: projectDoc.platforms } : {}), ...(projectDoc.testingModes ? { testingModes: projectDoc.testingModes } : {}) });
         if (projectDoc.application) {
             repo.createApplication(pid, projectDoc.application.url, { ...projectDoc.application.config });
@@ -677,9 +667,9 @@ export async function restoreBackup(p: Platform, data: Uint8Array, opts: { name?
             const number = typeof c.number === "number" && !takenNumbers.has(c.number) ? c.number : null;
             if (number !== null) takenNumbers.add(number);
             db.run(
-                `INSERT INTO manual_cases (id, project_id, title, area, priority, requirement, steps_json, linked_json, automation, number, preconditions_json, expected, page, source_ref, test_data_json, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,COALESCE(?, (SELECT COALESCE(MAX(number), 0) + 1 FROM manual_cases WHERE project_id = ?)),?,?,?,?,?,?,?)`,
-                id, pid, c.title, c.area, c.priority, c.requirement, JSON.stringify(c.steps), JSON.stringify(c.linkedTests.map((k) => idOfKey.get(k)).filter(Boolean)), c.automation, number, pid, JSON.stringify(c.preconditions), c.expected, c.page, c.sourceRef, c.testData.length ? JSON.stringify(c.testData) : null, stamp, stamp,
+                `INSERT INTO manual_cases (id, project_id, title, area, priority, requirement, steps_json, linked_json, automation, number, preconditions_json, expected, page, source_ref, test_data_json, origin, created_at, updated_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,COALESCE(?, (SELECT COALESCE(MAX(number), 0) + 1 FROM manual_cases WHERE project_id = ?)),?,?,?,?,?,?,?,?)`,
+                id, pid, c.title, c.area, c.priority, c.requirement, JSON.stringify(c.steps), JSON.stringify(c.linkedTests.map((k) => idOfKey.get(k)).filter(Boolean)), c.automation, number, pid, JSON.stringify(c.preconditions), c.expected, c.page, c.sourceRef, c.testData.length ? JSON.stringify(c.testData) : null, c.origin, stamp, stamp,
             );
             takenNumbers.add(db.get<{ n: number }>("SELECT number AS n FROM manual_cases WHERE id = ?", id)!.n);
             counts.manualCases!++;
@@ -786,7 +776,7 @@ export async function restoreBackup(p: Platform, data: Uint8Array, opts: { name?
 
         const total = counts.tests ?? 0;
         const secretsLine = needsSecrets.length ? ` ${needsSecrets.length === 1 ? "1 item needs" : `${needsSecrets.length} items need`} a secret entered again.` : "";
-        // Round 21: a project with security data but no tests says what came back of it; one with tests keeps its wording plus a security line.
+        // A project with security data but no tests says what came back of it; one with tests keeps its wording plus a security line.
         const security = securityDoc ? securityRestoreWords(counts) : "";
         const message =
             security && total === 0

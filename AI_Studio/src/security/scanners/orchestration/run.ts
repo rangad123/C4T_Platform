@@ -338,14 +338,7 @@ export function scannerCoverageLines(outcomes: readonly ScannerRunOutcome[]): st
         if (o.state === "COMPLETED") {
             lines.push(`${o.scanner}: ${o.findings} finding${o.findings === 1 ? "" : "s"}${o.tookMs > 1_000 ? ` (${Math.round(o.tookMs / 1000)}s)` : ""}.`);
             lines.push(...o.coverage.notInspected.map((n) => `${o.scanner}: ${n}`));
-        } else if (o.state === "SKIPPED") lines.push(o.reason);
-        else lines.push(o.reason);
+        } else lines.push(o.reason);
     }
     return lines;
-}
-
-/** Whether the profile this run used is the most the tool list can do, for the report's profile statement. */
-export function profileStatementFor(profile: ScanIntensity, ran: readonly ScannerRunOutcome[]): string {
-    const completed = ran.filter((o) => o.state === "COMPLETED").map((o) => o.scanner);
-    return `Ran at the ${profile} profile. External scanners used: ${completed.length ? completed.join(", ") : "none"}.`;
 }

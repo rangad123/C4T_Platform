@@ -145,7 +145,7 @@ export function readBackCheck(call: RawCall, got: { status: number; json: unknow
             explanation,
             observed: (source) => (checkRelation(expression, { body: got.json, vars }, source) as { message?: string }).message ?? r.message,
             layers: [
-                { layer: "api", observed: `${call.method} ${path} answered ${call.status}` },
+                { layer: "api", observed: answered(call) },
                 { layer: "stored data", observed: `GET ${path} answered ${got.status}: ${r.message}` },
             ],
             requests: [answered(call), `GET ${path} answered ${got.status}`],
@@ -166,7 +166,7 @@ export function errorShown(call: RawCall, shown: string): Disagreement {
         observed: () => `"${shown}" is shown`,
         layers: [
             { layer: "page", observed: `shows "${shown}" (a status message)` },
-            { layer: "api", observed: `${call.method} ${path} answered ${call.status}` },
+            { layer: "api", observed: answered(call) },
         ],
         requests: [answered(call)],
     };
@@ -215,7 +215,7 @@ export function displayedCheck(call: RawCall, shown: readonly ShownValue[]): Dis
             observed: (source) => (checkRelation(expression, { body: {}, vars }, source) as { message?: string }).message ?? r.message,
             layers: [
                 { layer: "page", observed: `shows ${s.label} "${s.text}"` },
-                { layer: "api", observed: `${call.method} ${path} answered ${call.status} with ${field} ${value}` },
+                { layer: "api", observed: `${answered(call)} with ${field} ${value}` },
             ],
             requests: [answered(call)],
         };

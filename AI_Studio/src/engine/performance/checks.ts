@@ -211,9 +211,3 @@ export const PERFORMANCE_ADVICE = {
 } as const satisfies Partial<Record<PerfMetric, string>>;
 
 export const PERFORMANCE_BASIS = "page loads slowly";
-
-/** Severity tag worst-first, e.g. "- [high] ..." -> "high". */
-export function worstPerfTag(text: string): "high" | "medium" | "low" | undefined {
-    for (const s of ["high", "medium", "low"] as const) if (text.includes(`[${s}]`)) return s;
-    return undefined;
-}

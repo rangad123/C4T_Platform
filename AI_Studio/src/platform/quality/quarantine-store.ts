@@ -143,7 +143,8 @@ export function recentExecutions(db: Db, testIds: readonly string[]): Map<string
 
 /**
  * The tests that are quarantined right now and still allowed to be: stored as active, not past their expiry, not a check-family
- * test, not failing every run. Optionally for one project. One cheap read; call it once per request and reuse the answer.
+ * test, not failing every run, no Confirmed, Classified or Reported finding (a confirmed bug is never held). Optionally for one
+ * project. One cheap read; call it once per request and reuse the answer.
  */
 export function quarantineGate(db: Db, nowMs: number = Date.now(), projectId?: string): QuarantineGate {
     const rows = projectId
@@ -153,9 +154,16 @@ export function quarantineGate(db: Db, nowMs: number = Date.now(), projectId?: s
     const tests = new Map<string, Row>();
     for (const t of db.all<Row>(`SELECT id, spec_json, validation_status, validation_reason FROM test_cases WHERE id IN (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.test_id))) tests.set(t.id, t);
     const recent = recentExecutions(db, rows.map((r) => r.test_id));
+    // With a project, its (project_id, state) index is used: this runs on every read of a project's tests.
+    const inProject = projectId ? "project_id = ? AND " : "";
+    const confirmed = new Set(
+        db
+            .all<Row>(`SELECT DISTINCT test_id FROM candidate_findings WHERE ${inProject}state IN ('confirmed', 'classified', 'reported') AND test_id IN (${rows.map(() => "?").join(",")})`, ...(projectId ? [projectId] : []), ...rows.map((r) => r.test_id))
+            .map((r) => r.test_id),
+    );
     const pairs = rows.flatMap((r) => {
         const t = tests.get(r.test_id);
-        if (!t) return [];
+        if (!t || confirmed.has(r.test_id)) return [];
         let spec;
         try {
             spec = TestSpecSchema.parse(JSON.parse(t.spec_json));

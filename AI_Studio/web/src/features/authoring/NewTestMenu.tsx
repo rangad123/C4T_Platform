@@ -26,7 +26,7 @@ export function NewTestMenu({ projectId, onDescribe, variant = "primary" }: { pr
     const PHONE = "Web and API only: this project tests a phone app.";
     // The AI writes a described test inside a run: while tests are switched off on this server it is said here, before the click.
     const runsHere = useRunsHere();
-    // Runners mode (round 52): the described test is built on the person's runner, so it needs one that is set up, online and new enough.
+    // Runners mode: the described test is built on the person's runner, so it needs one that is set up, online and new enough.
     const ready = useReadiness({ can: ["web", "plain"] });
     const runnersOnly = ready.mode === "runners";
     const here = useHere(projectId, project);

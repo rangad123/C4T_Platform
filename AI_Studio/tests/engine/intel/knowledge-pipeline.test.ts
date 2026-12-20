@@ -9,7 +9,7 @@
  *       probes only that page again;
  *   (e) two jobs started at once: one explores, the other waits and reuses; a crashed holder does not block the next run;
  *   (f) isolation: a signed-in run's rows hold no credential and are not served to a visitor run;
- *   (g) a project with no rows reuses its latest model, as before.
+ *   (g) a project with no rows explores from scratch: its latest model is not stood in (quality round 2026-12-11, ai-cache-3).
  * Fixture site: port 7491 (tests/fixtures/reuse-site.ts, its own heading switch changes one page). Run under the browser lock:
  *   node scripts/with-lock.mjs browser -- node node_modules/vitest/vitest.mjs run tests/engine/intel/knowledge-pipeline.test.ts
  */
@@ -333,8 +333,9 @@ describe("(f) sensitive information stays isolated", () => {
     it("a signed-in run's rows hold no credential and are kept under its sign-in; a visitor run of the project gets none of them", async () => {
         const creds = { username: REUSE_SITE_USER.email, password: REUSE_SITE_USER.password };
         const { projectId, appId } = await newProject(creds);
-        // The sign-in page is linked from nowhere: the project's memory names it, as after an earlier sign-in (orchestrator.ts).
-        await run(projectId, platform.repo.createApplication(projectId, URL, {}), "accessibility");
+        // The sign-in page is linked from nowhere: the project's memory names it, as after an earlier sign-in (orchestrator.ts). The memory
+        // is saved by a run that reads the application with AI; a rule-based agent's run reads none and saves none (understanding_skipped).
+        await run(projectId, platform.repo.createApplication(projectId, URL, {}), "test-generation");
         const mem = loadMemory(platform.db, projectId, URL).knowledge!;
         saveMemory(platform.db, { projectId, knowledge: { ...mem, loginPath: "/members/enter" }, changes: null });
         site.reset();
@@ -357,15 +358,17 @@ describe("(f) sensitive information stays isolated", () => {
     }, 900_000);
 });
 
-describe("(g) a project with no knowledge yet runs as before", () => {
-    it("with no rows, the next run reuses its latest model's pages (today's reuse)", async () => {
+// Quality round 2026-12-11, ai-cache-3: the latest model no longer stands in for missing rows ("Forget what we learned" must forget).
+describe("(g) a project with no knowledge yet explores from scratch", () => {
+    it("with no rows, the next run does not start from its latest model's pages, probes every page and fills the knowledge", async () => {
         const { projectId, appId } = await newProject();
         await run(projectId, appId, "accessibility");
-        // As a project explored before this change: a latest model, no knowledge rows.
+        // As a project explored before knowledge rows, or after Forget: a latest model, no knowledge rows.
         platform.db.run("DELETE FROM page_knowledge WHERE project_id = ?", projectId);
         const again = await run(projectId, appId, "accessibility");
-        expect(ev(again, "pages_from_memory")!.data!.pages).toBe(SEEDS);
-        expect(reusedPaths(again).length).toBeGreaterThanOrEqual(3);
+        expect(ev(again, "pages_from_memory")).toBeUndefined();
+        expect(reusedPaths(again)).toEqual([]);
+        expect(again.opened).toEqual(ALL_OPENED);
         // And it fills the knowledge for the run after.
         expect(rowsOf(projectId)).toHaveLength(PAGES.length);
     }, 600_000);

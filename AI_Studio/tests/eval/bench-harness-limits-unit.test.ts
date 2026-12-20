@@ -113,11 +113,14 @@ const byKey = (a: BenchAppResult) => Object.fromEntries(a.findings.map((f) => [f
 describe("isolated replays", () => {
     it("replay each finding alone on a freshly started app in every stage, so one test's changes never reach the next", async () => {
         const { client, jobs } = platform("NEEDS_REVIEW");
-        const { benchmark } = await runBenchmark(client, options({ isolatedReplays: true }));
+        const lines: string[] = [];
+        const { benchmark } = await runBenchmark(client, options({ isolatedReplays: true, log: (l) => lines.push(l) }));
         const app = benchmark.apps[0]!;
         expect(app.status, app.reason).toBe("done");
         // Seeded: one job per finding; clean: only t1 failed with the defect on; single AC-1: only t1 passed clean.
         expect(jobs).toEqual([["t1"], ["t2"], ["t3"], ["t1"], ["t1"]]);
+        // A line per stage, so with-lock's stall guard sees the replays are moving (bench-seeded-10).
+        expect(lines.filter((l) => l.trim().startsWith("replay "))).toEqual(["  replay with AC-1: 3 tests", "  replay with no seeds: 1 test", "  replay with AC-1: 1 test"]);
         const f = byKey(app);
         expect(f.t1).toMatchObject({ category: "confirmed", defects: ["AC-1"], replay: { seeded: "failed", clean: "passed", single: { "AC-1": "failed" } } });
         // t1 spent the account in its own app; t2 started on a fresh one and passed.

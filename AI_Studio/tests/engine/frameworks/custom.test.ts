@@ -16,7 +16,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { strFromU8, unzipSync, zipSync, strToU8 } from "fflate";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { runScripts } from "../../../src/engine/validation/runner.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";

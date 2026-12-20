@@ -15,7 +15,7 @@ import { HttpError } from "../http/http-error.js";
 import type { Platform } from "../bootstrap.js";
 import { actorOf } from "../auth/access.js";
 import { hidesCost, withoutCost } from "../auth/cost-hiding.js";
-import { parseLastEventId, redactStreamUrl, sseFrame, streamConfig, StreamCaps, TailLoop, TicketStore, type SnapshotRead, type StopReason, type StreamConfig, type TailSource } from "./core.js";
+import { parseLastEventId, sseFrame, streamConfig, StreamCaps, TailLoop, TicketStore, type SnapshotRead, type StopReason, type StreamConfig, type TailSource } from "./core.js";
 import { jobEventsAfter, PROJECT_STREAM_OVERLAP, projectEventsAfter, projectHead, recentJobStates, recentWindow, TERMINAL_STATUSES } from "./store.js";
 import type { RouteCtx } from "../routes/types.js";
 
@@ -273,5 +273,3 @@ export function registerStreamRoutes(ctx: RouteCtx): void {
         );
     });
 }
-
-export { redactStreamUrl };

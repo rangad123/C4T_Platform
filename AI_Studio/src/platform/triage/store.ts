@@ -255,7 +255,7 @@ export interface ListQuery {
     offset?: number;
 }
 
-const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+export const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 /** sha256 of the normalised text: equal for the same words whatever the spacing or case. A changed hash makes the bug "changed". */
 export const contentHash = (b: Partial<Record<TextField, string | null>>): string => createHash("sha256").update(JSON.stringify(TEXT_FIELDS.map((f) => norm(b[f])))).digest("hex");
 /** Free text from people or files: control characters out, secrets hidden, length bounded. */
@@ -265,7 +265,7 @@ const clean = (v: string | null | undefined, max?: number): string | null => {
 };
 /** An external reference as stored and looked up: an identifier, so control characters out and length bounded, but not redacted (a UUID would become "[hidden]"). */
 const refOf = (v: string | null | undefined): string | null => (v ?? "").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 120) || null;
-const nowIso = () => new Date().toISOString();
+export const nowIso = () => new Date().toISOString();
 type UserRow = { id: string; name: string | null; email: string };
 /** A person as the bug pages name them: users.name, else their email. */
 const personOf = (r: UserRow): Person => ({ id: r.id, name: r.name?.trim() || r.email });

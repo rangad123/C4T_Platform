@@ -17,6 +17,7 @@ import type { GenerationSink, GenerationSummary, TestHandle } from "../orchestra
 import type { TestSpec } from "../spec/schema.js";
 import { CleanupCollector, finishCleanup, type CleanupRequest } from "../cleanup/run.js";
 import { makeRunTag } from "../testdata/generate.js";
+import { runTagOf, withFreshRunTag } from "../cleanup/helper.js";
 import { isLoadSpec, LOAD_PRODUCTION_SKIP_REASON } from "../performance/load.js";
 import { isTimingSpec } from "../performance/specs.js";
 import { hasScreenshotStep } from "../visual/baseline.js";
@@ -107,7 +108,7 @@ export async function runEnvironmentJob(ctx: EngineContext, req: EnvironmentRunR
     };
 
     const runnable: Array<{ t: EnvironmentTest; framework: string; script: { testId: string; filename: string; content: string; custom?: boolean } }> = [];
-    // Generated data gets this run's tag, so a test that creates a record makes a new one on every run.
+    // Generated data, and a test taken over as code, get this run's tag, so a test that creates a record makes a new one on every run.
     const runTag = makeRunTag();
     let skipped = 0;
     for (const t of tests) {
@@ -136,7 +137,7 @@ export async function runEnvironmentJob(ctx: EngineContext, req: EnvironmentRunR
         try {
             const framework = defaultAdapterFor(t.spec.kind).id;
             if (t.custom) {
-                runnable.push({ t, framework, script: { testId: t.spec.testId, filename: t.custom.filename, content: t.custom.content, custom: true } });
+                runnable.push({ t, framework, script: { testId: t.spec.testId, filename: t.custom.filename, content: withFreshRunTag(t.custom.content, runTagOf(t.spec), runTag), custom: true } });
                 continue;
             }
             const rendered = renderWithAdapter(t.spec, framework, { ...req.render, runTag });

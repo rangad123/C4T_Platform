@@ -5,7 +5,7 @@
  * shapes such answers take: prose first, a cut-off answer, and the fixed last line the prompt now asks for.
  */
 import { describe, expect, it } from "vitest";
-import { parseVerdict } from "../../../src/engine/web/author.js";
+import { parseReview, parseVerdict, verdictPrompt } from "../../../src/engine/web/author.js";
 
 describe("parseVerdict", () => {
     it("reads the fixed last line, after any reasoning", () => {
@@ -33,5 +33,32 @@ describe("parseVerdict", () => {
         expect(parseVerdict("# Analysis\n\nThe scenario expects the order to be")).toBeUndefined();
         expect(parseVerdict("I cannot tell from the steps whether yes or no applies.")).toBeUndefined();
         expect(parseVerdict("")).toBeUndefined();
+    });
+});
+
+describe("what the verdict reads", () => {
+    it("the failed check as measured, not only the writer's account (an observed-only defect's failed assert is not a step)", () => {
+        const scenario = { scenarioId: "S-1", title: "Cart total", description: "The cart totals its lines", expectedResults: ["The total is $25.00"] };
+        const prompt = verdictPrompt(scenario, {
+            explanation: "The total is wrong.",
+            steps: [{ action: "navigate", url: "/cart", description: "Open /cart" }],
+            failedChecks: [{ check: "Verify exactText of the total", observed: 'Expected: "Total: $25.00" Received: "Total: $24.00"' }],
+        });
+        expect(prompt).toContain("Checks that failed, as measured:");
+        expect(prompt).toContain('Received: "Total: $24.00"');
+    });
+});
+
+describe("parseReview", () => {
+    it("an answer that is neither OK nor a change is no review, never OK", () => {
+        // A thinking model that spent its limit thinking returns nothing; prose cut short has no change line.
+        expect(parseReview("")).toBeUndefined();
+        expect(parseReview("Looking at the steps, the assertion in step 4 only checks")).toBeUndefined();
+    });
+
+    it("reads OK, and the changes with the first wrong step", () => {
+        expect(parseReview("OK")).toEqual({ fixes: [] });
+        expect(parseReview("All expected results are checked.\nOK.")).toEqual({ fixes: [] });
+        expect(parseReview("- Assert the greeting\nFirst wrong step: 3")).toEqual({ fixes: ["Assert the greeting"], firstWrongStep: 3 });
     });
 });

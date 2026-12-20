@@ -79,6 +79,14 @@ describe("pages only a test account reached", () => {
         expect(kept[1]!.forms[0]!.fields[0]!.options).toEqual(["user", "manager", "admin"]);
     });
 
+    it("an admin's settings pages are kept beside the user's, though the user's two pages look like one template", () => {
+        const settings = (path: string, extra: Partial<PageModel> = {}) =>
+            page(path, { type: "account", forms: [{ id: "f", method: "post", purpose: "other", fields: [{ type: "text", name: "x", required: false }] }], components: [{ role: "button", name: "Save", locatorHint: "" }], ...extra });
+        const user = [settings("/settings/profile"), settings("/settings/notifications")];
+        const admin = [settings("/settings/profile"), settings("/settings/billing"), settings("/settings/members", { type: "listing", forms: [], components: [{ role: "table", name: "Members", locatorHint: "" }] }), settings("/settings/api-keys")];
+        expect(rolePagesOf(user, [{ who: "admin", pages: admin, transitions: [] }]).map((p) => p.path)).toEqual(["/settings/billing", "/settings/members", "/settings/api-keys"]);
+    });
+
     it("the model has them with their forms and who can open them, and they reach the objective inputs", () => {
         const fragment = fragmentFromExploration({ model: model({ rolePages: [{ ...people, reachedBy: ["admin"] }] }), ref: "x", now: "2026-11-28T00:00:00.000Z" });
         const admin = fragment.model.pages.find((p) => p.path === "/admin/users")!;

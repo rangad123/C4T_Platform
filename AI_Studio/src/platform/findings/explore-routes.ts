@@ -35,16 +35,18 @@ import { confidenceScore, label, severityOf } from "../../engine/findings/score.
 import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
 import { CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
 import { fromCandidate } from "./adapters.js";
+import { notReplayed } from "./verify-service.js";
 import { projectRootCause } from "../code-host/source.js";
 import { loadExploration, loadLayerReport } from "../explore/store.js";
 import { jobBelongsTo } from "../testing-agents/workspace.js";
 import { HttpError } from "../http/http-error.js";
 import type { AgentId } from "../testing-agents/agents.js";
-import { IntegrationStore } from "../issues/store.js";
+import { fixedSinceFiled, IntegrationStore } from "../issues/store.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { appKnowledgeOf } from "../runs/job-runner.js";
 import { findingRunFiles, verificationFiles } from "./report-facts.js";
 import type { RouteCtx } from "../routes/types.js";
+import type { JobRow } from "../repo.js";
 
 const NO_MODEL = "This project has no analysed model of the application yet, so there are no objectives to show; explore the application first.";
 const NO_COVERAGE = "This run has no coverage record: it did not explore by objectives, or it ran before coverage was recorded.";
@@ -54,18 +56,22 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
     const store = new CandidateFindingStore(p.sql);
     const issues = new IntegrationStore(p.db, new SecretBox(p.config.dataDir, p.config.SECRET_KEY));
 
-    const reviewOf = async (r: CandidateFindingRecord) => {
+    const reviewOf = async (r: CandidateFindingRecord, fixChecks: () => JobRow[]) => {
         const t = r.testId ? repo.getTest(r.testId) : undefined;
-        const view = fromCandidate(r, t && t.projectId === r.projectId && !t.unreadable ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta } : undefined);
+        const view = fromCandidate(r, t && t.projectId === r.projectId && !t.unreadable ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason } : undefined);
         const scored = severityOf(view);
         const stored = SEVERITIES.includes(r.severity as Severity) ? (r.severity as Severity) : undefined;
         const severity = stored ?? scored.severity;
-        const conf = r.confidenceDetail ?? confidenceScore(view);
+        // A fixed rule's result (an axe rule, a header or exposed-file check, a timing) is a fact: high confidence, no replay, and a person
+        // may confirm it at once, as the report calls it. AI-judged findings keep their score.
+        const fact = notReplayed(r, t && t.projectId === r.projectId && !t.unreadable ? { spec: t.spec, meta: t.generationMeta } : undefined) !== undefined;
+        const conf = fact ? { confidence: "high" as const, basis: "a fixed rule's result: a fact, so it needs no replay" } : (r.confidenceDetail ?? confidenceScore(view));
         const rep = reproduction(view.attempts);
         // The cause verification kept (with the project's repository and the job's model); a finding verified before that gets the
         // repository's deterministic answer (code-host/source.ts). No AI call here.
         const rc = r.rootCause ?? (await projectRootCause(p, r.projectId, [view]));
-        const fixCheck = (await store.history(r.projectId, r.id)).filter((e) => e.reason && /^(Fix claimed|Fixed: )/.test(e.reason)).at(-1)?.reason ?? null;
+        const history = await store.history(r.projectId, r.id);
+        const fixCheck = history.filter((e) => e.reason && /^(Fix claimed|Fixed: )/.test(e.reason)).at(-1)?.reason ?? null;
         const at = rc.location ? `${rc.location.file}:${rc.location.line}${rc.location.function ? ` in ${rc.location.function}()` : ""}. ` : "";
         return {
             label: label({ state: r.state, severity, confidence: conf.confidence, security: false, reproduced: isReproduced(rep) }),
@@ -98,13 +104,18 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
             // The state's name and its place in the lifecycle (the folded groups' order), and the verdicts a person may give from it.
             stateLabel: STATE_LABEL[r.state],
             stateRank: FINDING_STATES.indexOf(r.state),
-            personMay: { confirm: moversOf(r.state, "confirmed").includes("person"), notABug: moversOf(r.state, "not_a_bug").includes("person") },
-            // The issue it (or its group) was filed as (issues/store.ts linksForFinding), so a reload still says so.
-            issue: issues.linksForFinding(r.id)[0] ?? null,
+            personMay: { confirm: moversOf(r.state, "confirmed", fact).includes("person"), notABug: moversOf(r.state, "not_a_bug").includes("person") },
+            ...(fact ? { fact: true as const } : {}),
+            // The issue it (or its group) was filed as (issues/store.ts linksForFinding), so a reload still says so; none when the bug
+            // was fixed since and came back, so File issue files it again (reports-8).
+            issue: (() => {
+                const link = issues.linksForFinding(r.id)[0];
+                return link && !fixedSinceFiled(link, history) ? link : null;
+            })(),
             // How the latest fix check went, in its history's words (findings/regression-service.ts): asked, still reproduces, or Fixed.
             fixCheck,
             // The run of that check (its page says what it did and how it went), newest first.
-            fixCheckJobId: fixCheck ? (repo.listJobs(r.projectId).find((j) => j.options.fixCheck?.findingIds.includes(r.id))?.id ?? null) : null,
+            fixCheckJobId: fixCheck ? (fixChecks().find((j) => j.options.fixCheck?.findingIds.includes(r.id))?.id ?? null) : null,
         };
     };
 
@@ -121,7 +132,10 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
             const mine = new Set(repo.listJobs(id).filter((j) => jobBelongsTo(j, agent)).map((j) => j.id));
             list = list.filter((r) => (r.firstJobId !== null && mine.has(r.firstJobId)) || (r.lastJobId !== null && mine.has(r.lastJobId)));
         }
-        return { findings: await Promise.all(list.map(async (r) => ({ ...r, review: await reviewOf(r) }))) };
+        // The project's fix-check runs, read once for the whole list and only when a finding had a fix check.
+        let fixChecks: JobRow[] | undefined;
+        const fixChecksOnce = () => (fixChecks ??= repo.listJobs(id, { fixChecks: true }));
+        return { findings: await Promise.all(list.map(async (r) => ({ ...r, review: await reviewOf(r, fixChecksOnce) }))) };
     });
 
     app.get("/api/projects/:id/objectives", async (req) => {

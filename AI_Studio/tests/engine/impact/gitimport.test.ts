@@ -60,7 +60,6 @@ let root: string;
 let repo: TestRepo;
 let c1: string;
 let c2: string;
-const dirs: string[] = [];
 const scratch = () => path.join(root, "scratch");
 
 function buildRepo(): void {
@@ -337,11 +336,6 @@ describe("limits, failures and the token", () => {
         } finally {
             await new Promise((r) => server.close(r));
         }
-    });
-
-    it("says plainly when git is not installed, and creates nothing", async () => {
-        const svc = service(new MemPorts(), { git: { file: path.join(root, "no-such-git-program") } });
-        await expect(svc.dryRun("p1", { url: repo.url })).rejects.toMatchObject({ status: 422, message: expect.stringMatching(/Git isn't installed on the computer that runs the platform/) });
     });
 
     it("never writes a symlink, hook or submodule from the repository onto the platform computer", async () => {

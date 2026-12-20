@@ -33,7 +33,7 @@ export const namesASecret = (name: string): boolean => {
 };
 
 /** Ordinary setting values that are never secrets, whatever the setting is called. */
-const NOT_A_SECRET = /^(?:true|false|null|none|nil|undefined|yes|no|on|off|enabled|disabled|default|empty|unset|required|optional)$/i;
+export const NOT_A_SECRET = /^(?:true|false|null|none|nil|undefined|yes|no|on|off|enabled|disabled|default|empty|unset|required|optional)$/i;
 
 /** May this value be masked as a secret? At least 4 characters and not an ordinary word. */
 export const isMaskableSecret = (v: unknown): v is string => typeof v === "string" && v.length >= 4 && !NOT_A_SECRET.test(v.trim());

@@ -21,7 +21,7 @@ export function registerSpecEditRoutes(ctx: RouteCtx): void {
         const { id } = req.params as { id: string };
         const body = Body.parse(req.body);
         try {
-            return await svc.save(id, body.spec, body.note, undefined, body.run === false ? { run: false } : undefined);
+            return await svc.save(id, body.spec, body.note, body.run === false ? { run: false } : undefined);
         } catch (e) {
             const diagnostics = (e as { diagnostics?: BuilderDiagnostic[] }).diagnostics;
             if (e instanceof HttpError && e.status === 422 && diagnostics) return reply.code(422).send({ error: e.message, diagnostics });

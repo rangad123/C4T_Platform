@@ -13,8 +13,10 @@
  * left by authoring or by the first replay, as D1's WEB-034), or do not fail at all; a replay that stops before the captured check says
  * so in its summary. It is `not_run` when the test has no sourced check or a replay could not start. No AI calls.
  *
- * Bounded: each step gets at most `stepTimeoutMs` (default 10 s, the runner's action time) and each replay at most `steps x stepTimeoutMs`, so both together take
- * at most 2 x steps x 10 s (plus opening and closing the two browser contexts, and at most SHOT_MS per picture).
+ * Bounded: each step gets at most `stepTimeoutMs` (default 10 s, the runner's action time; a continueAs step three times that, an email
+ * step MAIL_WAIT_MS) and each replay at most the sum of its steps' times, so both together take at most twice that (plus opening and
+ * closing the two browser contexts, and at most SHOT_MS per picture). A continueAs or email step runs as the writer ran it
+ * (web/interpreter.ts), with the test's `accounts` and `mailbox`.
  *
  * Account state (row 229): a replay of a test that signs in uses the account `prepare` gives (clean-account.ts: a newly registered one
  * when the project allows it), so what earlier tests left on the shared test account does not decide the verdict. Without a clean
@@ -33,6 +35,9 @@ import { nearbyTargets } from "../web/label-fallback.js";
 import { RUN_VALUE } from "../web/leftovers.js";
 import { usesTestAccount, type ReplayAccount } from "./clean-account.js";
 import type { IndependenceResult } from "./finding.js";
+import { MAIL_WAIT_MS } from "../auth/email-step.js";
+import type { MailSource } from "../auth/mail.js";
+import type { RoleLogin } from "../identity/access.js";
 
 /** One replay, in the shape of a candidate finding's `replays` entry (explore/finding.ts). */
 export interface IndependenceReplay {
@@ -88,6 +93,10 @@ export interface DefectTest {
     capturedObserved?: string;
     testData?: Record<string, string>;
     credentials?: { username: string; password: string; totpSecret?: string };
+    /** The test accounts its continueAs steps sign in (orchestrator.ts switchableAccounts); "main" is the project's own sign-in. */
+    accounts?: readonly RoleLogin[];
+    /** The project's test mailbox its email steps read (only emails that arrive during the replay). */
+    mailbox?: MailSource;
 }
 
 // The platform runner's actionTimeout (validation/runner.ts): a replay as patient as the run that later validates the test (row 236).
@@ -203,7 +212,7 @@ async function replay(
 ): Promise<IndependenceReplay & { screenshot?: string; notReached?: boolean; failure?: FailureKind; clean: boolean; pages?: PageLoad[] }> {
     // A replay as a newly registered account signs in with that account's credentials (clean-account.ts); its summary says who it was.
     const credentials = account.credentials ?? test.credentials;
-    const secrets = [credentials?.password ?? "", credentials?.totpSecret ?? "", test.credentials?.password ?? ""].filter(Boolean);
+    const secrets = [credentials?.password ?? "", credentials?.totpSecret ?? "", test.credentials?.password ?? "", ...(test.accounts ?? []).flatMap((a) => [a.password, a.totpSecret ?? ""])].filter(Boolean);
     const who = account.note && usesTestAccount(test.steps) ? `${label} ${account.note}` : label;
     const clean = account.clean;
     let session: BrowserSession;
@@ -221,7 +230,14 @@ async function replay(
         pages.push({ method: r.request().method(), path: u.pathname + u.search, status: r.status(), own: u.origin === own });
     });
     const data = runtimeData(test.testData ?? {}, credentials);
-    const deadline = Date.now() + test.steps.length * stepTimeoutMs;
+    const startedAt = Date.now();
+    // Signing another account in takes longer than one action, and an email gets the time a run gives it to arrive.
+    const timeFor = (s: Step) => (s.action === "email" ? MAIL_WAIT_MS : s.action === "continueAs" ? 3 * stepTimeoutMs : stepTimeoutMs);
+    const deadline = startedAt + test.steps.reduce((n, s) => n + timeFor(s), 0);
+    const switching = {
+        ...(test.accounts?.length ? { accounts: { session, list: test.accounts } } : {}),
+        ...(test.mailbox ? { mailbox: { source: test.mailbox, since: startedAt, stopped: () => Date.now() > deadline } } : {}),
+    };
     try {
         for (const [i, step] of test.steps.entries()) {
             const left = () => deadline - Date.now();
@@ -230,8 +246,8 @@ async function replay(
                 // The captured check gets its full step time, or is not run (a check cut short fails for want of time, not the defect).
                 if (i + 1 === captured && left() < stepTimeoutMs) throw new NotReached("the replay's time ran out before this check could get its full step time");
                 // Playwright's own time-out a little before ours, so a check that fails says what it saw.
-                const ms = Math.min(stepTimeoutMs, left());
-                await within(executeStep(session.page, step, data, baseUrl, i + 1 === captured ? Math.max(ms - 250, ms / 2) : ms, { near: nearbyTargets(test.steps, i) }), ms);
+                const ms = Math.min(timeFor(step), left());
+                await within(executeStep(session.page, step, data, baseUrl, i + 1 === captured ? Math.max(ms - 250, ms / 2) : ms, { near: nearbyTargets(test.steps, i), ...switching }), ms);
                 if (left() > 0) await within(settle(session.page, Math.min(SETTLE_MS, left())), left()).catch(() => undefined);
             } catch (e) {
                 const what = isSourcedCheck(step) ? `the check of ${(step as { source?: string }).source ?? ""}` : step.action === "assert" ? "a check with no stated source" : "a step that is not a check";

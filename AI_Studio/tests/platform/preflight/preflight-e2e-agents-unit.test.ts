@@ -94,7 +94,7 @@ describe("every registered agent declares its requirements", () => {
         for (const id of RUNNABLE) expect(kinds(id), id).toContain("ai-provider");
     });
 
-    it("a rule-based agent's web run needs no usable AI key; exploring a phone app still does, and the UX agent always does", async () => {
+    it("a rule-based agent's web run needs no usable AI key; exploring a phone app still does, and the UX agent with AI screen review does", async () => {
         for (const id of ["accessibility", "security", "responsive-ui", "performance"]) {
             const { adapters, calls } = world(reqsOf(id), { "ai.provider": fail("Your AI key cannot be used.") });
             const r = await run(reqsOf(id), input(id), adapters);
@@ -104,8 +104,12 @@ describe("every registered agent declares its requirements", () => {
         }
         const phone = await run(reqsOf("accessibility"), { ...input("accessibility"), targets: ["mobile"], platforms: ["android"] }, world(reqsOf("accessibility"), { "ai.provider": fail("Your AI key cannot be used.") }).adapters);
         expect(phone.readiness).toBe("blocked");
+        // bench-practice-11: without AI screen review the UX agent's checks are rules too.
         const ux = await run(reqsOf("ux"), input("ux"), world(reqsOf("ux"), { "ai.provider": fail("Your AI key cannot be used.") }).adapters);
-        expect(ux.readiness).toBe("blocked");
+        expect(ux.readiness).toBe("ready");
+        expect(item(ux, "ai.provider").result).toBe("not-needed");
+        const review = await run(reqsOf("ux"), input("ux", { visionChecks: true }), world(reqsOf("ux"), { "ai.provider": fail("Your AI key cannot be used.") }).adapters);
+        expect(review.readiness).toBe("blocked");
     });
 });
 

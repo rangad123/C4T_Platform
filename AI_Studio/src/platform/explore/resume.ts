@@ -13,6 +13,7 @@ import { CHECKPOINT_ARTIFACT, type CarriedTest, type ExploreCheckpoint } from ".
 import type { Scenario } from "../../engine/spec/schema.js";
 import type { JobRow, Repo } from "../repo.js";
 import type { ArtifactStore } from "../storage/storage.js";
+import { newestArtifact } from "./store.js";
 
 const isCheckpoint = (v: unknown): v is ExploreCheckpoint => {
     const c = v as ExploreCheckpoint | null;
@@ -53,7 +54,7 @@ export async function loadCheckpoint(repo: Repo, store: ArtifactStore, jobId: st
 }
 
 async function ownCheckpoint(repo: Repo, store: ArtifactStore, jobId: string): Promise<ExploreCheckpoint | undefined> {
-    const row = repo.db.get<{ path: string; pruned_at: string | null }>(`SELECT path, pruned_at FROM artifacts WHERE job_id = ? AND kind = ? ORDER BY created_at DESC, ${repo.db.dialect.insertionOrder()} DESC LIMIT 1`, jobId, CHECKPOINT_ARTIFACT);
+    const row = newestArtifact(repo, jobId, CHECKPOINT_ARTIFACT);
     if (!row || row.pruned_at) return undefined;
     try {
         const parsed: unknown = JSON.parse((await store.getBytes(row.path)).toString("utf8"));

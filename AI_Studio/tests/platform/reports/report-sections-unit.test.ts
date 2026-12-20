@@ -316,6 +316,9 @@ describe("plain wording", () => {
         expect(endpointIn("Concurrency: 3 identical creates at once make one record (POST /api/orders)")).toBe("POST /api/orders");
         expect(endpointIn("Home page loads quickly")).toBeUndefined();
         expect(addressIn("“alice” account: cannot open a record of “bob” (/orders/ord-1001)")).toBe("/orders/ord-1001");
+        // bench-practice-5: a signed-in API access check names its endpoint, so the fix says "for GET /api/admin/orders", not "this page".
+        expect(addressIn("“customer2” account: cannot call GET /api/admin/orders")).toBe("GET /api/admin/orders");
+        expect(addressIn("“customer2” account: cannot open /admin")).toBeUndefined();
         expect(firstLine('8. Click link "Trail Mug" — TimeoutError: locator.click: Timeout 10000ms exceeded.')).toBe('step 8 (Click link "Trail Mug") did not respond within 10 s');
         expect(firstLine("Error: expect(received).toBe(expected) // Object.is equality\n at x")).toBe("expect(received).toBe(expected)");
     });

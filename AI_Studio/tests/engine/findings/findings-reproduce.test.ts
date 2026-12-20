@@ -100,7 +100,7 @@ describe("verification on bench-shop from a dirty start", () => {
         platform.repo.setJobStatus(job.id, "COMPLETED");
         const before = ai.calls;
 
-        const result = await verifyAfterJob(platform, platform.repo.getJob(job.id)!);
+        const result = await verifyAfterJob(platform, platform.repo.getJob(job.id)!, { inProcess: true });
 
         expect(ai.calls - before).toBe(0);
         const store = new CandidateFindingStore(platform.sql);

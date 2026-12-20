@@ -13,7 +13,8 @@ export function registerReportRoutes({ app, p, repo, project }: RouteCtx): void 
         const { id } = req.params as { id: string };
         project(id);
         const { format } = z.object({ format: z.enum(["html", "pdf"]).default("html") }).parse(req.query);
-        const data = await gatherReport(repo, p.store, id, new Date(), (members) => projectRootCause(p, id, members), accountSignIns(repo, new SecretBox(p.config.dataDir, p.config.SECRET_KEY), id));
+        const studio = (process.env.PUBLIC_URL || `${req.protocol}://${req.headers.host}`).replace(/\/+$/, "");
+        const data = await gatherReport(repo, p.store, id, new Date(), (members) => projectRootCause(p, id, members), accountSignIns(repo, new SecretBox(p.config.dataDir, p.config.SECRET_KEY), id), studio);
         if (!data) throw new HttpError(404, "Project not found");
         const html = renderReportHtml(data);
         const base = `report-${data.projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${data.generatedAt.slice(0, 10)}`;

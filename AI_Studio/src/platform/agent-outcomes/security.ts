@@ -21,6 +21,7 @@ import { worstTag } from "../../engine/health/checks.js";
 import { STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
 import { accessFinding, parseAccessReason } from "../../engine/identity/access.js";
 import { securityFinding } from "../../engine/security/specs.js";
+import { describeStepWithData } from "../../engine/spec/schema.js";
 import type { ScriptRun } from "../../engine/validation/runner.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
@@ -29,7 +30,7 @@ import type { Row } from "../db/db.js";
 import { fromCandidate } from "../findings/adapters.js";
 import type { TestRow } from "../repo.js";
 import { dismissedTests } from "./accessibility.js";
-import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
+import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
 
 /** behaviour: the checks a test's writing made from what the application did (orchestrator.ts meta security "functional"): a sign-in
  *  secret in an API answer, typed markup stored and shown again, a stated sign-in limit. Judged like access: they depend on the data. */
@@ -55,6 +56,8 @@ export interface SecurityCheckItem {
     problems: Array<{ severity: Severity; text: string }>;
     /** What it requested, as "GET /path". */
     requested: string[];
+    /** A page check that depends on the data (stored markup): its own steps, the only way to see it again before it is verified. */
+    steps?: string[];
     /** The newest of the agent's runs that made or ran it: its link opens that run. */
     jobId: string | null;
     /** A problem a person marked "not a bug": who said so and why. It is listed and never counted. */
@@ -197,6 +200,7 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
         const reason = own ? own.reason : result === "problem" || result === "could-not-check" ? redactText(t.validationReason ?? "", 1500) || null : null;
         const stateful = isStateful(area);
         const problems = result === "problem" && !stateful ? problemsOf(reason ?? "") : [];
+        const steps = t.spec.steps.map((s) => redactText(describeStepWithData(s), 300));
         // An access message's severity defaults to low, as parseAccessReason judges it.
         const severity = result !== "problem" ? null : stateful ? ((SEVERITIES as readonly string[]).includes(f?.severity ?? "") ? (f!.severity as Severity) : ((area === "access" ? parseAccessReason(reason ?? "") : worstTag(reason ?? "")) ?? "low")) : (worstTag(reason ?? "") ?? null);
         // A person's verdict outranks the verification state.
@@ -219,9 +223,10 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
             requested: t.spec.steps.flatMap((s) => (s.action === "request" ? [`${s.method} ${s.path}${s.headers?.Origin ? ` with Origin: ${s.headers.Origin}` : ""}`] : [])),
             jobId: runIds.find((r) => r === t.jobId || ranIn.has(`${r} ${t.id}`)) ?? null,
             dismissed,
+            ...(stateful && !t.spec.steps.some((s) => s.action === "request") ? { steps } : {}),
         });
         if (!verified || !stateful) continue;
-        const v = fromCandidate(f, { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta });
+        const v = fromCandidate(f, { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason });
         findings.push({
             id: f.id,
             testId: t.id,
@@ -233,7 +238,7 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
             severity: f.severity,
             expected: statedExpectation(v.expected.text),
             observed: inWords(v.observed),
-            steps: t.spec.steps.map((s) => redactText(s.description || s.action, 300)),
+            steps,
             reproduced: reproduction(v.attempts),
             firstSeenAt: f.firstSeenAt,
             firstJobId: f.firstJobId,
@@ -242,8 +247,6 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
     }
     return { runs: runIds.length, checks, findings, counts };
 }
-
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const outcome: AgentOutcomeModule<SecurityOutcome> = {
     outcome: (ctx) => securityOutcome(ctx, ctx.runs.map((j) => j.id)),

@@ -51,7 +51,7 @@ const EnvSchema = z.object({
         .transform((v) => v === "true"),
     /**
      * Phase 5 V1: after a run, verify its new candidate findings (platform/findings/verify-service.ts: the test again, 3 attempts in fresh
-     * browsers, on new accounts where the project allows data changes). On unless exactly "false" (owner decision 2026-11-22; it runs real
+     * browsers, on new accounts where the project allows data changes). On unless exactly "false" (it runs real
      * tests against the application after each run, so set "false" to switch it off).
      */
     VERIFY_FINDINGS: z

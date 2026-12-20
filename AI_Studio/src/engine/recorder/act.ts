@@ -8,8 +8,8 @@
 import { LIVE_ACTIONS, LIVE_IMAGE_MAX_BYTES, LiveActionWire, type LiveElementWire, type LiveSnapshotWire } from "../../agent-protocol/schema.js";
 import type { RecLocator, RecStep, SecretKind } from "./model.js";
 import { parseCands, rankCandidates } from "./rank.js";
+import { HIDDEN } from "../../shared/redact-text.js";
 
-export { LIVE_ACTIONS, LIVE_IMAGE_MAX_BYTES };
 export type LiveAction = LiveActionWire;
 export type LiveSnapshot = LiveSnapshotWire;
 export type LiveElement = LiveElementWire;
@@ -32,7 +32,7 @@ export const LIVE_LIMITS = {
 } as const;
 
 /** What the snapshot shows in place of the content of a field that holds a secret. */
-export const HIDDEN = "[hidden]";
+export { HIDDEN };
 
 // ── the action, checked ─────────────────────────────────────────────────────
 
@@ -179,9 +179,9 @@ export interface RawSnapshot {
  * The page's description of itself, made into a snapshot. Interactive elements come first as the page reported them (visible ones first); each gets the
  * inspector's best locator and its match count. A secret field shows "[hidden]" whatever it holds (the page does not even read it).
  */
-export function shapeSnapshot(raw: RawSnapshot, o: { url?: string; maxElements?: number; maxText?: number } = {}): LiveSnapshot {
-    const maxEl = o.maxElements ?? LIVE_LIMITS.maxElements;
-    const block = cleanBlock(raw.text, o.maxText ?? LIVE_LIMITS.maxText);
+export function shapeSnapshot(raw: RawSnapshot, o: { url?: string } = {}): LiveSnapshot {
+    const maxEl = LIVE_LIMITS.maxElements;
+    const block = cleanBlock(raw.text, LIVE_LIMITS.maxText);
     const list = Array.isArray(raw.elements) ? (raw.elements as RawElement[]) : [];
     const elements: LiveElement[] = [];
     for (const e of list) {

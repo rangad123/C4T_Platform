@@ -105,14 +105,6 @@ function runner(args: string[], extraEnv: Record<string, string> = {}, workName 
     };
 }
 
-const waitUntil = async (what: string, ok: () => boolean, ms = 60_000) => {
-    const until = Date.now() + ms;
-    while (!ok()) {
-        if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((r) => setTimeout(r, 150));
-    }
-};
-
 beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-net-"));
     fake = new FakePlatform(FAKE_PORT, { token: TOKEN });

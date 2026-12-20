@@ -632,7 +632,8 @@ describe("the Agent Workspace (W1)", () => {
         await page.getByRole("button", { name: "Create a token" }).click();
         const pick = page.getByLabel("Agent to run after each deploy");
         expect(await pick.locator("option").allTextContents()).toEqual(["API Testing Agent", "Accessibility Testing Agent", "Security Testing Agent", "Performance Testing Agent", "Test Case Generation Agent"]);
-        await pick.selectOption("accessibility");
+        // The API agent still needs its OpenAPI document, so the form starts on the first agent that can run (r4-walk-9, owner decision 37).
+        await pwExpect(pick).toHaveValue("accessibility");
         await page.getByRole("button", { name: "Create token" }).click();
         await pwExpect(page.getByTestId("new-token")).toBeVisible();
         await page.getByRole("button", { name: "I have copied it" }).click();

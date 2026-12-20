@@ -60,7 +60,8 @@ export function memoryPath(raw: string, secrets: string[] = []): string {
     return p.length > 240 ? p.slice(0, 240) : p;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
+/** Text compared loosely: lower case, numbers and spacing blurred. */
+export const norm = (s: string) => s.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
 
 /**
  * Hash of what makes a page structurally what it is: its headings (digits blurred so counters, dates and prices do not
@@ -68,7 +69,8 @@ const norm = (s: string) => s.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g,
  */
 export function pageFingerprint(p: Pick<PageModel, "headings" | "forms">): string {
     const headings = p.headings.slice(0, 12).map(norm).filter(Boolean);
-    const forms = p.forms.map((f) => `${f.purpose}:${f.fields.map((x) => norm(x.name || x.type || "")).sort().join(",")}`).sort();
+    // Forms a click opened are probe results (probe-reuse.ts), compared by its spot checks: the page as it loads has none.
+    const forms = p.forms.filter((f) => !f.openedBy).map((f) => `${f.purpose}:${f.fields.map((x) => norm(x.name || x.type || "")).sort().join(",")}`).sort();
     return createHash("sha256").update(JSON.stringify({ h: headings, f: forms })).digest("hex").slice(0, 16);
 }
 

@@ -1,6 +1,6 @@
 /**
  * JSON import and export of test cases (backups and the API). The test case workbook (.xlsx, workbook-import.ts) is the file people
- * import; CSV was removed (owner decision 2026-11-20): its routes answer `CSV_REPLACED`.
+ * import; CSV is not supported: its routes answer `CSV_REPLACED`.
  */
 import { ManualCaseInputSchema, MAX_CASES, type ManualCase, type ManualCaseInput } from "./cases.js";
 
@@ -9,7 +9,7 @@ export const MAX_IMPORT_CHARS = 13_000_000;
 
 export class ManualImportError extends Error {}
 
-/** What the old CSV import and export answer now (owner decision 2026-11-20). */
+/** What the CSV import and export routes answer. */
 export const CSV_REPLACED = "Test cases are no longer imported or exported as CSV files: the test case workbook (.xlsx) replaced them.";
 
 export interface SkippedRow {

@@ -5,10 +5,10 @@ import { REPO_ROOT } from "../config.js";
 import type { RunArgs } from "./args.js";
 import { ApiCallError, remoteClient, type ApiClient } from "./client.js";
 import { collectEnvironmentTests } from "./environment.js";
-import { InfraError, UsageError, EXIT } from "./errors.js";
+import { InfraError, UnreachableError, UsageError, EXIT } from "./errors.js";
 import { postStickyComment, prFromEvent } from "./github-comment.js";
 import type { LocalPlatform } from "./local.js";
-import { collectTests, evaluateGate, REPORT_SCHEMA_VERSION, summarize, type CiReport, type CiTest } from "./model.js";
+import { collectTests, evaluateGate, nothingRan, REPORT_SCHEMA_VERSION, summarize, type CiReport, type CiTest } from "./model.js";
 import { renderConsole, renderHtml, renderJson, renderJunit, renderMarkdown, renderSarif } from "./render.js";
 
 export interface Io {
@@ -81,33 +81,55 @@ export function readSpecsFile(file: string): { specs: unknown[]; text: string } 
     return { specs, text };
 }
 
+/** How long polls may keep failing (a platform restart, a proxy hiccup) before the command gives up: the run goes on meanwhile. */
+const POLL_OUTAGE_MS = 2 * 60_000;
+const transient = (e: unknown) => e instanceof UnreachableError || (e instanceof ApiCallError && (e.status >= 500 || e.status === 429));
+
 async function waitForJob(client: ApiClient, jobId: string, timeoutS: number, pollMs: number, io: Io) {
     const started = Date.now();
     let lastStatus = "";
+    let failingSince: number | undefined;
     for (;;) {
-        const job = await client.json<{ status: string; error: string | null; counters?: Record<string, number> }>("GET", `/test-generation/${jobId}`);
+        let job: { status: string; error: string | null; counters?: Record<string, number> };
+        try {
+            job = await client.json("GET", `/test-generation/${jobId}`);
+            failingSince = undefined;
+        } catch (e) {
+            failingSince ??= Date.now();
+            if (!transient(e) || Date.now() - failingSince > POLL_OUTAGE_MS) throw e;
+            await sleep(pollMs);
+            continue;
+        }
         if (job.status !== lastStatus) {
             lastStatus = job.status;
             io.err(`[ai-test] ${job.status.toLowerCase().replace(/_/g, " ")}…`);
         }
         if (TERMINAL.has(job.status)) return job;
         if (Date.now() - started > timeoutS * 1000) {
-            await client.json("DELETE", `/test-generation/${jobId}`).catch(() => undefined);
+            // runCommand cancels the run on the way out.
             throw new InfraError(`The run did not finish within ${timeoutS} seconds and was cancelled. Raise --timeout if the suite is large.`);
         }
         await sleep(pollMs);
     }
 }
 
-async function resolveProject(client: ApiClient, name: string | undefined): Promise<{ id: string; name: string; existed: boolean }> {
+async function resolveProject(client: ApiClient, name: string | undefined): Promise<{ id: string; name: string; existed: boolean; url?: string | null }> {
     const wanted = name ?? `ci-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
     if (name) {
-        const all = await client.json<Array<{ id: string; name: string }>>("GET", "/projects");
+        const all = await client.json<Array<{ id: string; name: string; url?: string | null }>>("GET", "/projects");
         const hit = all.find((p) => p.id === name) ?? all.find((p) => p.name === name);
         if (hit) return { ...hit, existed: true };
     }
     const created = await client.json<{ id: string; name: string }>("POST", "/projects", { name: wanted });
     return { ...created, existed: false };
+}
+
+let stopUnfinished: (() => Promise<void>) | undefined;
+/** Stops the run this command started and has not seen end (best effort, 5 seconds at most). For a SIGTERM or Ctrl-C too. */
+export async function stopUnfinishedRun(): Promise<void> {
+    const stop = stopUnfinished;
+    stopUnfinished = undefined;
+    await stop?.();
 }
 
 /** `ai-test run`. Returns the process exit code. Throws UsageError / InfraError for exit code 2. */
@@ -149,7 +171,8 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
                 const have = project.existed ? new Set((await client.json<Array<{ testId: string }>>("GET", `/projects/${project.id}/tests`)).map((t) => t.testId)) : new Set<string>();
                 // A project reused across runs keeps the tests it has; only tests it does not have yet are added.
                 const fresh = specsFile.specs.filter((s) => !(typeof (s as { testId?: unknown })?.testId === "string" && have.has((s as { testId: string }).testId)));
-                if (fresh.length) await client.json("POST", `/projects/${project.id}/specs`, { specs: fresh, baseUrl: args.url, credentials, validate: false });
+                // --url is the run's address, not the project's: it is sent with the import only to a project that has none yet.
+                if (fresh.length) await client.json("POST", `/projects/${project.id}/specs`, { specs: fresh, baseUrl: project.url ? undefined : args.url, credentials, validate: false });
                 const v = await client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice });
                 jobId = v.jobId;
             } else if (args.analyze) {
@@ -173,12 +196,22 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
             throw e;
         }
 
-        const job = await waitForJob(client, jobId, args.timeout, remote ? 2000 : 400, io);
+        // Ending before the run does (a poll that keeps failing, a cancelled pipeline) stops the run: left going, it would refuse the next one.
+        stopUnfinished = () => Promise.race([client.json("DELETE", `/test-generation/${jobId}`).then(() => undefined, () => undefined), new Promise<void>((r) => setTimeout(r, 5000).unref())]);
+        let job;
+        try {
+            job = await waitForJob(client, jobId, args.timeout, remote ? 2000 : 400, io);
+        } catch (e) {
+            await stopUnfinishedRun();
+            throw e;
+        }
+        stopUnfinished = undefined;
         if (job.status === "FAILED") throw new InfraError(`The run failed before it could produce results: ${job.error ?? "unknown error"}`);
 
-        const collect = { files: Boolean(args["evidence-dir"]), platformUrl: remote ? args.server : undefined };
+        const collect = { files: Boolean(args["evidence-dir"]), platformUrl: remote ? args.server : undefined, jobId };
         const tests = args.env ? await collectEnvironmentTests(client, project.id, args.env, collect) : await collectTests(client, project.id, collect);
-        if (tests.every((t) => t.outcome === "not_run")) throw new InfraError("No tests were executed. (Mobile tests need an emulator and are skipped by this command.)");
+        const none = nothingRan(tests, args["fail-on-failed-validation"]);
+        if (none) throw new InfraError(none);
 
         if (args["evidence-dir"]) saveEvidence(tests, args["evidence-dir"], savedEvidence);
 

@@ -143,7 +143,6 @@ export async function applyVisionJudgement(ctx: EngineContext, browser: Browser 
 
     if (findings.length) {
         run.visionJudged = "finding";
-        findings.sort((a, b) => a.step - b.step);
         for (const f of findings) {
             failStep(run, f.step, `${VISION_FAILURE_PREFIX} the screen may not look right (${f.confidence} confidence)\n${f.lines.join("\n")}`);
         }

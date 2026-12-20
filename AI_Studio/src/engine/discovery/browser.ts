@@ -13,6 +13,7 @@ import { installOverlayHandlers, overlayRules } from "../web/interruptions.js";
 import { GuardProxy, privateTargetsBlocked } from "./guard-proxy.js";
 import { CHROMIUM_LAUNCH_ARGS, NO_WINDOW } from "../browsers/choice.js";
 import { NetworkInterceptor } from "./network.js";
+import { browserLocaleOf, type BrowserLocale } from "../validation/runner.js";
 
 export interface SessionOptions {
     /** The application's origin; document navigations to other hosts are blocked. */
@@ -20,7 +21,6 @@ export interface SessionOptions {
     allowedHosts?: string[];
     headless?: boolean;
     storageState?: Awaited<ReturnType<BrowserContext["storageState"]>>;
-    recordVideoDir?: string;
     /**
      * The project's API credential (bearer token / "Name: value" header), added to the browser's own requests to these
      * origins only (the app and its configured API base), on the page's fetch/XHR calls. Never to any other host, and not to a redirect's next hop.
@@ -95,7 +95,6 @@ export class BrowserSession {
             userAgent:
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 AITestingPlatform/0.1",
             storageState: opts.storageState,
-            recordVideo: opts.recordVideoDir ? { dir: opts.recordVideoDir, size: { width: 1280, height: 800 } } : undefined,
             ignoreHTTPSErrors: false,
             // Routes (the bearer token, the address guard) must see every request: a service worker would answer some itself.
             serviceWorkers: "block",
@@ -295,7 +294,7 @@ export function shouldBlockNavigation(req: NavigationRequestLike, allowed: Reado
     }
 }
 
-/** The installed Chrome or Edge an exploration opens instead of Playwright's Chromium (a runner's browser setting, round 51). Unset: Chromium. */
+/** The installed Chrome or Edge an exploration opens instead of Playwright's Chromium (a runner's browser setting). Unset: Chromium. */
 let chosen: { channel?: string; executablePath?: string } = {};
 export function useChromium(choice: { channel?: string; executablePath?: string }): void {
     chosen = { ...(choice.channel ? { channel: choice.channel } : {}), ...(choice.executablePath ? { executablePath: choice.executablePath } : {}) };
@@ -325,6 +324,36 @@ export async function launchChromium(headless = true): Promise<Browser> {
         windowFailed = true;
         onNoWindow();
         return launch(true);
+    }
+}
+
+/**
+ * The browser with every new page in `l`'s language and time zone (owner 2026-12-18: runs use the exploring browser's, saved with the
+ * project), so exploring, authoring and every run of a project show dates and numbers the same way. A caller's own choice still wins.
+ */
+export function withBrowserLocale(browser: Browser, l: BrowserLocale): Browser {
+    const pin = { locale: l.locale, timezoneId: l.timezoneId };
+    return new Proxy(browser, {
+        get(target, key) {
+            if (key === "newContext") return (o?: Parameters<Browser["newContext"]>[0]) => target.newContext({ ...pin, ...o });
+            if (key === "newPage") return (o?: Parameters<Browser["newPage"]>[0]) => target.newPage({ ...pin, ...o });
+            const v: unknown = Reflect.get(target, key, target);
+            return typeof v === "function" ? v.bind(target) : v;
+        },
+    });
+}
+
+/** The language and time zone this browser's pages get by default (the computer's), or undefined when it cannot tell. */
+export async function browserLocaleIn(browser: Browser): Promise<BrowserLocale | undefined> {
+    let context: BrowserContext | undefined;
+    try {
+        context = await browser.newContext();
+        const page = await context.newPage();
+        return browserLocaleOf(await page.evaluate(() => ({ locale: navigator.language, timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone })));
+    } catch {
+        return undefined;
+    } finally {
+        await context?.close().catch(() => undefined);
     }
 }
 

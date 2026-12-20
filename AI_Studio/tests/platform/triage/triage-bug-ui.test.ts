@@ -145,6 +145,13 @@ describe("Bug page", () => {
         await pwExpect(all.page.getByText("Seen in other projects")).toBeVisible();
         await all.page.context().close();
 
+        // Before any triage run nothing was looked for, so it does not say "No duplicates found" (audit r4-walk-10).
+        const fresh = await open(bug({ analysed: false, matches: [], status: "new" }));
+        const dups = fresh.page.locator("section", { has: fresh.page.getByRole("heading", { level: 2, name: "Duplicate detection", exact: true }) });
+        await pwExpect(dups).toContainText("Not checked yet.");
+        await pwExpect(dups).not.toContainText("No duplicates found.");
+        await fresh.page.context().close();
+
         const some = await open(bug({}, { description: false, duplicates: false, rootCause: false, assignment: false, severity: false }));
         for (const h of ["Bug description analysis", "Duplicate detection", "Root cause analysis", "Developer assignment"]) await pwExpect(some.page.getByRole("heading", { level: 2, name: h, exact: true })).toHaveCount(0);
         await pwExpect(some.page.locator("[data-column=Severity]")).toHaveCount(0);

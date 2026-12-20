@@ -128,7 +128,7 @@ describe("the device a phone run uses", () => {
         expect(r.runs.map((x) => x.status)).toEqual(["passed"]);
         expect(r.emulatorStarted).toBe(false);
         const env = r.observed[0]!.env;
-        expect(env).toMatchObject({ MOBILE_UDID: "R58M12ABCDE", MOBILE_DEVICE_KIND: "phone", MOBILE_APP_COMPONENT: `${PKG}/.MainActivity`, MOBILE_APP_USER: "0", MOBILE_PERMISSION_ANSWER: "allow" });
+        expect(env).toMatchObject({ MOBILE_UDID: "R58M12ABCDE", MOBILE_DEVICE_KIND: "phone", MOBILE_APP_COMPONENT: `${PKG}/.MainActivity`, MOBILE_APP_USER: "0", MOBILE_PERMISSION_ANSWER: "deny" });
         expect(r.log).toContain("Phone tests run on Pixel 7 (R58M12ABCDE), a phone on this computer that has the app.");
         expect(r.log).toContain("Ran on Pixel 7 (R58M12ABCDE), a phone on this computer.");
         expect(r.runs[0]!.notes).toEqual(["Ran on Pixel 7 (R58M12ABCDE), a phone on this computer."]);

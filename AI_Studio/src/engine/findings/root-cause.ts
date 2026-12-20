@@ -18,7 +18,7 @@
 import { z } from "zod";
 import { redactText } from "../../shared/redact-text.js";
 import { innermost, isJsLike, symbolsOf, type SourceSymbol } from "../impact/diff.js";
-import { routesOf, type RouteEntry } from "../impact/routes.js";
+import { escapeRe, routesOf, type RouteEntry } from "../impact/routes.js";
 import type { LlmClient } from "../llm/provider.js";
 import { isBudgetExceeded } from "../llm/usage.js";
 import type { CodeSource, SourceCommit } from "./code-source.js";
@@ -92,7 +92,7 @@ const pathOnly = (p: string) => {
 };
 const matches = (r: RouteEntry, method: string, p: string) =>
     (r.method === "*" || r.method === method.toUpperCase()) &&
-    new RegExp(`^${r.path.split("{}").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]+")}$`).test(p);
+    new RegExp(`^${r.path.split("{}").map(escapeRe).join("[^/]+")}$`).test(p);
 const inside = (line: number, l: { line: number; end?: number }) => line >= l.line && line <= (l.end ?? l.line);
 
 /** "file:function" (or "file:line:col", "at fn (file:line:col)") → the file part and the function part. */

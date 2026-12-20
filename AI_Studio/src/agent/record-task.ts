@@ -18,6 +18,7 @@ import { PlatformError, type PlatformClient } from "./client.js";
 import type { Logger } from "./log.js";
 import { RecordProcess } from "./record-process.js";
 import { addressProblem, startAddressGuard } from "./address-guard.js";
+import { sleep } from "./backoff.js";
 import type { GuardProxy } from "../engine/discovery/guard-proxy.js";
 
 /** Without a good answer from the platform for this long, the recording ends (a browser must not stay open on someone's desktop for nothing). */
@@ -75,8 +76,6 @@ export function toPush(state: RecState, acked: string[], results: LiveResultWire
     const again = RecordingPush.safeParse(rest);
     return again.success ? again.data : { status: state.status, steps: [], acked: acked.slice(0, 40) };
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class RecordTask {
     private proc?: RecordProcess;

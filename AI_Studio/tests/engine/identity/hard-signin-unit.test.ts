@@ -29,6 +29,7 @@ import { prepareJobSignIn, signInAgainMessage, signsInByItself } from "../../../
 import { imapNewest, imapSinceDate, parseInternalDate, plainImapProblem, testImap } from "../../../src/platform/mailbox/imap.js";
 import { mailSourceFor } from "../../../src/platform/mailbox/feed.js";
 import { Repo } from "../../../src/platform/repo.js";
+import { authoringSystem } from "../../../src/engine/web/author.js";
 import { SecretBox } from "../../../src/platform/secrets/secrets.js";
 import { SessionStore } from "../../../src/platform/environments/session-store.js";
 import { rawMail, startFakeImap, type FakeImap } from "../../fixtures/fake-imap.js";
@@ -275,6 +276,47 @@ describe("a job's saved sign-in and mailbox", () => {
         await j.ctx.executor!.execute("playwright", { scratchDir: tmp, scripts: [{ path: "a.spec.ts", content: "x" }] } as unknown as ExecutionBatch, { run: { baseUrl: ORIGIN } } as unknown as ExecutionEnv, { workers: 1 });
         expect(seen[0]!.opts.mail).toBeTypeOf("function");
         expect((seen[0]!.env.run as { storageState?: string }).storageState).toBeUndefined();
+    });
+});
+
+describe("the AI test writer and the test mailbox (workflows-8)", () => {
+    const db = new Db(path.join(tmp, "writer-mail.sqlite"));
+    const secrets = new SecretBox(tmp, "x".repeat(32));
+    const repo = new Repo(db, secrets);
+    repo.ensureDefaultUser();
+    const store = new SessionStore(db, secrets);
+    const config = { dataDir: tmp, SECRET_KEY: "x".repeat(32) };
+    afterAll(() => db.close());
+    const ctxOf = () => ({ emit: () => undefined }) as unknown as EngineContext;
+
+    it("gets an IMAP mailbox with its plus-address, and the writer is told to sign up with it", async () => {
+        const projectId = String(repo.createProject({ name: "Writer mail" }).id);
+        store.setMailbox(projectId, { kind: "imap", imap: { host: "127.0.0.1", port: 143, tls: false, user: "qa@mail.test", password: "pw" } });
+        const ctx = ctxOf();
+        await prepareJobSignIn(ctx, db, config, projectId, ORIGIN);
+        expect(ctx.testMailbox?.address).toBe("qa+{{unique}}@mail.test");
+        expect(ctx.testMailbox?.source).toBeTypeOf("function");
+        expect(authoringSystem({ mailbox: ctx.testMailbox!.address })).toContain("receives email sent to qa+{{unique}}@mail.test");
+        expect(authoringSystem({})).not.toContain("TEST MAILBOX");
+    });
+
+    it("a forwarding address, a user name that is no address, or a runner: the writer gets no mailbox", async () => {
+        const inbound = String(repo.createProject({ name: "Forwarded" }).id);
+        store.setMailbox(inbound, { kind: "inbound" });
+        const a = ctxOf();
+        await prepareJobSignIn(a, db, config, inbound, ORIGIN);
+        expect(a.testMailbox).toBeUndefined();
+        const plain = String(repo.createProject({ name: "Plain user" }).id);
+        store.setMailbox(plain, { kind: "imap", imap: { host: "127.0.0.1", port: 143, tls: false, user: "qa", password: "pw" } });
+        const b = ctxOf();
+        await prepareJobSignIn(b, db, config, plain, ORIGIN);
+        expect(b.testMailbox).toBeUndefined();
+        const remote = String(repo.createProject({ name: "On a runner" }).id);
+        store.setMailbox(remote, { kind: "imap", imap: { host: "127.0.0.1", port: 143, tls: false, user: "qa@mail.test", password: "pw" } });
+        const c = ctxOf();
+        c.executor = { name: "runner", remote: true, execute: async () => [] } as unknown as ScriptExecutor;
+        await prepareJobSignIn(c, db, config, remote, ORIGIN);
+        expect(c.testMailbox).toBeUndefined();
     });
 });
 

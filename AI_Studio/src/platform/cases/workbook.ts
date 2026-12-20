@@ -1,5 +1,5 @@
 /**
- * The Test Case Generation outcome as a workbook (.xlsx) to download (founder 2026-11-19, SPEC R7 and R9, owner decision Q3).
+ * The Test Case Generation outcome as a workbook (.xlsx) to download (SPEC R7 and R9).
  *
  * Exactly three sheets, in this order:
  *   - "Test cases": ID, Title, Type, Priority, Page, Preconditions, Steps, Expected result, Requirement, Test data, Check (one row per case);
@@ -119,7 +119,7 @@ export function buildCaseWorkbook(o: CaseOutcome, titles: ReadonlyMap<string, st
 }
 
 /**
- * A code project's test cases as the same workbook (owner decision 2026-11-20, FX16), so the download imports into another code project.
+ * A code project's test cases as the same workbook, so the download imports into another code project.
  * Pages and Tree name each page the cases are on once, with no address, purpose or parent: a code project keeps no more than that.
  */
 /** `records`: requirement record id → the record, so a case linked to one names it in the Requirement cell (FX23). */

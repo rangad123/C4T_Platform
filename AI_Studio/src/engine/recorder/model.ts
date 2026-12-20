@@ -106,10 +106,6 @@ export const SECRET_WORDS: Record<SecretKind, string> = {
     card_cvc: "the card security code",
 };
 
-export const MESSAGES = {
-    typeWarning: "Don't type real personal data or secrets while recording.",
-} as const;
-
 /** For labels shown to people only: a value a test types or checks is never cut with "…" (the test would then fail). */
 export function clip(s: string, max: number): string {
     return s.length > max ? `${s.slice(0, max - 1)}…` : s;

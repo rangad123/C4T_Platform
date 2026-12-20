@@ -1,5 +1,5 @@
 /**
- * AI keys (an "AI configuration": provider, models, the key, an address for a custom endpoint). Two kinds only (round 57):
+ * AI keys (an "AI configuration": provider, models, the key, an address for a custom endpoint). Two kinds only:
  *
  * - **Organisational**: Crowd4Test's. Crowd4Test admins add, change and remove them and assign each to particular admins or sub-admins; only
  *   the people it is assigned to may use it (ai_key_assignees). Crowd4Test pays.

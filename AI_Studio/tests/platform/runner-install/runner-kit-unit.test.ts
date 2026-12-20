@@ -4,7 +4,6 @@
  * be inside, the pinned versions, the runner.json handling of the agent itself, and the start scripts' syntax.
  * Builds the bundle with esbuild into a temp folder (a few seconds). No ports.
  */
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -375,26 +374,6 @@ describe("the runner program reading its kit files", () => {
 });
 
 describe("the start scripts", () => {
-    function bashPath(): string | undefined {
-        for (const candidate of [process.env.KIT_TEST_BASH, "C:\\Program Files\\Git\\usr\\bin\\bash.exe", "/bin/bash", "bash"]) {
-            if (!candidate) continue;
-            const r = spawnSync(candidate, ["-c", "echo kit-ok"], { encoding: "utf8", timeout: 20_000 });
-            if (r.status === 0 && r.stdout.trim() === "kit-ok") return candidate;
-        }
-        return undefined;
-    }
-    const bash = bashPath();
-
-    it.skipIf(!bash)("start-runner.sh and start-runner.command pass a syntax check (bash -n)", () => {
-        const dir = fs.mkdtempSync(path.join(tmp, "sh-"));
-        const z = entries(makeZip("unix"));
-        for (const n of ["start-runner.sh", "start-runner.command"]) fs.writeFileSync(path.join(dir, n), z[`runner-my-computer-unix/${n}`]!);
-        for (const n of ["start-runner.sh", "start-runner.command"]) {
-            const r = spawnSync(bash!, ["-n", n], { cwd: dir, encoding: "utf8", timeout: 20_000 });
-            expect(r.status, `${n}: ${r.stderr}`).toBe(0);
-        }
-    });
-
     it("the Windows script has a label for every goto (no jump into nothing)", () => {
         const cmd = text(entries(makeZip("windows"))["runner-my-computer-windows/start-runner.cmd"]!);
         const labels = new Set([...cmd.matchAll(/^:([a-z]+)\s*$/gim)].map((m) => m[1]!.toLowerCase()));

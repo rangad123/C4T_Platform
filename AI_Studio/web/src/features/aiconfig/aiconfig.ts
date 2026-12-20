@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "../../api.js";
 import type { Tone } from "../../lib/labels.js";
-import { RULE_BASED_AGENTS } from "../../../../src/platform/testing-agents/rule-based.js";
+import { ruleBasedRun } from "../../../../src/platform/testing-agents/rule-based.js";
 
 /**
  * AI keys (docs/features/ai/ai-keys.md): two kinds only. A personal key belongs to one person, who alone sees and uses it. An organisational
@@ -84,7 +84,8 @@ export const KIND_WORDS: Record<KeyKind, { label: string; tip: string }> = {
 export const NO_AI_KEY = "You have no AI key. Add your own key in Settings, AI keys, or ask an admin to assign an organisational key.";
 
 /** A server without accounts, whose own key is missing. */
-export const OPEN_SERVER_NO_KEY = "This server has no AI key of its own. Add one to its .env file and restart it.";
+// Your own key works here too (config-routes.ts: a chosen key replaces the server's), so it comes first; the .env file is for whoever runs the server.
+export const OPEN_SERVER_NO_KEY = "This server has no AI key of its own. Add your own key in Settings, AI keys (or set one in the server's .env file and restart the server).";
 
 /** Used only when an older server's answer has no provider list. */
 export const FALLBACK_PROVIDERS: AiProviderChoice[] = [
@@ -155,18 +156,13 @@ export function aiProblemOf(a: MyAiAnswer | undefined): string {
 }
 
 /**
- * What an exploration started without a usable AI key does (job-runner.ts): a rule-based agent's run goes on as it is, an unnamed
- * exploration explores the API only, and any other run needs the key. Narrowing an agent's run to the API is refused (agents.ts applyAgentChoice).
+ * What an exploration started without a usable AI key does (job-runner.ts): a rule-based run (the UX agent's too, without AI screen
+ * review) goes on as it is, an unnamed exploration explores the API only, and any other run needs the key. Narrowing an agent's run to
+ * the API is refused (agents.ts applyAgentChoice).
  */
-export function keylessRun(agentId: string | null | undefined, caseAgent: boolean): "as-is" | "api-only" | "needs-key" {
-    if (agentId && RULE_BASED_AGENTS.has(agentId)) return "as-is";
+export function keylessRun(agentId: string | null | undefined, caseAgent: boolean, visionChecks?: boolean): "as-is" | "api-only" | "needs-key" {
+    if (ruleBasedRun(agentId, visionChecks)) return "as-is";
     return !agentId && !caseAgent ? "api-only" : "needs-key";
-}
-
-/** Whether the person's AI is ready, for start controls. Until the answer is in, nothing is blocked (the server decides at the click). */
-export function useAiReady(): boolean {
-    const { data } = useMyAi();
-    return aiReadyOf(data) ?? true;
 }
 
 /** Why the person's AI work cannot start (the server's sentence), or undefined when it can or is not known yet. For start controls' tips. */

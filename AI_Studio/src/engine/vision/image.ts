@@ -76,11 +76,11 @@ async function shrink(browser: Browser, data: Buffer, mediaType: string, maxEdge
 }
 
 /**
- * The image as it will be sent. Anything larger than `maxEdge` (or than the byte ceiling) is shrunk to a JPEG; an image that
+ * The image as it will be sent. Anything larger than VISION_MAX_EDGE (or than the byte ceiling) is shrunk to a JPEG; an image that
  * cannot be made small enough is refused (never sent truncated).
  */
-export async function prepareImage(browser: Browser | undefined, data: Buffer, opts: { maxEdge?: number; maxBytes?: number } = {}): Promise<PreparedImage> {
-    const maxEdge = opts.maxEdge ?? VISION_MAX_EDGE;
+export async function prepareImage(browser: Browser | undefined, data: Buffer, opts: { maxBytes?: number } = {}): Promise<PreparedImage> {
+    const maxEdge = VISION_MAX_EDGE;
     const maxBytes = opts.maxBytes ?? VISION_MAX_BYTES;
     const info = imageInfo(data);
     if (!info) throw new VisionImageError("the screenshot is not a PNG or JPEG picture");

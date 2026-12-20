@@ -21,6 +21,15 @@ The checks are ordinary test steps, so they run, pass, fail and repair like any 
 - a **database check** (`assertResponse` with `check: "dbCheck"`): one of the fixed read checks, named in words
   (`src/engine/database/checks.ts`).
 
+Two API checks read only:
+
+- **Paging.** A list whose document gives a page size parameter (`limit`, `per_page`, `page_size`, `size`, a number) is read with a
+  size of 1 and must answer at most one record; when it also documents a page or offset parameter, the next page is read and must not
+  repeat the first page's record. A failure on an accepted answer is a finding (`src/engine/api/test-specs.ts`, case "paging").
+- **Calls seen with credentials.** A call seen while exploring that the browser sent with a token or a cookie, and that no API document
+  describes, is sent once without them. A refusal passes. A success is a low finding, "Answered without credentials: ...", to check
+  whether the call is meant to be public; only a documented sign-in rule makes it a security finding.
+
 ## Checked layers
 
 A finished exploration's page shows the line **Checked layers**, in the card "How the exploration went": each layer its tests check,
@@ -28,6 +37,16 @@ with how many tests (and, for the database, how many database checks), then each
 "Database: not checked, no read-only database access is set up". The report is the job's `layer-report` artifact
 (`src/engine/validation/layers.ts`, `layerReport`), returned as `layers` by `GET /api/projects/:id/jobs/:jobId/coverage`. A run from
 before these checks has no such line.
+
+## API answers the document does not list
+
+- **Another refusal than the documented one.** A check of a documented refusal that is answered with another refusal (HTTP 422 where the
+  document says 400) is a low finding, "The API document and the application disagree", and the test is never changed to expect the
+  application's answer. A 401, 403 or 429 is about the caller or the rate, not the request, so the test stays a plain failure
+  (`src/engine/validation/validator.ts`, `apiFinding`; the repair guard keeps every documented status, `repair.ts`, `weakensApiTest`).
+- **A documented 403 on a valid call.** A valid call answered with a 403 the document lists for it is a finding to review: the account
+  may lack a permission, the access rule may be too strict, or the session may have ended. The test keeps expecting a success
+  (`src/engine/api/documented-status.ts`, `documentedRefusal`).
 
 ## Runners
 
@@ -59,6 +78,12 @@ their database steps with a note in the test's result.
   that many times with a wrong password, then once with the right one, and expects that last one refused: with the status the requirement
   names (a lock or rate-limit status, 423 or 429, wins; a 401 or 403 counts only when named after the limit), else any 4xx
   (`src/engine/security/functional.ts`, `rateLimitSpec`). The right password tells a limit apart from a plain wrong-password refusal.
+- **Passwords in API answers.** A GET answer that holds a password, its hash or another sign-in secret becomes a check "GET <path>
+  returns no password or other sign-in secret" (at most 4 from each place an answer is looked at). The answers looked at are the ones a
+  written test captured and the successful GET answers the API tests received while they were validated. The API tests report field
+  names only, as the API change history keeps them, so each such answer is read once more (GET, at most 4) to see the value: an empty
+  or masked one ("********") holds nothing. The check is then run in the same job (`src/engine/security/functional.ts`,
+  `sensitiveShapes`, `confirmShapeHits`).
 - **Sign-in limit checks are recognised by their tag.** A test counts as a sign-in limit check (and needs the risky-check gate) when it
   carries the tag `rate-limiting`, as the generated check does (`src/engine/validation/risky.ts`). A hand-written test that repeats
   sign-ins without that tag runs without the gate.

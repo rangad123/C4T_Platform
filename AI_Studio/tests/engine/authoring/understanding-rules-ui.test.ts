@@ -15,11 +15,11 @@ import { expect as pwExpect } from "@playwright/test";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
-import { AppIntelStore, WORKFLOW_CHANGED } from "../../../src/platform/knowledge/app-intel-store.js";
+import { AppIntelStore, RULE_CHANGED, WORKFLOW_CHANGED } from "../../../src/platform/knowledge/app-intel-store.js";
 import { accessControlOf } from "../../../src/platform/auth/access.js";
 import { hashPassword } from "../../../src/platform/auth/password.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
-import { ONLY_A_PERSON, RULE_CHANGED } from "../../../src/platform/knowledge/app-intel-routes.js";
+import { ONLY_A_PERSON } from "../../../src/platform/knowledge/app-intel-routes.js";
 import { buildServer } from "../../../src/platform/server.js";
 
 const PORT = 9751;

@@ -13,14 +13,25 @@ const message = (calls: SecurityCall[]) => evaluateSecurity("openRedirect", call
 
 describe("open redirect probes", () => {
     const PROBE = "https%3A%2F%2Fc4t-probe.invalid%2F";
+    // The //host form gets past a "starts with /" guard (security-8).
+    const PROBE2 = "%2F%2Fc4t-probe.invalid%2F";
     const links = (...hrefs: string[]) => hrefs.map((href) => ({ text: "x", href }));
 
-    it("probes each redirect-like parameter once per path, on the app's own origin only, keeping the other parameters", () => {
+    it("probes each redirect-like parameter once per path with both values, on the app's own origin only, keeping the other parameters", () => {
         const m = modelFor("https://shop.example", [
             { path: "/", type: "home", links: links("/login?next=/account&lang=en", "https://shop.example/login?next=/cart", "https://other.example/login?next=/", "/search?q=shoes", "/sso?returnTo=/a&url=/b") },
             { path: "/logout?redirect=/", type: "other" },
         ]);
-        expect(redirectProbes(m)).toEqual([`/login?next=${PROBE}&lang=en`, `/sso?returnTo=${PROBE}&url=%2Fb`, `/sso?returnTo=%2Fa&url=${PROBE}`, `/logout?redirect=${PROBE}`]);
+        expect(redirectProbes(m)).toEqual([
+            `/login?next=${PROBE}&lang=en`,
+            `/login?next=${PROBE2}&lang=en`,
+            `/sso?returnTo=${PROBE}&url=%2Fb`,
+            `/sso?returnTo=${PROBE2}&url=%2Fb`,
+            `/sso?returnTo=%2Fa&url=${PROBE}`,
+            `/sso?returnTo=%2Fa&url=${PROBE2}`,
+            `/logout?redirect=${PROBE}`,
+            `/logout?redirect=${PROBE2}`,
+        ]);
         const many = modelFor("https://shop.example", [{ path: "/", type: "home", links: links(...Array.from({ length: 20 }, (_, i) => `/p${i}?next=/`)) }]);
         expect(redirectProbes(many)).toHaveLength(MAX_REDIRECT_PROBES);
     });
@@ -31,6 +42,7 @@ describe("open redirect probes", () => {
         const d = generateSecuritySpecs(modelFor("https://shop.example", [{ path: "/", type: "home", links: links("/login?next=/account") }])).find((x) => /open redirect/.test(x.title))!;
         expect(d.steps).toEqual([
             { action: "request", method: "GET", path: `/login?next=${PROBE}`, auth: "none", description: `Request /login?next=${PROBE} (read-only)`, headers: undefined },
+            { action: "request", method: "GET", path: `/login?next=${PROBE2}`, auth: "none", description: `Request /login?next=${PROBE2} (read-only)`, headers: undefined },
             { action: "assertResponse", check: "openRedirect", expected: undefined, description: "No redirect to the outside address" },
         ]);
     });

@@ -10,7 +10,7 @@
  * Only one question is open at a time per job; an answer to a question that is closed (answered, timed out) is refused.
  */
 import { randomUUID } from "node:crypto";
-import type { PersonAnswer, PersonGate, PersonQuestion, PersonQuestionKind } from "../../engine/mobile/explore/signin.js";
+import { minutesWords, type PersonAnswer, type PersonGate, type PersonQuestion, type PersonQuestionKind } from "../../engine/mobile/explore/signin.js";
 import type { Db } from "../db/db.js";
 import { HttpError } from "../http/http-error.js";
 import type { Repo } from "../repo.js";
@@ -27,11 +27,6 @@ export interface OpenQuestion {
 }
 
 type EventRow = { id: number; kind: string; message: string; data_json: string | null };
-
-const minutes = (ms: number) => {
-    const m = Math.max(1, Math.round(ms / 60_000));
-    return `${m} minute${m === 1 ? "" : "s"}`;
-};
 
 const parse = (s: string | null): Record<string, unknown> => {
     try {
@@ -73,16 +68,15 @@ const CHOICE_WORDS: Record<"continue" | "skip", string> = {
 };
 
 /** Records a person's answer to the open question. 409 when there is none to answer. */
-export function answerQuestion(repo: Repo, jobId: string, choice: "continue" | "skip", who?: string): OpenQuestion {
+export function answerQuestion(repo: Repo, jobId: string, choice: "continue" | "skip"): OpenQuestion {
     const q = openQuestion(repo.db, jobId);
     if (!q) throw new HttpError(409, "The exploration is not waiting for a person any more. It may have gone on already: look at its latest steps.");
-    repo.addEvent(jobId, { stage: "discovery", kind: ANSWER_KIND, message: CHOICE_WORDS[choice], data: { requestId: q.requestId, choice, ...(who ? { by: who.slice(0, 80) } : {}) } });
+    repo.addEvent(jobId, { stage: "discovery", kind: ANSWER_KIND, message: CHOICE_WORDS[choice], data: { requestId: q.requestId, choice } });
     return q;
 }
 
 export interface GateOptions {
     pollMs?: number;
-    now?: () => number;
 }
 
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -98,20 +92,19 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 
 /** A gate that asks through this job's events (the job page answers through the route). */
 export function jobPersonGate(repo: Repo, jobId: string, o: GateOptions = {}): PersonGate {
-    const now = o.now ?? Date.now;
     const pollMs = o.pollMs ?? 1000;
     return {
         async ask(q: PersonQuestion, signal?: AbortSignal): Promise<PersonAnswer> {
             const requestId = randomUUID();
-            const deadline = new Date(now() + q.timeoutMs).toISOString();
+            const deadline = new Date(Date.now() + q.timeoutMs).toISOString();
             repo.addEvent(jobId, { stage: "discovery", kind: WAITING_KIND, level: "warn", message: q.message, data: { requestId, kind: q.kind, deadline, timeoutMs: q.timeoutMs, ...(q.screen ? { screen: q.screen.slice(0, 60) } : {}) } });
             while (true) {
                 if (signal?.aborted) return "stopped";
                 const a = answerOf(repo.db, jobId, requestId);
                 if (a === "continue" || a === "skip") return a;
                 if (a === "timeout") return "timeout";
-                if (now() >= Date.parse(deadline)) {
-                    repo.addEvent(jobId, { stage: "discovery", kind: ANSWER_KIND, level: "warn", message: `No one answered within ${minutes(q.timeoutMs)}, so the AI goes on without signing in.`, data: { requestId, choice: "timeout" } });
+                if (Date.now() >= Date.parse(deadline)) {
+                    repo.addEvent(jobId, { stage: "discovery", kind: ANSWER_KIND, level: "warn", message: `No one answered within ${minutesWords(q.timeoutMs)}, so the AI goes on without signing in.`, data: { requestId, choice: "timeout" } });
                     return "timeout";
                 }
                 await sleep(pollMs, signal);

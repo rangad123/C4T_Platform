@@ -68,6 +68,8 @@ Prompt caching ([prompt-caching.md](features/ai/prompt-caching.md)): on by defau
 
 Fast model for routine steps ([model-routing.md](features/ai/model-routing.md)): `LLM_MODEL_FAST` (`[provider:]model`, empty by default = the main model does everything) takes the web agent's steps, the phone exploration's turns and plain-English API choices; understanding, planning, repairs and images stay on the main model (`LLM_MODEL_FAST_IMAGES=true` lets images go to the fast one). A fumbled step (unusable answer, the same action failing twice, repeating itself, no progress) hands the rest of that test to the main model; hand-overs are in the job's activity and counted in AI usage. A value saved in Settings, AI model wins. A fast model on another provider needs that provider's key variable.
 
+Source reuse in the app analysis ([repair-and-reuse-without-ai.md](features/ai/repair-and-reuse-without-ai.md)): on by default. A source (a document, the OpenAPI document, a page, a repository) unchanged since it was last read is not read again: its last result is used. `LLM_SOURCE_REUSE=off` (or `false`, `0`, `no`) reads every source again.
+
 ### Other settings
 
 | Variable | Default | Purpose |
@@ -151,7 +153,7 @@ Android tests run on an emulator, against an app you choose. You write them (imp
 
    **Settings → Platform → Mobile tooling on this computer** shows *Ready* when it worked, or what is missing. The emulator needs roughly 2 to 3 GB of free memory. Close heavy programs first if the computer is tight on memory.
 
-2. **Choose the app.** In a project: **Setup → Mobile app → Change**. Enter the app's **package** (for an app already on the emulator, for example `com.android.settings`) and/or upload an **.apk** to install first. Each run installs it over the app on the device, keeping the app's data; a phone that holds its own copy signed with another key (a store build) or a newer one keeps it, and the run tests that copy and says so on every result. A project can be mobile-only, with no web address.
+2. **Choose the app.** In a project: **Setup → Mobile app → Change**. Enter the app's **package** (for an app already on the emulator, for example `com.android.settings`) and/or upload an **.apk** to install first. The platform's emulator starts from a clean copy for each run, so an app installed on it by hand is not kept: upload its .apk. Each run installs it over the app on the device, keeping the app's data; a phone that holds its own copy signed with another key (a store build) or a newer one keeps it, and the run tests that copy and says so on every result. A project can be mobile-only, with no web address.
 
 3. **Import mobile tests** (Tests → **New test** → **Import tests…**). See the example in section 14.
 
@@ -274,7 +276,7 @@ Export your project's tests once (**Tests → More actions → Export… → Exp
 
 ## 8. Deploy trigger
 
-On **Runs → After a deploy**, create a **trigger token** (shown once, revocable). Your pipeline calls `POST /api/triggers/<token>/run` with optional `{ environment, commit }` and polls `GET /api/triggers/<token>/status/<jobId>`. The token is the only credential for those two calls (no `x-api-key`). The limit is one run per 30 seconds per token. A busy project answers 409. A token can also start a run sequence instead of a plain re-run. In an AI agent project a token runs one testing agent, chosen when it is made (`agentId`), and the run answer names it (`agentId` instead of `testCount`); `selection: "focused"` is refused there (400). A run that ends without running (stopped while queued, or after 30 minutes waiting for its owner's runner) still reports to the callback; one ended by the wait also raises the run's alerts. When `commit` is a pull request's head commit and GitHub feedback is on, the result is also posted to that pull request as a comment and a check. More: [healing-and-triggers.md](features/runs/healing-and-triggers.md), [change-aware-testing.md](features/runs/change-aware-testing.md).
+On **Runs → After a deploy**, create a **trigger token** (shown once, revocable). Your pipeline calls `POST /api/triggers/<token>/run` with optional `{ environment, commit }` and polls `GET /api/triggers/<token>/status/<jobId>`. The token is the only credential for those two calls (no `x-api-key`). The limit is one run per 30 seconds per token. A deploy while the project is busy is queued and starts when the running job ends; a newer deploy of the same token replaces a run still waiting. The pipeline step shown with a new token is the supported way to gate a pipeline (the `ai-test` command is not published as a package). A token can also start a run sequence instead of a plain re-run; that one is not queued and answers 409 while the project is busy. In an AI agent project a token runs one testing agent, chosen when it is made (`agentId`), and the run answer names it (`agentId` instead of `testCount`); `selection: "focused"` is refused there (400). A run that ends without running (stopped while queued, or after 30 minutes waiting for its owner's runner) still reports to the callback; one ended by the wait also raises the run's alerts. When `commit` is a pull request's head commit and GitHub feedback is on, the result is also posted to that pull request as a comment and a check. More: [healing-and-triggers.md](features/runs/healing-and-triggers.md), [change-aware-testing.md](features/runs/change-aware-testing.md).
 
 ## 9. Use the platform from an AI tool (MCP)
 
@@ -381,14 +383,14 @@ Maestro flows (YAML) and Git repositories are imported from the same **Import te
 
 ## 15. Run downloaded tests outside the platform
 
-**Tests → More actions → Export… → Download tests** gives a zip with `tests/`, `specs/`, `manifest.json`, `playwright.config.ts`, `results/validation-junit.xml` and a `README.md`. To run it:
+**Tests → More actions → Export… → Download tests** gives a zip with `tests/`, `specs/`, `manifest.json`, `package.json` (with its `package-lock.json` when the platform has one), `playwright.config.ts`, `results/validation-junit.xml` and a `README.md`. To run it:
 
 ```bash
-npm i -D @playwright/test && npx playwright install chromium
+npm ci && npx playwright install chromium   # npm install when there is no package-lock.json
 BASE_URL=https://staging.example.com TEST_USERNAME=... TEST_PASSWORD=... API_TOKEN=... npx playwright test
 ```
 
-Results are written to `results/junit.xml` for your pipeline. Credentials are never stored in scripts. Always pass them as environment variables. A test that uses an authenticator code reads its secret from `TEST_TOTP_SECRET` when it runs. Downloaded scripts contain the real element locators, so they work without the platform. Scripts that create records delete their own records. The AI look at the screen runs only inside the platform: a downloaded script just saves the screenshot.
+Results are written to `results/junit.xml` for your pipeline. Credentials are never stored in scripts. Always pass them as environment variables. A test that uses an authenticator code reads its secret from `TEST_TOTP_SECRET` when it runs. API tests call `API_BASE_URL`; without it, an API at the site's own address follows `BASE_URL` (security checks always call `BASE_URL`). Each `npx playwright test` gives the data the tests create a new tag (`AITP_RUN_TAG`, kept when you set it), and `playwright.config.ts` uses the project's language and time zone when the project has saved them. TypeScript tests start with `// @ts-nocheck`, so an editor does not mark the pasted helpers red. Tests made by a plug-in framework are not run by `npx playwright test`; the README's **Plug-in tests** section names them. Downloaded scripts contain the real element locators, so they work without the platform. Scripts that create records delete their own records. The AI look at the screen runs only inside the platform: a downloaded script just saves the screenshot.
 
 ## 16. Troubleshooting that needs a terminal
 
@@ -417,7 +419,7 @@ Results are written to `results/junit.xml` for your pipeline. Credentials are ne
 ## 17. Known limits
 
 - Mobile tests run on Android emulators (and, through a runner, a USB phone and an iOS simulator on a Mac). They run one at a time and the AI does not generate them (you import them). A real-phone run and the iOS path have not been verified on real hardware.
-- OAuth2 for API tests supports the client-credentials flow only. CAPTCHA, text-message or email codes, and single sign-on logins are not supported. An authenticator-app code is supported.
+- OAuth2 for API tests supports the client-credentials flow only. CAPTCHA, text-message codes and single sign-on logins cannot be typed through: sign in once by hand and save the sign-in. Authenticator-app codes, and codes or links sent by email (through the test mailbox), are supported.
 - Compliance mapping and the security checks are indicative hygiene checks, not an audit or a penetration test.
 - Browser and screen-size checks use emulation, not real devices.
 - CI pipeline files and the GitHub and Jira integrations are tested against mock services, not live ones.
@@ -516,7 +518,7 @@ days after the release constant `LEGACY_AUTHORIZATION_RELEASE_AT` in `src/securi
 constant to the deploy day before deploying (earlier is stricter, never later); the release test
 `tests/security/security-profile-gate-expiry-legacy.test.ts` fails when it is unset, unreadable, in the future or too early.
 
-**Restoring on an older platform.** A platform version from before the security data was part of a project backup (round 20) refuses a
+**Restoring on an older platform.** A platform version from before the security data was part of a project backup refuses a
 backup that holds it, with: *"The file is not a backup this platform made: it holds “security.json”, which a backup never contains."*
 That older version cannot be changed, so make the backup for it without the security data: in *Setup*, *Storage and backup*, an owner
 ticks **Leave out the security assessment data** before **Download backup** (the box is shown only for a project that has security data),

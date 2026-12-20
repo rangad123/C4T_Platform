@@ -40,6 +40,9 @@ const REASONS: Record<string, string> = {
     noauth: `Possible security issue: GET /api/orders is documented as requiring authentication but returned 200 without credentials. ${PAGE}`,
     flaky: `Flaky: passed 1 of 2 runs. The failing run stopped at Check headers — Security check failed: 1 browser security header missing or weak\n- [high] ${PAGE}`,
     plain: `2. Verify the greeting — Timed out waiting for text: ${PAGE}`,
+    // Review 2, finding 6: the API document heads keep their severity once the details expire.
+    disagrees: `The API document and the application disagree: the document says HTTP 400 for this request, and POST /api/orders?card=4111 answered HTTP 422. ${PAGE}`,
+    refused: `The API refused a call this account was expected to make: GET /api/orders?token=abc answered HTTP 403 ("${PAGE}"), a refusal its document lists for this call.`,
 };
 
 const spec = (type: string): TestSpec =>
@@ -147,8 +150,7 @@ const everything = () =>
 
 describe("agent action records no longer exist (migration slot 63)", () => {
     // Runs first, at the real clock, before the old records below exist; its jobs are a day old at the real clock.
-    it("has no agent_actions table; a scheduled pass keeps the agent runs and changes nothing else, also in a project with retention off", async () => {
-        expect(tableExists("agent_actions")).toBe(false);
+    it("a scheduled pass keeps the agent runs and changes nothing else, also in a project with retention off", async () => {
         const on = seedProject(platform, "Actions on");
         const off = seedProject(platform, "Actions off");
         retentionStore(platform).save(off.projectId, { ...retentionStore(platform).effective(off.projectId), enabled: false });
@@ -164,7 +166,6 @@ describe("agent action records no longer exist (migration slot 63)", () => {
         expect(without()).toBe(before);
         await runScheduledRetention(platform, Date.now());
         expect(without()).toBe(before);
-        expect(tableExists("agent_actions")).toBe(false);
     });
 });
 

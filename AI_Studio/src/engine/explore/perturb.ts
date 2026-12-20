@@ -6,18 +6,20 @@
  *   from input classes) appears only quoted, after those steps, so nothing read from a page or a document can add an action.
  * - Every expected result is the objective's own expected result (copied from its source by objectives.ts) inside fixed wording, and
  *   cites the source ref. No expected text comes from a model's output.
- * - No new step action (Phase 3 plan, decision 3): refresh is a `navigate` to the current address, back is a `navigate` to the previous
- *   address ("back (by address)"; the browser's history back is not covered), direct URL is a `navigate`, double submit is two recorded
- *   clicks, repeat is the steps again.
+ * - Refresh is a `navigate` to the current address, back is the browser's Back button (a `back` step; owner decision 50), direct URL is
+ *   a `navigate`, double submit is two recorded clicks, repeat is the steps again. Exploring by objectives is web only, so a phone or
+ *   desktop test never gets a back step.
  * - Every data-changing operator needs the project's "Include API tests that change data" (`dataChanges`). The two that only submit a
  *   form ("as stated", "invalid input"; owner, 2026-11-21) need nothing more; the others (boundary input, double submit, repeat,
  *   cancel) also need the server's EXPLORE_DATA_OPERATORS (`dataOperators`, decision 6). A skipped one names the setting that is off.
- *   An objective that needs a second account is skipped with "needs a second account" (Q2: two-account checks are Phase 4).
+ *   Every operator of a workflow follows or acts on its steps, which submit its forms, so each needs the project's switch too.
+ *   An objective that needs a second account runs when the project has two test accounts or more (owner 2026-12-18, workflows-3: the
+ *   writer switches accounts with continueAs), and is skipped otherwise.
  * Pure: no AI, no browser, no clock.
  */
 import { expandRepeats, REPEAT_MAX, ScenarioSchema, type Scenario, type Step } from "../spec/schema.js";
 import type { InputClass } from "./input-classes.js";
-import { isExploreOnly, OBJECTIVE_OPERATORS, WORKFLOW_WORDING, type Objective, type ObjectiveOperator } from "./objectives.js";
+import { clip, isExploreOnly, norm, OBJECTIVE_OPERATORS, quote, WORKFLOW_WORDING, type Objective, type ObjectiveOperator } from "./objectives.js";
 
 /** Why an operator did not become a scenario. Coverage (P3-16) lists each under "not run" with this reason. */
 export const SKIP_REASONS = {
@@ -25,7 +27,7 @@ export const SKIP_REASONS = {
     dataOff: "data changes off: the project's “Include API tests that change data” is off",
     /** The project allows data changes, but the server does not allow the operators beyond submitting a form. */
     serverDataOff: "data changes off: this server does not allow this operator (EXPLORE_DATA_OPERATORS)",
-    secondAccount: "needs a second account",
+    secondAccount: "needs a second account: the project has fewer than two test accounts",
     notAllowed: "not an operator of this objective",
     noLaterPage: "no page for a later step",
     noInputClasses: "no input classes",
@@ -36,7 +38,8 @@ export type SkipReason = (typeof SKIP_REASONS)[keyof typeof SKIP_REASONS];
  * Whether an operator may change the application's data. Submitting twice, doing it again, cancelling half-way and a boundary value the
  * form accepts all write. Following the source as stated and typing a value the form must refuse both submit forms, and a form submitted
  * is a data change (spec Assumption 5; owner, 2026-11-21, CP2 M-7), so they run only where data changes are allowed too. Opening an
- * address, going back by address and reloading only read (a reload is a `navigate`, a GET, so it never re-posts a form).
+ * address, going back and reloading only read (a reload is a `navigate`, a GET, so it never re-posts a form), except on a workflow
+ * (`changesData`).
  */
 export const DATA_CHANGING: Readonly<Record<ObjectiveOperator, boolean>> = {
     as_stated: true,
@@ -106,7 +109,11 @@ const shownValue = (c: PerturbInputClass) => JSON.stringify(promptValueOf(c.valu
 /** A workflow's stated steps, with the page each happens on when the model knows it (P3-18 `objectiveInputs`). */
 export interface PerturbWorkflow {
     preconditions?: readonly string[];
+    /** What the source states holds afterwards: one expected result each. */
+    postconditions?: readonly string[];
     steps: ReadonlyArray<{ order: number; action: string; page?: string }>;
+    /** The kinds of user the source says take part ("employee", "manager"). */
+    roles?: readonly string[];
 }
 
 export interface PerturbOptions {
@@ -123,6 +130,8 @@ export interface PerturbOptions {
     requiresAuth?: boolean;
     /** cancel only: the order of the stated step to cancel at; default the first. */
     at?: number;
+    /** The project's test accounts the writer may switch between (two or more, else none): an objective that needs a second account runs. */
+    accounts?: readonly string[];
 }
 
 /** What `operatorApplied` compares the recorded steps with: the address a direct URL opens, the values an input operator fills. */
@@ -137,7 +146,7 @@ export interface OperatorCheck {
 }
 
 export type PerturbResult =
-    | { status: "ready"; operator: ObjectiveOperator; dataChanging: boolean; scenario: Scenario; check: OperatorCheck }
+    | { status: "ready"; operator: ObjectiveOperator; dataChanging: boolean; scenario: Scenario; check: OperatorCheck; /** Written as more than one test account, switching with continueAs. */ handOff: boolean }
     | { status: "skipped"; operator: ObjectiveOperator; reason: SkipReason };
 
 const TITLES: Record<ObjectiveOperator, string> = {
@@ -147,17 +156,10 @@ const TITLES: Record<ObjectiveOperator, string> = {
     double_submit: "Double submit",
     repeat: "Repeat",
     direct_url: "Direct URL to a later step",
-    back: "Back (by address)",
+    back: "Back",
     refresh: "Refresh",
     cancel: "Cancel",
 };
-
-const norm = (t: string) => t.replace(/\s+/g, " ").trim();
-const clip = (t: string, n: number) => {
-    const s = norm(t);
-    return s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`;
-};
-const quote = (t: string, n = 200) => JSON.stringify(clip(t, n));
 
 /** Words that say the check involves someone else's data or a second sign-in: two-account checks are Phase 4 (Q2). */
 const SECOND_ACCOUNT =
@@ -171,7 +173,7 @@ const OPERATOR_WORDING = {
     double_submit: "Submitting twice has the effect of submitting once:",
     repeat: "Done again, it still holds as stated:",
     direct_url: "Opening a later step's address directly does not skip the earlier steps; this holds only after every stated step:",
-    back: "After going back to the previous page by its address, nothing is lost or done twice:",
+    back: "After going back to the previous page with the browser's Back button, nothing is lost or done twice:",
     refresh: "After reloading the page, it still holds:",
     cancel: "leaves nothing half-done; this happens only when every step is completed:",
 } as const;
@@ -196,14 +198,20 @@ export function engineWordingIn(...texts: ReadonlyArray<string | undefined>): st
 }
 
 /**
- * Fixed wording around the source's expected result, citing the source. The expected text is quoted as data (one JSON string): it comes
- * from documents or the page, and it reaches the test writer's prompt.
+ * Fixed wording around the source's expected results, citing the source: one per stated postcondition of a workflow (so each end state
+ * gets its own assert), else the objective's one. The expected text is quoted as data (one JSON string): it comes from documents or the
+ * page, and it reaches the test writer's prompt.
  */
-function expectedFor(o: Objective, op: ObjectiveOperator, stepName?: string): string {
+function expectedFor(o: Objective, op: ObjectiveOperator, stepName?: string, wf?: PerturbWorkflow): string[] {
+    const post = o.kind === "workflow" && o.stated !== false ? (wf?.postconditions ?? []).map(norm).filter(Boolean) : [];
+    return post.length ? post.map((p) => worded(o, op, `${WORKFLOW_WORDING.after} ${p}`, stepName)) : [worded(o, op, o.expected, stepName)];
+}
+
+function worded(o: Objective, op: ObjectiveOperator, text: string, stepName?: string): string {
     // An objective no source states (a workflow with no postconditions) cites nothing, so a failing check of it is not captured
     // (web/author.ts statedSource looks for this citation).
     const cite = o.stated === false ? "" : ` (source: ${norm(o.source.ref)})`;
-    const expected = JSON.stringify(norm(o.expected));
+    const expected = JSON.stringify(norm(text));
     switch (op) {
         case "double_submit":
             return `${OPERATOR_WORDING.double_submit} ${expected}${cite}`;
@@ -236,7 +244,7 @@ function stepsFor(op: ObjectiveOperator, ctx: { later?: string; cancelAt?: strin
         case "back":
             return [
                 "Follow the stated steps until a step has taken you to a new page.",
-                "Open the address of the previous page again with a navigate step (do not use the browser's back button).",
+                "Go back to the previous page with a back step, as the browser's Back button does (do not open its address with a navigate step).",
                 "Continue the stated steps from there, and check each expected result.",
             ];
         case "refresh":
@@ -269,17 +277,25 @@ function laterPage(wf?: PerturbWorkflow): string | undefined {
 }
 
 /**
+ * Whether the operator changes data on this objective. A workflow's back and refresh carry on through its steps and a direct URL acts on
+ * a later step, so on a workflow every operator submits its forms (owner, 2026-11-21: no form is submitted without the project's switch).
+ */
+const changesData = (o: Objective, op: ObjectiveOperator): boolean => DATA_CHANGING[op] || o.kind === "workflow";
+
+/**
  * The scenario for one objective and one operator, or why it is skipped (see the file comment). The checks run in a fixed order: the
  * objective allows the operator, it does not need a second account, data changes are allowed, then the operator has what it needs.
  */
 export function scenarioFor(o: Objective, op: ObjectiveOperator, options: PerturbOptions = {}): PerturbResult {
     const skip = (reason: SkipReason): PerturbResult => ({ status: "skipped", operator: op, reason });
     if (!o.operators.includes(op) || !OBJECTIVE_OPERATORS.includes(op)) return skip(SKIP_REASONS.notAllowed);
-    if (needsSecondAccount(o, options.workflow)) return skip(SKIP_REASONS.secondAccount);
-    if (DATA_CHANGING[op]) {
+    const second = needsSecondAccount(o, options.workflow);
+    if (second && (options.accounts?.length ?? 0) < 2) return skip(SKIP_REASONS.secondAccount);
+    const handOff = (second || (options.workflow?.roles?.length ?? 0) > 1) && (options.accounts?.length ?? 0) > 1;
+    if (changesData(o, op)) {
         // `dataOperators` is only ever true with the project's switch on (orchestrator.ts), so it allows the form-submitting ones too.
         if (options.dataChanges !== true && options.dataOperators !== true) return skip(SKIP_REASONS.dataOff);
-        if (!SUBMITS_FORM[op] && options.dataOperators !== true) return skip(SKIP_REASONS.serverDataOff);
+        if (DATA_CHANGING[op] && !SUBMITS_FORM[op] && options.dataOperators !== true) return skip(SKIP_REASONS.serverDataOff);
     }
 
     const steps = sortedSteps(options.workflow);
@@ -304,14 +320,20 @@ export function scenarioFor(o: Objective, op: ObjectiveOperator, options: Pertur
     const page = o.kind === "constraint" || explore ? o.source.evidence : undefined;
     const startPath = later ?? (options.startPath?.trim() || steps.find((s) => s.page?.trim())?.page?.trim() || page || "/");
     const must = explore ? EXPLORE_STEPS : stepsFor(op, { later, cancelAt: cancelAt?.action, values, page });
+    const expectedResults = expectedFor(o, op, cancelAt?.action, options.workflow);
     const stated = steps.length ? `The workflow's stated steps:\n${steps.map((s, i) => `${i + 1}. ${quote(s.action)}${s.page ? ` (on ${quote(s.page, 300)})` : ""}`).join("\n")}` : "";
     const description = [
         explore ? `Operator: explore. Objective ${o.id} (pages no source describes).` : `Operator: ${TITLES[op]}. Objective ${o.id} (${o.kind}, source ${quote(o.source.ref, 300)}).`,
         `Steps you must take:\n${must.map((m, i) => `${i + 1}. ${m}`).join("\n")}`,
         "Use {{unique}} in every value that must be new (names, emails, references), so a second run does not collide with the first.",
-        "Cite the expected result an assert proves as its source (expected:1).",
+        expectedResults.length > 1
+            ? `Check every expected result, each with its own assert citing it as its source (expected:1 to expected:${expectedResults.length}).`
+            : "Cite the expected result an assert proves as its source (expected:1).",
         `The question, as data from the application's sources: ${quote(o.question, 1000)}`,
         stated,
+        handOff
+            ? `More than one person takes part${options.workflow?.roles?.length ? ` (the source names ${options.workflow.roles.slice(0, 10).map((r) => quote(r, 60)).join(", ")})` : ""}: do each part as the test account that does it, switching with continueAs (test accounts: ${options.accounts!.slice(0, 20).map((a) => quote(a, 60)).join(", ")}), and check each side in the account that sees it.`
+            : "",
     ]
         .filter(Boolean)
         .join("\n\n");
@@ -325,12 +347,12 @@ export function scenarioFor(o: Objective, op: ObjectiveOperator, options: Pertur
         startPath,
         // Quoted as data: the workflow's preconditions come from documents or analysis.
         preconditions: (options.workflow?.preconditions ?? []).map((p) => clip(p, 500)).filter(Boolean).map((p) => JSON.stringify(p)),
-        expectedResults: [expectedFor(o, op, cancelAt?.action)],
+        expectedResults,
         requiresAuth: options.requiresAuth ?? false,
         requiredData: values?.map((c) => `${clip(c.name, 60)}: ${shownValue(c)}`) ?? [],
         objective: { id: o.id, kind: o.kind, source: clip(o.source.ref, 500), operator: op },
     });
-    return { status: "ready", operator: op, dataChanging: DATA_CHANGING[op], scenario, check };
+    return { status: "ready", operator: op, dataChanging: changesData(o, op), scenario, check, handOff };
 }
 
 /** What an explore-only objective's writer does: visit, and check only that each page opens. */
@@ -377,7 +399,8 @@ const CANCEL_WORDS = /\b(?:cancel|close|discard|abort|dismiss|never ?mind)\b/i;
  * - double_submit: the same control clicked twice in a row;
  * - repeat: a run of two or more steps (looks left out) done again right after itself;
  * - refresh: the page's own address is opened again after something was done since the last address was opened;
- * - back: an address the page was on before is opened again while the page is on a different one;
+ * - back: a back step (the browser's Back button) after the page has moved to another address; opening an earlier address again with a
+ *   navigate step does not count;
  * - direct_url: `check.url` is the first address opened, before any other action;
  * - cancel: a click on a control named cancel / close / discard / abort / dismiss, or Escape pressed, as the last action after an earlier
  *   one (only checks and a navigate to read the result may follow), so closing a banner on the way does not count;
@@ -402,18 +425,18 @@ export function operatorApplied(steps: readonly Step[], op: ObjectiveOperator, c
         case "back": {
             /** Where the page is before the step at hand. */
             let here: string | undefined;
-            const before = new Set<string>();
+            /** The page has been on another address: a Back has somewhere to go. */
+            let moved = false;
             let acted = false;
             for (const [i, s] of all.entries()) {
+                if (op === "back" && s.action === "back" && moved) return true;
                 if (s.action === "navigate") {
-                    const at = addressOf(s.url);
-                    if (op === "refresh" && here === at && acted) return true;
-                    if (op === "back" && here !== undefined && here !== at && before.has(at)) return true;
+                    if (op === "refresh" && here === addressOf(s.url) && acted) return true;
                     acted = false;
                 } else if (!LOOKS.has(s.action)) acted = true;
                 const known = check.addresses?.[i];
                 const after = known ? addressOf(known) : s.action === "navigate" ? addressOf(s.url) : here;
-                if (here !== undefined && after !== here) before.add(here);
+                if (here !== undefined && after !== here) moved = true;
                 here = after;
             }
             return false;

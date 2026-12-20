@@ -252,7 +252,6 @@ export const ScenarioSchema = z
         testCaseId: Id.optional(),
     })
     .strict();
-export type IntelScenario = z.infer<typeof ScenarioSchema>;
 
 export const CONTEXT_SOURCES = ["url", "crawl", "openapi", "requirements", "prd", "source_code", "db_schema", "existing_tests", "design"] as const;
 

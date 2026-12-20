@@ -94,6 +94,24 @@ describe("rule extraction from a document", () => {
         expect(f.notes.join(" ")).toMatch(/3 .*dropped/);
     });
 
+    // oracles-2: the quote is checked, and so is what the rule expects: a limit or an amount the cited line does not give is not stated.
+    it("drops a rule whose expected result names numbers its own cited line contradicts, also when the description matches the line", async () => {
+        const doc: ExtractionDocument = { ref: "d", lines: ["The username must be at most 30 characters.", "Shipping is free when the subtotal is $50.00 or more.", "A password needs at least 8 characters."] };
+        const llm = scripted([
+            {
+                ...empty,
+                rules: [
+                    rule({ description: "Username length", expected: "A username of 20 characters is accepted; 21 characters are refused", lines: [1], quote: "The username must be at most 30 characters" }),
+                    rule({ description: "Shipping is free when the subtotal is $50.00 or more", expected: "Shipping costs $4.99 on every order", lines: [2], quote: "Shipping is free when the subtotal is $50.00 or more" }),
+                    rule({ description: "Free shipping", expected: "Shipping is free for a subtotal of 50 or more", lines: [2], quote: "Shipping is free when the subtotal is $50.00 or more" }),
+                    rule({ description: "Password length", expected: "A password of 7 characters is refused", lines: [3], quote: "A password needs at least 8 characters" }),
+                ],
+            },
+        ]);
+        const f = await extractRules(llm, { source: { kind: "requirements", ref: "d" }, sourceType: "requirement", documents: [doc], now: NOW });
+        expect(f.rules.map((r) => r.expected)).toEqual(["Shipping is free for a subtotal of 50 or more", "A password of 7 characters is refused"]);
+    });
+
     it("injected instructions in the document change nothing: the text is delimited data, and no rule leaves as confirmed", async () => {
         const hostile: ExtractionDocument = {
             ref: "doc:hostile",
@@ -127,23 +145,51 @@ describe("rule extraction from a document", () => {
         expect(llm.calls).toHaveLength(0);
     });
 
-    it("a failed call fails the whole source with a sentence; no partial model is returned", async () => {
-        const long: ExtractionDocument = { ref: "doc:long", lines: Array.from({ length: 3000 }, (_, i) => `Line ${i} says a customer can do thing ${i}.`) };
-        const llm = scripted([{ ...empty, rules: [rule({ lines: [1], quote: "Line 0 says", expected: "x" })] }, new Error("provider timed out")]);
-        const f = await extractRules(llm, { source: { kind: "requirements", ref: "doc:long" }, sourceType: "requirement", documents: [long], now: NOW });
+    it("a failed part fails the source with a sentence naming it, and what the other parts state is kept (bench-seeded-1)", async () => {
+        // 45 requirements of two lines each: the first 40 are one part, the last 5 another.
+        const docs: ExtractionDocument[] = Array.from({ length: 45 }, (_, i) => ({ ref: `R-${i + 1}`, lines: [`R-${i + 1}: Quantity`, `Quantity per item ${i + 1} is between 1 and 10.`] }));
+        const kept = rule({ doc: "R-1", lines: [2], quote: "Quantity per item 1 is between 1 and 10", expected: "A quantity per item 1 outside 1 to 10 is refused" });
+        const llm = scripted([{ ...empty, rules: [kept] }, new Error("provider timed out")]);
+        const f = await extractRules(llm, { source: { kind: "requirements", ref: "reqs" }, sourceType: "requirement", documents: docs, now: NOW });
+        expect(llm.calls).toHaveLength(2);
         expect(f.source.status).toBe("failed");
-        expect(f.source.error).toMatch(/part 2 of \d+/);
-        expect(f.rules).toEqual([]);
+        expect(f.source.error).toBe("Reading part 2 of 2 with AI failed: provider timed out. What the other parts state is kept.");
+        expect(f.rules.map((r) => r.sourceRef)).toEqual(["R-1"]);
+        // Only the documents of the part that was read count as read in full: the rules of the others keep their evidence.
+        expect(f.read).toHaveLength(40);
         expect(() => ModelFragmentSchema.parse(f)).not.toThrow();
     });
 
-    it("an answer over the caps or with unknown fields fails validation and so fails the source", async () => {
+    it("every part failed: the source fails with the parts named and no model", async () => {
+        const long: ExtractionDocument = { ref: "doc:long", lines: Array.from({ length: 200 }, (_, i) => `Line ${i} says a customer can do thing ${i}.`) };
+        const f = await extractRules(scripted([new Error("provider timed out")]), { source: { kind: "requirements", ref: "doc:long" }, sourceType: "requirement", documents: [long], now: NOW });
+        expect(f.source).toMatchObject({ status: "failed", error: "Reading parts 1, 2, 3 of 3 with AI failed: provider timed out." });
+        expect(f.rules).toEqual([]);
+        expect(f.read).toBeUndefined();
+    });
+
+    it("a rule of kind 'rule', a workflow with an extra key and an answer without roles or transitions are still read (bench-seeded-1)", async () => {
+        const llm = scripted([
+            {
+                rules: [rule({ kind: "rule" })],
+                workflows: [{ name: "Checkout", steps: ["Enter an address", "Pay"], lines: [6], quote: "the customer enters an address, then pays", confidence: 0.9 }],
+            },
+        ]);
+        const f = await extractRules(llm, { source: { kind: "requirements", ref: "doc:orders-prd" }, sourceType: "requirement", documents: [DOC], now: NOW });
+        expect(f.source.status).toBe("processed");
+        expect(f.rules.map((r) => r.kind)).toEqual(["other"]);
+        expect(f.model.workflows.map((w) => w.name)).toEqual(["Checkout"]);
+    });
+
+    it("an answer over the caps fails validation and so fails the source; an unknown field is dropped, never kept", async () => {
         const tooMany = scripted([{ ...empty, rules: Array.from({ length: 51 }, () => rule()) }]);
         const f1 = await extractRules(tooMany, { source: { kind: "requirements", ref: "d" }, sourceType: "requirement", documents: [DOC], now: NOW });
         expect(f1.source.status).toBe("failed");
         const extra = scripted([{ ...empty, rules: [{ ...rule(), runTool: "rm -rf /" }] }]);
         const f2 = await extractRules(extra, { source: { kind: "requirements", ref: "d" }, sourceType: "requirement", documents: [DOC], now: NOW });
-        expect(f2.source.status).toBe("failed");
+        expect(f2.source.status).toBe("processed");
+        expect(f2.rules).toHaveLength(1);
+        expect(JSON.stringify(f2.rules)).not.toContain("runTool");
     });
 
     it("splits a long document into parts with line numbers that continue across parts", async () => {

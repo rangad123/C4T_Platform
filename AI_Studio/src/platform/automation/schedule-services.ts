@@ -17,13 +17,14 @@ import { aiSkipReason, usageStoreFor } from "../ai/usage-store.js";
 import { resolveAiFor } from "../ai/config.js";
 import { ScheduleStore, type Schedule } from "./schedule-store.js";
 import { SecretBox } from "../secrets/secrets.js";
+import { findEnvironment } from "../environments/store.js";
 import { saveRunSummary, summarizeJob, type RunSummary } from "../quality/trends.js";
 import { getAgentServices } from "../runners/agent-services.js";
 import { groupAfterJob, verifyAfterJob } from "../findings/verify-service.js";
 import { noteUncheckedFixes, reopenReturned } from "../findings/regression-service.js";
 import { postRunFeedback } from "../code-host/feedback.js";
 import type { CandidateFindingRecord } from "../findings/candidate-finding-store.js";
-import { getTriggerServices } from "./trigger-services.js";
+import { getTriggerServices, REPLACED_BY_NEWER } from "./trigger-services.js";
 import { assertC4tOwnerMayRun } from "../auth/c4t-service.js";
 import { refuseUnlessRunsStart, startSuiteForSchedule } from "../runs/suite-run.js";
 
@@ -101,11 +102,13 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
         inFlight.add(wrapped);
     };
 
-    const notify = (summary: RunSummary) => {
+    const notify = (summary: RunSummary, environment?: string) => {
         const project = p.repo.getProject(summary.projectId);
         if (!project) return;
-        const app = p.repo.getLatestApplicationPublic(summary.projectId);
-        track(alerts.notifyRun(alerts.subject({ id: project.id, name: project.name, url: (app?.url as string | undefined) ?? null }), summary));
+        // "Shop (staging)"; flaky detection is the main run's only, so an environment run raises no "flaky".
+        const url = environment ? findEnvironment(p.db, project.id, environment)?.baseUrl : p.repo.getLatestApplicationPublic(summary.projectId)?.url;
+        const s = environment ? { ...summary, diff: { ...summary.diff, flakyPasses: [] } } : summary;
+        track(alerts.notifyRun(alerts.subject({ id: project.id, name: environment ? `${project.name} (${environment})` : project.name, url: (url as string | undefined) ?? null }), s, environment));
     };
 
     // The channels that chose the notice hear that a fixed bug came back (alerts.ts notifyEvent masks the texts).
@@ -130,7 +133,7 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
             track(getTriggerServices(p, { clock: opts.clock, delivery: opts.delivery }).onJobFinished(job));
             // A fix check that ended before it checked a finding says so on that finding (regression-service.ts).
             if (job.options.fixCheck) track(noteUncheckedFixes(p, job));
-            // Phase 5 V1: the run's new findings are verified in the background (the next job is not held up); never throws into the worker.
+            // Phase 5 V1: the run's new findings get a verification job, kept apart from the project's next run; never throws into the worker.
             // Phase 6 X1: a Fixed finding whose test fails again is reopened first, so the verification that follows checks it again.
             track(
                 (async () => {
@@ -143,14 +146,17 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
                 })(),
             );
             try {
-                // A cancelled job says nothing about the application.
-                if (job.error === "Cancelled") return;
+                // A cancelled job, or a deploy a newer one replaced before it started, says nothing about the application.
+                if (job.error === "Cancelled" || job.error?.startsWith(REPLACED_BY_NEWER)) return;
                 // A browser-compatibility check re-runs already-validated tests on other browsers; it is not a
                 // run of the suite, so it must not count in trends or raise regression alerts.
                 if ((job.options.mode as string | undefined) === "variants") return;
-                // Likewise a run against a named environment: its results are kept per environment, and trends,
-                // flaky detection and regression alerts describe the project's main run only.
-                if ((job.options.mode as string | undefined) === "environment") return;
+                // Likewise a run against a named environment: its results are kept per environment, and trends, flaky detection and
+                // regression alerts describe the project's main run only. A scheduled one still alerts when it fails.
+                if ((job.options.mode as string | undefined) === "environment") {
+                    if (job.options.trigger === "schedule") notify(summarizeJob(p.repo, job, "low"), job.options.environment);
+                    return;
+                }
                 // Building one test from a description adds a test; it is not a run of the suite either.
                 if ((job.options.mode as string | undefined) === "plain") return;
                 // An agent run has its own result (agent-run.ts); it is not a run of the suite.

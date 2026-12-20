@@ -1,23 +1,46 @@
 /**
  * Getting a page to a stable state before it is measured or pictured (RESEARCH.md §5, the Argos wait list): load, a capped network-idle
  * wait, lazy content scrolled in, fonts and images done, no busy region or spinner, SMIL and video paused, carets hidden. A page that does
- * not settle in time is measured anyway with a note, never failed.
+ * not settle in time is measured anyway, never failed.
  */
 import type { Page, Response } from "playwright";
 
 /** Injected before measuring and shooting: no caret blink, no transitions or animations mid-way. */
 const FREEZE_CSS = "*,*::before,*::after{caret-color:transparent!important;transition:none!important;animation-duration:0s!important;animation-delay:0s!important}";
 
-export interface Settled {
-    response: Response | null;
-    /** False: the readiness wait timed out; the page was still measured. */
-    settled: boolean;
+/**
+ * Before an accessibility audit or an AI screen picture: scroll through the page so scroll-revealed and lazy content shows, back to the
+ * top, then freeze transitions and animations, so text is judged as it ends up, not mid-fade. Plain JavaScript: generated scripts carry
+ * this exact text (keep it free of backticks), and settleForCheck compiles it for the engine.
+ */
+export const SETTLE_HELPER_SOURCE = String.raw`async function settleForCheck(page) {
+    await page.evaluate(async (css) => {
+        for (let i = 0, y = 0; i < 20 && y < Math.min(document.documentElement.scrollHeight, 15000); i++, y += window.innerHeight) {
+            window.scrollTo(0, y);
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        window.scrollTo(0, 0);
+        if (!document.getElementById("aitp-rsp-freeze")) {
+            const s = document.createElement("style");
+            s.id = "aitp-rsp-freeze";
+            s.textContent = css;
+            document.head.appendChild(s);
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, ${JSON.stringify(FREEZE_CSS)}).catch(() => undefined);
+}
+`;
+let settle: ((page: Page) => Promise<void>) | undefined;
+export function settleForCheck(page: Page): Promise<void> {
+    settle ??= new Function(`${SETTLE_HELPER_SOURCE}\nreturn settleForCheck;`)() as (page: Page) => Promise<void>;
+    return settle(page);
 }
 
-export async function openSettled(page: Page, url: string, timeoutMs = 30_000): Promise<Settled> {
-    const response = await page.goto(url, { waitUntil: "load", timeout: timeoutMs });
+export async function openSettled(page: Page, url: string): Promise<Response | null> {
+    const response = await page.goto(url, { waitUntil: "load", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined); // long-polling apps never go idle
-    return { response, settled: await stabilise(page) };
+    await stabilise(page);
+    return response;
 }
 
 /** After load or a viewport change: lazy content, readiness, freeze. */

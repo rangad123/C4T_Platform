@@ -92,7 +92,7 @@ export function registerRetentionRoutes(ctx: RouteCtx): void {
             removed: { files: pruned?.n ?? 0, bytes: pruned?.b ?? 0, text: formatBytes(pruned?.b ?? 0) },
             retention: { enabled: eff.enabled, source: eff.source },
             needsSecrets: store().needs(id),
-            // Round 21: whether a backup would carry security assessment data (the page then offers to leave it out for an older platform).
+            // Whether a backup would carry security assessment data (the page then offers to leave it out for an older platform).
             securityData: securityDataCounts(p.db, id) !== undefined,
         };
     });
@@ -150,7 +150,7 @@ export function registerRetentionRoutes(ctx: RouteCtx): void {
             .object({
                 evidence: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
                 maxEvidenceMB: z.coerce.number().int().min(1).max(MAX_EVIDENCE_MB).default(DEFAULT_EVIDENCE_MB),
-                // Round 21: the format of a platform from before round 20 (no security.json), for restoring there. Owner only, like every backup.
+                // The format of an older platform without Security Assessment (no security.json), for restoring there. Owner only, like every backup.
                 withoutSecurity: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
             })
             .parse(req.query ?? {});

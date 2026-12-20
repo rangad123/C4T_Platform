@@ -61,9 +61,11 @@ export function activeStoreFor(projectId: string): ActiveStore {
             });
             return queued;
         }
-        flying = api<Job[]>(`/projects/${projectId}/jobs`)
+        // Only the runs not finished yet: a project's whole history would be read every few seconds while a run goes.
+        flying = api<Job[]>(`/projects/${projectId}/jobs?active=1`)
             .then((list) => {
-                const now = list.find((j) => isActive(j.status));
+                // A findings verification is not a run: it holds no Run back (the server queues the run, repo.ts claimNextJob) and gets no strip.
+                const now = list.find((j) => isActive(j.status) && j.mode !== "verify");
                 // Only a change is announced: the same answer again must not re-draw every page that listens.
                 if (now?.jobId !== job?.jobId || now?.status !== job?.status) {
                     job = now;

@@ -5,9 +5,7 @@
  */
 import { RESULT_LABEL } from "../../engine/manual/cases.js";
 import type { ViewItem } from "../cases/manual-releases.js";
-import type { Block, IssueDraft } from "./content.js";
-
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+import { clip, type Block, type IssueDraft } from "./content.js";
 
 export function buildManualIssueDraft(a: { item: ViewItem; releaseName: string; projectName: string; releaseUrl: string }): IssueDraft {
     const { item } = a;

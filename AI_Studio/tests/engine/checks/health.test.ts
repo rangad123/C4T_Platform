@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
 import { launchChromium } from "../../../src/engine/discovery/browser.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
-import { HEALTH_CHECKS, HEALTH_FAILURE_PREFIX, HEALTH_HELPER_SOURCE, loadHealthRuntime } from "../../../src/engine/health/checks.js";
+import { HEALTH_ADVICE, HEALTH_CHECKS, HEALTH_FAILURE_PREFIX, HEALTH_HELPER_SOURCE, loadHealthRuntime } from "../../../src/engine/health/checks.js";
 import { generateHealthSpecs, healthFinding, parseHealthReason } from "../../../src/engine/health/specs.js";
 import { TestSpecSchema, describeStep, type TestSpec } from "../../../src/engine/spec/schema.js";
 import { assessSeverity } from "../../../src/engine/validation/severity.js";
@@ -242,7 +242,7 @@ describe("real execution", () => {
         expect(healthFinding(spec, { ...r, status: "passed" })).toBeUndefined();
         // no numbered steps reported: fall back to the run's message
         expect(healthFinding(spec, { ...r, steps: [], failedStepIndex: -1, error: `${HEALTH_FAILURE_PREFIX} 1 link on this page is broken (checked 3)\n- [medium] /x returned HTTP 404\n\nCall log` })).toBe(
-            `${HEALTH_FAILURE_PREFIX} 1 link on this page is broken (checked 3)\n- [medium] /x returned HTTP 404\nHow to fix: Fix or remove the listed links so visitors do not land on a missing page.`,
+            `${HEALTH_FAILURE_PREFIX} 1 link on this page is broken (checked 3)\n- [medium] /x returned HTTP 404\nHow to fix: ${HEALTH_ADVICE.noBrokenLinks}`,
         );
     });
 });
@@ -290,6 +290,23 @@ describe("mixed content, noise and live-interpreter parity", () => {
         } finally {
             await secure.close();
             await insecure.close();
+        }
+    }, 60_000);
+
+    it("reports pictures that did not load, on another host and lazy below the fold, but not a tracking pixel", async () => {
+        const rt = loadHealthRuntime();
+        const context = await browser.newContext();
+        try {
+            const page = await context.newPage();
+            const health = rt.installHealthCollector(page, base(PORTS.weak));
+            await page.goto(`${base(PORTS.weak)}/pictures`);
+            const err = await rt.healthAssert(page, health, "noBrokenLinks").then(() => undefined, (e: Error) => e.message);
+            expect(err).toContain(`${HEALTH_FAILURE_PREFIX} 2 images on this page did not load`);
+            expect(err).toContain('- [medium] Image "Shoe 42" (http://127.0.0.1:1/products/shoe-42.jpg) did not load');
+            expect(err).toContain("missing-below-fold.jpg) did not load");
+            expect(err).not.toContain("pixel.gif");
+        } finally {
+            await context.close();
         }
     }, 60_000);
 

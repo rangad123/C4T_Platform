@@ -56,6 +56,18 @@ export async function findingRunFiles(sql: Sql, f: { testId: string | null; firs
     return { run, kept };
 }
 
+/** The browser verification replays a page finding in (verify-service.ts launchChromium): the report's environment names it. */
+export const VERIFY_BROWSER = "Chromium";
+
+/**
+ * The address the finding's own run tested (its last run, else its first): a project run against many addresses (a CI preview per pull
+ * request) has its newest application, not the one that showed the bug. Undefined when the run is unknown.
+ */
+export function findingAppUrl(db: Db, f: { firstJobId: string | null; lastJobId: string | null }): string | undefined {
+    const jobId = f.lastJobId ?? f.firstJobId;
+    return jobId ? db.get<{ url: string }>("SELECT a.url FROM generation_jobs j JOIN applications a ON a.id = j.application_id WHERE j.id = ?", jobId)?.url : undefined;
+}
+
 /** Account name → sign-in name; "main" is the project's own test account. Empty when the accounts cannot be read. */
 export function accountSignIns(repo: Repo, secrets: SecretBox, projectId: string): Map<string, string> {
     const out = new Map<string, string>();

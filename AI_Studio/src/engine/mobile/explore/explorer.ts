@@ -26,8 +26,6 @@ import { permissionAnswerOf, rememberAnswer, type PermissionAnswer } from "../st
 import type { ExploreQualityHooks } from "../quality/explore.js";
 import { exploreMap, type MapExploreOptions } from "./map-explorer.js";
 
-export { PASSWORD_PLACEHOLDER, USERNAME_PLACEHOLDER };
-
 /** The model's answer for one turn. */
 export const TurnReply = z.object({
     action: z.discriminatedUnion("kind", [
@@ -601,5 +599,3 @@ export function describeDone(action: DeviceAction, el: ScreenElement | undefined
             return `Pressed and held “${el ? labelOf(el) : "an item"}”`;
     }
 }
-
-export { looksLikeOrders };

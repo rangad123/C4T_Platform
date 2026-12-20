@@ -33,7 +33,7 @@ const T0 = new Date("2026-03-01T10:00:00.000Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 const win = searchWindow(T0.toISOString(), 60_000);
 const cand = (id: string, over: Partial<Candidate> = {}): Candidate => ({ id, title: `Issue ${id}`, level: "warning", count: 0, firstSeen: at(-3_600_000), lastSeen: at(10_000), ...over });
-const rank = (cs: Candidate[], paths: string[] = [], max?: number) => rankRelated(cs, { window: win, paths: uniquePaths(paths), link: (c) => `https://s.example/${c.id}`, max });
+const rank = (cs: Candidate[], paths: string[] = []) => rankRelated(cs, { window: win, paths: uniquePaths(paths), link: (c) => `https://s.example/${c.id}` });
 
 describe("the time window", () => {
     it("is the run plus two minutes on each side", () => {

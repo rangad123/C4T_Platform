@@ -144,6 +144,7 @@ describe("references in a spec", () => {
         expect(() => resolveSpecRefs(refSpec, undefined)).toThrow("This test refers to 'Cart / Checkout button', which is not in the object repository.");
         expect(() => resolveSpecRefs(refSpec, objects(["Other", "web", checkout]))).toThrow(/not in the object repository/);
         expect(() => resolveSpecRefs(refSpec, objects(["Cart / Checkout button", "mobile", checkout]))).toThrow("This test refers to 'Cart / Checkout button', which is a mobile element; a web test can only use web elements.");
+        expect(() => resolveSpecRefs({ ...refSpec, kind: "api" }, objects(["Cart / Checkout button", "web", checkout]))).toThrow("which is a web element; an API test can only use API elements.");
         expect(tryResolveSpecRefs(refSpec, undefined)).toEqual({ ok: false, error: "This test refers to 'Cart / Checkout button', which is not in the object repository." });
         const two = web([{ action: "click", locator: { ref: "A" } }, { action: "click", locator: { ref: "B" } }]);
         try {

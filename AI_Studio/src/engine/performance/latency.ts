@@ -18,6 +18,7 @@ import { fillPath, queryFor } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { reasonSeverity, stepFinding } from "../check-finding.js";
 
 /** First words of every latency failure; the finding classifier keys on it. */
 export const LATENCY_FAILURE_PREFIX = "API speed check failed:";
@@ -150,31 +151,12 @@ export function generateLatencySpecs(endpoints: ApiEndpointModel[], opts: Latenc
     return out;
 }
 
-function ownMessage(text: string): string | undefined {
-    const at = text.indexOf(LATENCY_FAILURE_PREFIX);
-    if (at < 0) return undefined;
-    const lines = text.slice(at).split("\n");
-    const end = lines.findIndex((l, i) => i > 0 && !l.startsWith("- "));
-    return lines
-        .slice(0, end < 0 ? lines.length : end)
-        .join("\n")
-        .trim();
-}
-
 /** A failed run is a latency finding only when the failing step is the latency check and its error is the check's own message. */
 export function latencyFinding(spec: TestSpec, run: ScriptRun): string | undefined {
-    if (run.status !== "failed") return undefined;
-    const isStep = (s: Step | undefined) => s?.action === "assertResponse" && s.check === "latency";
-    let message: string | undefined;
-    for (const st of run.steps) if (st.status === "failed" && isStep(spec.steps[st.index])) message = ownMessage(st.error ?? "") ?? message;
-    if (!message && run.steps.length === 0 && spec.steps.some(isStep)) message = ownMessage(run.error ?? "");
-    return message ? `${message}\nHow to fix: ${LATENCY_ADVICE}`.slice(0, 2500) : undefined;
+    return stepFinding(spec, run, (s) => s?.action === "assertResponse" && s.check === "latency", LATENCY_FAILURE_PREFIX, () => LATENCY_ADVICE);
 }
 
 /** Worst severity of a latency finding reason (undefined if it is not one). */
 export function parseLatencyReason(reason: string): "high" | "medium" | "low" | undefined {
-    if (!reason.includes(LATENCY_FAILURE_PREFIX)) return undefined;
-    const body = reason.split(/^how to fix:/im)[0] ?? "";
-    for (const s of ["high", "medium", "low"] as const) if (body.includes(`[${s}]`)) return s;
-    return "low";
+    return reasonSeverity(reason, LATENCY_FAILURE_PREFIX);
 }

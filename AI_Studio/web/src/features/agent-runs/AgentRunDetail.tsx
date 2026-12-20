@@ -19,7 +19,7 @@ export function AgentRunDetail({ projectId, runId }: { projectId: string; runId:
     const canWrite = !access || access.includes("ai_studio.tests.write");
     const [busy, setBusy] = useState("");
     const [error, setError] = useState("");
-    // Runners mode (round 52): the run works on the starter's runner, which its job names once it is handed out.
+    // Runners mode: the run works on the starter's runner, which its job names once it is handed out.
     const runners = useExecutionMode() === "runners";
     const jobOf = useFetch<Job>(runners && run.data?.jobId && isActive(run.data) ? `/test-generation/${run.data.jobId}` : null, () => 3000);
     const ranOn = jobOf.data?.ranOn?.kind === "agent" ? jobOf.data.ranOn.name : undefined;

@@ -10,7 +10,6 @@ import type { Platform } from "../../src/platform/bootstrap.js";
 import { DEFAULT_JOB_OPTIONS } from "../../src/platform/repo.js";
 
 export const DAY = 86_400_000;
-const framework = defaultFramework("api");
 
 export interface Seed {
     projectId: string;

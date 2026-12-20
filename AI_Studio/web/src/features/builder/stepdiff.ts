@@ -5,7 +5,7 @@
  * anchors a removed step and an added step of the same kind of action are shown as one "changed" step (what the person edited),
  * and an identical removed/added pair is a "moved" step. Everything else is plainly added or removed.
  */
-import { FIELDS, fieldsFor, type Step } from "./builder.js";
+import { FIELDS, canon, fieldsFor, type Step } from "./builder.js";
 
 export interface Snapshot {
     title: string;
@@ -34,9 +34,6 @@ export interface StepDiff {
     /** True when nothing differs at all. */
     same: boolean;
 }
-
-/** Same value, whatever the order of keys. */
-export const canon = (v: unknown): string => JSON.stringify(v, (_k, val) => (val && typeof val === "object" && !Array.isArray(val) ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => (a < b ? -1 : 1))) : val));
 
 /** Plain names for the parts of a step that differ, using the field labels the editor shows. */
 export function changedFields(from: Step, to: Step): string[] {

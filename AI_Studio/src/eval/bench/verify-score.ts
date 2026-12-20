@@ -12,6 +12,7 @@ import type { FindingConfidence } from "../../engine/explore/finding.js";
 import type { FindingState } from "../../engine/findings/lifecycle.js";
 import type { CandidateFindingStore } from "../../platform/findings/candidate-finding-store.js";
 import type { BenchAppResult, BenchFinding } from "./schema.js";
+import { median } from "./repeat/report.js";
 
 /** The 13 report fields (spec §5.1 item 7). Only `likelyCause` may be "unknown", and then with a reason. */
 export const REPORT_FIELDS = ["title", "severity", "confidence", "area", "environment", "preconditions", "steps", "expected", "actual", "reproductionRate", "evidence", "likelyCause", "nextStep"] as const;
@@ -73,11 +74,6 @@ const UNFINISHED: readonly FindingState[] = ["detected", "candidate", "verificat
 
 const no = (why: string) => ({ measured: false as const, why });
 const rate = (a: number, b: number, empty: string): Rate => (b > 0 ? { value: a / b, n: b } : { value: null, n: 0, note: empty });
-const median = (xs: number[]): number | null => {
-    const s = [...xs].sort((a, b) => a - b);
-    const n = s.length;
-    return n === 0 ? null : n % 2 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2;
-};
 const isApp = (c: string | null) => c === "app_defect";
 /** A seed the harness pinned the finding to, else the one a person labelled it with. */
 const seedsOf = (b: BenchFinding | undefined): string[] => (b ? (b.defects.length ? b.defects : b.label && b.label !== "false_positive" ? [b.label] : []) : []);
@@ -160,7 +156,7 @@ export function verifyScore(trial: BenchAppResult, v: Verification | undefined, 
     if (!withCause.length) V7 = no("No finding has a root cause (C2).");
     else if (!opts.seedLocations?.length) V7 = no("No seed locations were given.");
     else {
-        // A seed may sit on several lines (BS-03, BS-07, BS-08, BS-10, BS-16): a root cause at any of them counts.
+        // A seed may sit on several lines: a root cause at any of them counts.
         const loc = new Map<string, SeedLocation[]>();
         for (const s of opts.seedLocations) loc.set(s.seed, [...(loc.get(s.seed) ?? []), s]);
         const hits = (f: VerifiedFinding, s: SeedLocation) =>

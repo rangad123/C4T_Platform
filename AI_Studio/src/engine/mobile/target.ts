@@ -34,11 +34,11 @@ export const MobileTargetBase = z.object({
     /** Android: runtime permissions granted to the configured package (`pm grant`) before every test, for example android.permission.CAMERA. */
     grantPermissions: z.array(z.string().regex(PERMISSION_NAME, "must be an Android permission such as android.permission.CAMERA")).max(MAX_GRANTED).optional(),
     /**
-     * Android (round 24, RUN): the screen that opens the app, as the last run resolved it on the phone (mobile/device/launcher.ts), for example
+     * Android: the screen that opens the app, as the last run resolved it on the phone (mobile/device/launcher.ts), for example
      * ".authenticator.LaunchActivity". Read-only for people (Settings, Mobile app shows it); every run resolves it again on its own device.
      */
     appActivity: z.string().regex(/^\.?[A-Za-z][A-Za-z0-9_$]*(\.[A-Za-z][A-Za-z0-9_$]*)*$/).max(300).optional(),
-    /** Android (round 24, DEVICE): where phone tests run, how thorough an exploration is, "Already signed in on this phone", the device an exploration used, values to put back. See phone-settings.ts. */
+    /** Android: where phone tests run, how thorough an exploration is, "Already signed in on this phone", the device an exploration used, values to put back. See phone-settings.ts. */
     ...PHONE_SETTINGS_FIELDS,
 });
 

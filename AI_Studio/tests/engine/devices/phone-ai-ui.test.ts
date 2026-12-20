@@ -120,7 +120,6 @@ const PHONE_IDEAS: Array<{ id: string; family: Fam; title: string; goal: string;
     { id: "M-12", family: "lists", title: "Open the first product in the list", goal: "Its details show.", priority: "medium", path: ["Home", "Product list", "Product"] },
 ];
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
-const ID = Object.fromEntries(PHONE_IDEAS.map((i) => [i.title, i.id])) as Record<string, string>;
 
 /** What GET /plans/:jobId answers for a phone app: the same shape as for a website, with the phone's own facts in `phone`. */
 const PHONE_PLAN = (jobId: string, over: Record<string, unknown> = {}) => ({

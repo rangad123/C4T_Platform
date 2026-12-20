@@ -7,6 +7,7 @@
 import { z } from "zod";
 import type { EngineContext } from "../context.js";
 import { maskSecrets } from "../frameworks/plugin.js";
+import { relevant } from "../validation/invariants.js";
 import { numberComparisons, RELATION_MAX_CHARS } from "../validation/relation.js";
 import { dbCheckName } from "./checks.js";
 import { DatabaseCheckRefused, type DatabaseProbe, type DbSchema } from "./probe.js";
@@ -22,7 +23,21 @@ export interface RowRelationReport {
     proposed: number;
     kept: number;
     dropped: Array<{ requirementId: string; table: string; reason: string }>;
+    /** Requirements and tables past the prompt's caps, left out of the proposal. */
+    notShown?: { requirements: number; tables: number };
     error?: string;
+}
+
+const MAX_PROMPT_REQUIREMENTS = 80;
+const MAX_PROMPT_TABLES = 60;
+type Table = DbSchema["tables"][number];
+const tableText = (t: Table) => `${t.name} ${t.columns.join(" ")}`;
+
+/** What the prompt shows, within its caps: the requirements that name the tables' words first, then the tables those requirements name. */
+function shown(input: { requirements: ReadonlyArray<{ id: string; text: string }>; schema: DbSchema }) {
+    const requirements = relevant(input.requirements, (r) => r.text, input.schema.tables.map(tableText), MAX_PROMPT_REQUIREMENTS);
+    const tables = relevant(input.schema.tables, tableText, requirements.map((r) => r.text), MAX_PROMPT_TABLES);
+    return { requirements, tables };
 }
 
 const MARKER = /<<<|>>>/g;
@@ -36,8 +51,8 @@ const SYSTEM = [
 ].join("\n");
 
 /** The tables part of the prompt: names, columns and keys, never a value or a count. */
-export function tablesSection(schema: DbSchema): string {
-    const rows = schema.tables.slice(0, 60).map((t) => {
+function tablesSection(tables: readonly Table[]): string {
+    const rows = tables.map((t) => {
         const keys = [
             ...(t.primaryKey.length ? [`key (${t.primaryKey.join(", ")})`] : []),
             ...t.uniqueKeys.map((u) => `unique (${u.columns.join(", ")})`),
@@ -48,11 +63,11 @@ export function tablesSection(schema: DbSchema): string {
     return ["<<<TABLES", ...rows, "TABLES>>>"].join("\n");
 }
 
-export function rowRelationPrompt(input: { requirements: ReadonlyArray<{ id: string; text: string }>; schema: DbSchema; secrets: readonly string[] }): string {
+export function rowRelationPrompt(input: { requirements: ReadonlyArray<{ id: string; text: string }>; schema: DbSchema; secrets: readonly string[] }, { requirements, tables } = shown(input)): string {
     // Masked before the cut, so a secret across the cut leaves no prefix.
-    const reqs = input.requirements.slice(0, 80).map((r) => `${line(r.id, 80)}: ${line(maskSecrets(r.text, input.secrets))}`);
+    const reqs = requirements.map((r) => `${line(r.id, 80)}: ${line(maskSecrets(r.text, input.secrets))}`);
     // The schema holds plain identifiers only (cleanSchema), so the tables part needs no masking; the requirements might.
-    return `${maskSecrets(["<<<REQUIREMENTS", ...reqs, "REQUIREMENTS>>>"].join("\n"), input.secrets)}\n\n${tablesSection(input.schema)}`;
+    return `${maskSecrets(["<<<REQUIREMENTS", ...reqs, "REQUIREMENTS>>>"].join("\n"), input.secrets)}\n\n${tablesSection(tables)}`;
 }
 
 /** An amount as a requirement writes it: after a currency sign, or with two decimals ($50.00, 50.00, €5). */
@@ -84,9 +99,10 @@ export async function proposeRowRelations(
     input: { requirements: ReadonlyArray<{ id: string; text: string }>; schema: DbSchema; secrets: readonly string[]; probe?: Pick<DatabaseProbe, "check"> },
 ): Promise<{ checks: Array<{ name: string; source: string }>; report: RowRelationReport }> {
     if (!input.requirements.length || !input.schema.tables.length) return { checks: [], report: { proposed: 0, kept: 0, dropped: [] } };
+    const seen = shown(input);
     let proposed: z.infer<typeof ProposalSchema>["relations"];
     try {
-        proposed = (await ctx.llm.object({ system: SYSTEM, prompt: rowRelationPrompt(input), schema: ProposalSchema, purpose: "layers", maxOutputTokens: 2048 })).relations;
+        proposed = (await ctx.llm.object({ system: SYSTEM, prompt: rowRelationPrompt(input, seen), schema: ProposalSchema, purpose: "layers", maxOutputTokens: 2048 })).relations;
     } catch (e) {
         return { checks: [], report: { proposed: 0, kept: 0, dropped: [], error: `The stored-data rule proposal failed: ${maskSecrets(e instanceof Error ? e.message : String(e), input.secrets)}`.slice(0, 300) } };
     }
@@ -120,5 +136,6 @@ export async function proposeRowRelations(
         if (reason) dropped.push({ requirementId: p.requirementId.slice(0, 80), table: p.table.slice(0, 63), reason: reason.slice(0, 300) });
         else checks.push({ name: dbCheckName({ kind: "relation", table: p.table, where: [], expression: p.expression.trim() }), source: p.requirementId });
     }
-    return { checks, report: { proposed: proposed.length, kept: checks.length, dropped } };
+    const notShown = { requirements: input.requirements.length - seen.requirements.length, tables: input.schema.tables.length - seen.tables.length };
+    return { checks, report: { proposed: proposed.length, kept: checks.length, dropped, ...(notShown.requirements || notShown.tables ? { notShown } : {}) } };
 }

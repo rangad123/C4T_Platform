@@ -310,8 +310,8 @@ describe("exploration reuse", () => {
 describe("the switches", () => {
     it("Settings beats the environment, which beats the default (on)", () => {
         expect(envSwitch(undefined)).toBe(true);
-        expect(envSwitch(" off ")).toBe(false);
-        expect(envSwitch("0")).toBe(false);
+        for (const off of ["false", "off", "0", "no", " OFF "]) expect(envSwitch(off)).toBe(false);
+        for (const on of ["true", "on", "1", "", "yes"]) expect(envSwitch(on)).toBe(true);
         expect(withoutAiSetting({}, "deterministicRepair")).toEqual({ enabled: true, source: "default" });
         expect(withoutAiSetting({ LLM_EXPLORATION_REUSE: "false" }, "explorationReuse")).toEqual({ enabled: false, source: "environment" });
         setWithoutAiSource((s) => (s === "explorationReuse" ? true : undefined));

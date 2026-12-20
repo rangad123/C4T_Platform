@@ -5,7 +5,7 @@
  *   POST /api/agent/update                 { agentId } -> { update?: RunnerUpdateOffer }
  *   GET  /api/agent/update/files/:name     one file an offer can name, with its length and (for whole files) x-content-sha256
  *
- * The person's side: POST /api/me/runner/update ("Update now", runners/routes.ts). Round 45 removed the per-project routes.
+ * The person's side: POST /api/me/runner/update ("Update now", runners/routes.ts).
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";

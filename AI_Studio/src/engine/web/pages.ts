@@ -80,6 +80,8 @@ export const UPLOAD_HELPER_SOURCE = SAMPLES_SOURCE + String.raw`/** Test files c
 function testFile(name: string): string | { name: string; mimeType: string; buffer: Buffer } {
     const sample = GENERATED_SAMPLES[/^generated-sample\.([a-z]+)$/.exec(name)?.[1] ?? ""];
     if (sample) return { name, mimeType: sample.mimeType, buffer: Buffer.from(sample.base64, "base64") };
+    // Only files the platform placed in this test's own folder: a name with a folder in it would reach any file on the machine.
+    if (/[\\/]/.test(name)) throw new Error("The test file name \"" + name + "\" must be a plain file name.");
     const placed = testFileJoin(test.info().project.testDir, "__baselines__", "${TEST_FILE_PREFIX}" + name);
     if (!testFileExists(placed)) throw new Error("The test file \"" + name + "\" is not available to this run. Add it under Settings, Test data, Test files, or check its name.");
     // The page sees the file under its own name (not the name it travels under).
@@ -106,13 +108,10 @@ async function uploadTestFile(page: import("@playwright/test").Page, target: imp
     }
     const isFileInput = await target.evaluate((el) => el instanceof HTMLInputElement && el.type === "file").catch(() => false);
     if (isFileInput) return target.setInputFiles(file);
-    const chooser = page.waitForEvent("filechooser");
-    await target.click();
-    await (await chooser).setFiles(file);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), target.click()]);
+    await chooser.setFiles(file);
 }
 `;
-
-export const UPLOAD_IMPORTS = 'import { copyFileSync as testFileCopy, existsSync as testFileExists, mkdirSync as testFileMkdir, readFileSync as testFileRead } from "node:fs";\nimport { join as testFileJoin } from "node:path";\n';
 
 /** Declared at the top of a test that follows popups: the popup an earlier step opened, and the way a step reaches it. */
 export const POPUP_SETUP = `    let popup: typeof page | undefined;

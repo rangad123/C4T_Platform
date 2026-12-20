@@ -113,20 +113,6 @@ describe("retention rules: run rows past their period lose their details (fake c
 });
 
 describe("retention rules: nothing keeps a run's files past expiry", () => {
-    it("the latest run of a test is no longer kept: its only, newest, failing run goes after 7 days", () => {
-        const only = exec(8, false);
-        const files = [art(only, "trace"), art(only, "screenshot")];
-        const p = plan([only], files);
-        expect(p.files).toBe(2);
-        expect(Object.keys(p.protectedFiles).sort()).toEqual(["kind", "no-run"]);
-    });
-
-    it("keepLatestRuns in an old saved policy changes nothing", () => {
-        const runs = [exec(400), exec(300), exec(200), exec(100)];
-        const files = runs.map((r) => art(r, "evidence"));
-        expect(plan(runs, files, { policy: policy({ keepLatestRuns: 50 }) }).files).toBe(4);
-    });
-
     it("never removes approved baselines, whatever their age or run", () => {
         const e = exec(500);
         const p = plan([e], [art(e, "baseline"), art(null, "baseline")]);

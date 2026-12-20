@@ -24,12 +24,14 @@ import type { LlmClient, StructuredCounts, Usage } from "./provider.js";
 import { summariseCalls, type CallSample } from "./health.js";
 import { cacheKeyTag } from "./prompt-cache.js";
 import { answeredSlot, type ModelV3 } from "./resilience.js";
-import { BudgetExceeded, SpendLimitExceeded, budgetTokens, capDetail, capMessage, decideBudget, estimateTokens, monthOf, normalisePurpose, warningMessage, type CapHit, type Caps, type LlmPurpose, type Used, type UsageBilling } from "./usage.js";
+import { BudgetExceeded, SpendLimitExceeded, budgetTokens, capDetail, capPercent, capMessage, decideBudget, estimateTokens, monthOf, normalisePurpose, warningMessage, type CapHit, type Caps, type LlmPurpose, type Used, type UsageBilling } from "./usage.js";
 
 /** What the meter needs from the store (implemented by `platform/ai/usage-store.ts`, replaced by plain objects in unit tests). */
 export interface MeterBackend {
-    /** `cacheReadTokens`/`cacheWriteTokens`: of the input tokens, prompt-cache reads and writes (prompt-cache.ts); missing = none. */
-    /** `repair`: how this call's structured answer was made usable, or that it failed (provider.ts `structured()`); missing = it was fine. */
+    /**
+     * `cacheReadTokens`/`cacheWriteTokens`: of the input tokens, prompt-cache reads and writes (prompt-cache.ts); missing = none.
+     * `repair`: how this call's structured answer was made usable, or that it failed (provider.ts `structured()`); missing = it was fine.
+     */
     addUsage(d: { jobId: string; projectId: string; purpose: string; model: string; at: Date; calls: number; failedCalls: number; inputTokens: number; outputTokens: number; images: number; estimatedCalls: number; cacheReadTokens?: number; cacheWriteTokens?: number; cachedCalls?: number; savedInputTokens?: number; savedOutputTokens?: number; billing?: UsageBilling; repair?: RepairKind; itemsDropped?: number }): void;
     totalsFor(jobId: string, projectId: string, month: string): Used;
     capsFor(projectId: string, billing?: UsageBilling): { caps: Caps; warnPercent: number };
@@ -210,11 +212,11 @@ export class JobMeter {
                     // Tokens arrive through the client's `usage` (the agent adds each step's numbers, after this returns); the call, its time and
                     // its answer's size (for the call summary) are counted here.
                     const answerTokens = Number(out?.usage?.outputTokens?.total ?? 0);
-                    this.leave(token, purpose, { ok: true, images: 0, count: true, estimate: false, ms: this.now().getTime() - t0, sampleOutputTokens: Number.isFinite(answerTokens) ? answerTokens : 0 });
+                    this.leave(token, purpose, { ok: true, images: 0, estimate: false, ms: this.now().getTime() - t0, sampleOutputTokens: Number.isFinite(answerTokens) ? answerTokens : 0 });
                     return out;
                 } catch (e) {
                     this.answered(slot);
-                    this.leave(token, purpose, { ok: false, images: 0, count: true, estimate: false, ms: this.now().getTime() - t0 });
+                    this.leave(token, purpose, { ok: false, images: 0, estimate: false, ms: this.now().getTime() - t0 });
                     throw e;
                 }
             },
@@ -231,11 +233,11 @@ export class JobMeter {
         try {
             const result = await answeredSlot.run(slot, run);
             this.answered(slot);
-            this.leave(token, purpose, { ok: true, images, count: true, estimate: true, incoming, outputEstimate: safe(() => outputEstimate(result)), ms: this.now().getTime() - t0 });
+            this.leave(token, purpose, { ok: true, images, estimate: true, incoming, outputEstimate: safe(() => outputEstimate(result)), ms: this.now().getTime() - t0 });
             return result;
         } catch (e) {
             this.answered(slot);
-            this.leave(token, purpose, { ok: false, images, count: true, estimate: false, ms: this.now().getTime() - t0 });
+            this.leave(token, purpose, { ok: false, images, estimate: false, ms: this.now().getTime() - t0 });
             throw e;
         }
     }
@@ -269,7 +271,7 @@ export class JobMeter {
     private leave(
         token: { overlapped: boolean; startNo: number; incoming: number },
         purpose: LlmPurpose,
-        r: { ok: boolean; images: number; count: boolean; estimate: boolean; incoming?: number; outputEstimate?: number; ms?: number; sampleOutputTokens?: number },
+        r: { ok: boolean; images: number; estimate: boolean; incoming?: number; outputEstimate?: number; ms: number; sampleOutputTokens?: number },
     ): void {
         this.inflight--;
         this.pendingIn -= token.incoming;
@@ -283,9 +285,9 @@ export class JobMeter {
             const outputTokens = estimated ? (r.outputEstimate ?? 0) : delta.outputTokens;
             const repair = repairOf(this.seen, this.client!.usage);
             this.seen = snapshot(this.client!.usage);
-            this.record(purpose, { calls: r.count ? 1 : 0, failedCalls: r.ok ? 0 : 1, inputTokens, outputTokens, images: r.images, estimatedCalls: estimated ? 1 : 0, ...cacheOf(delta), ...repair });
+            this.record(purpose, { calls: 1, failedCalls: r.ok ? 0 : 1, inputTokens, outputTokens, images: r.images, estimatedCalls: estimated ? 1 : 0, ...cacheOf(delta), ...repair });
             // Every call is sampled, the authoring agent's direct model steps included (the middleware times them).
-            if (r.ms !== undefined) this.samples.push({ purpose, ms: r.ms, outputTokens: r.sampleOutputTokens ?? outputTokens, ok: r.ok, ...repair });
+            this.samples.push({ purpose, ms: r.ms, outputTokens: r.sampleOutputTokens ?? outputTokens, ok: r.ok, ...repair });
             this.callsSinceRefresh++;
             // A cap can be reached by this very call: say so now rather than at the next one.
             const d = decideBudget(this.used, this.caps, { warnPercent: this.warnPercent });
@@ -345,7 +347,7 @@ export class JobMeter {
     }
 
     private refuseSpend(s: { usedCents: number; limitCents: number; message: string }): BudgetExceeded {
-        const hit: CapHit = { cap: "month", used: s.usedCents, limit: s.limitCents, percent: s.limitCents === 0 ? 100 : Math.floor((s.usedCents / s.limitCents) * 100) };
+        const hit: CapHit = { cap: "month", used: s.usedCents, limit: s.limitCents, percent: capPercent(s.usedCents, s.limitCents) };
         if (!this.stopped) {
             this.stopped = hit;
             this.guard(() => this.backend.recordStop({ jobId: this.opts.jobId, projectId: this.opts.projectId, cap: SPEND_CAP, used: s.usedCents, limit: s.limitCents, at: this.now().toISOString() }));

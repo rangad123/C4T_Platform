@@ -5,7 +5,7 @@ import type { CheckAdapter, CheckOutcome } from "../../engine/preflight/types.js
 import { agentServiceOf } from "../runners/agent-services.js";
 import { jobOwnerId } from "../runners/agent-store.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
-import { secretBoxOf, type WorkAi } from "../ai/config.js";
+import { secretBoxOf, serverHasKey, type WorkAi } from "../ai/config.js";
 import { IdentityStore } from "../environments/identity-store.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import type { JobRow, Repo } from "../repo.js";
@@ -73,8 +73,13 @@ export function serverChecks(ctx: ServerCheckContext): Record<string, CheckAdapt
             return { status: "fail", reason: "Your runner reported no browser it can use.", remediation: "Restart the runner so it can set up Chromium, or install Google Chrome or Microsoft Edge.", owner: "platform" };
         },
         "ai.provider": async () => {
-            if (ai.blocked) return { status: "fail", reason: ai.blocked, remediation: "Choose an AI key in Settings, AI keys, or ask an admin to assign one.", owner: "user" };
+            // Most refusals already say where to add a key (ai/config.ts NO_AI_KEY): the same advice twice reads as a stutter.
+            if (ai.blocked) return { status: "fail", reason: ai.blocked, ...(ai.blocked.includes("Settings, AI keys") ? {} : { remediation: "Choose an AI key in Settings, AI keys, or ask an admin to assign one." }), owner: "user" };
             const c = ai.configuration;
+            // The server's own key may be missing (open platform, no LLM key in .env): the run's client says so, or the settings do in a dry run.
+            if (!c && (ctx.llm ? ctx.llm.modelName === "unavailable" : !serverHasKey(config))) {
+                return { status: "fail", reason: "This server has no AI key of its own.", remediation: "Add your own key in Settings, AI keys, or add one to the server's .env file and restart it.", owner: "user" };
+            }
             return { status: "pass", detected: c ? `${c.provider}, ${c.model}` : `${config.LLM_PROVIDER} (the server's key)` };
         },
         // The same test as the orchestrator's visionOn.

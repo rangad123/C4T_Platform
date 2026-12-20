@@ -18,7 +18,7 @@ import { findingRunFiles } from "../../../src/platform/findings/report-facts.js"
 import { buildFindingReport, missingFields, plainFailure } from "../../../src/platform/issues/content.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { AGENT_REPORT_VERSION, claim, type AgentReport, type EvidenceRef } from "../../../src/platform/reports/agent-report.js";
-import { artifactsOfRun, assertTraceable, evidenceIndex, findingOfRun } from "../../../src/platform/reports/evidence.js";
+import { artifactsOfRun, assertTraceable, evidenceIndex } from "../../../src/platform/reports/evidence.js";
 
 let dir: string;
 let p: Platform;
@@ -102,13 +102,13 @@ describe("evidence of a run, never another run's", () => {
         expect(refs.every((r) => (r.jobId === runA || r.jobId === null) && (r.agentId === "api" || r.agentId === null))).toBe(true);
     });
 
-    it("a finding is citable, and findingOfRun finds it, only from a run that saw it", async () => {
+    it("a finding is citable, and the store finds it for a run, only from a run that saw it", async () => {
         const store = new CandidateFindingStore(p.sql);
         const f = (await store.upsert({ projectId, jobId: runB, testId, finding: finding("rqb-b") })).finding;
         const ix = await evidenceIndex(p, projectId, "api", [runA]);
         expect(ix.finding(f, "Cart total finding")).toBeUndefined();
-        expect(await findingOfRun(p, projectId, testId, runA)).toBeUndefined();
-        expect((await findingOfRun(p, projectId, testId, runB))?.id).toBe(f.id);
+        expect(await store.ofTests(projectId, [testId], runA)).toEqual([]);
+        expect((await store.ofTests(projectId, [testId], runB))[0]?.id).toBe(f.id);
         const ixB = await evidenceIndex(p, projectId, "security", [runB]);
         expect(ixB.finding(f, "Cart total finding")).toMatchObject({ id: `finding:${f.id}`, jobId: runB, agentId: "security" });
     });

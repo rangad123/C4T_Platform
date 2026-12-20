@@ -17,7 +17,7 @@ const PORT = 5380;
 const BASE = `http://127.0.0.1:${PORT}`;
 const hits: Record<string, number> = {};
 const received: Record<string, string[]> = {};
-const MARKER = '<i data-aitp-probe="1">aitp</i>';
+const MARKER = '<i data-aitp-probe="1" onmouseover="void 0">aitp</i>';
 
 const shell = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title></head><body><h1>Shop</h1>${body}</body></html>`;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

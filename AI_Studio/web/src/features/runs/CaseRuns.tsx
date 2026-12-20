@@ -15,6 +15,7 @@ import { ScheduledBadge } from "../schedules/ScheduledBadge";
 import { RelTime } from "./RunTime";
 import { caseRunLine, caseRunTitle } from "./run-text";
 import { runNumbers, runWorkbookPath, useCaseOutcome } from "./case-runs";
+import { OlderRuns, useRunList } from "./run-list";
 import { useCan } from "../auth/permissions";
 import "./runs.css";
 
@@ -27,7 +28,7 @@ import "./runs.css";
 export function CaseRuns({ id, jobsPath }: { id: string; /** Whose runs to count: the agent's own in the Agent Workspace (W3 review M2); default every run of the project. */ jobsPath?: string }) {
     const project = useFetch<ProjectDetail>(`/projects/${id}`);
     // An agent's runs list adds what each run reused in one line (testing-agents/workspace-routes.ts reuseLine).
-    const jobs = useFetch<Array<Job & { reuseLine?: string | null }>>(jobsPath ?? `/projects/${id}/jobs`, (d) => (d?.some((j) => isActive(j.status)) ? 3000 : null));
+    const jobs = useRunList<Job & { reuseLine?: string | null }>(jobsPath ?? `/projects/${id}/jobs`);
     const anyActive = Boolean(jobs.data?.some((j) => isActive(j.status)));
     const outcome = useCaseOutcome(id, null, (o) => anyActive || Boolean(o?.runs.some((r) => r.status === "running")));
     const live = useProjectStream(id, anyActive, () => {
@@ -41,7 +42,8 @@ export function CaseRuns({ id, jobsPath }: { id: string; /** Whose runs to count
     usePage({ crumbs: [{ label: "Projects", href: routes.home }, { label: name ?? "…", href: routes.project(id) }, { label: "Runs" }], nav: "projects" });
 
     const byId = new Map((jobs.data ?? []).map((j) => [j.jobId, j]));
-    const runs = outcome.data?.runs ?? [];
+    // While older runs are not loaded, the tree's runs from them wait for "Show older runs" too.
+    const runs = (outcome.data?.runs ?? []).filter((r) => !jobs.hasOlder || byId.has(r.jobId) || r.status === "running");
     const numbers = runNumbers(outcome.data);
     const shown = new Set(runs.map((r) => r.jobId));
     const others = (jobs.data ?? []).filter((j) => !shown.has(j.jobId)).length;
@@ -133,6 +135,7 @@ export function CaseRuns({ id, jobsPath }: { id: string; /** Whose runs to count
                         );
                     })
                 )}
+                {!jobs.loading && runs.length > 0 && <OlderRuns list={jobs} />}
                 {!jobs.loading && others > 0 && (
                     <p className="t-meta" data-testid="case-runs-others">
                         {others === 1 ? "1 earlier run is" : `${others} earlier runs are`} not part of the tree, so {others === 1 ? "it is" : "they are"} not listed.

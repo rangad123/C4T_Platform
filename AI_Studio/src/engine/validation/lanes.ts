@@ -3,7 +3,8 @@
  * profile), so their runs never overlap; signed-out tests and other accounts' tests run beside them. Used by validation, the strength
  * check (../mutation/strength.ts, ../mutation/faults.ts) and the browser / condition checks (./variants.ts).
  */
-import type { ScriptRun } from "./runner.js";
+import type { ExecutionBatch, ExecutionEnv, ExecutionOptions, FrameworkAdapter } from "../frameworks/types.js";
+import type { ScriptInput, ScriptRun } from "./runner.js";
 
 /** Placeholders and script variables that sign in: {{credentials.username}} / TEST_USERNAME (the project's account), {{credentials.bob.password}} / TEST_BOB_PASSWORD (a named one). */
 const MAIN_SIGN_IN = /\{\{\s*credentials\.(?:username|password|totp)\s*\}\}|process\.env\.TEST_(?:USERNAME|PASSWORD|TOTP_SECRET)\b/;
@@ -19,9 +20,22 @@ export function textAccountLane(text: string): string | undefined {
     return MAIN_SIGN_IN.test(text) ? "main" : undefined;
 }
 
-/** The account a test signs in as, as a lane key: "main", "role:<name>", or undefined for a test that never signs in. */
-export function testAccountLane(t: { spec: { steps: unknown[] }; custom?: { filename?: string; content: string } }): string | undefined {
-    return textAccountLane(t.custom ? t.custom.content : JSON.stringify(t.spec.steps));
+/**
+ * The account a test signs in as, as a lane key: "main", "role:<name>", or undefined for a test that never signs in. `mainAccount`
+ * false: the run has nothing to sign in as the project's account with (no sign-in, token, header or saved sign-in), so an API call with
+ * the default sign-in goes out signed out and shares no account.
+ */
+export function testAccountLane(t: { spec: { kind?: string; steps: unknown[]; testData?: Record<string, string> }; custom?: { filename?: string; content: string } }, mainAccount = true): string | undefined {
+    const lane = textAccountLane(t.custom ? t.custom.content : JSON.stringify(t.spec.steps));
+    if (lane || t.custom || t.spec.kind !== "api") return lane;
+    // An API call with the default sign-in is made as the project's account, or the one testData.signInAs names (generators/api.ts).
+    // Only a write changes that account's state; reads alone never wait in its lane.
+    const signs = t.spec.steps.some((s) => {
+        const r = s as { action?: string; auth?: string; method?: string };
+        return r.action === "request" && r.auth !== "none" && !/^(GET|HEAD|OPTIONS)$/i.test(r.method ?? "");
+    });
+    if (!signs) return undefined;
+    return t.spec.testData?.signInAs ? roleLane(t.spec.testData.signInAs) : mainAccount ? "main" : undefined;
 }
 
 /** How many items share their lane with another item (0: no lane needs keeping apart). */
@@ -48,19 +62,36 @@ export function laneRounds(lanes: ReadonlyArray<string | undefined>, width: numb
 }
 
 /**
- * Runs a batch whose results come back one per item, in order: as one call when no two items share an account, else one call per
- * round (laneRounds). `onLaned` is told how many items share an account, once, when rounds are used.
+ * Runs a batch of scripts whose results come back one per item, in order: as one call when no two items share an account, else one call
+ * per round (laneRounds). `keepsLanes` (ScriptExecutor.keepsLanes): the machine keeps lanes itself, so the batch goes as one call with
+ * each item marked with its lane (on a runner, one task instead of one per round). `onLaned` is told how many items share an account, once.
  */
-export async function runInLanes<T>(items: T[], lanes: ReadonlyArray<string | undefined>, width: number, run: (batch: T[]) => Promise<ScriptRun[]>, onLaned?: (shared: number) => void): Promise<ScriptRun[]> {
+export async function runInLanes<T extends object>(items: T[], lanes: ReadonlyArray<string | undefined>, width: number, run: (batch: T[]) => Promise<ScriptRun[]>, onLaned?: (shared: number) => void, keepsLanes = false): Promise<ScriptRun[]> {
     const shared = sharedLaneCount(lanes);
     if (!shared) return await run(items);
     onLaned?.(shared);
+    if (keepsLanes) return await run(items.map((x, i) => (lanes[i] === undefined ? x : ({ ...x, lane: lanes[i] } as T))));
     const out: ScriptRun[] = new Array(items.length);
     for (const round of laneRounds(lanes, Math.max(1, width))) {
         const runs = await run(round.map((i) => items[i]!));
         round.forEach((i, k) => (out[i] = runs[k]!));
     }
     return out;
+}
+
+/**
+ * A runner's run of one task (agent/task-child.ts): its scripts that carry one `lane` run in rounds (laneRounds), never at the same time,
+ * with progress counted across the rounds. A run of variants or attempts is never sent laned (its results are not one per script).
+ */
+export async function executeInLanes(adapter: Pick<FrameworkAdapter, "execute">, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
+    if (opts.projects?.length || opts.attempts !== undefined) return await adapter.execute(batch, env, opts);
+    let before = 0;
+    return await runInLanes(batch.scripts, batch.scripts.map((s: ScriptInput) => s.lane), opts.workers, async (scripts) => {
+        const progress = opts.onProgress;
+        const runs = await adapter.execute({ ...batch, scripts }, env, { ...opts, ...(progress ? { onProgress: (p) => progress({ ...p, done: before + p.done, total: p.total + batch.scripts.length - scripts.length }) } : {}) });
+        before += scripts.length;
+        return runs;
+    });
 }
 
 /**

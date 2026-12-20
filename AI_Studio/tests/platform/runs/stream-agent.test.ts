@@ -103,7 +103,8 @@ describe("a real agent run, watched live", () => {
             baseUrl: APP,
             validate: false,
             credentials: { username: "demo@example.com", password: PASSWORD },
-            specs: ["One", "Two", "Three"].map((n) => ({ title: `Check ${n}`, kind: "api", category: "API", steps: [{ action: "request", method: "GET", path: `/${n.toLowerCase()}` }, { action: "assertResponse", check: "status", expected: 200 }] })),
+            // Signed-out calls: tests that sign in as the same account run one round each (validation/lanes.ts), and this run is one task of 3.
+            specs: ["One", "Two", "Three"].map((n) => ({ title: `Check ${n}`, kind: "api", category: "API", steps: [{ action: "request", method: "GET", path: `/${n.toLowerCase()}`, auth: "none" }, { action: "assertResponse", check: "status", expected: 200 }] })),
         });
         expect(imp.status, imp.text).toBe(202);
         const testIds = (imp.body.tests as Array<{ id: string }>).map((t) => t.id);

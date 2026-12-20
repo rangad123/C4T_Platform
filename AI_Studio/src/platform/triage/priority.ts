@@ -120,11 +120,15 @@ function severityOf(f: PriorityFacts) {
 
     let rule: Severity;
     let ruleEvidence: EvidenceRef[] = [];
+    // Where the rule's severity came from, for the priority's first line: the report, the AI's classification, or nothing stated.
+    const byCategory = f.category ? "report" : "ai";
+    let ruleFrom: "report" | "ai" | "none" = "report";
     if (lock || (crash && blocks)) {
         rule = "critical";
         if (filedSecurity) {
             reasons.push(`Critical: ${filedAs} a security defect.`);
             ruleEvidence = [bugRef(f.bugId, "category")];
+            ruleFrom = byCategory;
         } else if (securityFlag) {
             reasons.push("Critical: a security risk is quoted from the report.");
             ruleEvidence = securityFlag.evidence;
@@ -137,6 +141,7 @@ function severityOf(f: PriorityFacts) {
         } else {
             reasons.push("Critical: the app crashes or freezes and this blocks the workflow.");
             ruleEvidence = [bugRef(f.bugId, "category")];
+            ruleFrom = byCategory;
         }
     } else if ((blocks || crash) && f.severity !== "critical") {
         // Raises to High; a bug filed Critical keeps the filed severity below.
@@ -147,11 +152,13 @@ function severityOf(f: PriorityFacts) {
         } else {
             reasons.push(`High: ${filedAs} a crash or freeze.`);
             ruleEvidence = [bugRef(f.bugId, "category")];
+            ruleFrom = byCategory;
         }
     } else if ((category === "ui" || category === "ux") && f.severity !== "high" && f.severity !== "critical") {
         rule = "low";
         reasons.push("Low: a UI or UX defect the reporter did not rate High or Critical.");
         ruleEvidence = [bugRef(f.bugId, "category")];
+        ruleFrom = byCategory;
     } else if (f.severity) {
         rule = f.severity;
         reasons.push(`${SEVERITY_LABEL[rule]}: the severity the bug was filed with.`);
@@ -159,6 +166,7 @@ function severityOf(f: PriorityFacts) {
     } else {
         rule = "medium";
         reasons.push("Medium: the bug states no severity.");
+        ruleFrom = "none";
     }
 
     let severity = rule;
@@ -170,7 +178,7 @@ function severityOf(f: PriorityFacts) {
             reasons.push(`${lowers ? "Lowered" : "Raised"} to ${SEVERITY_LABEL[severity]} by the AI (${ai.confidence}%).`);
         }
     }
-    return { rule, severity, reasons, ruleEvidence, blocks, lock };
+    return { rule, severity, reasons, ruleEvidence, ruleFrom, blocks, lock };
 }
 
 // ─── Assessment ──────────────────────────────────────────────────────────────
@@ -183,9 +191,9 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
 
     add({
         code: "SEVERITY_BASE",
-        sentence: `Severity ${SEVERITY_LABEL[sev.rule]} from the report: ${pts(SEVERITY_BASE[sev.rule])}.`,
+        sentence: `Severity ${SEVERITY_LABEL[sev.rule]} ${{ report: "from the report", ai: "from the AI's classification", none: "as the bug states none" }[sev.ruleFrom]}: ${pts(SEVERITY_BASE[sev.rule])}.`,
         points: SEVERITY_BASE[sev.rule],
-        source: "report",
+        source: sev.ruleFrom === "ai" ? "ai" : "report",
         evidence: sev.ruleEvidence,
     });
 

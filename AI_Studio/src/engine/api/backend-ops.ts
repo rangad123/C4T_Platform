@@ -12,11 +12,10 @@
 import type { Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import { refusesRepeat } from "./stated-source.js";
-import { freshAccountSteps, signUpOf, violations } from "./test-specs.js";
-import { AUTH_PATH, draft, listItemIdPath, okSchemas, pagedList, propsOf, queryFor, req, resourceName, resp, setupFor, slug, trimSlash, writeBody, type Chain } from "./workflows.js";
+import { freshAccountSteps, queryFor, SIGN_UP, violations } from "./test-specs.js";
+import { AUTH_PATH, draft, listItemIdPath, okSchemas, pagedList, propsOf, req, resourceName, resp, setupFor, slug, trimSlash, writeBody, type Chain } from "./workflows.js";
 
 type Schema = Record<string, any>;
-const SIGN_UP = /\/(?:register|sign-?up)(?:\/|$)/i;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_DUPLICATES = 4;
 const MAX_TRANSACTIONS = 6;
@@ -43,15 +42,16 @@ function duplicateChains(endpoints: ApiEndpointModel[], fresh: Step[]): Chain[] 
         const keyParam = ep.spec?.parameters.find((p) => p.location === "header" && /^idempotency-key$/i.test(p.name));
         if (!refusesRepeat(ep) && !keyParam) continue;
         const base = trimSlash(ep.path);
+        // The list is only for the count: payment-style writes with an idempotency key often have none, and keep the same-id check.
         const list = endpoints.find((e) => e.method === "GET" && trimSlash(e.path) === base);
         const item = list && listItemIdPath(okSchemas(list)[0], resourceName(base));
-        const listed = item && listOf(item);
-        if (!list || !listed) continue;
-        const idField = item!.split(".").pop()!;
+        const listed = item ? listOf(item) : undefined;
+        const idField = item ? item.split(".").pop()! : "id";
         const idPath = okSchemas(ep).map((s) => (propsOf(s)[idField] ? idField : undefined)).find(Boolean);
+        const counted = Boolean(listed) && !pagedList(list!);
+        if (!refusesRepeat(ep) && !idPath && !counted) continue;
         const { before, body } = writeBody(ep, endpoints);
         const headers = keyParam ? { [keyParam.name]: "c6-{{unique}}" } : undefined;
-        const counted = !pagedList(list);
         const write = (description: string, extract?: Record<string, string>) => req("POST", base, { query: queryFor(ep), ...(headers ? { headers } : {}), ...(body !== undefined ? { body } : {}), ...(extract ? { extract } : {}) }, description);
         const again: Step[] = refusesRepeat(ep)
             ? [resp("status", 409, undefined, "The repeat is refused with the documented HTTP 409")]
@@ -60,25 +60,25 @@ function duplicateChains(endpoints: ApiEndpointModel[], fresh: Step[]): Chain[] 
             name: `duplicate_${slug(base)}`,
             mutating: true,
             spec: draft(
-                [ep, list],
+                list ? [ep, list] : [ep],
                 `Backend: the same write twice makes one record (POST ${ep.path})`,
-                `Sends the identical POST ${ep.path} twice; the second is ${refusesRepeat(ep) ? "refused as documented (409)" : "answered with the same id (idempotency key)"}${counted ? `, and GET ${list.path} holds one record more, not two` : ""}.`,
+                `Sends the identical POST ${ep.path} twice; the second is ${refusesRepeat(ep) ? "refused as documented (409)" : "answered with the same id (idempotency key)"}${counted ? `, and GET ${list!.path} holds one record more, not two` : ""}.`,
                 "high",
                 ["Mutating API tests are allowed — this test creates data"],
                 [
                     ...fresh,
                     ...setupFor(ep, endpoints),
                     ...before,
-                    ...(counted ? [req("GET", base, { query: queryFor(list), extract: { listBefore: listed.extract } }, `Read GET ${list.path} before`), resp("statusClass", "2xx", undefined, "The list is readable")] : []),
+                    ...(counted ? [req("GET", base, { query: queryFor(list!), extract: { listBefore: listed!.extract } }, `Read GET ${list!.path} before`), resp("statusClass", "2xx", undefined, "The list is readable")] : []),
                     write("Send the write", idPath ? { firstId: idPath } : undefined),
                     resp("statusClass", "2xx", undefined, "The first one is accepted"),
                     write("Send the identical write again"),
                     ...again,
                     ...(counted
                         ? [
-                              req("GET", base, { query: queryFor(list) }, `Read GET ${list.path} after`),
+                              req("GET", base, { query: queryFor(list!) }, `Read GET ${list!.path} after`),
                               resp("statusClass", "2xx", undefined, "The list is readable"),
-                              relation(`count(${listed.expr}) == count($listBefore) + 1`, "Exactly one record was added"),
+                              relation(`count(${listed!.expr}) == count($listBefore) + 1`, "Exactly one record was added"),
                           ]
                         : []),
                 ],
@@ -152,6 +152,6 @@ function transactionChains(endpoints: ApiEndpointModel[], fresh: Step[]): Chain[
 
 /** C6 chains: duplicates, then transactions; each runs on a fresh account where the application has a sign-up. */
 export function backendOpsChains(endpoints: ApiEndpointModel[]): Chain[] {
-    const fresh = signUpOf(endpoints) ? freshAccountSteps(endpoints) : [];
+    const fresh = freshAccountSteps(endpoints);
     return [...duplicateChains(endpoints, fresh), ...transactionChains(endpoints, fresh)];
 }

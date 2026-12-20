@@ -40,7 +40,6 @@ const cases: Array<[FindingClass, FindingView]> = [
     ["automation", view([fail({ stepFault: "The test needs fixing, not your application: Step 4 could not use its element." }), fail({ stepFault: "The test needs fixing…" })])],
     ["network", view([fail({ error: "page.goto: net::ERR_NAME_NOT_RESOLVED at http://shop.test/" }), fail({ error: "net::ERR_NAME_NOT_RESOLVED" }), pass])],
     ["infrastructure", view([{ outcome: "error", error: "The runner went away" }, { outcome: "error", error: "browser has been closed" }])],
-    ["infrastructure", view([fail({ requests: [{ method: "GET", path: "/fonts.css", status: 503, own: false }] }), fail({ requests: [{ method: "GET", path: "/fonts.css", status: 503, own: false }] })])],
     ["environment", view([fail({ environment: "Could not sign in with the project's test account" }), fail({ error: "Error: could not sign in: the account was refused" })])],
     ["flaky", view([fail(), pass, pass])],
 ];
@@ -114,6 +113,38 @@ describe("classify", () => {
             expect(c.candidates.length).toBeGreaterThanOrEqual(2);
         }
         expect(classify(view([fail(), pass, pass], { layer: "concurrency" })).candidates).toEqual(["app_defect", "flaky"]);
+    });
+});
+
+describe("the cause is read from Playwright's own words and the application's answers (quality round 3, verify-r3-1, 2, 3, 5)", () => {
+    const shows = (received: string, expected = "Done") =>
+        fail({ check: "exactText", target: "status", value: expected, error: `Error: expect(locator).toHaveText(expected) failed\n\nLocator: getByTestId('status')\nExpected string: "${expected}"\nReceived string: "${received}"` });
+    it("a third party's 5xx on the step does not make a reproduced failure the infrastructure's", () => {
+        const a = fail({ requests: [{ method: "GET", path: "/collect", status: 503, own: false }] });
+        expect(classify(view([a, a, a])).class).toBe("app_defect");
+    });
+    it("the page's own text about certificates, SSL, DNS, setup or sign-in is the application's answer", () => {
+        for (const received of ["Certificate pending", "SSL setup failed for your domain", "DNS records not verified", "Payment gateway is not configured", "Could not sign in. Please try again."]) {
+            const c = classify(view([shows(received), shows(received), shows(received)]));
+            expect(c.class, received).toBe("app_defect");
+        }
+        const issued = shows("Pending", "Certificate issued");
+        expect(classify(view([issued, issued, issued])).class).toBe("app_defect");
+        // Playwright's own first line still says what went wrong with the network.
+        const dns = fail({ error: "page.goto: net::ERR_NAME_NOT_RESOLVED at http://shop.test/\nCall log:\n  - navigating to \"http://shop.test/\"" });
+        expect(classify(view([dns, dns, dns])).class).toBe("network");
+    });
+    it("a step fault after the application's own 5xx is the application's", () => {
+        const a = fail({ stepFault: "The test needs fixing, not your application: Step 4 could not use its element.", requests: [{ method: "GET", path: "/products/1", status: 500, own: true }] });
+        expect(classify(view([a, a, a])).class).toBe("app_defect");
+    });
+    it("the application's rate limit (HTTP 429) is not the bug, unless the check expects the 429", () => {
+        const limited = fail({ check: "status", value: "2xx", requests: [{ method: "GET", path: "/api/products", status: 429, own: true }] });
+        const c = classify(view([limited, limited, limited]));
+        expect(c.class).toBe("network");
+        expect(c.reason).toMatch(/limiting the test's requests \(HTTP 429\)/);
+        const expects = fail({ check: "status", value: "429", requests: [{ method: "GET", path: "/api/login", status: 429, own: true }] });
+        expect(classify(view([expects, expects, expects])).class).toBe("app_defect");
     });
 });
 

@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import { StoredStepSchema, type Step } from "../spec/schema.js";
-import { nameKey, nameProblem, normalizeName } from "../locators/model.js";
+import { clean, nameKey, nameProblem, normalizeName } from "../locators/model.js";
 import { isMissingValue, isUnknownKind } from "../zod-issue.js";
 
 export { nameKey, normalizeName };
@@ -22,7 +22,7 @@ export const MAX_BLOCK_PARAMS = 10;
 export const MAX_BLOCK_BYTES = 20_000;
 /** How deep reusable steps may use each other: a test uses A, A uses B, B uses C is the deepest allowed. */
 export const MAX_BLOCK_DEPTH = 3;
-/** A test never grows past this many steps once blocks are expanded (the same number as the step editor's cap). */
+/** A test never grows past this many steps once blocks are expanded (also the step editor's cap). */
 export const MAX_EXPANDED_STEPS = 100;
 export const MAX_ARG_LENGTH = 500;
 /**
@@ -82,11 +82,6 @@ export interface CheckedBlock {
     steps: Step[];
 }
 
-const clean = (s: string | undefined, max: number): string | undefined => {
-    const t = (s ?? "").trim();
-    return t === "" ? undefined : t.slice(0, max);
-};
-
 /** Plain-language form of the first zod problem. */
 function firstIssue(e: z.ZodError): string {
     const i = e.issues[0]!;
@@ -127,11 +122,4 @@ export function checkBlockInput(input: unknown): { ok: true; block: CheckedBlock
     if (size > MAX_BLOCK_BYTES) return { ok: false, error: `These steps are too large (${Math.ceil(size / 1000)} KB). A block can hold at most ${MAX_BLOCK_BYTES / 1000} KB of steps.` };
     const desc = clean(description, DESCRIPTION_MAX);
     return { ok: true, block: { name, ...(desc ? { description: desc } : {}), kind, params: cleanParams, steps } };
-}
-
-/** Names this block's steps use directly (each once, in order). */
-export function blockUses(steps: readonly Step[]): string[] {
-    const out: string[] = [];
-    for (const s of steps) if (s.action === "useBlock" && !out.includes(s.block)) out.push(s.block);
-    return out;
 }

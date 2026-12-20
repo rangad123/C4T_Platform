@@ -2,7 +2,7 @@
 import { claim, type Author, type Claim, type ClaimKind, type EvidenceRef } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 
-export const counted = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+export { counted } from "../writing.js";
 
 /** The ids of the refs that exist (a helper answers undefined for evidence outside the report's runs, or pruned). */
 export const ids = (...refs: Array<EvidenceRef | undefined | Array<EvidenceRef | undefined>>): string[] => [
@@ -58,7 +58,10 @@ export function firstLine(text: string | null | undefined, max = 200): string {
 }
 
 export { endpointIn } from "../../agent-outcomes/api.js";
-/** The address a title names in its closing parentheses: "(GET /api/x)" or "(/orders/1)". */
-export const addressIn = (title: string): string | undefined => /\(((?:[A-Z]+ )?\/[^\s)]*)\)\s*$/.exec(title)?.[1];
+/** The address a title names in its closing parentheses ("(GET /api/x)", "(/orders/1)"), or the call it ends with ("cannot call GET /api/x"). */
+export const addressIn = (title: string): string | undefined => {
+    const m = /\(((?:[A-Z]+ )?\/[^\s)]*)\)\s*$|\b([A-Z]{3,7} \/\S*)\s*$/.exec(title);
+    return m?.[1] ?? m?.[2];
+};
 
 export const pct = (n: number, of: number) => (of ? Math.round((100 * n) / of) : 0);

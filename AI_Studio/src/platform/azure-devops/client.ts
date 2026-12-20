@@ -8,7 +8,6 @@
 import { AdoError, type AdoApi, type AdoPatchOp, type AdoTarget, type AdoWorkItem } from "./types.js";
 
 export interface AdoClientOptions {
-    fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     maxAttempts?: number;
     timeoutMs?: number;
@@ -66,7 +65,6 @@ async function errorCode(res: Response): Promise<string> {
 const isRevMismatch = (code: string) => /RevisionMismatch|TestPatchOperationFailed|^TF26071$/.test(code);
 
 export function createAdoRest(target: AdoTarget, opts: AdoClientOptions = {}): AdoRest {
-    const doFetch = opts.fetch ?? fetch;
     const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const maxAttempts = opts.maxAttempts ?? 5;
     const timeoutMs = opts.timeoutMs ?? 30_000;
@@ -81,7 +79,7 @@ export function createAdoRest(target: AdoTarget, opts: AdoClientOptions = {}): A
         for (let attempt = 1; ; attempt++) {
             let res: Response;
             try {
-                res = await doFetch(url, {
+                res = await fetch(url, {
                     method,
                     headers: {
                         authorization: auth,

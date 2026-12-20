@@ -107,8 +107,6 @@ async function installOverlayHandlers(page: import("@playwright/test").Page): Pr
 
 // ── dialogs ────────────────────────────────────────────────────────────
 
-export type DialogStep = { response: "accept" | "dismiss"; promptText?: string; message?: string };
-
 /** The dialog check after the step that should open it: an error message, or undefined when the dialog appeared and says what it should. */
 export function dialogProblem(message: string | undefined, expected: string | undefined): string | undefined {
     if (message === undefined) return "No dialog appeared. The step before this one prepares an answer for a dialog this step should open.";
@@ -143,9 +141,7 @@ export async function downloadProblem(download: Download, expected: string | und
 
 export const DOWNLOAD_HELPER_SOURCE = String.raw`/** A download step: click, wait for the file, check its name and that it is not empty. */
 async function downloadChecked(page: import("@playwright/test").Page, target: import("@playwright/test").Locator, expected: string): Promise<void> {
-    const started = page.waitForEvent("download");
-    await target.click();
-    const download = await started;
+    const [download] = await Promise.all([page.waitForEvent("download"), target.click()]);
     const name = download.suggestedFilename();
     if (expected && !name.toLowerCase().includes(expected.toLowerCase())) throw new Error("The download is named \"" + name + "\", not like \"" + expected + "\"");
     for await (const chunk of await download.createReadStream()) if (chunk.length) return;

@@ -3,9 +3,9 @@
  *
  * In this mode the server never runs test code and never opens a browser for a run:
  *  - every project routes to runners, whatever its stored setting says (agent-store.ts `getRunner`); the stored setting is kept as it is;
- *  - an exploration runs on the runner of the person who started it, the AI staying on the server (round 51, explore-task.ts); one a schedule
+ *  - an exploration runs on the runner of the person who started it, the AI staying on the server (explore-task.ts); one a schedule
  *    or a deploy trigger starts goes to its creator's runner, and so do a test described in words, an agent run and an exploration of a
- *    phone app (on the phone attached to that runner) (round 52);
+ *    phone app (on the phone attached to that runner);
  *  - a security assessment runs as a whole on its starter's runner, its checks leaving from there (src/security/assessment/on-runner.ts);
  *  - a dispatch worker in the API process takes only the jobs a runner can do and looks after several at once (worker.ts);
  *  - as the last line, the server's own browser launches and its local script runs throw, so a path that was missed fails loudly
@@ -26,9 +26,9 @@ import type { JobMode, JobOptions } from "../repo.js";
 export const runnersOnly = (config: Pick<Config, "EXECUTION_MODE">): boolean => config.EXECUTION_MODE === "runners";
 
 /**
- * Jobs a runner can do: the ones that only run existing tests (their scripts go to a runner), and from round 51 an exploration ("generate"),
- * which goes to the starter's runner as a whole (explore-task.ts); from round 52 a test described in words ("plain") and an agent run ("agent"),
- * the same way; from Phase 5 a verification of a finished run's findings ("verify"). Nothing in them needs this server's browser.
+ * Jobs a runner can do: the ones that only run existing tests (their scripts go to a runner), an exploration ("generate"),
+ * which goes to the starter's runner as a whole (explore-task.ts), a test described in words ("plain") and an agent run ("agent"),
+ * the same way, and a verification of a finished run's findings ("verify"). Nothing in them needs this server's browser.
  */
 export const RUNNER_JOB_MODES: readonly JobMode[] = ["validate", "variants", "environment", "generate", "plain", "agent", "verify"];
 
@@ -36,12 +36,12 @@ export const RUNNER_JOB_MODES: readonly JobMode[] = ["validate", "variants", "en
 export const dispatching = new Set<object>();
 export const dispatchAlive = (db: object): boolean => dispatching.has(db);
 
-/** A job of a kind no runner does (none is left since round 52; kept for a kind added later). */
+/** A job of a kind no runner does (none today; kept for a kind added later). */
 export const SERVER_WORK_MESSAGE = "This kind of job is not available here: it would need a browser on the server, and this platform runs tests only on runners.";
 /** The dispatch worker is not alive (it starts with the API process): a run started now would wait and never start. */
 export const DISPATCH_DOWN_MESSAGE = "Runs cannot start right now: the part of this platform that hands runs to runners is not running. Try again in a minute. If it stays like this, tell the platform's administrator.";
 /** No runner this project may use is online (the job gate's answer in this mode). */
-/** Round 45: one runner per person, set up in Settings, used for every run of theirs. Where the refusals below send people. */
+/** One runner per person, set up in Settings, used for every run of theirs. Where the refusals below send people. */
 export const RUNNER_SETTINGS_LINK = "#/settings#runner";
 export const RUNNER_NOT_SET_UP = "Set up your runner in Settings to run tests.";
 export const RUNNER_OFFLINE = "Your runner is offline. Start it on your computer, then try again.";
@@ -64,7 +64,7 @@ export const PLATFORM_SETTING_REFUSED = "Tests run only on runners on this platf
 export const SIGN_IN_BROWSER_REFUSED = "Checking or saving a sign-in in a browser is not available here: it would open a browser on the server, and this platform runs tests only on runners. The saved sign-in goes to the runner with the tests, and a test that finds it expired says so.";
 /** A recording or a phone session asked for on the server. */
 export const ON_SERVER_REFUSED = (what: "Recording" | "A phone session") => `${what} on the server is not available here: this platform runs tests only on runners. Use your runner instead.`;
-/** Round 52: the external scanner tools (ZAP, nuclei...) run on the platform's computer, so an assessment on a runner leaves them out and says so. */
+/** The external scanner tools (ZAP, nuclei...) run on the platform's computer, so an assessment on a runner leaves them out and says so. */
 export const SCANNERS_NOT_ON_RUNNER = "The external security scanners were not run: they run on the platform's computer, and this assessment ran on your runner, so nothing was sent from the platform.";
 /** What the last-line guard throws: a path that should have gone to a runner tried to run here. */
 export const SERVER_RUN_REFUSED = "This server does not run tests or open browsers (EXECUTION_MODE=runners): this work should have gone to a runner. Nothing was run here.";
@@ -74,11 +74,11 @@ export function assertRunsOnRunner(config: Pick<Config, "EXECUTION_MODE">, optio
     if (!runnersOnly(config)) return;
     const mode = options.mode ?? "generate";
     if (!RUNNER_JOB_MODES.includes(mode)) throw new HttpError(409, SERVER_WORK_MESSAGE, { cannotRunHere: true, executionMode: "runners" });
-    // An exploration goes to its starter's runner (round 51), or a schedule's or deploy trigger's creator's (round 52), and so does one of a phone app.
+    // An exploration goes to its starter's runner, or a schedule's or deploy trigger's creator's, and so does one of a phone app.
 }
 
 /**
- * Round 52: an exploration of a phone app runs on a runner that knows the "mobile" mode. Checked when the owner's runner is online (no runner, or
+ * An exploration of a phone app runs on a runner that knows the "mobile" mode. Checked when the owner's runner is online (no runner, or
  * an offline one, is the job gate's refusal, with its own words); whether that runner has a phone is the job gate's adapter check (taqwright).
  */
 export function assertPhoneExploreRunner(agents: Pick<AgentService, "ownRunner">, ownerId: string | null, projectId: string, options: Pick<JobOptions, "mode" | "targets" | "fromPlan">): void {

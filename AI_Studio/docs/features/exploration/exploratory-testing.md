@@ -12,9 +12,9 @@ expected, **candidate findings** for a person to review. A candidate finding is 
 ## When it runs
 
 - Only for websites tested by the AI agent, as part of **Explore my app**. There is no separate button, wizard or tab.
-- Only when the application has been analysed at least once. Without an analysis the exploration runs as before, and its activity says:
-  "Exploring by objectives needs an analysed model of the application, and there is none yet, so this exploration ran without
-  objectives."
+- Also on a project's first run, before the application has been analysed: the objectives then come from what this run explored
+  (see below). If they cannot be made, the activity says "Exploring by objectives was skipped: the objectives could not be made from
+  what this run explored (…)" and the rest of the run goes on.
 - On every exploration level (Thorough, Deep, Everything) of an agent project, while the project's **Explore by objectives** switch is
   on. It sits in Settings → General, beside "How much to explore", and is on for every agent project until an owner turns it off
   (a project that never saved it counts as on). Exploring by objectives takes longer and uses more AI. Only people who may change the
@@ -23,16 +23,21 @@ expected, **candidate findings** for a person to review. A candidate finding is 
   too old to explore by objectives and needs downloading again.
 - It runs after the planned tests are written, in the same job, on the starter's own runner and with the starter's AI key, like the
   rest of the exploration ([explore-on-runner.md](../runners/explore-on-runner.md)).
+- In a project with chosen testing agents, only the Test Case Generation agent's run explores by objectives: after its plan, in the
+  same run, with the plan's ideas left as test cases and nothing else made or run. The run's page shows what the objectives found and
+  how the session went. With the switch off, the run stops at its plan. The other agents' runs never explore by objectives.
 
 ## Where objectives come from
 
 Objectives are worked out without AI, from the latest analysis. The same analysis always gives the same objectives, and an objective
-found twice is kept once.
+found twice is kept once. On a project's first run there is no saved analysis yet (it is saved after the run), so the objectives are
+made the same way from this run's own exploration: its pages' forms give form-field objectives, and the journeys it found are pages to
+explore only, since no source states them. No document is read for them.
 
 | Kind | One for each | Expected result taken from |
 |---|---|---|
 | Rule | rule that a source states or a person confirmed, and whose expected result says something checkable | the rule's own expected result |
-| Workflow | workflow that a source states or a person confirmed | the workflow's stated outcome, or else "every step completes" |
+| Workflow | workflow that a source states or a person confirmed (an API document's request chains run as API tests instead) | each stated outcome as its own expected result (a stated rule linked to the workflow gives one), or else "every step completes" |
 | Form field | form field whose page declares a limit (required, a typed value such as an email, a minimum or maximum, a length, a pattern, a list of options) | the field's declared limits |
 | State change | change of state (for example an order going from "placed" to "shipped") that a source states | the stated change |
 | Coverage gap | change of state that the application showed, or the AI guessed, but no source states | nothing: no check is run |
@@ -69,9 +74,9 @@ agent gets fixed instructions for it, and the objective's expected result, wrapp
 | Boundary input | type values at and one step past each declared limit, and submit | form fields | yes |
 | Double submit | click the final submit twice in a row | workflows | yes |
 | Repeat | do the same steps again with the same values | workflows, state changes | yes |
-| Direct address | open a later step's page by its address before doing the earlier steps | workflows, state changes | no |
-| Back (by address) | open the previous page's address again, then carry on | workflows | no |
-| Refresh | reload the current page by opening its address again, then carry on | workflows | no |
+| Direct address | open a later step's page by its address before doing the earlier steps | workflows, state changes | on a workflow |
+| Back | press the browser's Back button after a step has moved to a new page, then carry on | workflows | submits forms |
+| Refresh | reload the current page by opening its address again, then carry on | workflows | submits forms |
 | Cancel | stop at a stated step with Cancel, Close, Discard or Escape | workflows | yes |
 
 The values for form fields are worked out from the field's limits with the browser's own rules: empty, an invalid format (an email,
@@ -81,7 +86,8 @@ are typed in. A pattern that could make the check hang is ignored, and no value 
 
 After a pursuit, the platform checks the recorded steps to see whether the operator was really applied (for example, two clicks on the
 same control in a row for a double submit). It knows where the page was after each step, so a click that moved the page counts for
-refresh and back like an opened address. Cancel counts only as the last action, after an earlier step of the workflow (closing a banner
+refresh like an opened address. Back counts only as the browser's Back button (a "Go back" step) after the page has moved; opening
+the previous page's address again does not count. Cancel counts only as the last action, after an earlier step of the workflow (closing a banner
 on the way does not count). If the operator was not applied, no test is saved for it, the activity says so, and the pursuit is not
 finished. A test that found a defect is kept even then (its failing check is a stated result, and a bug found before the operator's
 step is still a bug), except for invalid and boundary input: their expected results are about the listed values, so a failing check
@@ -100,15 +106,30 @@ An operator that does not run is listed with its reason, never left out silently
     does not allow this operator (EXPLORE_DATA_OPERATORS)". The setting is meant for the benchmark and test applications; a
     production platform does not set it.
 
-  Both are off by default. With the project's switch off, only direct address, back and refresh run: rules and form fields get no
-  pursuit. Every skipped operator is listed under "not run" in the coverage record, and an objective none of whose operators ran shows
+  - a workflow's steps submit its forms, so with the project's switch off none of its operators run, back, refresh and direct
+    address included.
+
+  Both are off by default. With the project's switch off, only a state change's direct address runs: rules, workflows and form
+  fields get no pursuit. Every skipped operator is listed under "not run" in the coverage record, and an objective none of whose operators ran shows
   the same reason.
-- **"needs a second account"**: an objective about another user's data (for example "can a customer see someone else's order?") needs
-  two accounts, which is a later phase.
+- **"needs a second account: the project has fewer than two test accounts"**: an objective about another user's data or a hand-off
+  between people (for example "can a customer see someone else's order?", or "the employee submits, the manager approves") needs a
+  test that signs in as two accounts. With two test accounts or more (counting the project's own sign-in), it runs: the test writer is
+  told which accounts there are and switches between them partway with the step **Continue as the test account "manager"**, which
+  clears the browser's session and signs that account in (from its saved sign-in when it has one). A workflow whose source names the
+  people who take part tells the writer who does what. The project's own sign-in is offered as the account "main" (a test account
+  cannot take that name), so the own sign-in plus one test account is enough, and the writer can switch back to it (**Continue as the
+  test account "main"**).
 - **"no page for a later step"**: direct address needs a workflow step on a different page than the first one.
 - **"no input classes"**: no value of the field fits the operator.
-- Going back with the browser's own back button is not tested; "Back (by address)" opens the page's address instead. The coverage
-  record notes this once for the session.
+
+## Language and time zone
+
+A project's first exploration records the language and time zone its browser used and saves them with the project. Every later
+exploration, and every run of the project's tests on any computer (a runner, a schedule, "Check the fix"), uses the same ones, so a date,
+time, price or number shows the same way it did when the test was written (`src/engine/validation/runner.ts`, `RunEnv.browserLocale`). The
+"Another language and time zone" condition still runs in its own. A runner program that does not know this setting runs in its own computer's, and so do
+the browsers of a recording, a test built from a sentence and an agent's run (known limit).
 
 ## Limits on a session
 
@@ -119,7 +140,8 @@ a control the page renames with other words or moves on every click, and the few
 a control's name ("Buy now — 3 in cart", "Pay $12.50") does not make it a new control.
 Each action is counted before it is done, and a request the application receives because of one is behind a counted action, the
 page's first load included. A request that changes data (POST, PUT, PATCH, DELETE) is counted for the whole pursuit by its method and
-address: once one has been sent twice, an action that would send it again is refused before it runs. The run's own sign-in form may
+address, per page the action ran on: once the same control or form on one page has sent it twice, sending it a third time from that
+page is refused before it runs. The same button on another page (Add to cart on a third product page) is counted on its own. The run's own sign-in form may
 be submitted again on every pass. Requests the page sends on its own, such as a timer that polls the server, are the application's,
 not the explorer's, so they are not counted and no limit stops them. [Known limits](#known-limits) lists what a page can do to get
 past the request count.
@@ -132,8 +154,8 @@ past the request count.
 
 The objectives limit is on objectives: every pursuit of the objectives inside it is run (an objective with five operators is five
 pursuits), until the session's actions, AI calls, tokens or time run out. AI tokens are limited to 7.5, 15 or 30 million for the
-session. Each pursuit also has its own limits: the level's step limit for writing a test (30, 40 or 50 steps), 10 minutes, and 25,000
-tokens a step (750,000, 1 million or 1.25 million). A pursuit that reaches its own limit before its test is finished is listed as not
+session. Each pursuit also has its own limits: the level's step limit for writing a test (45, 50 or 60 steps), 10 minutes, and 25,000
+tokens a step (1.125 million, 1.25 million or 1.5 million). A pursuit that reaches its own limit before its test is finished is listed as not
 finished, saying the steps done so far were not saved. Objectives beyond the session's limit are counted and listed as not reached.
 
 The session also avoids going round in circles:
@@ -254,9 +276,11 @@ The job also keeps the session's limits, each objective with its priority, the s
   objectives.
 - Objectives are only as good as the analysis: a requirement nobody wrote down, or a rule waiting for a person, gives no objective.
   Confirming rules and workflows on the Requirements tab adds them.
-- With the project's "Include API tests that change data" off (the default), nothing that submits a form is tried: no rule or workflow as stated, no invalid or boundary
-  values, no double submits, repeats or cancels.
-- The browser's back button is not tested.
+- With the project's "Include API tests that change data" off (the default), nothing that submits a form is tried: no rule as stated, no
+  workflow at all, no invalid or boundary values, no double submits, repeats or cancels.
+- A pursuit is written as a newly registered account when the project allows it. When that account cannot finish it (a rule about a
+  shipped order, which a new account never has), it is written once more on the shared test account, and the activity says it was
+  not checked on clean state.
 - Exploration only finds candidates. Confirming them (clean replays after the run) is bug verification's job
   ([bug-verification.md](../runs/bug-verification.md)); the same finding in a later run is the same record by its fingerprint (above).
 - Exploring by objectives uses AI calls on the starter's key, within the AI budgets that apply to every exploration
@@ -275,7 +299,8 @@ they are a small bias. The action, step and time limits above still hold in ever
 - a GraphQL endpoint whose operation name changes on every click;
 - an address whose changing part is letters only (`/orders/bhx`, `/orders/cox`): numbers and long ids are recognised as record ids,
   letter-only words are not;
-- a request the page sends more than 5 seconds after the action that caused it.
+- a request the page sends more than 5 seconds after the action that caused it;
+- a control that moves to a new address after every click (the count is per page, so each new address starts again).
 
 **One action's own burst is not limited.** The count refuses the next action, not the requests already under way. One click whose
 page script sends ten requests sends all ten, and a page's own timer sends what it likes.

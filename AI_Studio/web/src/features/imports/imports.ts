@@ -20,3 +20,14 @@ export interface ImportAnswer {
     skipped: Array<{ file: string; reason: string }>;
     reports: MaestroFlowReport[];
 }
+
+/**
+ * What a "Tests as JSON" file (GET /api/projects/:id/specs, or a plain list of specs) posts to Import: the specs, and the shared elements and
+ * reusable steps the export brought along, so tests that use them import into another project too. Undefined when there is no spec list.
+ */
+export function specImportBody(json: unknown): { specs: unknown[]; objects?: unknown[]; blocks?: unknown[] } | undefined {
+    if (Array.isArray(json)) return { specs: json };
+    const o = (json ?? {}) as { specs?: unknown; objects?: unknown; blocks?: unknown };
+    if (!Array.isArray(o.specs)) return undefined;
+    return { specs: o.specs, ...(Array.isArray(o.objects) ? { objects: o.objects } : {}), ...(Array.isArray(o.blocks) ? { blocks: o.blocks } : {}) };
+}

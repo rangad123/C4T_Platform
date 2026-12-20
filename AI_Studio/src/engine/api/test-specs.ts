@@ -15,11 +15,12 @@
  */
 import { CONTRACT_MAX_SCHEMA_BYTES } from "../contracts/check.js";
 import type { Step, TestSpec } from "../spec/schema.js";
-import type { ApiEndpointModel } from "../understanding/app-model.js";
+import type { ApiEndpointModel, OpenApiParameter } from "../understanding/app-model.js";
 import { endsSession } from "../validation/risky.js";
 import { answersJson, happyStatus, streamingReason } from "./documented-status.js";
 import { refusesRepeat } from "./stated-source.js";
-import { resourceName, stripIdSuffix } from "./workflows.js";
+import { RUN_VALUE } from "../web/leftovers.js";
+import { listIdsPath, resourceName, resp, stripIdSuffix } from "./workflows.js";
 
 export type DraftSpec = Omit<TestSpec, "testId">;
 
@@ -30,6 +31,8 @@ export interface ApiGenOptions {
     maxPerEndpoint: number;
     /** The project's requirements document: a line saying emails ignore letter case makes the case-folded duplicate a stated expectation. */
     requirementsText?: string;
+    /** The exploration signed in. Only then is a cookie a sign-in to take away: analytics and language cookies go with every call. */
+    signedIn?: boolean;
 }
 
 export interface ApiGenResult {
@@ -41,8 +44,8 @@ export interface ApiGenResult {
     capped: Array<{ endpoint: string; titles: string[] }>;
 }
 
-type CaseKind = "happy" | "auth" | "injection" | "notFound" | "missing" | "wrongType" | "boundary" | "nonNumeric";
-const CASE_ORDER: CaseKind[] = ["happy", "auth", "injection", "notFound", "missing", "wrongType", "boundary", "nonNumeric"];
+type CaseKind = "happy" | "auth" | "injection" | "paging" | "notFound" | "missing" | "wrongType" | "boundary" | "nonNumeric";
+const CASE_ORDER: CaseKind[] = ["happy", "auth", "injection", "paging", "notFound", "missing", "wrongType", "boundary", "nonNumeric"];
 /** One case of each kind first (in CASE_ORDER), then the second of each, so the per-endpoint limit cuts repeats before whole kinds. */
 function byValue(cases: Array<{ kind: CaseKind; spec: DraftSpec }>): DraftSpec[] {
     const nth = new Map<CaseKind, number>();
@@ -57,6 +60,10 @@ function byValue(cases: Array<{ kind: CaseKind; spec: DraftSpec }>): DraftSpec[]
 }
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
+const PAGE_SIZE = /^(limit|per_?page|page_?size|size)$/i;
+const PAGE_AT = /^(page|page_?number|offset|skip)$/i;
+/** Head of the finding for an undocumented call that answered without the credentials the browser sent it with (validator.ts apiFinding). */
+export const OPEN_WITHOUT_CREDENTIALS = "Answered without credentials:";
 const SQLI = "' OR '1'='1' --";
 const XSS = "<script>alert(1)</script>";
 
@@ -80,7 +87,8 @@ export function sample(schema: Schema | undefined, name = "value", depth = 0): u
             return [sample(schema.items, name, depth + 1)];
         case "object": {
             const out: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries<Schema>(schema.properties ?? {})) out[k] = sample(v, k, depth + 1);
+            // Server-assigned fields (id, createdAt) are not sent: an app that refuses unknown fields would refuse the body.
+            for (const [k, v] of Object.entries<Schema>(schema.properties ?? {})) if (!v?.readOnly) out[k] = sample(v, k, depth + 1);
             // A confirmation field repeats the password it confirms (the new one where there are two), else the body is refused.
             const passwords = Object.keys(out).filter((k) => /pass/i.test(k));
             const confirms = passwords.filter((k) => CONFIRMS.test(k) && typeof out[k] === "string");
@@ -97,6 +105,36 @@ export function sample(schema: Schema | undefined, name = "value", depth = 0): u
             return `test-${name}-{{unique}}`;
         }
     }
+}
+
+/** A 409 saying a value is taken ("A product with this SKU already exists", "Email already taken"), not that something was already done. */
+const TAKEN = /\b(?:already (?:exists?|taken|registered|in use)|(?:is|are) taken|duplicates?|(?:must be|not) unique|in use)\b/i;
+const words = (field: string) => field.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+
+/**
+ * A documented value the API says must be unique gets {{unique}}, so a rerun (or another test of the same run) does not meet the record the
+ * last one made: a body field the endpoint's 409 names as taken, whose documented value is plain text or an email. A value with a pattern,
+ * length limit, choices or another format stays as documented (it could no longer be valid).
+ */
+export function uniqueByDocument(ep: Pick<ApiEndpointModel, "spec">, body: unknown): unknown {
+    const conflict = ep.spec?.responses.find((r) => r.status === "409")?.description ?? "";
+    const props: Record<string, Schema> = (ep.spec?.requestBody?.schema as Schema | undefined)?.properties ?? {};
+    if (!TAKEN.test(conflict) || !body || typeof body !== "object" || Array.isArray(body)) return body;
+    const named = (k: string) => new RegExp(`\\b(?:${[k, words(k), words(k).replace(/ /g, "")].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "i").test(conflict);
+    const plain = (k: string) => { const p = props[k] ?? {}; return p.pattern === undefined && p.maxLength === undefined && p.enum === undefined && (p.format === undefined || p.format === "email"); };
+    return Object.fromEntries(
+        Object.entries(body as Record<string, unknown>).map(([k, v]) =>
+            typeof v === "string" && v && !v.includes("{{") && named(k) && plain(k) ? [k, /^[^@\s]+@[^@\s]+$/.test(v) ? v.replace("@", "+{{unique}}@") : `${v}-{{unique}}`] : [k, v],
+        ),
+    );
+}
+
+/** A body seen in the browser, with the exploration's own {{unique}} values (a time in ms) as {{unique}} again: sent as they were, they would meet the record the exploration made. */
+export function observedBody(body: unknown): unknown {
+    if (typeof body === "string") return body.replace(RUN_VALUE, "{{unique}}");
+    if (Array.isArray(body)) return body.map(observedBody);
+    if (body && typeof body === "object") return Object.fromEntries(Object.entries(body).map(([k, v]) => [k, observedBody(v)]));
+    return body;
 }
 
 function wrongTypeFor(schema: Schema): unknown {
@@ -137,6 +175,36 @@ export function queryFor(ep: ApiEndpointModel): Record<string, string> | undefin
     return Object.keys(q).length ? q : undefined;
 }
 
+/** A template's `{param}` parts each match one path part: /api/products/{slug} matches /api/products/blue-widget and /api/products/{{slug}}. */
+export const templateMatches = (template: string, path: string) =>
+    new RegExp(`^${template.replace(/\/+$/, "").split(/\{[^}]+\}/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]+")}$`).test(path.replace(/\/+$/, ""));
+
+/** Headers the run sets itself (credentials, content type): never filled in from the document. */
+const RUN_HEADERS = /^(authorization|cookie|content-type|accept)$|api[-_]?key|token/i;
+
+/**
+ * Every request carries the required header parameters its operation documents (an Idempotency-Key, X-Tenant-Id): without them the
+ * happy path is refused, and a negative case passes on that refusal. An idempotency key is new for every request, so two creates in one
+ * test are two records; another header takes its documented example or first allowed value. A header the step sets itself stays.
+ */
+export function withRequiredHeaders(specs: DraftSpec[], endpoints: ApiEndpointModel[]): DraftSpec[] {
+    let n = 0;
+    const operationOf = (method: string, path: string) =>
+        endpoints.find((e) => e.method === method && e.path === path) ?? endpoints.find((e) => e.method === method && e.path.includes("{") && templateMatches(e.path, path));
+    const documented = (p: OpenApiParameter) => (/idempotency/i.test(p.name) ? undefined : (p.example ?? p.enum?.[0]));
+    return specs.map((spec) => ({
+        ...spec,
+        steps: spec.steps.map((step) => {
+            if (step.action !== "request") return step;
+            const own = Object.keys(step.headers ?? {}).map((h) => h.toLowerCase());
+            const params = (operationOf(step.method, step.path)?.spec?.parameters ?? []).filter((p) => p.location === "header" && p.required && !RUN_HEADERS.test(p.name) && !own.includes(p.name.toLowerCase()));
+            if (!params.length) return step;
+            n++;
+            return { ...step, headers: { ...step.headers, ...Object.fromEntries(params.map((p) => [p.name, String(documented(p) ?? `test-{{unique}}-${n}`)])) } };
+        }),
+    }));
+}
+
 const req = (ep: ApiEndpointModel, path: string, extra: Partial<Extract<Step, { action: "request" }>> = {}, description = ""): Step => ({
     action: "request",
     method: ep.method as Extract<Step, { action: "request" }>["method"],
@@ -144,13 +212,6 @@ const req = (ep: ApiEndpointModel, path: string, extra: Partial<Extract<Step, { 
     auth: "default",
     description,
     ...extra,
-});
-const resp = (check: Extract<Step, { action: "assertResponse" }>["check"], expected?: string | number | boolean, path?: string, description = ""): Step => ({
-    action: "assertResponse",
-    check,
-    expected,
-    path,
-    description,
 });
 
 function category(ep: ApiEndpointModel): string {
@@ -166,11 +227,14 @@ function category(ep: ApiEndpointModel): string {
 const MAX_DOCUMENTED = 6;
 /** A body field that names another record: productId, owner_id. */
 const REFERENCE = /^[a-z][a-zA-Z0-9]*(?:Id|_id)$/;
-const SIGN_UP = /\/(?:register|sign-?up)(?:\/|$)/i;
+/** A sign-up address: each test needs a new account there, so the document's one example account is never its body. */
+export const SIGN_UP = /\/(?:register|sign-?up)(?:\/|$)/i;
 const SIGN_IN_LIKE = /\/(?:auth|login|signin|sign-in|token|oauth|session|logout|signout|sign-out)(?:\/|$)/i;
 
 /** The first of these statuses the endpoint documents. */
 const documentedStatus = (ep: ApiEndpointModel, ...codes: string[]): string | undefined => codes.find((c) => ep.spec?.responses.some((r) => r.status === c));
+/** The document gives 404 and no 401/403: the API answers callers without credentials as if the record did not exist (GitHub style). */
+const hidesAs404 = (ep: ApiEndpointModel) => documentedStatus(ep, "404") !== undefined && documentedStatus(ep, "401", "403") === undefined;
 const responseOf = (ep: ApiEndpointModel, status: string) => ep.spec?.responses.find((r) => r.status === status);
 
 /** Where a list answer holds its first record's id ("0.id", or "<the one array property>.0.id"), from the documented 2xx schema. */
@@ -298,11 +362,12 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
     const freshSteps = freshAccountSteps(endpoints);
 
     for (const ep of endpoints) {
-        if (!SAFE.has(ep.method) && !opts.allowMutating) {
+        // A GraphQL query reads like a GET, though it is sent as a POST.
+        if (!SAFE.has(ep.method) && ep.graphql?.kind !== "query" && !opts.allowMutating) {
             skippedMutating++;
             continue;
         }
-        const label = `${ep.method} ${ep.path}`;
+        const label = `${ep.method} ${ep.path}${ep.graphql ? ` ${ep.graphql.operation}` : ""}`;
         const streaming = streamingReason(ep);
         if (streaming) {
             skipped.push({ endpoint: label, reason: streaming });
@@ -312,9 +377,10 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         const origin = ep.source === "openapi" ? ("openapi" as const) : ("network" as const);
         const body = ep.spec?.requestBody;
         const bodySchema = body?.schema as Schema | undefined;
-        const props: Record<string, Schema> = bodySchema?.properties ?? {};
-        const required: string[] = bodySchema?.required ?? [];
-        const validBody = bodySchema ? (sample(bodySchema) as Record<string, unknown>) : ep.sampleRequestBody;
+        // The fields a client sends: a readOnly one (a server-assigned id) is ignored by a correct app, so no case may expect it refused.
+        const props: Record<string, Schema> = Object.fromEntries(Object.entries<Schema>(bodySchema?.properties ?? {}).filter(([, v]) => !v?.readOnly));
+        const required: string[] = (bodySchema?.required ?? []).filter((k: string) => !bodySchema?.properties?.[k]?.readOnly);
+        const validBody = bodySchema ? (uniqueByDocument(ep, sample(bodySchema)) as Record<string, unknown>) : observedBody(ep.sampleRequestBody);
         const hasBody = ep.method !== "GET" && ep.method !== "HEAD" && validBody !== undefined;
         const pathParams = [...ep.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
         // Owner 2026-12-11: a change or delete goes only to a record the test created (the CRUD chain); here a record path gets only
@@ -355,12 +421,13 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         if (happyPath) {
             const documented2xx = ep.spec?.responses.find((r) => /^2/.test(r.status));
             const okSchema = documented2xx?.schema as Schema | undefined;
+            const h = happyStatus(ep);
             const steps: Step[] = [
                 ...(listed ? [listed.step] : []),
                 ...refs.map((r) => r.step),
                 req(ep, happyPath, { query: queryObj, ...(hasBody ? { body: realBody } : {}) }, `Send a valid ${ep.method} request`),
                 // The document's answer: a success, or the one status a call that never succeeds lists (documented-status.ts).
-                ...[happyStatus(ep)].map((h) => resp(h.check, h.expected, undefined, h.check === "status" ? `Answers ${h.expected}, as documented` : "Request succeeds")),
+                resp(h.check, h.expected, undefined, h.check === "status" ? `Answers ${h.expected}, as documented` : "Request succeeds"),
             ];
             if (okSchema?.type === "object" || okSchema?.type === "array") {
                 // The documented schema is the contract: when it can be attached, the real response is validated against it
@@ -378,7 +445,6 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             } else if (ep.source === "network" && ep.responseSchema && (ep.responseSchema as Schema).type) {
                 steps.push(resp("jsonType", (ep.responseSchema as Schema).type, undefined, "Response keeps its observed JSON shape"));
             }
-            const h = happyStatus(ep);
             add(
                 "happy",
                 h.check === "status"
@@ -387,9 +453,13 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             );
         }
 
+        // 2 to 5 send real reference ids: a made-up one is refused as unknown, so the test would pass whatever the API checks.
+        const refSteps = refs.map((r) => r.step);
+
         // 2 ── Unauthenticated access
-        // Never on a made-up record id: an API without the check answers 404 there, which the "4xx" step would pass.
-        if (ep.requiresAuth && happyPath) {
+        // Never on a made-up record id or reference: an API without the check answers 404 there, which the "4xx" step would pass.
+        // An undocumented call the browser sent signed in with a cookie gets it too (owner 2026-12-18); its 2xx is only a "check this" finding.
+        if ((ep.requiresAuth || (origin === "network" && ep.sentCookie && opts.signedIn)) && happyPath && !unresolved.length) {
             add(
                 "auth",
                 make(
@@ -399,8 +469,12 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     [
                         // A record path from the list: the list is read with credentials, then the record without them.
                         ...(listed ? [listed.step] : []),
-                        req(ep, happyPath, { auth: "none", query: queryObj, ...(hasBody ? { body: validBody } : {}) }, "Send the request without credentials"),
+                        ...refSteps,
+                        req(ep, happyPath, { auth: "none", query: queryObj, ...(hasBody ? { body: realBody } : {}) }, "Send the request without credentials"),
+                        // Any refusal up to 403: apps answer 401 or 403 whichever the document lists, and a 404 is not a refusal for missing credentials,
+                        // unless the document gives 404 and no 401/403 (an API that hides a private record from callers without credentials).
                         resp("statusClass", "4xx", undefined, "Request is rejected"),
+                        ...(hidesAs404(ep) ? [] : [resp("statusBelow", 404, undefined, "Refused for the missing credentials (HTTP 400 to 403), not as not found")]),
                     ],
                     ["401/403 style rejection when no credentials are supplied"],
                     ["auth"],
@@ -408,9 +482,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             );
         }
 
-        // 3 and 4 send real reference ids: a made-up one is refused as unknown, so the test would pass whatever the API validates.
         const validates = hasBody && filledPath && !unresolved.length && typeof realBody === "object" && realBody;
-        const refSteps = refs.map((r) => r.step);
 
         // 3 ── Missing required body fields
         if (validates && required.length) {
@@ -429,6 +501,40 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     ),
                 );
             }
+        }
+
+        // 3b ── Paging (owner 2026-12-18): a list that documents a page size answers at most one record for size 1, and its next page
+        // does not repeat the first page's record. Two reads; a failed relation on an accepted answer is a finding (validator.ts).
+        const at = ep.spec?.parameters.find((p) => p.location === "query" && PAGE_AT.test(p.name) && (p.type === "integer" || p.type === "number"));
+        // A bare "size" is a page size only next to a page number (Spring's page and size): alone it is as likely a shoe or image size.
+        const size = ep.spec?.parameters.find((p) => p.location === "query" && PAGE_SIZE.test(p.name) && (p.type === "integer" || p.type === "number") && (!/^size$/i.test(p.name) || /^page/i.test(at?.name ?? "")) && (!p.enum || p.enum.includes(1)));
+        const idPath = ep.method === "GET" && filledPath && size ? firstIdPath(ep) : undefined;
+        const ids = idPath && listIdsPath(idPath);
+        if (ids) {
+            const one = { ...queryObj, [size!.name]: "1" };
+            add(
+                "paging",
+                make(
+                    `keeps its "${size!.name}" page size${at ? " and pages" : ""}`,
+                    "functional",
+                    "medium",
+                    [
+                        req(ep, filledPath!, { query: one, ...(at ? { extract: { pagingFirst: idPath } } : {}) }, `Ask for ${size!.name}=1`),
+                        resp("statusClass", "2xx", undefined, "Request succeeds"),
+                        { action: "assertResponse", check: "relation", expression: `count(${ids}) <= 1`, description: "At most one record comes back" },
+                        ...(at
+                            ? [
+                                  // A page number counts from 0 or 1, so 2 is a later page either way; an offset of 1 skips the first record.
+                                  req(ep, filledPath!, { query: { ...one, [at.name]: /^page/i.test(at.name) ? "2" : "1" } }, `Ask for the next page (${at.name})`),
+                                  resp("statusClass", "2xx", undefined, "Request succeeds"),
+                                  { action: "assertResponse" as const, check: "relation" as const, expression: `contains(${ids}, $pagingFirst) == false`, description: "The next page does not repeat the first page's record" },
+                              ]
+                            : []),
+                    ],
+                    ["At most one record per page of size 1", ...(at ? ["The next page holds another record"] : [])],
+                    ["paging"],
+                ),
+            );
         }
 
         // 4 ── Wrong types
@@ -453,13 +559,16 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             }
         }
 
-        // 5 ── Boundary + injection on the first string field (body) or string/query param
-        const strField = Object.entries(props).find(([, s]) => s.type === "string" && !s.enum && !s.format);
+        // 5 ── Boundary + injection on the first free-text field (body) or string/query param. An observed write has no documented
+        // body, but its observed fields are enough here: these cases only expect no server error.
+        const fields: Record<string, Schema> = bodySchema ? props : ((ep.requestSchema as Schema | undefined)?.properties ?? {});
+        const strField = Object.entries(fields).find(([k, s]) => s.type === "string" && !s.enum && !s.format && !REFERENCE.test(k));
         const strQuery = ep.spec?.parameters.find((p) => p.location === "query" && p.type === "string" && !p.enum);
-        if (filledPath && (strField || strQuery) && hasBody === Boolean(strField)) {
+        if (filledPath && (strField || strQuery) && hasBody === Boolean(strField) && !unresolved.length && (!strField || (typeof realBody === "object" && realBody))) {
+            const pre = strField ? refSteps : [];
             const withValue = (value: string): Partial<Extract<Step, { action: "request" }>> =>
                 strField
-                    ? { query: queryObj, body: { ...(validBody as object), [strField[0]]: value } }
+                    ? { query: queryObj, body: { ...(realBody as object), [strField[0]]: value } }
                     : { query: { ...(queryObj ?? {}), [strQuery!.name]: value } };
             const name = strField?.[0] ?? strQuery!.name;
             add(
@@ -469,6 +578,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     "boundary",
                     "low",
                     [
+                        ...pre,
                         req(ep, filledPath, withValue(""), "Empty string"),
                         resp("statusBelow", 500, undefined, "No server error"),
                         req(ep, filledPath, withValue("A".repeat(5000)), "5,000 character string"),
@@ -485,6 +595,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
                     "security",
                     "medium",
                     [
+                        ...pre,
                         req(ep, filledPath, withValue(SQLI), "SQL injection payload"),
                         resp("statusBelow", 500, undefined, "No server error"),
                         req(ep, filledPath, withValue(XSS), "XSS payload"),
@@ -575,5 +686,5 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         }
         specs.push(...onOwnAccount(documentedCases.slice(0, MAX_DOCUMENTED), freshSteps));
     }
-    return { specs, skippedMutating, skipped, capped };
+    return { specs: withRequiredHeaders(specs, endpoints), skippedMutating, skipped, capped };
 }

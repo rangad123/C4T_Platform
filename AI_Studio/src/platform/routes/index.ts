@@ -109,7 +109,7 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerHardSignInRoutes(ctx);
     registerReportRoutes(ctx);
     registerMemoryRoutes(ctx);
-    // Notes for the AI, written by people (knowledge/notes-routes.ts, round 53).
+    // Notes for the AI, written by people (knowledge/notes-routes.ts).
     registerNotesRoutes(ctx);
     registerAppIntelRoutes(ctx);
     registerEnvironmentRoutes(ctx);
@@ -151,12 +151,12 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerSpecEditRoutes(ctx);
     registerBlockRoutes(ctx);
     registerDslRoutes(ctx);
-    // "Generate test scripts using AI": written cases into AI draft scripts (cases/generate-scripts-routes.ts, round 38).
+    // "Generate test scripts using AI": written cases into AI draft scripts (cases/generate-scripts-routes.ts).
     registerGenerateScriptRoutes(ctx);
     registerDeviceFarmRoutes(ctx);
     // Phone start state: the app's permissions for the "Grant these permissions" checklist (mobile/phone-state-routes.ts).
     registerPhoneStateRoutes(ctx);
-    // Phone settings, "Is this phone ready?", reversible phone changes, the sign-in pause (round 24, DEVICE).
+    // Phone settings, "Is this phone ready?", reversible phone changes, the sign-in pause (DEVICE).
     registerPhoneDeviceRoutes(ctx);
     registerRunRoutes(ctx);
     // Test suites a person builds: ordered tests, how they run, runs and schedules (runs/suites-routes.ts).
@@ -180,20 +180,20 @@ export function registerFeatureRoutes(ctx: RouteCtx): void {
     registerUserRoutes(ctx);
     // Per-project access: which projects a person may see (auth/project-access-routes.ts; the check is auth/project-scope.ts).
     registerProjectAccessRoutes(ctx);
-    // A project's people and Project Admins (auth/members-routes.ts, round 25: ACCESS_MODEL.md).
+    // A project's people and Project Admins (auth/members-routes.ts, ACCESS_MODEL.md).
     registerMemberRoutes(ctx);
     registerProjectSettingsRoutes(ctx);
     registerProjectAiModelRoutes(ctx);
     // A project's database checks: the customer's probe address and token (environments/db-probe-routes.ts, Phase 4 D-c).
     registerDbProbeRoutes(ctx);
     registerProjectFolderRoutes(ctx);
-    // Testing agents and the agents chosen for a project (testing-agents/routes.ts, round 37).
+    // Testing agents and the agents chosen for a project (testing-agents/routes.ts).
     registerTestingAgentRoutes(ctx);
-    // What a project's testing agents need, kept on its Requirements tab (testing-agents/inputs-routes.ts, round 38).
+    // What a project's testing agents need, kept on its Requirements tab (testing-agents/inputs-routes.ts).
     registerAgentInputRoutes(ctx);
     // The project's sign-in, for any project: what runs type for {{credentials.*}} (environments/project-sign-in-routes.ts).
     registerProjectSignInRoutes(ctx);
-    // Reusable libraries of an organisation, and a project using and publishing their items (authoring/libraries-routes.ts, round 37).
+    // Reusable libraries of an organisation, and a project using and publishing their items (authoring/libraries-routes.ts).
     registerLibraryRoutes(ctx);
     registerLlmHealthRoutes(ctx);
     // Smaller page snapshots switch, Settings, AI model (platform/ai/snapshot-settings.ts, docs/features/ai/smaller-snapshots.md).

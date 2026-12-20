@@ -7,7 +7,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../src/config.js";
 import { CASES_SECTIONS, LIBRARY_SECTIONS, RELEASE_SECTIONS, RUNS_SECTIONS, SCRIPTS_SECTIONS, SETTINGS_SECTIONS, SETUP_SECTIONS, routes } from "../../web/src/lib/router.js";
-import { glossary, topics, wants } from "../../web/src/features/guide/content/index.js";
+import { glossary, topics } from "../../web/src/features/guide/content/index.js";
 import { PLACE_IDS, PLACES, placeOf, type PlaceId } from "../../web/src/features/guide/places.js";
 import { editDistance, searchGuide, stem, tokens } from "../../web/src/features/guide/search.js";
 import { CHAPTERS, NO_PROJECT_STEP, TOUR_STEPS, chaptersOf, counter, nextChapterStart, onPage, pageHref, stepsFor, type TourHave } from "../../web/src/features/guide/tour-steps.js";
@@ -338,11 +338,6 @@ describe("WhereTo opens the right place", () => {
             expect(PLACES[placeOf(route(href!))], t.id).toBeDefined();
         }
         expect(n).toBeGreaterThan(20);
-    });
-
-    it("has a topic for every 'I want to' goal, and every topic can be reached from a group", () => {
-        const ids = new Set(topics.map((t) => t.id));
-        for (const w of wants) expect(ids.has(w.topic), w.text).toBe(true);
     });
 });
 

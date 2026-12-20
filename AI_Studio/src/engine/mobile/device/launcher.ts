@@ -17,9 +17,9 @@
  */
 import type { Adb } from "./adb.js";
 import { isComponent } from "../quality/startup.js";
+import { PACKAGE as SAFE_PACKAGE } from "../target.js";
 import { activityFromWindowDump } from "./uiautomator.js";
 
-const SAFE_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const LAUNCHER = "android.intent.category.LAUNCHER";
 const MAIN = "android.intent.action.MAIN";
 /** What a phone with two launchable copies (or a work profile) answers instead of the app. Never started. */

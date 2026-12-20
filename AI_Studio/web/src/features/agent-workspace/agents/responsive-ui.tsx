@@ -155,7 +155,7 @@ function NotABug({ f, projectId, onDone }: { f: LayoutFinding; projectId: string
                 </Button>
             </div>
             {asking && (
-                <Modal title="Not a bug" titleId={`rui-nab-${f.id}`} onClose={() => setAsking(false)} onSubmit={submit}>
+                <Modal title="Not a bug" titleId={`rui-nab-${f.id}`} onClose={() => setAsking(false)} onSubmit={submit} askBeforeDiscard>
                     <p className="t-secondary">
                         {f.title} on {f.path}. Later runs that find the same problem on this page show it as not a bug.
                     </p>

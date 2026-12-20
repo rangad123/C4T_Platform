@@ -11,8 +11,6 @@
 import type { Page } from "playwright";
 import { FRAME_LIMITS, shootPage, type Shot } from "./shoot.js";
 
-export { FRAME_LIMITS };
-
 export type ExplorerPhase = "exploring" | "signing-in" | "building";
 
 /** What a person sees: the picture and the facts about it. */
@@ -72,6 +70,25 @@ export function createFrameSink(target: FrameTarget, o: FrameSinkOptions = {}): 
     let lastAt = -Infinity;
     let busy = false;
     let taken = 0;
+    const captureShot = async (take: () => Promise<Shot | null>, facts: FrameFacts): Promise<void> => {
+        // Cheapest checks first: nobody watching, a picture just taken, one being taken.
+        if (!target.wanted()) return;
+        if (busy || now() - lastAt < gap) return;
+        busy = true;
+        lastAt = now();
+        try {
+            const shot = await take();
+            if (!shot || shot.jpeg.byteLength > FRAME_LIMITS.maxBytes) return;
+            // The person may have stopped watching while the picture was being taken.
+            if (!target.wanted()) return;
+            taken++;
+            target.accept({ jpeg: shot.jpeg, url: shot.url, title: shot.title, note: facts.note, phase: facts.phase, pagesSeen: facts.pagesSeen, at: new Date(now()).toISOString() });
+        } catch {
+            /* a picture that could not be taken is simply not shown; the exploration carries on */
+        } finally {
+            busy = false;
+        }
+    };
     return {
         get captures() {
             return taken;
@@ -79,41 +96,7 @@ export function createFrameSink(target: FrameTarget, o: FrameSinkOptions = {}): 
         wants() {
             return target.wanted() && !busy && now() - lastAt >= gap;
         },
-        async captureShot(take, facts) {
-            if (!target.wanted()) return;
-            if (busy || now() - lastAt < gap) return;
-            busy = true;
-            lastAt = now();
-            try {
-                const shot = await take();
-                if (!shot || shot.jpeg.byteLength > FRAME_LIMITS.maxBytes) return;
-                if (!target.wanted()) return;
-                taken++;
-                target.accept({ jpeg: shot.jpeg, url: shot.url, title: shot.title, note: facts.note, phase: facts.phase, pagesSeen: facts.pagesSeen, at: new Date(now()).toISOString() });
-            } catch {
-                /* a picture that could not be made is simply not shown */
-            } finally {
-                busy = false;
-            }
-        },
-        async capture(page, facts) {
-            // Cheapest checks first: nobody watching, a picture just taken, one being taken.
-            if (!target.wanted()) return;
-            if (busy || now() - lastAt < gap) return;
-            busy = true;
-            lastAt = now();
-            try {
-                const shot = await shoot(page, o.secrets?.() ?? []);
-                if (!shot) return;
-                // The person may have stopped watching while the picture was being taken.
-                if (!target.wanted()) return;
-                taken++;
-                target.accept({ jpeg: shot.jpeg, url: shot.url, title: shot.title, note: facts.note, phase: facts.phase, pagesSeen: facts.pagesSeen, at: new Date(now()).toISOString() });
-            } catch {
-                /* a picture that could not be taken is simply not shown; the exploration carries on */
-            } finally {
-                busy = false;
-            }
-        },
+        captureShot,
+        capture: (page, facts) => captureShot(() => shoot(page, o.secrets?.() ?? []), facts),
     };
 }

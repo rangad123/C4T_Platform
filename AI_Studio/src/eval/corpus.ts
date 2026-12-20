@@ -10,7 +10,6 @@ import { z } from "zod";
 
 /** Local fixtures the harness starts itself: the DemoShop sample site, and the mock shop app on the fake adb (no phone, no emulator). */
 export const FIXTURES = ["sample-app", "fake-shop"] as const;
-export type FixtureId = (typeof FIXTURES)[number];
 
 export const MAX_ENTRIES = 100;
 const ENV_NAME = z

@@ -95,11 +95,12 @@ export interface Branch {
     protected: boolean;
 }
 
-type Json = Record<string, any>;
-const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+export type Json = Record<string, any>;
+export const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const fmt = (n: number) => n.toLocaleString("en-US");
-const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+/** A full commit id: SHA-1 (40 hex) or SHA-256 (64 hex). */
+export const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const sha = (s: string): string => {
     if (!SHA.test(s)) throw new TrackerError("rejected", "A commit or file id is 40 (or 64) hexadecimal characters.");
     return s;

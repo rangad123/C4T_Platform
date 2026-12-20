@@ -27,6 +27,7 @@
  */
 
 import { CAPTCHA_PROBE_SOURCE } from "../auth/captcha.js";
+import { NOT_A_SECRET, SECRET_SETTING_NAME } from "./secret-policy.js";
 
 export const EVIDENCE_MAX_REQUESTS = 300;
 export const EVIDENCE_MAX_CONSOLE = 200;
@@ -47,9 +48,9 @@ const EVIDENCE_SENSITIVE_TEXT_NAME = /token|key(?!word)|secret|pass|pwd|auth|ses
 const EVIDENCE_NOT_A_TOKEN = /^(?:token|tokens|required|authentication|auth|header|scheme|missing|invalid|expired|realm|here|value|string)$/i;
 // A setting whose name says it holds a secret (TEST_ENV_<name>), matched at the end of the name: the same rule as the platform's secret
 // policy (engine/evidence/secret-policy.ts SECRET_SETTING_NAME; a test keeps the two equal). Never a bare "key", "id" or "code".
-const EVIDENCE_SECRET_SETTING_NAME = /(?:pass(?:word|code|phrase)?|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|secret[_-]?key|signing[_-]?key|encryption[_-]?key|totp|otp[_-]?seed|auth[_-]?header|authori[sz]ation|cookies?|session(?:[_-]?(?:id|key))?|(?:^|[_-])sid|jwt|bearer|credentials?|connection[_-]?string|dsn)$/i;
+const EVIDENCE_SECRET_SETTING_NAME = /${SECRET_SETTING_NAME.source}/i;
 // Ordinary setting values that are never secrets, whatever the setting is called (the same list as the platform's policy).
-const EVIDENCE_NOT_A_SECRET = /^(?:true|false|null|none|nil|undefined|yes|no|on|off|enabled|disabled|default|empty|unset|required|optional)$/i;
+const EVIDENCE_NOT_A_SECRET = /${NOT_A_SECRET.source}/i;
 const EVIDENCE_MAX_STACK = 1500;
 // Response headers that say which request this was on the application's side (read from responses only; nothing is ever added to a request).
 const EVIDENCE_CORRELATION_HEADERS = ["x-request-id", "x-correlation-id", "traceparent", "x-amzn-trace-id", "cf-ray"];
@@ -466,7 +467,13 @@ function evidenceSerialize(rec, secrets) {
         console: logs,
         footprint: evidenceFootprint(rec, secrets).footprint,
         ...(rec.captcha ? { captcha: rec.captcha } : {}),
+        ...(rec.signInForm ? { signInForm: rec.signInForm } : {}),
     };
+}
+
+/** The page's path when a password field is visible on it, else null. */
+function signInFormProbe() {
+    return Array.from(document.querySelectorAll("input[type=password]")).some((i) => i.getClientRects().length > 0) ? location.pathname : null;
 }
 
 /**
@@ -508,6 +515,8 @@ async function evidenceAttach(page, testInfo) {
     if (!passed && page && typeof page.evaluate === "function") {
         try {
             rec.captcha = await Promise.race([page.evaluate(captchaProbe), new Promise((done) => setTimeout(() => done(null), 2000))]) || undefined;
+            // ...and the page's address when it shows a password field: a test that started from the saved sign-in may have been signed out (auth/captcha-run.ts).
+            rec.signInForm = await Promise.race([page.evaluate(signInFormProbe), new Promise((done) => setTimeout(() => done(null), 2000))]) || undefined;
         } catch (e) { /* a closed page shows nothing */ }
     }
     try {

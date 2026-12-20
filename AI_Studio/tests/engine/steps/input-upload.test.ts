@@ -134,10 +134,11 @@ describe("file upload probe", () => {
     }, 120_000);
 
     it("passes when the app refuses the file, also with a 200 answer that shows an error", async () => {
+        // Image fields also get the harmless SVG (owner decision 8, security-10): one .html and one .svg upload, both refused.
         expect(await check("/refuse", "all")).toBe("");
-        expect(posts["/upload-refuse"]).toHaveLength(1);
+        expect(posts["/upload-refuse"]!.map((b) => /filename="([^"]+)"/.exec(b)?.[1])).toEqual(["c4t-probe.html", "c4t-image-probe.svg"]);
         expect(await check("/refuse-200", "all")).toBe("");
-        expect(posts["/upload-refuse-200"]).toHaveLength(1);
+        expect(posts["/upload-refuse-200"]!.map((b) => /filename="([^"]+)"/.exec(b)?.[1])).toEqual(["c4t-probe.html", "c4t-image-probe.svg"]);
     }, 120_000);
 
     it("uploads nothing when data changes are off", async () => {

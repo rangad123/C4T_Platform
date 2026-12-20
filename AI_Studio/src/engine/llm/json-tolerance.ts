@@ -14,7 +14,10 @@ export type ToleranceKind = "cleaned" | "salvaged" | "partial";
 export interface Tolerated {
     value: unknown;
     kind: ToleranceKind;
-    /** Items of the declared list that were left out (invalid, or cut off: at least 1 for a salvaged answer). */
+    /**
+     * Items of the declared list that were left out (invalid, or cut off: at least 1 for a salvaged answer). A fragment that has none of
+     * an item's fields (`{}`, `{"item": {...}}`) was never an item and is not counted.
+     */
     dropped: number;
 }
 
@@ -31,6 +34,8 @@ interface Scan {
     end: number;
     /** For a value the text cut off: the text up to its last complete part, closed (undefined when there is no such point). */
     closed?: string;
+    /** How many objects and arrays were still open at that point (1: between the top value's own fields). */
+    openAtCut?: number;
 }
 
 /** Reads one JSON object or array from `start` (a `{` or `[`), string-aware, to its matching close. */
@@ -59,7 +64,7 @@ function scan(text: string, start: number): Scan {
         } else if (ch === ",") cut = { at: i, open: [...stack] };
     }
     // Cut off: keep what was complete before the last comma or bracket (a half-written string or number is never kept).
-    return { end: -1, closed: cut ? text.slice(start, cut.at) + close(cut.open) : undefined };
+    return { end: -1, closed: cut ? text.slice(start, cut.at) + close(cut.open) : undefined, openAtCut: cut?.open.length };
 }
 
 const parse = (s: string): { ok: true; value: unknown } | { ok: false } => {
@@ -71,15 +76,15 @@ const parse = (s: string): { ok: true; value: unknown } | { ok: false } => {
 };
 
 /** The JSON values in an answer, outermost first, and whether the last one was cut off (then closed after its last complete part). */
-export function candidates(text: string): Array<{ value: unknown; truncated: boolean }> {
+export function candidates(text: string): Array<{ value: unknown; truncated: boolean; openAtCut?: number }> {
     const t = stripWrapping(text);
-    const out: Array<{ value: unknown; truncated: boolean }> = [];
+    const out: Array<{ value: unknown; truncated: boolean; openAtCut?: number }> = [];
     let i = t.search(/[{[]/);
     while (i >= 0 && out.length < MAX_CANDIDATES) {
         const s = scan(t, i);
         if (s.end === -1) {
             const v = s.closed ? parse(s.closed) : { ok: false as const };
-            if (v.ok) out.push({ value: v.value, truncated: true });
+            if (v.ok) out.push({ value: v.value, truncated: true, openAtCut: s.openAtCut });
             break;
         }
         const v = s.end > 0 ? parse(t.slice(i, s.end)) : { ok: false as const };
@@ -113,13 +118,20 @@ export function tolerate(text: string, schema: z.ZodTypeAny, items?: string): To
         const obj = c.value as Record<string, unknown> | null;
         const list = obj && typeof obj === "object" && !Array.isArray(obj) ? obj[items] : undefined;
         if (!Array.isArray(list)) continue;
-        const kept = list.filter((x) => element.safeParse(x).success);
+        // Cut inside an item of the list (the list is the last field, and more than it and the top object were open): that item was
+        // closed early, and its fields after the cut would take their defaults (a scenario without its role, a case without its last steps).
+        const halfItem = c.truncated && (c.openAtCut ?? 0) > 2 && Object.keys(obj!).at(-1) === items && list.length > 0;
+        const complete = halfItem ? list.slice(0, -1) : list;
+        const kept = complete.filter((x) => element.safeParse(x).success);
         if (c.truncated && !kept.length) continue;
         const invalid = list.length - kept.length;
         if (!c.truncated && !invalid) continue;
         const again = schema.safeParse({ ...obj, [items]: kept });
         if (!again.success) continue;
-        const dropped = c.truncated ? Math.max(invalid, 1) : invalid;
+        const fields = element instanceof z.ZodObject ? Object.keys(element.shape) : undefined;
+        const isItem = (x: unknown) => !fields || (!!x && typeof x === "object" && Object.keys(x).some((k) => fields.includes(k)));
+        const lost = list.filter((x) => !kept.includes(x) && isItem(x)).length;
+        const dropped = c.truncated ? Math.max(lost, 1) : lost;
         return { value: again.data, kind: c.truncated ? "salvaged" : "partial", dropped };
     }
     return undefined;

@@ -9,6 +9,7 @@ import { AttemptSchema, FindingViewSchema, type Attempt, type FindingView, type 
 import { HIDDEN, redactText } from "../../shared/redact-text.js";
 import type { FindingState } from "../../engine/findings/lifecycle.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
+import { savedSignInRanOut } from "../../engine/auth/captcha-run.js";
 import { testStepFault } from "../../engine/validation/test-fault.js";
 import { assessSeverity } from "../../engine/validation/severity.js";
 import { testAccountLane } from "../../engine/validation/lanes.js";
@@ -16,7 +17,7 @@ import { namesASecret } from "../../engine/evidence/secret-policy.js";
 import type { ScriptRun } from "../../engine/validation/runner.js";
 import type { SecurityFinding, ValidationState } from "../../security/contract.js";
 import type { CandidateFindingRecord } from "./candidate-finding-store.js";
-import type { Evidence } from "../../engine/evidence/model.js";
+import { stepRequests, type Evidence } from "../../engine/evidence/model.js";
 
 /** The security module's states in lifecycle words (plan S2). */
 export const SECURITY_STATE: Record<ValidationState, FindingState> = {
@@ -35,6 +36,8 @@ export interface TestOf {
     spec: TestSpec;
     /** The test's meta (TestRow.generationMeta): Phase 4 puts `layer` there. */
     meta?: Record<string, unknown> | null;
+    /** The test's stored validation reason (TestRow.validationReason): its last failure in full, with a check's own rated "- [medium] …" lines. */
+    reason?: string | null;
 }
 
 type Step = TestSpec["steps"][number];
@@ -46,7 +49,7 @@ const targetOf = (s: Step): string | undefined => {
 };
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 /** A value with every secret-named key's value hidden ({{placeholders}} stay: they hold no value). */
-const hideSecrets = (v: unknown, key = ""): unknown =>
+export const hideSecrets = (v: unknown, key = ""): unknown =>
     key && namesASecret(key) && !(typeof v === "string" && /^\{\{[^}]+\}\}$/.test(v.trim()))
         ? HIDDEN
         : Array.isArray(v)
@@ -76,6 +79,9 @@ const stepsOf = (spec: TestSpec | undefined): FindingViewInput["steps"] =>
         };
     });
 
+/** accountOf's words for a test that signs in as no one (issues/content.ts reads them back). */
+export const NO_ACCOUNT = "no account (signed out)";
+
 /**
  * Who the test signs in as (V10 gap 4), in words: an access check's own account (its settings' `as`), a named account, the project's
  * test account, or no one. Names only: user names are often e-mail addresses, which stored text hides.
@@ -93,7 +99,7 @@ export function accountOf(spec: TestSpec): string {
     }
     const lane = testAccountLane({ spec }) ?? (spec.steps.some((s) => s.action === "request" && field(s, "auth") === "default") ? "main" : undefined);
     if (lane) return lane === "main" ? "the project's test account" : `the “${lane.slice(5)}” test account`;
-    return spec.steps.some((s) => s.action === "request" && /regist|sign-?up/i.test(String(field(s, "path") ?? ""))) ? "an account the test registers itself" : "no account (signed out)";
+    return spec.steps.some((s) => s.action === "request" && /regist|sign-?up/i.test(String(field(s, "path") ?? ""))) ? "an account the test registers itself" : NO_ACCOUNT;
 }
 
 /**
@@ -191,8 +197,16 @@ export function fromCandidate(r: CandidateFindingRecord, test?: TestOf, tried?: 
     const other = expected.source !== f.expected.source ? (tried ?? recorded).find((a) => a.outcome === "failed" && a.failedStep !== undefined)?.error : undefined;
     const observed = other ? headlineOf(other) : error && error.split("\n")[0]!.trim() === f.observed.trim() ? headlineOf(error) : f.observed;
     // A check that rates its own failure ("- [low] …", an accessibility impact) is as severe as the test list says, not its journey.
-    // Only from a recorded error: the stored `observed` is the first line, without the rated "- [high] …" lines.
-    const baseSeverity = execution && error ? assessSeverity(test.spec, "NEEDS_REVIEW", error) : undefined;
+    // Only from a recorded error, or before any is recorded the test's own stored reason: the stored `observed` is the first line,
+    // without the rated "- [high] …" lines (else a security check rated medium shows as High on its finding).
+    const rated = error ?? (execution ? test.reason : undefined);
+    // An incorrect expectation is the test's own mistake as far as verification can tell: it gets no high severity.
+    const baseSeverity =
+        r.findingClass === "incorrect_expectation"
+            ? { severity: "low" as const, basis: "the test's expected result may be wrong (incorrect expectation), not the application" }
+            : execution && rated
+              ? assessSeverity(test.spec, "NEEDS_REVIEW", rated)
+              : undefined;
     return FindingViewSchema.parse({
         id: r.id,
         projectId: r.projectId,
@@ -229,8 +243,9 @@ function failingExpectation(stored: { text: string; source: string | null }, spe
     const at = attempts.find((a) => a.outcome === "failed" && a.failedStep !== undefined)?.failedStep;
     const source = spec && at !== undefined ? str(field(spec.steps[at - 1] ?? ({} as Step), "source")) : undefined;
     const n = /^expected:(\d+)$/.exec(source ?? "")?.[1];
+    // The stored text of an execution finding is every expected result joined (expectationOf): the failing check's own one is said.
     const text = n ? spec!.expectedResults[Number(n) - 1] : undefined;
-    if (text && source !== stored.source) return { text, source: source! };
+    if (text) return { text, source: source! };
     return source && stored.source === null ? { text: stored.text, source } : stored;
 }
 
@@ -239,16 +254,24 @@ const SENT = /^Request: ([A-Z]{3,7}) (\/\S*)(?: (.+?))? -> HTTP (\d{1,3})$/gm;
 const sentIn = (error: string) =>
     [...error.matchAll(SENT)].map((m) => ({ method: m[1]!, path: m[2]!, status: Number(m[4]) >= 100 && Number(m[4]) <= 599 ? Number(m[4]) : null, own: true, ...(m[3] ? { body: m[3] } : {}) }));
 
-/** One run of a test as an attempt: where it stopped, the failing check, and whether the failure is the test's own step. */
-export function attemptOf(run: ScriptRun, spec: TestSpec): Attempt {
+/**
+ * One run of a test as an attempt: where it stopped, the failing check, and whether the failure is the test's own step. A web run's
+ * requests are its failing step's, from its evidence (`ev`; `apiHost` is the project's API host, also the application's own) (V7: a page
+ * finding's root cause maps them to their handlers); an API test's are its answers.
+ */
+export function attemptOf(run: ScriptRun, spec: TestSpec, ev?: Pick<Evidence, "requests" | "signInForm" | "savedSignIn">, apiHost?: string): Attempt {
     // A run that skipped itself never ran its checks: it is no failure of the application (V10 R7, R9: an access write without its gate).
     if (run.status === "skipped") return AttemptSchema.parse({ outcome: "error", environment: `The attempt did not run: the test skipped itself${run.error ? ` (${run.error.split("\n")[0]})` : ""}.` });
     const outcome = run.status === "passed" ? "passed" : run.status === "error" ? "error" : "failed";
+    // The saved sign-in ran out during the run (auth/captcha-run.ts): the environment, whatever check it failed at.
+    const ranOut = outcome === "passed" ? undefined : savedSignInRanOut(spec, ev);
     const at = run.failedStepIndex >= 0 ? run.failedStepIndex : undefined;
     const step = at === undefined ? undefined : spec.steps[at];
     const full = run.steps.find((s) => s.status === "failed")?.error ?? run.error ?? "";
     const error = full.split("\n").slice(0, 6).join("\n");
-    const fault = outcome === "failed" ? testStepFault(run, step) : undefined;
+    const answers = [...run.responses.map((x) => ({ method: x.method, path: x.path, status: x.status, own: true })), ...sentIn(full)].slice(-20);
+    const requests = answers.length ? answers : stepRequests(ev, at === undefined ? undefined : at + 1, apiHost);
+    const fault = outcome === "failed" ? testStepFault(run, step, requests) : undefined;
     const value = step ? field(step, "expected") : undefined;
     return AttemptSchema.parse({
         outcome,
@@ -258,60 +281,9 @@ export function attemptOf(run: ScriptRun, spec: TestSpec): Attempt {
         ...(typeof value === "string" || typeof value === "number" ? { value: String(value) } : {}),
         ...(error ? { error } : {}),
         ...(fault ? { stepFault: fault } : {}),
-        // An API test's responses are its application's own answers.
-        requests: [...run.responses.map((x) => ({ method: x.method, path: x.path, status: x.status, own: true })), ...sentIn(full)].slice(-20),
+        ...(ranOut ? { environment: ranOut } : {}),
+        requests,
     });
-}
-
-/** Requests of these kinds are the application's work (a page, a form sent, a call), not files the page loads. */
-const WORK_TYPES = new Set(["document", "fetch", "xhr"]);
-
-/**
- * A web attempt with the requests its failing step made, from the run's evidence (V7: a page finding's root cause maps them to their
- * handlers): the failing step's own requests, else those of the nearest earlier step that made any (a check after the click it checks).
- * An attempt that already has requests (an API test's answers), or a run without evidence, is left as it is.
- */
-export function withStepRequests(a: Attempt, ev: Pick<Evidence, "requests"> | undefined): Attempt {
-    if (a.requests.length || !ev || a.failedStep === undefined) return a;
-    const work = ev.requests.filter((r) => WORK_TYPES.has(r.type) && r.step <= a.failedStep!);
-    const step = work.reduce((m, r) => Math.max(m, r.step), -1);
-    if (step < 0) return a;
-    const requests = work
-        .filter((r) => r.step === step)
-        .slice(-20)
-        .map((r) => ({ method: r.method, path: r.path, status: r.status !== undefined && r.status <= 599 ? r.status : null, own: !r.host }));
-    return AttemptSchema.parse({ ...a, requests });
-}
-
-/**
- * A failed test run, with its later attempts: an ordinary test (`execution`) or a Phase 4 layer check (`layer`, from the test's meta).
- * The expectation is the failing check's own source when it names one, else the test's written expected results (the planner's).
- */
-export function fromExecution(x: { id: string; projectId: string; test: TestOf; runs: readonly ScriptRun[]; state?: FindingState; detectedAt: string }): FindingView {
-    const { spec } = x.test;
-    const layer = str(x.test.meta?.layer);
-    const first = x.runs.find((r) => r.status !== "passed") ?? x.runs[0];
-    const failing = first && first.failedStepIndex >= 0 ? spec.steps[first.failedStepIndex] : undefined;
-    const source = failing ? str(field(failing, "source")) : undefined;
-    const written = spec.expectedResults.join(" ");
-    return FindingViewSchema.parse({
-        id: x.id,
-        projectId: x.projectId,
-        source: { kind: layer ? "layer" : "execution", id: x.test.id },
-        state: x.state ?? "detected",
-        title: x.test.title,
-        testId: x.test.id,
-        detectedAt: x.detectedAt,
-        expected: { text: written, source: source ?? null, stated: source ? "explicit" : written ? "inferred" : "none" },
-        observed: headlineOf(first?.steps.find((st) => st.status === "failed")?.error ?? first?.error ?? ""),
-        steps: stepsOf(spec),
-        account: accountOf(spec),
-        attempts: x.runs.slice(0, 6).map((r) => attemptOf(r, spec)),
-        requirements: (spec.source.requirements ?? []).slice(0, 20),
-        priority: spec.priority,
-        ...(layer ? { layer } : {}),
-        origin: spec.source.origin,
-    } satisfies FindingViewInput);
 }
 
 /** A security finding, read only: its own state kept as `sourceState`, mapped into the lifecycle's words. */

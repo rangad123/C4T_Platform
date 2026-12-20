@@ -69,7 +69,7 @@ const PAGES = [
     page("/courses", "Courses"),
     page("/course/algebra", "Algebra"),
     page("/course/biology", "Biology"),
-    page("/apply", "Apply", { type: "form", forms: [{ purpose: "other", fields: [{ type: "select", label: "Role", required: false }], conditional: [{ when: "Role = Other", shows: ["Please specify"] }] }] }),
+    page("/apply", "Apply", { type: "form", forms: [{ purpose: "other", fields: [{ type: "select", label: "Role", required: false }], conditional: [{ when: "Role = Other", shows: ["Please specify"] }] }, { purpose: "other", openedBy: "Add referee", fields: [{ type: "email", label: "Referee email", required: true }] }] }),
 ];
 const T = (from: string, to: string, label: string, via: "link" | "menu" | "click" = "link") => ({ from: O + from, to: O + to, label, via });
 const TRANSITIONS = [T("/", "/courses", "Courses"), T("/", "/apply", "Apply", "menu"), T("/courses", "/course/algebra", "Algebra"), T("/courses", "/course/biology", "Biology"), T("/courses", "/course/chemistry", "Chemistry"), T("/", "/logout", "Log out")];
@@ -165,6 +165,8 @@ describe("exploring as each role", () => {
         ]);
         expect(prompts.some((p) => p.includes('transition on /courses: "Biology" leads to /course/algebra') && p.includes("Not tested yet"))).toBe(true);
         expect(prompts.some((p) => p.includes("conditional fields (plan a scenario per branch): after Role = Other it shows Please specify"))).toBe(true);
+        // A form a button shows: the planner is told to click it first.
+        expect(prompts.some((p) => p.includes('form[other] (shown after clicking "Add referee")'))).toBe(true);
     });
 });
 

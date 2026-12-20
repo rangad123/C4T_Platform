@@ -181,7 +181,7 @@ export function registerAgentRoutes(ctx: RouteCtx): void {
     app.put("/api/projects/:id/runner", async (req) => {
         const { id } = req.params as { id: string };
         ctx.project(id);
-        // agentId and allowPersonal are accepted and ignored (round 45: no pinned runner, no project switch).
+        // agentId and allowPersonal are accepted and ignored (there is no pinned runner and no project switch).
         const body = z.object({ runOn: z.enum(["platform", "agent"]).optional(), agentId: z.string().max(64).nullable().optional(), allowPersonal: z.boolean().optional() }).parse(req.body ?? {});
         if (body.runOn === undefined) return svc.runnerStatus(id);
         // EXECUTION_MODE=runners: nothing runs on this server, so a project cannot be set to run here (runner-only.ts).
@@ -419,14 +419,14 @@ export function registerAgentRoutes(ctx: RouteCtx): void {
             return svc.pushDevice(token(req), id, parse(DevicePush, await readJson(req, MAX_DEVICE_PUSH_BYTES), "phone session update"));
         });
 
-        // Round 51: an exploration on a runner asks the job's AI and saves what it finds. Fenced to this runner's own running explore task and
+        // An exploration on a runner asks the job's AI and saves what it finds. Fenced to this runner's own running explore task and
         // its current attempt (AgentService.exploreTask), then the body is read with its cap and handed over (explore-llm.ts, explore-sink.ts).
         const exploreCall = async (req: FastifyRequest, reply: FastifyReply, route: "llm" | "sink" | "frame") => {
             other(req);
             const { id } = req.params as { id: string };
             const attempt = req.headers[ATTEMPT_HEADER];
             const task = svc.exploreTask(token(req), id, typeof attempt === "string" ? attempt : undefined);
-            // Round 52: a restarting platform takes no new call; the runner sends it again to the next process (explore-transport.ts).
+            // A restarting platform takes no new call; the runner sends it again to the next process (explore-transport.ts).
             if (svc.draining) throw new HttpError(503, "The platform is restarting. The runner sends this again in a moment.");
             const body = await readJson(req, route === "llm" ? EXPLORE_LLM_MAX_BYTES : route === "frame" ? EXPLORE_FRAME_MAX_BYTES : EXPLORE_SINK_BODY_MAX);
             if (route === "frame") return runnerFrame(task.jobId, parse(ExploreFrameRequest, body, "picture"));

@@ -136,8 +136,6 @@ export interface TestDataOptions {
 
 export interface TestData {
     readonly tag: string;
-    /** What kind of field it is (email, phone, firstName...). */
-    kind(f: FieldInfo): FieldKind;
     /** A realistic, valid value for the field; unique per call where the field names a record. */
     value(f: FieldInfo): string;
     /** Values for several fields of one record (e.g. a form), keyed by name or label. */
@@ -271,7 +269,6 @@ export function createTestData(opts: TestDataOptions = {}): TestData {
 
     return {
         tag,
-        kind: fieldKind,
         value,
         record: (fields) => Object.fromEntries(fields.map((f, i) => [f.name || f.label || `field${i + 1}`, value(f)])),
         edges,

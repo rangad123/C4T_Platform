@@ -137,7 +137,7 @@ describe("the run's saved sign-in and test mailbox reach the attempts (verify-2,
         const seen: Array<{ mail?: unknown }> = [];
         const spy = vi.spyOn(localExecutor, "execute").mockImplementation(async (a, b, e, opts) => (seen.push(opts), scripted(["fail", "fail", "fail"])(a, b, e, opts)));
         try {
-            await verifyAfterJob(platform, await s.job(true), { attempts: 3 });
+            await verifyAfterJob(platform, await s.job(true), { attempts: 3, inProcess: true });
         } finally {
             spy.mockRestore();
         }

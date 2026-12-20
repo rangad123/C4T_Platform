@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { parseOpenApi } from "../../../src/engine/api/openapi.js";
 import type { ProbeEnv, ProbeHttp } from "../../../src/engine/api/probes.js";
-import { MAX_SEQUENCE_SHRINK_REQUESTS, MAX_SEQUENCE_STEPS, MAX_SEQUENCES, runSequences, stateCheckSpecs, stateModels } from "../../../src/engine/api/stateful.js";
+import { listedRecords, MAX_SEQUENCE_SHRINK_REQUESTS, MAX_SEQUENCE_STEPS, MAX_SEQUENCES, runSequences, stateCheckSpecs, stateModels } from "../../../src/engine/api/stateful.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 
 const json = (schema: object) => ({ content: { "application/json": { schema } } });
@@ -174,5 +174,17 @@ describe("stateful sequences", () => {
         ]);
         expect(specs[1]!.description).toMatch(/Known limit \(data changes are on\): .*a rerun stops at the state check/);
         expect(await stateCheckSpecs(m, env.main, [], false)).toEqual([]);
+    });
+
+    it("BS-05: the records are read before the run's own tests, so a test that cancels the Shipped order (the bug) does not move the check", async () => {
+        // r4 Sonnet trial: a web test cancelled the shared account's Shipped ord-1000 while it was written; read afterwards, the check
+        // became "a cancelled order is refused", which stops at its precondition on a reset application, and BS-05 was missed.
+        const env = shop("BS-05");
+        const m = stateModels(APIS)[0]!;
+        const before = await listedRecords([m], env.main);
+        expect((await env.main.send("POST", "/api/orders/ord-0999/cancel")).status).toBe(200);
+        const specs = await stateCheckSpecs(m, before, ["placed"], true);
+        expect(specs.map((s) => s.title)).toContain("POST /api/orders/{id}/cancel: a shipped order is refused with HTTP 409");
+        expect(specs.some((s) => s.title.includes("a cancelled order"))).toBe(false);
     });
 });

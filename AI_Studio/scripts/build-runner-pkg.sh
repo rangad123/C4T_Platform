@@ -13,8 +13,8 @@
 # distribution allows both). It holds the app only: no runner download, no code, no credential, and no script runs while it installs.
 # The person then opens the app and chooses the unzipped runner download, which holds the one-time code.
 #
-# Run in CI on macOS (.github/workflows/runner-matrix.yml and ai-studio-deploy.yml). Not run on a real Mac by the person who wrote it,
-# and the platform keeps serving the zip until a pass on a real Mac is green.
+# Run in CI on macOS (.github/workflows/runner-matrix.yml and ai-studio-deploy.yml). The platform does not serve this package: its Mac
+# download is its own .pkg, written per download (src/platform/runner-kit/mac-pkg.ts).
 
 APP=""
 OUT=""

@@ -14,7 +14,7 @@
  * The assessment loop (../assessment/runner.ts) runs in the API process when WORKER_EMBEDDED is on (the default), and is stopped with
  * the server. Its own work data never leaves the server.
  *
- * Round 52, EXECUTION_MODE=runners: the loop runs in the API process (as the dispatch worker does) and sends the steps that touch the
+ * EXECUTION_MODE=runners: the loop runs in the API process (as the dispatch worker does) and sends the steps that touch the
  * application to the starter's runner (../assessment/on-runner.ts). A start is refused with the runs' codes when that runner cannot take
  * it (not set up, offline, too old, a private address it does not open); every other rule of a start is the same.
  */
@@ -74,7 +74,7 @@ export function gateOptions(ctx: Pick<SecurityRouteCtx, "p" | "settings">) {
 /** Loop dependencies for a platform (tests build their own with smaller limits and a stand-in browser). */
 export function loopDeps(ctx: Pick<SecurityRouteCtx, "p" | "settings">): RunnerDeps {
     const scanners = scannerSettings(ctx.p.config as unknown as Record<string, string | undefined>);
-    // Round 52: on a platform that runs tests only on runners, the steps that touch the application run on the starter's runner. The external
+    // On a platform that runs tests only on runners, the steps that touch the application run on the starter's runner. The external
     // scanners run on this computer, so they are left out there (and the coverage list says so).
     if (runnersOnly(ctx.p.config)) {
         return {
@@ -100,7 +100,7 @@ export function loopDeps(ctx: Pick<SecurityRouteCtx, "p" | "settings">): RunnerD
         headless: ctx.p.config.HEADLESS,
         guardFor: (app, signal, signIn) => guardFor(app, ctx.settings, signal, {}, signIn),
         gate: gateOptions(ctx),
-        // Round 20 (SIGN): the saved sign-in the application names (decrypted for the assessment only, limited to the scope).
+        // The saved sign-in the application names (decrypted for the assessment only, limited to the scope).
         signInFor: (app) => resolveSignIn(ctx.p.db, ctx.p.config, app),
         onFinished: (a, app) => {
             recordFinished(ctx.p.db, a, app);
@@ -199,7 +199,7 @@ export function registerAssessmentRoutes(ctx: SecurityRouteCtx): void {
             if (!original || original.applicationId !== a.id) throw new HttpError(404, "The assessment to retest was not found for this application.");
             if (original.state !== "COMPLETED" && original.state !== "PARTIALLY_COMPLETED") throw new HttpError(409, "Only a finished assessment can be retested. Wait for it to finish first.");
         }
-        // Round 52: it runs on the starter's runner: refused now, with the runs' sentences and the Settings link, when that runner cannot take it.
+        // It runs on the starter's runner: refused now, with the runs' sentences and the Settings link, when that runner cannot take it.
         const actor = currentActor();
         const ownerId = ownerIdOfActor(actor);
         if (runnersOnly(p.config)) assertAssessmentRunner(p, { kind: actor.kind, ownerId }, a.projectId, a.targetUrl);

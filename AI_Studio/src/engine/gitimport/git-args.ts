@@ -7,8 +7,8 @@ import { GitInputError } from "./url.js";
 
 export const GIT_TIMEOUT_MS = 60_000;
 
-/** Settings placed on every git command with `-c`: none of them is secret. */
 /**
+ * Settings placed on every git command with `-c`: none of them is secret.
  * `hasToken`: with an access token no redirect is followed at all. The token is limited to the repository's origin by git's own URL matching, but a redirect is
  * decided by the server we are about to hand a credential to, and it is resolved again by the network stack (DNS) where the platform's address guard does not
  * look. Without a token, `initial` is kept (only the first request may redirect, which is how many hosts present a repository), and that gap is documented.

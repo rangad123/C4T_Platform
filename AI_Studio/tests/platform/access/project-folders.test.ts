@@ -15,10 +15,8 @@ import { accessControlOf } from "../../../src/platform/auth/access.js";
 import { PERMISSIONS } from "../../../src/platform/auth/permissions.js";
 import { AlertStore } from "../../../src/platform/alerts/channels.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
-import { Db } from "../../../src/platform/db/db.js";
 import {
     ALREADY_ARCHIVED,
-    FOLDERS_MIGRATION,
     NAME_TO_CONFIRM,
     NEEDS_PROJECT_ADMIN,
     NOT_ARCHIVED,
@@ -316,16 +314,5 @@ describe("preferences (Profile)", () => {
         expect(store.wantedRecipients(ch.id, "runAlertEmails")).toEqual(["dev@team.example"]);
         expect(store.wantedRecipients(ch.id, "securityEmails")).toEqual(["Cora@People.example", "dev@team.example"]);
         expect(wantedRecipients(platform.db, "runAlertEmails", ["cora@people.example"])).toEqual([]);
-    });
-});
-
-describe("migration slot 41", () => {
-    it("adds the folder, archive and preference columns and tables", () => {
-        expect(FOLDERS_MIGRATION).toMatch(/CREATE TABLE project_folders/);
-        const db = new Db(":memory:");
-        const cols = db.dialect.listColumns(db, "projects").map((c) => c.name);
-        expect(cols).toEqual(expect.arrayContaining(["folder_id", "archived_at", "archived_by"]));
-        expect(db.dialect.tableExists(db, "user_preferences")).toBe(true);
-        db.close();
     });
 });

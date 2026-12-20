@@ -1,4 +1,4 @@
-# Exploring on your runner (rounds 51 and 52)
+# Exploring on your runner
 
 On a platform that runs tests only on runners (`EXECUTION_MODE=runners`, [runner-only-mode.md](runner-only-mode.md)), the server
 never opens a browser. **Explore my app** still works there: the exploration runs on the runner of the person who starts it, the
@@ -19,7 +19,7 @@ one runner they set up in **Settings, Your runner** ([runner-settings.md](runner
 - **The AI stays on the platform.** Each time the engine asks the model something, the runner sends the call to the platform
   (`POST /api/agent/tasks/:id/explore/llm`). The platform runs it on the job's own model, built as it would be for an exploration
   run on the server: the starter's chosen AI key, the routing to the fast model, the usage meter and the AI budgets. Only the answer
-  goes back. Tools the AI calls, such as clicking a page, run on the runner. Since round 52 each call carries what it is for (planning,
+  goes back. Tools the AI calls, such as clicking a page, run on the runner. Each call carries what it is for (planning,
   analysis, vision...), and the usage row says so, as on the server (anything else counts as authoring). When the runner's own agent
   loop moves a piece of work to the main model (it repeated itself, made no progress), the job's log says so once and the escalation is
   counted, as for an exploration on the server. If the runner's request goes away before the answer (runner gone, task stopped), the
@@ -38,7 +38,7 @@ one runner they set up in **Settings, Your runner** ([runner-settings.md](runner
 - **Sign-in details** saved on the project's Requirements tab go to the runner with the task. The runner keeps them in memory,
   hides them in its logs and never writes them to disk.
 
-## The other jobs that run this way (round 52)
+## The other jobs that run this way
 
 The same explore task, with the same AI and saving routes and the same fencing, also carries the job's **mode** (`explore.mode` in the offer):
 
@@ -58,7 +58,7 @@ The same explore task, with the same AI and saving routes and the same fencing, 
   "Your runner “…” is too old to …. Update your runner in Settings, Your runner, then try again." (`RUNNER_CANNOT_RUN`), and the page says
   so before the click (`GET /api/me/runner` `can.plain`, `can.agent`).
 
-## A phone app and a security assessment (round 52)
+## A phone app and a security assessment
 
 The same explore task carries two more modes. An older runner that does not list them in `exploreModes` is never offered them; a start is
 refused with "Your runner “…” is too old to explore a phone app" (or "to run a security assessment"), and the pages say so before the click
@@ -141,16 +141,16 @@ Recordings "on the server" stay refused in runners mode, with a sentence (record
   call, provider names after a hand-over).
 - `tests/platform/runner/explore-on-runner-ui.test.ts`: the page states in a real browser (not set up, offline, too old, online and named, a refusal
   after the click, "Exploring on" while it runs).
-- `tests/platform/runner/jobs-on-runner.test.ts` (round 52): a schedule's and a deploy trigger's exploration go to the creator's runner and wait while it
+- `tests/platform/runner/jobs-on-runner.test.ts`: a schedule's and a deploy trigger's exploration go to the creator's runner and wait while it
   is offline; an older runner is never offered a described test or an agent run; an agent run's approvals are decided on the platform; the
   real runner builds a described test (and rebuilds it as the same test) and does an agent run, and the server opened no browser.
 - The server and runner parts have their own tests (`tests/engine/explore/explore-*.test.ts`, `tests/platform/runner/explore-*.test.ts`). An end-to-end test runs an in-process platform in
   runners mode with the real runner, a scripted model double and a small local site.
-- `tests/platform/runner/assessment-on-runner.test.ts` (round 52): the start refusals (no runner, offline, too old, a private address the runner does not
+- `tests/platform/runner/assessment-on-runner.test.ts`: the start refusals (no runner, offline, too old, a private address the runner does not
   open, the server's key, no authorization), the offer (the starter's runner only, never another person's or a downgraded one), the platform
   requesting nothing while it waits, a cancel stopping the task; then the real runner runs a whole assessment of the local fixture: its
   problems found and stored, live progress, nothing outside the scope or under an excluded path, only reads, no browser on the server.
-- `tests/engine/devices/phone-explore-on-runner.test.ts` (round 52): a runner too old for it and a runner with no phone are refused at the start, and the
+- `tests/engine/devices/phone-explore-on-runner.test.ts`: a runner too old for it and a runner with no phone are refused at the start, and the
   real runner explores the mock app on a fake phone (tests/fixtures/fake-adb.mjs) reached as a real one is (an SDK folder), the screens and the
   plan saved on the platform.
 - On real computers: `scripts/smoke-runner.mjs` in `.github/workflows/runner-matrix.yml` explores the sample app on each system's

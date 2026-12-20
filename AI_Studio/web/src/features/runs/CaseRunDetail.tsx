@@ -7,10 +7,11 @@ import { relativeTime } from "../../lib/format";
 import { friendlyError, friendlyJobErrors, isActive } from "../../lib/labels";
 import { useDocumentTitle, useFetch } from "../../lib/hooks";
 import { routes } from "../../lib/router";
-import { readEventsAfter, type JobStream } from "../../lib/stream";
+import { readEventsAfter, useJobEvents, type JobStream } from "../../lib/stream";
 import { ProjectTabs } from "../../pages/ProjectOverview";
 import { LiveLine } from "../live/LiveStatus";
 import { CaseOutcome } from "../outcome/CaseOutcome";
+import { RunCoverage, useCoverage } from "./ObjectivesPanel";
 import { StopRun } from "./StopDialog";
 import { announceRunsChanged, CASE_STAGES, caseRunLine, caseRunTitle, caseStageText, useRunAnswer } from "./runs";
 import { runWorkbookPath, useCaseOutcome } from "./case-runs";
@@ -150,8 +151,42 @@ export function CaseRunDetail({ id, jobId, number }: { id: string; jobId: string
                         }}
                     />
                 )}
+                {!active && <ObjectivesFound projectId={id} jobId={jobId} />}
             </div>
             {isActive(job.status) && <p className="sr-only" role="status">This run is still going.</p>}
+        </>
+    );
+}
+
+/**
+ * After its plan, a run explores by objectives when the project's "Explore by objectives" is on (owner 2026-12-18): what the test writer
+ * found that did not behave as expected (its possible_defect events), and how the session went. Nothing for a run that did not explore so.
+ */
+function ObjectivesFound({ projectId, jobId }: { projectId: string; jobId: string }) {
+    const coverage = useCoverage(projectId, jobId, true);
+    const explored = coverage.data?.available === true;
+    const events = useJobEvents(explored ? jobId : null, null);
+    if (!explored) return null;
+    const found = events.data.filter((e) => e.kind === "possible_defect");
+    return (
+        <>
+            <section className="card card-pad stack-sm" aria-labelledby="case-run-objectives-h" data-testid="case-run-objectives">
+                <h2 className="t-section" id="case-run-objectives-h">
+                    What exploring by objectives found
+                </h2>
+                {events.loading ? (
+                    <ListSkeleton rows={2} />
+                ) : found.length ? (
+                    <ul className="stack-sm">
+                        {found.map((e) => (
+                            <li key={e.id}>{e.message}</li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="t-secondary">Nothing that did not behave as expected.</p>
+                )}
+            </section>
+            <RunCoverage coverage={coverage} />
         </>
     );
 }

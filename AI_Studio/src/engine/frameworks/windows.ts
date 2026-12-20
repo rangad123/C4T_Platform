@@ -23,6 +23,7 @@ import { withDesktopTimings } from "../desktop/timings.js";
 import { sweepRunFolder } from "../desktop/sweep.js";
 import type { TestKind, TestSpec } from "../spec/schema.js";
 import { runScripts, type ScriptRun } from "../validation/runner.js";
+import { infra, infrastructureRuns } from "./plugin.js";
 import type { AdapterDescription, AdapterTraits, ExecutionBatch, ExecutionEnv, ExecutionOptions, FrameworkAdapter, GeneratedScript, RenderContext, RunnerNeeds } from "./types.js";
 
 /** Things that depend on the machine, replaceable in tests. */
@@ -35,8 +36,6 @@ export interface WindowsAdapterDeps {
     /** Called with the number of leftover processes the sweep had to stop (0 = the run cleaned up after itself). */
     onSweep?: (stopped: number) => void;
 }
-
-const refusal = (s: { testId: string }, message: string): ScriptRun => ({ testId: s.testId, status: "error", durationMs: 0, error: message, failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
 
 export class WindowsAdapter implements FrameworkAdapter {
     readonly id = "windows-uia";
@@ -57,7 +56,7 @@ export class WindowsAdapter implements FrameworkAdapter {
         if (opts.signal?.aborted) throw new Error("Job cancelled");
         const platform = this.deps.platform ?? process.platform;
         const unavailable = desktopUnavailableReason(platform, platform === "win32" ? await (this.deps.probe ?? probeDesktop)() : undefined);
-        if (unavailable) return batch.scripts.map((s) => refusal(s, unavailable));
+        if (unavailable) return infrastructureRuns(batch.scripts, unavailable);
 
         // The agent hands in its own allow-list; a run on the platform host reads DESKTOP_ALLOWED_APPS.
         const via = env.desktop ? "agent" : "host";
@@ -68,7 +67,7 @@ export class WindowsAdapter implements FrameworkAdapter {
         const runnable: Array<{ index: number; script: (typeof batch.scripts)[number] }> = [];
         batch.scripts.forEach((script, index) => {
             const why = scriptRefusal(script.content, allow, via, platform);
-            if (why) results[index] = refusal(script, why);
+            if (why) results[index] = infra(script.testId, why);
             else runnable.push({ index, script });
         });
         if (runnable.length === 0) return results as ScriptRun[];

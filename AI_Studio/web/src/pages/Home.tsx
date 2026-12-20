@@ -62,7 +62,7 @@ function projectTicks(validated: number, total: number): Tick[] {
     return Array.from({ length: n }, (_, i): Tick => (i < pass ? "pass" : "idle"));
 }
 
-/** Projects per page (round 37). The page number is in the address (`#/?page=2`, `#/?page=all`), so Back returns to it. */
+/** Projects per page. The page number is in the address (`#/?page=2`, `#/?page=all`), so Back returns to it. */
 export const PROJECTS_PAGE_SIZE = 20;
 
 /** `#/` with the page in the query (page 1 has none). */

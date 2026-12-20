@@ -89,13 +89,13 @@ export function Shell({ children, routeKey }: { children: ReactNode; routeKey: s
                     {(can("ai_studio.ai_keys.manage") || can("ai_studio.project.settings")) && (
                         <>
                             <div className="nav-label">Operations</div>
-                            {/* Round 45: no Runners place. Each person's runner is set up once in Settings (Your runner). */}
+                            {/* No Runners place: each person's runner is set up once in Settings (Your runner). */}
                             {/* Integrations: set up with "manage keys and connections", chosen per project with project settings. */}
                             {(can("ai_studio.ai_keys.manage") || can("ai_studio.project.settings")) && item(routes.integrations, "Integrations", Plug, "integrations", "nav-integrations")}
                         </>
                     )}
-                    {/* Round 37: Security assessment is no longer in the left panel. Its pages stay: a project that includes it has
-                        a Security assessment tab, and #/security still lists those projects. */}
+                    {/* Security assessment is not in the left panel: a project that includes it has a Security assessment tab, and
+                        #/security lists those projects. */}
                     <div className="nav-label">System</div>
                     {/* Settings: also for anyone who may run tests or use the AI: their runner and their AI keys are there. */}
                     {(can("ai_studio.platform.settings") || can("ai_studio.usage.view") || can("ai_studio.tests.run") || can("ai_studio.runners.manage") || can("ai_studio.tests.generate") || can("ai_studio.agent.run")) && item(routes.settings, "Settings", Settings, "settings", "nav-settings")}

@@ -1,5 +1,5 @@
 /**
- * One runner per person (round 45, docs/features/runners/runner-settings.md): who may have a runner, who may change one, and the views of
+ * One runner per person (docs/features/runners/runner-settings.md): who may have a runner, who may change one, and the views of
  * GET /api/me/runner. Reads only; the rows live in agent-store.ts. A runner here is one person's
  * credential; what it reported about itself comes from the computer that connected with it most recently.
  */

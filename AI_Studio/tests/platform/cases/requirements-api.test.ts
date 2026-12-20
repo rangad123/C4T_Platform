@@ -111,14 +111,6 @@ describe("reading with the AI", () => {
     });
 });
 
-describe("storage", () => {
-    it("creates its tables in migration slot 38", () => {
-        const names = platform.db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name);
-        expect(names).toEqual(expect.arrayContaining(["requirements", "requirement_links"]));
-        expect(platform.db.get<{ v: number }>("SELECT MAX(version) AS v FROM schema_version")!.v).toBeGreaterThanOrEqual(38);
-    });
-});
-
 describe("requirements", () => {
     let pay: any;
     it("adds one with the next REQ-n when no reference is given, and refuses a taken reference whatever its case", async () => {

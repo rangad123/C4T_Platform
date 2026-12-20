@@ -1,6 +1,6 @@
 # Explorer view: watch the AI explore (and build) in the platform
 
-What changed for the tester (EXPLORER-VIEW, round 15). The owner asked: "While this platform is exploring the website through AI, why can't we see it happening on the device screen?" The exploration browser is headless and runs on the platform's own computer, so a person only had a text log. Now a person can switch on a live picture of that browser.
+The exploration browser is headless and runs on the platform's own computer or on the person's runner. A person can switch on a live picture of that browser instead of reading a text log.
 
 ## For the tester
 
@@ -11,7 +11,7 @@ What changed for the tester (EXPLORER-VIEW, round 15). The owner asked: "While t
   - **Doing now**: one line built from facts, for example "Opened /pricing", "Read 12 links", "Clicked Sign in", "Filled the Email field", "Filled in a hidden field", "Signed in",
   - the stage in words ("Exploring pages", "Signing in", "Building your test"), "12 pages seen" and "Updated just now",
   - **Stop exploring** ("Stop building" for a test built from a sentence): the same Stop dialog as everywhere (it says what is kept). The ordinary Stop control of the progress card is replaced by this one while the panel is open, so there is never a second kind of stop or two copies of one,
-  - one sentence: "This is a picture of the browser the AI is using on the platform's computer. It refreshes about once a second while this panel is open. Passwords are hidden."
+  - one sentence: "This is a picture of the browser the AI is using on the platform's computer. It refreshes about once a second while this panel is open. Passwords are hidden." For a run of a rule-based agent (Accessibility, Security, Responsive UI, Performance), which checks pages without the AI, the panel and the line under the switch say "this run" instead of "the AI" ("See the browser this run is using."). A phone exploration always says "the AI".
 - **Calm states.** "Waiting for the first picture…" before the first one; "Nothing to show right now." while the AI works without a browser (understanding, planning) with the last picture kept and dimmed; "This part runs on another computer and cannot be shown."; "The picture could not be loaded. Trying again…" with a back-off; a "too many requests" answer is not shown as a problem.
 - **Finished.** When the job ends, the panel stays on the Overview as a finished panel: "Exploration finished: 14 pages seen" (or "Exploration stopped: …", "Building finished") with the last picture still on screen. The platform no longer holds that picture; the page keeps it in this tab's memory only and drops it when the person leaves the project page.
 - **Accessibility.** The panel is a labelled region; the picture has a text alternative; the "Doing now" line changes on screen at once but a separate polite live region repeats it to a screen reader at most once every 5 seconds; the switch and Stop are reachable by keyboard with a visible focus and are at least 44 px high; both colour schemes; phone width without sideways scrolling (the picture scales).

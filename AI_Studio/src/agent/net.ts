@@ -22,6 +22,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { Capabilities } from "../agent-protocol/schema.js";
+import { KIT_CONFIG_FILE, MAX_CONFIG_BYTES } from "./kit.js";
 import {
     applyGlobalProxy,
     applyTrust,
@@ -61,7 +62,7 @@ export interface NetworkValues {
     "ca-file"?: string;
 }
 
-const truthy = (v: string | undefined): boolean => v !== undefined && /^(1|true|yes|on)$/i.test(v.trim());
+export const truthy = (v: string | undefined): boolean => v !== undefined && /^(1|true|yes|on)$/i.test(v.trim());
 const falsy = (v: string | undefined): boolean => v !== undefined && /^(0|false|no|off)$/i.test(v.trim());
 
 /** The proxy and certificate settings from the command line and the environment (the Windows setting is added later, by `addWindowsProxy`). */
@@ -113,10 +114,10 @@ export function resolveNetwork(values: NetworkValues, env: NodeJS.ProcessEnv): {
  * HTTPS_PROXY family, see resolveNetwork). With no runner.json, or none of these lines, nothing changes.
  */
 export function kitNetworkDefaults(env: NodeJS.ProcessEnv, dir: string): { ok: true; env: NodeJS.ProcessEnv } | { ok: false; message: string } {
-    const file = path.join(dir, "runner.json");
+    const file = path.join(dir, KIT_CONFIG_FILE);
     let o: Record<string, unknown>;
     try {
-        if (!fs.existsSync(file) || fs.statSync(file).size > 8 * 1024) return { ok: true, env };
+        if (!fs.existsSync(file) || fs.statSync(file).size > MAX_CONFIG_BYTES) return { ok: true, env };
         const v: unknown = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
         if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: true, env };
         o = v as Record<string, unknown>;
@@ -253,7 +254,7 @@ export async function addWindowsProxy(s: NetworkSettings, env: NodeJS.ProcessEnv
 
 // ── applying it ────────────────────────────────────────────────────────────
 
-const SOURCE_WORDS: Record<ProxySource, string> = { flag: "--proxy", env: "HTTPS_PROXY / HTTP_PROXY", file: "runner.json", windows: "the Windows proxy setting" };
+export const SOURCE_WORDS: Record<ProxySource, string> = { flag: "--proxy", env: "HTTPS_PROXY / HTTP_PROXY", file: "runner.json", windows: "the Windows proxy setting" };
 
 interface Active {
     env: ProxyEnv;

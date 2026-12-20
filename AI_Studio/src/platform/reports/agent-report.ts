@@ -89,6 +89,9 @@ export interface ReportFinding {
     /** A fixed-rule result (a header or exposed-file check, an axe rule): a fact as it stands, so it needs no replay and is never counted
      *  or labelled "not verified". */
     ruleBased?: boolean;
+    /** Below the level that fails its check (an axe "moderate" issue under the "serious" threshold): listed as one to consider, never
+     *  counted as a problem. */
+    toConsider?: boolean;
     /** Lifecycle STATE_LABEL, e.g. "Confirmed", "Reproduced". */
     stateLabel: string | null;
     /** Pages, endpoints, elements, viewports affected. */
@@ -195,9 +198,8 @@ export function evidenceIds(r: Pick<AgentReport, "summary" | "sections" | "findi
     return [...out];
 }
 
-export function findingById(r: Pick<AgentReport, "findings">, id: string): ReportFinding | undefined {
-    return r.findings.find((f) => f.id === id);
-}
+/** Most severe first; a finding with no severity sorts after all of them (4). */
+export const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 /** A short, stable hash (FNV-1a, base 36): ids only, never security. */
 export function hash(s: string): string {

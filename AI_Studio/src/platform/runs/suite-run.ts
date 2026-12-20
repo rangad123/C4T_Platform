@@ -60,7 +60,7 @@ export const EXPLORING_OFF_MESSAGE = "Tests are switched off on this server: not
  */
 export function refuseUnlessRunsStart(p: Pick<Platform, "config" | "db">, message: string = RUNS_OFF_MESSAGE): void {
     if (runnersOnly(p.config)) {
-        // An exploration and a described test go to the starter's runner (rounds 51 and 52), so they need the dispatch worker like a run; the job
+        // An exploration and a described test go to the starter's runner, so they need the dispatch worker like a run; the job
         // gate says whether their runner can take it.
         const can = runsCanStartHere(p);
         if (!can.ok) throw new HttpError(409, can.reason, { cannotRunHere: true, executionMode: "runners" });

@@ -19,11 +19,13 @@ import { assertC4tOwnerMayRun } from "../auth/c4t-service.js";
 import { ignoredNote } from "../../engine/quarantine/rules.js";
 import { passRate } from "../../engine/summary/pass-rate.js";
 import { gateJob } from "../quality/quarantine-service.js";
-import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow } from "../repo.js";
-import { activeJobOf, OverlapError, runnableTestIds, startScheduledJob } from "./scheduler.js";
+import { DEFAULT_JOB_OPTIONS, sameAddress, TERMINAL_STATES, type JobOptions, type JobRow } from "../repo.js";
+import { runnableTestIds, startScheduledJob } from "./scheduler.js";
 import { workspaceAgents } from "../testing-agents/workspace.js";
 import { runAgentOf, TestingAgentStore } from "../testing-agents/agents.js";
 import { refuseUnlessRunsStart } from "../runs/suite-run.js";
+import { leftOutTests } from "../runs/run-view.js";
+import { heldNotRun } from "../../cli/model.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { projectCoverage } from "../selection/facts.js";
 import { focusedSelection, MAX_CHANGES } from "../selection/preview.js";
@@ -31,12 +33,15 @@ import { TriggerStore, type TriggerToken } from "./trigger-store.js";
 
 /** One accepted run per token per this long. */
 export const MIN_RUN_GAP_MS = 30_000;
+/** How a waiting deploy that a newer one replaced ends: it never ran, so it is no failed run (schedule-services.ts onJobFinished). */
+export const REPLACED_BY_NEWER = "Replaced by a newer deploy";
+export const RUNNER_BUSY = "Waiting for the project owner's runner: it is busy with another run. This run starts when it is free; its time limit starts then too.";
 
 export const TriggerRunBody = z.object({
     /** A label for where the deploy went ("staging"); stored and shown, never interpreted. */
     environment: z.string().trim().min(1).max(60).regex(/^[\w .:/-]+$/, "environment may contain letters, digits, spaces and . : / _ -").optional(),
-    /** The commit (or build) that was deployed. */
-    commit: z.string().trim().min(1).max(80).regex(/^[\w./@:+-]+$/, "commit may contain letters, digits and . / @ : + _ -").optional(),
+    /** The commit (or build) that was deployed. Empty is "not given": a pipeline's commit variable is often unset on another CI. */
+    commit: z.string().trim().max(80).regex(/^[\w./@:+-]*$/, "commit may contain letters, digits and . / @ : + _ -").optional().transform((v) => v || undefined),
     /** Run against this address instead (a preview deployment). Honoured only when the token allows it and the address is allowed. */
     url: z.string().max(2000).optional(),
     /** Where to POST the result when the run has finished. */
@@ -49,7 +54,6 @@ export const TriggerRunBody = z.object({
     pages: z.array(z.string().trim().min(1).max(500)).max(MAX_CHANGES).optional(),
     endpoints: z.array(z.string().trim().min(1).max(500)).max(MAX_CHANGES).optional(),
 });
-export type TriggerRunInput = z.infer<typeof TriggerRunBody>;
 
 /** Thrown when a token asks for a run sooner than its rate limit allows. */
 export class RateLimited extends HttpError {
@@ -72,6 +76,8 @@ export interface TriggerStatus {
     failures: Array<{ testId: string; title: string; status: string }>;
     /** Quarantined tests that did not pass. They are left out of `passed`, `failures` and the pass rate. Present only when there are some. */
     quarantined?: Array<{ testId: string; title: string; status: string }>;
+    /** Tests the run was given and did not run (up to 20), once finished, with why: held back for approval, or not runnable. Present only when there are some. */
+    notRun?: Array<{ testId: string; title: string; why: string }>;
     commit: string | null;
     environment: string | null;
     createdAt: string;
@@ -133,21 +139,39 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
         const counted = held ? total - held.held.length : total;
         const countedPassed = held ? c.testsValidated - held.passed : c.testsValidated;
         const quarantined = (held?.held ?? []).filter((r) => r.s !== "p").map((r) => ({ testId: r.key, title: r.title, status: r.s === "r" ? "NEEDS_REVIEW" : "FAILED_VALIDATION" }));
+        // A left-out test keeps the status of its last run: it is listed here, never counted as passed or failed.
+        const leftOut = finished ? leftOutTests(repo, job) : [];
+        const notRun = leftOut.slice(0, 20).map((t) => ({ testId: t.testId, title: t.title, why: t.why }));
+        // A test held because a shared part it uses changed after approval did not run, so the run cannot vouch for it.
+        const heldOut = leftOut.filter((t) => t.held).length;
+        if (state === "passed" && heldOut) state = "failed";
+        // A run waiting for its owner's busy runner says so (agent-services.ts), not only "running".
+        const waiting = finished ? undefined : repo.db.get<{ kind: string }>("SELECT kind FROM agent_events WHERE job_id = ? AND kind IN ('agent_waiting_busy', 'agent_task_started') ORDER BY id DESC LIMIT 1", job.id);
         return {
             jobId: job.id,
             state,
             finished,
             passed: finished ? state === "passed" : null,
             summary: { total, passed: c.testsValidated, failed: c.testsFailedValidation, needsReview: c.testsNeedingReview, passRate: passRate(countedPassed, counted) },
-            failures: finished ? failuresOf(job, heldIds) : [],
+            failures: finished ? failuresOf(job, new Set([...heldIds, ...leftOut.map((t) => t.id)])) : [],
             ...(quarantined.length ? { quarantined } : {}),
+            ...(notRun.length ? { notRun } : {}),
             commit: run.commit,
             environment: run.environment,
             createdAt: job.createdAt,
             finishedAt: job.finishedAt,
+            // A fixed sentence: the event names the person's runner ("Ann's laptop"), which CI logs must not show.
+            ...(waiting?.kind === "agent_waiting_busy" ? { message: RUNNER_BUSY } : {}),
             ...(state === "error" && job.error ? { message: job.error.slice(0, 300) } : {}),
             ...(held ? { message: `${state === "passed" ? "Passed" : "Failed"} ${ignoredNote(held.held.length)}` } : {}),
+            ...(heldOut && state === "failed" ? { message: `Failed: ${heldNotRun(heldOut)}` } : {}),
         };
+    };
+
+    /** One waiting deploy run per token: a newer deploy replaces the one still queued (never started), as it tests the newer release. */
+    const replaceWaiting = (token: TriggerToken, commit: string | undefined) => {
+        const waiting = repo.db.get<{ id: string }>("SELECT j.id FROM trigger_runs r JOIN generation_jobs j ON j.id = r.job_id WHERE r.token_id = ? AND j.status = 'QUEUED' AND j.started_at IS NULL", token.id);
+        if (waiting) repo.failQueuedJob(waiting.id, `${REPLACED_BY_NEWER}${commit ? ` (commit ${commit})` : ""}: only the newest waiting deploy runs.`);
     };
 
     /** The token's own run, or a 404: a token reveals nothing about other projects' jobs. */
@@ -189,9 +213,9 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
                     if (!token.allowUrl) throw new Error("this token may only run against the project's own address");
                     const target = new URL(input.url);
                     await assertRunTarget(token.projectId, target.href);
-                    if (target.href !== appUrl) {
+                    if (!sameAddress(target.href, appUrl)) {
                         const full = repo.getApplication(applicationId);
-                        applicationId = repo.createApplication(token.projectId, target.href, full?.config ?? {}, full?.credentials);
+                        applicationId = repo.createApplication(token.projectId, target.href, full?.config ?? {}, full?.credentials, true); // for this run only
                         appUrl = target.href;
                     }
                 } catch (e) {
@@ -207,21 +231,19 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
             if (agentRun) {
                 // A token made before tokens kept an agent (migration 76) runs the project's default agent; with none, say how to fix it.
                 if (!token.agentId && row) await runAgentOf(agents, row, undefined).catch((e) => Promise.reject(e instanceof HttpError && e.status === 400 ? new HttpError(400, OLD_TOKEN_NO_AGENT) : e));
-                const busy = await activeJobOf(repo, token.projectId, { verifyYields: true });
-                if (busy) throw new HttpError(409, `An agent is already running in this project (${busy.status.toLowerCase().replace(/_/g, " ")}). Try again when that run has finished.`);
                 if (!store.claimSlot(token.id, minGap)) throw new RateLimited(Math.max(1, Math.ceil(store.waitMs(store.find(presented) ?? token, minGap) / 1000)));
+                replaceWaiting(token, input.commit);
                 let job: JobRow;
                 try {
                     job = await startScheduledJob(repo, { id: token.id, projectId: token.projectId, kind: "generate", agentId: token.agentId, createdBy: token.createdBy, retryFailures: 0 }, { trigger: "deploy", startedBy, deploy });
                 } catch (e) {
                     if (e instanceof HttpError) throw e;
-                    throw new HttpError(409, e instanceof OverlapError ? "An agent is already running in this project. Try again when that run has finished." : (e as Error).message);
+                    throw new HttpError(409, (e as Error).message);
                 }
                 store.addRun({ jobId: job.id, tokenId: token.id, commit: input.commit, environment: input.environment, callbackUrl: input.callbackUrl });
                 return { job, testCount: 0, ignored, selection: "full" };
             }
             const coverage = input.selection === "focused" ? await projectCoverage(repo, p.store, token.projectId) : undefined;
-            // From here to the insert nothing is awaited: no other job can slip in between the checks and the create.
             let testIds = await runnableTestIds(repo, token.projectId, "validate", runnerOwnerOf(token.createdBy));
             if (testIds.length === 0) throw new HttpError(409, "This project has no tests that can be run yet.");
             let fullRunReasons: string[] = [];
@@ -229,16 +251,16 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
                 ({ testIds, fullRunReasons } = focusedSelection(coverage.tests, new Set(testIds), input, coverage.app, coverage.apiPrefix));
                 if (testIds.length === 0) throw new HttpError(409, "No runnable test is proposed for this change. Run the full suite instead.");
             }
-            const busy = await activeJobOf(repo, token.projectId, { verifyYields: true });
-            if (busy) throw new HttpError(409, `Tests are already running for this project (${busy.status.toLowerCase().replace(/_/g, " ")}). Try again when that run has finished.`);
             if (!store.claimSlot(token.id, minGap)) throw new RateLimited(Math.max(1, Math.ceil(store.waitMs(store.find(presented) ?? token, minGap) / 1000)));
+            // A busy project is no refusal: the run waits in the queue behind the running job (repo.ts claimNextJob).
+            replaceWaiting(token, input.commit);
 
             const options: JobOptions = {
                 ...DEFAULT_JOB_OPTIONS,
                 mode: "validate",
                 testIds,
                 trigger: "deploy",
-                // Whose runner runs it: the person who made the token (round 45; null for an older token, refused by the job gate).
+                // Whose runner runs it: the person who made the token (null for an older token, refused by the job gate).
                 startedBy,
                 deploy,
             };

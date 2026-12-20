@@ -65,7 +65,7 @@ const RATE_LIMITED = /rate[ _-]?limit|too many requests|\b429\b|limiting how man
 const stoppedEarly = (j: JobRow) => j.cancelRequested || j.error === "Cancelled" || (j.status !== "COMPLETED" && RATE_LIMITED.test(j.error ?? ""));
 
 /** What a person sees of a phone plan (no element details, no locators, no steps: those are in the tests once created). */
-function phoneAnswer(plan: NonNullable<StoredPlan["mobile"]>, found: NonNullable<StoredPlan["model"]["mobile"]>, _excluded?: string[]) {
+function phoneAnswer(plan: NonNullable<StoredPlan["mobile"]>, found: NonNullable<StoredPlan["model"]["mobile"]>) {
     return {
         appPackage: plan.appPackage,
         appName: plan.appName,
@@ -146,7 +146,7 @@ export function registerPlanRoutes(ctx: RouteCtx): void {
             pages: model.pages.slice(0, 50).map((pg) => ({ path: pg.path || "/", title: pg.title, type: pg.type })),
             ideas: plan.scenarios.map((s) => ({ id: s.scenarioId, title: s.title, journey: s.journey ?? null, priority: s.priority, type: s.type })),
             // Only for an Android app explored on a phone: the screens found, the test ideas with their goal, family and path, what was skipped for safety and why.
-            ...(plan.mobile && model.mobile ? { phone: { ...phoneAnswer(plan.mobile, model.mobile, job.options.excludeIdeas), ...phoneStartAnswer((app0?.config as { mobile?: unknown } | undefined)?.mobile, model.mobile.permissions) } } : {}),
+            ...(plan.mobile && model.mobile ? { phone: { ...phoneAnswer(plan.mobile, model.mobile), ...phoneStartAnswer((app0?.config as { mobile?: unknown } | undefined)?.mobile, model.mobile.permissions) } } : {}),
             families: families.map((f) => ({ ...f, count: f.count, effective: familyCount(f, opts.targets) })),
             total: planTotal(families, opts.targets),
             warnings: plan.warnings,
@@ -214,7 +214,7 @@ export function registerPlanRoutes(ctx: RouteCtx): void {
             throw new HttpError(400, narrowed.dropped.length ? `Nothing is left to create. ${droppedChecksNote(narrowed.dropped)}` : "Nothing is selected to create. Choose at least one kind of test.");
 
         refuseUnlessRunsStart(ctx.p, EXPLORING_OFF_MESSAGE); // tests switched off on this server: nothing is queued
-        await ctx.assertNoActiveJob(id);
+        await ctx.assertNoActiveJob(id, { verifyYields: true });
         // The application keeps the generation settings and the sign-in details of the plan, minus the one-off plan fields.
         const { fromPlan: _a, excludeIdeas: _b, startedBy: _c, runTestCases: _rt, carryFrom: _d, agentId: _ag, ...config } = options;
         const keptMobile = planned.config.mobile;
@@ -264,7 +264,7 @@ export function registerPlanRoutes(ctx: RouteCtx): void {
         }
         if (!job.options.planOnly) throw new HttpError(409, "Only an exploration that stops at a plan, or a creation of tests from a plan, can be continued. Explore again to start a new one.");
         refuseUnlessRunsStart(ctx.p, EXPLORING_OFF_MESSAGE);
-        await ctx.assertNoActiveJob(id);
+        await ctx.assertNoActiveJob(id, { verifyYields: true });
         return reply.code(202).send(await resumeRun(repo, p.store, job));
     });
 

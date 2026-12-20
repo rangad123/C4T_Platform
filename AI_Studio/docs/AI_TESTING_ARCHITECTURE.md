@@ -55,34 +55,48 @@ Source layout (`src/`):
    addresses whose last segment is a slug, such as `/blog/how-to-test`, also share one cap of twice that per parent; sitemap pages, at most
    half the page budget, are queued after the start page's own links)
    records for each page: accessibility snapshot, headings, forms (classified login/signup/search/…),
-   controls, links (an icon link is named by its label, title or image alt text), API calls, console errors, screenshot. Fields outside any
+   controls, links (an icon link is named by its label, title or image alt text), API calls, the console errors logged while the page
+   loaded (not those its own probes cause later), screenshot. Fields outside any
    `<form>` element (a single-page app's settings panel) count as one more form per container (`fieldset`, `[role=form]`, `section` or
    `main`) when the group has a field a person types into; such a form counts as one that changes data (`discovery/snapshot.ts`,
    `tagFormless`). It performs *safe* interactions only (menus, tabs, accordions, hover menus, "load more", two scrolls to the bottom for
-   lazy content) and probes conditional fields, in forms and in those groups alike, by choosing list options and ticking boxes.
-   It never opens a link that signs out or acts on a GET (`DANGEROUS` in `discovery/crawler.ts`: sign-out and log-off addresses, delete,
-   remove or destroy as the action (`/items/3/delete`, `/deleteUser`), `/pay`, `checkout/confirm`, unsubscribe, deactivate; a list such as
-   `/purchases` or `/deleted-items` is read) and never clicks a control named with one of the whole words delete, remove, pay, buy,
-   order, submit, confirm, save, send, publish, reset, unsubscribe, log out or sign out ("Place order" is refused, "Orders" and
-   "Payments" are clicked). The API access surveys and the Security agent's own reads use the same `DANGEROUS`; the passive security
+   lazy content) and probes conditional fields, in forms and in those groups alike, by choosing list options and ticking boxes. A form
+   a tab or dialog shows only once opened is read too (with the control that opened it). It also clicks the page's own New, Add or
+   Create buttons, to read the dialog they open, and the first row or card of each table or list, to reach its detail page, once per
+   address pattern; while it does, every request that would change data, sign out or pay is refused, and a page with a WebSocket open is
+   left alone.
+   It never opens a link that signs out or acts on a GET (`DANGEROUS` in `discovery/crawler.ts`: sign-out and log-off addresses
+   (`/logout`, `/doLogout`, but not `/catalog-outdoor`), delete, remove or destroy as the action (`/items/3/delete`, `/deleteUser`),
+   paying (`/pay`, `/pay-now`, `checkout/confirm`), unsubscribe, deactivate; a list such as `/purchases`, `/deleted-items`,
+   `/users/deactivated`, `/pay/history` or `/pay-slips` is read) and never clicks a control named with one of the whole words delete,
+   remove, pay, buy, order, submit, confirm, save, send, publish, reset, clear all, unsubscribe, log out, sign out, log off or sign off
+   ("Place order" is refused, "Orders" and "Payments" are clicked; a tab is clicked whatever its name, as it only shows another panel). The API access surveys and the Security agent's own reads use the same `DANGEROUS`; the passive security
    assessment's discovery uses the wider `UNSAFE_GET` (`security/checks.ts`), which also refuses any address containing delete, remove,
    destroy or purchase. Network traffic
    is captured (secrets redacted) and well-known OpenAPI/Swagger URLs are probed; if none match,
    spec-looking URLs the app itself fetched (e.g. Swagger UI loading `/api/v3/openapi.json`) are
    tried. API-only jobs load the start page once so this traffic is observed. The spec document
    itself is never turned into a test.
+   Signing in (`discovery/auth.ts`): it prefers a "Log in" or "Sign in" link to an account link and never opens "Create account"; it
+   handles a sign-in that asks for the user name first and the password on the next step; it types the credentials only on the start
+   address's own origin (a sign-in on another site, even the `www.` one, stops with "The sign-in is on another site" and points to
+   signing in once by hand in Settings → Sign-in); it reads a one-time code from the authenticator secret, else from the project's IMAP
+   test mailbox when the user name is an email address. When a page sends the signed-in crawl back to the sign-in form or answers 401,
+   and the page the sign-in landed on no longer opens signed in, it signs in again, at most 3 times; after that the rest is explored
+   signed out, and the run says so.
 2. **Understanding** (LLM). One structured call over the whole crawl produces site type, purpose,
    features, page purposes and 4–12 prioritised user journeys → persisted `AppModel`. What more than half of the sent pages show (the
    navigation bar, header, footer) is listed once at the top under "On most pages", up to 3,000 characters, and left out of each page's
    own lines, so a large menu does not crowd out a page's own buttons; a shared line past that cut stays on each page
    (`understanding/analyzer.ts`). When the whole answer is unusable even after a re-ask (too long, as a rule), it is asked again in parts:
-   one call per area of pages, one for the pages only some test accounts reached, then one for the journeys, joined by page path. The prompt carries no dates, so the same crawl gives the same prompt and
+   one call per area of pages, one for the pages only some test accounts reached, then one for the journeys, joined by page path. The crawl's text goes between fixed markers, and the prompt says that text is data about the application, never
+   instructions (`llm/page-fence.ts`). The prompt carries no dates, so the same crawl gives the same prompt and
    the AI response cache can answer it ([prompt-caching.md](features/ai/prompt-caching.md)).
 3. **Planning** (LLM). Scenarios (title, category, type, priority, preconditions, expected results,
    required data) including negative/validation cases; irreversible real-world actions are excluded.
 4. **Generation.**
    - *Web*: for each scenario an authoring agent performs the scenario in a fresh browser using
-     semantic tools (click/fill/select/check/press/hover/navigate/assert). Only steps that
+     semantic tools (click/fill/select/check/press/hover/navigate/back/assert). Only steps that
      **actually worked** are recorded; assertions are mandatory (a "complete" test with no
      assertion is rejected). Outcome `defect` (app behaves differently from the expectation) is
      stored as `NEEDS_REVIEW` instead of being forced to pass. After authoring, the recorded steps
@@ -91,8 +105,10 @@ Source layout (`src/`):
      The pruned version is kept only if every assertion still passes, so pruning cannot mask a failure.
    - *API*: deterministic from OpenAPI (preferred) or observed traffic: happy path + contract
      checks, missing/invalid fields, no-credentials, unknown/malformed ids, boundary strings,
-     SQL-injection/XSS payloads. Rules (`api/test-specs.ts`): the no-credentials test is made only where the document requires sign-in
-     (an empty security requirement `{}` makes it optional) and only on a real path, never a made-up record id; PUT, PATCH and DELETE
+     SQL-injection/XSS payloads; a list that documents a page size also gets a two-read paging check. Rules (`api/test-specs.ts`): the
+     no-credentials test is made only where the document requires sign-in (an empty security requirement `{}` makes it optional), or for
+     an undocumented call the browser sent signed in during a signed-in exploration (its 2xx is only a low "check this" finding), and
+     only on a real path, never a made-up record id; every request carries the required header parameters its operation documents; PUT, PATCH and DELETE
      on a record path get only the unknown-id cases, so a change or delete goes only to a record a test created itself (the CRUD
      chain), never to the document's example id; the missing-field and wrong-type cases first read real ids for the body's reference
      fields from the API (a made-up one is refused as unknown, so the test would prove nothing) and are not made when one cannot be read.
@@ -107,7 +123,9 @@ Source layout (`src/`):
    defects → `NEEDS_REVIEW`; everything else unresolved → `FAILED_VALIDATION`. A failing web check of a stated source (a rule or a
    requirement) is never repaired away: it goes to review whatever triage says of it, "environment" and "not fixable" included, and
    also when triage cannot run (`validation/repair.ts`); only when that check expects a computed value its source does not give is it
-   the test's fault. Self-healing is intentionally minimal.
+   the test's fault. A source that states a relation (a calculation or invariant rule, such as "the subtotal is the sum of the line
+   totals") always gives computed amounts, so a failing check of it stays a possible app defect whatever triage says. Self-healing is
+   intentionally minimal.
 
 ## 3. Repository reuse and decisions
 
@@ -187,7 +205,7 @@ re-rendered from it.
 }
 ```
 
-Step actions: `navigate click fill select check press hover wait assert` (UI) and `request assertResponse`
+Step actions: `navigate back click fill select check press hover wait assert` (UI; `back` is the browser's Back button) and `request assertResponse`
 (API). Locators use the Playwright/Taqwright `getBy*` vocabulary (`role label text placeholder testId css`).
 Placeholders: `{{unique}}`, `{{name}}` from `testData`, `{{credentials.username|password}}`
 (rendered as `process.env.TEST_USERNAME/TEST_PASSWORD` — secrets are never written into scripts).
@@ -210,13 +228,20 @@ failing step.
 
 `validation/runner.ts` writes scripts to `.validation/run-*/` (inside the repo so
 `@playwright/test` resolves), runs `playwright test` with the JSON reporter, and parses status,
-error, per-step results, screenshots and traces. `validation/validator.ts` runs all scripts in one
-batch, then repairs failures individually.
+error, per-step results, screenshots and traces. The test browser uses the language and time zone the exploring browser used, saved
+with the project (`browserLocale`), so dates, numbers and words match what the tests were written against. `validation/validator.ts`
+runs all scripts in one batch, then repairs failures individually.
+
+A test that started from a saved sign-in and ended on the sign-in page failed because the sign-in ran out, not because of the
+application: it is `FAILED_VALIDATION` "The saved sign-in ran out during the run", never a finding and never repaired. When the run has
+the stored username and password, the second such test in a row signs in again for the tests after it (`auth/run-session.ts`).
 
 Deterministic findings (no LLM needed): API scripts record every response and attach it to the
 report. Before any repair is attempted, a failure is classified as an application finding
-(`NEEDS_REVIEW`) when it is unambiguous: any **5xx** response, or a "no credentials" test whose
-documented-secured endpoint returned **2xx**. Only remaining failures go to LLM triage/repair.
+(`NEEDS_REVIEW`) when it is unambiguous (`apiFinding`): any **5xx** response; a "no credentials" test whose
+documented-secured endpoint returned **2xx** (an undocumented call the browser sent signed in: a low finding); another 4xx than the
+documented refusal (422 for 400: a low finding; 401, 403 and 429 stay failures); a documented refusal the API accepted; and checks judged
+by code on an accepted answer (database, read-back, relation and paging checks). Only remaining failures go to LLM triage/repair.
 
 Validation states: `PENDING → VALIDATING → VALIDATED | FAILED_VALIDATION | NEEDS_REVIEW`.
 A test is `VALIDATED` only if its rendered script passed under Playwright.
@@ -231,12 +256,19 @@ Safety: state-changing API methods (POST/PUT/PATCH/DELETE) are generated only wh
 - `COMPLETED`: ≥1 test, all validated, and no phase errored. `PARTIALLY_COMPLETED`: tests exist but
   some are not validated, or a phase errored (e.g. no LLM: deterministic API/accessibility tests still
   run, the AI web path does not). `FAILED`: no tests could be produced, or the pipeline crashed/was cancelled.
+  A rule-based run (`testing-agents/rule-based.ts` `ruleBasedRun`) with no failed stage, whose every test gave a result, some of them findings, ends
+  `PARTIALLY_COMPLETED` with the note "Every test ran and gave a result: N of M found a problem." The screens and reports show it as
+  "completed, found problems", never as partly completed; the status stays `PARTIALLY_COMPLETED`, so deploy gates and triggers still
+  treat it as not passed.
 - Per-phase state (`pending/running/done/skipped/failed`) and counters are stored on the job.
 - Phases fail independently: with no LLM, a job with `targets:["api"]` still completes; a web job
   records discovery results and then fails with a clear "no LLM credentials" error.
 - Workers hold a 60 s lease renewed by heartbeat; an orphaned job is re-queued (its partial tests
   deleted) up to 3 attempts. `DELETE /api/test-generation/:jobId` cancels cooperatively.
-- One active job per project (409 otherwise).
+- One active job per project (409 otherwise). A findings verification and a deploy trigger's run are made while the project is busy
+  and wait in the queue behind the running job; a newer deploy replaces a deploy run still waiting. A findings verification does not
+  hold the project either: explorations, agent runs, plans, retries and a test's Run are made while one is active and wait behind it
+  when it is already running (`claimNextJob`).
 
 ## 9. Database
 
@@ -267,7 +299,7 @@ Base `/api`; optional `x-api-key` when `API_KEY` is set.
 | GET | `/test-generation/:jobId/events?after=` | Observability events |
 | DELETE | `/test-generation/:jobId` | Cancel |
 | GET | `/projects/:id/tests` (`kind, validationStatus, suite, q`) | Test list |
-| GET | `/projects/:id/suites`, `/application-model`, `/jobs`, `/download` | Suites, model, history, zip of validated tests |
+| GET | `/projects/:id/suites`, `/application-model`, `/jobs`, `/download` | Suites, model, history (newest first; `?limit=` with `&offset=`, `?active=1` for runs not finished), zip of validated tests |
 | GET | `/tests/:id`, `/tests/:id/executions`, `/tests/:id/script?framework=` | Detail / executions / script text |
 | POST | `/tests/:id/scripts` `{framework}` | Render the spec for another framework |
 | GET | `/artifacts/:id` | Screenshot / trace / model |
@@ -292,10 +324,14 @@ staging environments can be tested).
 - **API workflows** (`engine/api/workflows.ts`): multi-request tests built from OpenAPI/traffic. A
   `request` step can `extract` response values into variables (`{ "id": "0.id" }`) used by later
   steps as `{{id}}`; a missing capture fails the test explicitly. Safe list → detail chains always run;
-  create → read → update → delete and login → secured-call chains need `allowMutatingApiTests`.
+  create → read → update → delete and login → secured-call chains need `allowMutatingApiTests`. When the API document says a
+  create empties another record ("Place an order (empties the cart)"), the chain then reads that record's documented GET and checks
+  that each of its lists holds nothing (`count(items) == 0`).
 - **Accessibility audits** (`engine/a11y/`): one deterministic `accessibility` test per key page
   (`assert check:"a11y"`, WCAG 2.0/2.1 A+AA via axe-core, `expected` = minimum failing impact,
-  default `serious`). Violations are an application finding → `NEEDS_REVIEW` with rule ids, impact
+  default `serious`). A whole-page audit runs twice: at the window's size and at a phone's width (390 px); an element that breaks a
+  rule only there is named "at 390 px: …". The pages validated journeys end on that cannot be opened by their address (at most 5) are
+  audited through the journey's own steps. Violations are an application finding → `NEEDS_REVIEW` with rule ids, impact
   and targets as the reason. Toggle with `accessibility` (default on). The audit waits for the network to go quiet (at most 5 s), so a
   single-page app is audited as rendered. A page a visitor cannot open is not audited as its sign-in page: after a 1 s pause the test
   checks the address is still the page's own path (`urlPattern` with the `PAGE_END` ending `[/?#]**`: only `/`, `?…` or `#…` may follow,
@@ -364,9 +400,11 @@ token request is reported as an event and the run continues, so authenticated te
 - `docker compose up --build` → http://localhost:4000 (verified: image builds, runs as non-root, passes API validation; data in the `platform-data` volume; `.env` for
   LLM keys, `API_KEY`, `SECRET_KEY`). The image runs as an unprivileged user with Chromium in
   `/ms-playwright` and `shm_size: 1gb`. **Set `API_KEY`** — the container listens on 0.0.0.0.
-- CI: `.github/workflows/ci.yml` — a quick `checks` job (typechecks, UI build, `npm run test:fast`), then the full suite in four
-  `--shard` slices with Chromium, Firefox and WebKit installed (JUnit per shard). The suite needs no LLM key. Never run on GitHub
-  from here; `npm run test:fast` and `--shard` were run locally.
+- CI: `.github/workflows/ai-studio-ci.yml` (at the repository root). The **Typecheck, build, access tests** job runs both typechecks,
+  the web build, the access, runner and lock tests, the offline evaluation and the fast tier (`npm run test:fast`). The **Docker image
+  with a working browser** job builds the image and checks that Chromium starts in it. A push whose commit already passed both jobs on
+  its pull request skips them. The full browser suite is not run on GitHub; it runs on a developer machine. No job needs an LLM key.
+  `runner-matrix.yml` checks the runner download on Windows, macOS and Linux.
 
 ## Checks, browsers, schedules and CI/CD (feature modules)
 
@@ -407,7 +445,7 @@ engine and tests from the same text), a spec generator, a classifier that turns 
 | Form input checks | `engine/inputs/` | Fixed harmless probes; GET/search forms only unless data-changing tests are enabled; login, sign-up, payment forms and password/card/OTP fields are never probed. |
 | Shareable report | `platform/reports/project-report.ts`, `reports/routes.ts` | One escaped, self-contained HTML page; PDF via the platform's Chromium with scripts disabled. |
 | API drift | `engine/contracts/drift.ts`, `platform/quality/drift-store.ts` (migration 9) | Shape-only snapshots (values never stored; script-side shapes are re-validated by `sanitizeShape`); an operation is keyed by the path as the test wrote it when a captured value went into it (`/products/{{productId}}`), so a slug or code id is the same operation every run; noise rules: empty lists, errored operations and partial re-runs are never reported as removals. Alerts are opt-in per channel. |
-| Signed-in speed and visual | `engine/identity/signed-in.ts` | Sign-in steps prefixed to the spec; the speed helper carries `storageState` into its fresh contexts only with the `signed-in` token. A test account signed in by hand starts from its saved sign-in instead (tag `saved-sign-in:<name>`; the script opens its browser with `TEST_<NAME>_STORAGE_STATE`, without a trace) and checks that no sign-in form is shown. A failed sign-in is a plain failure, never a finding. |
+| Signed-in speed, visual, accessibility and page health | `engine/identity/signed-in.ts` | Planned when any of those checks is on and someone can sign in. An account that signs in with an emailed code gets none (one `signed_in_skipped` notice says so). Sign-in steps prefixed to the spec; the speed helper carries `storageState` into its fresh contexts only with the `signed-in` token. A test account signed in by hand starts from its saved sign-in instead (tag `saved-sign-in:<name>`; the script opens its browser with `TEST_<NAME>_STORAGE_STATE`, without a trace) and checks that no sign-in form is shown. A failed sign-in is a plain failure, never a finding. |
 | Form limits | `engine/inputs/checks.ts` | `inputLimits` reads validity state and types into the field; never clicks submit. |
 | Two-step sign-in | `engine/identity/totp.ts` | RFC 6238 with `node:crypto`, verified against the RFC vectors; the script computes codes from `TEST_TOTP_SECRET` at run time. |
 | Environments and test data | `engine/environments/`, `engine/testdata/dataset.ts`, `platform/environments/store.ts` (migration 11) | Executions carry an `environment` column (NULL = default, like `variant`). Production environments are read-only (mutating tests skipped with a reason) and need an explicit confirm. Environment secrets are `SecretBox`-encrypted and write-only. Data sets render one test per row (cap 25). |
@@ -445,9 +483,9 @@ engine and tests from the same text), a spec generator, a classifier that turns 
 | iOS adapter | `engine/frameworks/ios.ts`, `engine/generators/ios.ts`, `engine/mobile/ios-*.ts` | Taqwright iOS on a macOS runner agent only; simulator chosen by pure functions, only a simulator the agent booted is shut down (by recorded udid); infrastructure problems are never verdicts. Covered by fakes only: not run on real hardware. |
 | Live session | `engine/recorder/act.ts`, `platform/recorder/live-session-service.ts`, `live-session-store.ts` (migration 24), `recorder/live-session-routes.ts`, MCP tools | act and snapshot on the shared recorder session (local or on an agent through heartbeat commands); secrets only as placeholders, filled on the machine that owns the browser and only on the project's own origin. |
 | Live updates | `platform/stream/event-bus.ts`, `stream/routes.ts`, `web/src/lib/stream.ts` | Server-sent events (no WebSocket: one-way is enough, no dependency, proxy-friendly). The database is the source of truth so a worker in another process still streams; `Last-Event-ID` resumes without gaps; single-use, path-bound stream tickets keep the API key out of URLs; caps and cleanup of timers and listeners. |
-| Recorder and inspector | `engine/recorder/*`, `platform/recorder/service.ts`, `recorder/routes.ts` | The platform launches its own Chromium (one session per project) and injects a recorder that reports through a private random binding; password, one-time-code and card fields are never read in the page; locators are ranked and their match counts checked with Playwright's own locators; the start URL and every redirect hop go through the address guard; the browser pid is verified ended on every exit path; saving goes through the normal spec import and a real validation run (origin `recorded`). Sessions live in memory. | Recording can also run **on a runner agent**: a shared core (`engine/recorder/session.ts`) runs in the platform (local driver) or in the agent's own forked process (record task, `platform/recorder/agent-record.ts`, `agent/record-*.ts`); the agent pushes state, the platform queues page commands into the heartbeat reply, and every push is validated as untrusted input.
-| Test accounts and access control | `engine/identity/access.ts`, `platform/environments/identity-store.ts` (migration 8) | Accounts encrypted with SecretBox, write-only. A small survey as visitor and each account feeds "lesser account cannot open page" checks; a heuristic, rated by how privileged the address sounds. A page counts as shown only when the browser stayed at its address and one of its h1–h3 headings (or its title) holds the survey's marker. An account signed in by hand starts the surveys and checks from its saved sign-in (passed to runners as `WireRunEnv.roles[].storageState`, an additive optional field; an older runner drops it and the account types its password); a password is typed only on the application's own host. GET reads skip the crawler's `DANGEROUS` addresses. |
-| Responsive checks | `engine/responsive/*` | Each key page at each chosen size: DOM detectors measured twice and kept only when both agree, then presses of the menu, dropdowns, dialogs, tabs and fields at a phone and a tablet size. Not defects: a box parked wholly off the screen on purpose (a skip link, a closed off-canvas drawer) and everything in it; a fixed box less than half the screen wide, as a cover (the content beside it stays in view); an image with `srcset` or in a `<picture>`, as scaled (the browser chose its file); a field under a fixed or sticky bar, as unusable (it is the cover detector's, as the field scrolls from under it); key content hidden at a size inside a closed `details`, a tab panel, navigation, a menu, a dialog, a `[popover]` or an `aria-modal` element. An interaction defect is pictured when it is seen (menu open, dialog shown), with the culprit outlined; selectors are made unique and ids escaped. Infrastructure problems are "not tested" entries, never findings. |
+| Recorder and inspector | `engine/recorder/*`, `platform/recorder/service.ts`, `recorder/routes.ts` | The platform launches its own Chromium (one session per project) and injects a recorder that reports through a private random binding; password, one-time-code and card fields are never read in the page; locators are ranked and their match counts checked with Playwright's own locators; the start URL and every redirect hop go through the address guard; the browser pid is verified ended on every exit path; saving goes through the normal spec import and a real validation run (origin `recorded`). An email or user name typed into a form that makes something (not a sign-in form) is saved with `{{unique}}` (`jane+{{unique}}@shop.test`, `jane{{unique}}`), so each run sends a new one, and the step says so. Sessions live in memory. | Recording can also run **on a runner agent**: a shared core (`engine/recorder/session.ts`) runs in the platform (local driver) or in the agent's own forked process (record task, `platform/recorder/agent-record.ts`, `agent/record-*.ts`); the agent pushes state, the platform queues page commands into the heartbeat reply, and every push is validated as untrusted input.
+| Test accounts and access control | `engine/identity/access.ts`, `platform/environments/identity-store.ts` (migration 8) | Accounts encrypted with SecretBox, write-only. A small survey as visitor and each account feeds "lesser account cannot open page" checks; a heuristic, rated by how privileged the address sounds. A page counts as shown only when the browser stayed at its address and one of its h1–h3 headings (or its title) holds the survey's marker. An account that signs in with a password signs in again when its session ends during the survey; a survey that went on signed out is kept but is never evidence of a closed page. An emailed one-time code is read from the project's IMAP test mailbox. An account signed in by hand starts the surveys and checks from its saved sign-in (passed to runners as `WireRunEnv.roles[].storageState`, an additive optional field; an older runner drops it and the account types its password); a password is typed only on the application's own host. GET reads skip the crawler's `DANGEROUS` addresses. |
+| Responsive checks | `engine/responsive/*` | Each key page at each chosen size: DOM detectors measured twice and kept only when both agree, then presses of the menu, dropdowns, dialogs, tabs and fields at a phone and a tablet size. Not defects: a box parked wholly off the screen on purpose (a skip link, a closed off-canvas drawer) and everything in it; a fixed box less than half the screen wide, as a cover (the content beside it stays in view); an image with `srcset` or in a `<picture>`, as scaled (the browser chose its file); a field under a fixed or sticky bar, as unusable (it is the cover detector's, as the field scrolls from under it); key content hidden at a size inside a closed `details`, a tab panel, navigation, a menu, a dialog, a `[popover]` or an `aria-modal` element. An interaction defect is pictured when it is seen (menu open, dialog shown), with the culprit outlined; selectors are made unique and ids escaped. A script error a page reports at a phone or tablet size and not at desktop size is a `script-error` defect. A page that moves under its own address or to a locale version (`/products` to `/en/products`) is still that page; one sent elsewhere (a sign-in page, a checkout back to the cart) is not measured. The pages validated journeys end on (at most 5) are measured after one replay of the journey, with the browser state it left. Infrastructure problems are "not tested" entries, never findings. |
 | Agent runs (objective agent) | `engine/agent/{objective,high-impact}.ts`, `platform/testing-agents/run.ts` | The AI pursues one objective in a real browser with fixed tools and limits counted in code. Verdicts need a check: "passed" needs at least one check of the page that passed and none that failed (a run the agent calls reached, with any failed check, is Inconclusive); "failed" needs a failed check; otherwise Inconclusive. High-impact actions wait for a person: deleting or ending something, paying, sending (also Enter in a text area, or in a message or comment box outside a form), submitting a real form (a password form is a sign-in only when the control or its submit button says so), and any control whose own words save or change stored data or an account (save, update, archive, approve, a role choice); unreadable elements pause. The run stays on the application's own site (`sameSite`: same host and port, same scheme, or https for an http address), and stand-ins for secrets go only into fields there. A draft test from a passed run keeps the steps that worked; one from a failed run keeps them up to its last failed check and ends with that check, so it fails while the bug is there (a failed run that kept no failed check makes no draft). Navigate steps on the own site keep only their path. |
 
 ## Mobile testing
@@ -650,7 +688,8 @@ reported exactly this, unprompted.
 - SSRF guard (opt-in) covers IPv4-mapped IPv6, `::`, CGNAT; it checks at submit time only (no
   per-request re-validation, so DNS rebinding is not covered).
 - LLM API repairs are structurally checked: same requests and auth mode, no removed assertions, no
-  changed expected status on security tests. Vacuous web assertions (empty url/text expectations)
+  changed expected status on security tests, and no changed sourced check (a standard rule, a requirement, the documented schema or
+  status). Vacuous web assertions (empty url/text expectations)
   are refused during authoring.
 - Credential-like query parameters and body fields are redacted before anything is stored.
 - Jobs carry a lease owner; a stalled worker cannot write the final state of a reclaimed job.
@@ -667,15 +706,18 @@ Regression tests: `tests/engine/checks/security.test.ts`.
 - The LLM-driven web path has been run for real only against the bundled DemoShop sample app
   (see "Real-world check: LLM run" below); quality on large, complex apps is not yet measured.
 - The new checks are hygiene checks, not a penetration test; browser/size variants use Playwright's WebKit and Chromium device profiles, not real devices; the CI workflow, GitLab/Jenkins snippets and the GitHub/Jira integrations are verified against mock servers only.
-- Mobile tests run on Android emulators only (no iOS, no real-device farm), one device at a time, and need ~3 GB of free RAM.
-  Mobile tests are not yet generated by the AI pipeline: they come from imports; exploring a native app is not implemented.
-- No CAPTCHA/2FA/SSO login support; multi-tenant auth beyond a single API key is not implemented.
+- The AI explores and writes phone tests for Android apps only. Android tests run on an emulator, a connected phone or a device farm
+  ([device-farms.md](features/phone/device-farms.md)). iOS tests run on a Mac runner's simulator, one at a time; they come from
+  imports or the visual builder, and none has run on a real Mac yet ([ios-tests.md](features/phone/ios-tests.md)).
+- CAPTCHA, text-message codes and single sign-on cannot be typed through: a person signs in once by hand and the saved sign-in is
+  used. Authenticator codes and emailed codes (through the project's IMAP test mailbox) are supported. The signed-in speed, visual
+  and accessibility checks skip an account that signs in with an emailed code, and the run says so, unless that account is signed
+  in by hand.
 - OAuth2 supports the client-credentials grant only
   (no interactive authorization-code flows, which an unattended platform cannot complete).
 - Compliance mapping is keyword-based and indicative, not an audit; it covers 21 control topics.
 - The Docker image was built and run end to end (non-root, API key enforced, 9/9 API tests validated
-  inside the container, data persisted across a restart). The CI workflow has not been run on
-  GitHub: that needs a pushed repository.
+  inside the container, data persisted across a restart).
 - Live third-party targets drift: on a re-run an hour later, Petstore returned 500 for three more
   endpoints (verified with curl), so the same job reported 6 validated / 9 needs-review. Results
   reflect the service at run time.

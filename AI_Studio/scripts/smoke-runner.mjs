@@ -7,16 +7,16 @@
 // 2. Creates a project with one web test and one API test, imported through the API (no AI, no model key).
 // 3. Downloads that person's runner the way Settings, Your runner does (POST /api/me/runner/download with this computer's system and
 //    processor: the installer on Windows and a Mac, the plain files on Linux, with its own Node.js when the platform built it). Each is
-//    one thing (rounds 49 and 50): Windows' AITestingRunnerSetup.exe is started as it is, a Mac's zip is unpacked with ditto and must
-//    hold only "AI Testing Runner.app" (opened through its own launcher, with nothing beside it), Linux's ai-testing-runner.sh is run with
+//    one thing: Windows' AITestingRunnerSetup.exe is started as it is, a Mac's ai-testing-runner-mac.pkg is read back into "AI Testing
+//    Runner.app" with its kit inside (scripts/mac-pkg-read.mjs) and opened through its own launcher, Linux's ai-testing-runner.sh is run with
 //    sh; a fallback zip is unpacked with the computer's own tool (tar.exe, ditto, unzip) into a folder with a space and brackets in its
 //    name and started with start-runner.cmd / sh start-runner.sh.
 // 4. Waits for the person's runner to be connected, runs both tests as that person and checks they passed ON THE RUNNER.
 // 5. With --lifecycle (installer only): stops the runner the way a person does (Windows: --stop; Mac: the window's Ctrl-C), starts it
 //    again (it now uses the credential it saved, the one-time code is used up) and waits for it to be online again.
 // 5b. On Mac (installer) and Linux: downloads again and starts the new download while the runner runs; the earlier one must stop and the
-//    new one come online (a new download replaces a running runner, round 50).
-// 5c. With --explore (round 51): explores the sample app on the runner (Explore my app in runners mode, docs/features/runners/explore-on-runner.md).
+//    new one come online (a new download replaces a running runner).
+// 5c. With --explore: explores the sample app on the runner (Explore my app in runners mode, docs/features/runners/explore-on-runner.md).
 //    The platform's AI is a scripted model double this script serves on the port after the sample app's (an OpenAI-compatible address,
 //    never a real AI provider). Checks the exploration ran on the runner, created tests, and that the platform opened no browser.
 // 6. Removes the computer (Settings, Your runner, Remove this computer) and checks the runner ends with the plain "no longer accepts this
@@ -173,7 +173,7 @@ export function pathWithoutNode(value, { platform = process.platform, exists = f
     return { value: kept.join(sep), removed, essential };
 }
 
-/** What the platform is asked for (round 45): this computer's system and processor, nothing else. The kit only decides how it is started. */
+/** What the platform is asked for: this computer's system and processor, nothing else. The kit only decides how it is started. */
 export function kitRequestBody(target) {
     return { os: target.system, arch: target.arch };
 }
@@ -558,7 +558,7 @@ export function scriptPayload(file, member) {
 export async function placeDownload(file, dest, target) {
     fs.mkdirSync(dest, { recursive: true });
     if (file.endsWith(".pkg")) {
-        // Round 55: the Mac package, read back into the app with its kit inside (scripts/mac-pkg-read.mjs checks every checksum).
+        // The Mac package, read back into the app with its kit inside (scripts/mac-pkg-read.mjs checks every checksum).
         const { expandMacPkg } = await import("./mac-pkg-read.mjs");
         const filesDir = expandMacPkg(file, dest);
         return { kitDir: dest, code: fs.readFileSync(path.join(filesDir, "runner.enroll"), "utf8").trim(), files: undefined, filesDir, tool: "the package, read back into the app with its kit" };
@@ -570,7 +570,7 @@ export async function placeDownload(file, dest, target) {
     const tool = await unpackZip(file, dest);
     const top = fs.readdirSync(dest);
     if (top.length !== 1 || !fs.statSync(path.join(dest, top[0])).isDirectory()) throw new Error(`The zip should hold one folder or the app, it holds: ${top.join(", ")}`);
-    // The Mac app alone (round 50): its kit is inside it, and there is nothing beside it.
+    // The Mac app alone: its kit is inside it, and there is nothing beside it.
     const app = top[0] === MAC_APP;
     if (target.system === "mac" && !app && fs.existsSync(path.join(dest, top[0], MAC_APP))) throw new Error("The Mac download holds a folder with the app and the runner files beside it, not the app alone.");
     const kitDir = app ? dest : path.join(dest, top[0]);
@@ -810,7 +810,7 @@ export async function runSmoke(opts, deps = {}) {
             if (decision.fail) throw new Error(decision.fail);
             // The download holds the person's one-time code; their runner is made when the runner trades it, and found once it is connected.
             const fileName = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "runner.zip";
-            // Windows' installer download is one program with the kit appended (round 49); everything else is a zip.
+            // Windows' installer download is one program with the kit appended; a Mac's is the package, Linux's the script, anything else a zip.
             if (!/^[A-Za-z0-9._-]+\.zip$/.test(fileName) && !(target.system === "windows" && fileName === "AITestingRunnerSetup.exe") && !(target.system === "linux" && fileName === LINUX_SCRIPT) && !(target.system === "mac" && fileName === "ai-testing-runner-mac.pkg")) throw new Error(`Unexpected file name ${fileName}`);
             zipFile = path.join(downloads, fileName);
             fs.renameSync(path.join(downloads, "download.part"), zipFile);
@@ -1080,7 +1080,7 @@ export async function runSmoke(opts, deps = {}) {
             }
         }
 
-        // Round 50: a new download replaces a running runner (the Mac app, and the Linux script). Windows is not part of it.
+        // A new download replaces a running runner (the Mac app, and the Linux script). Windows is not part of it.
         if (target.system === "mac" ? opts.kit === "installer" : target.system === "linux") {
             await step("Download again and start the new download while the runner runs: the earlier one stops, the new one comes online", async () => {
                 const part = path.join(tmp, "Downloads", "download2.part");

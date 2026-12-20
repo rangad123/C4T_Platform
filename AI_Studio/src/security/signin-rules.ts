@@ -1,6 +1,6 @@
 /**
  * The saved sign-in's pure rules (no database, no key): what looks like a sign-out, the Cookie header a browser would send, scrubbing secret
- * values, and "still signed in?". Split from signin.ts (round 52) so an assessment on a runner (assessment/on-runner.ts) reaches none of the
+ * values, and "still signed in?". Kept apart from signin.ts so an assessment on a runner (assessment/on-runner.ts) reaches none of the
  * platform's storage; signin.ts re-exports them.
  */
 import { cookieMatchesHost, type StorageState } from "../engine/auth/storage-state.js";

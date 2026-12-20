@@ -2,10 +2,11 @@
  * Business rules, workflows, roles, entities and state transitions read from documents with AI (requirements, existing tests, page descriptions).
  *
  * The document text is untrusted: it reaches the model only as numbered lines inside one delimited block, after the shared redaction,
- * and the delimiter cannot be closed or opened from inside the text. The model has no tools. Its answer is data: validated by a strict
- * schema with caps, and every item must quote the document at the lines it cites, or it is dropped and counted. Explicitness follows
+ * and the delimiter cannot be closed or opened from inside the text. The model has no tools. Its answer is data: validated by a schema
+ * with caps (unknown fields dropped), and every item must quote the document at the lines it cites, or it is dropped and counted. Explicitness follows
  * from the source type, never from the model; rules carry no status (they are stored unverified and only a person confirms one); an
- * "observed" source is refused. One failed call fails the whole source with a sentence, never an empty or partial model.
+ * "observed" source is refused. A failed call fails the source with a sentence naming the parts that failed; what the other parts stated
+ * is kept (an empty model only when no part could be read).
  */
 import { z } from "zod";
 import { redactText } from "../../../shared/redact-text.js";
@@ -46,14 +47,17 @@ const Lines = z.array(z.number().int().min(1).max(1_000_000)).min(1).max(EXTRACT
 const Quote = z.string().min(6).max(300);
 const Str = (n: number) => z.string().max(n);
 
-/** What the model may answer. Unknown fields fail validation; `status` is accepted only so it can be ignored. */
+/**
+ * What the model may answer. Unknown fields are dropped and an unknown rule kind is "other" (a model adding a "confidence" to a workflow or
+ * calling a rule's kind "rule" must not sink a whole answer); `status` is accepted only so it can be ignored.
+ */
 export const ExtractionAnswerSchema = z
     .object({
         rules: z
             .array(
                 z
                     .object({
-                        kind: z.enum(RULE_KINDS),
+                        kind: z.enum(RULE_KINDS).catch("other"),
                         description: Str(500).min(1),
                         expected: Str(500).min(1),
                         doc: Str(500).optional(),
@@ -65,8 +69,7 @@ export const ExtractionAnswerSchema = z
                         /** Names or ids of the workflows the rule belongs to: offered known workflows or workflows in this answer. */
                         workflows: z.array(Str(200).min(1)).max(10).default([]),
                         status: Str(20).optional(),
-                    })
-                    .strict(),
+                    }),
             )
             .max(ANSWER_CAPS.rules),
         workflows: z
@@ -81,25 +84,21 @@ export const ExtractionAnswerSchema = z
                         doc: Str(500).optional(),
                         lines: Lines,
                         quote: Quote,
-                    })
-                    .strict(),
+                    }),
             )
-            .max(ANSWER_CAPS.workflows),
-        roles: z.array(z.object({ name: Str(100).min(1), doc: Str(500).optional(), lines: Lines, quote: Quote }).strict()).max(ANSWER_CAPS.roles),
+            .max(ANSWER_CAPS.workflows)
+            .default([]),
+        roles: z.array(z.object({ name: Str(100).min(1), doc: Str(500).optional(), lines: Lines, quote: Quote })).max(ANSWER_CAPS.roles).default([]),
         transitions: z
-            .array(
-                z
-                    .object({ entity: Str(100).min(1), from: Str(100).min(1), to: Str(100).min(1), trigger: Str(300).default(""), doc: Str(500).optional(), lines: Lines, quote: Quote })
-                    .strict(),
-            )
-            .max(ANSWER_CAPS.transitions),
+            .array(z.object({ entity: Str(100).min(1), from: Str(100).min(1), to: Str(100).min(1), trigger: Str(300).default(""), doc: Str(500).optional(), lines: Lines, quote: Quote }))
+            .max(ANSWER_CAPS.transitions)
+            .default([]),
         /** Absent in an answer that names none (and in answers from before entities were asked for). */
         entities: z
-            .array(z.object({ name: Str(100).min(1), fields: z.array(Str(100).min(1)).max(30).default([]), doc: Str(500).optional(), lines: Lines, quote: Quote }).strict())
+            .array(z.object({ name: Str(100).min(1), fields: z.array(Str(100).min(1)).max(30).default([]), doc: Str(500).optional(), lines: Lines, quote: Quote }))
             .max(ANSWER_CAPS.entities)
             .default([]),
-    })
-    .strict();
+    });
 type Answer = z.infer<typeof ExtractionAnswerSchema>;
 
 const SYSTEM = `You read one or more documents about a software application and list what they state about its intended behaviour.
@@ -156,13 +155,19 @@ const slugOf = (name: string) =>
         .replace(/^-+|-+$/g, "")
         .slice(0, 100) || "entity";
 
-/** The cited lines support the rule when at least half of the content words of what it expects (or of its description) are in them. */
+/** The numbers of a text by value ("$50.00" and "50" are one, "1,000" is a thousand). */
+const numbers = (s: string) => (s.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => Number(n.replace(",", ".")));
+/**
+ * The cited lines support the rule when at least half of the content words of what it expects are in them, and every number it
+ * expects is one they give (or, for a whole number, one next to it: a stated "at least 8" is checked with 7). The description is not
+ * enough: it is never the oracle, `expected` is.
+ */
 function supports(cited: string, rule: { expected: string; description: string }): boolean {
     const have = words(cited);
-    return [rule.expected, rule.description].some((t) => {
-        const want = [...words(t)];
-        return want.length > 0 && want.filter((w) => have.has(w)).length * 2 >= want.length;
-    });
+    const want = [...words(rule.expected)];
+    if (!want.length || want.filter((w) => have.has(w)).length * 2 < want.length) return false;
+    const given = numbers(cited);
+    return numbers(rule.expected).every((n) => given.some((g) => g === n || (Number.isInteger(g) && Number.isInteger(n) && Math.abs(g - n) === 1)));
 }
 
 interface Part {
@@ -256,20 +261,28 @@ export async function extractRules(llm: LlmClient, input: ExtractionInput): Prom
     if (parts.length > EXTRACTION_LIMITS.maxCalls) notes.push(`Only the first ${EXTRACTION_LIMITS.maxCalls} of ${parts.length} parts of the text were read.`);
     const answers: Answer[] = [];
     const repairsBefore = llm.usage?.repairs ?? 0;
-    for (const [i, part] of parts.slice(0, EXTRACTION_LIMITS.maxCalls).entries()) {
+    const asked = parts.slice(0, EXTRACTION_LIMITS.maxCalls);
+    /** The parts whose call failed (1-based), and why the first one did. */
+    const lost: number[] = [];
+    let lostWhy = "";
+    for (const [i, part] of asked.entries()) {
         if (input.signal?.aborted) return failed("The reading was cancelled.");
         try {
             // The known workflows are the same for every part of this source: the shared prefix the provider's prompt cache can serve.
-            answers.push(await untilAborted(llm.object({ system: SYSTEM, prompt: knownBlock(known) + promptOf(part), cachePrefix: knownBlock(known) || undefined, schema: ExtractionAnswerSchema, maxOutputTokens: 8000, purpose: "analysis", cacheAs: "rules" }), input.signal));
+            // A full part's answer alone measured up to 7,950 tokens (bench-shop, 40 requirements): the limit leaves room above that.
+            answers.push(await untilAborted(llm.object({ system: SYSTEM, prompt: knownBlock(known) + promptOf(part), cachePrefix: knownBlock(known) || undefined, schema: ExtractionAnswerSchema, maxOutputTokens: 12_000, purpose: "analysis", cacheAs: "rules" }), input.signal));
         } catch (e) {
             if (input.signal?.aborted) return failed("The reading was cancelled.");
-            const why = e instanceof z.ZodError ? "its answer was not in the expected form" : redactText(e instanceof Error ? e.message : String(e), 200);
-            return failed(`Reading part ${i + 1} of ${Math.min(parts.length, EXTRACTION_LIMITS.maxCalls)} with AI failed: ${why}.`);
+            lost.push(i + 1);
+            lostWhy ||= e instanceof z.ZodError ? "its answer was not in the expected form" : redactText(e instanceof Error ? e.message : String(e), 200);
+            continue;
         }
         const a = answers[answers.length - 1]!;
         const full = (Object.keys(ANSWER_CAPS) as (keyof typeof ANSWER_CAPS)[]).filter((k) => a[k].length >= ANSWER_CAPS[k]);
         if (full.length) notes.push(`The answer for part ${i + 1} held ${full.map((k) => `${ANSWER_CAPS[k]} ${k}`).join(" and ")}, the most one answer may hold: more may be stated there.`);
     }
+    const lostLine = lost.length ? `Reading part${lost.length === 1 ? "" : "s"} ${lost.join(", ")} of ${asked.length} with AI failed: ${lostWhy.replace(/\.$/, "")}.` : "";
+    if (lost.length === asked.length && lost.length) return failed(lostLine);
     const repairs = (llm.usage?.repairs ?? 0) - repairsBefore;
     if (repairs > 0) notes.push(`${repairs} ${repairs === 1 ? "answer was" : "answers were"} not in the expected form at first and ${repairs === 1 ? "was" : "were"} asked for again.`);
 
@@ -441,9 +454,11 @@ export async function extractRules(llm: LlmClient, input: ExtractionInput): Prom
         const why = (Object.keys(DROP_REASONS) as Why[]).filter((k) => dropped[k]).map((k) => `${dropped[k]} ${DROP_REASONS[k][dropped[k] === 1 ? 0 : 1]}`);
         notes.push(`${total} item${total === 1 ? " was" : "s were"} dropped: ${why.join(", ")}.`);
     }
-    // Documents every line of which was in a part that was read (a part past the call limit was not).
+    // Documents every line of which was in a part that was read (a part past the call limit, or whose call failed, was not).
     const seen = new Map<string, number>();
-    for (const part of parts.slice(0, EXTRACTION_LIMITS.maxCalls)) for (const d of part.docs) seen.set(d.ref, (seen.get(d.ref) ?? 0) + d.lines.length);
-    const read = documents.filter((d) => seen.get(d.ref) === d.lines.length).map((d) => documentPrint(d.ref));
-    return { source: { ...source, status: "processed" }, model, rules: [...rules.values()], notes, read: [...new Set(read)].slice(0, 5000) };
+    for (const [i, part] of asked.entries()) if (!lost.includes(i + 1)) for (const d of part.docs) seen.set(d.ref, (seen.get(d.ref) ?? 0) + d.lines.length);
+    const read = [...new Set(documents.filter((d) => seen.get(d.ref) === d.lines.length).map((d) => documentPrint(d.ref)))].slice(0, 5000);
+    // A part that failed leaves the source failed (it is read again next time), with what the other parts stated.
+    const status = lost.length ? { status: "failed" as const, error: `${lostLine} What the other parts state is kept.`.slice(0, 500) } : { status: "processed" as const };
+    return { source: { ...source, ...status }, model, rules: [...rules.values()], notes, read };
 }

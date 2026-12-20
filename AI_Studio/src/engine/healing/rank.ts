@@ -7,7 +7,7 @@
  */
 import type { Locator, Step } from "../spec/schema.js";
 import type { Candidate } from "./candidates.js";
-import { nameSimilarity, normalise, type SimilarityKind } from "./similarity.js";
+import { nameSimilarity, type SimilarityKind } from "./similarity.js";
 
 /** A candidate must score at least this to be proposed. */
 export const PROPOSE_THRESHOLD = 0.75;

@@ -187,7 +187,6 @@ const xp = {
     id: (id: string) => `[@resource-id=${xpathLiteral(id)} or substring-after(@resource-id, ":id/")=${xpathLiteral(id)}]`,
     text: (t: string) => `[@text=${xpathLiteral(t)}]`,
     desc: (d: string) => `[@content-desc=${xpathLiteral(d)}]`,
-    cls: (c: string) => `[substring(@class, string-length(@class) - ${c.length})=${xpathLiteral(`.${c}`)}]`,
 };
 
 interface Way {
@@ -230,28 +229,20 @@ function waysFor(e: Named, all: readonly Named[]): Way[] {
     if (rowId && descOk) add({ by: "uiSelector", value: sel([ui.id(rowId), ui.desc(desc)]) }, all.filter((x) => x.id === rowId && key(x.desc) === key(desc)));
     if (SAFE_CLASS.test(e.cls) && (textOk || descOk))
         add({ by: "uiSelector", value: sel([ui.cls(e.cls), textOk ? ui.text(text) : ui.desc(desc)]) }, all.filter((x) => x.cls === e.cls && (textOk ? key(textOf(x)) === key(text) : key(x.desc) === key(desc))));
-    // Inside a stable ancestor (nearest first): by name, else by class when it is the only one of its class there.
+    // Inside a stable ancestor (nearest first), by name. Never by class alone: in a single-activity app every tab has, say, a RecyclerView under the
+    // same container, so a class-only fallback would find another screen's list and pass a check on the wrong screen.
     const anchors = [...(e.scopes ?? [])].reverse().filter((s) => isStableId(s) && s !== e.id && SAFE_ID.test(s));
     const anchorWays: Way[] = [];
     for (const s of anchors) {
         const inside = all.filter((x) => under(x, s));
-        if (textOk || descOk) {
-            const t = textOk ? text : "";
-            const d = textOk ? "" : desc;
-            const hits = inside.filter((x) => named(x, t, d));
-            if (hits.length === 1 && hits[0] === e) {
-                anchorWays.push({ way: { by: "uiSelector", value: `${sel([ui.id(s)])}.childSelector(${sel([t ? ui.text(t) : ui.desc(d)])})` }, hits });
-                anchorWays.push({ way: { by: "xpath", value: `//*${xp.id(s)}//*${t ? xp.text(t) : xp.desc(d)}` }, hits });
-                break;
-            }
-        }
-        if (SAFE_CLASS.test(e.cls)) {
-            const hits = inside.filter((x) => x.cls === e.cls);
-            if (hits.length === 1 && hits[0] === e) {
-                anchorWays.push({ way: { by: "uiSelector", value: `${sel([ui.id(s)])}.childSelector(${sel([ui.cls(e.cls)])})` }, hits });
-                anchorWays.push({ way: { by: "xpath", value: `//*${xp.id(s)}//*${xp.cls(e.cls)}` }, hits });
-                break;
-            }
+        if (!textOk && !descOk) break;
+        const t = textOk ? text : "";
+        const d = textOk ? "" : desc;
+        const hits = inside.filter((x) => named(x, t, d));
+        if (hits.length === 1 && hits[0] === e) {
+            anchorWays.push({ way: { by: "uiSelector", value: `${sel([ui.id(s)])}.childSelector(${sel([t ? ui.text(t) : ui.desc(d)])})` }, hits });
+            anchorWays.push({ way: { by: "xpath", value: `//*${xp.id(s)}//*${t ? xp.text(t) : xp.desc(d)}` }, hits });
+            break;
         }
     }
     for (const w of anchorWays) add(w.way, w.hits);
@@ -261,8 +252,8 @@ function waysFor(e: Named, all: readonly Named[]): Way[] {
 const sameWay = (a: LocatorFallback | Locator, b: LocatorFallback | Locator) => a.by === b.by && (a.value ?? "") === (b.value ?? "") && (a.role ?? "") === (b.role ?? "") && (a.nth ?? -1) === (b.nth ?? -1);
 
 /**
- * Up to three fallbacks for `primary`, best first, keeping at least one that does not depend on the element's own names (an anchored
- * UiSelector or XPath) when there is one: when the app renames the element, that is the one still standing.
+ * Up to three fallbacks for `primary`, best first, keeping at least one that does not depend on the element's own id (an anchored
+ * UiSelector or XPath) when there is one: when the app renames the id, that is the one still standing.
  */
 export function fallbacksFor(e: Named, all: readonly Named[], primary: Locator | undefined): LocatorFallback[] {
     const ways = waysFor(e, all)

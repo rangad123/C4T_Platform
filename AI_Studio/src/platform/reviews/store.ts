@@ -139,7 +139,7 @@ export interface VersionComment {
 
 const now = () => new Date().toISOString();
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
-const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** JSON text with object keys sorted: two specs that differ only in key order are the same version. */
 export function canonicalJson(text: string): string {

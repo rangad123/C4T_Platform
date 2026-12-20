@@ -77,13 +77,6 @@ describe("which job is about a phone app", () => {
     });
 });
 
-describe("the package name", () => {
-    it("accepts Android package names and explains the rest", () => {
-        for (const ok of ["com.example.shop", "com.android.settings", "a.b", "org.my_app.v2", "", "  com.example.shop  "]) expect(phone.packageError(ok), ok).toBe("");
-        for (const bad of ["shop", "com", "1.2.3", "com..shop", "com.example.", ".com.example", "com.exa mple", "com.example.shop; rm -rf", "com/example", `a.${"b".repeat(300)}`]) expect(phone.packageError(bad), bad).toContain("doesn’t look like an app package");
-    });
-});
-
 describe("where it runs", () => {
     it("this server works only when the platform says an emulator is available, and says why not otherwise", () => {
         expect(phone.phoneWhere(config({ available: true, avds: ["Pixel_6"], toolchain: "system" }), "platform", undefined)).toEqual({ label: "This server", can: true, detail: "An Android emulator is ready here (Pixel_6)." });

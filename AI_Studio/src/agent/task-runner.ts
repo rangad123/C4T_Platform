@@ -25,6 +25,7 @@ import { NO_REAL_PHONE } from "../engine/mobile/device/choose.js";
 import { scriptRefusal } from "../engine/desktop/policy.js";
 import { desktopUnavailableReason } from "../engine/desktop/probe.js";
 import type { LiveRunEvent, ScriptInput, ScriptRun } from "../engine/validation/runner.js";
+import { laneRounds } from "../engine/validation/lanes.js";
 import { sleep } from "./backoff.js";
 import { BeatPacer } from "./beat-pacer.js";
 import { hasDisplay, type CapabilityProbe } from "./capabilities.js";
@@ -61,7 +62,6 @@ const UPLOAD_ATTEMPTS = 3;
 const RESULT_ATTEMPTS = 6;
 
 /** Errors that mean the machine, not the test, is the problem. */
-const NO_BROWSER = BROWSER_NOT_INSTALLED; // one classification with the browser preflight
 const NO_REPORT = /produced no report|could not be started|No Android device is set up|No iOS simulator|iOS simulator tool|simulator tool|did not finish starting|iOS tests can only run|iOS session could not be started|does not exist on this Mac/i;
 
 export interface TaskRunnerDeps {
@@ -181,7 +181,7 @@ export class TaskRunner {
      */
     private async refusalOf(task: TaskOffer): Promise<Refusal | undefined> {
         if (task.kind === "record" || task.kind === "device") return undefined;
-        // Round 51: an exploration opens the application in this computer's browser, so the same address rule and disk check as a web run.
+        // An exploration opens the application in this computer's browser, so the same address rule and disk check as a web run.
         if (task.kind === "explore") {
             if (this.refusesPrivate()) {
                 const why = proxyTestsConflict(this.deps.env) ?? (await runAddressRefusal(task.env));
@@ -536,7 +536,7 @@ export class TaskRunner {
                 baselines.push({ name: b.name, path: p });
                 files++;
             }
-            scripts.push({ testId: s.testId, filename: s.filename, content: s.content, ...(baselines.length ? { baselines } : {}), ...(s.custom ? { custom: true } : {}), ...(s.session ? { session: true } : {}) });
+            scripts.push({ testId: s.testId, filename: s.filename, content: s.content, ...(baselines.length ? { baselines } : {}), ...(s.custom ? { custom: true } : {}), ...(s.session ? { session: true } : {}), ...(s.lane ? { lane: s.lane } : {}) });
         }
         // Hand-written scripts are code people wrote: this computer runs them only when its owner agreed, and only after its own safety check.
         const hand = scripts.filter((s) => s.custom);
@@ -634,8 +634,9 @@ export class TaskRunner {
             proc.start(message);
             // A project's own per-test limit (task.testTimeoutMs) stretches the overall limit with it, so the watchdog never ends a test early.
             const perTest = task.testTimeoutMs ?? (runtime === "windows" && task.startTimeoutMs !== undefined ? Math.max(120, Math.ceil(task.startTimeoutMs / 1000) + 90) * 1000 : undefined);
-            // Verification attempts (H1) run the whole batch once per attempt.
-            const limit = (task.timeoutMs ?? (runtime === "taqwright" || runtime === "ios" ? Math.max(10 * 60_000, scripts.length * (perTest !== undefined ? Math.max(4 * 60_000, perTest + 60_000) : 4 * 60_000)) : Math.max(120_000, scripts.length * Math.max(1, task.projects?.length ?? 1) * (task.attempts ?? 1) * (perTest ?? 60_000)))) + WATCHDOG_GRACE_MS;
+            // Verification attempts (H1) run the whole batch once per attempt; scripts of one account run in rounds, each with its own 2-minute floor.
+            const rounds = laneRounds(scripts.map((s) => s.lane), task.workers).length;
+            const limit = (task.timeoutMs ?? (runtime === "taqwright" || runtime === "ios" ? Math.max(10 * 60_000, scripts.length * (perTest !== undefined ? Math.max(4 * 60_000, perTest + 60_000) : 4 * 60_000)) : Math.max(120_000, scripts.length * Math.max(1, task.projects?.length ?? 1) * (task.attempts ?? 1) * (perTest ?? 60_000)) + Math.max(0, rounds - 1) * 120_000)) + WATCHDOG_GRACE_MS;
             let watchdogFired = false;
             const timer = setTimeout(() => {
                 watchdogFired = true;
@@ -710,7 +711,7 @@ export class TaskRunner {
     }
 
     /**
-     * Round 51: an exploration (docs/features/runners/explore-on-runner.md). The engine runs in the task's own process (explore-child.ts) with this
+     * An exploration (docs/features/runners/explore-on-runner.md). The engine runs in the task's own process (explore-child.ts) with this
      * runner's browser and address rule; its AI calls and what it saves are sent to the platform from here, with this task's attempt, and its
      * engine events go out as live events. The result carries the engine's summary.
      */
@@ -830,7 +831,7 @@ export class TaskRunner {
 
     /** Is the machine the problem? Returns the plain sentence if so. */
     private infrastructureProblem(runs: ScriptRun[]): string | undefined {
-        if (runs.some((r) => r.error && NO_BROWSER.test(r.error))) return "Playwright browsers are not installed on this agent. Run `npx playwright install chromium` in the platform folder on this computer, then try again.";
+        if (runs.some((r) => r.error && BROWSER_NOT_INSTALLED.test(r.error))) return "Playwright browsers are not installed on this agent. Run `npx playwright install chromium` in the platform folder on this computer, then try again.";
         const unusable = runs.filter((r) => r.status === "error" && r.error && NO_REPORT.test(r.error));
         if (unusable.length > 0 && unusable.length === runs.length) return `The test runner could not run on this agent: ${unusable[0]!.error!.replace(/\s+/g, " ").slice(0, 400)}`;
         return undefined;
@@ -856,7 +857,7 @@ export class TaskRunner {
             apkPath = await this.deps.cache.get(m.apk, download(m.apk), ".apk");
             ctl.pinned.push(apkPath);
         }
-        // Round 24: the project's device choice travels with the app, so this runner picks the same device the platform would (mobile/device/choose.ts).
+        // The project's device choice travels with the app, so this runner picks the same device the platform would (mobile/device/choose.ts).
         const target = MobileTargetSchema.safeParse({ ...(m.appPackage ? { appPackage: m.appPackage } : {}), ...(apkPath ? { apkPath } : {}), ...(m.avd ? { avd: m.avd } : {}), ...(m.runsOn ? { runsOn: m.runsOn } : {}), ...(m.exploredOn ? { exploredOn: m.exploredOn } : {}) });
         if (!target.success) return { error: `The mobile app settings are not usable (${target.error.issues[0]?.message ?? "unknown problem"}).` };
 

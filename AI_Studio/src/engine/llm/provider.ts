@@ -18,11 +18,11 @@ import type { EngineEvent } from "../context.js";
 import { classifyLlmError, LlmCallError, scrubDetail } from "./errors.js";
 import { redactText } from "../../shared/redact-text.js";
 import { candidates, tolerate } from "./json-tolerance.js";
-import { isResilientModel, ResilientModel, type ChainEntry, type ModelV3, type OwnKeyHandling, type ResiliencePolicy, type ResilientOptions } from "./resilience.js";
+import { isResilientModel, ResilientModel, SHORT_ANSWER_TOKENS, type ChainEntry, type ModelV3, type OwnKeyHandling, type ResiliencePolicy, type ResilientOptions } from "./resilience.js";
 import type { LlmPurpose } from "./usage.js";
 import type { ResponseCacheCall } from "./response-cache-calls.js";
 import { addUsage, cacheKeyTag, cachePlan, promptCacheSetting, SHARED_PREFIX_TAG } from "./prompt-cache.js";
-import { LOW_EFFORT_TAG, openRouterReasoningFetch, withLowEffort } from "./effort.js";
+import { LOW_EFFORT_TAG, openRouterReasoningFetch, withLowEffort, withThinkingRoom } from "./effort.js";
 
 export type LlmProviderId = Config["LLM_PROVIDER"];
 export const LLM_PROVIDERS: readonly LlmProviderId[] = ["anthropic", "openai", "google", "openai-compatible"];
@@ -36,6 +36,7 @@ const DEFAULT_MODELS: Record<string, string> = {
 
 /** The model a provider starts with when none is named. */
 export const defaultModelOf = (provider: LlmProviderId): string => DEFAULT_MODELS[provider]!;
+const mainModelOf = (cfg: Config): string => cfg.LLM_MODEL ?? defaultModelOf(cfg.LLM_PROVIDER);
 
 /**
  * OpenAI's structured outputs default to strict mode, which forbids optional properties; the
@@ -56,11 +57,7 @@ export const LLM_MAX_RETRIES = 5;
  * or fewer max_tokens" as soon as the balance could not pay for that much, although a step really costs a small part of it.
  */
 export const AGENT_STEP_MAX_OUTPUT_TOKENS = 4096;
-/**
- * A call whose answer limit is this or less is routine (a verdict, a failure triage, a field label, a plain-English API test, a connection
- * check): it is sent at low effort (effort.ts). A thinking model would otherwise spend a short limit thinking and leave no answer.
- */
-export const SHORT_ANSWER_TOKENS = 1500;
+export { SHORT_ANSWER_TOKENS };
 /** Structured calls of these purposes ask for temperature 0 (the same input, the same reading), retried without it where a model refuses it. */
 const STEADY_PURPOSES: ReadonlySet<string> = new Set(["planning", "analysis"]);
 
@@ -91,7 +88,6 @@ export interface StructuredCounts {
     split: number;
 }
 
-/** Adds to a client's structured-answer counts. */
 export function countStructured(usage: Usage, kind: keyof StructuredCounts, n = 1): void {
     const s = (usage.structured ??= { cleaned: 0, salvaged: 0, partial: 0, itemsDropped: 0, failed: 0, split: 0 });
     s[kind] += n;
@@ -255,9 +251,10 @@ export function createLlmClientOrUnavailable(cfg: Config): LlmClient {
  * `promptCache` (the switch, read at every call) adds the prompt-caching markers where the provider needs them (prompt-cache.ts).
  */
 export function buildProviderModel(provider: LlmProviderId, modelName: string, o: { apiKey?: string; baseURL?: string; promptCache?: () => boolean; fetch?: typeof fetch }): LanguageModel {
-    if (!o.promptCache) return withLowEffort(sdkModel(provider, modelName, o), provider, modelName, o.baseURL);
+    const tuned = (m: LanguageModel) => withThinkingRoom(withLowEffort(m, provider, modelName, o.baseURL), provider, modelName);
+    if (!o.promptCache) return tuned(sdkModel(provider, modelName, o));
     const plan = cachePlan(provider, modelName, o.promptCache, o.fetch);
-    return plan.wrap(withLowEffort(sdkModel(provider, modelName, { ...o, fetch: plan.fetch ?? o.fetch }), provider, modelName, o.baseURL));
+    return plan.wrap(tuned(sdkModel(provider, modelName, { ...o, fetch: plan.fetch ?? o.fetch })));
 }
 
 function sdkModel(provider: LlmProviderId, modelName: string, o: { apiKey?: string; baseURL?: string; fetch?: typeof fetch }): LanguageModel {
@@ -313,17 +310,20 @@ export function parseFallbackModels(input: string | readonly string[] | undefine
 }
 
 /** The key for a provider: the primary's own key, or that provider's usual environment variable. */
-function keyFor(cfg: Config, provider: LlmProviderId, env: NodeJS.ProcessEnv = process.env): string | undefined {
+function keyFor(cfg: Config, provider: LlmProviderId): string | undefined {
     if (provider === cfg.LLM_PROVIDER) return resolveApiKey(cfg);
-    if (provider === "openai-compatible") return env.OPENAI_API_KEY ?? "not-needed";
-    return env[KEY_ENV[provider]];
+    if (provider === "openai-compatible") return process.env.OPENAI_API_KEY ?? "not-needed";
+    return process.env[KEY_ENV[provider]];
 }
+
+/** The reason for a fallback entry that names the main model itself. */
+export const MAIN_ALREADY = "This is the main model already.";
 
 /** Each fallback with whether it can be used on this server and, if not, why (never the key itself). */
 export function describeFallbacks(cfg: Config, entries: ReadonlyArray<{ provider: LlmProviderId; model: string }>): FallbackModel[] {
-    const primaryModel = cfg.LLM_MODEL ?? DEFAULT_MODELS[cfg.LLM_PROVIDER]!;
+    const primaryModel = mainModelOf(cfg);
     return entries.map((e) => {
-        if (e.provider === cfg.LLM_PROVIDER && e.model === primaryModel) return { ...e, ready: false, reason: "This is the main model already." };
+        if (e.provider === cfg.LLM_PROVIDER && e.model === primaryModel) return { ...e, ready: false, reason: MAIN_ALREADY };
         if (e.provider === "openai-compatible" && !cfg.LLM_BASE_URL) return { ...e, ready: false, reason: "A custom endpoint needs LLM_BASE_URL on the server." };
         if (!keyFor(cfg, e.provider)) return { ...e, ready: false, reason: `The server has no key for ${PROVIDER_LABEL[e.provider]} (set ${KEY_ENV[e.provider]}).` };
         return { ...e, ready: true };
@@ -382,14 +382,12 @@ export interface CreateClientOptions {
      * provider for everyone else, and resilience.ts says the rest. Such a client is built with `fallbacks: []`.
      */
     ownKey?: OwnKeyHandling & { id: string };
-    /** After this client's own models, the chain of these settings: a managed project's configuration, then the server's key. */
-    thenServer?: Config;
     /** The `fetch` of this client's own models (an AI configuration's: no redirects, address checked at connection; platform/http/guarded-fetch.ts). */
     fetch?: typeof fetch;
 }
 
 function modelChain(cfg: Config, opts: CreateClientOptions): ChainEntry[] {
-    const modelName = cfg.LLM_MODEL ?? DEFAULT_MODELS[cfg.LLM_PROVIDER]!;
+    const modelName = mainModelOf(cfg);
     const baseURLFor = opts.baseURLFor ?? ((p: LlmProviderId) => (p === "openai-compatible" ? cfg.LLM_BASE_URL : undefined));
     const entry = (provider: LlmProviderId, name: string): ChainEntry => {
         const baseURL = baseURLFor(provider);
@@ -405,8 +403,8 @@ function modelChain(cfg: Config, opts: CreateClientOptions): ChainEntry[] {
 
 export function createLlmClient(cfg: Config, opts: CreateClientOptions = {}): LlmClient {
     assertLlmConfigured(cfg);
-    const modelName = cfg.LLM_MODEL ?? DEFAULT_MODELS[cfg.LLM_PROVIDER]!;
-    const chain = [...modelChain(cfg, opts), ...(opts.thenServer ? modelChain(opts.thenServer, {}) : [])];
+    const modelName = mainModelOf(cfg);
+    const chain = modelChain(cfg, opts);
     const model = new ResilientModel(chain, { ...opts.resilience, ownKey: opts.ownKey, policy: { ...policyFromConfig(cfg), ...opts.resilience?.policy } });
     return llmClientFromModel(model, modelName);
 }
@@ -456,7 +454,19 @@ function badAnswer(err: unknown): { text?: string; finish?: string; cutOff: bool
     if (!NoObjectGeneratedError.isInstance(err)) return { cutOff: false };
     const f = err.finishReason as unknown;
     const finish = typeof f === "string" ? f : (f as { unified?: string } | undefined)?.unified;
-    return { text: err.text, finish, cutOff: finish === "length" || (!!err.text && candidates(err.text).some((c) => c.truncated)) };
+    // A model asked to answer through the JSON tool may write the JSON as plain text instead; the SDK then drops that text (Anthropic's
+    // JSON-tool mode), so it is read from the answer's own body (Anthropic's message shape) and judged by the same schema.
+    const content = (err.response as { body?: { content?: unknown } } | undefined)?.body?.content;
+    const text =
+        err.text ||
+        (Array.isArray(content)
+            ? content
+                  .filter((c): c is { type: "text"; text: string } => c?.type === "text" && typeof c.text === "string")
+                  .map((c) => c.text)
+                  .join("\n")
+            : undefined) ||
+        undefined;
+    return { text, finish, cutOff: finish === "length" || (!!text && candidates(text).some((c) => c.truncated)) };
 }
 
 /** What was wrong with an unusable structured answer, in one short line for the re-ask. */

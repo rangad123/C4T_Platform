@@ -14,7 +14,7 @@ import { SIGN_IN_BROWSER_REFUSED } from "../runners/runner-only.js";
 import type { MailSource } from "../../engine/auth/mail.js";
 import type { Db } from "../db/db.js";
 import { HttpError } from "../http/http-error.js";
-import { mailSourceFor } from "../mailbox/feed.js";
+import { mailboxAddressFor, mailSourceFor } from "../mailbox/feed.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { IdentityStore } from "./identity-store.js";
@@ -173,6 +173,7 @@ const runStateOf = (s: SavedSignIn): string => JSON.stringify({ ...s.state, ...(
 export class HardSignInExecutor implements ScriptExecutor {
     readonly name: string;
     readonly remote?: boolean;
+    readonly keepsLanes?: boolean;
 
     constructor(
         private readonly inner: ScriptExecutor,
@@ -183,6 +184,7 @@ export class HardSignInExecutor implements ScriptExecutor {
     ) {
         this.name = inner.name;
         if (inner.remote) this.remote = true;
+        if (inner.keepsLanes) this.keepsLanes = true;
     }
 
     execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
@@ -293,6 +295,9 @@ export async function prepareJobSignIn(
     const others = Object.fromEntries(usable);
     const inner = ctx.executor ?? localExecutor;
     if (session || mail || usable.size) ctx.executor = new HardSignInExecutor(inner, session, mail, others);
+    // The AI test writer may read the mailbox too (owner 2026-12-18, workflows-8), when it knows an address the mailbox receives.
+    const address = mail && !inner.remote ? mailboxAddressFor(store, projectId) : undefined;
+    if (mail && address) ctx.testMailbox = { source: mail, address };
     if ((session || usable.size) && inner.remote) ctx.emit({ stage: "orchestration", kind: "sign_in_runner", message: "The saved sign-in goes to the runner with the tests (encrypted like the other sign-in details)." });
     if (mail && inner.remote) ctx.emit({ stage: "orchestration", kind: "mailbox_runner", level: "warn", message: "Email steps cannot run on a runner: the test mailbox is read by the platform. Tests with an email step will fail with that message." });
     return {

@@ -1,5 +1,5 @@
 /**
- * The stop file (round 39): how the Windows installer's tray program asks the runner to stop gracefully. Windows has no SIGTERM for a
+ * The stop file: how the Windows installer's tray program asks the runner to stop gracefully. Windows has no SIGTERM for a
  * hidden child process, so the host writes `stop.request` in the runner's folder (the folder that holds runner.mjs, its working folder),
  * waits up to 25 seconds for the runner to report its running task and exit, and only then ends it hard (installer/win/RunnerHost.cs).
  *

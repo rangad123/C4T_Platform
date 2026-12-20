@@ -1,5 +1,5 @@
 /**
- * The app a project tests (round 37; project-app.ts):
+ * The app a project tests (project-app.ts):
  *
  *   GET  /api/projects/:id/app-details            → { webUrl, android: { apk, appPackage, playStoreUrl }, ios: { bundleId } }
  *   PUT  /api/projects/:id/app-details            { webUrl?, playStoreUrl?, iosBundleId? } → the same answer

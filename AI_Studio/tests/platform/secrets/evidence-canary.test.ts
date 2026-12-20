@@ -46,8 +46,6 @@ type Kind = keyof (typeof canaries.channels)["field"];
 const C = canaries.channels;
 const CHANNELS = Object.keys(C) as Channel[];
 const KINDS = Object.keys(C.field) as Kind[];
-/** The seven kinds of the plan (personal data is three values). */
-export const KIND_GROUP: Record<Kind, string> = { password: "password", bearer: "bearer token", cookie: "cookie", apiKey: "API key", email: "personal data", phone: "personal data", address: "personal data", card: "card number", dbUrl: "DB connection string" };
 const PASSWORD = C.field.password;
 
 /** The forms a value can be stored in: as is, URL-encoded, HTML-escaped; a card or phone also as bare digits; a connection string by its password. */

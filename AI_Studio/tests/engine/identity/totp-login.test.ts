@@ -10,7 +10,8 @@ import path from "node:path";
 import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
-import { login } from "../../../src/engine/discovery/auth.js";
+import { isAddressedTo, mailFromFields, type MailMessage, type MailSource } from "../../../src/engine/auth/mail.js";
+import { login, NO_CODE } from "../../../src/engine/discovery/auth.js";
 import { BrowserSession, launchChromium } from "../../../src/engine/discovery/browser.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
@@ -27,6 +28,12 @@ const WRONG_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 const codeOk = (code: string) => totpAccepted(SECRET, code);
 
 const sessions = new Set<string>();
+/** The emailed-code account (r4-signin-7): its sign-in mails a fresh code to this inbox, the test mailbox the sign-in reads. */
+const MAIL_USER = "mailed@example.com";
+const inbox: MailMessage[] = [];
+const mailed = new Map<string, string>();
+/** Like the IMAP reader, it allows a minute for the mail server's clock (IMAP_CLOCK_ALLOWANCE_MS). */
+const mailbox: MailSource = async ({ to, since }) => inbox.filter((m) => isAddressedTo(m, to) && m.receivedAt >= since - 60_000).at(-1);
 const layout = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>2FA shop</title></head><body>${body}</body></html>`;
 const loginForm = (error = "") => layout(`<h1>Sign in</h1>${error}<form method="post" action="/login"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button type="submit">Log in</button></form>`);
 const otpForm = (error = "") => layout(`<h1>Two-step verification</h1>${error}<form method="post" action="/verify"><label>6-digit code <input name="code" autocomplete="one-time-code" inputmode="numeric"></label><button type="submit">Verify</button></form>`);
@@ -52,16 +59,22 @@ const app = http.createServer(async (req, res) => {
     };
     if (req.method === "POST" && p === "/login") {
         const f = await body(req);
-        if (f.get("email") !== "demo@example.com" || f.get("password") !== "Password123!") return html(401, loginForm('<p role="alert">Invalid email or password</p>'));
+        if (!["demo@example.com", MAIL_USER].includes(f.get("email") ?? "") || f.get("password") !== "Password123!") return html(401, loginForm('<p role="alert">Invalid email or password</p>'));
         const id = crypto.randomBytes(8).toString("hex");
         sessions.add(`pending:${id}`);
+        if (f.get("email") === MAIL_USER) {
+            const code = String(crypto.randomInt(100000, 999999));
+            mailed.set(id, code);
+            inbox.push(mailFromFields({ to: MAIL_USER, subject: "Your sign-in code", text: `Your verification code is ${code}. It expires in 10 minutes.` }, Date.now()));
+        }
         return redirect("/verify", { "set-cookie": `sid=${id}; Path=/; HttpOnly` });
     }
     if (p === "/verify") {
         if (!sessions.has(`pending:${sid}`)) return redirect("/login");
         if (req.method === "GET") return html(200, otpForm());
         const f = await body(req);
-        if (!codeOk((f.get("code") ?? "").trim())) return html(401, otpForm('<p role="alert">That code is not valid</p>'));
+        const typed = (f.get("code") ?? "").trim();
+        if (mailed.has(sid!) ? mailed.get(sid!) !== typed : !codeOk(typed)) return html(401, otpForm('<p role="alert">That code is not valid</p>'));
         sessions.add(`full:${sid}`);
         return redirect("/account");
     }
@@ -81,10 +94,10 @@ afterAll(async () => {
 });
 
 describe("discovery login with a one-time code", () => {
-    const attempt = async (totpSecret?: string) => {
+    const attempt = async (totpSecret?: string, o: { username?: string; mailbox?: MailSource } = {}) => {
         const session = await BrowserSession.launch(browser, { startUrl: BASE });
         try {
-            return await login(session, BASE, { username: "demo@example.com", password: "Password123!", ...(totpSecret ? { totpSecret } : {}) });
+            return await login(session, BASE, { username: o.username ?? "demo@example.com", password: "Password123!", ...(totpSecret ? { totpSecret } : {}), ...(o.mailbox ? { mailbox: o.mailbox } : {}) });
         } finally {
             await session.close();
         }
@@ -96,11 +109,25 @@ describe("discovery login with a one-time code", () => {
         expect(new URL(r.landingUrl!).pathname).toBe("/account");
         expect(r.mechanisms).toEqual(["form", "totp", "session-cookie"]);
     }, 60_000);
-    it("tells you plainly when a code is needed but no secret was given", async () => {
+    it("tells you plainly when a code is needed and there is neither a secret nor a test mailbox, naming both ways in", async () => {
+        // Owner decision 38 (r4-signin-7): the message names the authenticator secret and the saved sign-in.
         const r = await attempt();
         expect(r.ok).toBe(false);
-        expect(r.error).toBe("The login asks for a one-time code, but no authenticator secret (TOTP) was provided for this project.");
+        expect(r.error).toBe(NO_CODE);
+        expect(r.error).toMatch(/Add the authenticator secret, or sign in once yourself in Settings → Sign-in/);
     }, 60_000);
+    it("reads an emailed code from the project's test mailbox, types it, and signs in; mail from before the sign-in is not used", async () => {
+        // An old code to the same address, from before this sign-in started: never typed.
+        inbox.push(mailFromFields({ to: MAIL_USER, subject: "Your sign-in code", text: "Your verification code is 111111." }, Date.now() - 10 * 60_000));
+        const r = await attempt(undefined, { username: MAIL_USER, mailbox });
+        expect(r.error).toBeUndefined();
+        expect(r.ok).toBe(true);
+        expect(new URL(r.landingUrl!).pathname).toBe("/account");
+        expect(r.mechanisms).toEqual(["form", "email-code", "session-cookie"]);
+        // A second sign-in right after it types its own new code, not the one the first just used.
+        const again = await attempt(undefined, { username: MAIL_USER, mailbox });
+        expect(again.ok, again.error).toBe(true);
+    }, 120_000);
     it("says when the code was not accepted (wrong secret), instead of reporting a false success", async () => {
         const r = await attempt(WRONG_SECRET);
         expect(r.ok).toBe(false);

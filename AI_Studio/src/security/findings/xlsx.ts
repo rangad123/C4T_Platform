@@ -89,7 +89,7 @@ export function summaryRows(d: SecurityReportData): { rows: XlsxCell[][]; headin
         rows.push([app.name, app.targetUrl, app.environment, app.maxRequestsPerSecond, auth.trim(), a ? `${a.id}${a.retestOf ? " (retest)" : ""}` : "none", a ? (STATE_WORDS[a.state] ?? a.state) : "", day(a?.startedAt), day(a?.finishedAt)]);
         if (app.scope.length) rows.push(["", `Also in scope: ${app.scope.join(", ")}`]);
         if (app.excludedPaths.length) rows.push(["", `Never requested: ${app.excludedPaths.join(", ")}`]);
-        // Round 20 (SIGN), as the HTML report shows them: sensitive workflows, the saved sign-in used (by account, never a value), the API document.
+        // As the HTML report shows them: sensitive workflows, the saved sign-in used (by account, never a value), the API document.
         for (const w of app.sensitiveWorkflows ?? []) rows.push(["", `Sensitive workflow, never requested: ${w.name} (${w.pathPrefixes.join(", ")})${w.note ? `: ${clean(w.note)}` : ""}`]);
         if (app.signInAccount) rows.push(["", `Signed in with: the saved sign-in of ${signInLabel(app.signInAccount)} (no password typed, no form submitted, sign-out links not followed)`]);
         if (app.apiDocument) rows.push(["", `API document: ${app.apiDocument.fileName}, ${app.apiDocument.operations} operations, of which ${app.apiDocument.requestable} GET without required parameters may be requested read-only`]);

@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { dedupe, mergeRefusal, signatureOf, splitPairs } from "../../../src/engine/findings/dedupe.js";
+import { dedupe, mergeRefusal, signatureOf } from "../../../src/engine/findings/dedupe.js";
 import { FindingViewSchema, type FindingView, type FindingViewInput } from "../../../src/engine/findings/view.js";
 
 const ERROR = "Error: expect(locator).toHaveValue(expected) failed";
@@ -162,19 +162,17 @@ describe("dedupe", () => {
     it("keeps a person's split on the next run", () => {
         const fs3 = [finding("r1", 1, {}), finding("r2", 2, {}), finding("r3", 3, {})];
         const [group] = dedupe(fs3);
-        const apart = splitPairs(group!, ["r3"]);
-        expect(apart).toEqual([
+        // The pairs a person's split of r3 out of the group gives (platform/findings/verify-service.ts groupDuplicates).
+        const apart: Array<[string, string]> = [
             ["r1", "r3"],
             ["r2", "r3"],
-        ]);
+        ];
         const after = dedupe(fs3, apart);
         expect(after.map((g) => g.memberIds)).toEqual([["r1", "r2"], ["r3"]]);
         expect(after[0]!.id).toBe(group!.id);
         // A new sighting that looks like both sides of the split joins neither: it waits on its own for a person.
         const later = dedupe([...fs3, finding("r4", 4, {})], apart);
         expect(later.map((g) => g.memberIds)).toEqual([["r1", "r2"], ["r3"], ["r4"]]);
-        expect(() => splitPairs(group!, ["zz"])).toThrow(/Not in this group: zz/);
-        expect(() => splitPairs(group!, ["r1", "r2", "r3"])).toThrow(/leaves some members/);
     });
 });
 

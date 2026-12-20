@@ -5,7 +5,7 @@
  * Order, best first: test id, role + accessible name, label, placeholder, text, css. A candidate is never used when its text is
  * long or looks generated (see `looksDynamic`), unless nothing else identifies the element (then `generated` says so).
  */
-import { clip, looksDynamic, REC_LIMITS, REC_STRATEGIES, type RecAlternative, type RecLocator, type RecStrategy } from "./model.js";
+import { looksDynamic, REC_LIMITS, REC_STRATEGIES, type RecAlternative, type RecLocator, type RecStrategy } from "./model.js";
 
 export interface RawCandidate {
     strategy: RecStrategy;
@@ -100,6 +100,3 @@ export function rankCandidates(raw: RawCandidate[]): Ranked | undefined {
     const locator = toLocator(chosen);
     return { chosen: locator, matches: chosen.matches, alternatives, generated, positional: isPositionalCss(locator) };
 }
-
-/** Clip long page text so it never reaches a locator or a sentence in full. */
-export const shortText = (s: string, max: number = REC_LIMITS.maxLocatorText): string => clip(s.replace(/\s+/g, " ").trim(), max);

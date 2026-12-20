@@ -4,7 +4,8 @@
  * forms and links. The accessibility tree is read separately (ariaSnapshot in ./browser.ts).
  *
  * The function given to page.evaluate runs in the browser, so it declares no named functions of its own (the TypeScript
- * loader would wrap them in a helper the page does not have).
+ * loader would wrap them in a helper the page does not have). Each read also looks inside open shadow roots (web components such as
+ * Lit, Stencil or Shoelace), which document.querySelectorAll does not: the document and every open shadow root are listed first.
  */
 import type { Page } from "playwright";
 
@@ -12,7 +13,8 @@ export interface PageSnapshot {
     url: string;
     title: string;
     text: string;
-    links: Array<{ text: string; href: string }>;
+    /** `row`: the text of the list or table row the link sits in, when it says more than the link (an order's status). */
+    links: Array<{ text: string; href: string; row?: string }>;
     forms: FormSnapshot[];
     interactiveElements: InteractiveElement[];
 }
@@ -72,9 +74,11 @@ export async function tagFormless(page: Page): Promise<number> {
     return page
         .evaluate(
             ({ attr, container, typed }) => {
+                const docs: Array<Document | ShadowRoot> = [document];
+                for (let i = 0; i < docs.length; i++) for (const el of Array.from(docs[i]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
                 const roots: Element[] = [];
                 const groups: Element[][] = [];
-                for (const el of Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea"))) {
+                for (const el of docs.flatMap((d) => Array.from(d.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")))) {
                     el.removeAttribute(attr);
                     if (el.form || el.type === "hidden") continue;
                     const root = el.closest(container) ?? document.body;
@@ -102,18 +106,21 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
     const read = await page
         .evaluate(
             ({ limits, controls, loose, attr, formless }): DomRead => {
+                const docs: Array<Document | ShadowRoot> = [document];
+                for (let i = 0; i < docs.length; i++) for (const el of Array.from(docs[i]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
                 const links: DomRead["links"] = [];
-                for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+                for (const a of docs.flatMap((d) => Array.from(d.querySelectorAll<HTMLAnchorElement>("a[href]")))) {
                     if (links.length >= limits.links) break;
                     // An icon link is named by its label, title or image's alt text, as a person using a screen reader hears it.
                     const text = (a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || a.querySelector("img[alt]")?.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, limits.linkTextChars);
-                    if (text && !/^javascript:/i.test(a.href)) links.push({ text, href: a.href });
+                    const row = ((a.closest("li, tr, [role=row], [role=listitem]") as HTMLElement | null)?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, limits.linkTextChars);
+                    if (text && !/^javascript:/i.test(a.href)) links.push({ text, href: a.href, ...(row && row !== text ? { row } : {}) });
                 }
 
                 // The page's forms, then each group of fields outside any form (tagFormless) as one form more.
                 const groups: Array<{ form: HTMLFormElement | null; els: Element[] }> = [
                     ...Array.from(document.forms).map((form) => ({ form, els: Array.from(form.elements) })),
-                    ...Array.from({ length: loose }, (_, k) => ({ form: null, els: Array.from(document.querySelectorAll(`[${attr}="${k}"]`)) })),
+                    ...Array.from({ length: loose }, (_, k) => ({ form: null, els: docs.flatMap((d) => Array.from(d.querySelectorAll(`[${attr}="${k}"]`))) })),
                 ];
                 const forms: DomRead["forms"] = groups.map(({ form, els }) => {
                     const fields: FormField[] = [];
@@ -165,7 +172,10 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
 
                 const interactiveElements: DomRead["interactiveElements"] = [];
                 const named = new Set<string>();
-                for (const el of Array.from(document.querySelectorAll<HTMLElement>(controls))) {
+                // The page's own controls before the layout's: a 90-link sidebar must not fill the cap before the page's "Archive" button.
+                const all = docs.flatMap((d) => Array.from(d.querySelectorAll<HTMLElement>(controls)));
+                const inMain = new Set(all.filter((el) => el.closest("main, [role=main]")));
+                for (const el of [...inMain, ...all.filter((el) => !inMain.has(el))]) {
                     if (interactiveElements.length >= limits.controls) break;
                     const name = ((el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim() || (el.textContent ?? "").replace(/\s+/g, " ").trim()).slice(0, limits.controlNameChars);
                     if (!name || named.has(name)) continue;

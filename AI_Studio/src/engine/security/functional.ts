@@ -2,7 +2,8 @@
  * Functional security checks (testing-engine Phase 4 C11), deterministic (no AI), each a saved test the platform runs like any other:
  *
  *  - Sensitive fields: credential-like field names (password, its hash, a secret) or values (a password hash, a private key) in the API
- *    answers captured while a test was written (web/correlation.ts CapturedCall), or, in the Security agent's run, which writes no test,
+ *    answers captured while a test was written (web/correlation.ts CapturedCall), in the field names of the GET answers the API tests
+ *    received (sensitiveShapes), or, in the Security agent's run, which writes no test,
  *    in answers it reads itself (readAnswers, GET only). A GET that showed one becomes a test that reads it again.
  *  - Rate limit: only from a stated limit ("after 5 failed sign-ins ... refused", with a number), at most 7 sign-in attempts, at most once
  *    a run, only with the gate (bench or fixture app, or a current client authorization, plus data changes on) and only where the app has a
@@ -18,8 +19,9 @@
  */
 import type { ProbeHttp } from "../api/probes.js";
 import { DANGEROUS } from "../discovery/crawler.js";
+import { retagSteps } from "../cleanup/helper.js";
 import type { DraftSpec } from "../api/test-specs.js";
-import type { Step } from "../spec/schema.js";
+import { describeStep, type Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { CapturedCall } from "../web/correlation.js";
 
@@ -101,6 +103,32 @@ export function sensitiveFields(calls: readonly CapturedCall[]): SensitiveHit[] 
     return [...hits.values()];
 }
 
+/**
+ * Credential-like field names in the successful GET answers an API test received, from the shapes its script reports (contracts/drift.ts
+ * `obs`: field names and types, never values; a field only ever null or false holds nothing). One hit per path, at most 10 fields each.
+ */
+export function sensitiveShapes(responses: ReadonlyArray<{ method: string; path: string; status: number; obs?: unknown }>): SensitiveHit[] {
+    const hits = new Map<string, SensitiveHit>();
+    const walk = (s: unknown, at: string, out: string[], depth: number): void => {
+        if (out.length >= 10 || depth > 8 || !isRecord(s) || s.x) return;
+        if (isRecord(s.e)) walk(s.e, at ? `${at}.0` : "0", out, depth + 1);
+        for (const [k, x] of Object.entries(isRecord(s.f) ? s.f : {})) {
+            const here = at ? `${at}.${k}` : k;
+            const held = isRecord(x) && Array.isArray(x.t) && x.t.some((t) => t === "string" || t === "number");
+            if (held && CREDENTIAL_NAMES.has(k.toLowerCase().replace(/[-_.]/g, ""))) out.push(here);
+            else walk(x, here, out, depth + 1);
+        }
+    };
+    for (const r of responses) {
+        if (r.method.toUpperCase() !== "GET" || r.status < 200 || r.status > 299 || !isRecord(r.obs) || !Array.isArray(r.obs.t)) continue;
+        const path = r.path.split(/[?#]/)[0]!;
+        const fields: string[] = [];
+        walk(r.obs, "", fields, 0);
+        if (fields.length && !hits.has(path)) hits.set(path, { method: "GET", path, fields, status: r.status, shape: r.obs.t.includes("array") ? "array" : "object" });
+    }
+    return [...hits.values()];
+}
+
 const PEOPLE = /user|account|profile|member|people|person|customer|staff|admin|(^|\/)me(\/|$)/i;
 
 /**
@@ -118,6 +146,14 @@ export async function readAnswers(http: Pick<ProbeHttp, "send">, paths: readonly
     return out;
 }
 
+/**
+ * Shape hits judged on their values: a shape has types only, so an empty or masked password ("", "********") looks held there. Each
+ * path is read again (GET, at most SENSITIVE_SPECS_MAX) and judged like a captured answer.
+ */
+export async function confirmShapeHits(http: Pick<ProbeHttp, "send">, hits: readonly SensitiveHit[]): Promise<SensitiveHit[]> {
+    return hits.length ? sensitiveFields(await readAnswers(http, hits.map((h) => h.path), SENSITIVE_SPECS_MAX)) : [];
+}
+
 /** The stated requirement that credentials are never returned, if the document has one. */
 export function credentialRequirement(reqs: readonly StatedRequirement[]): StatedRequirement | undefined {
     return reqs.find((r) => /\b(password|credential|sign-in secret)s?\b/i.test(r.text) && /\b(never|not|no)\b/i.test(r.text) && /\b(respon[sc]e|returned|answer)s?\b/i.test(r.text));
@@ -132,7 +168,7 @@ export function sensitiveFieldSpecs(hits: readonly SensitiveHit[], reqs: readonl
         .slice(0, SENSITIVE_SPECS_MAX)
         .map((h) => ({
             title: `GET ${h.path} returns no password or other sign-in secret`,
-            description: `While a test was written, GET ${h.path} answered with ${h.fields.map((f) => `“${f}”`).join(", ")}, which hold${h.fields.length === 1 ? "s" : ""} a sign-in secret. Anyone who can read the answer (a script, a proxy log) learns it. Fails while the answer still holds one.`,
+            description: `GET ${h.path} answered with ${h.fields.map((f) => `“${f}”`).join(", ")}, which hold${h.fields.length === 1 ? "s" : ""} a sign-in secret. Anyone who can read the answer (a script, a proxy log) learns it. Fails while the answer still holds one.`,
             kind: "api",
             category: "Security",
             type: "security",
@@ -161,7 +197,10 @@ const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five:
  */
 export function statedSignInLimit(reqs: readonly StatedRequirement[]): { req: StatedRequirement; fails: number; status?: number } | undefined {
     for (const req of reqs) {
-        const m = /\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:\w+\s+){0,2}?(?:failed|wrong|unsuccessful|incorrect|invalid)\s+(?:sign-?ins?|log-?ins?|logins?|sign-in attempts?|login attempts?|attempts?|passwords?)\b/i.exec(req.text);
+        const m =
+            /\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:\w+\s+){0,2}?(?:failed|wrong|unsuccessful|incorrect|invalid)\s+(?:sign-?ins?|log-?ins?|logins?|sign-in attempts?|login attempts?|attempts?|passwords?)\b/i.exec(req.text) ??
+            // "More than 10 sign-in attempts per minute ... 429": every attempt counts, failed or not (the refusal word is checked below).
+            /\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:sign-?in|log-?in|login)\s+attempts?\b/i.exec(req.text);
         if (!m || !/\b(refused|blocked|locked|429|rejected|denied|too many)\b/i.test(req.text)) continue;
         const fails = /^\d+$/.test(m[1]!) ? Number(m[1]) : WORDS[m[1]!.toLowerCase()]!;
         // A lock or rate-limit status wins; a 401/403 counts only after the limit ("wrong password: 401; after 5 ... 423" means 423).
@@ -194,7 +233,8 @@ export function rateLimitSpec(input: {
 }): { spec?: DraftSpec; skipped?: string } {
     const stated = statedSignInLimit(input.requirements);
     if (!stated) return { skipped: "No requirement states a sign-in limit, so no rate-limit check was made." };
-    const attempts = stated.fails + 1;
+    // One sign-in with the right password first, the failures, then the right password again.
+    const attempts = stated.fails + 2;
     if (attempts > RATE_LIMIT_MAX_ATTEMPTS) return { skipped: `Requirement ${stated.req.id} allows ${stated.fails} failed sign-ins; checking it would take ${attempts} attempts, more than the ${RATE_LIMIT_MAX_ATTEMPTS} allowed.` };
     if (!input.gate) return { skipped: "The rate-limit check needs a benchmark or fixture app, or the client's current authorization, with data changes on." };
     // The application's own paths only: a documented path written //host would send the attempts to another site.
@@ -228,6 +268,10 @@ export function rateLimitSpec(input: {
     const steps: Step[] = [
         { action: "request", method: "POST", path: signUp.path, body, auth: "none", description: "Make a fresh account for this check (no shared test account is ever locked)" },
         { action: "assertResponse", check: "statusClass", expected: 2, description: "The fresh account is made" },
+        // Without it, an account that can never sign in (an e-mail to confirm, an approval, field names guessed wrong) is refused at the
+        // end with or without a limit. A failure here is a test problem: it has no requirement source.
+        { action: "request", method: "POST", path: signIn.path, body: login(body[pwField]!), auth: "none", description: "Sign in once with the right password" },
+        { action: "assertResponse", check: "statusClass", expected: 2, description: "The fresh account can sign in" },
         ...Array.from({ length: stated.fails }, (_, i): Step => ({ action: "request", method: "POST", path: signIn.path, body: login(wrong), auth: "none", description: `Failed sign-in ${i + 1} of ${stated.fails}` })),
         { action: "request", method: "POST", path: signIn.path, body: login(body[pwField]!), auth: "none", description: `Sign-in attempt ${attempts}, with the right password` },
         stated.status
@@ -237,7 +281,7 @@ export function rateLimitSpec(input: {
     return {
         spec: {
             title: `Sign-in is limited after ${stated.fails} failed attempts`,
-            description: `A fresh account is made, then signed in to ${stated.fails} times with a wrong password and once more with the right one: ${attempts} attempts in all. Requirement ${stated.req.id} says the last is refused (${refused}). Fails when it is not, so passwords can be guessed without limit.`,
+            description: `A fresh account is made and signs in once with the right password, then is signed in to ${stated.fails} times with a wrong password and once more with the right one: ${attempts} attempts in all. Requirement ${stated.req.id} says the last is refused (${refused}). Fails when it is not, so passwords can be guessed without limit.`,
             kind: "api",
             category: "Security",
             type: "security",
@@ -267,21 +311,25 @@ export function plainTextRequirement(reqs: readonly StatedRequirement[]): Stated
  * that write and the waits right after it; then the page it lands on must hold no element with the marker. Undefined when the workflow
  * fills no such field before a successful write, or without data changes.
  */
-export function storedInjectionSpec(input: { title: string; steps: readonly Step[]; calls: readonly CapturedCall[]; requirements?: readonly StatedRequirement[]; dataChanges: boolean }): DraftSpec | undefined {
+export function storedInjectionSpec(input: { title: string; steps: readonly Step[]; calls: readonly CapturedCall[]; requirements?: readonly StatedRequirement[]; dataChanges: boolean; runTag?: string }): DraftSpec | undefined {
     if (!input.dataChanges) return undefined;
     const write = input.calls.find((c) => c.step !== undefined && !c.readBack && WRITES.has(c.method) && c.status >= 200 && c.status <= 299);
     if (write?.step === undefined || write.step >= input.steps.length) return undefined;
     let end = write.step + 1;
     while (end < input.steps.length && input.steps[end]!.action === "wait") end++;
     let marked = 0;
-    const steps = input.steps.slice(0, end).map((s): Step => {
+    let steps = input.steps.slice(0, end).map((s): Step => {
         if (s.action !== "fill" || marked >= INJECTION_FIELDS_MAX || /\{\{/.test(s.value)) return s;
         const where = JSON.stringify(s.locator);
         if (NOT_FREE_TEXT.test(where) || NOT_FREE_TEXT.test(s.description ?? "")) return s;
         marked++;
-        return { ...s, value: `C4T <i ${INJECTION_MARKER}="${marked}" ${INJECTION_HANDLER}="void 0">probe</i> {{unique}}`, description: `${s.description ?? "Fill the field"}, with a marker in markup` };
+        const value = `C4T <i ${INJECTION_MARKER}="${marked}" ${INJECTION_HANDLER}="void 0">probe</i> {{unique}}`;
+        // Said from the marker typed, never the recorded words: those quote the harmless value the workflow typed.
+        return { ...s, value, description: `${describeStep({ ...s, value, description: "" })}, a marker in markup` };
     });
     if (!marked) return undefined;
+    // The copy runs beside its workflow, and a run types one tag for both: one more letter after the tag makes its sign-up its own.
+    if (input.runTag) steps = retagSteps(steps, input.runTag, `${input.runTag}s`);
     const req = plainTextRequirement(input.requirements ?? []);
     const source = req?.id ?? "standard security rule: stored input is shown as text, never as markup";
     steps.push(

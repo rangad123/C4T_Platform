@@ -8,7 +8,7 @@ What changed for the tester: a project has six places (Overview, Tests, Runs, Li
 |---|---|---|
 | Overview | Is it healthy, and what needs me? | result, ribbon, Needs your attention (top 5), next scheduled run, cleanup note when records were left behind. The Storage and backup form is gone from here. |
 | Tests | What do we check? | list, search, status filters (Passing, Failing, Needs a look, Not run yet), **Run**, **New test**, **More actions** (Import tests…, Export…, Check other browsers & screen sizes), Select (UX-A). |
-| Runs | What happened and when? | sections All runs, Schedules (with run sequences), After a deploy, Trends (trend chart and unreliable tests). One run opens at `#/projects/:id/runs/:jobId` as before. |
+| Runs | What happened and when? | sections All runs (the newest 200, then **Show older runs**), Schedules (with run sequences), After a deploy, Trends (trend chart and unreliable tests). One run opens at `#/projects/:id/runs/:jobId`. |
 | Library | Things my tests share | Reusable steps, Shared elements, Helpers (code), Test data (with the records tests create), Test accounts; one search over the three that have names. |
 | Release | Can we ship? | Releases, Manual checks, Compliance. One release opens at `#/projects/:id/release/:releaseId`. |
 | Setup | Where and how do tests run? | Runners, Environments, Frameworks, Mobile app, Alerts, Issue tracker, Storage and backup. |

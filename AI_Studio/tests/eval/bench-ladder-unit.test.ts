@@ -9,7 +9,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ladderMain, ladderReport, ladderRuns, rungFlags, treeFingerprint, verdict } from "../../src/eval/bench/ladder.js";
+import { ladderMain, ladderReport, ladderRuns, rungFlags, verdict } from "../../src/eval/bench/ladder.js";
+import { treeFingerprint } from "../../src/eval/bench/record.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "ladder-"));
 

@@ -41,8 +41,8 @@ const STORED_DATA_TAGS = ["readback", "backend", "invariant", "stateful"];
 /** The deepest layer a test checks (its meta.layer): database, then stored data, then the API, then the page. */
 export const layerOfSpec = (spec: Parameters<typeof layersOfSpec>[0]): Layer => layersOfSpec(spec).at(-1)!;
 
-/** The report from the tests made per layer and what the run allowed. A layer with no test says the reason that applies first. */
 /**
+ * The report from the tests made per layer and what the run allowed. A layer with no test says the reason that applies first.
  * `database` is the run's database layer: unset, no read-only access is set up; `checks` the database check steps made (in
  * `tests.database` tests); `unavailable` why the set-up access gave none (the schema could not be read, say).
  */

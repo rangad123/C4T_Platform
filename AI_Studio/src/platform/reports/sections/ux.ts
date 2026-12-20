@@ -5,7 +5,8 @@
  */
 import type { HealthCheck } from "../../../engine/health/checks.js";
 import type { UxCheck, UxOutcome, UxPage } from "../../agent-outcomes/ux.js";
-import { claim, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
+import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
+import { SEVERITIES } from "../../../engine/validation/severity.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { cited, clip, counted, explored, firstLine, ids, listed } from "./util.js";
@@ -17,7 +18,6 @@ export const KIND: Record<HealthCheck, { title: string; impact: string }> = {
     noMixedContent: { title: "Insecure content on a secure page", impact: "Browsers block or warn about these resources, so visitors may see a broken page or a security warning." },
     pageBasics: { title: "Missing page basics", impact: "Without a title, language or phone viewport the page is harder to find, to read aloud with a screen reader and to use on a phone." },
 };
-const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
 const worst = (cs: UxCheck[]) => SEVERITIES.find((s) => cs.some((c) => c.problems.some((p) => p.severity === s))) ?? null;
 const problemRef = (ev: EvidenceIndex, p: UxPage, c: UxCheck, n: number) =>
     p.testId ? ev.check({ testId: p.testId, jobId: p.jobId, kind: c.check === "noConsoleErrors" ? "console" : "check", key: `${p.path}|${c.check}|${n}`, text: clip(`${p.path}: ${c.problems[n]?.text ?? c.summary}`, 300) }) : undefined;

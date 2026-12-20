@@ -662,6 +662,33 @@ describe("failures", () => {
         drop(207);
     });
 
+    it("a triage whose AI work outlasts the lease keeps its row: the next poll does not start the same work item again (r4-server-2)", async () => {
+        script.set("230", {});
+        // The AI answers after six minutes (a slow provider retrying): meanwhile the worker polls again, as it does every 3 s.
+        const slowAi = {
+            ...scripted,
+            async text(args: { system: string; prompt: string }) {
+                if (args.prompt.includes("Coupon refused")) {
+                    await vi.advanceTimersByTimeAsync(6 * 60_000);
+                    await worker.runOnce();
+                }
+                return scripted.text(args as never);
+            },
+        } as unknown as LlmClient;
+        const slow = createAdoWorker({ ...deps, aiFor: async (owner, project) => ({ ...(await deps.aiFor(owner, project)), llm: slowAi }) });
+        expect((await hook(cid, created(fake.seed({ id: 230, fields: { "System.Title": "Coupon refused", "System.Description": "<p>A valid coupon is refused at checkout.</p>" } })))).statusCode).toBe(202);
+        vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+        try {
+            await slow.runOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(row(230)).toMatchObject({ status: "Needs Information", attempts: 1 });
+        expect(logged.some((l) => l.includes("work item 230") && l.includes("another worker has taken it over"))).toBe(false);
+        expect(fake.comments.get(230)).toHaveLength(1);
+        drop(230);
+    });
+
     it("answers 409 to a re-triage while the work item is being triaged", async () => {
         platform.db.run("UPDATE ado_triage_items SET status = 'Processing', claimed_at = ? WHERE connection_id = ? AND work_item_id = 201", new Date().toISOString(), cid);
         const r = await me.call("POST", `/api/projects/${pid}/azure-devops/${cid}/work-items/201/retriage`);

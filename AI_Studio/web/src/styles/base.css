@@ -35,7 +35,6 @@ button { transition: var(--transition-control); }
 /* Focus: never suppressed. Outline on everything, a soft ring on text fields. */
 :focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 2px; }
 :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { outline: none; }
-.c4t-deep :focus-visible, .on-inverse :focus-visible { outline-color: var(--ink-50); }
 
 :disabled, [aria-disabled="true"] { cursor: not-allowed; }
 
@@ -48,18 +47,9 @@ button { transition: var(--transition-control); }
 /* Mono eyebrow: instrumentation-flavoured label (uppercase, 11-13px, tracking 0.08-0.12em). */
 .eyebrow { font-family: var(--font-mono); font-size: var(--type-eyebrow-size); font-weight: var(--fw-semibold); letter-spacing: var(--type-eyebrow-tracking); text-transform: uppercase; color: var(--text-brand); line-height: 1.4; }
 
-/* Cards that are links or buttons lift 2px with a darker border. */
-.c4t-card-hover, a.card { transition: var(--transition-surface); }
-.c4t-card-hover:hover, a.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-strong); text-decoration: none; }
-
-/*
- * The one immersive dark section (welcome hero). Both layers are kept: a radial glow from ink-800 at 60% opacity from the
- * top edge, and a 72px grid of ink-900 hairlines at 50% opacity, radially masked to fade downward. Children sit above them.
- */
-.c4t-deep { position: relative; overflow: hidden; background: var(--ink-950); color: var(--ink-50); }
-.c4t-deep::before { content: ""; position: absolute; left: -10%; right: -10%; top: -30%; height: 80%; background: radial-gradient(55% 100% at 50% 0%, var(--ink-800), transparent 68%); opacity: 0.6; pointer-events: none; }
-.c4t-deep::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(var(--ink-900) 1px, transparent 1px), linear-gradient(90deg, var(--ink-900) 1px, transparent 1px); background-size: 72px 72px; opacity: 0.5; -webkit-mask-image: radial-gradient(80% 70% at 50% 0%, #000, transparent 75%); mask-image: radial-gradient(80% 70% at 50% 0%, #000, transparent 75%); pointer-events: none; }
-.c4t-deep > * { position: relative; z-index: 1; }
+/* Cards that are links lift 2px with a darker border. */
+a.card { transition: var(--transition-surface); }
+a.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-strong); text-decoration: none; }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }

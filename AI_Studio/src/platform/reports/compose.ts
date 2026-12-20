@@ -15,9 +15,10 @@
 import { isPreflightBlocked, preflightWhy as notStartedWhy, type PreflightResult } from "../../engine/preflight/types.js";
 import type { JobRow } from "../repo.js";
 import { agentById, type AgentId } from "../testing-agents/agents.js";
+import { completedWithProblems } from "../testing-agents/rule-based.js";
 import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "../agent-outcomes/types.js";
-import { AGENT_REPORT_VERSION, claim, evidenceIds, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity, type Verdict } from "./agent-report.js";
+import { AGENT_REPORT_VERSION, claim, evidenceIds, SEV_RANK, type AgentReport, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Verdict } from "./agent-report.js";
 import { checkedItems, fallbackFindings } from "./fallback.js";
 import { counted, dedupeAcross, plainWords, dedupeClaims, dedupeFindings, fillerProblems, glossaryFor, listWords, normalise } from "./writing.js";
 
@@ -61,7 +62,6 @@ export interface ComposeOptions {
     strict?: boolean;
 }
 
-const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const CONF_RANK = { high: 0, medium: 1, low: 2 } as const;
 const FINISHED_WELL = new Set(["COMPLETED"]);
 /** Ended without finishing well (a stopped run ends as one of these too). */
@@ -72,10 +72,10 @@ const STATUS_WORDS: Record<string, string> = {
     FAILED: "failed",
     QUEUED: "waiting to start",
 };
-const statusWord = (s: string) => STATUS_WORDS[s] ?? "still running";
+const statusWord = (j: Pick<JobRow, "status" | "error">) => (completedWithProblems(j) ? "completed, found problems" : (STATUS_WORDS[j.status] ?? "still running"));
 /** A title in curly quotes, unless it already starts with one (“alice” account: …), which would print ““. */
 const quoteTitle = (t: string) => (/^[“"]/.test(t) ? t : `“${t}”`);
-const runWord = (j: Pick<JobRow, "status" | "cancelRequested">) => (j.cancelRequested && j.status !== "COMPLETED" ? "stopped" : statusWord(j.status));
+const runWord = (j: Pick<JobRow, "status" | "error" | "cancelRequested">) => (j.cancelRequested && j.status !== "COMPLETED" ? "stopped" : statusWord(j));
 /** Sections whose content lives in the report's own fields: a builder's copy is folded in, never shown twice. */
 const TOP_LEVEL_KINDS = new Set(["summary", "recommendations", "limitations", "glossary"]);
 /** Where a kind goes in the report, so every agent's report reads in the same order while its sections differ. */
@@ -146,7 +146,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     const missed = floor.findings.filter((f) => !keys(f).some((k) => builtKeys.has(k)));
     const { findings: deduped } = dedupeFindings([...built, ...missed].sort(byPriority));
     const findings = deduped.sort(byPriority);
-    const verdict = verdictOf(builder?.verdict(outcome), findings, covered, floor.findings.length);
+    const verdict = verdictOf(builder?.verdict(outcome), findings, covered, floor.findings.filter((f) => !f.toConsider).length);
     scope.objective = (builder?.objective(outcome, scope) ?? "").trim() || defaultObjective(ctx.agentId);
 
     const builderSections = builder?.sections(outcome, ev) ?? [];
@@ -162,7 +162,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
         scope,
         summary: { headline: "", verdict, claims: [], author: "rules" },
         metrics,
-        sections: [scopeSection(scope, runIds, checked), ...folded.sections],
+        sections: [scopeSection(scope, covered[0]?.job, runIds, checked), ...folded.sections],
         findings,
         recommendations: [...folded.recommendations, ...findingRecommendations(findings)],
         limitations,
@@ -222,9 +222,10 @@ function defaultObjective(agentId: AgentId): string {
  * The verdict. Hard rules over whatever a builder says: a report whose outcome holds a problem (`defects`, counted from the outcome
  * itself) or that lists a finding is never "no problems found", and a run that did not finish is never a clean result.
  */
-export function verdictOf(said: Verdict | undefined, findings: readonly ReportFinding[], covered: ReadonlyArray<{ job: Pick<JobRow, "status"> }>, defects = 0): Verdict {
-    const problems = defects > 0 || findings.length > 0;
-    const unfinished = covered.some(({ job }) => !FINISHED_WELL.has(job.status));
+export function verdictOf(said: Verdict | undefined, findings: readonly ReportFinding[], covered: ReadonlyArray<{ job: Pick<JobRow, "status" | "error"> }>, defects = 0): Verdict {
+    // A finding below the level that fails its check is one to consider, not a problem.
+    const problems = defects > 0 || findings.some((f) => !f.toConsider);
+    const unfinished = covered.some(({ job }) => !FINISHED_WELL.has(job.status) && !completedWithProblems(job));
     if (!covered.length) return problems ? "problems-found" : "not-run";
     let v: Verdict = said ?? (problems ? "problems-found" : unfinished ? "incomplete" : "no-problems-found");
     // It ran, so "has not run yet" would be false: a run that left nothing to report is an incomplete result.
@@ -238,12 +239,12 @@ export function verdictOf(said: Verdict | undefined, findings: readonly ReportFi
  * Scope, said once and specifically: which run(s), when, the application, and what was looked at by name ("Run 3 (completed, started
  * 2026-11-26) checked 4 pages on http://shop.test: /, /cart, /login and /orders."). The objective is scope.objective, shown above it.
  */
-function scopeSection(scope: AgentReport["scope"], runIds: string[], checked: ReturnType<typeof checkedItems>): ReportSection {
+function scopeSection(scope: AgentReport["scope"], first: JobRow | undefined, runIds: string[], checked: ReturnType<typeof checkedItems>): ReportSection {
     const claims: Claim[] = [];
     const runs = scope.runs;
     if (runs.length) {
         const who = scope.single || runs.length === 1
-            ? `Run ${runs[0]!.number} (${statusWord(runs[0]!.status)}, started ${runs[0]!.startedAt.slice(0, 10)})`
+            ? `Run ${runs[0]!.number} (${statusWord(first!)}, started ${runs[0]!.startedAt.slice(0, 10)})`
             : `Runs ${runs.at(-1)!.number} to ${runs[0]!.number} (${runs.at(-1)!.startedAt.slice(0, 10)} to ${runs[0]!.startedAt.slice(0, 10)}; each item shows its newest result)`;
         const on = scope.application ? ` on ${scope.application}` : "";
         const what = checked.items.length ? ` checked ${counted(checked.items.length, checked.noun, checked.plural)}${checked.extra ? ` ${checked.extra}` : ""}${on}: ${listWords(checked.items, 8)}` : `${on ? ` tested${on}` : ""}`;
@@ -316,7 +317,8 @@ function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs
     if (!covered.length) return [claim("recommendation", "Nothing has been checked yet: run this agent to get results.", [], "rules")];
     const groups = new Map<string, { how: string; error: string | null; numbers: number[]; refs: string[] }>();
     covered.forEach(({ job, number }, i) => {
-        if (FINISHED_WELL.has(job.status)) return;
+        // A run that completed and found problems is no limitation: its problems are the findings.
+        if (FINISHED_WELL.has(job.status) || completedWithProblems(job)) return;
         const how = job.cancelRequested ? "stopped" : isPreflightBlocked(job.error) ? "not-started" : job.status === "PARTIALLY_COMPLETED" ? "partial" : job.status === "FAILED" ? "failed" : "running";
         const error = job.error ? oneLine(how === "not-started" ? notStartedWhy(job.error) : job.error) : null;
         const k = `${how}|${error ?? ""}`;
@@ -422,30 +424,39 @@ const oneLine = (s: string) => {
  */
 export function rulesSummary(r: AgentReport, headline: string | null, runIds: string[], checked: Checked): AgentReport["summary"] {
     const f = r.findings;
+    // The problems: a finding below the level that fails its check is only one to consider.
+    const p = f.filter((x) => !x.toConsider);
     const verified = f.filter((x) => x.verified);
     const facts = f.filter((x) => !x.verified && x.ruleBased);
     const top = f.slice(0, 3);
     const claims: Claim[] = [];
+    // Failed checks a section lists apart, to review: never counted as problems, but said in the headline.
+    const review = r.sections.filter((s) => s.id.endsWith("to-review")).reduce((n, s) => n + (s.table?.rows.length ?? 0), 0);
+    const reviewWords = review ? `${counted(review, "failed test")} ${review === 1 ? "is" : "are"} listed under To review.` : "";
     let line: string;
     switch (r.summary.verdict) {
         case "not-run":
             line = `The ${lowerFirst(agentReportName(r.agentId))} agent has not run yet, so there are no results to act on.`;
             break;
         case "problems-found":
-            line = f.length
-                ? `${counted(f.length, "problem")} ${f.length === 1 ? "needs" : "need"} attention${severityMix(f)}; start with ${quoteTitle(top[0]!.title)}.`
+            line = p.length
+                ? `${counted(p.length, "problem")} ${p.length === 1 ? "needs" : "need"} attention${severityMix(p)}; start with ${quoteTitle(p[0]!.title)}.${reviewWords ? ` ${reviewWords}` : ""}`
                 : // Nothing is a problem by itself (Test Case Generation's incomplete cases, MM-LIVE B10): never "the checks found problems".
                   `Part of the result needs a look${headline ? ` (${headline})` : ""}: see the sections below.`;
             break;
         case "incomplete":
-            line = f.length
-                ? `${counted(f.length, "problem")} found so far, but the run did not finish, so the result is partial; start with ${quoteTitle(top[0]!.title)}.`
+            line = p.length
+                ? `${counted(p.length, "problem")} found so far, but the run did not finish, so the result is partial; start with ${quoteTitle(p[0]!.title)}.`
                 : r.scope.runs.every((x) => FINISHED_WELL.has(x.status))
-                  ? "The run finished but left nothing to report, so this is not a clean result: see the limitations."
+                  ? review
+                      ? `No problem was found; ${reviewWords.charAt(0).toLowerCase()}${reviewWords.slice(1)}`
+                      : checked.items.length
+                      ? `No problem was found, but part of the result could not be judged${headline ? ` (${headline})` : ""}: see the limitations.`
+                      : "The run finished but left nothing to report, so this is not a clean result: see the limitations."
                   : unfinishedHeadline(r.scope.runs, nothingTested(checked) ? checked.noun : null);
             break;
         default:
-            line = "No problems found in what was checked.";
+            line = f.length ? `${toConsider(f)}; start with ${quoteTitle(f[0]!.title)}.` : "No problems found in what was checked.";
     }
     if (headline && runIds.length) claims.push(claim("fact", `${capital(headline)}.`, runIds, "rules"));
     if (f.length) {
@@ -456,7 +467,7 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
             open ? `${open} not verified yet` : "",
         ].filter(Boolean);
         const ev = [...new Set(f.flatMap((x) => x.evidence))].slice(0, 12);
-        if (ev.length) claims.push(claim("fact", `Of the ${counted(f.length, "problem")}: ${listWords(parts)}.`, ev, "rules"));
+        if (ev.length) claims.push(claim("fact", `Of the ${counted(f.length, p.length ? "problem" : "issue")}: ${listWords(parts)}.`, ev, "rules"));
     }
     for (const x of top) {
         if (!x.evidence.length) continue;
@@ -471,6 +482,13 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
 /**
  * How serious the problems are, by the agent's own severity names, worst first: " (3 critical and 2 serious)"; empty when none is rated.
  */
+/** "1 moderate issue to consider", "1 moderate and 2 minor issues to consider": findings below the level that fails their check, by their own severity word. */
+function toConsider(f: readonly ReportFinding[]): string {
+    const by = new Map<string, number>();
+    for (const x of f) by.set(x.severityLabel ?? x.severity ?? "", (by.get(x.severityLabel ?? x.severity ?? "") ?? 0) + 1);
+    return `${listWords([...by].map(([word, n]) => `${n}${word ? ` ${word}` : ""}`))} ${f.length === 1 ? "issue" : "issues"} to consider`;
+}
+
 function severityMix(f: readonly ReportFinding[]): string {
     const by = new Map<string, number>();
     for (const x of [...f].sort((a, b) => (a.severity ? SEV_RANK[a.severity] : 4) - (b.severity ? SEV_RANK[b.severity] : 4)))

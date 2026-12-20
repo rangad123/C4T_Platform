@@ -1,6 +1,6 @@
 import { ChevronRight, FolderInput, FolderMinus, FolderOpen, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { ApiError, api, type ProjectRow } from "../../api";
+import { api, apiErrorText, type ProjectRow } from "../../api";
 import { usePage } from "../../components/Shell";
 import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton, PageHeader } from "../../components/ui";
 import { useDocumentTitle, useFetch } from "../../lib/hooks";
@@ -23,7 +23,6 @@ export interface FoldersAnswer {
 }
 
 const orgWords = (o: { id: string | null; name: string | null }) => (o.id === null ? "No organisation" : (o.name ?? o.id));
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 /**
  * Folders (NAV-02): projects grouped inside an organisation, for example by client or product line. A project is in at most one
@@ -104,7 +103,7 @@ function NewFolder({ organizations, onDone, onNote }: { organizations: FoldersAn
             setName("");
             await onDone();
         } catch (e) {
-            onNote({ tone: "danger", text: message(e, "The folder was not made. Try again.") });
+            onNote({ tone: "danger", text: apiErrorText(e, "The folder was not made. Try again.") });
         } finally {
             setBusy(false);
         }
@@ -152,7 +151,7 @@ function FolderCard({ folder, showOrg, projects, onDone, onNote }: { folder: Fol
             onNote({ tone: "success", text: done });
             await onDone();
         } catch (e) {
-            onNote({ tone: "danger", text: message(e, failed) });
+            onNote({ tone: "danger", text: apiErrorText(e, failed) });
         } finally {
             setBusy(false);
         }

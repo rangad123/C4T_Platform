@@ -78,7 +78,8 @@ export class LlmCallError extends Error {
     /** `text({ cutOffFails })`: the answer as far as it got, which may already hold a whole answer the model went on to repeat. */
     readonly partial?: string;
     constructor(info: LlmErrorInfo, opts: { modelName?: string; cause?: unknown; sentence?: string; partial?: string } = {}) {
-        super(describeLlmError(info, opts.sentence ?? (info.cls === "credit" && LOW_CREDIT.test(info.detail ?? "") ? LOW_CREDIT_SENTENCE : undefined)), opts.cause === undefined ? undefined : { cause: opts.cause });
+        const credit = info.cls === "credit" ? (LOW_CREDIT.test(info.detail ?? "") ? LOW_CREDIT_SENTENCE : QUOTA_USED.test(info.detail ?? "") ? QUOTA_USED_SENTENCE : undefined) : undefined;
+        super(describeLlmError(info, opts.sentence ?? credit), opts.cause === undefined ? undefined : { cause: opts.cause });
         this.name = "LlmCallError";
         this.cls = info.cls;
         this.info = info;
@@ -95,6 +96,9 @@ export const isLlmCallError = (e: unknown): e is LlmCallError => e instanceof Ll
  */
 export const LOW_CREDIT_SENTENCE = "The AI provider has too little credit left for this request: OpenRouter holds back the cost of the longest answer a request allows. Add credit, or raise this key's credit limit, on openrouter.ai.";
 const LOW_CREDIT = /fewer max_tokens|can only afford/i;
+/** A provider whose quota for the key or plan is used up (MiniMax 503 "quota_exhausted": "all upstreams exhausted"): waiting does not help. */
+const QUOTA_USED = /quota[_ ]exhausted|upstreams? exhausted/i;
+export const QUOTA_USED_SENTENCE = "The AI provider's quota for this key is used up. Add credit or raise the quota with the provider, or wait until it renews.";
 
 /** "The AI provider is out of credit. ... (via OpenRouter, upstream Google AI Studio: Insufficient credits)" */
 export function describeLlmError(info: LlmErrorInfo, sentence?: string): string {
@@ -232,7 +236,7 @@ export function classifyLlmError(e: unknown, opts: { timedOut?: boolean; now?: n
         return info("bad_output", scrubDetail(top.message ?? ""));
     }
 
-    if (status === 402 || /credit balance|insufficient[_ ]quota|insufficient credits|out of credits?|requires more credits|payment required|billing|exceeded your current quota|spend(ing)? limit/.test(text)) return info("credit");
+    if (status === 402 || QUOTA_USED.test(text) || /credit balance|insufficient[_ ]quota|insufficient credits|out of credits?|requires more credits|payment required|billing|exceeded your current quota|spend(ing)? limit/.test(text)) return info("credit");
     if (status === 451 || ((status === 400 || status === 403) && /content[_ ]policy|content[_ ]filter|safety|moderation|flagged|refus/.test(text))) return info("refused");
     if (status === 401 || status === 403 || /invalid[_ ]api[_ ]key|incorrect api key|api key not valid|api_key_invalid|authentication[_ ]error|permission[_ ]error|permission_denied|unauthori[sz]ed/.test(text)) return info("auth");
     if (status === 404 || /model[_ ]not[_ ]found|no such model|not_found_error|is not a valid model|model .{0,80} does not exist/.test(text)) return info("model");

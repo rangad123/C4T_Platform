@@ -16,8 +16,10 @@ import type { EngineContext } from "../context.js";
 import { jsonText, pairs, recordOf } from "../llm/free-keys.js";
 import type { KnowledgeRule } from "../planning/planner.js";
 import { StepSchema, type Scenario, type Step, type TestSpec } from "../spec/schema.js";
+import { sameValueAs } from "./same-value.js";
 import type { AppModel } from "../understanding/app-model.js";
-import { authorWebSpec, statedSource, statedSourceText } from "../web/author.js";
+import { authorWebSpec, statedSource, statedSourceRules, statedSourceText } from "../web/author.js";
+import { statesRelation } from "./invariants.js";
 import type { ScriptRun } from "./runner.js";
 
 export const TriageSchema = z.object({
@@ -38,7 +40,7 @@ export interface Repair {
     spec?: TestSpec;
 }
 
-function failureText(spec: TestSpec, run: ScriptRun): string {
+function failureText(run: ScriptRun): string {
     const failed = run.steps.find((s) => s.status === "failed");
     return [
         `Status: ${run.status}`,
@@ -59,7 +61,7 @@ Expected results: ${spec.expectedResults.join("; ") || "n/a"}
 Steps:
 ${spec.steps.map((s, i) => `${i + 1}. ${JSON.stringify(s)}`).join("\n")}
 
-${failureText(spec, run)}`,
+${failureText(run)}`,
         schema: TriageSchema,
         maxOutputTokens: 600,
         purpose: "repair",
@@ -112,7 +114,11 @@ export async function repairWeb(args: {
         // Row 229 (1c): when triage says the test's data or expectation is wrong and the check expects an amount or a record id its stated
         // source does not give (a total or an order number read from what the account held), the value is the test's, not the source's:
         // triage's verdict stands and the test is repaired like any other (row 227: WEB-055, 056, 060 and C1e's WEB-028).
-        const computed = TEST_FAULTS.has(t.category) ? unstatedComputedValue(failedStep, statedSourceText(stated, args.scenario, args.rules)) : undefined;
+        // Not for a source that states a relation (a calculation or invariant rule, "the subtotal is the sum of the line totals"): its amounts
+        // are always computed, so a failing check of it stays a possible app defect whatever triage says.
+        const words = statedSourceText(stated, args.scenario, args.rules);
+        const relation = statedSourceRules(stated, args.scenario, args.rules).some((r) => r.kind === "calculation" || r.kind === "invariant") || statesRelation(words);
+        const computed = TEST_FAULTS.has(t.category) && !relation ? unstatedComputedValue(failedStep, words) : undefined;
         // Triage read the test's data or expectation as wrong (WEB-002: "the app is sorting correctly"): still a finding of the stated
         // check, but its reason says so, and verification never confirms it on the vote alone (verify-service.ts).
         const disputed = TEST_FAULTS.has(t.category) ? `, but ${ANALYSIS_BLAMES_TEST} (${t.category})` : "";
@@ -145,7 +151,7 @@ export async function repairWeb(args: {
         ...(args.rules?.length ? { rules: args.rules } : {}),
         ...(args.requirementIds?.length ? { requirementIds: args.requirementIds } : {}),
         ...(args.allowPurchases ? { allowPurchases: true } : {}),
-        resume: { prefix, failure: failureText(spec, run) },
+        resume: { prefix, failure: failureText(run) },
     });
     if (outcome.status === "complete") {
         const rejected = weakensWebTest(spec, outcome.steps);
@@ -246,7 +252,7 @@ export async function repairApi(ctx: EngineContext, spec: TestSpec, run: ScriptR
 
     const out = await ctx.llm.object({
         system: `You correct a failing API test. The test was generated from an API description and executed against the real service.
-If the service legitimately behaves differently from what the test assumed (e.g. returns 422 instead of 400, a different status class, a different body shape), correct the test's request/assertions to match the real behaviour **only when that behaviour is reasonable and not a security or correctness defect**.
+If the service legitimately behaves differently from what the test assumed (e.g. a different body shape), correct the test's request/assertions to match the real behaviour **only when that behaviour is reasonable and not a security or correctness defect**.
 If the service behaves in a way that is a real defect (5xx on bad input, unauthenticated access allowed, injection reflected), answer verdict=app_defect and keep the test unchanged.
 Never loosen an assertion just to make it pass.
 In your answer, a request's query, headers and extract are lists of { name, value } pairs, and its body (and a matchesSchema check's schema) is JSON text.`,
@@ -256,7 +262,7 @@ ${JSON.stringify({ title: spec.title, steps: spec.steps, expectedResults: spec.e
 Endpoint documentation:
 ${JSON.stringify(endpointDoc ?? null).slice(0, 3000)}
 
-${failureText(spec, run)}
+${failureText(run)}
 
 Triage: ${t.category} — ${t.reason}`,
         schema: ApiRepairSchema,
@@ -308,8 +314,10 @@ function keepRecords(original: Step[], proposed: Step[]): Step[] {
 
 /**
  * Structural guard on LLM API repairs ("never loosen an assertion" must not rely on the prompt alone).
- * A repair may change expected values, but must keep the same requests (method, path, auth mode), keep at
- * least as many response assertions, and may not change the expected status of security/auth tests.
+ * A repair may change unsourced expected values, but must keep the same requests (method, path, auth mode), keep at
+ * least as many response assertions, may not change the expected status of security/auth tests, and keeps every sourced
+ * check (a standard rule, a requirement, the documented schema or status) as it was, as weakensWebTest does: else the app's wrong
+ * answer becomes the stated expectation (another refusal than the documented one is a finding, validator.ts apiFinding).
  * Returns a reason when the proposal is rejected.
  */
 export function weakensApiTest(original: TestSpec, proposed: Step[]): string | undefined {
@@ -320,6 +328,15 @@ export function weakensApiTest(original: TestSpec, proposed: Step[]): string | u
     if (before.join("|") !== after.join("|")) return "requests changed (method, path or auth mode)";
     const asserts = (steps: Step[]) => steps.filter((s): s is Extract<Step, { action: "assertResponse" }> => s.action === "assertResponse");
     if (asserts(proposed).length < asserts(original.steps).length) return "response assertions removed";
+    const keyOf = (s: Extract<Step, { action: "assertResponse" }>, expected: unknown = s.expected) => JSON.stringify([s.check, s.path, expected, s.expression, s.name, s.schema]);
+    const left = asserts(proposed);
+    for (const s of asserts(original.steps)) {
+        if (!s.source) continue;
+        // The same check, or its value written the way the application writes it (a time with milliseconds, 5 for "5"): the same expectation.
+        const at = left.findIndex((p) => keyOf(p) === keyOf(s) || (keyOf(p, null) === keyOf(s, null) && sameValueAs(s.expected, p.expected)));
+        if (at < 0) return `sourced check ${s.source} was changed (${s.check}${s.path ? ` ${s.path}` : ""} ${JSON.stringify(s.expected ?? s.expression ?? s.name ?? null)})`;
+        left.splice(at, 1);
+    }
     if (original.type === "security" || original.tags.includes("auth")) {
         const statuses = (steps: Step[]) =>
             asserts(steps)

@@ -247,16 +247,23 @@ export function addEnvironmentExecution(db: Db, v: EnvironmentExecutionInput): s
     return id;
 }
 
-/** True when the newest record for this test and environment is already the same "skipped" explanation (no pile of identical rows). */
-export function isRepeatedEnvironmentSkip(db: Db, testId: string, environment: string, reason: string): boolean {
-    const last = db.get<Row>(`SELECT status, error FROM test_executions WHERE test_case_id = ? AND environment = ? ORDER BY started_at DESC, ${db.dialect.insertionOrder()} DESC LIMIT 1`, testId, environment);
-    return last?.status === "skipped" && last.error === reason;
+/**
+ * True when the newest record for this test and environment is already the same "skipped" explanation (no pile of identical rows). That
+ * record then becomes this run's (`jobId`), so `ai-test run --env` reads the skip as this run's, not an older run's (pipelines-1).
+ */
+export function isRepeatedEnvironmentSkip(db: Db, testId: string, environment: string, reason: string, jobId: string): boolean {
+    const last = db.get<Row>(`SELECT id, status, error FROM test_executions WHERE test_case_id = ? AND environment = ? ORDER BY started_at DESC, ${db.dialect.insertionOrder()} DESC LIMIT 1`, testId, environment);
+    if (last?.status !== "skipped" || last.error !== reason) return false;
+    db.run("UPDATE test_executions SET job_id = ? WHERE id = ?", jobId, last.id);
+    return true;
 }
 
 export interface EnvironmentEntry {
     status: EnvStatus;
     reason?: string;
     executionId: string;
+    /** The run that recorded it (what `ai-test run --env` reads to tell this run's results from older ones). */
+    jobId: string | null;
     ranAt: string;
     durationMs: number | null;
     failedStep?: { index: number; title: string };
@@ -269,6 +276,7 @@ const entryOf = (db: Db, e: Row): EnvironmentEntry => {
         status: e.status,
         ...(e.error ? { reason: e.error } : {}),
         executionId: e.id,
+        jobId: e.job_id ?? null,
         ranAt: e.started_at,
         durationMs: e.duration_ms,
         ...(failed ? { failedStep: { index: failed.idx, title: failed.title } } : {}),

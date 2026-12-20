@@ -6,3 +6,6 @@ export class UsageError extends Error {}
 
 /** The run could not be carried out (server unreachable, job failed, nothing to run...). Exit code 2. */
 export class InfraError extends Error {}
+
+/** The platform could not be reached (network error). Exit code 2, like any InfraError; a poll waits and asks again first. */
+export class UnreachableError extends InfraError {}

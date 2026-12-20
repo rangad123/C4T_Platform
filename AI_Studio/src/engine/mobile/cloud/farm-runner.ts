@@ -15,6 +15,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { mapLimit } from "../../context.js";
 import { scrollPlan } from "../device/actions.js";
+import { sleep } from "../device/session.js";
 import type { MobileTarget } from "../target.js";
 import type { ScriptInput, ScriptRun, StepResult } from "../../validation/runner.js";
 import { authHeader, capabilitiesFor, connectionProblem, endpointsFor, PROVIDERS, scrubSecrets, sessionLink, statusRequest, uploadRequest, type ProviderEndpoints } from "./providers.js";
@@ -275,18 +276,6 @@ export const KEYCODES: Record<string, number> = { Enter: 66, Tab: 61, Backspace:
 
 const OPPOSITE = { up: "down", down: "up", left: "right", right: "left" } as const;
 
-const sleep = (ms: number, signal?: AbortSignal) =>
-    new Promise<void>((resolve) => {
-        if (signal?.aborted) return resolve();
-        const t = setTimeout(done, ms);
-        function done() {
-            clearTimeout(t);
-            signal?.removeEventListener("abort", done);
-            resolve();
-        }
-        signal?.addEventListener("abort", done, { once: true });
-    });
-
 export class StepRunner {
     constructor(
         private readonly s: WdSession,
@@ -330,13 +319,13 @@ export class StepRunner {
         const q = (using: Strategy, value: string) => this.s.findAll(using, value);
         switch (l.by) {
             case "text":
-                return q("xpath", `//*[@text=${xpathLiteral(evaluate(l.value, ctx))}]`);
+                return q("xpath", l.exact ? `//*[@text=${xpathLiteral(evaluate(l.value, ctx))}]` : `//*[contains(@text, ${xpathLiteral(evaluate(l.value, ctx))})]`);
             case "label":
                 return q("accessibility id", evaluate(l.value, ctx));
             case "testId":
                 return q("id", evaluate(l.value, ctx));
             case "placeholder":
-                return q("xpath", `//*[@hint=${xpathLiteral(evaluate(l.value, ctx))}]`);
+                return q("xpath", l.exact ? `//*[@hint=${xpathLiteral(evaluate(l.value, ctx))}]` : `//*[contains(@hint, ${xpathLiteral(evaluate(l.value, ctx))})]`);
             case "role": {
                 const all = await q("class name", ROLE_CLASS[l.role.toLowerCase()] ?? l.role);
                 if (!l.name) return all;

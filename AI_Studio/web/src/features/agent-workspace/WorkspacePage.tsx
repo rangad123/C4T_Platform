@@ -20,7 +20,7 @@ import { failedWhy, statusWords, type WorkspaceAgent, type WorkspaceAnswer } fro
 import "./workspace.css";
 
 /**
- * The landing of a project with the Agent Workspace (SPEC §1, owner decision D2): one card per chosen agent (what it does, its status,
+ * The landing of a project with the Agent Workspace (SPEC §1, D2): one card per chosen agent (what it does, its status,
  * its outcome in one line, Run and Open) and the handoffs between agents. Nothing moves between agents by itself (D4).
  */
 export function Workspace({ id, p, needsSecrets }: { id: string; p: ProjectDetail; needsSecrets: Array<{ label: string }> }) {

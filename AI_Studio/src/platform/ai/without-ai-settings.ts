@@ -12,25 +12,17 @@ import { z } from "zod";
 import type { Config } from "../../config.js";
 import { envSwitch, EVENT_PAGES_REUSED, EVENT_REPAIRED_WITHOUT_AI, SAVING_ENV, setWithoutAiSource, withoutAiSetting, type SavingSource, type WithoutAiSaving } from "../../engine/llm/without-ai.js";
 import type { Db } from "../db/db.js";
-import { SettingsCache } from "./settings-cache.js";
+import { saveSwitch, savedSwitch, SettingsCache } from "./settings-cache.js";
 import { HttpError } from "../http/http-error.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const KEYS: Record<WithoutAiSaving, string> = { deterministicRepair: "llm_deterministic_repair", explorationReuse: "llm_exploration_reuse" };
 const SAVINGS: WithoutAiSaving[] = ["deterministicRepair", "explorationReuse"];
 
-export function savedWithoutAi(db: Db, s: WithoutAiSaving): boolean | undefined {
-    try {
-        const row = db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", KEYS[s]);
-        return row?.value === "on" ? true : row?.value === "off" ? false : undefined;
-    } catch {
-        return undefined;
-    }
-}
+export const savedWithoutAi = (db: Db, s: WithoutAiSaving): boolean | undefined => savedSwitch(db, KEYS[s]);
 
 export function saveWithoutAi(db: Db, s: WithoutAiSaving, enabled: boolean | null): void {
-    if (enabled === null) db.run("DELETE FROM ai_settings WHERE key = ?", KEYS[s]);
-    else db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", KEYS[s], enabled ? "on" : "off");
+    saveSwitch(db, KEYS[s], enabled);
     void caches?.[s].refresh();
 }
 
@@ -61,7 +53,7 @@ export function withoutAiView(config: Config): Record<WithoutAiSaving, SwitchVie
     return { deterministicRepair: one("deterministicRepair"), explorationReuse: one("explorationReuse") };
 }
 
-const Choice = z.boolean({ error: "Each switch is true, false or null" }).nullable().optional();
+const Choice = z.boolean().nullable().optional();
 const Body = z.object({ deterministicRepair: Choice, explorationReuse: Choice }).strict();
 
 export function registerWithoutAiRoutes(ctx: RouteCtx): void {

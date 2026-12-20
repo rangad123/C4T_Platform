@@ -10,14 +10,13 @@ import { renderScript } from "../generators/index.js";
 import { runIosScripts } from "../mobile/ios-runner.js";
 import type { TestKind, TestSpec } from "../spec/schema.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { infrastructureRuns } from "./plugin.js";
 import type { AdapterDescription, AdapterTraits, ExecutionBatch, ExecutionEnv, ExecutionOptions, FrameworkAdapter, GeneratedScript, RenderContext, RunnerNeeds } from "./types.js";
 
 export interface IosAdapterDeps {
     /** Replace the runner (tests). */
     run?: typeof runIosScripts;
 }
-
-const refusal = (testId: string, message: string): ScriptRun => ({ testId, status: "error", durationMs: 0, error: message, failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
 
 export class IosAdapter implements FrameworkAdapter {
     readonly id = "taqwright-ios";
@@ -37,8 +36,10 @@ export class IosAdapter implements FrameworkAdapter {
 
     async execute(batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
         if (opts.signal?.aborted) throw new Error("Job cancelled");
-        if (!env.ios) return batch.scripts.map((s) => refusal(s.testId, "No iOS simulator is set up for this run."));
-        return (this.deps.run ?? runIosScripts)(batch.scratchDir, batch.scripts, env.ios, { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), signal: opts.signal, ...(opts.testTimeoutMs !== undefined ? { testTimeoutMs: opts.testTimeoutMs } : {}) });
+        if (!env.ios) return infrastructureRuns(batch.scripts, "No iOS simulator is set up for this run.");
+        // The project's test account, as Android gets it (builtin.ts runTaqwright).
+        const ios = env.run?.credentials ? { ...env.ios, credentials: { username: env.run.credentials.username, password: env.run.credentials.password } } : env.ios;
+        return (this.deps.run ?? runIosScripts)(batch.scratchDir, batch.scripts, ios, { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), signal: opts.signal, ...(opts.testTimeoutMs !== undefined ? { testTimeoutMs: opts.testTimeoutMs } : {}) });
     }
 
     describe(): AdapterDescription {

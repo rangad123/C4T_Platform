@@ -49,7 +49,7 @@ export const MAX_PUSH_BYTES = 1_000_000;
 export type RecorderChoice = { kind: "platform" } | { kind: "agent"; agent: AgentRecord };
 
 /**
- * A machine a recording, a live session or a phone session may be opened on: the caller's own runner (round 45: the only runner there is),
+ * A machine a recording, a live session or a phone session may be opened on: the caller's own runner (the only runner there is),
  * while the caller may still run the project's tests. Another person's computer is never in the list: it hosts sessions for its owner only.
  */
 export type SessionHost = AgentRecord & { online: boolean; activeTasks?: number; personal?: boolean; ownerId?: string | null; allowRealPhone?: boolean };

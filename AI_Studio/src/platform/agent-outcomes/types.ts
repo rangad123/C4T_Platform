@@ -25,3 +25,6 @@ export interface AgentOutcomeModule<T = unknown> {
     /** The Workspace card's one line ("5 pages, 12 test cases"), or null while there is nothing to say. */
     headline(outcome: T): string | null;
 }
+
+/** "1 page", "3 pages". */
+export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

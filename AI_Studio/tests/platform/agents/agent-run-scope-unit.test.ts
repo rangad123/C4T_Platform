@@ -19,7 +19,7 @@ import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../../../src/platform/repo
 import { missingInputs } from "../../../src/platform/testing-agents/inputs-routes.js";
 import { agentRunOptions, type AgentId } from "../../../src/platform/testing-agents/agents.js";
 import { keylessRun } from "../../../web/src/features/aiconfig/aiconfig.js";
-import { runsWithoutAi } from "../../../src/platform/testing-agents/rule-based.js";
+import { ruleBasedRun, runsWithoutAi } from "../../../src/platform/testing-agents/rule-based.js";
 
 const o: JobOptions = { ...DEFAULT_JOB_OPTIONS };
 const run = (agentId: AgentId, asked: { targets?: Array<"web" | "api" | "mobile"> } = {}) => agentRunOptions(agentId, { ...o, ...(asked.targets ? { targets: asked.targets } : {}) }, asked);
@@ -90,6 +90,12 @@ describe("the other agents' runs do their own work only", () => {
         expect(objectivesOf(project, false)).toEqual({ objectives: true });
     });
 
+    it("a plan-only run explores by objectives only as Test Case Generation's (decision 28): onboarding's plan first creates nothing", () => {
+        const project = { testingModes: ["agent"] };
+        expect(objectivesOf(project, true, { planOnly: true })).toEqual({});
+        expect(objectivesOf(project, true, { agentId: "test-generation", planOnly: true })).toEqual({ objectives: true, dataOperators: true });
+    });
+
     it("a check agent's progress has no test ideas stage (Test Case Generation's work); a plan and a run without an agent keep theirs", () => {
         for (const agentId of Object.keys(OWN)) expect(treePhases({ agentId }), agentId).toEqual(["discovery", "understanding", "generation", "validation"]);
         expect(treePhases({ agentId: "test-generation", planOnly: true })).toEqual(["discovery", "understanding", "planning"]);
@@ -106,8 +112,19 @@ describe("a run started on the Explore page without a usable AI key (audit web-u
         }
     });
 
-    it("the UX, API and Test Case Generation agents need the key; only an unnamed exploration explores the API alone", () => {
-        expect(keylessRun("ux", false)).toBe("needs-key");
+    it("the UX agent without AI screen review runs as it is too (bench-practice-11); with the review asked for it needs the key", () => {
+        expect(keylessRun("ux", false)).toBe("as-is");
+        expect(keylessRun("ux", false, false)).toBe("as-is");
+        expect(keylessRun("ux", false, true)).toBe("needs-key");
+        expect(runsWithoutAi("ux", run("ux").targets)).toBe(true);
+        expect(runsWithoutAi("ux", ["web"], true)).toBe(false);
+        // Its run reads no page with AI then, so a failed or missing AI does not fail it (job-runner.ts aiReadingOptional).
+        expect(ruleBasedRun("ux", undefined)).toBe(true);
+        expect(ruleBasedRun("ux", true)).toBe(false);
+        for (const agentId of ["api", "test-generation", null]) expect(ruleBasedRun(agentId, false), String(agentId)).toBe(false);
+    });
+
+    it("the API and Test Case Generation agents need the key; only an unnamed exploration explores the API alone", () => {
         expect(keylessRun("api", false)).toBe("needs-key");
         expect(keylessRun("test-generation", true)).toBe("needs-key");
         expect(keylessRun(null, true)).toBe("needs-key");
@@ -120,7 +137,7 @@ describe("a run started on the Explore page without a usable AI key (audit web-u
         expect(runsWithoutAi(undefined, ["api"])).toBe(true);
         expect(runsWithoutAi(undefined, ["web", "api"])).toBe(false);
         expect(runsWithoutAi(undefined, undefined)).toBe(false);
-        for (const agentId of ["ux", "api", "test-generation"]) expect(runsWithoutAi(agentId, ["api"]), agentId).toBe(false);
+        for (const agentId of ["api", "test-generation"]) expect(runsWithoutAi(agentId, ["api"]), agentId).toBe(false);
         expect(runsWithoutAi("accessibility", ["web", "mobile"])).toBe(false);
         expect(runsWithoutAi(undefined, ["api", "mobile"])).toBe(false);
     });

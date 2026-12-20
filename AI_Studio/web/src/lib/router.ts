@@ -39,14 +39,14 @@ export const go = (href: string) => {
 
 /**
  * The sections of the project places that hold several (the first of each is what the bare place shows). The places follow the
- * testing lifecycle (round 37 order): Dashboard, Requirements, Test cases,
+ * testing lifecycle: Dashboard, Requirements, Test cases,
  * Test scripts, Test suites, Agent runs, Runs, Settings. The older places (Library, Release, Setup) are gone; their sections live on in these.
  */
-/** Test cases is one list (round 38); its "sections" are the type filters, so the old `?section=automated|manual` links still filter it. */
+/** Test cases is one list; its "sections" are the type filters, so the old `?section=automated|manual` links still filter it. */
 export const CASES_SECTIONS = ["all", "automated", "manual"] as const;
 export const SCRIPTS_SECTIONS = ["scripts", "review", "steps", "elements", "helpers", "library"] as const;
 export const RUNS_SECTIONS = ["runs", "schedules", "deploys", "trends", "releases", "compliance"] as const;
-// Runners are not a project setting: each person sets up their own runner once in Settings (round 45).
+// Runners are not a project setting: each person sets up their own runner once in Settings.
 export const SETTINGS_SECTIONS = ["general", "members", "signin", "environments", "data", "connections", "mobile"] as const;
 /** Settings tabs that became a part of another tab: their links open that tab at the part (`#…/settings?section=signin#accounts`). */
 export const SETTINGS_MOVED = { accounts: "signin", frameworks: "general", storage: "general", alerts: "connections", issues: "connections" } as const;
@@ -97,7 +97,7 @@ export const routes = {
     /** Create a project: details, platforms and testing modes (US-010). Exploring with AI is a step from the new project's dashboard. */
     createProject: "#/create",
     project: (id: string) => `#/projects/${id}`,
-    /** The runnable tests: the Test scripts list (round 38; the Test cases place holds the written cases, `cases`). No query, so `?status=` etc. can follow. */
+    /** The runnable tests: the Test scripts list (the Test cases place holds the written cases, `cases`). No query, so `?status=` etc. can follow. */
     tests: (id: string) => `#/projects/${id}/scripts`,
     /** The Test scripts list with one way of making a script already open: described in words, or step by step. */
     newTest: (id: string, how: "describe" | "build") => `#/projects/${id}/scripts?start=${how}`,
@@ -180,14 +180,14 @@ export const routes = {
     /** The global places. `home` stays the project list. */
     dashboard: "#/dashboard",
     develop: "#/develop",
-    /** The person's runner: the "Your runner" section of Settings (round 45 removed the Runners pages; old links land here). */
+    /** The person's runner: the "Your runner" section of Settings (old Runners links land here). */
     yourRunner: RUNNER_SETTINGS,
     aiKeys: AI_KEY_SETTINGS,
     /** Integrations: every system the projects connect to, set up once for an organisation, and which projects use each. */
     integrations: "#/integrations",
-    /** An old link (the Folders place of round 34): it lands on Reusable libraries (lib/aliases.ts). */
+    /** An old link (the old Folders place): it lands on Reusable libraries (lib/aliases.ts). */
     folders: "#/folders",
-    /** Reusable libraries of an organisation (round 37); `?org=&folder=&item=` (features/libraries/LibrariesPage.tsx, libraryHref). */
+    /** Reusable libraries of an organisation; `?org=&folder=&item=` (features/libraries/LibrariesPage.tsx, libraryHref). */
     libraries: "#/libraries",
     /** Grouping projects into folders, opened from the Projects page (it was the Folders place). */
     projectFolders: "#/project-folders",

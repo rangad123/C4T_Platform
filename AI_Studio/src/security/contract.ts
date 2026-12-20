@@ -31,7 +31,7 @@ export interface SecurityApplication {
     createdAt: string;
     updatedAt: string;
     /**
-     * Round 20 (SIGN), additive. The saved sign-in the assessment loads ("main" = the project's own, or a test account's name), or null to
+     * Additive. The saved sign-in the assessment loads ("main" = the project's own, or a test account's name), or null to
      * visit as an anonymous visitor. The assessment never types a password or submits a sign-in form. Part of the scope fingerprint.
      */
     signInAccount?: string | null;

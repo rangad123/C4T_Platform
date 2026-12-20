@@ -6,6 +6,7 @@
  * script used (plus the credentials of this run, which only the platform knows for sure), every list is capped, and what does
  * not fit the schema is dropped. Nothing else ever reads the raw attachment.
  */
+import fs from "node:fs";
 import { z } from "zod";
 import { EVIDENCE_MAX_CONSOLE, EVIDENCE_MAX_REQUESTS, EVIDENCE_MAX_TEXT, loadEvidenceRuntime } from "./capture.js";
 import { maskText } from "../../platform/secrets/redact-text.js";
@@ -88,6 +89,8 @@ const EvidenceSchema = z.object({
     console: z.array(z.unknown()).max(5000),
     footprint: FootprintSchema.optional(),
     captcha: z.unknown().optional(),
+    signInForm: z.string().max(260).optional(),
+    savedSignIn: z.literal(true).optional(),
 });
 /** A captcha a person could see when the test failed (auth/captcha.ts CAPTCHA_PROBE_SOURCE). */
 const CaptchaSchema = z.object({
@@ -113,6 +116,10 @@ export interface Evidence {
     footprint?: EvidenceFootprint;
     /** A failed run: the captcha widget a person could see on the page when it failed. */
     captcha?: z.infer<typeof CaptchaSchema>;
+    /** A failed run: the page's path when it showed a password field as the test failed. */
+    signInForm?: string;
+    /** The test started from the project's saved sign-in (set by the platform's runner, ../validation/runner.ts). */
+    savedSignIn?: true;
 }
 
 /**
@@ -187,6 +194,8 @@ export function sanitizeEvidence(raw: unknown, secrets: string[] = []): Evidence
     };
     const captcha = CaptchaSchema.safeParse(top.data.captcha);
     if (captcha.success) out.captcha = { ...captcha.data, path: cleanPath(captcha.data.path).split("?")[0]!.slice(0, 200), ...(captcha.data.form ? { form: mask(captcha.data.form, 60) } : {}) };
+    if (top.data.signInForm) out.signInForm = cleanPath(top.data.signInForm).split("?")[0]!.slice(0, 200);
+    if (top.data.savedSignIn) out.savedSignIn = true;
     if (top.data.footprint) {
         const fp = top.data.footprint;
         // An entry that does not fit the schema or the caps is left out, and then the footprint is no longer the whole story.
@@ -241,6 +250,44 @@ export function parseEvidence(text: string, secrets: string[] = []): Evidence | 
     if (text.length > 4_000_000) return undefined;
     try {
         return sanitizeEvidence(JSON.parse(text) as unknown, secrets);
+    } catch {
+        return undefined;
+    }
+}
+
+/** Requests of these kinds are the application's work (a page, a form sent, a call), not files the page loads. */
+const WORK_TYPES = new Set(["document", "fetch", "xhr"]);
+
+/**
+ * The requests a run's failing step (1-based) made, from its evidence: the step's own, else those of the nearest earlier step that made
+ * any (a check after the click it checks). `own`: the page's host (stored without one) or the project's API host, as `apiHost` names it
+ * (host and port): the API an app's pages call is the application too.
+ */
+export function stepRequests(ev: Pick<Evidence, "requests"> | undefined, failedStep: number | undefined, apiHost?: string): Array<{ method: string; path: string; status: number | null; own: boolean }> {
+    if (!ev || failedStep === undefined) return [];
+    const work = ev.requests.filter((r) => WORK_TYPES.has(r.type) && r.step <= failedStep);
+    const step = work.reduce((m, r) => Math.max(m, r.step), -1);
+    return work
+        .filter((r) => r.step === step)
+        .slice(-20)
+        .map((r) => ({ method: r.method, path: r.path, status: r.status !== undefined && r.status <= 599 ? r.status : null, own: !r.host || r.host === apiHost }));
+}
+
+/** The failing step's requests of a run whose evidence file is still on this machine (validation/runner.ts storeEvidence); none without it. */
+export function runStepRequests(run: { artifacts: ReadonlyArray<{ kind: string; path: string }>; failedStepIndex: number }, apiHost?: string): ReturnType<typeof stepRequests> {
+    const file = run.artifacts.find((a) => a.kind === "evidence")?.path;
+    if (!file || run.failedStepIndex < 0) return [];
+    try {
+        return stepRequests(parseEvidence(fs.readFileSync(file, "utf8")), run.failedStepIndex + 1, apiHost);
+    } catch {
+        return [];
+    }
+}
+
+/** The host (and port) of an address, as the evidence stores a request's host; undefined when it is not one. */
+export function hostOf(url: string | undefined): string | undefined {
+    try {
+        return url ? new URL(url).host : undefined;
     } catch {
         return undefined;
     }

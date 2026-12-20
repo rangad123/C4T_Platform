@@ -5,7 +5,7 @@ import { useEmbedded } from "../lib/embedded";
 import { SeeHow } from "../features/guide/SeeHow";
 import { GLOSSARY, SEVERITY, VALIDATION, jobLabel, type FriendlyError, type GlossaryWord, type Tone } from "../lib/labels";
 import { RIBBON_TICK, SEVERITY_HELP, TEST_STATUS, jobHelp } from "../lib/help";
-import { HelpTip, Tooltip, keyEntries, type KeyEntry, type Placement } from "./Tooltip";
+import { HelpTip, Tooltip, keyEntries, type KeyEntry } from "./Tooltip";
 
 /* One icon per concept, used everywhere. */
 const TONE_ICON: Record<Tone, LucideIcon> = { success: CircleCheck, warning: TriangleAlert, danger: CircleX, info: Info, neutral: CircleAlert };
@@ -24,7 +24,6 @@ interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
     iconOnly?: boolean;
     /** What pressing it does (the outcome), shown as a tooltip. An `iconOnly` button shows its aria-label anyway, `tip` under it. */
     tip?: ReactNode;
-    tipPlacement?: Placement;
 }
 const cls = (variant: Variant, size: string, iconOnly?: boolean) =>
     ["btn", variant === "primary" && "btn-primary", variant === "ghost" && "btn-ghost", variant === "link" && "btn-link", variant === "danger" && "btn-danger", size === "lg" && "btn-lg", size === "sm" && "btn-sm", iconOnly && "btn-icon"].filter(Boolean).join(" ");
@@ -44,7 +43,7 @@ function nameAndTip(name: string | undefined, tip: ReactNode): ReactNode {
 /** Whether a tip has something to show (Tooltip renders nothing for these). */
 const hasTip = (tip: ReactNode) => !(tip === null || tip === undefined || tip === false || (typeof tip === "string" && tip.trim() === ""));
 
-export function Button({ variant = "secondary", size = "md", icon: Icon, loading, iconOnly, children, disabled, className, tip, tipPlacement, onClick, ...rest }: BtnProps) {
+export function Button({ variant = "secondary", size = "md", icon: Icon, loading, iconOnly, children, disabled, className, tip, onClick, ...rest }: BtnProps) {
     const off = Boolean(disabled || loading);
     // A disabled button with a tip usually says why it is disabled ("Save or discard your changes first"). The `disabled` attribute
     // would take it out of the tab order, so the keyboard could never reach that reason: such a button is aria-disabled instead. It
@@ -73,7 +72,7 @@ export function Button({ variant = "secondary", size = "md", icon: Icon, loading
     const name = iconOnly && !off ? (rest["aria-label"] as string | undefined) : undefined;
     const content = nameAndTip(name, tip);
     return (
-        <Tooltip content={content} placement={tipPlacement}>
+        <Tooltip content={content}>
             {btn}
         </Tooltip>
     );

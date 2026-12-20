@@ -1,7 +1,7 @@
 /**
- * The Mac download as one file (round 55): `ai-testing-runner-mac.pkg`, a flat installer package the person double-clicks. Installer
+ * The Mac download as one file: `ai-testing-runner-mac.pkg`, a flat installer package the person double-clicks. Installer
  * opens it, installs for this user only (no administrator password) and runs its postinstall, which sets up the runner exactly as opening
- * the app did (round 50): runner-setup.sh --silent with the kit, so the same install folder (~/Library/Application Support/AITestingRunner),
+ * the app does: runner-setup.sh --silent with the kit, so the same install folder (~/Library/Application Support/AITestingRunner),
  * the same LaunchAgent (sign-in start), the same takeover of a running runner and the one-time code used once. The app is also put in
  * ~/Applications, without any kit or code, so "open the app again" (status, Uninstall) keeps working.
  *

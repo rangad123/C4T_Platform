@@ -145,7 +145,7 @@ interface Verdict {
 function verdicts(db: Db, job: JobRow, tests: TestRow[]): Map<string, Verdict> {
     const mode = job.options.mode ?? "generate";
     const rows = db.all<Row>(
-        "SELECT id, test_case_id, attempt, status, duration_ms, error, started_at, variant, environment FROM test_executions WHERE job_id = ? ORDER BY test_case_id, COALESCE(finished_at, started_at), attempt",
+        "SELECT id, test_case_id, script_id, attempt, status, duration_ms, error, started_at, variant, environment FROM test_executions WHERE job_id = ? ORDER BY test_case_id, COALESCE(finished_at, started_at), attempt",
         job.id,
     );
     const byTest = new Map<string, Row[]>();
@@ -185,7 +185,8 @@ function verdicts(db: Db, job: JobRow, tests: TestRow[]): Map<string, Verdict> {
         const last = ran.at(-1);
         if (!last) continue;
         if (last.status === "passed") {
-            out.set(t.id, { state: "passed", executionId: String(last.id), durationMs: last.duration_ms ?? undefined, ...(ran.some((r) => r.status !== "passed") ? { flaky: true } : {}) });
+            // Unreliable as the trends count it (quality/trends.ts): a failure of the same script; a pass after a repair is not.
+            out.set(t.id, { state: "passed", executionId: String(last.id), durationMs: last.duration_ms ?? undefined, ...(ran.some((r) => r.status !== "passed" && r.script_id === last.script_id) ? { flaky: true } : {}) });
             continue;
         }
         // A failure is a finding when the test says so now and this run is the newest run of the test; an older run keeps what it recorded.
@@ -287,6 +288,24 @@ function heldBackTests(repo: Repo, job: JobRow): HeldBackTest[] {
         if (t && t.projectId === job.projectId) out.push({ id: t.id, testId: t.testKey, title: t.title, version: reviews.latest(t.id)?.version ?? null, ...(r.outcome === "changed" ? { reason: DEPENDENCY_CHANGED } : {}) });
     }
     return out.sort((a, b) => a.testId.localeCompare(b.testId, undefined, { numeric: true }));
+}
+
+/**
+ * The tests a run was given and did not run (held back for approval, or not run for another reason), each with why. `held`: held because
+ * a shared part it uses changed after approval, which fails a pipeline's gate; a first draft waiting does not.
+ */
+export function leftOutTests(repo: Repo, job: JobRow): Array<{ id: string; testId: string; title: string; why: string; held: boolean }> {
+    const ran = new Set(repo.db.all<Row>("SELECT DISTINCT test_case_id FROM test_executions WHERE job_id = ? AND status != 'skipped'", job.id).map((r) => String(r.test_case_id)));
+    const tests = [...new Set(job.options.testIds ?? [])]
+        .filter((id) => !ran.has(id))
+        .map((id) => repo.getTest(id))
+        .filter((t): t is TestRow => t !== undefined && t.projectId === job.projectId);
+    const heldBack = new Map(heldBackTests(repo, job).map((t) => [t.id, t]));
+    const why = notRunReasons(repo.db, job, tests);
+    return tests.map((t) => {
+        const h = heldBack.get(t.id);
+        return { id: t.id, testId: t.testKey, title: t.title, why: h ? (h.reason ?? HELD_BACK_REASON) : (why.get(t.id) ?? "It did not run."), held: Boolean(h?.reason) };
+    });
 }
 
 export function buildRunDetail(repo: Repo, job: JobRow): RunDetail {

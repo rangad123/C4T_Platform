@@ -32,7 +32,10 @@ const PRODUCTS = [
 ];
 
 /** The shop: one cart per account (a sign-up starts a new one). `defect` switches a bench seed's behaviour on. */
-function shop(defect?: "BS-02" | "BS-11", o: { listNeedsSignIn?: boolean } = {}) {
+/** `products` and `freeFrom` (null: shipping is never free) stand in for a shop whose amounts are whole money, not cents. */
+function shop(defect?: "BS-02" | "BS-11", o: { listNeedsSignIn?: boolean; products?: typeof PRODUCTS; freeFrom?: number | null } = {}) {
+    const products = o.products ?? PRODUCTS;
+    const freeFrom = o.freeFrom === undefined ? 5000 : o.freeFrom;
     let requests = 0;
     const credentials: boolean[] = [];
     const env: ProbeEnv & { requests: () => number; credentials: boolean[] } = {
@@ -51,18 +54,18 @@ function shop(defect?: "BS-02" | "BS-11", o: { listNeedsSignIn?: boolean } = {})
                     if (path === "/api/register") return (signedIn = true), { status: 201, json: {} };
                     // The fresh account's own email and password would sign in; the probe never knows them, so any other body is refused.
                     if (path === "/api/login") return { status: 401, json: { error: "Email or password is wrong." } };
-                    if (path === "/api/products") return o.listNeedsSignIn && !signedIn ? { status: 401, json: { error: "Sign in first." } } : { status: 200, json: { products: PRODUCTS } };
+                    if (path === "/api/products") return o.listNeedsSignIn && !signedIn ? { status: 401, json: { error: "Sign in first." } } : { status: 200, json: { products } };
                     if (method === "POST" && path === "/api/cart/items") {
-                        const p = PRODUCTS.find((x) => x.id === b.productId);
+                        const p = products.find((x) => x.id === b.productId);
                         const q = Number(b.quantity ?? 1);
                         if (!p) return { status: 404, json: {} };
                         const line = lines.find((l) => l.productId === p.id);
                         if ((line?.quantity ?? 0) + q > 10) return { status: 400, json: { error: "too many" } };
                         if (line) line.quantity += q;
                         else lines = [...lines, { productId: p.id, quantity: q }];
-                        const priced = lines.map((l) => ({ unitPrice: PRODUCTS.find((x) => x.id === l.productId)!.price, lineTotal: PRODUCTS.find((x) => x.id === l.productId)!.price * l.quantity }));
+                        const priced = lines.map((l) => ({ unitPrice: products.find((x) => x.id === l.productId)!.price, lineTotal: products.find((x) => x.id === l.productId)!.price * l.quantity }));
                         const subtotal = priced.reduce((s, l, i) => s + (defect === "BS-02" && i === priced.length - 1 && priced.length > 1 ? l.unitPrice : l.lineTotal), 0);
-                        const free = defect === "BS-11" ? subtotal > 5000 : subtotal >= 5000;
+                        const free = freeFrom !== null && (defect === "BS-11" ? subtotal > freeFrom : subtotal >= freeFrom);
                         return { status: 201, json: { lines: priced, subtotal, discount: 0, shipping: free ? 0 : 500 } };
                     }
                     return { status: 404, json: {} };
@@ -135,6 +138,22 @@ describe("invariant probe", () => {
         expect(clean.held).toBeGreaterThan(0);
         expect(TestSpecSchema.parse({ ...clean.spec, testId: "API-002" }).testData.probeSeed).toBe("3");
         expect((await probeInvariant(SUM, shop(), { seed: 3 })).outcome).toBe("held");
+    });
+
+    // oracles-3: a rule `A implies B` is judged only on writes after which A was true; a stated $50.00 read as cents that no cart can reach is read as 50.
+    it("never reports a conditional rule as held when no write reached its condition, and reads a stated amount in the shop's units", async () => {
+        const whole = [{ id: "p1", price: 12 }, { id: "p2", price: 34 }, { id: "p3", price: 5 }];
+        const stated = { ...FREE, expression: "(subtotal - discount >= 50 * 100) implies shipping == 0" };
+        const neverFree = await probeInvariant(stated, shop(undefined, { products: whole, freeFrom: null }), { seed: 3 });
+        expect(neverFree).toMatchObject({ outcome: "failed", message: expect.stringMatching(/subtotal - discount >= 50\) implies shipping == 0/) });
+        expect((await probeInvariant(stated, shop(undefined, { products: whole, freeFrom: 50 }), { seed: 3 })).outcome).toBe("held");
+        // An amount the model wrote stays as written; with no cart reaching it, nothing was judged.
+        const unreached = await probeInvariant(FREE, shop(undefined, { products: whole, freeFrom: null }), { seed: 3 });
+        expect(unreached).toMatchObject({ outcome: "skipped", reason: "no write reached its condition: (subtotal - discount >= 5000)" });
+        expect(unreached.spec).toBeUndefined();
+        // On the cents shop the stated amount stays 5000 and is aimed at.
+        expect(expressionConstants(stated.expression)).toEqual([5000]);
+        expect((await probeInvariant(stated, shop("BS-11"), { seed: 3 })).outcome).toBe("failed");
     });
 
     it("on a fresh account only its session is sent: no run token at probe time, and auth none in the saved test", async () => {

@@ -20,7 +20,8 @@ export type ScheduleSection = "schedules" | "deploys" | "trends";
 export function ProjectSchedule({ id, section, agentId, workspace }: { id: string; section: ScheduleSection; /** Show one testing agent's schedules only. */ agentId?: string | null; /** An Agent Workspace project: no run sequences or release gate (W3 review M4). */ workspace?: boolean }) {
     // A link from a run-sequence message names one run to show.
     const focusRunId = useRoute().query.get("run") ?? undefined;
-    const jobs = useFetch<Job[]>(`/projects/${id}/jobs`, (d) => (d?.some((j) => isActive(j.status)) ? 2500 : null));
+    // Only whether a run is going: the runs not finished yet, not the project's whole history.
+    const jobs = useFetch<Job[]>(`/projects/${id}/jobs?active=1`, (d) => (d?.some((j) => isActive(j.status)) ? 2500 : null));
     const running = !!jobs.data?.some((j) => isActive(j.status));
     const [reloadKey, setReloadKey] = useState(0);
     const bump = () => setReloadKey((k) => k + 1);

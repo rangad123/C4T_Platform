@@ -1,6 +1,6 @@
 // Reads the Mac download (ai-testing-runner-mac.pkg, src/platform/runner-kit/mac-pkg.ts) without Apple's tools, checking every checksum:
 // the xar header and its TOC, each file in the heap, the gzip of Scripts and the odc cpio inside it. Used by the tests and by the smoke
-// check (scripts/smoke-runner.mjs) to put the app with its kit inside it where a person would have it, as the round 50 zip did.
+// check (scripts/smoke-runner.mjs) to put the app with its kit inside it where a person would have it.
 //   node scripts/mac-pkg-read.mjs <file.pkg>        lists what it holds
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -101,7 +101,7 @@ export function readMacPkg(buf) {
 }
 
 /**
- * Puts what the package installs where a person had it in round 50: `dest/AI Testing Runner.app` with the kit (and this download's
+ * Puts what the package installs where a person would have it: `dest/AI Testing Runner.app` with the kit (and this download's
  * runner.json and runner.enroll) inside it under Contents/Resources/kit. Returns that kit folder. Unzips with ditto or unzip (modes kept).
  */
 export function expandMacPkg(file, dest) {

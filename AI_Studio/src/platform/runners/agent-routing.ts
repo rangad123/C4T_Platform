@@ -1,10 +1,9 @@
 /**
  * Runner agents, the pure parts (no database, no network): which requests belong to the agent protocol, what an agent
- * must have to run a framework, how a run's environment crosses the wire, and the small safety helpers (path anchoring,
- * secret scrubbing, rate limiting). Everything here is unit-tested without a server.
+ * must have to run a framework, how a run's environment crosses the wire, and the small safety helpers
+ * (secret scrubbing, rate limiting). Everything here is unit-tested without a server.
  */
-import path from "node:path";
-import { AGENT_TOKEN_PREFIX, SafeName, SUPPORTED_PROTOCOLS, WireRunEnv, type Capabilities, type LiveEvent, type TaskPhase } from "../../agent-protocol/schema.js";
+import { AGENT_TOKEN_PREFIX, SUPPORTED_PROTOCOLS, WireRunEnv, type Capabilities, type LiveEvent, type TaskPhase } from "../../agent-protocol/schema.js";
 import { secretVariants } from "../../agent-protocol/secret-variants.js";
 import type { RunEnv } from "../../engine/validation/runner.js";
 import type { RunnerNeeds } from "../../engine/frameworks/types.js";
@@ -48,7 +47,7 @@ const ROUTES: Array<{ method: string; kind: AgentRoute["kind"]; re: RegExp }> = 
     { method: "POST", kind: "accept", re: new RegExp(`^/api/agent/tasks/(${ID})/accept$`) },
     { method: "POST", kind: "reject", re: new RegExp(`^/api/agent/tasks/(${ID})/reject$`) },
     { method: "POST", kind: "events", re: new RegExp(`^/api/agent/tasks/(${ID})/events$`) },
-    // Round 51: an exploration on a runner asks the job's AI and saves what it finds (docs/features/runners/explore-on-runner.md).
+    // An exploration on a runner asks the job's AI and saves what it finds (docs/features/runners/explore-on-runner.md).
     { method: "POST", kind: "explore-llm", re: new RegExp(`^/api/agent/tasks/(${ID})/explore/llm$`) },
     { method: "POST", kind: "explore-sink", re: new RegExp(`^/api/agent/tasks/(${ID})/explore/sink$`) },
     // Watch live: is anyone watching this exploration, and its pictures while someone is (docs/features/exploration/ux-explorer-view.md).
@@ -58,7 +57,7 @@ const ROUTES: Array<{ method: string; kind: AgentRoute["kind"]; re: RegExp }> = 
     { method: "GET", kind: "update-file", re: new RegExp(`^/api/agent/update/files/()(${NAME})$`) },
     // "Check this computer": is this runner's token accepted? Changes nothing (docs/features/runners/runner-check.md).
     { method: "POST", kind: "check", re: /^\/api\/agent\/check$/ },
-    // Round 39: trading a single-use enrollment code for a runner credential (no token yet: the code in the body is checked), and a new credential.
+    // Trading a single-use enrollment code for a runner credential (no token yet: the code in the body is checked), and a new credential.
     { method: "POST", kind: "enroll", re: /^\/api\/agent\/enroll$/ },
     { method: "POST", kind: "rotate", re: /^\/api\/agent\/rotate$/ },
 ];
@@ -169,18 +168,8 @@ export function toWireEnv(env: RunEnv): WireRunEnv {
     if (env.cleanup) w.cleanup = env.cleanup === "platform" ? "agent" : env.cleanup;
     if (env.storageState !== undefined) w.storageState = env.storageState;
     if (env.riskyChecks) w.riskyChecks = env.riskyChecks;
+    if (env.browserLocale) w.browserLocale = { locale: env.browserLocale.locale, timezoneId: env.browserLocale.timezoneId };
     return WireRunEnv.parse(w);
-}
-
-// ── paths ───────────────────────────────────────────────────────────────────
-
-/** A path inside `base` for a file name that came from outside; throws on anything that is not a plain safe name. */
-export function anchoredPath(base: string, name: string): string {
-    if (!SafeName.safeParse(name).success) throw new Error("unsafe file name");
-    const root = path.resolve(base);
-    const full = path.resolve(root, name);
-    if (path.dirname(full) !== root) throw new Error("unsafe file name");
-    return full;
 }
 
 // ── secrets ─────────────────────────────────────────────────────────────────

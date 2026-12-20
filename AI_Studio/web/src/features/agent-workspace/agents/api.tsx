@@ -9,7 +9,7 @@ import { StopRun } from "../../runs/StopDialog";
 import { agentInputsHref, type AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import type { AgentView } from "../registry";
-import type { WorkspaceAgent } from "../workspace";
+import { useAgentRuns, type WorkspaceAgent } from "../workspace";
 import { RunAgentLink } from "../Preflight";
 import { RunStatus } from "../RunStatus";
 import "../../environments/environments.css";
@@ -294,11 +294,8 @@ function ApiProgress({ job, onChanged }: { job: Job; onChanged: () => void }) {
     );
 }
 
-/** This agent's runs, polled while one goes. */
-const useRuns = (projectId: string) => useFetch<Job[]>(`/projects/${projectId}/workspace/${ID}/runs`, (d) => (d?.some((j) => isActive(j.status)) ? 2000 : null));
-
 function Outcome({ projectId }: { projectId: string }) {
-    const runs = useRuns(projectId);
+    const runs = useAgentRuns(projectId, ID);
     const job = runs.data?.[0];
     const active = isActive(job?.status);
     return (
@@ -311,7 +308,7 @@ function Outcome({ projectId }: { projectId: string }) {
 
 /** One run: what it tested and found, numbered as in the Runs list. */
 function Run({ projectId, jobId }: { projectId: string; jobId: string }) {
-    const runs = useRuns(projectId);
+    const runs = useAgentRuns(projectId, ID);
     const list = runs.data ?? [];
     const at = list.findIndex((j) => j.jobId === jobId);
     const job = list[at];

@@ -1,5 +1,5 @@
 /**
- * The app a project tests, by platform (round 37, migration slot 47):
+ * The app a project tests, by platform (migration slot 47):
  *
  *   - Web: the application address. It is the project's latest application row, as before (nothing new is stored for it).
  *   - Android: an uploaded .apk (the Mobile app setting, `apkPath`, as before) or a Google Play link.

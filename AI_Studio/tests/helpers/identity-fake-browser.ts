@@ -31,11 +31,18 @@ export function fakeBrowser(opts: {
     ownCall?: (who: string) => { url: string; headers?: Record<string, string> } | undefined;
     noBrowser?: boolean;
     /** The context's cookies for who is signed in in it. */
-    cookies?: (who: string) => Array<{ name: string; value: string; domain: string; path: string }>;
+    cookies?: (who: string) => Array<{ name: string; value: string; domain: string; path: string; httpOnly?: boolean; secure?: boolean; sameSite?: string }>;
     /** Who a context opened with a saved sign-in (its storageState file) is signed in as. */
     savedAs?: (storageState: string) => string;
+    /**
+     * Who a fresh context given another context's cookies (addCookies) is, before and after a sign-out (POST). Default: the cookies'
+     * account until the sign-out, then nobody (the server ended the session).
+     */
+    replay?: (owner: string, signedOut: boolean) => string;
 }) {
     const calls: FakeCall[] = [];
+    const owners = new WeakMap<object, string>();
+    let signedOut = false;
     let contexts = 0;
     const options: Array<Record<string, unknown>> = [];
     const newContext = async (o: Record<string, unknown>) => {
@@ -43,6 +50,12 @@ export function fakeBrowser(opts: {
         options.push(o);
         const state = { typed: "", who: (typeof o.storageState === "string" && opts.savedAs?.(o.storageState)) || "anonymous" };
         let listener: ((r: unknown) => void) | undefined;
+        // Signing in loads the app, which makes its own API call for the account.
+        const signIn = () => {
+            state.who = state.typed.split("@")[0] || "anonymous";
+            const own = state.who === "anonymous" ? undefined : opts.ownCall?.(state.who);
+            if (own) listener?.({ url: () => own.url, headers: () => own.headers ?? {} });
+        };
         const loc = (sel: string): Record<string, unknown> => {
             const self: Record<string, unknown> = {
                 count: async () => (/one-time-code/.test(sel) ? 0 : /password/.test(sel) ? (state.who === "anonymous" ? 1 : 0) : 1),
@@ -56,8 +69,8 @@ export function fakeBrowser(opts: {
                 fill: async (v: string) => {
                     if (/type=email/.test(sel)) state.typed = v;
                 },
-                click: async () => void (state.who = state.typed.split("@")[0] || "anonymous"),
-                press: async () => void (state.who = state.typed.split("@")[0] || "anonymous"),
+                click: async () => signIn(),
+                press: async () => signIn(),
             };
             return self;
         };
@@ -83,10 +96,20 @@ export function fakeBrowser(opts: {
         return {
             newPage: async () => page,
             close: async () => undefined,
-            cookies: async () => opts.cookies?.(state.who) ?? [],
-            addCookies: async () => undefined,
+            cookies: async () => {
+                const list = opts.cookies?.(state.who) ?? [];
+                owners.set(list, state.who);
+                return list;
+            },
+            addCookies: async (list: object) => {
+                const owner = owners.get(list) ?? "anonymous";
+                state.who = opts.replay ? opts.replay(owner, signedOut) : signedOut ? "anonymous" : owner;
+            },
             request: {
-                post: async () => ({ status: () => 200 }),
+                post: async () => {
+                    signedOut = true;
+                    return { status: () => 200 };
+                },
                 get: async (url: string, o: { headers: Record<string, string> }) => {
                     const call = { who: state.who, url, headers: o.headers };
                     calls.push(call);

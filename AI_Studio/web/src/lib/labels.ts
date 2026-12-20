@@ -3,6 +3,7 @@
  * The backend keeps its precise states (VALIDATED, NEEDS_REVIEW, DISCOVERING ...); the UI never shows them.
  */
 import { isPreflightBlocked, preflightWhy } from "../../../src/engine/preflight/types.js";
+import { completedWithProblems, isFoundProblemsNote } from "../../../src/platform/testing-agents/rule-based.js";
 import type { Counters, Job, JobStatus, PhaseKey, PhaseState, Severity, ValidationStatus } from "../api.js";
 
 export type Tone = "success" | "warning" | "danger" | "info" | "neutral";
@@ -67,6 +68,8 @@ export function jobLabel(job: Pick<Job, "status" | "error" | "mode"> & { planOnl
     if (nothingRan(job)) return { label: "Nothing ran", tone: "neutral" };
     // The checks before the run found something missing (preflight): it never started, so it is not a failed run.
     if (job.status === "FAILED" && isPreflightBlocked(job.error)) return { label: "Did not start", tone: "warning" };
+    // A rule-based run whose every test gave a result: never "partly", never "some tests need a look".
+    if (completedWithProblems(job)) return { label: "Completed, found problems", tone: "warning" };
     // A run of a Test Case Generation project explores, adds to the tree and writes test cases; nothing is run (founder 2026-11-19, FX8).
     if (job.caseAgent) return caseJobLabel(job);
     // An exploration of an Android app and nothing else says so.
@@ -110,8 +113,8 @@ export function jobLabel(job: Pick<Job, "status" | "error" | "mode"> & { planOnl
         if (job.status === "FAILED") return job.error === "Cancelled" ? { label: "Stopped", tone: "neutral" } : { label: "Run failed", tone: "danger" };
         return { label: "Running on an environment", tone: "info" };
     }
-    // A run of tests that already exist (mode "validate") is a run; creating tests starts with an exploration.
-    const rerun = job.mode === "validate";
+    // A run of tests that already exist (mode "validate") is a run, and so is a check of a run's findings (mode "verify"); creating tests starts with an exploration.
+    const rerun = job.mode === "validate" || job.mode === "verify";
     switch (job.status) {
         case "QUEUED":
             return { label: "Waiting to start", tone: "neutral" };
@@ -311,6 +314,8 @@ export function friendlyError(message: string | null | undefined): FriendlyError
     // The AI's answer in a form the engine could not read (llm/provider.ts): the model's problem, said without the parser's words.
     if (/The AI's answer could not be used|no structured output in the expected format/i.test(m))
         return { title: "The AI’s answers could not be used", body: "The AI model answered in a form AI Studio could not read, even after asking again. Run it again; if it keeps happening, choose another AI model in Settings." };
+    // A run whose tests did not all pass (job-runner.ts partialNote): the run worked, so it is not "Something went wrong".
+    if (/^Not every one of its \d+ tests? has a clear result/.test(m)) return { title: "Some tests need a look", body: m };
     if (/^Cancelled$/i.test(m)) return { title: "This run was stopped", body: "Tests that had not finished kept the results they had before. You can start a new run at any time." };
     if (/Worker lost|lease expired/i.test(m)) return { title: "The run was interrupted", body: "The server restarted or stopped while working. Start it again." };
     if (/No tests could be generated/i.test(m)) return { title: "No tests could be created", body: "We couldn’t build any tests for this application. Try adding a test account, or narrow the scope." };
@@ -320,7 +325,8 @@ export function friendlyError(message: string | null | undefined): FriendlyError
 
 /** A job's stored error can be several errors joined with " | ". */
 export function friendlyJobErrors(error: string | null | undefined): FriendlyError[] {
-    if (!error) return [];
+    // A rule-based run that completed and found problems: its findings say what it found, nothing went wrong.
+    if (!error || isFoundProblemsNote(error)) return [];
     const parts = error.split(" | ").map((p) => p.trim()).filter(Boolean);
     const seen = new Set<string>();
     const out: FriendlyError[] = [];
@@ -424,6 +430,8 @@ export function stepSentence(s: any): string {
     switch (s.action) {
         case "navigate":
             return `Open ${s.url}`;
+        case "back":
+            return `Go back to the previous page${s.inPopup ? " in the popup" : ""}`;
         case "click":
             return `Click ${target(s.locator)}${s.opensPopup ? " and wait for the popup" : ""}${s.inPopup ? " in the popup" : ""}`;
         case "upload":

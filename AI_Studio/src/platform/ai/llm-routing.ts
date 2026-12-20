@@ -13,29 +13,25 @@ import type { CreateClientOptions, LlmClient } from "../../engine/llm/provider.j
 import { configuredFastModel, configuredPlanningModel, ESCALATION_LIMITS, ROUTE_TABLE, setFastModelSource, setPlanningModelSource, STRONG_TASKS, withModelRouting, type FastModelSetting, type FastModelView, type PlanningModelView, type RouteTask } from "../../engine/llm/routing.js";
 import { ESCALATION_PURPOSE } from "../../engine/llm/usage.js";
 import type { Db } from "../db/db.js";
-import { SettingsCache } from "./settings-cache.js";
+import { aiSetting, deleteAiSetting, putAiSetting, SettingsCache } from "./settings-cache.js";
 import { HttpError } from "../http/http-error.js";
 import type { RouteCtx } from "../routes/types.js";
 import { usageStoreFor } from "./usage-store.js";
 
 const FAST_KEY = "llm_fast_model";
-/** The planning and review model (round 53): a model name, "" or no row = the main model plans and reviews. */
+/** The planning and review model: a model name, "" or no row = the main model plans and reviews. */
 const PLANNING_KEY = "llm_planning_model";
 
 export function savedPlanningModel(db: Db): string | undefined {
-    try {
-        const raw = db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", PLANNING_KEY)?.value;
-        return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-    } catch {
-        return undefined;
-    }
+    const raw = aiSetting(db, PLANNING_KEY);
+    return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
 }
 
 /** Save the planning and review model; "" or null = none (the main model plans and reviews). */
 export function savePlanningModel(db: Db, config: Config, model: string | null): PlanningModelView {
     const v = (model ?? "").trim();
-    if (!v) db.run("DELETE FROM ai_settings WHERE key = ?", PLANNING_KEY);
-    else db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", PLANNING_KEY, v);
+    if (!v) deleteAiSetting(db, PLANNING_KEY);
+    else putAiSetting(db, PLANNING_KEY, v);
     void planningCache?.refresh();
     return configuredPlanningModel(config);
 }
@@ -43,12 +39,7 @@ let planningCache: SettingsCache<string | undefined> | undefined;
 
 /** The value saved in the app, or undefined when nobody saved one (then LLM_MODEL_FAST is used). An empty model = "no fast model". */
 export function savedFastModel(db: Db): FastModelSetting | undefined {
-    let raw: string | null | undefined;
-    try {
-        raw = db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", FAST_KEY)?.value;
-    } catch {
-        return undefined;
-    }
+    const raw = aiSetting(db, FAST_KEY);
     if (raw === undefined || raw === null) return undefined;
     try {
         const v = JSON.parse(raw) as { model?: unknown; images?: unknown };
@@ -60,8 +51,8 @@ export function savedFastModel(db: Db): FastModelSetting | undefined {
 
 /** Save the fast model (`null` = forget it and use the server's LLM_MODEL_FAST again). An empty model switches routing off. */
 export function saveFastModel(db: Db, config: Config, value: FastModelSetting | null): FastModelView {
-    if (value === null) db.run("DELETE FROM ai_settings WHERE key = ?", FAST_KEY);
-    else db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", FAST_KEY, JSON.stringify({ model: value.model.trim(), images: value.images }));
+    if (value === null) deleteAiSetting(db, FAST_KEY);
+    else putAiSetting(db, FAST_KEY, JSON.stringify({ model: value.model.trim(), images: value.images }));
     void fastCache?.refresh();
     return configuredFastModel(config);
 }

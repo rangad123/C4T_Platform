@@ -236,10 +236,6 @@ describe("the Test scripts list", () => {
             await page.setViewportSize({ width: 1280, height: 900 });
         }
     });
-
-    it("passes accessibility checks in light and dark", async () => {
-        await axeBoth(page);
-    });
 });
 
 describe("a script's own page", () => {

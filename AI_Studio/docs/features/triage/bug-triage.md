@@ -88,7 +88,8 @@ quoted evidence, confidence, model and prompt version) and its duplicate matches
 
 ## Duplicates
 
-Matching follows the same rules as Crowd4Test. It runs only when **Duplicate detection** is on.
+Matching follows the same rules as Crowd4Test. It runs only when **Duplicate detection** is on, as part of a bug's analysis: a bug
+not analysed yet says "Not checked yet. AI triage looks for duplicates when it analyses this bug." instead of "No duplicates found."
 
 1. **Facts** (`extract.ts`): from each bug's text the engine reads an error signature, web addresses, endpoints, stack frames,
    components and a fingerprint of the steps. A minified bundle's stack frame (no function name, or one of one or two letters) is not

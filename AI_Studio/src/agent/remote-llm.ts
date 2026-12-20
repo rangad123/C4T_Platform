@@ -1,5 +1,5 @@
 /**
- * The AI of an exploration that runs on this runner (round 51): an ordinary `LlmClient` whose model sends every call to the platform
+ * The AI of an exploration that runs on this runner: an ordinary `LlmClient` whose model sends every call to the platform
  * (agent-protocol/explore-llm.ts), which runs it on the job's own model. The engine's `object`/`text`/`imageObject` and the tool-calling
  * agents work unchanged; tools still run here. No key, provider or configuration is ever on this machine.
  *

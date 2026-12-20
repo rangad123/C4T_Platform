@@ -1,4 +1,4 @@
-// The Mac download as a person gets it (round 55): ai-testing-runner-mac.pkg installed by macOS's own Installer, on a real Mac (CI).
+// The Mac download as a person gets it: ai-testing-runner-mac.pkg installed by macOS's own Installer, on a real Mac (CI).
 //   node scripts/smoke-mac-pkg.mjs [--port 6960] [--out <dir>]
 //
 // 1. Starts the platform (src/main.ts, runners mode) on a new data folder and signs up its first person, as scripts/smoke-runner.mjs does.

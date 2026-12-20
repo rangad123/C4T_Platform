@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useChromium } from "../../../src/engine/discovery/browser.js";
 import { edgesOf, FALLBACK_EDGES, probeEdges, rankEdges } from "../../../src/engine/responsive/breakpoints.js";
 import type { RawIssue } from "../../../src/engine/responsive/detect.js";
-import { layoutFindings, resolveViewports, type Occurrence } from "../../../src/engine/responsive/index.js";
+import { layoutFindings, ledElsewhere, resolveViewports, type Occurrence } from "../../../src/engine/responsive/index.js";
 import { parseAgentSettings } from "../../../src/platform/testing-agents/agents.js";
 import { detectBrowsers, RESPONSIVE_VIEWPORT_IDS, SIZE_VARIANT_IDS, variantFits, VARIANTS } from "../../../src/engine/validation/variants.js";
 
@@ -82,5 +82,33 @@ describe("one finding per defect across pages", () => {
         const pageWide = layoutFindings([at("/", "mobile-s", 320, { kind: "overflow-x", name: "the page" }), at("/shop", "mobile-s", 320, { kind: "overflow-x", name: "the page" })]);
         expect(pageWide.map((f) => f.path)).toEqual(["/", "/shop"]);
         expect(pageWide.every((f) => !f.alsoOn)).toBe(true);
+    });
+});
+
+describe("a page that sends the browser elsewhere", () => {
+    const landedAt = (url: string, password: boolean) => ({ url: () => url, locator: () => ({ count: async () => (password ? 1 : 0) }) }) as never;
+    it("is not measured: neither a sign-in page nor another page (a checkout sent back to the cart) is this page's layout", async () => {
+        expect(await ledElsewhere(landedAt("https://shop.test/login?next=/account", true), "https://shop.test/account")).toBe("Opening it led to the sign-in page /login instead, so its own layout was not checked.");
+        const cart = await ledElsewhere(landedAt("https://shop.test/cart", false), "https://shop.test/checkout");
+        expect(cart).toContain("led to /cart instead");
+        expect(cart).toContain("reachable only through a journey");
+    });
+    it("is measured when it stays: a trailing slash, or the home page moving to /en", async () => {
+        expect(await ledElsewhere(landedAt("https://shop.test/checkout/?step=1", false), "https://shop.test/checkout")).toBeUndefined();
+        expect(await ledElsewhere(landedAt("https://shop.test/en", false), "https://shop.test/")).toBeUndefined();
+    });
+    it("is measured when it moves to a page under it; the home page sent to sign in is not the home page", async () => {
+        expect(await ledElsewhere(landedAt("https://docs.test/docs/intro", false), "https://docs.test/docs")).toBeUndefined();
+        expect(await ledElsewhere(landedAt("https://app.test/login?next=/", true), "https://app.test/")).toContain("sign-in page /login");
+        expect(await ledElsewhere(landedAt("https://app.test/dashboard", false), "https://app.test/")).toContain("led to /dashboard instead");
+    });
+    it("is measured when it only moves to a locale version of the same page", async () => {
+        expect(await ledElsewhere(landedAt("https://shop.test/en/products", false), "https://shop.test/products")).toBeUndefined();
+        expect(await ledElsewhere(landedAt("https://shop.test/de-DE/products/", false), "https://shop.test/products")).toBeUndefined();
+        expect(await ledElsewhere(landedAt("https://shop.test/fr/products", false), "https://shop.test/en/products")).toBeUndefined();
+        // Another page under a locale is still another page, and a short page name is not a locale.
+        expect(await ledElsewhere(landedAt("https://shop.test/en/cart", false), "https://shop.test/checkout")).toContain("led to /en/cart instead");
+        expect(await ledElsewhere(landedAt("https://shop.test/", false), "https://shop.test/faq")).toContain("led to / instead");
+        expect(await ledElsewhere(landedAt("https://shop.test/en", false), "https://shop.test/products")).toContain("led to /en instead");
     });
 });

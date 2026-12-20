@@ -12,9 +12,10 @@ import { routes } from "../../lib/router";
 import { externalHref } from "../../lib/url";
 import { actionsOf, bucketOf, CAPTURE_WORD, CONFIDENCE_WORD, findingSections, replayText, reproductionText, SEVERITY_WORD, shotAlt, sourceText, stepText, type FindingRecord, type FindingsAnswer } from "./findings";
 import { kindWord, operatorWord } from "./objectives";
+import { foundBy } from "./run-text";
 import "./findings.css";
 
-const NONE = "This run has no findings to check: the AI found none, or the run is from before findings were recorded.";
+const NONE = "This run has no findings to check: it found none, or the run is from before findings were recorded.";
 
 /** What the finding checked, in words; the engine's reference to its source is under Evidence. */
 function objectiveText(o: FindingRecord["finding"]["objective"]): string {
@@ -128,7 +129,7 @@ function Actions({ rec, projectId, act }: { rec: FindingRecord; projectId: strin
             {filed && <FiledAs link={filed} />}
             {error && !asking && <Callout tone="danger">{error}</Callout>}
             {asking && (
-                <Modal title="Not a bug" titleId={`fnd-nab-${rec.id}`} onClose={() => setAsking(false)} onSubmit={notABug}>
+                <Modal title="Not a bug" titleId={`fnd-nab-${rec.id}`} onClose={() => setAsking(false)} onSubmit={notABug} askBeforeDiscard>
                     <p className="t-secondary">{rec.finding.observed}</p>
                     <div className="field">
                         <label htmlFor={`fnd-reason-${rec.id}`}>Why is this not a bug?</label>
@@ -159,6 +160,8 @@ function Finding({ rec, n, projectId, act }: { rec: FindingRecord; n: number; pr
     const ref = expected.source && !expected.source.startsWith("expected:") ? expected.source : (f.objective?.source ?? null);
     const shots = [...ev.screenshots, ...(rv.screenshots ?? [])];
     const requests = rv.requests?.length ? rv.requests : ev.requests;
+    // The run's traces: the issue filed from this finding counts them and links here, and no other page lists them.
+    const traces = (rv.evidence?.kept ?? []).filter((k) => k.kind === "trace");
     return (
         <li className={`fnd-item is-${f.capture}`} data-testid="finding" data-capture={f.capture} data-state={rec.state} aria-labelledby={h}>
             <div className="fnd-head">
@@ -218,7 +221,7 @@ function Finding({ rec, n, projectId, act }: { rec: FindingRecord; n: number; pr
                 </dd>
                 <dt>Confidence</dt>
                 <dd data-testid="finding-confidence">
-                    <span className="fnd-conf">{CONFIDENCE_WORD[rv.confidence]}</span> · {lowerFirst(reproductionText(rv.reproduction))}
+                    <span className="fnd-conf">{CONFIDENCE_WORD[rv.confidence]}</span> · {lowerFirst(reproductionText(rv.reproduction, rv.fact))}
                 </dd>
                 {rv.cause && (
                     <>
@@ -274,6 +277,20 @@ function Finding({ rec, n, projectId, act }: { rec: FindingRecord; n: number; pr
                         <p className="t-secondary" data-testid="finding-screenshots">
                             No screenshot was saved for this finding.
                         </p>
+                    )}
+                    {traces.length > 0 && (
+                        <>
+                            <h4 className="t-meta fnd-sub">Traces</h4>
+                            <ul className="fnd-lines" data-testid="finding-traces">
+                                {traces.map((t, i) => (
+                                    <li key={t.id}>
+                                        <a href={artifactUrl(t.id)} download>
+                                            {traces.length === 1 ? "Detailed trace" : `Detailed trace ${i + 1}`}
+                                        </a>
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
                     )}
                     {requests.length > 0 && (
                         <>
@@ -342,7 +359,7 @@ function Finding({ rec, n, projectId, act }: { rec: FindingRecord; n: number; pr
  * one that found nothing, says so in one sentence when the project explores by objectives. A refusal from the server is shown as its
  * sentence.
  */
-export function CandidateFindings({ projectId, jobId, agentId, explores }: { projectId: string; /** One run's findings… */ jobId?: string; /** …or one agent's (its agent page). */ agentId?: string; /** The project explores by objectives. */ explores: boolean }) {
+export function CandidateFindings({ projectId, jobId, agentId, byRules, explores }: { projectId: string; /** One run's findings… */ jobId?: string; /** …or one agent's (its agent page). */ agentId?: string; /** The run's (or the agent's last run's) Job.byRules, for foundBy. */ byRules?: boolean; /** The project explores by objectives. */ explores: boolean }) {
     const got = useFetch<FindingsAnswer>(`/projects/${projectId}/candidate-findings?${jobId ? `job=${encodeURIComponent(jobId)}` : `agent=${encodeURIComponent(agentId ?? "")}`}`);
     const here = useHere(projectId);
     const write = !here.why("ai_studio.tests.write");
@@ -376,7 +393,7 @@ export function CandidateFindings({ projectId, jobId, agentId, explores }: { pro
                 </p>
             ) : (
                 <>
-                    <p className="t-secondary">Found by the AI. Confirmed bugs come first, then findings a person needs to check. {noScripts ? "Each lists the steps of its test." : "Open a finding’s saved test to see what it does."}</p>
+                    <p className="t-secondary">{foundBy(byRules)} Confirmed bugs come first, then findings a person needs to check. {noScripts ? "Each lists the steps of its test." : "Open a finding’s saved test to see what it does."}</p>
                     {codeHost.data?.connected === false && (
                         <p className="t-meta" data-testid="run-findings-no-repo">
                             No likely cause in the code: no code repository is connected. Connect GitHub in <a href={routes.integrations}>Integrations</a>.

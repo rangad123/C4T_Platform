@@ -26,6 +26,7 @@ import { fillPath, queryFor } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { reasonSeverity, stepFinding } from "../check-finding.js";
 
 /** First words of every load failure; the finding classifier keys on it. */
 export const LOAD_FAILURE_PREFIX = "Load check failed:";
@@ -364,30 +365,12 @@ export function generateLoadSpecs(endpoints: ApiEndpointModel[], opts: LoadGenOp
     return out;
 }
 
-function ownMessage(text: string): string | undefined {
-    const at = text.indexOf(LOAD_FAILURE_PREFIX);
-    if (at < 0) return undefined;
-    const lines = text.slice(at).split("\n");
-    const end = lines.findIndex((l, i) => i > 0 && !l.startsWith("- "));
-    return lines
-        .slice(0, end < 0 ? lines.length : end)
-        .join("\n")
-        .trim();
-}
-
 /** A failed run is a load finding only when the failing step is the load check and its error is the check's own message. */
 export function loadFinding(spec: TestSpec, run: ScriptRun): string | undefined {
-    if (run.status !== "failed") return undefined;
-    let message: string | undefined;
-    for (const st of run.steps) if (st.status === "failed" && isLoadStep(spec.steps[st.index])) message = ownMessage(st.error ?? "") ?? message;
-    if (!message && run.steps.length === 0 && spec.steps.some(isLoadStep)) message = ownMessage(run.error ?? "");
-    return message ? `${message}\nHow to fix: ${LOAD_ADVICE}`.slice(0, 2500) : undefined;
+    return stepFinding(spec, run, isLoadStep, LOAD_FAILURE_PREFIX, () => LOAD_ADVICE);
 }
 
 /** Worst severity of a load finding reason (undefined if it is not one). */
 export function parseLoadReason(reason: string): "high" | "medium" | "low" | undefined {
-    if (!reason.includes(LOAD_FAILURE_PREFIX)) return undefined;
-    const body = reason.split(/^how to fix:/im)[0] ?? "";
-    for (const s of ["high", "medium", "low"] as const) if (body.includes(`[${s}]`)) return s;
-    return "low";
+    return reasonSeverity(reason, LOAD_FAILURE_PREFIX);
 }

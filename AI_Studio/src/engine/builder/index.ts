@@ -5,31 +5,32 @@
  *
  * The platform part (address guard, storing, re-rendering, validation job) is src/platform/authoring/spec-edit-service.ts.
  */
-import { ASSERT_CHECKS, LOCATOR_STRATEGIES, RESPONSE_CHECKS, TestSpecSchema, isLocatorRef, type Step, type TestSpec } from "../spec/schema.js";
+import { ASSERT_CHECKS, HTTP_METHODS, LOCATOR_STRATEGIES, RESPONSE_CHECKS, TestSpecSchema, isLocatorRef, stableJson, type Step, type TestSpec } from "../spec/schema.js";
 import { fillStep, hasBlocks, tryExpandBlocks } from "../blocks/expand.js";
-import type { BlockIndex } from "../blocks/model.js";
+import { MAX_EXPANDED_STEPS, type BlockIndex } from "../blocks/model.js";
+import { JSON_MAX } from "../dsl/match.js";
 import { locatorOf, refProblems, type ObjectIndex } from "../locators/refs.js";
-import { unknownPlaceholders } from "../testdata/dataset.js";
+import { stringsOf, unknownPlaceholders } from "../testdata/dataset.js";
 import { popupProblems } from "../web/pages.js";
 import { planCondition, renderClock } from "../web/conditions.js";
 import { isMissingValue, isUnknownChoice, isUnknownKind } from "../zod-issue.js";
 
 /** What the editor refuses to store, in numbers. */
 export const BUILDER_LIMITS = {
-    steps: 100,
+    steps: MAX_EXPANDED_STEPS,
     string: 2000,
     title: 160,
     description: 500,
     testData: 30,
     testDataValue: 500,
-    jsonText: 20_000,
+    jsonText: JSON_MAX,
 } as const;
 
 /** Actions each kind of test accepts in the editor. Desktop and mobile tests are not edited here. */
 export const EDITABLE_KINDS = ["web", "api"] as const;
 export type EditableKind = (typeof EDITABLE_KINDS)[number];
 export const ACTIONS_BY_KIND: Record<EditableKind, readonly Step["action"][]> = {
-    web: ["navigate", "click", "fill", "select", "check", "press", "hover", "upload", "drag", "dialog", "download", "email", "wait", "assert", "clock", "condition"],
+    web: ["navigate", "back", "click", "fill", "select", "check", "press", "hover", "upload", "drag", "dialog", "download", "email", "continueAs", "wait", "assert", "clock", "condition"],
     api: ["request", "assertResponse"],
 };
 export const isEditableKind = (k: string): k is EditableKind => (EDITABLE_KINDS as readonly string[]).includes(k);
@@ -44,12 +45,11 @@ export function builderCatalog() {
         assertChecks: [...ASSERT_CHECKS],
         responseChecks: [...RESPONSE_CHECKS],
         locatorStrategies: [...LOCATOR_STRATEGIES],
-        httpMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        httpMethods: [...HTTP_METHODS],
         roles: [...ARIA_ROLES],
         limits: BUILDER_LIMITS,
     };
 }
-export type BuilderCatalog = ReturnType<typeof builderCatalog>;
 
 export interface BuilderDiagnostic {
     /** Zero-based; absent when the problem is about the test as a whole. */
@@ -134,13 +134,6 @@ const TOKEN_PATTERNS: RegExp[] = [
 ];
 const SECRET_HEADERS = /^(authorization|proxy-authorization|x-api-key|api-key|apikey|cookie|x-auth-token)$/i;
 
-const stringsIn = (v: unknown, out: string[] = []): string[] => {
-    if (typeof v === "string") out.push(v);
-    else if (Array.isArray(v)) for (const x of v) stringsIn(x, out);
-    else if (v && typeof v === "object") for (const x of Object.values(v)) stringsIn(x, out);
-    return out;
-};
-
 const locatorWords = (l: unknown): string => {
     if (!l || typeof l !== "object") return "";
     const x = l as { role?: string; value?: string };
@@ -150,7 +143,7 @@ const locatorWords = (l: unknown): string => {
 /** Plain-language problems with secrets in one step (empty = fine). */
 export function secretProblems(step: Step): string[] {
     const out: string[] = [];
-    for (const s of stringsIn(step)) {
+    for (const s of stringsOf(step)) {
         if (TOKEN_PATTERNS.some((re) => re.test(s))) {
             out.push("This looks like a real key, token or password. Do not type secrets into a test: use a placeholder such as {{credentials.password}}, or {{env.NAME}} for an environment setting.");
             return out;
@@ -204,16 +197,10 @@ export function codeSecretProblems(source: string): string[] {
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
-/** JSON with sorted keys, to compare two steps without caring about key order. */
-export function stable(v: unknown): string {
-    const walk = (x: unknown): unknown => (Array.isArray(x) ? x.map(walk) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, val]) => [k, walk(val)])) : x);
-    return JSON.stringify(walk(v));
-}
-
 /** The spec after the platform's own defaults, so two specs can be compared. */
 export function normalised(spec: unknown): string {
     const r = TestSpecSchema.safeParse(spec);
-    return stable(r.success ? r.data : spec);
+    return stableJson(r.success ? r.data : spec);
 }
 
 /** Checks a person's locator: a way of finding and the text it needs. */
@@ -229,13 +216,13 @@ const NEEDS_EXPECTED = new Set(["text", "value", "url", "title", "count"]);
 const NEEDS_LOCATOR = new Set(["enabled", "disabled", "value"]);
 const STATE_CHECKS = new Set(["visible", "hidden", "enabled", "disabled"]);
 const RESPONSE_NEEDS_EXPECTED = new Set(["status", "statusClass", "jsonType", "header", "bodyContains", "bodyNotContains", "statusBelow"]);
-const RESPONSE_NEEDS_PATH = new Set(["jsonPath", "jsonType", "header"]);
+const RESPONSE_NEEDS_PATH = new Set(["jsonPath", "header"]);
 
 /**
  * Step-level rules the schema cannot express. `fresh`: the person added or changed the step; rules newer than the tests already saved
  * judge only such steps, so editing an older test never fails on a step nobody touched.
  */
-function stepProblems(step: Step, kind: EditableKind, fresh = true): string[] {
+function stepProblems(step: Step, kind: EditableKind, fresh: boolean): string[] {
     const out: string[] = [];
     // Reusable steps are judged when they are put in place (below); here only that a block is named.
     if (step.action === "useBlock") {
@@ -268,6 +255,9 @@ function stepProblems(step: Step, kind: EditableKind, fresh = true): string[] {
             if (!step.file.trim()) out.push("choose the test file to upload");
             break;
         }
+        case "continueAs":
+            if (!step.account.trim()) out.push("enter the name of the test account to continue as");
+            break;
         case "email": {
             if (!step.to.trim()) out.push("enter the address the email is sent to");
             if (step.use === "code") {
@@ -318,7 +308,7 @@ function stepProblems(step: Step, kind: EditableKind, fresh = true): string[] {
             break;
         case "assertResponse":
             if (RESPONSE_NEEDS_EXPECTED.has(step.check) && (step.expected === undefined || String(step.expected).trim() === "")) out.push("say what it should be");
-            if (RESPONSE_NEEDS_PATH.has(step.check) && step.check !== "jsonType" && !(step.path ?? "").trim()) out.push(step.check === "header" ? "enter the header name" : "enter the path into the response (for example items.0.id)");
+            if (RESPONSE_NEEDS_PATH.has(step.check) && !(step.path ?? "").trim()) out.push(step.check === "header" ? "enter the header name" : "enter the path into the response (for example items.0.id)");
             if (step.schema !== undefined && JSON.stringify(step.schema).length > BUILDER_LIMITS.jsonText) out.push("the schema is too large");
             break;
         default:
@@ -362,9 +352,9 @@ export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestS
         if (TOKEN_PATTERNS.some((re) => re.test(v))) diagnostics.push({ severity: "error", message: `The test value “${k.slice(0, 40)}” looks like a real key or token. Use a {{credentials...}} or {{env.NAME}} placeholder instead.` });
     }
 
-    const before = new Set((ctx.current?.steps ?? []).map((s) => stable(s)));
+    const before = new Set((ctx.current?.steps ?? []).map((s) => stableJson(s)));
     spec.steps.forEach((step, i) => {
-        for (const s of stringsIn(step)) {
+        for (const s of stringsOf(step)) {
             if (s.length > BUILDER_LIMITS.string && !(step.action === "request" || step.action === "assertResponse")) {
                 diagnostics.push({ stepIndex: i, severity: "error", message: `${stepNo(i)}: a text is longer than ${BUILDER_LIMITS.string} characters.` });
                 break;
@@ -374,7 +364,7 @@ export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestS
                 break;
             }
         }
-        const fresh = !before.has(stable(step));
+        const fresh = !before.has(stableJson(step));
         for (const p of stepProblems(step, ctx.kind, fresh)) diagnostics.push({ stepIndex: i, severity: "error", message: p.startsWith("This kind") ? `${stepNo(i)}: ${p}` : `${stepNo(i)}: ${p}.` });
         // Secrets are checked in steps the person added or changed: a step that was already in the test is left as it was.
         if (fresh) for (const p of secretProblems(step)) diagnostics.push({ stepIndex: i, severity: "error", message: `${stepNo(i)}: ${p}` });
@@ -407,7 +397,7 @@ export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestS
             for (const s of expanded.spec.steps) {
                 const mark = (s as { __block?: { at: number; call: { block: string } } }).__block;
                 if (!mark) continue;
-                for (const p of stepProblems(s, ctx.kind, !before.has(stable(spec.steps[mark.at])))) report(mark.at, mark.call.block, p);
+                for (const p of stepProblems(s, ctx.kind, !before.has(stableJson(spec.steps[mark.at])))) report(mark.at, mark.call.block, p);
                 for (const p of secretProblems(s)) report(mark.at, mark.call.block, p);
             }
         }
@@ -417,12 +407,12 @@ export function checkSpecInput(input: unknown, ctx: EditContext): { spec?: TestS
     // the check would then look for the empty string and always pass (a check the person added or changed: one already saved stays a warning).
     for (const name of unknownPlaceholders(spec, ctx.dataColumns ?? [])) {
         const uses = (t: string) => new RegExp(`\\{\\{\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`).test(t);
-        const check = spec.steps.findIndex((s) => (s.action === "assert" || s.action === "assertResponse") && typeof s.expected === "string" && uses(s.expected) && !before.has(stable(s)));
+        const check = spec.steps.findIndex((s) => (s.action === "assert" || s.action === "assertResponse") && typeof s.expected === "string" && uses(s.expected) && !before.has(stableJson(s)));
         if (check >= 0) {
             diagnostics.push({ stepIndex: check, severity: "error", message: `${stepNo(check)}: {{${name}}} is not defined. Add it under Test values: a check against an empty value always passes.` });
             continue;
         }
-        const index = spec.steps.findIndex((s) => stringsIn(s).some(uses));
+        const index = spec.steps.findIndex((s) => stringsOf(s).some(uses));
         diagnostics.push({ ...(index >= 0 ? { stepIndex: index } : {}), severity: "warning", message: `${index >= 0 ? `${stepNo(index)}: ` : ""}{{${name}}} is not defined. Add it under Test values, or the step uses an empty value.` });
     }
 

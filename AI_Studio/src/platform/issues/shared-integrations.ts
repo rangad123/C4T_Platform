@@ -12,6 +12,7 @@
  * alerts (which events, which severity, on or off) stays the project's.
  */
 import { randomUUID } from "node:crypto";
+import { DEFAULT_EVENTS } from "../alerts/channels.js";
 import type { Db, Row } from "../db/db.js";
 import type { SecretBox } from "../secrets/secrets.js";
 
@@ -250,7 +251,7 @@ export class SharedIntegrationStore {
                 s.name,
                 secretEnc,
                 String(s.config.host ?? ""),
-                JSON.stringify(["run_failed", "regression", "recovered", "flaky"]),
+                JSON.stringify(DEFAULT_EVENTS),
                 null,
                 1,
                 t,

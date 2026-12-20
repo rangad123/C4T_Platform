@@ -1,6 +1,6 @@
 import { ChevronRight, FileCode, Folder, FolderOpen, FolderPlus, Library, MousePointerClick, Pencil, Plus, Trash2, Workflow } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { ApiError, api } from "../../api";
+import { api, apiErrorText } from "../../api";
 import { usePage } from "../../components/Shell";
 import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton, PageHeader } from "../../components/ui";
 import { plural } from "../../lib/format";
@@ -12,7 +12,6 @@ import { folderPath, folderTree, KIND_LABEL, orgParam, type ItemDetail, type Ite
 import "./libraries.css";
 
 type Note = { tone: "success" | "danger"; text: string } | null;
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 const KIND_ICON = { steps: Workflow, helper: FileCode, element: MousePointerClick } as const;
 
 /** A link into the library page: an organisation, a folder (null: the top level) and an open item. */
@@ -125,7 +124,7 @@ function useAct(onNote: (n: Note) => void, onChanged: () => Promise<void> | void
             await onChanged();
             return true;
         } catch (e) {
-            onNote({ tone: "danger", text: message(e, failed) });
+            onNote({ tone: "danger", text: apiErrorText(e, failed) });
             return false;
         } finally {
             setBusy(false);
@@ -368,7 +367,7 @@ function NewItem({ org, folderId, onDone, onCancel, onNote }: { org: string | nu
             onNote({ tone: "success", text: `“${made.item.name}” added to the library as version 1.` });
             await onDone(made.item.id);
         } catch (e) {
-            onNote({ tone: "danger", text: message(e, "It was not added. Try again.") });
+            onNote({ tone: "danger", text: apiErrorText(e, "It was not added. Try again.") });
         } finally {
             setBusy(false);
         }

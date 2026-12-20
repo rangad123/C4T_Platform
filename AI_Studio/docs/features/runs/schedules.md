@@ -41,8 +41,8 @@ check that it works, and watch the **Recent alerts** log to see what was sent an
 
 | Event | Sent when |
 |---|---|
-| **A test starts failing** (`regression`) | A test that passed in its last run now fails or has a new finding. |
-| **A run has failures** (`run_failed`) | A run has failing tests or findings — or could not complete at all (for example the application was unreachable). |
+| **A test starts failing** (`regression`) | A test that passed in its last run now fails or has a new finding (also a test that runs less often than the other runs, such as a nightly-only test among frequent smoke runs). |
+| **A run has failures** (`run_failed`) | A run has failing tests or findings — or could not complete (for example the application was unreachable, or the run was stopped part-way at its time limit, even when every test it got to passed). |
 | **A test is unreliable** (`flaky`) | A test failed and then passed when run again straight away. It is **not** reported as a regression. |
 | **A failing test is fixed** (`recovered`) | A test that was failing passes again. |
 
@@ -54,7 +54,8 @@ check that it works, and watch the **Recent alerts** log to see what was sent an
 * **Severity.** Application findings below a minimum severity are ignored (default: everything is reported).
   Set `ALERT_MIN_SEVERITY=medium` (or `high`, `critical`) to raise the bar for all channels; a channel can have
   its own minimum. A test that is itself broken (as opposed to a finding in your application) is always reported.
-* **Which runs alert.** Scheduled runs and fresh analyses always do. A re-run you start by hand alerts when it
+* **Which runs alert.** Scheduled runs and fresh analyses always do, a scheduled run against a named environment too (the
+  message names it, as "Shop (staging)"; it compares with no earlier run, so it says what is failing, not what is newly failing). A re-run you start by hand alerts when it
   covers two or more tests; re-running a single test by hand does not.
 * **Delivery.** Each message is tried up to three times (waits of 0.5 s and 2 s) with an 8-second limit per try.
   A server error (5xx), "too many requests" or a network failure is retried; any other client error (for

@@ -34,7 +34,7 @@ import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { Row } from "../db/db.js";
 import type { JobRow, TestRow } from "../repo.js";
 import { findingsOfTests, testsOfRuns, VERIFIED_STATES } from "./security.js";
-import type { AgentOutcomeModule } from "./types.js";
+import { counted, type AgentOutcomeModule } from "./types.js";
 
 export type CellStatus = "same" | "changed" | "pictured" | "passed" | "failed" | "checked" | "problems" | "could-not-run" | "not-checked" | "not-run";
 
@@ -52,7 +52,7 @@ export interface Viewport {
 /** A cell's result says something about the page at that size (it ran); the other results say why nothing is known. */
 export const RAN: ReadonlySet<CellStatus> = new Set(["same", "changed", "pictured", "passed", "failed", "checked", "problems"]);
 
-export const RESPONSIVE_KINDS = ["overflow-x", "offscreen", "overlap", "clipped-text", "nav-broken", "media-overflow", "image-scaling", "fixed-covers", "modal-overflow", "form-unusable", "table-breaks", "tap-target", "hidden-content", "breakpoint-transition", "small-text", "meta-viewport"] as const;
+export const RESPONSIVE_KINDS = ["overflow-x", "offscreen", "overlap", "clipped-text", "nav-broken", "media-overflow", "image-scaling", "fixed-covers", "modal-overflow", "form-unusable", "table-breaks", "tap-target", "hidden-content", "breakpoint-transition", "small-text", "meta-viewport", "script-error"] as const;
 export type ResponsiveKind = (typeof RESPONSIVE_KINDS)[number];
 
 /** One screenshot of a finding, resolved to its kept file (GET /api/artifacts/:id), with the size and step it was taken at. */
@@ -157,7 +157,6 @@ export const judgedSizes = (o: { viewports: readonly Viewport[]; pages: readonly
 export const testedSizes = (o: { viewports: readonly Viewport[]; pages: readonly GridRow[] }): Viewport[] => o.viewports.filter((v) => o.pages.some((p) => p.cells[v.id] && RAN.has(p.cells[v.id]!.status)));
 /** The pages that really ran at one size at least. */
 export const testedPages = (o: { pages: readonly GridRow[] }): GridRow[] => o.pages.filter((p) => Object.values(p.cells).some((c) => RAN.has(c.status)));
-
 
 /** The blocking item of a stored preflight result (progress_json.preflight, CONTRACT.md §3), loosely read. */
 function notStartedOf(j: JobRow): NotStarted | undefined {
@@ -487,8 +486,6 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
 const PASSED: ReadonlySet<CellStatus> = new Set(["passed", "same", "pictured", "checked"]);
 /** A repeat that failed at its sign-in step (signed-in.ts signInSteps, signInFailure): the run's setup, not the page's layout. */
 const isSignInFailure = (reason: string | null) => !!reason && (reason.includes(SIGN_IN_STEP_PREFIX) || reason.startsWith("Could not sign in"));
-
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const outcome: AgentOutcomeModule<ResponsiveOutcome> = {
     outcome: (ctx) => responsiveOutcome(ctx.p, ctx.projectId, ctx.runs),

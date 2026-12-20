@@ -219,14 +219,13 @@ export interface RankOptions {
     paths: string[];
     /** Where an issue opens: the link Sentry gave, if it is a web address, else the one built from the connection. */
     link: (c: Candidate) => string;
-    max?: number;
 }
 
 /** Issues that were around during the run, best evidence first, at most five. */
 export function rankRelated(candidates: Candidate[], o: RankOptions): RelatedIssue[] {
     const scored = candidates.map((c) => score(c, o.window, o.paths)).filter((s): s is Scored => Boolean(s));
     scored.sort((a, b) => b.score - a.score || (b.candidate.lastSeen?.getTime() ?? 0) - (a.candidate.lastSeen?.getTime() ?? 0) || a.candidate.id.localeCompare(b.candidate.id));
-    return scored.slice(0, o.max ?? MAX_SHOWN).map((s) => ({
+    return scored.slice(0, MAX_SHOWN).map((s) => ({
         id: s.candidate.id,
         title: s.candidate.title,
         level: s.candidate.level,

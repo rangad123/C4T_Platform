@@ -166,6 +166,11 @@ export interface ScriptExecutor {
      * then run without their relation, kept-response and database steps (validation/layers.ts). Unset: they run as they are.
      */
     readonly validationSteps?: boolean;
+    /**
+     * true when the machine that runs the scripts keeps each script's `lane` apart itself (runner capability `accountLanes`): a batch whose
+     * tests share an account then goes as one call (one runner task) instead of one call per round (validation/lanes.ts runInLanes).
+     */
+    readonly keepsLanes?: boolean;
     execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]>;
 }
 

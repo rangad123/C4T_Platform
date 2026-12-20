@@ -16,13 +16,13 @@ import { buildCompleteZip, completeFileName, loadComplete, MAX_COMPLETE_AT_ONCE,
 import type { RouteCtx } from "../routes/types.js";
 
 /**
- * The runner download (round 45: one runner per person, set up once in Settings):
+ * The runner download (one runner per person, set up once in Settings):
  *
  *   GET  /api/me/runner/download/info   which systems can be downloaded here, and which address the runner would connect to
  *   POST /api/me/runner/download        { os: "windows" | "mac" | "linux", arch: "x64" | "arm64" } -> the zip with this person's one-time code
  *
  * One download per system, nothing to choose: Windows gets the setup program, a Mac the installer package, Linux the plain files with the
- * start scripts. Each is one file (rounds 49, 50 and 55): Windows the program with the kit appended, a Mac `ai-testing-runner-mac.pkg`
+ * start scripts. Each is one file: Windows the program with the kit appended, a Mac `ai-testing-runner-mac.pkg`
  * (mac-pkg.ts: installs for the person only and runs the app's setup), Linux one `ai-testing-runner.sh` with the kit at its end.
  * A signed program or app gets the zip with the kit beside it instead.
  * The Mac app and the Linux files also carry their own Node.js and every test tool (the complete build, complete.ts) when this
@@ -56,7 +56,7 @@ interface Plan {
     fileName: string;
 }
 
-function planFor(req: DownloadRequest, bundle: Extract<Bundle, { ok: true }>, installers: LoadedInstaller | undefined, completes: (t: CompleteTarget) => CompleteBuild): Plan {
+function planFor(req: DownloadRequest, installers: LoadedInstaller | undefined, completes: (t: CompleteTarget) => CompleteBuild): Plan {
     // Windows never gets the complete parts: its installer installs the test tools itself (npm ci), because a complete node_modules copied
     // into the install folder runs past Windows' 260-character path limit, so they are not built for Windows, and its fallback is
     // the plain files.
@@ -115,7 +115,7 @@ export function registerRunnerKitRoutes(ctx: RouteCtx): void {
         const systems = (["windows", "mac", "linux"] as const).flatMap((os) =>
             (["x64", "arm64"] as const).map((arch) => {
                 if (!bundle.ok) return { os, arch, available: false, reason: bundle.reason };
-                const plan = planFor({ os, arch }, bundle, installers, (t) => loadComplete(t, bundle));
+                const plan = planFor({ os, arch }, installers, (t) => loadComplete(t, bundle));
                 return {
                     os,
                     arch,
@@ -158,7 +158,7 @@ export function registerRunnerKitRoutes(ctx: RouteCtx): void {
         if (!bundle.ok) throw new HttpError(503, bundle.reason);
         const address = addressOf(req);
         if (!address.platformUrl) throw new HttpError(409, address.urlWarning ?? "The platform could not tell which address it is reached at. Set PUBLIC_URL.");
-        const plan = planFor(request, bundle, loadInstaller(), (t) => loadComplete(t, bundle));
+        const plan = planFor(request, loadInstaller(), (t) => loadComplete(t, bundle));
         if (plan.complete && completeStreaming >= MAX_COMPLETE_AT_ONCE) throw new HttpError(429, "Several runner downloads are being sent right now. Try again in a minute.");
         // The download carries a single-use code, never a runner credential: the runner trades it at first contact.
         const enrollment = svc.store.createPersonalEnrollment({ ownerId, createdBy: actorLabel(actor) });
@@ -195,7 +195,7 @@ export function registerRunnerKitRoutes(ctx: RouteCtx): void {
             let zip: { stream: Readable; bytes: number } | undefined;
             try {
                 const input = { bundle, ...(plan.complete ? { build: plan.complete } : {}), ...(plan.installer ? { installer: plan.installer } : {}), platformUrl: k.platformUrl, enrollCode: enrollment.code, ...seq() };
-                // The Mac package (round 55): the first one after a build or restart hashes the shared part once, so it is awaited.
+                // The Mac package: the first one after a build or restart hashes the shared part once, so it is awaited.
                 zip = plan.form === "mac-pkg" ? await buildMacPkg(input) : buildCompleteZip({ ...input, layout: plan.form === "linux" ? "linux" : "folder" });
             } catch {
                 failed();
@@ -226,7 +226,7 @@ export function registerRunnerKitRoutes(ctx: RouteCtx): void {
         let zip: Uint8Array | undefined;
         try {
             const base = { bundle, platformUrl: k.platformUrl, enrollCode: enrollment.code, ...seq() };
-            // Windows (round 49): the setup program itself with the kit appended; a signed program gets the zip (installer.ts).
+            // Windows: the setup program itself with the kit appended; a signed program gets the zip (installer.ts).
             if (plan.installer && platform === "windows" && plan.form === "zip") req.log.info({ enrollmentId: enrollment.record.id }, "the Windows installer is signed: sending the zip");
             if (plan.installer && request.os === "mac") req.log.info({ enrollmentId: enrollment.record.id }, "the Mac app is signed: sending the zip with the kit beside it");
             zip = plan.form === "exe" ? buildInstallerExe({ ...base, part: plan.installer!, platform }) : plan.installer ? buildInstallerZip({ ...base, part: plan.installer, platform }) : buildKitZip({ ...base, request: { platform } });

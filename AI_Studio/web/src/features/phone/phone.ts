@@ -52,14 +52,6 @@ export function phoneJobOf<T extends Pick<Job, "targets">>(job: T, applicationUr
     return { ...job, targets: ["mobile"] };
 }
 
-const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
-/** "" when `v` can be an Android package name, otherwise what to fix. */
-export function packageError(v: string): string {
-    const s = v.trim();
-    if (!s) return "";
-    return PACKAGE.test(s) && s.length <= 200 ? "" : "That doesn’t look like an app package. It has at least two parts joined by dots, for example com.example.shop.";
-}
-
 /** Where "Explore again" goes: a phone exploration starts from the panel in Settings, Mobile app; anything else from the exploration form. */
 export const exploreAgainHref = (job: Pick<Job, "targets"> | null | undefined, projectId: string): string => (isPhoneOnly(job) ? `${routes.setup(projectId, "mobile")}&start=phone` : routes.newProject({ project: projectId }));
 
@@ -75,7 +67,7 @@ export const WONT_DO = ["Pay for anything or subscribe", "Delete accounts or dat
 export const ACCOUNT_REMINDER = "If the app needs a login, add a test account under Advanced options.";
 export const NO_WHERE_TITLE = "No phone or emulator is ready";
 export const AI_MISSING = "Exploring a phone app uses your AI key.";
-/** Runners mode (round 52): the exploration runs on the person's runner, on the phone or emulator attached to it. */
+/** Runners mode: the exploration runs on the person's runner, on the phone or emulator attached to it. */
 export const EXPLORES_ON_YOUR_RUNNER = "It opens the phone or emulator attached to your runner’s computer. The AI works from the platform.";
 
 export const screensWords = (n: number): string => `${plural(n, "screen")} seen`;
@@ -92,7 +84,7 @@ export interface WhereOption {
 }
 
 /**
- * Where an exploration runs: where the project runs its tests, or in runners mode (round 52) always the person's runner, the whole exploration
+ * Where an exploration runs: where the project runs its tests, or in runners mode always the person's runner, the whole exploration
  * on it. On the person's runner the server's own sentence says whether it can (`can.phoneSession`; in runners mode `can.phoneExplore`, which
  * also says when the runner program is too old); a server that does not say decides at the click.
  */

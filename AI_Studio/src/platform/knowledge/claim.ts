@@ -40,15 +40,14 @@ export async function tryClaim(sql: Sql, projectId: string, key: string, jobId: 
 /** Waits while another live job holds `key`, then takes it. Throws the signal's reason when aborted while waiting. */
 export async function claimDiscovery(
     sql: Sql,
-    o: { projectId: string; key: string; jobId: string; signal: AbortSignal; emit: (e: EngineEvent) => void; pollMs?: number; now?: () => number },
+    o: { projectId: string; key: string; jobId: string; signal: AbortSignal; emit: (e: EngineEvent) => void; pollMs?: number },
 ): Promise<{ waitedMs: number; waitedFor?: string }> {
-    const now = o.now ?? Date.now;
-    const started = now();
+    const started = Date.now();
     let waitedFor: string | undefined;
     for (;;) {
         o.signal.throwIfAborted();
-        const r = await tryClaim(sql, o.projectId, o.key, o.jobId, now());
-        if (r.acquired) return waitedFor === undefined ? { waitedMs: now() - started } : { waitedMs: now() - started, waitedFor };
+        const r = await tryClaim(sql, o.projectId, o.key, o.jobId, Date.now());
+        if (r.acquired) return waitedFor === undefined ? { waitedMs: Date.now() - started } : { waitedMs: Date.now() - started, waitedFor };
         if (waitedFor === undefined)
             o.emit({
                 stage: "discovery",

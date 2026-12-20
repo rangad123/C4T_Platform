@@ -101,7 +101,7 @@ export async function afterCaseJob(repo: Repo, job: JobRow): Promise<JobRow | nu
     const failure = made.length === 0 ? (done.error ?? "") : undefined;
     if (failure !== undefined && job.options.plainCaseFailed === failure) return null;
     // A person started another run meanwhile: theirs goes first, and the cases left are generated again later.
-    if (repo.listJobs(pid).some((j) => j.id !== job.id && !TERMINAL.includes(j.status))) return null;
+    if (repo.listJobs(pid, { active: true }).some((j) => j.id !== job.id)) return null;
     const cases = new ManualCaseStore(repo.db);
     const apis = repo.getLatestAppModel(pid)?.apis ?? [];
     for (let id = queue.shift(); id; id = queue.shift()) {

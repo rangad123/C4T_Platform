@@ -10,7 +10,7 @@ import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startHeartbeat } from "../../../src/platform/ops/heartbeat.js";
 let stopBeat: (() => void) | undefined;
-import { loadConfig, REPO_ROOT } from "../../../src/config.js";
+import { loadConfig } from "../../../src/config.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { convertMaestroFlow, convertMaestroFlows, MaestroSyntaxError, type FlowReport } from "../../../src/engine/import/maestro.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";

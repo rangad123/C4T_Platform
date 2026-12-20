@@ -1,7 +1,7 @@
 # Tooltips and in-place explanations
 
-A first-time tester should understand every non-obvious control, status, number and setting without leaving the page. Round 19 adds
-one tooltip primitive, a "?" help button, one file of definitions, and wires them into the shared components. This page is for people
+A first-time tester should understand every non-obvious control, status, number and setting without leaving the page. The platform has
+one tooltip primitive, a "?" help button and one file of definitions, wired into the shared components. This page is for people
 who write UI code: how to use them, how to write a tip, and where the words live.
 
 ## What the tester sees
@@ -16,11 +16,11 @@ who write UI code: how to use them, how to write a tip, and where the words live
   a second tap, a tap elsewhere or Escape closes it.
 - **Statuses explain themselves**: every test status, severity, job (exploration/run) badge, run ribbon tick and metric with a "?" uses
   the same definition everywhere.
-- **Lists and tables explain their badges with one "?"** (round 21): badges in rows are not tab stops (a list of 200 tests would get 200
+- **Lists and tables explain their badges with one "?"**: badges in rows are not tab stops (a list of 200 tests would get 200
   stops), so each list or table with status-like badges has one "?" beside its heading or in its status column heading. It lists the
   values that list shows right now (only those), each with its definition: for example "Passing: The last run of this test passed…",
   "Failing: …", "Low severity: Minor…". Keyboard, screen reader and touch all reach it.
-- **A disabled button that says why can be reached with Tab** (round 21): a button with a tip that is disabled (for example
+- **A disabled button that says why can be reached with Tab**: a button with a tip that is disabled (for example
   "Save or discard your changes first") stays in the tab order, so the keyboard can read its reason. Pressing it does nothing (no
   click, no form submit), it looks exactly like a disabled button, and screen readers announce it as unavailable.
 
@@ -42,7 +42,7 @@ import { help } from "../../lib/help";
 <BadgeKey label="the badges in this list" entries={[...statusKey(rows.map((t) => t.validationStatus)), ...severityKey(rows.map((t) => t.severity?.severity))]} />
 ```
 
-- `BadgeKey` (round 21) is a HelpTip named "About <label>" whose panel lists one line per entry (`{ word, text }`; empty or repeated
+- `BadgeKey` is a HelpTip named "About <label>" whose panel lists one line per entry (`{ word, text }`; empty or repeated
   words are dropped, nothing at all renders nothing), in a wider panel (360 px). Build the entries from the rows the list shows, so it
   explains only the values present: `statusKey`, `severityKey`, `jobKey` (ui.tsx), `severityKey`, `validationKey`, `stateKey`,
   `authKey` (security/SecurityChrome.tsx), `findingKey` (security/Overview.tsx), or `keyEntries(order, present, word, text)` for any
@@ -98,7 +98,7 @@ tokens, runners (online = heard from in the last 45 seconds, `agent-store.ts`), 
 and the Security Assessment: assessment states, finding validation states, severity, confidence (`findings/normalize.ts`: high = a
 known rule matched; high with evidence starts as Probable), categories, risk levels (the rules in `findings/overview.ts`),
 authorization states, and the numbers (`engine/summary/pass-rate.ts`, `trends.ts`, the security overview counts, compliance).
-Round 22 added the states and reasons of rounds 20-21: a saved sign-in's state for a signed-in assessment (`signIn`: ready,
+It also covers these states and reasons: a saved sign-in's state for a signed-in assessment (`signIn`: ready,
 not checked yet, expired, missing, saved for another site, cannot be read; `security/signin.ts`), why an assessment message was sent
 (`notifyReason`; `security/notify.ts`), what an assessment does with each operation of an uploaded API document (`apiOperation`;
 `security/api-document.ts`), and per-project access (`projectAccess`: All projects or Only these projects; `projectRole`: a role in one
@@ -123,7 +123,7 @@ until it has a sentence. To add one, put it in the right group and run `tests/we
   inside a dialog (Escape closes the tip and not the dialog; the dialog still works), a menu still works and no tip covers it,
   FieldHelp, reduced motion, axe in light and dark with tips open, a list's BadgeKey (one stop, only the values shown), a disabled
   Button with a tip (Tab reaches it, it says why, Enter, Space, a click and Enter in its form's field do nothing), and on a 375 px
-  touch screen: tap on "?", no hover tips on touch, no sideways scroll. Since round 21 the whole file runs in **Chromium, Firefox and
+  touch screen: tap on "?", no hover tips on touch, no sideways scroll. The whole file runs in **Chromium, Firefox and
   WebKit**, each when Playwright's build of it is installed (otherwise that group is skipped and its name says why; nothing is
   downloaded). Firefox's phone context has touch but no `isMobile` (Playwright does not emulate mobile Firefox).
 
@@ -134,18 +134,17 @@ until it has a sentence. To add one, put it in the right group and run `tests/we
   needs must also be visible text.
 - Badges are not tab stops by default (a list would get one per row). **The rule:** pass `tipFocusable` when the badge is the one
   status of a page or panel: the header of a test, a run, an exploration, an assessment or a finding, and a card that shows one status.
-  Leave it off in lists and tables and give the list a `BadgeKey` instead (round 21: tests, needs attention, all runs, a run's tests,
+  Leave it off in lists and tables and give the list a `BadgeKey` instead (as on tests, needs attention, all runs, a run's tests,
   projects and the fleet dashboard, runners' devices and tokens, schedules, alert channels and deliveries, unreliable tests, releases
   and their history, run sequences and their earlier runs, environments and results per environment, farm sessions, a test's history,
   people and activity, the evaluation table, and the Security Assessment's applications, assessments, findings, overview lists and
-  delivery list; round 22: the security Activity list, the saved sign-in choice and the API document's operations).
-- A disabled Button with a tip is now a tab stop, so its tip should say why it is disabled while it is: round 22 made the tips of
-  "Upload API document", "Restore as a new project", "Use defaults" (a run in progress) and "Check" (a script too long) say so. A badge's own text that is only in its tip for one row (the projects a person sees, a deploy's commit) is still
+  delivery list, the security Activity list, the saved sign-in choice and the API document's operations).
+- A disabled Button with a tip is a tab stop, so its tip should say why it is disabled while it is, as the tips of
+  "Upload API document", "Restore as a new project", "Use defaults" (a run in progress) and "Check" (a script too long) do. A badge's own text that is only in its tip for one row (the projects a person sees, a deploy's commit) is still
   mouse-only; the key says what the badge means, not that row's detail.
 - Links are not Tab stops in WebKit by default (as in Safari, where Option+Tab reaches them, or Tab once "Press Tab to highlight each
   item" is on), so there a tooltip on a link opens from the keyboard that way; buttons and "?" are Tab stops in every engine.
-- Native `title` attributes outside `ui.tsx` are replaced by the area work of this round, page by page; any that remain are not
-  keyboard or touch accessible.
+- A native `title` attribute outside `ui.tsx` is not keyboard or touch accessible; use a tip instead.
 - The tooltip is checked in Playwright's Chromium, Firefox and WebKit builds (desktop and touch) on Windows; no difference in
   positioning, focus, Escape or touch needed a code change. Real Safari on a Mac or iPhone, and real phones, were not run here.
   Most feature pages' own UI tests run in Chromium only (`npm run test:ui:browsers` runs the smoke and flow tests in all three).

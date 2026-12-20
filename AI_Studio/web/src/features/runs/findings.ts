@@ -53,6 +53,8 @@ export interface FindingReview {
     requests?: string[];
     /** Artifact ids of the verification attempts' screenshots. */
     screenshots?: string[];
+    /** What the finding's run kept of its test, by id and kind (traces among them); older answers lack it. */
+    evidence?: { jobId: string | null; kept: Array<{ id: string; kind: string }>; missing: string[] };
     /** Null when no cause was found at a code location; `noCause` says why. */
     cause: { label: string; text: string } | null;
     noCause: string | null;
@@ -61,6 +63,8 @@ export interface FindingReview {
     stateRank: number;
     /** The verdicts the lifecycle lets a person give from this state. */
     personMay: { confirm: boolean; notABug: boolean };
+    /** A fixed rule's result: a fact, so it is never replayed. */
+    fact?: true;
     /** The issue it was filed as; older answers lack it. */
     issue?: IssueLink | null;
     /** How the latest Check the fix went, as its history says it (asked, still reproduces, or Fixed); null when none was asked. */
@@ -90,27 +94,12 @@ export interface FindingsAnswer {
 
 export const CONFIDENCE_WORD: Record<Confidence, string> = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" };
 export const CAPTURE_WORD: Record<CaptureState, string> = { captured: "Captured: kept as a failing check", observed_only: "Seen, not kept as a check" };
-export const NOT_SETTLED = "Needs a person to check";
-
-const SOURCED = "The expected result has a stated source";
-
-/** What a confidence means (Decision 9, confidenceOf): high and medium need a stated source and a kept failing check; the replay decides. */
-export function confidenceMeaning(f: Pick<CandidateFinding, "confidence" | "independence">): string {
-    if (f.confidence === "high") return `${SOURCED}, the saved test fails at that check, and it failed the same way when replayed from a fresh start.`;
-    if (f.confidence === "medium")
-        return f.independence === "state_dependent"
-            ? `${SOURCED} and the saved test fails at that check, but replayed from a fresh start it did not fail the same way, so it may depend on what ran before.`
-            : f.independence === "not_on_clean_state"
-              ? `${SOURCED} and the saved test fails at that check, and it failed the same way when replayed, but on the shared test account, so it may still depend on what earlier tests left there.`
-              : `${SOURCED} and the saved test fails at that check, but it could not be replayed from a fresh start.`;
-    return "The AI saw this while exploring, but no failing check of a stated expected result was kept.";
-}
 
 const EXPECTED_N = /^expected:(\d+)$/;
 
-/** Where the expected result comes from, in words: the requirements or rules, one of the test's planned expected results, or nowhere stated. */
+/** Where the expected result comes from, in words: the requirements or rules, one of the test's planned expected results, or nowhere stated (the test's own: a person's, a fixed rule's or the AI's). */
 export function sourceText(source: string | null): string {
-    if (source === null) return "No stated source: the AI’s own expectation";
+    if (source === null) return "No stated source: the test’s own expectation";
     const n = EXPECTED_N.exec(source);
     return n ? `Expected result ${n[1]} of the test’s plan` : "Stated in the application’s requirements or rules";
 }
@@ -178,8 +167,9 @@ export function actionsOf(r: Pick<FindingRecord, "state" | "groupId" | "review" 
     };
 }
 
-/** "Reproduced 2 of 3 times", or why there is no count yet. */
-export function reproductionText(r: { same: number; of: number }): string {
+/** "Reproduced 2 of 3 times", or why there is no count yet; a fixed rule's result is never replayed. */
+export function reproductionText(r: { same: number; of: number }, fact = false): string {
+    if (fact) return "A fixed rule's result, needs no replay";
     if (r.of === 0) return "Not tried yet";
     if (r.of === 1) return r.same ? "Failed once, not replayed yet" : "Not reproduced: the one attempt did not fail";
     return `Failed the same way ${r.same} of ${r.of} times`;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { clean, MAX_CASES } from "../../engine/manual/cases.js";
+import { MAX_CASES } from "../../engine/manual/cases.js";
+import { Required, Text } from "./manual-cases-routes.js";
 import { batchesOf, generateCasesForBatch, MAX_GENERATE_REQUIREMENTS, NO_MODEL_FOR_CASES, type GeneratedCase, type RequirementForCases } from "../../engine/manual/generate.js";
 import { classifyLlmError, describeLlmError } from "../../engine/llm/errors.js";
 import { aiNoteOf, aiOwnerOfActor, personLlm } from "../ai/config.js";
@@ -53,13 +54,8 @@ import type { RouteCtx } from "../routes/types.js";
  * Every lookup is by project and id together: another project's requirement or test answers 404.
  */
 
-const Text = (max: number, what: string) =>
-    z
-        .string({ error: (iss) => (iss.input === undefined ? `${what} is required` : `${what} must be text`) })
-        .transform(clean)
-        .pipe(z.string().max(max, `${what} can be at most ${max} characters`));
 const Ref = Text(MAX_REF, "The reference").pipe(z.string().refine((s) => s === "" || REF_PATTERN.test(s), "A reference uses letters, digits and . _ # -, like REQ-12"));
-const Title = Text(MAX_TITLE, "The title").pipe(z.string().min(1, "The title is required"));
+const Title = Required(MAX_TITLE, "The title");
 
 const Fields = {
     ref: Ref,
@@ -79,7 +75,7 @@ const Source = z
     })
     .refine((b) => Boolean(b.text?.trim()) !== Boolean(b.file), "Paste the requirements or choose a file (one of them)");
 const ImportBody = z.object({
-    requirements: z.array(z.object({ ...Fields, ref: Fields.ref.optional(), description: Fields.description.default(""), acceptanceCriteria: Fields.acceptanceCriteria.default(""), priority: Fields.priority.default("medium"), status: Fields.status.default("active") })).min(1, "There is nothing to import").max(MAX_REQUIREMENTS),
+    requirements: z.array(NewRequirement).min(1, "There is nothing to import").max(MAX_REQUIREMENTS),
     source: z.enum(["imported", "ai"]).default("imported"),
 });
 const LinkBody = z.object({ automated: z.array(z.string().max(64)).max(MAX_LINK_BATCH).default([]), manual: z.array(z.string().max(64)).max(MAX_LINK_BATCH).default([]) }).refine((b) => b.automated.length + b.manual.length > 0, "Choose at least one test to link");

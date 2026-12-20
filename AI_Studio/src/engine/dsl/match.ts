@@ -4,8 +4,10 @@
  * The matcher tries every phrase (and alias) against the tokens of a line. It remembers how far the best attempt got and what it
  * expected there, so a mistake is reported at the place it happened ("Expected the word "to" here").
  */
-import { compileTemplate, FRAME_LEAD, HTTP_METHODS, PHRASES, POPUP_SUFFIX, RESERVED_ROLE_WORDS, headWords, type El, type PhraseDef, type SlotType } from "./grammar.js";
+import { compileTemplate, FRAME_LEAD, PHRASES, POPUP_SUFFIX, RESERVED_ROLE_WORDS, headWords, type El, type PhraseDef, type SlotType } from "./grammar.js";
 import { editDistance, scanJsonEnd, type Token } from "./lexer.js";
+import { PARAM_NAME } from "../blocks/model.js";
+import { HTTP_METHODS } from "../spec/schema.js";
 
 export type Slots = Record<string, unknown>;
 
@@ -39,9 +41,8 @@ interface SlotRead {
     next: number;
 }
 
-const NUMBER = /^-?\d+(\.\d+)?$/;
-const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
-/** Longest JSON value a step carries (the same number as the builder's JSON cap). */
+export const NUMBER = /^-?\d+(\.\d+)?$/;
+/** Longest JSON value a step carries (also the builder's JSON cap). */
 export const JSON_MAX = 20_000;
 
 /** A key that could change an object's prototype when a value is copied later; text tests never carry one (Fastify's JSON parser refuses the same). */
@@ -406,10 +407,9 @@ function walk(els: El[], i: number, toks: Token[], ti: number, slots: Slots, src
 }
 
 /** Every phrase that reads the whole line (usually one). `fx` learns where the best attempt stopped. */
-export function matchAll(toks: Token[], src: string, fx: Furthest, only?: (p: PhraseDef) => boolean): LineMatch[] {
+export function matchAll(toks: Token[], src: string, fx: Furthest): LineMatch[] {
     const found: LineMatch[] = [];
     for (const phrase of PHRASES) {
-        if (only && !only(phrase)) continue;
         fx.current = phrase;
         for (const template of [phrase.template, ...(phrase.aliases ?? [])]) {
             const hit = walk(compileTemplate(template), 0, toks, 0, {}, src, fx, (ti, slots) => {

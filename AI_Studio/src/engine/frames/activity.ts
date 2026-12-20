@@ -29,11 +29,14 @@ const PATH_MAX = 60;
 /** A secret is only searched for when it is long enough not to be found in ordinary words by accident. */
 const MIN_SECRET = 3;
 
+/** A hash route such as #/inbox (without its query), or "" for any other hash. */
+const hashRoute = (u: URL): string => (/^#!?\//.test(u.hash) ? u.hash.split("?")[0]! : "");
+
 /** "/pricing" for https://shop.test/pricing?plan=x#top (no query, no host); a hash route such as #/inbox stays because it is the page. */
 export function pathOf(url: string): string {
     try {
         const u = new URL(url);
-        const hash = /^#!?\//.test(u.hash) ? u.hash.split("?")[0]! : "";
+        const hash = hashRoute(u);
         const p = `${u.pathname}${hash}`;
         return p.length > PATH_MAX ? `${p.slice(0, PATH_MAX - 1)}…` : p || "/";
     } catch {
@@ -46,7 +49,7 @@ export function safeAddress(url: string): string {
     try {
         const u = new URL(url);
         if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-        const hash = /^#!?\//.test(u.hash) ? u.hash.split("?")[0]! : "";
+        const hash = hashRoute(u);
         const text = `${u.protocol}//${u.host}${u.pathname}${u.search ? "?…" : ""}${hash}`;
         return text.length > 300 ? `${text.slice(0, 299)}…` : text;
     } catch {
@@ -132,6 +135,7 @@ function labelOf(step: Step): string | undefined {
 export function activityOfStep(step: Step, pageUrl: string): Activity {
     switch (step.action) {
         case "navigate":
+        case "back":
             return { kind: "opened", url: pageUrl };
         case "click":
             return { kind: "clicked", name: labelOf(step) };

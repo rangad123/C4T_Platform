@@ -36,7 +36,7 @@ import { ReviewStore } from "../reviews/store.js";
 import { LocatorStore, NameTakenError, type ElementUser, type StoredElement } from "./locator-store.js";
 import { storeScript } from "../runs/repo-sink.js";
 import { putText } from "../storage/object-store.js";
-import { TERMINAL_STATES, type TestRow } from "../repo.js";
+import type { TestRow } from "../repo.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const MESSAGE_MAX_TESTS = 5;
@@ -100,7 +100,7 @@ export function importObjectsFor(repo: RouteCtx["repo"], projectId: string, raw:
     };
 }
 
-const testsLine = (users: Array<{ testKey: string; title: string }>): string => {
+export const testsLine = (users: Array<{ testKey: string; title: string }>): string => {
     const shown = users.slice(0, MESSAGE_MAX_TESTS).map((u) => `${u.testKey} ${u.title}`);
     return shown.join(", ") + (users.length > shown.length ? ` and ${users.length - shown.length} more` : "");
 };
@@ -490,7 +490,7 @@ export interface BriefTest {
     testId: string;
     title: string;
 }
-const briefTest = (u: { id: string; testKey: string; title: string }): BriefTest => ({ id: u.id, testId: u.testKey, title: u.title });
+export const briefTest = (u: { id: string; testKey: string; title: string }): BriefTest => ({ id: u.id, testId: u.testKey, title: u.title });
 
 export interface Propagation {
     /** How many tests use the element (and so changed with it). */
@@ -574,7 +574,7 @@ export function locatorServices(ctx: RouteCtx) {
             application = undefined;
         }
         // From here on everything is synchronous: the busy check, the status change and the new job cannot be interleaved by another request.
-        const busy = repo.listJobs(projectId).some((j) => !TERMINAL_STATES.includes(j.status));
+        const busy = repo.listJobs(projectId, { active: true }).length > 0;
         for (const t of tests) repo.updateTest(t.id, { validationStatus: "PENDING", reason });
         if (!application) return { ...base, revalidation: { status: "waiting", message: "The tests will be validated again the next time you run them." }, problems };
         if (busy) return { ...base, revalidation: { status: "waiting", message: "A run is in progress. These tests are marked as waiting; run them again when it has finished." }, problems };

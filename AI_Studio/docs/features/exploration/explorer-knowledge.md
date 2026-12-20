@@ -33,7 +33,7 @@ its events name.
   project (another project's picture is a `404`). They expire with the project's screenshots under its retention policy; the map names a
   picture only while its file is kept. Only the pages tests start on show theirs.
 
-**The switch.** Project **Settings → General → Keep page thumbnails** (owner decision 2026-11-21): **on by default**. Off means later
+**The switch.** Project **Settings → General → Keep page thumbnails**: **on by default**. Off means later
 explorations take and store no pictures. Pictures kept before stay until they expire. Only people who may change the project's settings
 can change it, and it can be saved once the application has an address. It is saved with what the agents need
 (`project_agent_inputs.settings_json`, `keepThumbnails`; never saved means on) and travels in a project backup.

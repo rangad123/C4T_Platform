@@ -129,4 +129,4 @@ folder), stops the agent gracefully: running tasks are cancelled and reported "T
 - If the platform restarts while a run is going, the next attempt picks up the same task, or its stored result, when what it would send is
   unchanged (`runner-restarts.md`). The run is not reported as passed.
 - The upload reservation is per platform process; the agent routes are served by one process.
-- Not verified on Windows or macOS in this round: the protocol code is the same on every system; the tests ran on Linux.
+- Not verified on Windows or macOS: the protocol code is the same on every system; the tests ran on Linux.

@@ -19,7 +19,7 @@ import { renderPermissionStep } from "../mobile/state/permission-step.js";
 // Phone check tests (start-up, accessibility) carry a marker line the mobile runner reads; every other test renders exactly as before ("").
 import { webOnlyProblem } from "../web/checks.js";
 import { phoneCheckMarker } from "../mobile/quality/findings.js";
-// How every phone test starts (the launcher activity the runner resolved on the phone) and its system dialog watch (RUN, round 24).
+// How every phone test starts (the launcher activity the runner resolved on the phone) and its system dialog watch.
 import { PHONE_START_IMPORT, phoneStartHooks } from "../mobile/device/start-script.js";
 
 type StepLocator = NonNullable<Extract<Step, { action: "click" }>["locator"]>;
@@ -113,7 +113,6 @@ function scrollTarget(l: StepLocator, platform: TestSpec["platform"]): string | 
     return fallbacks.length ? `(await firstOf(0, ${[head, ...fallbacks.map(fallbackCall)].join(", ")}))` : head;
 }
 
-/** Does the script need the `firstOf` helper? */
 export const usesFirstOf = (spec: TestSpec): boolean =>
     spec.platform !== "ios" && spec.steps.some((s) => "locator" in s && s.locator !== undefined && (s.locator as StepLocator).fallbacks !== undefined && (s.locator as StepLocator).fallbacks!.length > 0);
 
@@ -196,7 +195,9 @@ function renderStep(step: Step, platform: TestSpec["platform"] = "android"): str
         case "dialog":
         case "download":
         case "email":
+        case "continueAs":
         case "remember":
+        case "back":
         case "clock":
         case "condition":
             // Web page steps (test files, drag and drop): a phone test has no file field or HTML drag events to drive.

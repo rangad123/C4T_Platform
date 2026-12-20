@@ -11,6 +11,8 @@ export interface JunitCase {
     last?: { status: string; durationMs: number | null; error: string | null };
     /** In quarantine: a failure is reported as skipped ("quarantined: reason") and does not count as a failure. */
     quarantine?: { reason: string };
+    /** A finding the gate lets through (`ai-test --fail-on`): a passing case with this text in its output. */
+    belowGate?: string;
 }
 
 const esc = (s: string) =>
@@ -47,6 +49,7 @@ export function buildJunit(suiteName: string, tests: JunitCase[]): string {
       <skipped message="${esc(`quarantined: ${t.quarantine.reason}`.slice(0, 300))}"/>
     </testcase>`;
         }
+        if (t.belowGate !== undefined) return `${open}${props}\n      <system-out>${esc(t.belowGate)}</system-out>\n    </testcase>`;
         if (last.status !== "passed" || t.validationStatus === "NEEDS_REVIEW") {
             failures++;
             const type = t.validationStatus === "NEEDS_REVIEW" ? "application-finding" : "test-failure";

@@ -1,5 +1,5 @@
 /**
- * Test Case Generation projects (founder 2026-11-19, SPEC D3 and owner decisions Q4, Q6).
+ * Test Case Generation projects (SPEC D3).
  *
  * A project is one when it is tested by the AI agent only (no code mode) and its saved choice of testing agents includes
  * `test-generation`, alone or with other agents (Q6: such a project does the test-case job only). Its explorations are plan-only:
@@ -14,7 +14,7 @@ import type { EngineEvent } from "../../engine/context.js";
 import type { LlmClient } from "../../engine/llm/provider.js";
 import { classifyLlmError, describeLlmError } from "../../engine/llm/errors.js";
 import { CASE_GENERATOR_VERSION, SYSTEM, writeCasesFor, type RequirementForCases } from "../../engine/manual/generate.js";
-import { FORGOTTEN_KEY } from "./outcome.js";
+import { forgottenAt } from "./outcome.js";
 import { canonicalJson } from "../ai/llm-response-cache.js";
 import type { ObjectStore } from "../storage/object-store.js";
 import { HttpError } from "../http/http-error.js";
@@ -69,7 +69,7 @@ const BATCHES_AT_ONCE = 3;
 
 /**
  * What lets a run reuse the cases of unchanged requirements: the object store ("Forget what we learned"). Not the AI: cases are shared
- * across every key and model of the project, as the response cache's answers are (owner decision 2026-12-07).
+ * across every key and model of the project, as the response cache's answers are.
  */
 export interface CaseReuse {
     store: ObjectStore;
@@ -89,13 +89,7 @@ export function requirementFp(r: Omit<RequirementForCases, "id">, platform: stri
  * "Forget what we learned" (case-outcome.ts leaves such runs out too). Only this agent's own runs are read: no other agent's outcome.
  */
 async function lastCases(repo: Repo, store: ObjectStore, projectId: string): Promise<{ jobId: string; byFp: Map<string, Array<Record<string, unknown>>> } | undefined> {
-    let since: string | undefined;
-    try {
-        const at = (JSON.parse((await store.getBytes(FORGOTTEN_KEY(projectId))).toString("utf8")) as { at?: unknown }).at;
-        since = typeof at === "string" ? at : undefined;
-    } catch {
-        since = undefined; // never forgotten
-    }
+    const since = await forgottenAt(store, projectId);
     const job = repo.listJobs(projectId).find((j) => j.status === "COMPLETED" && j.options.requirementsOnly === true && !(since && j.createdAt <= since));
     if (!job) return undefined;
     const byFp = new Map<string, Array<Record<string, unknown>>>();
@@ -111,7 +105,7 @@ async function lastCases(repo: Repo, store: ObjectStore, projectId: string): Pro
 }
 
 /**
- * A run from the requirements alone (SPEC R16, owner decision Q7; `requirementsOnly`): the project's active requirements go to the
+ * A run from the requirements alone (SPEC R16; `requirementsOnly`): the project's active requirements go to the
  * requirements generator (engine/manual/generate.ts), and each case it writes is announced as the run's `scenario_planned` event, which
  * case-outcome.ts reads as the run's test cases (no page; the tree node is the requirement area). Nothing is saved or run here.
  * With `reuse` (not for "Explore everything again"), a requirement whose fingerprint equals one in the latest finished run of this kind

@@ -23,7 +23,7 @@
  *
  * The levels are ordered: `rank(profile)` gives the order, so "at most this level" is a comparison rather than a list.
  */
-import { SCAN_INTENSITIES, type ScanApproval, type ScanIntensity, type ScannerId } from "./contract.js";
+import { SCAN_INTENSITIES, type ScanIntensity, type ScannerId } from "./contract.js";
 
 export interface ScanProfile {
     readonly id: ScanIntensity;
@@ -122,24 +122,4 @@ export function profileRefusal(profile: ScanIntensity, environment: string, hasA
 export function approvalProblem(profile: ScanIntensity): string | undefined {
     const p = SCAN_PROFILES[profile];
     return p?.requiresApproval ? APPROVAL_NEEDED(p.title) : undefined;
-}
-
-/** The approval a scan at this profile needs, or undefined when the profile needs none. */
-export function requiredApproval(profile: ScanIntensity, environment: string, by: { id: string; name: string }, at = new Date()): ScanApproval | undefined {
-    const p = SCAN_PROFILES[profile];
-    if (!p.requiresApproval) return undefined;
-    return {
-        profile,
-        approvedByUserId: by.id,
-        approvedByName: by.name,
-        approvedAt: at.toISOString(),
-        environment,
-        statement: `The ${p.title} profile was approved for this ${environment} application.`,
-    };
-}
-
-/** One plain sentence of what a report must say about a profile, printed with every run's findings. */
-export function profileStatement(profile: ScanIntensity): string {
-    const p = SCAN_PROFILES[profile];
-    return `${p.title}: ${p.description}`;
 }

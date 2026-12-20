@@ -78,7 +78,6 @@ describe("test suites page", () => {
         await pwExpect(page.getByRole("list", { name: "Groups by area" }).getByText("Checkout")).toBeVisible();
         await pwExpect(page.getByText("Made for you")).toBeVisible();
         await pwExpect(page.getByText("No suites yet")).toBeVisible();
-        expect(await page.locator("[data-testid=planned-suites]").count()).toBe(0);
     });
 
     it("makes a suite and opens it", async () => {

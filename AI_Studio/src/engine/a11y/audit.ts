@@ -10,10 +10,13 @@
  *  - `locator` scopes the audit: css (without nth) is passed to axe `.include()` as-is; any other
  *    strategy is resolved by Playwright and the matched element is tagged with a temporary
  *    data attribute that axe then includes (axe only understands CSS selectors).
+ *  - a whole-page audit (no `locator`) runs twice: at the window's size and at a phone's width (A11Y_PHONE); an element that breaks a
+ *    rule only on the phone is named "at 390 px: <selector>".
  */
 // @axe-core/playwright is loaded when an audit runs, not when this file is: the runner program (which bundles this file) must start without
 // its test tools installed, so "node runner.mjs --check" can still say what is missing (docs/features/runners/runner-check.md).
 import type { Locator as PwLocator, Page } from "@playwright/test";
+import { settleForCheck } from "../responsive/settle.js";
 
 export const A11Y_IMPACTS = ["minor", "moderate", "serious", "critical"] as const;
 export type A11yImpact = (typeof A11Y_IMPACTS)[number];
@@ -33,6 +36,62 @@ export const A11Y_ALL_RULES_TAG = "a11y-all-rules";
 export const A11Y_ALL_RULES_PREFIX = "Accessibility audit, every rule found:";
 /** In that list, the line before what axe could not decide by itself ("needs review", its `incomplete`): never a failure. */
 export const A11Y_NEEDS_REVIEW_PREFIX = "Needs a person's check:";
+
+/** A whole-page audit also looks at the page at a phone's width: a menu button shown only on phones is display:none, so unseen, at 1280 px. */
+export const A11Y_PHONE = { width: 390, height: 844 } as const;
+/** In front of an element seen only at the phone's width. */
+export const A11Y_PHONE_MARK = `at ${A11Y_PHONE.width} px: `;
+
+/**
+ * Plain JavaScript shared by the generated scripts (pasted, ../generators/playwright.ts) and runA11yAudit (run with `new Function`), so
+ * both audit the phone width the same way. Free of backticks and "${": it is pasted into a template literal.
+ */
+export const A11Y_PHONE_HELPER_SOURCE = String.raw`const A11Y_PHONE = ${JSON.stringify(A11Y_PHONE)};
+const A11Y_PHONE_MARK = ${JSON.stringify(A11Y_PHONE_MARK)};
+
+/** The desktop audit's violations, plus what the phone width adds (engine/a11y/audit.ts): an element seen only there is marked. */
+function withPhoneViolations(desktop, phone) {
+    const IMPACTS = ["minor", "moderate", "serious", "critical"];
+    const key = (n) => JSON.stringify(n.target);
+    const out = desktop.map((v) => ({ ...v, nodes: [...v.nodes] }));
+    for (const v of phone) {
+        const had = out.find((d) => d.id === v.id);
+        const known = new Set(had ? had.nodes.map(key) : []);
+        const extra = v.nodes.filter((n) => !known.has(key(n))).map((n) => ({ ...n, target: [A11Y_PHONE_MARK + n.target.map((t) => (Array.isArray(t) ? t.join(" >> ") : String(t))).join(" >> ")] }));
+        if (!extra.length) continue;
+        if (!had) out.push({ ...v, nodes: extra });
+        else {
+            had.nodes.push(...extra);
+            if (IMPACTS.indexOf(v.impact || "minor") > IMPACTS.indexOf(had.impact || "minor")) had.impact = v.impact;
+        }
+    }
+    return out;
+}
+
+/** Audit the page again at the phone's width (analyze() runs axe), then put the window back. A window already that narrow is left as it is. */
+async function a11yAtPhoneWidth(page, violations, analyze, settle) {
+    const size = page.viewportSize();
+    if (!size || size.width <= A11Y_PHONE.width) return violations;
+    await page.setViewportSize(A11Y_PHONE);
+    try {
+        await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => undefined);
+        await settle(page);
+        return withPhoneViolations(violations, await analyze());
+    } finally {
+        await page.setViewportSize(size);
+    }
+}
+`;
+
+type PhoneRuntime = {
+    withPhoneViolations(desktop: A11yViolationLike[], phone: A11yViolationLike[]): A11yViolationLike[];
+    a11yAtPhoneWidth(page: Page, violations: A11yViolationLike[], analyze: () => Promise<A11yViolationLike[]>, settle: (page: Page) => Promise<void>): Promise<A11yViolationLike[]>;
+};
+let phoneRuntime: PhoneRuntime | undefined;
+/** The shared phone-width helper, run here. */
+export function a11yPhoneRuntime(): PhoneRuntime {
+    return (phoneRuntime ??= new Function(`${A11Y_PHONE_HELPER_SOURCE}\nreturn { withPhoneViolations, a11yAtPhoneWidth };`)() as PhoneRuntime);
+}
 
 /** Rules / targets kept in the message: it is shown to users and the runner truncates step errors at 800 chars. */
 export const A11Y_MAX_RULES = 5;
@@ -123,6 +182,8 @@ export async function runA11yAudit(page: Page, minImpact: A11yImpact, scope?: st
     await page.waitForLoadState("load", { timeout }).catch(() => undefined);
     // A single-page app fills the page after "load": audit what it renders, as the health checks wait for it (health/checks.ts healthSettle).
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
+    // The same step the generated script takes.
+    await settleForCheck(page);
     const { AxeBuilder } = await import("@axe-core/playwright");
     const builder = new AxeBuilder({ page }).withTags([...WCAG_TAGS]);
     if (typeof scope === "string") {
@@ -134,6 +195,8 @@ export async function runA11yAudit(page: Page, minImpact: A11yImpact, scope?: st
         builder.include(`[data-a11y-scope="${mark}"]`);
     }
     const results = await builder.analyze();
-    const message = formatA11yViolations(results.violations, minImpact);
+    // A whole page is also audited at a phone's width (one more axe pass).
+    const violations = scope ? results.violations : await a11yPhoneRuntime().a11yAtPhoneWidth(page, results.violations, async () => (await new AxeBuilder({ page }).withTags([...WCAG_TAGS]).analyze()).violations, settleForCheck);
+    const message = formatA11yViolations(violations, minImpact);
     if (message) throw new Error(message);
 }

@@ -20,6 +20,7 @@ import type { LanguageModel } from "ai";
 import type { EngineEvent } from "../context.js";
 import { CLASS_RULES, LlmCallError, classifyLlmError, describeLlmError, scrubDetail, type LlmErrorInfo } from "./errors.js";
 import { healthLog } from "./health.js";
+import { thinkingRoom, withRoom } from "./effort.js";
 
 export type ModelV3 = Extract<LanguageModel, { specificationVersion: "v3" }>;
 type CallOptions = Parameters<ModelV3["doGenerate"]>[0];
@@ -54,6 +55,14 @@ export const DEFAULT_POLICY: ResiliencePolicy = {
     breakerCooldownMs: 60_000,
 };
 
+/**
+ * A call whose answer limit is this or less is routine (a verdict, a failure triage, a field label, a plain-English API test, a connection
+ * check): it is sent at low effort (effort.ts). A thinking model would otherwise spend a short limit thinking and leave no answer.
+ */
+export const SHORT_ANSWER_TOKENS = 1500;
+/** Time allowed per answer token: about 67 tokens/s, below the slowest measured MiniMax answers (82/s), so a long answer can finish. */
+const MS_PER_ANSWER_TOKEN = 15;
+
 /** The wait before retry number `retry` (0-based): exponential, capped, with jitter between half and all of it. */
 export function backoffDelay(retry: number, policy: Pick<ResiliencePolicy, "baseDelayMs" | "maxDelayMs">, random: () => number = Math.random): number {
     const full = Math.min(policy.maxDelayMs, policy.baseDelayMs * 2 ** retry);
@@ -72,6 +81,7 @@ export class CircuitBreaker {
     private failures = 0;
     private openUntil = 0;
     private trialRunning = false;
+    private trialWaiters: Array<() => void> = [];
     lastError?: string;
 
     constructor(
@@ -91,22 +101,30 @@ export class CircuitBreaker {
     success(): void {
         this.failures = 0;
         this.openUntil = 0;
-        this.trialRunning = false;
+        this.endTrial();
     }
     /** Counts a failure; true when this failure opened (or re-opened) the breaker. */
     failure(message?: string): boolean {
         this.lastError = message;
         this.failures++;
         if (this.trialRunning || (this.openUntil === 0 && this.failures >= this.threshold)) {
-            this.trialRunning = false;
             this.openUntil = this.now() + this.cooldownMs;
+            this.endTrial();
             return true;
         }
         return false;
     }
     /** A trial call that ended without a verdict on the provider (for example a refused answer) lets the next one try. */
     release(): void {
+        this.endTrial();
+    }
+    /** Resolves when the running trial call has its outcome (at once when none is running). */
+    trialEnded(): Promise<void> {
+        return this.trialRunning ? new Promise((resolve) => this.trialWaiters.push(resolve)) : Promise.resolve();
+    }
+    private endTrial(): void {
         this.trialRunning = false;
+        for (const wake of this.trialWaiters.splice(0)) wake();
     }
     state(): { key: string; open: boolean; until: string | null; failuresInARow: number; lastError: string | null } {
         const open = this.openUntil !== 0 && this.now() < this.openUntil;
@@ -196,6 +214,18 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
     });
 }
 
+/** `p`, or the caller's abort, whichever comes first. */
+function unlessAborted(p: Promise<void>, signal?: AbortSignal): Promise<void> {
+    if (!signal) return p;
+    if (signal.aborted) return Promise.reject(signal.reason);
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+    });
+    return Promise.race([p, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
 export class ResilientModel implements ModelV3 {
     readonly specificationVersion = "v3" as const;
     readonly provider: string;
@@ -212,8 +242,6 @@ export class ResilientModel implements ModelV3 {
     private events = 0;
     private readonly answeredOnce = new Set<string>();
     private readonly pausedTold = new Set<string>();
-    /** The last model that answered (for callers without a slot). */
-    lastAnswered?: string;
 
     constructor(
         readonly chain: readonly ChainEntry[],
@@ -250,12 +278,19 @@ export class ResilientModel implements ModelV3 {
     }
 
     private answered(entry: ChainEntry, index: number): void {
-        this.lastAnswered = entry.name;
         const slot = answeredSlot.getStore();
         if (slot) slot.model = entry.name;
         if (this.answeredOnce.has(entry.name)) return;
         this.answeredOnce.add(entry.name);
         this.emit("ai_model_answered", "info", index === 0 ? `The AI model ${entry.name} answered.` : `The fallback AI model ${entry.name} answered.`, { model: entry.name, provider: entry.provider, fallback: index > 0 });
+    }
+
+    /** Tells the job once per provider that its calls are paused. */
+    private tellPaused(entry: ChainEntry, until: number, then: string): void {
+        if (this.pausedTold.has(entry.breakerKey)) return;
+        this.pausedTold.add(entry.breakerKey);
+        const at = new Date(until).toISOString();
+        this.emit("ai_provider_paused", "warn", `Calls to the AI provider of ${entry.name} are paused until ${at.slice(11, 16)} UTC after repeated failures${then}.`, { model: entry.name, provider: entry.provider, until: at });
     }
 
     async doGenerate(options: CallOptions): Promise<Awaited<ReturnType<ModelV3["doGenerate"]>>> {
@@ -286,9 +321,16 @@ export class ResilientModel implements ModelV3 {
         if (this.keyFailure) throw this.keyFailure;
         const callerSignal = options.abortSignal;
         const started = this.now();
-        const deadline = started + this.policy.deadlineMs;
-        let last: LlmCallError | undefined;
         const p = this.policy;
+        // A long answer is written at the provider's pace and nothing comes back before its end: its time limits grow with its size, the
+        // thinking a model of the chain may add to it included (effort.ts thinkingRoom).
+        const room = Math.max(...this.chain.map((e) => thinkingRoom(e.provider, e.name)));
+        const perTry = Math.max(p.attemptTimeoutMs, withRoom(options.maxOutputTokens ?? 0, options.maxOutputTokens === undefined ? 0 : room) * MS_PER_ANSWER_TOKEN);
+        const deadlineMs = Math.max(p.deadlineMs, 2 * perTry);
+        const deadline = started + deadlineMs;
+        // A long call that runs out of time says nothing about the provider's health until it gives up (counted once, like a rate limit).
+        const longCall = (options.maxOutputTokens ?? 0) > SHORT_ANSWER_TOKENS;
+        let last: LlmCallError | undefined;
 
         for (let i = 0; i < this.chain.length; i++) {
             const entry = this.chain[i]!;
@@ -297,23 +339,25 @@ export class ResilientModel implements ModelV3 {
             let info: LlmErrorInfo | undefined;
             for (let attempt = 0; attempt < attempts; attempt++) {
                 if (callerSignal?.aborted) throw callerSignal.reason ?? new Error("aborted");
-                const gate: BreakerGate = this.probe ? { ok: true, trial: false } : breaker.check();
+                let gate: BreakerGate = this.probe ? { ok: true, trial: false } : breaker.check();
+                // The last model has no fallback: a pause that ends before this call's deadline is waited out. When it ends the breaker
+                // lets one trial request through; the other waiting calls wait for its outcome (or the next pause) instead of piling on.
+                while (!gate.ok && i + 1 === this.chain.length && gate.until < deadline) {
+                    this.tellPaused(entry, gate.until, "; calls wait for it");
+                    const wait = gate.until - this.now();
+                    await (wait > 0 ? this.sleep(wait, callerSignal) : unlessAborted(breaker.trialEnded(), callerSignal));
+                    gate = breaker.check();
+                }
                 if (!gate.ok) {
                     info = { cls: "paused", detail: `until ${new Date(gate.until).toISOString().slice(11, 16)} UTC${breaker.lastError ? `, last: ${breaker.lastError}` : ""}` };
                     last = new LlmCallError(info, { modelName: entry.name });
-                    if (!this.pausedTold.has(entry.breakerKey)) {
-                        this.pausedTold.add(entry.breakerKey);
-                        this.emit("ai_provider_paused", "warn", `Calls to the AI provider of ${entry.name} are paused until ${new Date(gate.until).toISOString().slice(11, 16)} UTC after repeated failures${i + 1 < this.chain.length ? "; the next model is asked instead" : ""}.`, {
-                            model: entry.name,
-                            provider: entry.provider,
-                            until: new Date(gate.until).toISOString(),
-                        });
-                    }
+                    this.tellPaused(entry, gate.until, i + 1 < this.chain.length ? "; the next model is asked instead" : "");
                     break;
                 }
                 const remaining = deadline - this.now();
                 if (remaining <= 0) {
-                    throw new LlmCallError({ cls: "timeout", detail: `the call took longer than its ${seconds(p.deadlineMs)} limit` }, { modelName: entry.name });
+                    if (gate.trial) breaker.release();
+                    throw new LlmCallError({ cls: "timeout", detail: `the call took longer than its ${seconds(deadlineMs)} limit` }, { modelName: entry.name });
                 }
                 const slot = answeredSlot.getStore();
                 if (slot) slot.model = entry.name;
@@ -321,8 +365,8 @@ export class ResilientModel implements ModelV3 {
                 let timedOut = false;
                 const timer = setTimeout(() => {
                     timedOut = true;
-                    ctrl.abort(new Error(`No answer within ${seconds(Math.min(p.attemptTimeoutMs, remaining))}`));
-                }, Math.min(p.attemptTimeoutMs, remaining));
+                    ctrl.abort(new Error(`No answer within ${seconds(Math.min(perTry, remaining))}`));
+                }, Math.min(perTry, remaining));
                 const onCallerAbort = () => ctrl.abort(callerSignal?.reason);
                 callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
                 const t0 = this.now();
@@ -345,7 +389,8 @@ export class ResilientModel implements ModelV3 {
                     const wait = Math.max(backoffDelay(attempt, p, this.random), info.retryAfterMs ?? 0);
                     // A provider asking for a long pause, or a wait past the deadline: this model is unavailable for this call.
                     const givingUp = !rule.retryable || attempt === attempts - 1 || (info.retryAfterMs ?? 0) > p.maxRetryAfterMs || this.now() + wait >= deadline;
-                    if (rule.breaker === "attempt" || (rule.breaker === "call" && givingUp)) {
+                    const counts = info.cls === "timeout" && longCall ? "call" : rule.breaker;
+                    if (counts === "attempt" || (counts === "call" && givingUp)) {
                         if (breaker.failure(rule.label)) {
                             this.emit("ai_provider_paused", "warn", `The AI provider of ${entry.name} failed ${p.breakerFailures} times in a row (${rule.label.toLowerCase()}); calls to it are paused for ${seconds(p.breakerCooldownMs)}.`, {
                                 model: entry.name,

@@ -16,7 +16,7 @@ import { CapabilityProbe } from "../../../src/agent/capabilities.js";
 import { memoryLogger } from "../../../src/agent/log.js";
 import { loadConfig, REPO_ROOT } from "../../../src/config.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
-import { personalRunner, runOwner, testPerson } from "../../helpers/personal-runner.js";
+import { personalRunner, testPerson } from "../../helpers/personal-runner.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { Worker } from "../../../src/platform/worker.js";
 

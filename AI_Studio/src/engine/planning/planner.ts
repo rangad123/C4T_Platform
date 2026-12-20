@@ -18,6 +18,7 @@ import { mapLimit, throwIfAborted, type EngineContext } from "../context.js";
 import { LEVEL_SETTINGS } from "../levels.js";
 import { notesBlock, type SiteNote } from "../memory/notes.js";
 import { classifyLlmError } from "../llm/errors.js";
+import { inFence, SITE_FENCE, SITE_FENCE_RULE } from "../llm/page-fence.js";
 import { countStructured } from "../llm/provider.js";
 import { isBudgetExceeded } from "../llm/usage.js";
 import { ScenarioSchema, type Scenario } from "../spec/schema.js";
@@ -25,6 +26,7 @@ import { caseSimilarity, OTHER_PAGE_MATCH } from "../manual/case-similarity.js";
 import { writeCasesFor } from "../manual/generate.js";
 import { RequirementIndex } from "../requirements/index.js";
 import type { Requirement } from "../requirements/parse.js";
+import { citesRequirement } from "../requirements/cites.js";
 import { testDataPlanningRule } from "../testdata/generate.js";
 import type { AppModel, PageModel } from "../understanding/app-model.js";
 import { uncoveredTransitions } from "../screenmap/map.js";
@@ -65,7 +67,7 @@ export interface PlanOptions {
 
 /** A rule as the engine receives it: what it expects, whether a source states it, and what people decided about it. */
 export type KnowledgeRule = Pick<Rule, "ref" | "kind" | "description" | "expected" | "explicitness" | "workflows"> & { status: RuleStatus; evidenceGone?: { version: number; at: string; reason?: "requirement_retired" } };
-export type KnowledgeWorkflow = Pick<z.infer<typeof WorkflowSchema>, "id" | "name" | "preconditions" | "postconditions" | "sourceType"> & { steps: Array<{ order: number; action: string }> };
+export type KnowledgeWorkflow = Pick<z.infer<typeof WorkflowSchema>, "id" | "name" | "preconditions" | "postconditions" | "sourceType"> & { steps: Array<{ order: number; action: string }>; /** The kinds of user the source says take part (workflows-3). */ roles?: string[] };
 
 /** The project's application knowledge for one exploration: the model version it comes from, its rules and workflows. */
 export interface AppKnowledge {
@@ -347,11 +349,12 @@ Requirements rules:
 }
 
 /**
- * Which requirements have at least one planned scenario citing them. Deterministic — computed from the
- * final scenario list, so scenarios dropped later (e.g. needing credentials we don't have) don't count.
+ * Which requirements have at least one planned scenario with an expected result citing them ("(requirement 1.4)"); a scenario that only
+ * lists a requirement checks nothing of it. Deterministic — computed from the final scenario list, so scenarios dropped later (e.g.
+ * needing credentials we don't have) don't count.
  */
 export function requirementsCoverage(reqs: Requirement[], scenarios: Scenario[]): { covered: string[]; uncovered: Array<{ id: string; text: string }> } {
-    const cited = new Set(scenarios.flatMap((s) => s.requirements));
+    const cited = new Set(scenarios.flatMap((s) => s.requirements.filter((id) => s.expectedResults.some((e) => citesRequirement(e, id)))));
     return {
         covered: reqs.filter((r) => cited.has(r.id)).map((r) => r.id),
         uncovered: reqs.filter((r) => !cited.has(r.id)).map((r) => ({ id: r.id, text: r.text })),
@@ -391,7 +394,8 @@ Rules:
 - Sign-up scenarios must use unique throwaway data via "{{unique}}" (e.g. qa+{{unique}}@example.com) — say so in requiredData.
 - Scenarios that need a logged-in user set requiresAuth=true and may use credentials {{credentials.username}} / {{credentials.password}}.
 - Priority: critical = core revenue/auth journeys, high = main features, medium = secondary, low = edge polish.
-- Titles are short imperative statements ("Login fails with an incorrect password").`;
+- Titles are short imperative statements ("Login fails with an incorrect password").
+- ${SITE_FENCE_RULE}`;
 
 const PLAN_PAYMENT_RULES = {
     off:
@@ -439,20 +443,20 @@ function appSummary(model: AppModel): string {
     const documented = model.documentedTestCases.length
         ? `\nDocumented on the site itself (cover these):\n${model.documentedTestCases.slice(0, 40).map((t) => `- ${t.id ?? ""} ${t.name}`).join("\n")}`
         : "";
-    return `Application: ${model.url}\nType: ${model.siteType}\nPurpose: ${model.purpose}\nFeatures: ${model.features.join(", ")}\n\nPages:\n${cut(pages, SUMMARY_CHARS)}\n\nJourneys:\n${journeys}${documented}`;
+    return inFence(SITE_FENCE, `Application: ${model.url}\nType: ${model.siteType}\nPurpose: ${model.purpose}\nFeatures: ${model.features.join(", ")}\n\nPages:\n${cut(pages, SUMMARY_CHARS)}\n\nJourneys:\n${journeys}${documented}`);
 }
 
 /** Each page in full: headings, forms with their fields, the first `elements` controls, what interaction revealed, API calls. */
 function pageDetail(pages: PageModel[], elements: number): string {
     const share = Math.max(1_500, Math.floor(DETAIL_CHARS / Math.max(pages.length, 1)));
-    return pages
+    return inFence(SITE_FENCE, pages
         .map((p) => {
             const block = [
                 `### ${p.path} [${p.type}] ${p.purpose ?? p.title}`,
                 p.headings.length ? `  headings: ${p.headings.slice(0, 6).join(" | ")}` : "",
                 ...p.forms.map(
                     (f) =>
-                        `  form[${f.purpose}]${f.submitLabel ? ` submit "${f.submitLabel}"` : ""} fields: ${f.fields.map((x) => `${fieldName(x)}(${x.type}${x.required ? ",required" : ""})`).join(", ")}${
+                        `  form[${f.purpose}]${f.openedBy ? ` (shown after clicking ${JSON.stringify(f.openedBy)})` : ""}${f.submitLabel ? ` submit "${f.submitLabel}"` : ""} fields: ${f.fields.map((x) => `${fieldName(x)}(${x.type}${x.required ? ",required" : ""})`).join(", ")}${
                             f.conditional?.length ? `\n  conditional fields (plan a scenario per branch): ${f.conditional.map((c) => `after ${c.when} it shows ${c.shows.join(", ")}`).join("; ")}` : ""
                         }`,
                 ),
@@ -464,7 +468,7 @@ function pageDetail(pages: PageModel[], elements: number): string {
                 .join("\n");
             return block.length > share ? `${block.slice(0, share)}…` : block;
         })
-        .join("\n");
+        .join("\n"));
 }
 
 export interface PlanArea {
@@ -542,9 +546,20 @@ export function planCoverage(model: AppModel, scenarios: Array<Planned | Scenari
     return { total, covered: total - untouched.length, untouched };
 }
 
-const VAGUE = /^(the )?(page|screen|site|app|application)( (loads|opens|works|renders|is (displayed|shown|loaded|visible|rendered)))( (correctly|successfully|properly|fine|as expected))?\.?$|^(it|everything) works( as expected)?\.?$|^no errors?( occurs?| appears?| (is|are) shown)?\.?$/i;
+const VAGUE = /^(the )?(page|screen|site|app|application)( (loads|opens|works|renders|displays|is (displayed|shown|loaded|visible|rendered)))( fine)?\.?$|^(it|everything) works\.?$|^no errors?( occurs?| appears?| (is|are) shown)?\.?$/i;
+/** Words that add nothing to an outcome: "added to the cart successfully" is judged as "added to the cart". */
+const FILLER = /\s+(?:successfully|correctly|properly|as expected|without (?:any )?errors?)\.?$/i;
+/** "An appropriate message", "The form is submitted", "Results are shown": a thing any page has, doing what anything does. */
+const VAGUE_WORDS = /\bappropriate\b|^(?:the |an? )?(?:form|user|action|operation|request|process|results?|data|changes?|content|page|screen) (?:(?:is|are|was|were|has been|have been) )?\w+(?: in)?\.?$/i;
+/** A quoted text, a number or an address makes an outcome checkable whatever words are around it. */
+const CONCRETE = /["'“‘][^"'”’]{2,}["'”’]|\d|\/[\w-]/;
+/** An expected result a check cannot fail on, judged without its requirement citation ("(requirement 1.1)"). */
+export const isVague = (r: string) => {
+    const t = r.trim().replace(/\s*\((?:requirements?|req|source)\b[^)]*\)\.?$/i, "").replace(FILLER, "");
+    return !t || VAGUE.test(t) || (VAGUE_WORDS.test(t) && !CONCRETE.test(t));
+};
 /** A scenario whose every expected result is "the page loads" or alike proves nothing: it is left out (the gap pass plans again). */
-export const hasConcreteOutcome = (s: { expectedResults: string[] }) => s.expectedResults.some((r) => r.trim() && !VAGUE.test(r.trim()));
+export const hasConcreteOutcome = (s: { expectedResults: string[] }) => s.expectedResults.some((r) => !isVague(r));
 
 /** Title and intent, for removing duplicates: the same words in any order, from the same start page. */
 const STOP = new Set(["a", "an", "the", "is", "are", "to", "of", "on", "in", "with", "and", "for", "from", "be", "can", "user", "users"]);
@@ -674,7 +689,8 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
             titles.add(t);
             intents.add(k);
             // Keep only requirement ids that exist, so coverage can't be inflated by invented ids.
-            kept.push({ ...s, requirements: s.requirements.filter((id) => knownIds.has(id)) });
+            // The vague results beside a concrete one are dropped too: the writer would assert whatever is visible for them.
+            kept.push({ ...s, expectedResults: s.expectedResults.filter((r) => !isVague(r)), requirements: s.requirements.filter((id) => knownIds.has(id)) });
             added++;
         }
         return added;

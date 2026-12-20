@@ -1,8 +1,8 @@
 # Phones: is this phone ready, where phone tests run, how thorough, signing in
 
-Round 24, part DEVICE. What a tester sees in **Setup, Mobile app** and on the page of a running phone exploration, and how it works. The device
-choice itself (which phone a run uses), the exploration's limits and the plan's ideas are built by the other parts of round 24 and use these
-settings; their documents describe them.
+What a tester sees in **Setup, Mobile app** and on the page of a running phone exploration, and how it works. The device
+choice itself (which phone a run uses), the exploration's limits and the plan's ideas use these settings; their own documents
+describe them.
 
 ## What a tester sees
 
@@ -70,6 +70,13 @@ Phones on a runner are listed under **Phones on runners** by model and state; th
   steps say so. The platform never reads or types the code.
 - **Already signed in on this phone** and the app asks to sign in anyway, without a test account: the page asks the person to sign in on the phone
   by hand, then Continue.
+- **Tests start signed in.** Test runs keep the app's data, so after the AI signed in with the test account the app stays signed in. At the end of
+  the exploration the app is started once more to see where it opens, and the plan's tests start there, without the sign-in steps. "Sign in with the
+  test account" is listed as not written, and the plan says: "The tests start signed in, on the screen the app opened on after the exploration
+  signed in. On a phone where the app is not signed in, sign in to it by hand before running them." With **Start every test from a fresh install of
+  the app's data** on, the data is cleared before each test, so the tests sign in from the first screen. The same holds where the app's
+  data does not last until the run: an emulator the platform started for the exploration (it starts clean next time), an app the exploration
+  installed and removed again, a runner, or a device farm (or tests set to run on an emulator or a farm).
 
 ### The plan
 
@@ -113,3 +120,5 @@ the app looks fully explored."
 - A one-time code, captcha, fingerprint or face check is never answered by the platform. Sign-in forms that are web pages inside the app, two-step
   screens the detector does not recognise, or sign-in with Google/Apple accounts are not filled; the exploration goes on without signing in.
 - "Already signed in" relies on the app keeping its session: an app that signs out after some time needs signing in again on the phone.
+- Tests that start signed in fail on a phone where the app is no longer signed in. Screens seen only while signed out (the
+  sign-in screen, a signed-out home) are not tested then.

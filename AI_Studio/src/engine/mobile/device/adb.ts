@@ -8,6 +8,8 @@
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { adbPath, commandFor, toolCwd } from "../toolchain.js";
+import { SERIAL as SAFE_SERIAL } from "../phone-settings.js";
+import { PACKAGE as SAFE_PACKAGE, PERMISSION_NAME as SAFE_PERMISSION } from "../target.js";
 import { isComponent } from "../quality/startup.js";
 import { allowedChangeCommand, allowedReadCommand } from "./setup-commands.js";
 
@@ -83,8 +85,6 @@ export interface AdbOptions {
     setup?: boolean;
 }
 
-const SAFE_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
-const SAFE_SERIAL = /^[A-Za-z0-9._:-]{1,80}$/;
 const SAFE_KEYS = /^(KEYCODE_[A-Z_]{2,30}|\d{1,3})$/;
 const SAFE_PROPS = new Set(["ro.product.model", "ro.product.manufacturer", "sys.boot_completed", /* screen density, for the phone accessibility checks */ "ro.sf.lcd_density", "qemu.sf.lcd_density"]);
 const INT = /^-?\d{1,6}$/;
@@ -136,14 +136,12 @@ function adbKeyboardOk(rest: readonly string[]): boolean {
 }
 
 /**
- * `uninstall <package>`: removing the app a device session installed on a person's own phone, once the session is over (round 39). Only an
+ * `uninstall <package>`: removing the app a device session installed on a person's own phone, once the session is over. Only an
  * `Adb` made with `forCleanup()` may run it, and the session calls it only for the app it installed itself.
  */
 export function allowedCleanupCommand(a: readonly string[]): boolean {
     return a.length === 2 && a[0] === "uninstall" && SAFE_PACKAGE.test(a[1] ?? "");
 }
-
-const SAFE_PERMISSION = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.permission\.[A-Z][A-Z0-9_]{1,80}$/;
 
 /**
  * The calls that PREPARE a test run, never available to the explorer: clear the data of the configured package, grant one runtime permission to it, and

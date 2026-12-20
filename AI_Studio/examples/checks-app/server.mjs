@@ -74,6 +74,9 @@ fetch("/api/missing").catch(() => {});
             return send(200, "text/html; charset=utf-8", page("", "<h1>One</h1><h1>Two</h1>", { lang: "", viewport: false }));
         case "/mixed":
             return send(200, "text/html; charset=utf-8", page("Mixed", `<h1>Mixed</h1><img alt="" src="http://127.0.0.1:1/insecure.png"><script src="http://127.0.0.1:1/insecure.js"></script>`));
+        case "/pictures":
+            // A product picture on another host that fails, a lazy one far below the fold that is missing, a 1×1 tracking pixel that fails, a picture that loads.
+            return send(200, "text/html; charset=utf-8", page("Pictures", `<h1>Pictures</h1><img alt="Shoe 42" src="http://127.0.0.1:1/products/shoe-42.jpg" width="200" height="200"><img alt="" src="http://127.0.0.1:1/pixel.gif" width="1" height="1"><img alt="Logo" src="${PIXEL}"><div style="height:4000px"></div><img alt="Workshop" loading="lazy" src="/missing-below-fold.jpg" width="300" height="200">`));
         case "/api/boom":
             return send(500, "application/json", '{"error":"boom"}');
         case "/broken-500":

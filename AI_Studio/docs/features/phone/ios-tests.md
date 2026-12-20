@@ -68,7 +68,7 @@ A task is offered only to an agent that passes the same rule, so a Windows or Li
 1. Checks again that it can run iOS (the platform's answer is not trusted blindly).
 2. Asks `xcrun simctl list devices -j` for the iOS simulators and picks one by pure rules: the project's simulator name if the app or the Frameworks settings name one, a **running** one first, then the newest iOS, iPhone before iPad.
 3. If it is running, uses it as it is and leaves it running. If it is shut down, boots it (`simctl boot <udid>`), waits (`simctl bootstatus <udid>`), runs, then shuts down **that udid only**. If the wait fails or the job is cancelled, it shuts down the simulator it booted. It never uses a name for shutdown, never `shutdown all`, and never touches another simulator or process.
-4. Writes a fixed Taqwright config for `Platform.IOS` pinned to that simulator (name, udid, iOS version, bundle id, a free Appium port). Nothing a spec says goes into the config; the Taqwright process gets no credentials and none of the agent's or platform's variables.
+4. Writes a fixed Taqwright config for `Platform.IOS` pinned to that simulator (name, udid, iOS version, bundle id, a free Appium port). Nothing a spec says goes into the config; the Taqwright process gets the project's test account for steps that sign in (as on Android) and none of the agent's or platform's variables.
 5. Runs Taqwright and reads its report with the same code as Android (`parseReport`).
 
 Xcode's tools are started only through `execFile` with argument arrays, never through a shell.

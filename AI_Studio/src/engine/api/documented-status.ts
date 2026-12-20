@@ -5,7 +5,7 @@
  *   - happyStatus: the status a valid request expects: 2xx when the document lists a success, else the one status it lists (an address
  *     that always fails on purpose), else the class of the lowest status it lists.
  *   - answersJson: every documented answer of the call is JSON, so a payload echoed in it is data, not markup (no reflected-payload check).
- * documentedCallerStatus is the validator's rule for a valid call that this account is refused in a way the document lists for that call.
+ * documentedCallerStatus and documentedRefusal are the validator's rules for a valid call this account is refused in a way the document lists.
  */
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel, OpenApiOperation } from "../understanding/app-model.js";
@@ -39,25 +39,46 @@ interface EndpointDoc {
     spec?: OpenApiOperation;
 }
 
-/**
- * A happy-path API test that failed only because this account was answered a status the document lists for this call: 403 (the account
- * may not call it, e.g. an admin call with a customer's token), or 404 of an address without an id (the account has none of it yet).
- * Returns the test rewritten to expect that status, or undefined (it stays a failure: 401 means no usable token, a 404 for a record or
- * any undocumented status may be a defect).
- */
-export function documentedCallerStatus(spec: TestSpec, run: ScriptRun, endpointDoc: unknown): { spec: TestSpec; reason: string } | undefined {
+/** A happy-path test that failed at its 2xx check only, with the status it was answered and the document's line for that status, if listed. */
+function documentedAnswer(spec: TestSpec, run: ScriptRun, endpointDoc: unknown) {
     const doc = endpointDoc as EndpointDoc | undefined;
     if (spec.kind !== "api" || !spec.tags.includes("happy-path") || !doc?.spec) return undefined;
     const at = spec.steps.findIndex((s) => s.action === "assertResponse" && s.check === "statusClass" && s.expected === "2xx");
     if (at < 0 || run.failedStepIndex !== at) return undefined;
-    const got = run.responses.at(-1)?.status;
-    if (got !== 403 && !(got === 404 && !doc.path.includes("{"))) return undefined;
-    const listed = doc.spec.responses.find((r) => r.status === String(got));
-    if (!listed) return undefined;
-    const step: Step = { action: "assertResponse", check: "status", expected: got, description: `Answers ${got} for this account, as documented (${listed.description || "no description"})` };
+    const answer = run.responses.at(-1);
+    const listed = answer && doc.spec.responses.find((r) => r.status === String(answer.status));
+    return answer && listed ? { at, answer, listed, doc } : undefined;
+}
+
+/**
+ * A happy-path API test that failed only because this account was answered a 404 the document lists for an address without an id (the
+ * account has none of it yet). Returns the test rewritten to expect that status, or undefined (it stays a failure: a 404 for a record or
+ * any undocumented status may be a defect; a documented 403 is documentedRefusal's finding).
+ */
+export function documentedCallerStatus(spec: TestSpec, run: ScriptRun, endpointDoc: unknown): { spec: TestSpec; reason: string } | undefined {
+    const d = documentedAnswer(spec, run, endpointDoc);
+    if (!d || d.answer.status !== 404 || d.doc.path.includes("{")) return undefined;
+    const { at, listed } = d;
+    const step: Step = { action: "assertResponse", check: "status", expected: 404, description: `Answers 404 for this account, as documented (${listed.description || "no description"})` };
     const label = spec.title.split(": ")[0];
     return {
-        spec: { ...spec, title: `${label}: answers ${got} for this account, as documented`, steps: [...spec.steps.slice(0, at), step], expectedResults: [`HTTP ${got}: ${listed.description}`] },
-        reason: `the API answered ${got} to this account, which the document lists for this call ("${listed.description}"): the test now expects it`,
+        spec: { ...spec, title: `${label}: answers 404 for this account, as documented`, steps: [...spec.steps.slice(0, at), step], expectedResults: [`HTTP 404: ${listed.description}`] },
+        reason: `the API answered 404 to this account, which the document lists for this call ("${listed.description}"): the test now expects it`,
     };
 }
+
+/**
+ * A happy-path call answered with a 403 its document lists: a finding to review, never the test's new expected result (owner 2026-12-18).
+ * The account may lack a permission, the access rule may be too strict, or the session may have ended; a person tells which.
+ */
+export function documentedRefusal(spec: TestSpec, run: ScriptRun, endpointDoc: unknown): string | undefined {
+    const d = documentedAnswer(spec, run, endpointDoc);
+    if (!d || d.answer.status !== 403) return undefined;
+    return `${DOCUMENTED_REFUSAL}: ${d.answer.method} ${d.answer.path} answered HTTP 403${d.listed.description ? ` ("${d.listed.description.slice(0, 200)}")` : ""}, a refusal its document lists for this call. Review whether the account should be allowed, the access rule is too strict, or the session had ended.`;
+}
+
+/** The start of documentedRefusal's finding; severity.ts rates it medium, since a person decides whether the refusal is right. */
+export const DOCUMENTED_REFUSAL = "The API refused a call this account was expected to make";
+
+/** The start of the finding a documented refusal answered with another refusal gives (validator.ts apiFinding); severity.ts rates it low. */
+export const DOCUMENT_DISAGREES = "The API document and the application disagree";

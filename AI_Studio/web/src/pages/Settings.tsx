@@ -44,7 +44,7 @@ export function Settings() {
             label: "Your runner",
             hint: "The program on your computer that runs your tests",
             shown: runs,
-            // Your runner (round 45): one per person, set up once here and used for every run they start (features/runners/YourRunner.tsx).
+            // Your runner: one per person, set up once here and used for every run they start (features/runners/YourRunner.tsx).
             render: () => <YourRunnerSection />,
         },
         {
@@ -54,7 +54,7 @@ export function Settings() {
             shown: usesAi || myAi.data?.canManageOrganisational === true || can("ai_studio.platform.settings"),
             render: () => (
                 <>
-                    {/* AI keys (round 57): the one key all of this person's AI work uses, their own keys, and organisational keys assigned to them. */}
+                    {/* AI keys: the one key all of this person's AI work uses, their own keys, and organisational keys assigned to them. */}
                     {usesAi && <AiKeysSection />}
                     {/* Crowd4Test admins only: the organisational keys and who may use each (the server refuses everyone else). */}
                     {myAi.data?.canManageOrganisational === true && <OrganisationalKeysCard />}
@@ -89,9 +89,9 @@ export function Settings() {
             shown: true,
             render: () => (
                 <>
-                    {/* The Android emulator on the platform's own computer (it was on the Runners page until round 45). */}
+                    {/* The Android emulator on the platform's own computer. */}
                     {platform && !limited && <MobileTooling />}
-                    {/* Read-only: shown to anyone who opens Settings, as before round 45. */}
+                    {/* Read-only: shown to anyone who opens Settings. */}
                     <TestFormats />
                     {platform && !limited && <StorageSettings />}
                 </>
@@ -151,7 +151,7 @@ function TestFormats() {
                         <li className="list-row" key={f.framework} style={{ padding: "10px 14px" }}>
                             <span className="main">
                                 <span className="title">{plugin ? plugin.label : frameworkLabel(f.framework)}</span>
-                                <span className="meta">{f.kind === "web" ? "Web application tests" : f.kind === "api" ? "API tests" : f.kind === "desktop" && plugin ? "Desktop tests" : "Mobile tests (Appium)"}</span>
+                                <span className="meta">{f.kind === "web" ? "Web application tests" : f.kind === "api" ? "API tests" : f.kind === "desktop" ? "Desktop tests" : "Mobile tests (Appium)"}</span>
                             </span>
                             {plugin && <Badge tone="brand">Plug-in</Badge>}
                             <Badge tone={f.executable ? "success" : "neutral"}>{f.executable ? "Created and run here" : "Created, run elsewhere"}</Badge>

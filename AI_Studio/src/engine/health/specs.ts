@@ -6,17 +6,23 @@
  * The five asserts are "soft" in the rendered script: each is its own step and a failure does not stop
  * the next one, so a single run reports every kind of problem the page has (see generators/playwright.ts).
  */
-import { selectKeyPages, stayedStep } from "../a11y/specs.js";
+import { selectKeyPages, SIGNS_IN_TAG, stayedStep, throughJourney, type JourneyEnd } from "../a11y/specs.js";
 import type { DraftSpec } from "../api/test-specs.js";
+import { savedSignInTags, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { ownMessage } from "../check-finding.js";
 import { HEALTH_ADVICE, HEALTH_CHECKS, HEALTH_FAILURE_PREFIX, healthCheckOf, isHealthCheck, worstTag, type HealthCheck } from "./checks.js";
 
 export interface HealthGenOptions {
     maxPages: number;
     /** Times the usual per-type limit of key pages (engine/levels perTypeScale); default 1. */
     perTypeScale?: number;
+    /** Pages a visitor cannot open (SignedInPlan.gated): checked signed in instead (generateSignedInHealthSpecs). */
+    excludePaths?: ReadonlySet<string>;
+    /** The run signs in: a page a visitor cannot reach is not asked to get sign-in details (SIGNS_IN_TAG). */
+    signsIn?: boolean;
 }
 
 const STEP_TEXT: Record<HealthCheck, string> = {
@@ -28,9 +34,34 @@ const STEP_TEXT: Record<HealthCheck, string> = {
 };
 
 export function generateHealthSpecs(model: AppModel, opts: HealthGenOptions): DraftSpec[] {
-    // shortcut: a page behind a sign-in is reported "not checked: needs a sign-in" (stayedStep); a signed-in health check would also
-    // count the sign-in page's own errors, so it needs the collector reset after sign-in first.
-    return selectKeyPages(model, opts.maxPages, opts.perTypeScale).map(({ page, label, priority }) => healthSpec(page.path || "/", page.title?.trim() || page.path || "/", label, priority));
+    const skip = opts.excludePaths ?? new Set<string>();
+    return selectKeyPages(model, opts.maxPages + skip.size, opts.perTypeScale)
+        .filter(({ page }) => !skip.has(page.path || "/"))
+        .slice(0, opts.maxPages)
+        .map(({ page, label, priority }) => healthSpec(page.path || "/", page.title?.trim() || page.path || "/", label, priority))
+        .map((d) => (opts.signsIn ? { ...d, tags: [...d.tags, SIGNS_IN_TAG] } : d));
+}
+
+/** Health checks of the pages behind a sign-in: sign in as the account, open the page, check it. Only that page is judged (playwright.ts healthOnlyPage). */
+export function generateSignedInHealthSpecs(plan: SignedInPlan): DraftSpec[] {
+    return plan.accounts.flatMap(({ account, pages }) =>
+        pages.map((p): DraftSpec => {
+            const anon = healthSpec(p.path, p.name, p.label, p.priority);
+            return {
+                ...anon,
+                title: signedInTitle(anon.title, account),
+                description: anon.description.replace("like a visitor", `signed in as ${account.who}`),
+                preconditions: signedInPreconditions(account),
+                steps: signedInPageSteps(account, plan.form, p.path, anon.steps.slice(1)),
+                tags: [...anon.tags, "signed-in", ...savedSignInTags(account)],
+            };
+        }),
+    );
+}
+
+/** Health checks of the pages journeys end on (a11y/specs.ts journeyEnds), each through its journey. */
+export function journeyEndHealthSpecs(ends: readonly JourneyEnd[]): DraftSpec[] {
+    return ends.map((end) => throughJourney(healthSpec(end.path, end.path, undefined, end.journey.priority), end));
 }
 
 function healthSpec(path: string, name: string, label: string | undefined, priority: TestSpec["priority"]): DraftSpec {
@@ -61,18 +92,6 @@ function healthSpec(path: string, name: string, label: string | undefined, prior
     };
 }
 
-/** The failure text of one health step, minus any call log Playwright appended. */
-function ownMessage(text: string): string | undefined {
-    const at = text.indexOf(HEALTH_FAILURE_PREFIX);
-    if (at < 0) return undefined;
-    const lines = text.slice(at).split("\n");
-    const end = lines.findIndex((l, i) => i > 0 && !l.startsWith("- "));
-    return lines
-        .slice(0, end < 0 ? lines.length : end)
-        .join("\n")
-        .trim();
-}
-
 /**
  * When `run` failed *because of page-health problems* (a failed step that is a health assert and whose
  * error is the check's own message) return the findings with how to fix them; otherwise undefined —
@@ -85,12 +104,12 @@ export function healthFinding(spec: TestSpec, run: ScriptRun): string | undefine
     const messages: string[] = [];
     for (const st of run.steps) {
         if (st.status !== "failed" || !isHealthStep(spec.steps[st.index])) continue;
-        const m = ownMessage(st.error ?? "");
+        const m = ownMessage(st.error ?? "", HEALTH_FAILURE_PREFIX);
         if (m) messages.push(m);
     }
     // Playwright reported no numbered steps: rely on the message alone.
     if (messages.length === 0 && run.steps.length === 0 && spec.steps.some(isHealthStep)) {
-        const m = ownMessage(run.error ?? "");
+        const m = ownMessage(run.error ?? "", HEALTH_FAILURE_PREFIX);
         if (m) messages.push(m);
     }
     if (messages.length === 0) return undefined;

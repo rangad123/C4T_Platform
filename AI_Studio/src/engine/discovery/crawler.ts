@@ -12,17 +12,17 @@
  *
  * Safety: never follows or clicks destructive-looking links/controls (logout, delete, pay...).
  */
-import type { Frame, Page, Route } from "playwright";
+import type { ElementHandle, Frame, Page, Route, WebSocket } from "playwright";
 import type { EngineContext } from "../context.js";
 import { throwIfAborted } from "../context.js";
 import { activityLine } from "../frames/activity.js";
 import type { ComponentModel, FormFieldModel, FormModel, PageModel, PageType, NavigationEdge } from "../understanding/app-model.js";
 import { ariaSnapshot, BrowserSession, settle } from "./browser.js";
-import { hasPasswordField } from "./auth.js";
-import type { NetworkInterceptor } from "./network.js";
+import { hasPasswordField, offersSignOut } from "./auth.js";
+import { pageKey, routeHash, type NetworkInterceptor } from "./network.js";
 import { captureSnapshot, FORMLESS_ATTR, FORMLESS_ID, mergeStructures, readStructures, tagFormless, type FormSnapshot, type PageStructures } from "./snapshot.js";
-import { readFrameElements } from "../web/frame-elements.js";
-import { captchaMessage, detectCaptcha } from "../auth/captcha.js";
+import { FRAME_READ_LIMITS, readFrameElements } from "../web/frame-elements.js";
+import { captchaMessage, detectCaptcha, type CaptchaKind } from "../auth/captcha.js";
 import type { CrawlTransition } from "../screenmap/map.js";
 import { redactText } from "../../shared/redact-text.js";
 import { clearProbes, probesOf, type PageProbes, type ProbeReuse } from "../memory/probe-reuse.js";
@@ -34,7 +34,6 @@ export interface CrawlOptions {
     maxDepth: number;
     /** Max pages sharing the same URL pattern (e.g. /product/{id}) so catalogues don't eat the budget. */
     maxPerPattern: number;
-    screenshotsDir?: string;
     /** Keeps a covered thumbnail of each page it opens (thumbnails.ts); absent: none is taken. */
     thumbnails?: Thumbnailer;
     /** Path prefixes to restrict the crawl to (testing scope). */
@@ -45,10 +44,16 @@ export interface CrawlOptions {
      */
     seedUrls?: string[];
     /**
-     * Sign in again (the crawl was signed in). Called at most once, when a page that needed the session lands on the
-     * sign-in form or answers 401; resolves true when signed in again.
+     * Sign in again (the crawl was signed in). Called when a page lands on the sign-in form or answers 401 and `signedInUrl` no longer
+     * opens signed in (the session really ended), at most MAX_RENEWALS times; resolves true when signed in again.
      */
     relogin?: () => Promise<boolean>;
+    /**
+     * A page the sign-in opened (where it landed). A page the account may not open can show the sign-in form while the session still
+     * works (Django's staff pages): when this page still opens without the sign-in form and offers to sign out, the session is not
+     * renewed for it.
+     */
+    signedInUrl?: string;
     /** A "never ..." note for the project refuses this control or link (memory/notes.ts refusedBy). */
     refuse?: Refuse;
     /**
@@ -71,24 +76,30 @@ export interface CrawlResult {
     /** Every same-origin link and navigation control seen on a visited page (the screen map, ../screenmap/map.ts). */
     transitions: CrawlTransition[];
     skipped: number;
+    /** The session ended and could not be renewed: what was found after that was found signed out (the reason, in words). */
+    signedOut?: string;
 }
 
+/** Times a crawl signs in again after its session ended (a session that keeps ending is not chased for the whole crawl). */
+const MAX_RENEWALS = 3;
+
 const ASSET_EXT = /\.(png|jpe?g|gif|svg|webp|ico|css|js|mjs|map|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|xml|json|txt|csv|xlsx?|docx?)(\?|$)/i;
-// Links the crawler never opens. Looser than UNSAFE_GET (security probes) on purpose, owner decision 1: delete, remove and destroy as the
+// Links the crawler never opens. Looser than UNSAFE_GET (security probes) on purpose: delete, remove and destroy as the
 // action only (/admin/removed-users and /deleted-items are lists, /items/3/delete, /deleteUser and /deleteDraft are not: "d", "s" or "ed" lets
 // the word through only when no letter follows, as the `i` flag also reads the D of deleteDraft as a d), and a purchase list (/purchases)
-// is only read; checkout/confirm is what buys. Every sign-out address UNSAFE_GET knows stays refused.
-export const DANGEROUS =
-    /log[-_]?out|sign[-_]?out|signoff|(delete|remove|destroy)(?!(?:d|s|ed)(?![a-z]))|unsubscribe|deactivate|cancel-account|\/pay\b|checkout\/confirm|(?:^|[/_.-])(?:log[-_]?off|sign[-_]off|end[-_]?session|clear)(?:[/_.?;-]|$)/i;
+// is only read; checkout/confirm is what buys. Sign-out words count only at the start of a part of the address (/catalog-outdoor is a
+// page) or after a lower-case letter as a capital (/doLogout), /users/deactivated is a list like /deleted-items, and /pay/history and
+// /pay-slips are payroll lists while /pay-now and /pay-invoice/3 pay. Every sign-out address UNSAFE_GET knows stays refused.
+const DANGEROUS_WORD =
+    /(?:^|[/_.?=&-])(?:log[-_]?out|sign[-_]?out|signoff)|(delete|remove|destroy)(?!(?:d|s|ed)(?![a-z]))|unsubscribe|deactivate(?!(?:d|s)(?![a-z]))|cancel-account|\/pay(?!\w)(?![-_/]?(?:history|slips?)(?![\w-]))|checkout\/confirm|(?:^|[/_.-])(?:log[-_]?off|sign[-_]off|end[-_]?session|clear)(?:[/_.?;-]|$)/i;
+const CAMEL_SIGN_OUT = /[a-z](?:Log|Sign)[-_]?[Oo](?:ut|ff)(?![a-z])/;
+export const DANGEROUS = { test: (s: string) => DANGEROUS_WORD.test(s) || CAMEL_SIGN_OUT.test(s) };
 
-/** Fragments that look like client-side routes (#/active, #!/item/3); plain anchors (#top) do not. */
-const HASH_ROUTE = /^#!?\//;
-
-/** The route part of a fragment, normalised: "" for anchors and for the root routes "#/" and "#!/". */
-function routeHash(hash: string): string {
-    if (!HASH_ROUTE.test(hash)) return "";
-    const h = hash.replace(/\/+$/, "");
-    return h === "#" || h === "#!" ? "" : h;
+/** Back to the page a click left: the previous history entry, else the page's address opened again. */
+async function backTo(page: Page, pageUrl: string): Promise<void> {
+    await page.goBack({ waitUntil: "domcontentloaded" }).catch(() => undefined);
+    if (page.url() !== pageUrl) await page.goto(pageUrl, { waitUntil: "domcontentloaded" }).catch(() => undefined);
+    await settle(page, 2_000);
 }
 
 export function normalizeUrl(raw: string, base: string): string | null {
@@ -106,14 +117,38 @@ export function normalizeUrl(raw: string, base: string): string | null {
 
 const idSegment = (s: string) => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(s) || /^[0-9a-f]{24}$/i.test(s) ? "{id}" : s);
 
-/** Pattern key: numeric/uuid path (and hash-route) segments → {id}; query reduced to param names. */
+/** Query parameters that pick the page itself on apps routed by query (index.php?route=account/order, Default.aspx?view=invoices). */
+const ROUTE_PARAM = /^(route|page|view|action|controller|module|section|tab|do|cmd|task|option|r)$/i;
+
+/** A value that names a page (account/order, invoices, orders/42), not a cache-buster or token (?r=a8f3c1). */
+const routeValue = (v: string) => !/^\d+$/.test(v) && v.split("/").every((seg) => /^[a-z_.-]*$/i.test(seg) || idSegment(seg) === "{id}");
+
+/**
+ * Pattern key: numeric/uuid path (and hash-route) segments → {id}; query reduced to param names, except a routing parameter keeps its
+ * value (?page=orders and ?page=users are two pages; ?page=2 and ?page=3 are one list).
+ */
 export function urlPattern(url: string): string {
     const u = new URL(url);
     const path = u.pathname.split("/").map(idSegment).join("/");
-    const params = [...u.searchParams.keys()].sort().join("&");
+    const params = [...u.searchParams.keys()]
+        .sort()
+        .map((k) => {
+            const v = u.searchParams.get(k) ?? "";
+            return ROUTE_PARAM.test(k) && v && routeValue(v) ? `${k}=${v.split("/").map(idSegment).join("/")}` : k;
+        })
+        .join("&");
     const route = routeHash(u.hash).split("?")[0]!.split("/").map(idSegment).join("/");
     return `${path}${params ? "?" + params : ""}${route}`;
 }
+
+/** urlPattern of a path ("/orders/42"); the path itself when it is not an address. */
+export const urlPatternOf = (path: string): string => {
+    try {
+        return urlPattern(new URL(path, "http://app.invalid").toString());
+    } catch {
+        return path;
+    }
+};
 
 /**
  * A second pattern key for slug addresses (/blog/how-to-test, /product/blue-cotton-shirt): the parent with `{slug}` when the last path
@@ -182,19 +217,8 @@ function locatorHint(role: string, name: string): string {
     return `getByText(${n})`;
 }
 
-async function extractPage(page: Page, url: string, depth: number, status: number, loadMs: number, understand: boolean): Promise<PageModel> {
-    const snap = await captureSnapshot(page);
-    const aria = await ariaSnapshot(page, 6_000);
-    const headings = await page
-        .evaluate(() =>
-            Array.from(document.querySelectorAll("h1,h2,h3"))
-                .slice(0, 12)
-                .map((h) => (h as HTMLElement).innerText.trim())
-                .filter(Boolean),
-        )
-        .catch(() => [] as string[]);
-
-    const forms: FormModel[] = snap.forms.map((f) => ({
+function toForm(f: FormSnapshot, understand: boolean): FormModel {
+    return {
         id: f.id,
         action: f.action,
         method: f.method,
@@ -207,7 +231,22 @@ async function extractPage(page: Page, url: string, depth: number, status: numbe
             ...(understand ? { min: x.min, max: x.max, minLength: x.minLength, maxLength: x.maxLength, pattern: x.pattern, options: x.options } : {}),
         })),
         purpose: classifyForm(f),
-    }));
+    };
+}
+
+async function extractPage(page: Page, url: string, depth: number, status: number, loadMs: number, understand: boolean): Promise<PageModel> {
+    const snap = await captureSnapshot(page);
+    const aria = await ariaSnapshot(page, 6_000);
+    const headings = await page
+        .evaluate(() =>
+            Array.from(document.querySelectorAll("h1,h2,h3"))
+                .slice(0, 12)
+                .map((h) => (h as HTMLElement).innerText.trim())
+                .filter(Boolean),
+        )
+        .catch(() => [] as string[]);
+
+    const forms = snap.forms.map((f) => toForm(f, understand));
 
     const components: ComponentModel[] = snap.interactiveElements.map((e) => {
         const role = e.role === "a" ? "link" : e.role === "input" ? "textbox" : e.role === "select" ? "combobox" : e.role;
@@ -256,7 +295,9 @@ const CONDITIONAL_CHOICES = 4;
 async function visibleFields(page: Page, n: number, group: number): Promise<string[]> {
     return page
         .evaluate(({ i, k, attr }) => {
-            const els = k >= 0 ? Array.from(document.querySelectorAll(`[${attr}="${k}"]`)) : Array.from(document.forms[i]?.elements ?? []);
+            const docs: Array<Document | ShadowRoot> = [document];
+            for (let n = 0; n < docs.length; n++) for (const el of Array.from(docs[n]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
+            const els = k >= 0 ? docs.flatMap((d) => Array.from(d.querySelectorAll(`[${attr}="${k}"]`))) : Array.from(document.forms[i]?.elements ?? []);
             return els
                 .filter((el) => (el instanceof HTMLInputElement && el.type !== "hidden" && el.type !== "submit" && el.type !== "button") || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)
                 .filter((el) => (el as HTMLElement).getClientRects().length > 0)
@@ -281,7 +322,8 @@ async function probeConditionalFields(page: Page, forms: FormModel[], refuse?: R
     if (firstLoose >= 0) await tagFormless(page);
     for (let i = 0, probed = 0; i < forms.length && probed < CONDITIONAL_FORMS; i++) {
         const f = forms[i]!;
-        if (f.purpose === "search" || f.purpose === "login" || !f.fields.some((x) => ["select", "radio", "checkbox"].includes(x.type))) continue;
+        // A form a tab or dialog opened is not on the page as it loads: its place cannot be found again yet.
+        if (f.openedBy || f.purpose === "search" || f.purpose === "login" || !f.fields.some((x) => ["select", "radio", "checkbox"].includes(x.type))) continue;
         probed++;
         const group = firstLoose >= 0 && i >= firstLoose ? i - firstLoose : -1;
         const within = (sel: string) => (group >= 0 ? page.locator(sel).and(page.locator(`[${FORMLESS_ATTR}="${group}"]`)) : page.locator("form").nth(i).locator(sel));
@@ -406,7 +448,8 @@ const PROBE_PAGE_OFF = ["Worker", "SharedWorker", "WebSocket", "EventSource", "R
 async function probeValidation(session: BrowserSession, url: string, forms: FormModel[], refuse?: Refuse): Promise<void> {
     const wanted: Array<{ i: number; j: number; f: FormFieldModel; probe: { check: Check; value: string } }> = [];
     for (let i = 0; i < forms.length; i++) {
-        if (forms[i]!.purpose === "search") continue;
+        // shortcut: a form a tab or dialog opened (openedBy) is not typed into; clicking that control first on the probe page would allow it.
+        if (forms[i]!.purpose === "search" || forms[i]!.openedBy) continue;
         forms[i]!.fields.forEach((f, j) => {
             const probe = probeFor(f);
             const name = f.label ?? f.name ?? "";
@@ -470,17 +513,22 @@ async function probeValidation(session: BrowserSession, url: string, forms: Form
             // The same place as in the snapshot when the field there has the same name and type; else the first field of that name and type.
             const el = (
                 await probePage.evaluateHandle(
-                    ([fi, fj, name, type, attr, groups]) =>
+                    ([fi, fj, name, type, attr, groups]) => {
+                        const docs: Array<Document | ShadowRoot> = [document];
+                        for (let n = 0; n < docs.length; n++) for (const el of Array.from(docs[n]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
                         // The page's forms, then the groups of fields outside any form (snapshot.ts), counted the same way.
-                        [...Array.from(document.forms).map((form) => Array.from(form.elements)), ...Array.from({ length: groups }, (_, k) => Array.from(document.querySelectorAll(`[${attr}="${k}"]`)))]
-                            .flatMap((els, n) =>
-                                els
-                                    .filter((e) => (e instanceof HTMLInputElement && e.type !== "hidden") || e instanceof HTMLSelectElement || e instanceof HTMLTextAreaElement)
-                                    .map((e, m) => ({ e, here: n === fi && m === fj })),
-                            )
-                            .filter(({ e }) => (e.getAttribute("name") ?? "") === name && (e instanceof HTMLInputElement ? e.type : e.tagName.toLowerCase()) === type)
-                            .sort((a, b) => Number(b.here) - Number(a.here))
-                            .find(({ here }) => here || name !== "")?.e ?? null,
+                        return (
+                            [...Array.from(document.forms).map((form) => Array.from(form.elements)), ...Array.from({ length: groups }, (_, k) => docs.flatMap((d) => Array.from(d.querySelectorAll(`[${attr}="${k}"]`))))]
+                                .flatMap((els, n) =>
+                                    els
+                                        .filter((e) => (e instanceof HTMLInputElement && e.type !== "hidden") || e instanceof HTMLSelectElement || e instanceof HTMLTextAreaElement)
+                                        .map((e, m) => ({ e, here: n === fi && m === fj })),
+                                )
+                                .filter(({ e }) => (e.getAttribute("name") ?? "") === name && (e instanceof HTMLInputElement ? e.type : e.tagName.toLowerCase()) === type)
+                                .sort((a, b) => Number(b.here) - Number(a.here))
+                                .find(({ here }) => here || name !== "")?.e ?? null
+                        );
+                    },
                     [w.i, w.j, w.f.name ?? "", w.f.type, FORMLESS_ATTR, loose] as const,
                 )
             ).asElement();
@@ -528,11 +576,16 @@ async function probeValidation(session: BrowserSession, url: string, forms: Form
 
 const SAFE_TOGGLE = '[aria-haspopup]:visible, [aria-expanded="false"]:visible, [role="tab"]:visible, summary:visible';
 /** Controls never clicked: whole words, so "Pay now", "Place order" and "Save" are refused while "Orders", "Payments" and "Saved" are not. */
-export const UNSAFE_NAME = /\b(delete|remove|pay|buy|order|submit|confirm|log\s?out|sign\s?out|send|publish|save|reset|clear all|unsubscribe)\b/i;
+export const UNSAFE_NAME = /\b(delete|remove|pay|buy|order|submit|confirm|log\s?out|sign\s?out|log\s?off|sign\s?off|send|publish|save|reset|clear all|unsubscribe)\b/i;
 /** Menu entries that open a submenu on hover (no click needed, nothing is changed). */
 const HOVER_TARGETS = "nav li:visible, header li:visible, [role=menubar] > *:visible";
 const LOAD_MORE = /^(load|show|see|view) more\b/i;
 const TOGGLES_PER_PAGE = 8;
+/** Toggles looked at per page, of which the page's own (in <main>) are opened first. */
+const TOGGLE_CANDIDATES = 40;
+/** Forms a toggle may add to a page, and script-moved entries tried per open menu. */
+const OPENED_FORMS = 5;
+const MENU_ITEMS = 4;
 const INTERACTIONS_PER_PAGE = 30;
 const HOVERS_PER_PAGE = 8;
 const LOAD_MORE_CLICKS = 2;
@@ -541,23 +594,34 @@ const SCROLLS = 2;
 /** Every link in the document now (a link in a closed menu still has its text: innerText falls back to textContent). */
 async function readLinks(page: Page): Promise<Array<{ text: string; href: string }>> {
     return page
-        .evaluate(() =>
-            Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))
+        .evaluate(() => {
+            const docs: Array<Document | ShadowRoot> = [document];
+            for (let n = 0; n < docs.length; n++) for (const el of Array.from(docs[n]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
+            return docs
+                .flatMap((d) => Array.from(d.querySelectorAll<HTMLAnchorElement>("a[href]")))
                 .map((a) => ({ text: (a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || a.querySelector("img[alt]")?.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, 80), href: a.href }))
-                .filter((l) => l.text && !/^javascript:/i.test(l.href)),
-        )
+                .filter((l) => l.text && !/^javascript:/i.test(l.href));
+        })
         .catch(() => []);
 }
 
+/** The fields of a form as one key, so a form read again (a tab panel shown twice) is not listed twice. */
+const fieldsKey = (f: { fields: Array<{ name?: string; label?: string; type: string }> }) => f.fields.map((x) => x.name || x.label || x.type).sort().join("\n");
+
 /**
- * Reveal hidden navigation: click a few non-destructive toggles (menus, tabs, accordions, disclosure), hover menu
- * entries, press "Load more" a couple of times, and record what appears: the new lines of the page, and the links
- * that were not in the document before (menus and tabs that render their links only when opened).
+ * Reveal hidden navigation: click a few non-destructive toggles (menus, tabs, accordions, disclosure; the page's own in <main> first),
+ * hover menu entries, press "Load more" a couple of times, and record what appears: the new lines of the page, the links that were not
+ * in the document before (menus and tabs that render their links only when opened), the forms a tab or dialog renders only once opened
+ * (added to `forms` with `openedBy`), and where a few entries of an open menu that move by script lead (as links; `probed` is the crawl's
+ * set of controls already clicked, see probeClientRoutes).
  */
-async function exploreSafeInteractions(
+export async function exploreSafeInteractions(
     page: Page,
     pageUrl: string,
     known: Array<{ href: string }>,
+    forms: FormModel[],
+    probed: Set<string>,
+    understand: boolean,
     refuse?: Refuse,
     understanding?: { structures: PageStructures; network: NetworkInterceptor; interactions: NonNullable<PageModel["interactions"]> },
 ): Promise<{ revealed: string[]; links: Array<{ text: string; href: string }> }> {
@@ -577,11 +641,27 @@ async function exploreSafeInteractions(
         }
     };
     // Handles taken once: an opened accordion leaves the [aria-expanded="false"] match, which would shift a live list past the next one.
-    const toggles = (await page.locator(SAFE_TOGGLE).elementHandles().catch(() => [])).slice(0, TOGGLES_PER_PAGE);
-    for (const el of toggles) {
+    // The page's own first: a header with eight menus would otherwise use up the budget on every page before the page's tabs.
+    const handles = (await page.locator(SAFE_TOGGLE).elementHandles().catch(() => [])).slice(0, TOGGLE_CANDIDATES);
+    const inMain = await Promise.all(handles.map((h) => h.evaluate((e) => !!(e as Element).closest("main, [role=main]")).catch(() => false)));
+    const marked = handles.map((el, i) => ({ el, inContent: inMain[i]! }));
+    const toggles = [...marked.filter((t) => t.inContent), ...marked.filter((t) => !t.inContent)].slice(0, TOGGLES_PER_PAGE);
+    const formKeys = new Set(forms.map(fieldsKey));
+    let openedForms = 0;
+    const readOpenedForms = async (openedBy: string) => {
+        for (const f of openedForms < OPENED_FORMS ? (await captureSnapshot(page)).forms : []) {
+            const key = fieldsKey(f);
+            if (!f.fields.length || formKeys.has(key) || openedForms >= OPENED_FORMS) continue;
+            formKeys.add(key);
+            openedForms++;
+            forms.push({ ...toForm(f, understand), openedBy: openedBy.slice(0, 80) });
+        }
+    };
+    for (const { el, inContent } of toggles) {
         try {
             const name = ((await el.getAttribute("aria-label")) ?? (await el.innerText())).trim();
-            if (UNSAFE_NAME.test(name) || refuse?.({ name, url: pageUrl }) || (await el.evaluate((e) => !!(e as Element).closest("form")))) continue;
+            // A tab only shows another panel and sends nothing, so "Order history" is opened (plain navigation is allowed).
+            if ((UNSAFE_NAME.test(name) && (await el.getAttribute("role")) !== "tab") || refuse?.({ name, url: pageUrl }) || (await el.evaluate((e) => !!(e as Element).closest("form")))) continue;
             const before = await ariaSnapshot(page, 6_000);
             understanding?.network.beginInteraction(name);
             await el.click({ timeout: 2_000 }).finally(() => page.waitForTimeout(250).then(() => caused(name || "toggle")));
@@ -597,6 +677,17 @@ async function exploreSafeInteractions(
             await collect();
             // A dialog or menu that exists only once opened.
             if (understanding) mergeStructures(understanding.structures, await readStructures(page));
+            await readOpenedForms(name || "toggle");
+            // Only menus outside the page's content (the header's account menu): a row's menu in <main> holds actions such as Archive.
+            if (!inContent && (await el.getAttribute("aria-haspopup"))) {
+                const reloaded = await tryMenuItems(page, pageUrl, el, probed, refuse, (l) => {
+                    if (seenHref.has(l.href)) return;
+                    seenHref.add(l.href);
+                    links.push(l);
+                });
+                // Going back loaded the page again: every handle taken above points at nothing now.
+                if (reloaded) break;
+            }
             await page.keyboard.press("Escape").catch(() => undefined);
         } catch {
             /* interaction not possible; move on */
@@ -644,8 +735,163 @@ async function exploreSafeInteractions(
             break;
         }
     }
+    // The page's own New / Add / Create buttons, to read the dialog they open, and the first row or
+    // card of each table or list, to reach its detail page; once per address pattern (a second product page's lists lead nowhere new).
+    // Writes and sign-out or payment addresses are refused meanwhile on every page of the context (a popup a click opens too). A page with
+    // a WebSocket open is left alone: no route sees what goes through one (a LiveView or Blazor "Add item").
+    const pattern = `open ${urlPattern(pageUrl)}`;
+    const context = page.context();
+    if (!probed.has(pattern) && !openSockets.get(page)?.size && (await context.route("**/*", refuseWrites).then(() => true, () => false))) {
+        probed.add(pattern);
+        const before = new Set(context.pages());
+        let clicked = false;
+        try {
+            // Where a click led: recorded as a link, then back to the page. True when it left the page.
+            const left = async (text: string) => {
+                const now = page.url();
+                if (normalizeUrl(now, pageUrl) === normalizeUrl(pageUrl, pageUrl)) return false;
+                if (!seenHref.has(now)) {
+                    seenHref.add(now);
+                    links.push({ text: text.slice(0, 80), href: now });
+                }
+                await backTo(page, pageUrl);
+                return true;
+            };
+            const creates = await page
+                .getByRole("button", { name: CREATE_NAME })
+                .evaluateAll((els) =>
+                    els.map((e) => ({
+                        name: (e.getAttribute("aria-label") ?? (e as HTMLElement).innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+                        // Toggles were opened above; a form's button submits it; the app's shared header and sidebar are not the page's own.
+                        skip: !!e.closest("form") || e.hasAttribute("aria-haspopup") || e.hasAttribute("aria-expanded") || (!e.closest("main, [role=main]") && !!e.closest("header, nav, aside, [role=banner], [role=navigation]")),
+                    })),
+                )
+                .catch(() => []);
+            const createNames = [...new Set(creates.filter((c) => c.name && !c.skip && isCreateName(c.name) && !UNSAFE_NAME.test(c.name) && !refuse?.({ name: c.name, url: pageUrl })).map((c) => c.name))];
+            const dialogs = page.locator("[role=dialog]:visible, dialog[open]:visible");
+            for (const name of createNames.slice(0, CREATES_PER_PAGE)) {
+                try {
+                    const dialogsBefore = await dialogs.count().catch(() => 0);
+                    clicked = true;
+                    await page.getByRole("button", { name, exact: true }).first().click({ timeout: 2_000 });
+                    await page.waitForTimeout(300);
+                    if (await left(name)) continue;
+                    await collect();
+                    if (understanding) mergeStructures(understanding.structures, await readStructures(page));
+                    await readOpenedForms(name);
+                    await page.keyboard.press("Escape").catch(() => undefined);
+                    // A dialog Escape does not close would cover the page: load it again.
+                    if ((await dialogs.count().catch(() => 0)) > dialogsBefore) await page.goto(pageUrl, { waitUntil: "domcontentloaded" }).then(() => settle(page, 2_000)).catch(() => undefined);
+                } catch {
+                    /* not clickable; move on */
+                }
+            }
+            const rows = await page.evaluate(markFirstRows).catch(() => [] as string[]);
+            for (let k = 0; k < Math.min(rows.length, ROWS_PER_PAGE); k++) {
+                const text = rows[k]!;
+                // A row named after an order is a record ("Order #17"); every other action word keeps it closed.
+                if (UNSAFE_NAME.test(text.replace(/\border\b/gi, "")) || refuse?.({ name: text, url: pageUrl })) continue;
+                try {
+                    // Going back loaded the page again: mark its rows again (same page, same order).
+                    if (!(await page.locator(`[${OPEN_ATTR}]`).count())) await page.evaluate(markFirstRows);
+                    clicked = true;
+                    await page.locator(`[${OPEN_ATTR}="${k}"]`).click({ timeout: 2_000 });
+                    await page.waitForTimeout(300);
+                    if (await left(text)) continue;
+                    await collect();
+                    await page.keyboard.press("Escape").catch(() => undefined);
+                } catch {
+                    /* not clickable, or the page changed; move on */
+                }
+            }
+        } finally {
+            // Pages the clicks opened are closed, and the page is loaded again while writes are still refused: a write it put off (an
+            // autosave timer) goes with the old document.
+            for (const p of context.pages()) if (!before.has(p)) await p.close().catch(() => undefined);
+            if (clicked) await page.goto(pageUrl, { waitUntil: "domcontentloaded" }).then(() => settle(page, 2_000)).catch(() => undefined);
+            await context.unroute("**/*", refuseWrites).catch(() => undefined);
+        }
+    }
     await page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
     return { revealed: [...revealed], links };
+}
+
+/** The WebSockets open on each crawl page (watchSockets). */
+const openSockets = new WeakMap<Page, Set<WebSocket>>();
+
+/** Keep count of the WebSockets a page has open, from before its first load (crawl), so exploring can leave such a page's records alone. */
+export function watchSockets(page: Page): void {
+    if (openSockets.has(page)) return;
+    const open = new Set<WebSocket>();
+    openSockets.set(page, open);
+    page.on("websocket", (ws) => {
+        open.add(ws);
+        ws.on("close", () => open.delete(ws));
+    });
+}
+
+/** Buttons that open a create dialog or page: "New project", "+ Add member", "Create invoice"; not "Add to cart". */
+const CREATE_NAME = /^\W*(new|add|create)\b(?!\s+to\b)/i;
+export const isCreateName = (name: string) => CREATE_NAME.test(name);
+const CREATES_PER_PAGE = 2;
+const ROWS_PER_PAGE = 3;
+const OPEN_ATTR = "data-aitp-open";
+
+/**
+ * In the page: mark a spot to click in the first row of each table and the first item of each list or set of cards in the page's content
+ * and return their texts in mark order. The spot is the first part of the row with text and no control in or around it
+ * (a name cell, a card's title), so a row's buttons, checkboxes and menus are never clicked. Links are not needed: the crawl follows them.
+ */
+function markFirstRows(): string[] {
+    const ATTR = "data-aitp-open";
+    const CONTROL = "a, button, input, select, textarea, label, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=menuitem], [role=tab], [aria-haspopup], [contenteditable]";
+    const firsts: Element[] = [];
+    for (const t of Array.from(document.querySelectorAll("table, [role=grid], [role=table], [role=treegrid]"))) {
+        const row = Array.from(t.querySelectorAll("tr, [role=row]")).find((r) => r.querySelector("td, [role=gridcell], [role=cell]"));
+        if (row) firsts.push(row);
+    }
+    const content = document.querySelector("main, [role=main]") ?? document.body;
+    for (const l of Array.from(content.querySelectorAll("ul, ol, [role=list]"))) {
+        const item = Array.from(l.children).find((c) => c.matches("li, [role=listitem]"));
+        if (item) firsts.push(item);
+    }
+    // Cards: the first of several siblings whose class names a card.
+    for (const c of Array.from(content.querySelectorAll('[class*="card" i]'))) {
+        const p = c.parentElement;
+        if (p && Array.from(p.children).filter((x) => x.className === c.className).length > 1 && p.firstElementChild === c) firsts.push(c);
+    }
+    const texts: string[] = [];
+    for (const first of firsts) {
+        if (first.closest("form, nav, aside, header, [role=navigation], [role=banner], [role=menu], [role=dialog]") || first.closest(`[${ATTR}]`)) continue;
+        const spot = [first, ...Array.from(first.querySelectorAll("*"))].find(
+            (e) => (e as HTMLElement).innerText?.trim() && e.getClientRects().length > 0 && !e.matches(CONTROL) && !e.querySelector(CONTROL) && !e.closest(CONTROL),
+        );
+        if (!spot || spot.querySelector(`[${ATTR}]`)) continue;
+        spot.setAttribute(ATTR, String(texts.length));
+        texts.push((spot as HTMLElement).innerText.replace(/\s+/g, " ").trim().slice(0, 80));
+    }
+    return texts;
+}
+
+/**
+ * The route the crawl page has while it clicks a create button or a row: a request that would change data (any
+ * method but GET and HEAD) or whose address DANGEROUS names (sign-out, payment) is refused; the rest go on to the session's own route.
+ * It never throws or rejects: a request it cannot read is refused.
+ */
+export async function refuseWrites(route: Route): Promise<void> {
+    let pass = false;
+    try {
+        const req = route.request();
+        const u = new URL(req.url());
+        pass = /^(GET|HEAD)$/i.test(req.method()) && !DANGEROUS.test(u.pathname + u.search + u.hash);
+    } catch {
+        /* unreadable: refuse it */
+    }
+    try {
+        await (pass ? route.fallback() : route.abort("blockedbyclient"));
+    } catch {
+        /* already handled, or its page closed */
+    }
 }
 
 /**
@@ -712,11 +958,48 @@ async function load(page: Page, url: string): Promise<number> {
 }
 
 /**
- * Click (safe, href-less) navigation controls and report the same-origin URLs they lead to.
- * `probed` is shared across the crawl so a nav bar repeated on every view is only probed once.
+ * Entries of the menu `toggle` just opened that have no address (a div with role menuitem calling router.push): clicked one by one,
+ * the menu opened again before each, at most MENU_ITEMS, by the same rules as probeClientRoutes. Where one leads is passed to `found`.
+ * True when going back loaded the page again (the toggle is gone): the entries not tried are left for the next page with this menu.
  */
-async function probeClientRoutes(page: Page, pageUrl: string, probed: Set<string>, refuse?: Refuse): Promise<Array<{ url: string; name: string }>> {
+async function tryMenuItems(page: Page, pageUrl: string, toggle: ElementHandle, probed: Set<string>, refuse: Refuse | undefined, found: (l: { text: string; href: string }) => void): Promise<boolean> {
+    const items = await page
+        .locator('[role="menuitem"]:not([href]):visible')
+        .evaluateAll((els) => els.map((e) => ({ name: (e.getAttribute("aria-label") ?? (e as HTMLElement).innerText ?? "").trim().slice(0, 80), inForm: !!e.closest("form") })))
+        .catch(() => []);
+    const names = items.filter((x) => x.name && !x.inForm && !UNSAFE_NAME.test(x.name) && !refuse?.({ name: x.name, url: pageUrl }) && !probed.has(x.name)).map((x) => x.name);
+    for (const name of [...new Set(names)].slice(0, MENU_ITEMS)) {
+        if (probed.size >= PROBES_PER_CRAWL) return false;
+        try {
+            const item = page.getByRole("menuitem", { name, exact: true }).first();
+            if (!(await item.isVisible().catch(() => false))) {
+                await toggle.click({ timeout: 2_000 });
+                await page.waitForTimeout(150);
+            }
+            await item.click({ timeout: 2_000 });
+            probed.add(name);
+            await page.waitForTimeout(300);
+            const now = page.url();
+            if (normalizeUrl(now, pageUrl) === normalizeUrl(pageUrl, pageUrl)) continue;
+            found({ text: name, href: now });
+            await backTo(page, pageUrl);
+            if (!(await toggle.evaluate((e) => e.isConnected).catch(() => false))) return true;
+        } catch {
+            /* not clickable, or the menu would not open again; move on */
+        }
+    }
+    return false;
+}
+
+/**
+ * Click (safe, href-less) navigation controls and report the same-origin URLs they lead to, and the links a click that kept the address
+ * showed (a nav button that swaps the view of a state-routed app). `probed` is shared across the crawl so a nav bar repeated on every view
+ * is only probed once.
+ */
+async function probeClientRoutes(page: Page, pageUrl: string, probed: Set<string>, refuse?: Refuse): Promise<{ routes: Array<{ url: string; name: string }>; links: Array<{ text: string; href: string }> }> {
     const out: Array<{ url: string; name: string }> = [];
+    const before = new Set((await readLinks(page)).map((l) => l.href));
+    const shown: Array<{ text: string; href: string }> = [];
     const cands = page.locator(ROUTE_CANDIDATES);
     const count = Math.min(await cands.count().catch(() => 0), 30);
     let tried = 0;
@@ -737,17 +1020,21 @@ async function probeClientRoutes(page: Page, pageUrl: string, probed: Set<string
             await page.waitForTimeout(300);
             const now = page.url();
             if (normalizeUrl(now, pageUrl) !== normalizeUrl(pageUrl, pageUrl)) out.push({ url: now, name: info.name });
+            else
+                for (const l of await readLinks(page))
+                    if (!before.has(l.href) && shown.length < 60) {
+                        before.add(l.href);
+                        shown.push(l);
+                    }
             if (now !== pageUrl) {
-                await page.goBack({ waitUntil: "domcontentloaded" }).catch(() => undefined);
-                if (page.url() !== pageUrl) await page.goto(pageUrl, { waitUntil: "domcontentloaded" }).catch(() => undefined);
-                await settle(page, 2_000);
+                await backTo(page, pageUrl);
             }
             await page.keyboard.press("Escape").catch(() => undefined);
         } catch {
             /* not clickable; move on */
         }
     }
-    return out;
+    return { routes: out, links: shown };
 }
 
 /**
@@ -790,11 +1077,44 @@ export function probeActions(p: PageProbes): number {
     return p.interactions.length + p.menus.length + p.dialogs.length + p.revealed.length + p.conditional.reduce((n, c) => n + (c?.length ?? 0), 0) + p.validation.reduce((n, f) => n + f.filter(Boolean).length, 0);
 }
 
+/** A link's row without its numbers: two orders in different states differ ("shipped", "pending"), two in the same state do not. */
+const rowKey = (row?: string) => (row ?? "").toLowerCase().replace(/\d+/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * Which queued address to open next: the first, unless an address of its pattern was already opened from a row like its own and a later
+ * one of that pattern sits in a row not opened yet (bench-practice-6: the newest orders listed first filled the cap, so the shipped and
+ * delivered ones were never seen). The per-pattern cap stays; only which records fill it changes.
+ */
+export function nextIndex(queue: ReadonlyArray<{ pat: string; row?: string }>, opened: ReadonlyArray<{ pat: string; row?: string }>): number {
+    const first = queue[0];
+    if (!first) return 0;
+    const rows = new Set(opened.filter((o) => o.pat === first.pat).map((o) => rowKey(o.row)));
+    if (!rows.has(rowKey(first.row))) return 0;
+    const i = queue.findIndex((q) => q.pat === first.pat && !rows.has(rowKey(q.row)));
+    return i < 0 ? 0 : i;
+}
+
+/** Captcha pages already reported in this run: each survey identity crawls with the run's context, and one warning a page is enough. */
+const captchasSaid = new WeakMap<EngineContext, Set<string>>();
+
+/** The captcha warning for a page, once a run. */
+export function sayCaptcha(ctx: EngineContext, captcha: CaptchaKind, url: string): void {
+    const path = new URL(url).pathname;
+    const said = captchasSaid.get(ctx) ?? new Set<string>();
+    captchasSaid.set(ctx, said);
+    if (said.has(path)) return;
+    said.add(path);
+    ctx.emit({ stage: "discovery", kind: "captcha_found", level: "warn", message: captchaMessage(captcha, path), data: { url, captcha } });
+}
+
 export async function crawl(session: BrowserSession, ctx: EngineContext, opts: CrawlOptions): Promise<CrawlResult> {
     const { page } = session;
+    watchSockets(page);
     const origin = new URL(opts.startUrl).origin;
     type Source = "sitemap" | "revealed" | "known";
-    const queue: Array<{ url: string; depth: number; from?: string; label?: string; via?: ClickPath; source?: Source }> = [];
+    const queue: Array<{ url: string; pat: string; depth: number; from?: string; label?: string; via?: ClickPath; source?: Source; row?: string }> = [];
+    /** The addresses opened, with the row each link sat in (nextIndex). */
+    const opened: Array<{ pat: string; row?: string }> = [];
     const seen = new Set<string>();
     /** Normalised URLs actually rendered (after redirects), so a redirect target isn't recorded twice. */
     const visited = new Set<string>();
@@ -808,7 +1128,12 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
     let skipped = 0;
     /** Pages visited that only one source led to (one plain event each at the end). */
     const foundBy: Record<Source, number> = { sitemap: 0, revealed: 0, known: 0 };
-    let reloginUsed = false;
+    let renewals = 0;
+    /** Signing in again did not work, or was done MAX_RENEWALS times: the rest is explored as it comes (said once). */
+    let renewalOff = false;
+    let signedOut: string | undefined;
+    /** The page sent the crawl to the sign-in form (or answered 401). */
+    const sentToSignIn = async (status: number, wanted: string) => status === 401 || (normalizeUrl(page.url(), opts.startUrl) !== wanted && (await hasPasswordField(page)));
     const understand = opts.pageUnderstanding !== false;
     const known = understand ? opts.known : undefined;
     let offSaid = false;
@@ -828,7 +1153,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
         });
     };
 
-    const enqueue = (raw: string, depth: number, from?: string, label?: string, via?: ClickPath, source?: Source): boolean => {
+    const enqueue = (raw: string, depth: number, from?: string, label?: string, via?: ClickPath, source?: Source, row?: string): boolean => {
         const url = normalizeUrl(raw, opts.startUrl);
         if (!url || seen.has(url)) return false;
         const u = new URL(url);
@@ -842,7 +1167,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             return false;
         }
         seen.add(url);
-        queue.push({ url, depth, from, label, via, source });
+        queue.push({ url, pat: urlPattern(url), depth, from, label, via, source, ...(row ? { row } : {}) });
         return true;
     };
 
@@ -861,8 +1186,8 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
 
     while (queue.length && pages.length < opts.maxPages) {
         throwIfAborted(ctx.signal);
-        const next = queue.shift()!;
-        const pat = urlPattern(next.url);
+        const next = queue.splice(nextIndex(queue, opened), 1)[0]!;
+        const pat = next.pat;
         const slug = slugPattern(next.url);
         if ((patternCount.get(pat) ?? 0) >= opts.maxPerPattern || (slug && (patternCount.get(slug) ?? 0) >= opts.maxPerPattern * 2)) {
             skipped++;
@@ -886,14 +1211,21 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
         try {
             const t0 = Date.now();
             let status = await load(page, next.url);
-            // Signed in, and this page sent us to the sign-in form (or answered 401): the session ended. Sign in once more.
-            if (opts.relogin && !reloginUsed && (status === 401 || (normalizeUrl(page.url(), opts.startUrl) !== next.url && (await hasPasswordField(page))))) {
-                reloginUsed = true;
-                if (await opts.relogin().catch(() => false)) {
+            // Signed in, and this page sent us to the sign-in form (or answered 401): the session ended, unless a page the sign-in opened
+            // still opens (then only this page is closed to the account). Signed in again, up to MAX_RENEWALS times.
+            if (opts.relogin && !renewalOff && (await sentToSignIn(status, next.url))) {
+                const signedInUrl = opts.signedInUrl ? normalizeUrl(opts.signedInUrl, opts.startUrl) : null;
+                // Only a positive sign proves it: a public landing page ("/" of a shop) opens without a password field signed out too.
+                if (signedInUrl && !(await sentToSignIn(await load(page, signedInUrl), signedInUrl)) && (await offersSignOut(page))) {
+                    status = await load(page, next.url);
+                } else if (renewals < MAX_RENEWALS && (await opts.relogin().catch(() => false))) {
+                    renewals++;
                     ctx.emit({ stage: "discovery", kind: "session_renewed", message: "Signed in again after the session ended" });
                     status = await load(page, next.url);
                 } else {
-                    ctx.emit({ stage: "discovery", kind: "session_lost", level: "warn", message: "The session ended and signing in again did not work; the rest is explored signed out" });
+                    renewalOff = true;
+                    signedOut = renewals < MAX_RENEWALS ? "the session ended and signing in again did not work" : `the session ended again after ${MAX_RENEWALS} renewals`;
+                    ctx.emit({ stage: "discovery", kind: "session_lost", level: "warn", message: `${signedOut[0]!.toUpperCase()}${signedOut.slice(1)}; the rest is explored signed out` });
                 }
             }
             // A page the last exploration knew that is gone now is left out: it is a broken link only when a page links to it now, and then
@@ -920,42 +1252,44 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
                 landed.set(next.url, finalUrl);
             }
             visited.add(next.url);
+            // The page's own errors as it loaded: what the crawl does to it from here on (covering fields for a picture, under a
+            // Content-Security-Policy that refuses the cover's style) is not the page's (else every page would look failing).
+            const loadErrors = [...consoleErrors];
             // The Explorer view (only when someone watches): the page that just opened.
             await ctx.frames?.capture(page, { note: activityLine({ kind: "opened", url: page.url() }), phase: "exploring", pagesSeen: pages.length + 1 });
 
+            // Calls from here on (probes, late loads) belong to the page landed on, not the address asked for.
+            session.network.setCurrentPage(page.url());
             const model = await extractPage(page, next.url, next.depth, status, Date.now() - t0, understand);
-            model.consoleErrors = consoleErrors;
+            model.consoleErrors = loadErrors;
+            // Same-origin frames (a frameset back office, an embedded admin panel) are pages of their own: their links and forms are read there.
+            const frames: Array<{ url: string; name: string }> = [];
+            for (const f of page.mainFrame().childFrames().slice(0, FRAME_READ_LIMITS.frames)) frames.push({ url: f.url(), name: f.name() || (await f.title().catch(() => "")) || "frame" });
             // Before any probe opens a menu or types into a field: the page as it opened, its secret fields covered (or no picture).
             await opts.thumbnails?.take(page, model);
-            const pathname = new URL(page.url()).pathname;
+            // The calls made while loading are recorded under the address asked for, those after under the one landed on (a redirect).
+            const keys = [pageKey(next.url), pageKey(page.url())];
             model.apiCalls = session.network
                 .getDiscoveredEndpoints()
-                .filter((e) => e.usedIn.includes(pathname))
-                .map((e) => `${e.method} ${e.path}`);
+                .filter((e) => keys.some((k) => e.usedIn.includes(k)))
+                .map((e) => `${e.method} ${e.path}${e.graphql ? ` ${e.graphql.operation}` : ""}`);
             // A page with a captcha stops this path: nothing on it is tried and its links are not followed (hard sign-ins, ../auth/captcha.ts).
             const captcha = await detectCaptcha(page);
-            if (captcha) ctx.emit({ stage: "discovery", kind: "captcha_found", level: "warn", message: captchaMessage(captcha, new URL(page.url()).pathname), data: { url: page.url(), captcha } });
+            if (captcha) sayCaptcha(ctx, captcha, page.url());
             let hidden: Array<{ text: string; href: string }> = [];
             const probing = model.type !== "error" && !captcha;
             // An unchanged known page takes its earlier probe results (a spot check probes it anyway and compares); every other is probed.
             const decision = probing && known ? known.decide(model) : ({ kind: "probe" } as const);
             if (decision.kind === "reuse") hidden = known!.take(model, decision.known);
             else if (probing) {
-                hidden = await probePage(session, model, opts.refuse, understand);
+                hidden = await probePage(session, model, probed, opts.refuse, understand);
                 if (decision.kind === "spot") known!.check(model, decision.known);
             }
             sayOff();
             await ctx.frames?.capture(page, { note: activityLine({ kind: "read", links: model.links.length }), phase: "exploring", pagesSeen: pages.length + 1 });
 
-            if (opts.screenshotsDir) {
-                const file = `page-${pages.length + 1}.png`;
-                await page
-                    .screenshot({ path: `${opts.screenshotsDir}/${file}`, fullPage: false })
-                    .then(() => (model.screenshot = file))
-                    .catch(() => undefined);
-            }
-
             patternCount.set(pat, (patternCount.get(pat) ?? 0) + 1);
+            opened.push(next);
             if (slug) patternCount.set(slug, (patternCount.get(slug) ?? 0) + 1);
             pages.push(model);
             if (next.source) foundBy[next.source]++;
@@ -978,13 +1312,18 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             }
             if (next.depth < opts.maxDepth && !captcha) {
                 const d = next.depth + 1;
-                for (const l of model.links) enqueue(l.href, d, model.path, l.text, { parent: model.url, href: l.href });
+                for (const l of model.links) enqueue(l.href, d, model.path, l.text, { parent: model.url, href: l.href }, undefined, l.row);
                 for (const l of hidden) if (new URL(l.href).origin === origin) enqueue(l.href, d, model.path, l.text, undefined, "revealed");
-                const routes = model.type !== "error" ? await probeClientRoutes(page, page.url(), probed, opts.refuse) : [];
+                const { routes, links: shown } = model.type !== "error" ? await probeClientRoutes(page, page.url(), probed, opts.refuse) : { routes: [], links: [] };
                 for (const r of routes) {
                     note(r.url, r.name, "click");
                     enqueue(r.url, d, model.path, r.name, { parent: model.url, name: r.name });
                 }
+                for (const l of shown) {
+                    note(l.href, l.text, "menu");
+                    if (new URL(l.href).origin === origin) enqueue(l.href, d, model.path, l.text, undefined, "revealed");
+                }
+                for (const f of frames) enqueue(f.url, d, model.path, f.name);
                 for (const u of moved) enqueue(u, d, model.path, "");
             }
         } catch (err) {
@@ -995,6 +1334,8 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
                 ctx.emit({ stage: "discovery", kind: "discovery_browser_crashed", level: "warn", message: `${lost} while loading ${next.url}; exploring stopped with the ${pages.length} pages found so far` });
                 break;
             }
+            // A download (an invoice, a PDF answered as an attachment): the browser saves a file, there is no page to read. Not a failure.
+            if (/Download is starting/i.test(err instanceof Error ? err.message : String(err))) continue;
             ctx.emit({
                 stage: "discovery",
                 kind: "page_failed",
@@ -1020,7 +1361,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
                 if (status >= 400 || normalizeUrl(page.url(), opts.startUrl) !== normalizeUrl(p.url, opts.startUrl)) throw new Error(`it answered ${status} or moved to ${page.url()}`);
                 clearProbes(p);
                 delete p.reusedFrom;
-                const links = await probePage(session, p, opts.refuse, understand);
+                const links = await probePage(session, p, probed, opts.refuse, understand);
                 const here = normalizeUrl(p.url, opts.startUrl)!;
                 for (const l of links) {
                     const to = normalizeUrl(l.href, opts.startUrl);
@@ -1062,16 +1403,16 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
     if (foundBy.sitemap) ctx.emit({ stage: "discovery", kind: "pages_from_sitemap", message: `Found ${foundBy.sitemap} ${foundBy.sitemap === 1 ? "page" : "pages"} from the sitemap` });
     if (foundBy.revealed) ctx.emit({ stage: "discovery", kind: "pages_from_menus", message: `Found ${foundBy.revealed} ${foundBy.revealed === 1 ? "page" : "pages"} behind menus, tabs and "Load more"` });
     for (const t of transitions) t.to = landed.get(t.to) ?? t.to;
-    return { pages, navigation, transitions, skipped };
+    return { pages, navigation, transitions, skipped, ...(signedOut ? { signedOut } : {}) };
 }
 
 /**
  * The probes of a page as read now: open its menus, tabs and dialogs, try its choices for fields that appear and (with page understanding)
  * read its validation messages. Returns the links the menus revealed. With page understanding, the page records them and when it was probed.
  */
-async function probePage(session: BrowserSession, model: PageModel, refuse: Refuse | undefined, understand: boolean): Promise<Array<{ text: string; href: string }>> {
+async function probePage(session: BrowserSession, model: PageModel, probed: Set<string>, refuse: Refuse | undefined, understand: boolean): Promise<Array<{ text: string; href: string }>> {
     const { page } = session;
-    const { revealed, links } = await exploreSafeInteractions(page, page.url(), model.links, refuse, understand ? { structures: model as PageModel & PageStructures, network: session.network, interactions: (model.interactions = []) } : undefined);
+    const { revealed, links } = await exploreSafeInteractions(page, page.url(), model.links, model.forms, probed, understand, refuse, understand ? { structures: model as PageModel & PageStructures, network: session.network, interactions: (model.interactions = []) } : undefined);
     model.revealed = revealed;
     await probeConditionalFields(page, model.forms, refuse);
     if (understand) {

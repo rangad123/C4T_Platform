@@ -89,7 +89,7 @@ export function quarantineTest(repo: Repo, store: QuarantineStore, projectId: st
 
 export interface EntryView extends QuarantineEntry {
     daysLeft: number;
-    /** False when the entry exists but the test counts again (it now fails every run, or turned out to be a check). */
+    /** False when the entry exists but the test counts again (it now fails every run, turned out to be a check, or has a confirmed bug). */
     gating: boolean;
     note: string | null;
     release: ReleaseSuggestion;
@@ -101,7 +101,7 @@ export function viewEntry(repo: Repo, entry: QuarantineEntry, gate: QuarantineGa
     const gating = entry.status === "active" && gate.has(entry.testId);
     if (entry.status === "active" && !gating && test) {
         const { eligibility } = eligibilityOf(repo, test);
-        if (eligibility.code === "protected-family" || eligibility.code === "consistent-failure") note = `${eligibility.why} It counts again.`;
+        if (eligibility.code === "protected-family" || eligibility.code === "consistent-failure" || eligibility.code === "confirmed-finding") note = `${eligibility.why} It counts again.`;
     }
     const since = recentExecutions(repo.db, [entry.testId]).get(entry.testId) ?? [];
     const release = entry.status === "active" ? suggestRelease(since.filter((p) => p.at >= entry.since).map((p) => p.status)) : { suggest: false, passedInARow: 0, text: null };

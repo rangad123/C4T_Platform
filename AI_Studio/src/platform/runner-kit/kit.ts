@@ -5,7 +5,7 @@
  * The program inside (runner.mjs and its helper processes) is prebuilt by `npm run build:runner` into dist/runner/ and only read here.
  * What is generated per download is small: runner.json (the address), runner.enroll (the person's one-time code), the start scripts and a
  * README. Nothing is ever read from the server's environment, `.env`, database or data folder: the only inputs are the prebuilt bundle,
- * the address and the code made for this download. Since round 45 this is the Linux download (and the fallback when a server has no
+ * the address and the code made for this download. This is the Linux download (and the fallback when a server has no
  * installer built); Windows and Mac get the installer (installer.ts).
  */
 import { createHash } from "node:crypto";
@@ -15,10 +15,8 @@ import { zipSync, type Zippable } from "fflate";
 import { z } from "zod";
 import { isPrivateHost } from "../../agent/config.js";
 import { REPO_ROOT } from "../../config.js";
-import { NODE_MIN_MAJOR, readme, START_CMD, START_COMMAND, START_SH, withLineEnding, type KitPlatform } from "./scripts.js";
+import { readme, START_CMD, START_COMMAND, START_SH, withLineEnding, type KitPlatform } from "./scripts.js";
 import { CHECK_FILES } from "./check-scripts.js";
-
-export { NODE_MIN_MAJOR, type KitPlatform };
 
 export const BUILD_HINT = "The runner kit has not been built on this server. Run `npm run build:runner`.";
 
@@ -38,13 +36,13 @@ const Manifest = z.object({
 export type KitManifest = z.infer<typeof Manifest>;
 
 /** The files the kit needs from the bundle. A manifest without them is not a usable build. */
-const REQUIRED_FILES = ["runner.mjs", "task-child.mjs", "record-child.mjs", "package.json", "LICENSES.txt"];
+export const REQUIRED_FILES = ["runner.mjs", "task-child.mjs", "record-child.mjs", "package.json", "LICENSES.txt"];
 /** A bundle larger than this is not what build:runner produces; refuse rather than hand out something odd. */
 const MAX_BUNDLE_BYTES = 40 * 1024 * 1024;
 
 export type Bundle = { ok: true; manifest: KitManifest; files: Map<string, Uint8Array> } | { ok: false; reason: string };
 
-const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
+export const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 
 /** Reads dist/runner and checks every file against the manifest's checksums, so a half-written or edited build is never handed out. */
 export function loadBundle(dir: string = kitDir()): Bundle {
@@ -122,7 +120,7 @@ export function decideAddress(input: { publicUrl?: string | undefined; protocol:
 // ── what the person may ask for ─────────────────────────────────────────────
 
 /**
- * The one download a person asks for in Settings (round 45): their computer's system and processor. Windows gets the setup program, a
+ * The one download a person asks for in Settings: their computer's system and processor. Windows gets the setup program, a
  * Mac the app, Linux the plain files; each carries its own Node.js when this server has built it for that system and processor.
  * Nothing else is a choice: the runner's name is the computer's own name unless the person renames it in Settings.
  */
@@ -149,7 +147,7 @@ export interface BuildKitInput {
     platformUrl: string;
     /**
      * The single-use enrollment code (aite_...) the runner trades for its own credential at first contact, written as runner.enroll (0600).
-     * Every download the platform makes carries one, never a runner credential (round 39).
+     * Every download the platform makes carries one, never a runner credential.
      */
     enrollCode?: string;
     /** The signed-update sequence of this server's runner files (runner-update.ts downloadSequence): a fresh download refuses older signed updates. */
@@ -166,7 +164,7 @@ export function kitCredentialFile(i: { enrollCode?: string; token?: string }): {
 }
 
 /** `rwxr-xr-x`, `rw-r--r--` and `rw-------` as ZIP external attributes (the permission bits live in the high 16 bits; `*` avoids a negative 32-bit shift). */
-const mode = (m: number): number => (0o100000 | m) * 65536;
+export const zipMode = (m: number): number => (0o100000 | m) * 65536;
 
 /** The word in every download's file and folder name (runner-my-computer-...): a download is for the person's own computer. */
 export const KIT_SLUG = "my-computer";
@@ -180,11 +178,11 @@ export function buildKitZip(i: BuildKitInput): Uint8Array {
     const win = i.request.platform === "windows";
     const entries: Zippable = {};
     const add = (name: string, data: Uint8Array, perm = 0o644): void => {
-        entries[`${dir}/${name}`] = [data, { os: 3, attrs: mode(perm), level: 6 }];
+        entries[`${dir}/${name}`] = [data, { os: 3, attrs: zipMode(perm), level: 6 }];
     };
     // The program: exactly the prebuilt bytes.
-    for (const name of ["runner.mjs", "task-child.mjs", "record-child.mjs", "package.json", "LICENSES.txt"]) add(name, i.bundle.files.get(name)!);
-    // The test tools' lock file (from round 39 on): the start scripts and installers install from it with npm ci.
+    for (const name of REQUIRED_FILES) add(name, i.bundle.files.get(name)!);
+    // The test tools' lock file: the start scripts and installers install from it with npm ci.
     const lock = i.bundle.files.get("package-lock.json");
     if (lock) add("package-lock.json", lock);
     // What belongs to this download.

@@ -10,7 +10,7 @@ import net from "node:net";
 import { createTransport } from "nodemailer";
 import { z } from "zod";
 import type { Config } from "../../config.js";
-import type { DeliveryResult } from "./channels.js";
+import type { DeliveryOptions, DeliveryResult } from "./channels.js";
 import { HttpError } from "../http/http-error.js";
 import { assertAllowedTarget, isPrivateHost } from "../http/net-guard.js";
 
@@ -155,15 +155,8 @@ ${c.findings.length ? `<h2 style="margin:12px 0 4px;font-size:15px">${escapeHtml
 
 // ── delivery ────────────────────────────────────────────────────────────────
 
-export interface EmailDeliveryOptions {
-    /** Per attempt. */
-    timeoutMs?: number;
-    /** Waits before each retry; the number of entries is the number of retries. */
-    backoffMs?: number[];
-}
-
-const DEFAULT_BACKOFF = [500, 2_000];
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const DEFAULT_BACKOFF = [500, 2_000];
+export const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Plain-words problem and whether trying again can help, from the error code only (the server's reply may be long or odd). */
 export function describeSmtpError(e: unknown, s: Pick<SmtpSettings, "host" | "port">): { message: string; retry: boolean } {
@@ -185,7 +178,7 @@ export function describeSmtpError(e: unknown, s: Pick<SmtpSettings, "host" | "po
  * Send one email. The mail server is re-checked before every attempt (a name can start resolving to a private address after
  * the channel was saved), a temporary failure is retried with backoff, a refusal is final. Resolves, never throws.
  */
-export async function sendEmail(smtp: SmtpSettings, to: string[], mail: BuiltEmail, opts: EmailDeliveryOptions = {}): Promise<DeliveryResult> {
+export async function sendEmail(smtp: SmtpSettings, to: string[], mail: BuiltEmail, opts: DeliveryOptions = {}): Promise<DeliveryResult> {
     const backoff = opts.backoffMs ?? DEFAULT_BACKOFF;
     let last: DeliveryResult = { ok: false, attempts: 0, error: "not sent" };
     for (let attempt = 1; attempt <= backoff.length + 1; attempt++) {

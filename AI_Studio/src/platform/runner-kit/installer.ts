@@ -1,5 +1,5 @@
 /**
- * The runner installer, platform side: the zip a person downloads on Windows or a Mac from Settings, Your runner (round 45: the one
+ * The runner installer, platform side: the zip a person downloads on Windows or a Mac from Settings, Your runner (the one
  * download for those systems; see docs/features/runners/runner-installer.md).
  *
  * The programs inside are prebuilt by `npm run build:installer` into dist/installer/ (git-ignored): the Windows setup program
@@ -8,13 +8,12 @@
  * what the manifest names, verifies every checksum, and puts them in a zip next to the same runner bundle, `runner.json` and
  * `runner.enroll` (a single-use enrollment code) a files kit holds. Nothing from the server's environment, `.env`, database or data folder is ever read.
  *
- * Windows (round 49): the download is the setup program itself with the kit appended (buildInstallerExe); a signed exe gets the zip.
- * Mac (round 55): one installer package, ai-testing-runner-mac.pkg (mac-pkg.ts), that installs for the person only; a signed app
+ * Windows: the download is the setup program itself with the kit appended (buildInstallerExe); a signed exe gets the zip.
+ * Mac: one installer package, ai-testing-runner-mac.pkg (mac-pkg.ts), that installs for the person only; a signed app
  * (Contents/_CodeSignature) gets the zip below with the kit beside the app.
  *
  * If the installer was not built (or the part for the chosen system is missing or damaged) the caller falls back to the files kit and says so.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { zipSync, type Zippable } from "fflate";
@@ -22,7 +21,7 @@ import { z } from "zod";
 import { REPO_ROOT } from "../../config.js";
 import { NODE_MIN_MAJOR, withLineEnding, type KitPlatform } from "./scripts.js";
 import { CHECK_FILES } from "./check-scripts.js";
-import { KIT_SLUG, kitCredentialFile, type Bundle } from "./kit.js";
+import { KIT_SLUG, kitCredentialFile, REQUIRED_FILES, sha256, zipMode, type Bundle } from "./kit.js";
 
 export type KitKind = "installer" | "files";
 
@@ -78,8 +77,6 @@ export interface LoadedInstaller {
 /** A file larger than this is not what the build produces (the Windows program is about 130 KB). */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_PART_BYTES = 40 * 1024 * 1024;
-
-const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 
 function loadPart(dir: string, part: z.infer<typeof Part> | undefined, prefix: "win" | "mac", system: string, missing: string, required: string): InstallerPart {
     if (!part) return { ok: false, reason: missing };
@@ -182,17 +179,14 @@ Android tests also need the Android tools on this computer, and iOS tests a Mac 
 `;
 }
 
-/** `rwxr-xr-x`, `rw-r--r--` and `rw-------` as ZIP external attributes (the permission bits live in the high 16 bits; `*` avoids a negative 32-bit shift). */
-const mode = (m: number): number => (0o100000 | m) * 65536;
-
 export interface BuildInstallerInput {
     bundle: Extract<Bundle, { ok: true }>;
     part: Extract<InstallerPart, { ok: true }>;
     platform: KitPlatform;
-    /** Left out: the runner uses the computer's own name (round 45). */
+    /** Left out: the runner uses the computer's own name. */
     runnerName?: string;
     platformUrl: string;
-    /** The single-use enrollment code (aite_...), written as runner.enroll; every download carries one (round 39). See kit.ts kitCredentialFile. */
+    /** The single-use enrollment code (aite_...), written as runner.enroll; every download carries one. See kit.ts kitCredentialFile. */
     enrollCode?: string;
     /** The signed-update sequence of this server's runner files (runner-update.ts downloadSequence): a fresh download refuses older signed updates. */
     updateSequence?: number;
@@ -207,13 +201,13 @@ function installerEntries(i: BuildInstallerInput, oneFile: boolean): Zippable {
     const kitVersion = i.bundle.manifest.kitVersion;
     const entries: Zippable = {};
     const add = (name: string, data: Uint8Array, perm = 0o644): void => {
-        entries[`${dir}/${name}`] = [data, { os: 3, attrs: mode(perm), level: 6 }];
+        entries[`${dir}/${name}`] = [data, { os: 3, attrs: zipMode(perm), level: 6 }];
     };
     // The installer program (or app) with the modes the build recorded.
     if (!oneFile) for (const f of i.part.files) add(f.name, f.data, f.mode);
     // The same runner bundle as a files kit: the exact prebuilt bytes.
-    for (const name of ["runner.mjs", "task-child.mjs", "record-child.mjs", "package.json", "LICENSES.txt"]) add(name, i.bundle.files.get(name)!);
-    // The test tools' lock file (from round 39 on): the start scripts and installers install from it with npm ci.
+    for (const name of REQUIRED_FILES) add(name, i.bundle.files.get(name)!);
+    // The test tools' lock file: the start scripts and installers install from it with npm ci.
     const lock = i.bundle.files.get("package-lock.json");
     if (lock) add("package-lock.json", lock);
     // What belongs to this download.
@@ -231,7 +225,7 @@ export function buildInstallerZip(i: BuildInstallerInput): Uint8Array {
     return zipSync(installerEntries(i, false));
 }
 
-// ── the one-file Windows download (round 49) ────────────────────────────────
+// ── the one-file Windows download ────────────────────────────────
 
 export const WINDOWS_EXE_NAME = "AITestingRunnerSetup.exe";
 /**

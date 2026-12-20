@@ -130,8 +130,6 @@ const approvalOf = (r: Row): ProfileApproval => ({
 /** Approved: a Crowd4Test admin's profile approval lasts this many days from when it is recorded. */
 export const APPROVAL_VALID_DAYS = 30;
 
-const tableHas = (db: Db, table: string) => db.dialect.tableExists(db, table);
-
 /**
  * The sign-in details of the accounts a record uses, as the platform holds them now (no secret is read: only what identifies the
  * credential). A test account counts by the version of the project's test-account list (any change to a test account's username,
@@ -141,8 +139,8 @@ const tableHas = (db: Db, table: string) => db.dialect.tableExists(db, table);
  */
 export function credentialDetails(db: Db, app: Pick<SecurityApplication, "id" | "projectId">, accounts: readonly string[], withDesignation: boolean): unknown {
     const names = [...new Set(accounts.filter(Boolean))].sort();
-    const testAccounts = names.some((a) => a !== "main") && tableHas(db, "project_roles") ? (db.get<{ updated_at: string }>("SELECT updated_at FROM project_roles WHERE project_id = ?", app.projectId)?.updated_at ?? null) : null;
-    const designation = withDesignation && tableHas(db, "security_cross_account") ? (db.get<{ designation_json: string }>("SELECT designation_json FROM security_cross_account WHERE application_id = ?", app.id)?.designation_json ?? null) : null;
+    const testAccounts = names.some((a) => a !== "main") && db.dialect.tableExists(db, "project_roles") ? (db.get<{ updated_at: string }>("SELECT updated_at FROM project_roles WHERE project_id = ?", app.projectId)?.updated_at ?? null) : null;
+    const designation = withDesignation && db.dialect.tableExists(db, "security_cross_account") ? (db.get<{ designation_json: string }>("SELECT designation_json FROM security_cross_account WHERE application_id = ?", app.id)?.designation_json ?? null) : null;
     return { accounts: names, testAccounts, designation };
 }
 
@@ -156,7 +154,7 @@ export function authorizationFingerprint(db: Db, app: FingerprintApp, maxProfile
 
 /** The cross-account designation's two accounts, when one is set (read loosely: only the names matter here). */
 function designatedAccounts(db: Db, appId: string): string[] {
-    if (!tableHas(db, "security_cross_account")) return [];
+    if (!db.dialect.tableExists(db, "security_cross_account")) return [];
     try {
         const d = JSON.parse(db.get<{ designation_json: string }>("SELECT designation_json FROM security_cross_account WHERE application_id = ?", appId)?.designation_json ?? "null");
         return [d?.accountA, d?.accountB].filter((x): x is string => typeof x === "string");
@@ -203,10 +201,6 @@ export function getApproval(db: Db, id: string): ProfileApproval | undefined {
  * APPROVAL_VALID_DAYS, for the application's details as they are now (approvalFingerprint), and recorded by someone who is still a
  * Crowd4Test admin (an approval whose approver has lost that role no longer counts). `problem` says why the newest one does not count.
  */
-export function currentApproval(db: Db, app: FingerprintApp, profile: AssessmentKind, now = Date.now()): ProfileApproval | undefined {
-    return approvalCheck(db, app, profile, now).approval;
-}
-
 export function approvalCheck(db: Db, app: FingerprintApp, profile: AssessmentKind, now = Date.now()): { approval?: ProfileApproval; problem?: "expired" | "changed" } {
     if (profile === "passive") return {};
     ensureProfileGateTables(db);

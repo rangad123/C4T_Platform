@@ -11,8 +11,8 @@ import { AGENT_TOKEN_PREFIX, Capabilities, TaskOffer, WireRunEnv, type Capabilit
 import { loadConfig } from "../../../src/config.js";
 import { listAdapters, getAdapter } from "../../../src/engine/frameworks/index.js";
 import type { RunEnv } from "../../../src/engine/validation/runner.js";
-import { AgentStore, hashToken, MAX_OFFERS, newAgentToken, ONLINE_MS, OPEN_OWNER_ID, QUEUE_MAX_MS, TASK_KEEP_MS } from "../../../src/platform/runners/agent-store.js";
-import { agentRouteOf, anchoredPath, bearerToken, capabilityProblem, envSecrets, isAgentRoute, RateLimiter, scrubSecrets, toWireEnv } from "../../../src/platform/runners/agent-routing.js";
+import { AgentStore, hashToken, MAX_OFFERS, newAgentToken, ONLINE_MS, OPEN_OWNER_ID, QUEUE_BUSY_MAX_MS, QUEUE_MAX_MS, TASK_KEEP_MS } from "../../../src/platform/runners/agent-store.js";
+import { agentRouteOf, bearerToken, capabilityProblem, envSecrets, isAgentRoute, RateLimiter, scrubSecrets, toWireEnv } from "../../../src/platform/runners/agent-routing.js";
 import { agentLimits, ledgerFromAgent } from "../../../src/platform/runners/agent-services.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
@@ -287,6 +287,43 @@ describe("the task state machine", () => {
         expect(store.getTask(id)).toMatchObject({ status: "failed", error: "No runner took this run within 30 minutes." });
     });
 
+    it("a task waiting behind its owner's busy runner is not failed at 30 minutes: it gets 30 minutes once the runner is free, and 12 hours at most", () => {
+        // Earlier tests' tasks end first, so only this test's runner is busy.
+        now += QUEUE_BUSY_MAX_MS;
+        store.sweep();
+        now += QUEUE_MAX_MS + 1;
+        store.sweep();
+        const a = agentFor("busy");
+        const busyFor = (running: string, ms: number) => {
+            for (let ran = 0; ran < ms; ran += LEASE - 5_000) {
+                now += LEASE - 5_000;
+                expect(store.heartbeat(running, a.agent.id, LEASE, {})).toBe(true);
+            }
+            store.sweep();
+        };
+        const first = newTask();
+        store.claimFor(first, a.agent, LEASE);
+        const waiting = newTask();
+        busyFor(first, 45 * 60_000);
+        expect(store.getTask(waiting)!.status).toBe("queued");
+        store.finish(first, a.agent.id, { status: "done", resultEnc: "r" });
+        now += QUEUE_MAX_MS - 1;
+        store.sweep();
+        expect(store.getTask(waiting)!.status).toBe("queued");
+        now += 2;
+        store.sweep();
+        expect(store.getTask(waiting)).toMatchObject({ status: "failed", error: "No runner took this run within 30 minutes." });
+        // A runner that stays busy (a stuck run that still beats) does not keep a queue forever.
+        const stuck = newTask();
+        store.claimFor(stuck, a.agent, LEASE);
+        const behind = newTask();
+        busyFor(stuck, QUEUE_BUSY_MAX_MS - 60_000);
+        expect(store.getTask(behind)!.status).toBe("queued");
+        busyFor(stuck, 2 * LEASE);
+        expect(store.getTask(behind)).toMatchObject({ status: "failed", error: "Your runner was busy with other runs for 12 hours, so this run never started." });
+        expect(store.getTask(stuck)!.status).toBe("running");
+    });
+
     it("finished tasks are removed after 24 hours, with their files listed for removal; long-gone agents are forgotten", () => {
         const id = newTask();
         const a = agentFor("prune");
@@ -384,6 +421,7 @@ describe("a run's environment on the wire", () => {
         storageState: '{"cookies":[],"origins":[]}',
         // The risky-checks gate the platform decided for the run.
         riskyChecks: "authorization",
+        browserLocale: { locale: "en-IN", timezoneId: "Asia/Kolkata" },
     };
     it("round-trips against the protocol's schema, with cleanup moved to the agent", () => {
         const wire = toWireEnv(env);
@@ -409,12 +447,6 @@ describe("a run's environment on the wire", () => {
 });
 
 describe("paths, secrets, limits", () => {
-    it("a client-supplied name is only ever joined to a folder after it passes the safe-name rule", () => {
-        const base = path.join(dataDir, "task", "out");
-        expect(anchoredPath(base, "shot-1.png")).toBe(path.join(base, "shot-1.png"));
-        for (const bad of ["..", "../x", "..\\x", "a/b", "a\\b", ".hidden", "", " a", "a ", "a\u0000b", "C:\\x", "/etc/passwd", "con:", "a".repeat(121), "x/../../y"]) expect(() => anchoredPath(base, bad), JSON.stringify(bad)).toThrow();
-    });
-
     it("scrubs every secret of the run wherever it appears, including nested values", () => {
         const secrets = envSecrets({ credentials: { username: "someone", password: "pw-SECRET-1", totpSecret: "KRSXG5CTMVRXEZLU" }, roles: [{ name: "a", username: "a", password: "pw-SECRET-2", apiToken: "tok-SECRET-3" }], apiToken: "tok-SECRET-4", apiAuthHeader: "X-Key: key-SECRET-5" });
         expect(secrets).toEqual(expect.arrayContaining(["pw-SECRET-1", "KRSXG5CTMVRXEZLU", "tok-SECRET-3", "tok-SECRET-4", "key-SECRET-5", "X-Key: key-SECRET-5"]));

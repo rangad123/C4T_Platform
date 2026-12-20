@@ -45,7 +45,7 @@ export type TourPage =
     /** The latest release of the project. */
     | { kind: "release-detail" }
     | { kind: "setup"; section: SetupSection }
-    /** Your runner in Settings (round 45: one runner per person, no Runners pages). */
+    /** Your runner in Settings (one runner per person, no Runners pages). */
     | { kind: "runners" }
     | { kind: "settings"; section: SettingsSection }
     | { kind: "security-home" }

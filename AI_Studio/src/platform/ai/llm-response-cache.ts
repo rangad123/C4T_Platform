@@ -12,7 +12,7 @@
  *    screenshot review (`imageObject` with cacheAs "vision") is keyed by the sha256 of its picture, never the picture itself;
  *  - the key is a sha256 over the project, the call and its version, the system text, the prompt, the answer's schema and the answer
  *    size, and the AI's own models (answerersOf); any byte different misses. Not the key: every key of a project shares its answers, whoever
- *    runs it (owner decision 2026-12-07, replacing the 2026-11-28 rule that split them by provider, endpoint, model and key), but an answer
+ *    runs it, but an answer
  *    is given only to the same models, so choosing a better model is never served a weaker one's answer;
  *  - rows are read and written by project id: one project never reads another's, even for the same bytes;
  *  - only an answer that passed its schema is kept, never a failed, refused, cut or empty one; and only when the run's secrets and the
@@ -497,7 +497,7 @@ export class JobResponseCache {
  */
 export function personResponseCache(
     deps: { db: Db; config: Config },
-    o: { projectId: string; ai: Pick<WorkAi, "source" | "configuration" | "blocked" | "billing">; llm: LlmClient; purposeId: string; secrets?: readonly string[]; emit?: (e: EngineEvent) => void },
+    o: { projectId: string; ai: Pick<WorkAi, "source" | "configuration" | "blocked" | "billing">; llm: LlmClient; purposeId: string; secrets?: readonly string[] },
 ): JobResponseCache | null {
     if (!responseCacheOn(deps.config) || o.ai.blocked || o.ai.source === "blocked" || o.llm.modelName === "unavailable") return null;
     try {
@@ -511,7 +511,6 @@ export function personResponseCache(
             secrets: o.secrets ?? [],
             addUsage: (d) => usage.addUsage(d),
             billing: o.ai.billing,
-            ...(o.emit ? { emit: o.emit } : {}),
             modelName: o.llm.modelName,
         });
     } catch {

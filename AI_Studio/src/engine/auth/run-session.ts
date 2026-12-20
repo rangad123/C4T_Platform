@@ -26,14 +26,27 @@ export const SESSION_LINE =
 /** Restores the session's sessionStorage before the site's own code runs (only when the session has some). */
 export const SESSION_STORAGE_LINE = `// The saved sign-in's sessionStorage, put back in every page before the site's own code runs (added for this run only).\ntest.beforeEach(async ({ context }) => {\n    if (process.env.AITP_SESSION_STORAGE) await context.addInitScript({ content: "(" + ${JSON.stringify(RESTORE_SESSION_STORAGE_SOURCE)} + ")(" + process.env.AITP_SESSION_STORAGE + ");" });\n});\n`;
 
+/** After each test: the sign-in renewal between tests (sessionSetupSource renewAfterTest), when the run has a renewal. */
+export const RENEW_LINE = `// The saved sign-in can run out during the run: the second test in a row that ends on the sign-in page signs in again for the tests after it.\nimport { renewAfterTest } from "./signed-in.setup";\ntest.afterEach(async ({ page }, testInfo) => renewAfterTest(page, testInfo));\n`;
+
 /** The script text a run writes: with the session line when the script uses the saved sign-in (and is a generated Playwright script). */
-export function withSessionLine(content: string, sessionStorage = false): string {
+export function withSessionLine(content: string, sessionStorage = false, renew = false): string {
     const i = content.indexOf(PLAYWRIGHT_IMPORT);
     if (i < 0) return content;
     const at = i + PLAYWRIGHT_IMPORT.length;
     // A signed-in run keeps the real date: a session can depend on it, so a pinned date (TestSpec.pinnedTime) is left out of this run's copy.
     const rest = content.slice(at).replace(PINNED_LINE, "");
-    return content.slice(0, at) + SESSION_LINE + (sessionStorage ? SESSION_STORAGE_LINE : "") + rest;
+    return content.slice(0, at) + SESSION_LINE + (sessionStorage ? SESSION_STORAGE_LINE : "") + (renew ? RENEW_LINE : "") + rest;
+}
+
+/**
+ * Tests in a row that ended signed out (a failed test on a sign-in address with a password field): the first is only reported
+ * (../auth/captcha-run.ts savedSignInRanOut), the second also signs in again for the tests after it.
+ * Pasted into the run's setup file (sessionSetupSource).
+ */
+export function signedOutStreak(before: number, signedOut: boolean): { streak: number; renew: boolean } {
+    if (!signedOut) return { streak: 0, renew: false };
+    return before + 1 >= 2 ? { streak: 0, renew: true } : { streak: before + 1, renew: false };
 }
 
 const PINNED_LINE = /^    await page\.clock\.setFixedTime\(new Date\("[^"\n]*"\)\);\n/gm;
@@ -50,7 +63,8 @@ export const RENEWED_LINE = "AITP: the saved sign-in had run out, so the run sig
  * in instead of every test failing. The stored sign-in itself is not changed. Anything that goes wrong leaves the run as it was.
  */
 export function sessionSetupSource(checkUrl: string): string {
-    return `import { chromium, type FullConfig } from "@playwright/test";
+    return `import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chromium, type FullConfig, type Page, type TestInfo } from "@playwright/test";
 
 const CHECK_URL = ${JSON.stringify(checkUrl)};
 const SIGN_IN_PATH = ${SIGN_IN_PATH.toString()};
@@ -89,13 +103,39 @@ export default async function renewSignIn(config: FullConfig): Promise<void> {
         await password.waitFor({ state: "hidden", timeout: 15_000 }).catch(() => undefined);
         await open();
         if (!(await signedIn())) return console.log("AITP: the saved sign-in has run out, and signing in again with the stored username and password did not work.");
-        await context.storageState({ path: file, indexedDB: true });
+        // Written beside it and renamed over it: another worker starting a test reads the old sign-in or the new one, never half of one.
+        const tmp = file + "." + process.pid + ".tmp";
+        await context.storageState({ path: tmp, indexedDB: true });
+        renameSync(tmp, file);
         console.log(${JSON.stringify(RENEWED_LINE)});
     } catch (e) {
         console.log("AITP: the saved sign-in could not be checked before the run: " + String((e as Error)?.message ?? e).split("\\n")[0]);
     } finally {
         await browser.close().catch(() => undefined);
     }
+}
+
+// The same rule as the platform's (signedOutStreak in run-session.ts), whatever name a bundler gave it there.
+const signedOutStreak = ${signedOutStreak.toString()};
+
+/** After each test (the run's copy of each signed-in script imports this): count the tests in a row that ended signed out, and renew on the second. */
+export async function renewAfterTest(page: Page, testInfo: TestInfo): Promise<void> {
+    const file = process.env.AITP_STORAGE_STATE + ".signed-out";
+    let signedOut = false;
+    try {
+        signedOut = testInfo.status !== testInfo.expectedStatus && SIGN_IN_PATH.test(new URL(page.url()).pathname) && (await page.locator("input[type=password]:visible").count()) > 0;
+    } catch {
+        /* a closed page: nothing to judge */
+    }
+    let before = 0;
+    try {
+        before = Number(readFileSync(file, "utf8")) || 0;
+    } catch {
+        /* the first test of the run */
+    }
+    const next = signedOutStreak(before, signedOut);
+    writeFileSync(file, String(next.streak));
+    if (next.renew) await renewSignIn(testInfo.config);
 }
 `;
 }
@@ -116,6 +156,8 @@ export interface RunExtras {
     env: Record<string, string>;
     /** The text to write for script `i`. */
     content(script: { content: string; session?: boolean }): string;
+    /** Does this script start from the saved sign-in in this run? */
+    signedIn(script: { content: string; session?: boolean }): boolean;
     /** Values that must be masked in anything the run keeps (cookie and storage values of the session). */
     secrets: string[];
     /** Removes the session file and stops answering email steps. Never throws. */
@@ -149,6 +191,7 @@ export async function prepareRunExtras(
         env[`TEST_${r.name.toUpperCase().replace(/-/g, "_")}_STORAGE_STATE`] = file;
     }
     let withStorage = false;
+    let renew = false;
     const useSession = Boolean(storageState) && scripts.some((s) => s.session);
     if (useSession) {
         const state = parseStorageState(storageState);
@@ -168,6 +211,7 @@ export async function prepareRunExtras(
             if (text.includes('    testDir: ".",\n')) {
                 await fs.writeFile(path.join(runDir, SESSION_SETUP_FILE), sessionSetupSource(state.checkUrl));
                 await fs.writeFile(config, text.replace('    testDir: ".",\n', () => `    testDir: ".",\n    globalSetup: "./${SESSION_SETUP_FILE}",\n`));
+                renew = true;
             }
         }
     }
@@ -176,13 +220,15 @@ export async function prepareRunExtras(
         rpc = await startMailRpc(path.join(runDir, "mail"), mail);
         env.AITP_MAIL_DIR = rpc.dir;
     }
+    const signedIn = (s: { content: string; session?: boolean }) => useSession && Boolean(s.session) && s.content.includes(PLAYWRIGHT_IMPORT);
     return {
         env,
-        content: (s) => (useSession && s.session ? withSessionLine(s.content, withStorage) : s.content),
+        content: (s) => (signedIn(s) ? withSessionLine(s.content, withStorage, renew) : s.content),
+        signedIn,
         secrets,
         async end() {
             await rpc?.stop().catch(() => undefined);
-            for (const f of [sessionFile, ...files]) if (f) await fs.rm(f, { force: true }).catch(() => undefined);
+            for (const f of [sessionFile, sessionFile && `${sessionFile}.signed-out`, ...files]) if (f) await fs.rm(f, { force: true }).catch(() => undefined);
         },
     };
 }

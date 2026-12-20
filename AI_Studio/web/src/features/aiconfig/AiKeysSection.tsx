@@ -1,13 +1,12 @@
 import { CircleCheck, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api } from "../../api";
+import { ApiError, api, apiErrorText } from "../../api";
 import { Badge, Button, Callout, ErrorState, ListSkeleton } from "../../components/ui";
 import { friendlyError } from "../../lib/labels";
 import { FALLBACK_PROVIDERS, KIND_WORDS, NO_AI_KEY, OPEN_SERVER_NO_KEY, reloadMyAi, useMyAi, type AiProviderChoice, type KeyView } from "./aiconfig";
 import { ConfigurationForm } from "./ConfigurationForm";
 import { KeyStatus } from "./KeyStatus";
 
-const fail = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 /** One key in the person's list: its state, "Set as default", and for their own keys Change and Remove. */
 function KeyRow({ k, providers }: { k: KeyView; providers: AiProviderChoice[] }) {
@@ -23,7 +22,7 @@ function KeyRow({ k, providers }: { k: KeyView; providers: AiProviderChoice[] })
             await api("/me/ai/chosen", { method: "PUT", body: { keyId: k.id } });
             await reloadMyAi();
         } catch (e) {
-            setError(fail(e, "That key was not chosen. Try again."));
+            setError(apiErrorText(e, "That key was not chosen. Try again."));
         } finally {
             setBusy(false);
         }
@@ -36,7 +35,7 @@ function KeyRow({ k, providers }: { k: KeyView; providers: AiProviderChoice[] })
             setConfirming(false);
             await reloadMyAi();
         } catch (e) {
-            setError(fail(e, "The key was not removed. Try again."));
+            setError(apiErrorText(e, "The key was not removed. Try again."));
             setBusy(false);
         }
     };

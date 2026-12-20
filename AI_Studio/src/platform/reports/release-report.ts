@@ -6,10 +6,9 @@
  */
 import { RESULT_LABEL } from "../../engine/manual/cases.js";
 import type { ReleaseView } from "../cases/manual-releases.js";
+import { esc, when } from "./writing.js";
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
-const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 const DECISION = { approved: "Approved", rejected: "Rejected" } as const;
 const AUDIT_WORD = { approved: "Approved", rejected: "Rejected", reopened: "Reopened" } as const;

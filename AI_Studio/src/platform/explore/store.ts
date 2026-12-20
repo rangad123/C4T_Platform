@@ -26,9 +26,13 @@ export async function saveExploration(sink: Pick<GenerationSink, "saveTextArtifa
     await sink.saveTextArtifact(EXPLORATION_ARTIFACT, EXPLORATION_FILE, JSON.stringify({ ...text, actionLog: maskActionLog(exploration.actionLog ?? [], secrets) }));
 }
 
+/** The job's newest artifact of `kind` (written last wins), or undefined. */
+export const newestArtifact = (repo: Repo, jobId: string, kind: string) =>
+    repo.db.get<{ path: string; pruned_at: string | null }>(`SELECT path, pruned_at FROM artifacts WHERE job_id = ? AND kind = ? ORDER BY created_at DESC, ${repo.db.dialect.insertionOrder()} DESC LIMIT 1`, jobId, kind);
+
 /** The job's exploration summary, or undefined when the job has none (an older job, one that did not explore by objectives, or pruned). */
 export async function loadExploration(repo: Repo, store: ArtifactStore, jobId: string): Promise<ExplorationSummary | undefined> {
-    const row = repo.db.get<{ path: string; pruned_at: string | null }>(`SELECT path, pruned_at FROM artifacts WHERE job_id = ? AND kind = ? ORDER BY created_at DESC, ${repo.db.dialect.insertionOrder()} DESC LIMIT 1`, jobId, EXPLORATION_ARTIFACT);
+    const row = newestArtifact(repo, jobId, EXPLORATION_ARTIFACT);
     if (!row || row.pruned_at) return undefined;
     try {
         const parsed = JSON.parse((await store.getBytes(row.path)).toString("utf8")) as ExplorationSummary | null;
@@ -59,7 +63,7 @@ export async function exploredObjectivesOf(repo: Repo, store: ArtifactStore, pro
 
 /** C12: which layers the job checked, or why not (the job's "layer-report" artifact, job-runner.ts); undefined for a job without one. */
 export async function loadLayerReport(repo: Repo, store: ArtifactStore, jobId: string): Promise<LayerReport | undefined> {
-    const row = repo.db.get<{ path: string; pruned_at: string | null }>(`SELECT path, pruned_at FROM artifacts WHERE job_id = ? AND kind = 'layer-report' ORDER BY created_at DESC, ${repo.db.dialect.insertionOrder()} DESC LIMIT 1`, jobId);
+    const row = newestArtifact(repo, jobId, "layer-report");
     if (!row || row.pruned_at) return undefined;
     try {
         const r = LayerReportSchema.safeParse(JSON.parse((await store.getBytes(row.path)).toString("utf8")));

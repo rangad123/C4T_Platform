@@ -7,9 +7,10 @@
  * A failed pre-flight stops the run before any test starts; every test of the run is then reported as "the phone could not run the test", with the
  * reason (mobile-runner.ts). Read-only, except waking a screen that is off (`input keyevent KEYCODE_WAKEUP`, what a press of the power button does).
  */
-import { MESSAGES, type Adb, type AdbDevice } from "./adb.js";
-import { launcherCall, resolveLauncher, type LaunchResolution, type LauncherCall } from "./launcher.js";
-import { batteryFrom, freeDataBytesFrom, lockedFrom, screenOnFrom, listed, HELPER_PACKAGES } from "./ready.js";
+import { MESSAGES, type AdbDevice } from "./adb.js";
+import { resolveLauncher, type LaunchResolution, type LauncherCall } from "./launcher.js";
+import { batteryFrom, freeDataBytesFrom, screenOnFrom, listed, EMULATOR_NEEDS_APK, HELPER_PACKAGES } from "./ready.js";
+import { isLockedFromWindowDump } from "./uiautomator.js";
 
 /** Below this, with no charger, a run is not started: a phone that switches itself off halfway is not a test result. */
 export const MIN_BATTERY = 10;
@@ -52,12 +53,6 @@ export interface PreflightResult {
     notes: string[];
 }
 
-/** The adb calls pre-flight makes (an Adb bound to the device), or recorded answers in tests. */
-export function preflightCall(adb: Adb): LauncherCall {
-    // Waking the screen and the maker are the device session's own calls (adb.ts); the rest are the ready check's read-only list or the resolver's.
-    return launcherCall(adb);
-}
-
 export async function preflight(call: LauncherCall, i: PreflightInput): Promise<PreflightResult> {
     const notes: string[] = [];
     const d = i.device;
@@ -72,7 +67,7 @@ export async function preflight(call: LauncherCall, i: PreflightInput): Promise<
             on = screenOnFrom(await call(["shell", "dumpsys", "power"]).catch(() => ""));
             if (on === false) return { ok: false, problem: PREFLIGHT_WORDS.screenOff, notes };
         }
-        if (lockedFrom(await call(["shell", "dumpsys", "window"]))) return { ok: false, problem: PREFLIGHT_WORDS.locked, notes };
+        if (isLockedFromWindowDump(await call(["shell", "dumpsys", "window"]))) return { ok: false, problem: PREFLIGHT_WORDS.locked, notes };
 
         // Battery (a real phone only: an emulator always reports a full one).
         if (!d.emulator) {
@@ -91,6 +86,7 @@ export async function preflight(call: LauncherCall, i: PreflightInput): Promise<
             const r = await resolveLauncher(call, i.appPackage, { allowMonkey: true });
             const missing = /is not installed for the phone's current user/.test(r.problem ?? "");
             if (r.component) launch = r;
+            else if (missing && d.emulator && !i.apkGiven) return { ok: false, problem: `The app ${i.appPackage} is not installed on this emulator. ${EMULATOR_NEEDS_APK}`, notes: [...notes, ...r.notes] };
             else if (!(missing && i.apkGiven)) return { ok: false, problem: r.problem ?? "The app cannot be opened on this phone.", notes: [...notes, ...r.notes] };
             notes.push(...r.notes);
             // The helper: installed by Appium at the first run; on some makers the phone has to allow that.

@@ -1,5 +1,5 @@
 /**
- * Security Assessment (round 18): the words, routes and small data helpers every security page uses.
+ * Security Assessment: the words, routes and small data helpers every security page uses.
  *
  * The shapes come from src/security/contract.ts (imported as types only, so nothing of the server is bundled). Answers the pages read
  * beyond the contract (the overview, the status, the authorization state) are typed here with every extra field optional: a field the

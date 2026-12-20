@@ -48,6 +48,7 @@ function NameSuite({ projectId, testIds, onClose }: { projectId: string; testIds
             title="Create suite from selection"
             titleId="suite-from-selection"
             onClose={onClose}
+            askBeforeDiscard
             foot={
                 <>
                     <Button variant="ghost" onClick={onClose}>

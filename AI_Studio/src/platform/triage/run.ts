@@ -19,7 +19,7 @@ import { analyseBug, type AnalysedMatch, type AnalyseResult, type TriageBugInput
 import { memberHistory, reopenCount } from "./history.js";
 import { liveEnd, liveStart, liveWorking, type LiveRun } from "./live.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
-import { bugInputOf, OPEN_SQL, parseJson, RUN_FIELDS, runJobId, STALE_MESSAGE, STALE_MS, TriageStore, writtenByRun, type RunField } from "./store.js";
+import { bugInputOf, nowIso, OPEN_SQL, parseJson, RUN_FIELDS, runJobId, STALE_MESSAGE, STALE_MS, TriageStore, writtenByRun, type RunField } from "./store.js";
 import { bugRef, isCritical, type Person, type TriageSettings } from "./types.js";
 
 /** The most bugs one run analyses; the rest wait for the next. */
@@ -29,7 +29,6 @@ export const CONCURRENCY = 4;
 export const RUN_GOING = "A triage run is already going.";
 export const LIMIT_MESSAGE = "Stopped: the AI token limit was reached. Raise the limit in Settings or wait until next month.";
 
-const nowIso = () => new Date().toISOString();
 const STRONG = ["exact", "likely"];
 
 /**

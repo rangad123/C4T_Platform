@@ -194,6 +194,8 @@ export interface MobileAppModel {
     appPackage: string;
     /** First screen after the app was started. */
     start: string;
+    /** Where a fresh start of the app opened after the exploration signed in (the app keeps its session): the plan's tests start there. */
+    signedInStart?: string;
     screens: MobileScreen[];
     edges: Edge[];
     submits: Submit[];

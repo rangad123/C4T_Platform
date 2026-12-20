@@ -4,7 +4,7 @@ A **runner agent** (a runner) is a small program on a tester's own computer, a t
 
 ## What it does for a user
 
-- Each person has **one runner**, set up once in **Settings, Your runner**: download, install, it connects (`runner-enrollment.md`, `runner-settings.md`). The download carries a single-use enrollment code, not a credential. Setting up another computer replaces the previous one. Team runners, shared runners and per-project runners were removed in round 45.
+- Each person has **one runner**, set up once in **Settings, Your runner**: download, install, it connects (`runner-enrollment.md`, `runner-settings.md`). The download carries a single-use enrollment code, not a credential. Setting up another computer replaces the previous one. There are no team, shared or per-project runners.
 - Every run that executes scripts goes to its starter's runner: a run started by a person, and a schedule, deploy trigger or API-key run on its creator's runner. Nothing asks which runner to use. On a platform started with `EXECUTION_MODE=runners` (the hosted platform) the platform runs no test code itself (`runner-only-mode.md`). The results, screenshots, traces, evidence and visual baselines are stored and shown exactly as for a local run, and a protocol-2 runner sends live progress while it runs (`run-live-view.md`). The run says where it ran (`ranOn` on the job, "Ran on NAME").
 - The application only has to be reachable **from the runner's network**. A staging site on a private address, a service on `localhost`, a phone on the tester's desk all work, where the runner allows private addresses (see "Addresses").
 
@@ -112,4 +112,4 @@ What the guard does **not** cover:
 - Leases and stale tasks are handled whenever a runner polls or a run waits. Pruning of finished tasks (after 24 hours) and of runners not seen for 30 days runs on the scheduler tick (in `runners` mode on its own timer when the scheduler is off), so in `local` mode with the scheduler switched off nothing is pruned.
 - Cleanup retry and environment runs on a named environment keep the platform's guard for private addresses (an environment's address is checked where the environment is saved and run).
 - Runbook steps that analyse an application check its address with the platform's guard.
-- Not run on a real Windows or Mac computer in round 39: see `docs/runner-implementation/MANUAL_VERIFICATION.md`.
+- The enrollment and credential code has not run on a real Windows or Mac desktop: see `docs/runner-implementation/MANUAL_VERIFICATION.md`.

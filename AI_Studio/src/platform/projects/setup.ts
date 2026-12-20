@@ -27,8 +27,8 @@ export const DEFAULT_TESTING_MODES: TestingMode[] = ["agent", "code"];
 export const NEW_PROJECT_TESTING_MODES: TestingMode[] = ["agent"];
 
 /**
- * Round 37: a project has exactly one platform and one testing mode. New choices are refused with more than one; a project made
- * before keeps the several it has (nothing is changed on upgrade) until its settings are saved with one choice.
+ * A project has exactly one platform and one testing mode. New choices are refused with more than one; an older project
+ * keeps the several it has (nothing is changed on upgrade) until its settings are saved with one choice.
  */
 export const ONE_PLATFORM = "A project tests one platform. Choose web, android or ios.";
 export const ONE_TESTING_MODE = "A project has one testing mode. Choose agent or code.";
@@ -183,7 +183,7 @@ export interface SetupFacts {
     runsHere: boolean;
     /** A Test Case Generation project (case-agent.ts): it makes no tests, so the "tests are switched off" line is not shown (FX22). */
     caseAgent?: boolean;
-    /** The project has active requirements: a Test Case Generation project writes its test cases from them without an address (F3 round 2 L9). */
+    /** The project has active requirements: a Test Case Generation project writes its test cases from them without an address. */
     hasRequirements?: boolean;
 }
 

@@ -20,7 +20,8 @@ export type ResponsiveKind =
     | "hidden-content"
     | "breakpoint-transition"
     | "small-text"
-    | "meta-viewport";
+    | "meta-viewport"
+    | "script-error";
 
 export interface ViewportRef {
     id: string;

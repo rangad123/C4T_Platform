@@ -74,12 +74,19 @@ export const finishedWords = (mode: Job["mode"], pages: number, stopped = false)
 export const WAITING = "Waiting for the first picture…";
 export const NOTHING = "Nothing to show right now.";
 export const ELSEWHERE = "This part runs on another computer and cannot be shown.";
-export const EXPLAIN_FINISHED = "This is the last picture of the browser the AI used on the platform’s computer. Passwords were hidden. It is kept on this page only and is gone when you leave.";
 export const EXPLAIN_PHONE = "This is a picture of the phone screen the AI is using, on a runner or on the platform’s computer. It refreshes about once a second while this panel is open. Passwords are hidden.";
 export const EXPLAIN_PHONE_FINISHED = "This is the last picture of the phone screen the AI used. Passwords were hidden. It is kept on this page only and is gone when you leave.";
-export const EXPLAIN = "This is a picture of the browser the AI is using on the platform’s computer. It refreshes about once a second while this panel is open. Passwords are hidden.";
-export const EXPLAIN_RUNNER = "This is a picture of the browser the AI is using on your runner’s computer. It refreshes about once a second while this panel is open. Passwords are hidden.";
-export const EXPLAIN_RUNNER_FINISHED = "This is the last picture of the browser the AI used on your runner’s computer. Passwords were hidden. It is kept on this page only and is gone when you leave.";
+/** Who uses the browser: a rule-based agent's run checks pages without the AI; a phone exploration always uses it. */
+const user = (byRules: boolean) => (byRules ? "this run" : "the AI");
+/** The line under the Watch live switch. */
+export const watchHint = (phone: boolean, byRules: boolean): string => (phone ? "See the phone screen the AI is using." : `See the browser ${user(byRules)} is using.`);
+/** What the browser picture is, while the job runs and after it. */
+export const browserExplain = (running: boolean, onRunner: boolean, byRules: boolean): string => {
+    const where = onRunner ? "your runner’s computer" : "the platform’s computer";
+    return running
+        ? `This is a picture of the browser ${user(byRules)} is using on ${where}. It refreshes about once a second while this panel is open. Passwords are hidden.`
+        : `This is the last picture of the browser ${user(byRules)} used on ${where}. Passwords were hidden. It is kept on this page only and is gone when you leave.`;
+};
 
 // ── the last picture of a job, kept in this tab only ───────────────────────────
 // The platform forgets a picture when its job ends, so the finished panel shows the one this tab already had. Never stored anywhere else.

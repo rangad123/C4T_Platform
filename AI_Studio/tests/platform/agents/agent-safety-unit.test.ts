@@ -63,7 +63,7 @@ describe("agent runs on a shared server", () => {
         expect(loadConfig({ AGENT_RUNS_ON_SERVER: "yes" }).AGENT_RUNS_ON_SERVER).toBe(false);
         expect(loadConfig({ AGENT_RUNS_ON_SERVER: "true" }).AGENT_RUNS_ON_SERVER).toBe(true);
         const config = { ...loadConfig({}), WORKER_EMBEDDED: true };
-        expect(await agentRunsCanStart({ config } as never, "p1")).toEqual({ ok: false, reason: AGENT_RUNS_OFF });
+        expect(await agentRunsCanStart({ config } as never)).toEqual({ ok: false, reason: AGENT_RUNS_OFF });
     });
 
     it("the deploy for the shared box does not set it", async () => {

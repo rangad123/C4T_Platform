@@ -9,7 +9,7 @@
  *
  * When a message goes out (each switch is per project):
  *   newCriticalHigh  (default ON)   the assessment found critical or high findings that were not known before (new in this assessment),
- *                                   or (round 21) critical or high findings marked fixed that it saw again ("came back", reopened-critical-high)
+ *                                   or critical or high findings marked fixed that it saw again ("came back", reopened-critical-high)
  *   failed          (default ON)   the assessment failed
  *   everyFinish      (default OFF)  every end: completed, completed with gaps, failed, cancelled
  * At most one message per assessment and channel (the reasons are combined). `channelIds` null = every enabled alert channel of the
@@ -93,7 +93,7 @@ export function forgetNotificationSettings(db: Db, projectId: string): void {
 
 // ── the message ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** `reopened-critical-high` (round 21): a critical or high finding marked fixed was seen again ("came back"); sent under `newCriticalHigh`. */
+/** `reopened-critical-high`: a critical or high finding marked fixed was seen again ("came back"); sent under `newCriticalHigh`. */
 export type NoticeReason = "new-critical-high" | "reopened-critical-high" | "failed" | "finished";
 type Counts = Record<Severity, number>;
 
@@ -113,7 +113,7 @@ const SEVERITY_WORDS: Record<Severity, string> = { critical: "Critical", high: "
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const zero = (): Counts => ({ critical: 0, high: 0, medium: 0, low: 0, info: 0 });
 
-/** Findings seen in the assessment, the ones it found first, and (round 21) the ones it reopened (marked fixed, seen again), by severity. */
+/** Findings seen in the assessment, the ones it found first, and the ones it reopened (marked fixed, seen again), by severity. */
 export function assessmentCounts(db: Db, assessmentId: string): { seen: Counts; newFindings: Counts; reopened: Counts } {
     const seen = zero();
     const newFindings = zero();
@@ -158,7 +158,7 @@ export function buildNotice(
 ): AssessmentNotice | undefined {
     const { seen, newFindings, reopened } = assessmentCounts(db, a.id);
     const newSerious = newFindings.critical + newFindings.high;
-    // Round 21: a critical or high finding that was marked fixed and is seen again "came back": it counts like a new one.
+    // A critical or high finding that was marked fixed and is seen again "came back": it counts like a new one.
     const backSerious = reopened.critical + reopened.high;
     const reasons: NoticeReason[] = [];
     if (settings.newCriticalHigh && newSerious > 0) reasons.push("new-critical-high");
@@ -206,7 +206,7 @@ export function buildNotice(
             finishedAt: a.finishedAt,
             findingsSeen: seen,
             newFindings: { critical: newFindings.critical, high: newFindings.high },
-            // Round 21: critical or high findings marked fixed and seen again by this assessment.
+            // Critical or high findings marked fixed and seen again by this assessment.
             reopenedFindings: { critical: reopened.critical, high: reopened.high },
         },
     };

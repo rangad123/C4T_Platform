@@ -7,7 +7,7 @@
  * Nothing here decides anything by trust in the runner: an offer only names files the platform itself checked (loadBundle and loadComplete
  * check every checksum), and the runner checks every byte it receives against the sha256 in the offer.
  *
- * Signed updates (round 39): an offer is made only when the deploy signed this exact bundle (update-manifest.json and update-manifest.sig
+ * Signed updates: an offer is made only when the deploy signed this exact bundle (update-manifest.json and update-manifest.sig
  * next to it, written by scripts/sign-runner-update.mjs with the RUNNER_UPDATE_SIGNING_KEY secret) with a key the runners trust
  * (src/agent/update-keys.ts). The offer carries the manifest and its signature unchanged; the runner checks both before it downloads
  * anything (src/agent-protocol/update-manifest.ts). Without a valid signature no runner is offered an update, and publicView says so.
@@ -58,7 +58,7 @@ export function targetOfAgent(c: Pick<Capabilities, "os" | "arch">): CompleteTar
 export const partNames = (target: CompleteTarget, folder: PartFolder) => ({ list: `complete-${target}-${folder}.json`, pack: `complete-${target}-${folder}.pack` });
 
 export interface ActivityRow {
-    /** Null for a person's runner (rows from before round 45 may name the project they were registered from). */
+    /** Null for a person's runner (older rows may name the project they were registered from). */
     projectId: string | null;
     agentId: string;
     agentName: string;

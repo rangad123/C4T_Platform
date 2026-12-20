@@ -1,6 +1,6 @@
 import { Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useMemo, useState } from "react";
-import { ApiError, api } from "../../api";
+import { api, apiErrorText } from "../../api";
 import { Button, Callout, ErrorState, ListSkeleton } from "../../components/ui";
 import { useFetch } from "../../lib/hooks";
 import { friendlyError } from "../../lib/labels";
@@ -9,7 +9,6 @@ import { ConfigurationForm } from "./ConfigurationForm";
 import { KeyStatus } from "./KeyStatus";
 
 type AdminKey = AdminKeysAnswer["keys"][number];
-const fail = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 const whoWords = (n: number) => (n === 0 ? "Assigned to nobody" : n === 1 ? "Assigned to 1 person" : `Assigned to ${n} people`);
 
 /** Who may use one organisational key: a filter and a checkbox per admin or sub-admin, saved together. */
@@ -29,7 +28,7 @@ function Assign({ k, people, onSaved, onCancel }: { k: AdminKey; people: AdminKe
             await api(`/admin/ai-keys/${encodeURIComponent(k.id)}/assignees`, { method: "PUT", body: { personIds: [...picked] } });
             await onSaved();
         } catch (e) {
-            setError(fail(e, "The assignment was not saved. Try again."));
+            setError(apiErrorText(e, "The assignment was not saved. Try again."));
             setBusy(false);
         }
     };
@@ -93,7 +92,7 @@ function AdminKeyRow({ k, people, providers, onChanged }: { k: AdminKey; people:
             setMode("none");
             await onChanged();
         } catch (e) {
-            setError(fail(e, "The key was not removed. Try again."));
+            setError(apiErrorText(e, "The key was not removed. Try again."));
             setBusy(false);
         }
     };

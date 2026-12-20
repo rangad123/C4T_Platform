@@ -245,7 +245,7 @@ function RunChoice({ projectId, data, onSaved }: { projectId: string; data: Answ
     }
     return (
         <fieldset className="card card-pad stack-sm" aria-label="Device farm or this computer">
-            {/* Round 24: "Where phone tests run" is now the project-wide setting under Phone test settings; this choice is its device-farm part. */}
+            {/* "Where phone tests run" is the project-wide setting under Phone test settings; this choice is its device-farm part. */}
             <legend className="t-section">Device farm or this computer</legend>
             <label className="row">
                 <input type="radio" name="farm-run-on" checked={choice.runOn === "device"} onChange={() => setChoice({ ...choice, runOn: "device" })} />

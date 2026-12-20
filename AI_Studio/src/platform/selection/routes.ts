@@ -24,7 +24,7 @@ import { riskFacts } from "./risk-facts.js";
 import { detectedChanges, projectCoverage } from "./facts.js";
 import { heldWhy } from "./held.js";
 import { triggerParity } from "./parity.js";
-import { focusedSelection, matchesChange, MAX_CHANGES, previewSelection, readChanges } from "./preview.js";
+import { focusedSelection, MAX_CHANGES, previewSelection, readChanges } from "./preview.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const Entry = z.string().trim().min(1).max(500);

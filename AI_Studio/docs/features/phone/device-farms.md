@@ -10,7 +10,8 @@ run its Android tests there, several at once, and on several phones in one go.
    (`Google Pixel 8, 14`). **Check connection** makes one read-only call with the account and says whether it worked.
 2. **Where phone tests run:** "This computer's phone, or the project's runner" (as before) or "A device farm".
 3. **Phone tests at once** (1 to 10): on a farm, each test gets its own phone session and up to that many run together. On this computer it is used
-   when that many phones or emulators are connected and ready.
+   when that many phones or emulators are connected, ready and have the app (an emulator also counts when an .apk is uploaded). When the project
+   names one phone (a chosen phone, or the phone the AI explored on), tests run on that phone one after another.
 4. **Run on several phones** (a farm with more than one phone): every test runs on each picked phone. The test passes only when it passed on all of
    them; its result says how it went on each ("Google Pixel 8 (Android 14): passed; Samsung Galaxy S23 (Android 13): failed").
 5. Run tests as usual. The job says where they ran ("Phone tests run on BrowserStack App Automate ("Team"): Google Pixel 8 (Android 14), 2 at a
@@ -47,7 +48,8 @@ The result of each session is reported back to the provider (BrowserStack, Sauce
   the page source, read by the same parser as `uiautomator dump`; taps and swipes as W3C pointer actions at the centre of the element the AI named;
   typing into the focused field). It reuses the local session's checks (`parseAction`, `planAction`, stale-element refusal, password placeholder,
   covered password fields in the picture). The explorer uses the farm's first picked phone.
-- **Several local phones**: with "Phone tests at once" above 1 and more than one phone ready (`adb devices`), the local runner shares the tests out
+- **Several local phones**: with "Phone tests at once" above 1 and more than one phone ready (`adb devices`) that the project's choice allows and that
+  has the app (the same rules as `device/choose.ts`), the local runner shares the tests out
   and runs one Taqwright process per phone, each with its own Appium port and UiAutomator2 system port (`MOBILE_SYSTEM_PORT`).
 - **Storage** (`platform/mobile/device-farm-store.ts`, migration slot 28): connections (`device_farms`, credentials in `secrets_enc` via SecretBox), the
   project's choice (`device_farm_choice`) and the last 500 farm sessions per project with their links (`device_farm_sessions`).

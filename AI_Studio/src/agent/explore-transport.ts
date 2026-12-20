@@ -1,8 +1,10 @@
-// How the exploration child on a runner talks to the platform (round 51).
+// How the exploration child on a runner talks to the platform.
 // `route` picks the endpoint: "llm" -> POST /api/agent/tasks/:id/explore/llm,
 // "sink" -> POST /api/agent/tasks/:id/explore/sink, "frame" -> .../explore/frame (Watch live). The body is JSON; the
 // answer is the parsed JSON reply. A non-2xx reply rejects (409 = this task
 // or attempt is no longer ours: stop).
+import { sleep } from "./backoff.js";
+
 export type ExploreRoute = "llm" | "sink" | "frame";
 export type ExplorePost = (route: ExploreRoute, body: unknown, o?: { signal?: AbortSignal }) => Promise<unknown>;
 
@@ -33,15 +35,7 @@ export function retrying(post: ExplorePost, withinMs = EXPLORE_RETRY_MS): Explor
                 return await post(route, body, o);
             } catch (e) {
                 if (o?.signal?.aborted || !platformAway(e) || Date.now() + wait > until) throw e;
-                await new Promise<void>((resolve) => {
-                    const t = setTimeout(done, wait);
-                    function done() {
-                        clearTimeout(t);
-                        o?.signal?.removeEventListener("abort", done);
-                        resolve();
-                    }
-                    o?.signal?.addEventListener("abort", done, { once: true });
-                });
+                await sleep(wait, o?.signal);
                 if (o?.signal?.aborted) throw e;
             }
         }

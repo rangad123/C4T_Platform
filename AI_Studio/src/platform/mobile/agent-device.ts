@@ -141,7 +141,7 @@ export function cleanDeviceSnapshot(wire: DeviceSnapshotWire, secrets: string[])
         enabled: e.enabled,
         focused: e.focused,
         bounds: e.bounds,
-        // Round 24 (optional): where the element sits, for the locators a written test uses.
+        // Optional: where the element sits, for the locators a written test uses.
         ...(e.scopes?.length ? { scopes: e.scopes.slice(-6).map((s) => cleanText(s, 100)).filter(Boolean) } : {}),
         ...(e.inScroll ? { inScroll: true as const } : {}),
         ...(e.selected ? { selected: true as const } : {}),

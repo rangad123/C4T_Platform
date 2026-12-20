@@ -85,6 +85,9 @@ export interface ReportFinding {
     /** A fixed-rule result (a header or exposed-file check, an axe rule): a fact as it stands, so it needs no replay and is never counted
      *  or labelled "not verified". */
     ruleBased?: boolean;
+    /** Below the level that fails its check (an axe "moderate" issue under the "serious" threshold): listed as one to consider, never
+     *  counted as a problem. */
+    toConsider?: boolean;
     /** Lifecycle STATE_LABEL, e.g. "Confirmed", "Reproduced". */
     stateLabel: string | null;
     /** Pages, endpoints, elements, viewports affected. */

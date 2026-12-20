@@ -12,7 +12,7 @@
 import { endsOwnSession, riskyGateLine, sessionEndLine } from "../validation/risky.js";
 import { describeStep, placeholdersIn, repeatOf, type Step, type TestSpec } from "../spec/schema.js";
 import type { RenderContext, RenderedScript, ScriptGenerator } from "./types.js";
-import { dbCheckCall, dbCheckSetup, knownBugLine, relationCall, testDetails } from "./playwright.js";
+import { captures, dbCheckCall, dbCheckSetup, knownBugLine, relationCall, testDetails } from "./playwright.js";
 import { dataDeclaration, dataRowsFor, dataSetDeclaration, expr, fileHeader, lit, ROW_SETUP, rowTitle, scriptFilename } from "./render-utils.js";
 import { CLEANUP_HELPER_SOURCE, canCreateRecords, cleanupScriptSource, deleteOperationsOfSpec, mergeOperations } from "../cleanup/helper.js";
 import { CONTRACT_HELPER_SOURCE } from "../contracts/check.js";
@@ -25,6 +25,7 @@ import { isLoadStep, LOAD_CALL_SOURCE, LOAD_HELPER_SOURCE, normalizeLoadBudgets 
 import { SECURITY_HELPER_SOURCE, isSecurityCheck } from "../security/checks.js";
 import { assertCredentialsStayHome, CREDENTIAL_ORIGIN_HELPER_SOURCE } from "../spec/credential-origin.js";
 import { RUN_ADDRESS_HELPER_SOURCE, RUN_ADDRESS_IMPORT } from "../spec/run-address.js";
+import { CLEANUP_IMPORTS, TLS_IMPORT } from "./node-imports.js";
 
 const HELPERS = `
 ${CREDENTIAL_ORIGIN_HELPER_SOURCE}
@@ -47,7 +48,8 @@ async function call(
 ): Promise<Call> {
     const headers: Record<string, string> = { ...(opts.headers ?? {}) };
     const target = await allowedAddress(path, API_BASE_URL);
-    if (opts.auth) {
+    // A passive security check accepts a bad certificate (IGNORE_HTTPS_ERRORS), so it never sends the stored token or header.
+    if (opts.auth && !IGNORE_HTTPS_ERRORS) {
         // The stored token and header only ever go to the API's own site (a redirect or a changed address cannot send them elsewhere).
         assertOwnOrigin(target, API_BASE_URL);
         if (process.env.API_TOKEN) headers["Authorization"] = \`Bearer \${process.env.API_TOKEN}\`;
@@ -137,7 +139,8 @@ async function apiSignedIn(): Promise<APIRequestContext | undefined> {
     let context: BrowserContext;
     try {
         apiBrowser ??= await chromium.launch({ headless: use.headless !== false, ...(use.channel ? { channel: use.channel } : {}), ...(use.launchOptions ?? {}) });
-        context = await apiBrowser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, serviceWorkers: "block", ...(use.proxy ? { proxy: use.proxy } : {}), ...accessSaved(as) });
+        // The sign-in never accepts a bad certificate, a passive check's included (T4): a password goes only over a trusted connection.
+        context = await apiBrowser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: "block", ...(use.proxy ? { proxy: use.proxy } : {}), ...accessSaved(as) });
     } catch (e) {
         // No browser to sign in with (a runner that has not fetched one): a named account says so; the project's own account goes unsigned, as before C1.
         if (API_SIGN_IN_AS) throw e;
@@ -165,16 +168,25 @@ function totpCode() {
 }
 `;
 
-/** The `call()` of a script that sends credentials: signed in when the run has no token (API_SIGN_IN_SOURCE). Others are unchanged. */
-function withSignInHook(helpers: string): string {
+/**
+ * The `call()` of a script that sends credentials: signed in when the run has no token (API_SIGN_IN_SOURCE). Others are unchanged.
+ * `held`: a script with a cookie check also keeps, on each signed-in call, the cookies its session holds (secHeld, security/checks.ts).
+ */
+function withSignInHook(helpers: string, held: boolean): string {
     const anchor = "    const res = await request.fetch(target, {";
-    if (!helpers.includes(anchor)) throw new Error("The API script helpers changed: update the sign-in hook in generators/api.ts");
-    return helpers.replace(anchor, () => "    // No API token or header for this run, but a sign-in: the call is made signed in (C1). Calls without credentials keep the plain context.\n    const via = opts.auth ? ((await apiSignedIn()) ?? request) : request;\n    const res = await via.fetch(target, {");
+    const pushed = "    calls.push(out);";
+    const type = "setCookies: string[] };";
+    if (!helpers.includes(anchor) || !helpers.includes(pushed) || !helpers.includes(type)) throw new Error("The API script helpers changed: update the sign-in hook in generators/api.ts");
+    const signed = helpers.replace(anchor, () => "    // No API token or header for this run, but a sign-in: the call is made signed in (C1). Calls without credentials keep the plain context.\n    const via = opts.auth ? ((await apiSignedIn()) ?? request) : request;\n    const res = await via.fetch(target, {");
+    if (!held) return signed;
+    return signed
+        .replace(type, () => "setCookies: string[]; held?: string[] };")
+        .replace(pushed, () => "    // Sign-in set the session's cookies, not this answer: the cookie check judges what the session holds too.\n    if (via !== request) out.held = secHeld((await via.storageState()).cookies, target);\n" + pushed);
 }
 
 /** The script's `call()` with the hooks it needs; a script that needs none is byte-for-byte the plain helpers. */
-function withHooks(helpers: string, o: { cleanup: boolean; signs: boolean }): string {
-    const signed = o.signs ? withSignInHook(helpers) : helpers;
+function withHooks(helpers: string, o: { cleanup: boolean; signs: boolean; held: boolean }): string {
+    const signed = o.signs ? withSignInHook(helpers, o.held) : helpers;
     return o.cleanup ? withCleanupHook(signed) : signed;
 }
 
@@ -253,14 +265,11 @@ function renderStep(step: Step, declared: Set<string>, prev?: Extract<Step, { ac
 function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): string {
     switch (step.action) {
         case "request": {
-            const extract = Object.entries(step.extract ?? {})
-                .map(([name, path]) => `\n        data[${lit(name)}] = capture(last, ${lit(name)}, ${lit(path)});`)
-                .join("");
             if (step.parallel !== undefined) {
                 if (step.extract) throw new Error("A request sent several times at once cannot remember values (its answer is a summary)");
                 return `last = await parallelCall(${Number(step.parallel)}, () => ${callExpr(step)});`;
             }
-            return `last = await ${callExpr(step)};${extract}`;
+            return `last = await ${callExpr(step)};${captures(step.extract)}`;
         }
         case "assertResponse": {
             const exp = step.expected;
@@ -353,12 +362,15 @@ export const apiGenerator: ScriptGenerator = {
         // A script that sends the project's credentials signs in for itself when its run has no API token (C1, API_SIGN_IN_SOURCE).
         // Not a load check: its requests go through loadCall, which takes the token only.
         const signs = !hasLoad && spec.steps.some((s) => s.action === "request" && s.auth === "default");
-        const helpers = withHooks(HELPERS, { cleanup, signs });
+        const helpers = withHooks(HELPERS, { cleanup, signs, held: spec.steps.some((s) => s.action === "assertResponse" && s.check === "cookieFlags") });
+        // An API at the site's own address follows BASE_URL when API_BASE_URL is not set (as the platform's runs set it), so a download
+        // pointed at another site with BASE_URL alone does not keep calling the API of the site it was made for.
+        const apiIsSite = !ctx.apiBaseUrl || ctx.apiBaseUrl.replace(/\/+$/, "") === ctx.baseUrl.replace(/\/+$/, "");
         const cleanupSource = cleanup ? cleanupScriptSource({ testId: spec.testId, ops: mergeOperations(ctx.deleteOps, deleteOperationsOfSpec(spec)), signedIn: signs }) : "";
         const content = `${fileHeader(spec, "Playwright API")}
 import { test, expect, ${signs ? "chromium, type Browser, type BrowserContext, " : ""}type APIRequestContext } from "@playwright/test";
-${RUN_ADDRESS_IMPORT}${security ? 'import * as tls from "node:tls";\n' : ""}${cleanup ? 'import * as cleanupFs from "node:fs";\nimport * as cleanupPath from "node:path";\n' : ""}
-const API_BASE_URL = ${passive ? `process.env.BASE_URL ?? ${lit(ctx.baseUrl)}` : `process.env.API_BASE_URL ?? ${lit(ctx.apiBaseUrl ?? ctx.baseUrl)}`};
+${RUN_ADDRESS_IMPORT}${security ? TLS_IMPORT : ""}${cleanup ? CLEANUP_IMPORTS : ""}
+const API_BASE_URL = ${passive ? `process.env.BASE_URL ?? ${lit(ctx.baseUrl)}` : `process.env.API_BASE_URL ?? ${apiIsSite ? "process.env.BASE_URL ?? " : ""}${lit(ctx.apiBaseUrl ?? ctx.baseUrl)}`};
 const IGNORE_HTTPS_ERRORS = ${passive};
 const DRIFT_OBSERVE = ${!passive};
 ${signs ? `/** The named test account the API calls sign in as when there is no token ("" = the project's own account). */\nconst API_SIGN_IN_AS = ${lit(signInAs(spec))};\n` : ""}${dataRows ? dataSetDeclaration(spec, dataRows) : dataDeclaration(spec, true)}

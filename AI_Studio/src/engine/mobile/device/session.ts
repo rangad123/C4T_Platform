@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import { ensureEmulator, withDeviceLock, type EmulatorHandle } from "../emulator.js";
 import { listAvds } from "../toolchain.js";
+import { PACKAGE } from "../target.js";
 import { Adb, AdbError, MESSAGES, type AdbDevice } from "./adb.js";
 import { NO_REAL_PHONE } from "./choose.js";
 import { REFUSALS, parseAction, planAction, sameElement, type Credentials, type Plan } from "./actions.js";
@@ -25,7 +26,7 @@ import { adbKeyboardSelected, encodeForAdbKeyboard } from "../state/unicode.js";
 import { AppMonitor } from "../quality/monitor.js";
 import type { AppHealth } from "./types.js";
 
-/** A person's own computer whose owner did not allow their connected phone (round 39): said instead of using it. */
+/** A person's own computer whose owner did not allow their connected phone: said instead of using it. */
 export { NO_REAL_PHONE };
 export const SESSION_DEFAULTS = { maxActions: 200, maxMinutes: 20 } as const;
 /** The most actions one session may be given (R24: a Thorough exploration, with room for going back and starting again). */
@@ -61,11 +62,10 @@ export function activitiesFromPackageDump(text: string, pkg: string): string[] {
 /** How long the screen must stay the same to count as settled, how often it is looked at, and the longest wait. */
 export const SETTLE = { stableMs: 400, pollMs: 150, maxMs: 3000 } as const;
 
-const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 /** The longest a secret shorter than this is not scrubbed from text (it would shred every word); the field-type rule still protects it. */
 const MIN_SCRUBBED = 4;
 
-const sleep = (ms: number, signal?: AbortSignal) =>
+export const sleep = (ms: number, signal?: AbortSignal) =>
     new Promise<void>((resolve) => {
         if (signal?.aborted) return resolve();
         const t = setTimeout(done, ms);
@@ -76,6 +76,31 @@ const sleep = (ms: number, signal?: AbortSignal) =>
         }
         signal?.addEventListener("abort", done, { once: true });
     });
+
+/** Waits until the screen looks the same for 400 ms (at most 3 s), returning the last description of it. */
+export async function settledXml(dump: () => Promise<string>, appPackage: string, signal?: AbortSignal): Promise<string> {
+    const printOf = (xml: string): string => {
+        const p = parseHierarchy(xml, { appPackage });
+        // The fingerprint with text: settled means nothing visible changes any more (the structural one ignores list content).
+        return p.ok ? (p.snapshot.textFingerprint ?? p.snapshot.fingerprint) : `unreadable:${xml.length}`;
+    };
+    const end = Date.now() + SETTLE.maxMs;
+    let xml = await dump();
+    let print = printOf(xml);
+    let since = Date.now();
+    while (Date.now() < end && Date.now() - since < SETTLE.stableMs) {
+        await sleep(SETTLE.pollMs, signal);
+        if (signal?.aborted) break;
+        const next = await dump();
+        const nextPrint = printOf(next);
+        if (nextPrint !== print) {
+            print = nextPrint;
+            since = Date.now();
+        }
+        xml = next;
+    }
+    return xml;
+}
 
 /** The device lock, held for as long as a session is open: one user of the emulator at a time (tests that run on the device wait for it). */
 function holdDeviceLock(signal?: AbortSignal): Promise<() => void> {
@@ -210,7 +235,7 @@ export async function openLocalDeviceSession(opts: OpenDeviceOptions): Promise<D
         const deviceName = `${model.replace(/[^\x20-\x7e]/g, "").trim().slice(0, 40) || "Android device"} (${chosen.serial})`;
 
         const cleanModel = model.replace(/[^\x20-\x7e]/g, "").trim().slice(0, 60);
-        session = new LocalSession(dev, deviceName, opts, secrets, closeAll, { serial: chosen.serial, emulator: chosen.emulator, ...(cleanModel ? { model: cleanModel } : {}) });
+        session = new LocalSession(dev, deviceName, opts, secrets, closeAll, { serial: chosen.serial, emulator: chosen.emulator, appDataKept: !emulator?.started && !removeFrom, ...(cleanModel ? { model: cleanModel } : {}) });
         // Phone quality checks (mobile/quality): the crash log is marked before the app starts, so a crash on start is this session's.
         const monitor = new AppMonitor(dev, opts.appPackage, secrets);
         await monitor.start();
@@ -244,10 +269,11 @@ class LocalSession implements DeviceSession {
         private readonly opts: OpenDeviceOptions,
         private readonly secrets: string[],
         private readonly closeAll: () => Promise<void>,
-        who: { serial: string; emulator: boolean; model?: string } = { serial: "", emulator: false },
+        who: { serial: string; emulator: boolean; appDataKept?: boolean; model?: string } = { serial: "", emulator: false },
     ) {
         this.serial = who.serial || undefined;
         this.emulator = who.emulator;
+        this.appDataKept = who.appDataKept === true;
         this.model = who.model;
         // R24: a Thorough exploration takes up to 1,200 actions and an hour (explore/types.ts depthLimits).
         this.maxActions = Math.max(1, Math.min(MAX_SESSION_ACTIONS, opts.maxActions ?? SESSION_DEFAULTS.maxActions));
@@ -264,6 +290,7 @@ class LocalSession implements DeviceSession {
     readonly serial: string | undefined;
     readonly model: string | undefined;
     readonly emulator: boolean;
+    readonly appDataKept: boolean;
     get actionLimit(): number {
         return this.maxActions;
     }
@@ -420,30 +447,8 @@ class LocalSession implements DeviceSession {
         return { ...s, elements: s.elements.map((e) => ({ ...e, text: scrubAll(e.text, this.secrets), desc: scrubAll(e.desc, this.secrets) })) };
     }
 
-    /** Waits until the screen looks the same for 400 ms (at most 3 s), returning the last description of it. */
-    private async settle(): Promise<string> {
-        const end = Date.now() + SETTLE.maxMs;
-        let xml = await this.dump();
-        let print = this.quickPrint(xml);
-        let since = Date.now();
-        while (Date.now() < end && Date.now() - since < SETTLE.stableMs) {
-            await sleep(SETTLE.pollMs, this.signal);
-            if (this.signal?.aborted) break;
-            const next = await this.dump();
-            const nextPrint = this.quickPrint(next);
-            if (nextPrint !== print) {
-                print = nextPrint;
-                since = Date.now();
-            }
-            xml = next;
-        }
-        return xml;
-    }
-
-    private quickPrint(xml: string): string {
-        const p = parseHierarchy(xml, { appPackage: this.opts.appPackage });
-        // The fingerprint with text: settled means nothing visible changes any more (the structural one ignores list content).
-        return p.ok ? (p.snapshot.textFingerprint ?? p.snapshot.fingerprint) : `unreadable:${xml.length}`;
+    private settle(): Promise<string> {
+        return settledXml(() => this.dump(), this.opts.appPackage, this.signal);
     }
 
     private async withPicture(snap: ScreenSnapshot, raw: ScreenElement[]): Promise<ScreenSnapshot> {

@@ -1,5 +1,5 @@
 /**
- * Round 52, EXECUTION_MODE=runners: a security assessment runs on the runner of the person who started it (docs/features/runners/explore-on-runner.md).
+ * EXECUTION_MODE=runners: a security assessment runs on the runner of the person who started it (docs/features/runners/explore-on-runner.md).
  *
  * The assessment loop (runner.ts) still runs on the platform and keeps everything it always did there: the lease, the authorization check
  * every few seconds, cancel and the emergency stop, the time limit, judging, storing the findings and the report. Only the steps that touch

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db, Row } from "../db/db.js";
+import type { FindingEvent } from "../findings/candidate-finding-store.js";
 import type { SecretBox } from "../secrets/secrets.js";
 import { GithubProvider } from "./github.js";
 import { JiraProvider } from "./jira.js";
@@ -32,6 +33,15 @@ export interface IssueLink {
     url: string;
     title: string | null;
     createdAt: string;
+}
+
+/**
+ * The move to Fixed made after the issue was filed, when the finding has left Fixed since, or undefined: the bug was fixed and came
+ * back, so the issue is out of date and the finding is filed again as a new issue that links this one. A finding still Fixed keeps its issue.
+ */
+export function fixedSinceFiled(link: IssueLink, history: readonly FindingEvent[]): FindingEvent | undefined {
+    const fix = history.filter((e) => e.to === "fixed" && e.from !== "fixed" && Date.parse(e.at) > Date.parse(link.createdAt)).at(-1);
+    return fix && history.some((e) => e.seq > fix.seq && e.from === "fixed") ? fix : undefined;
 }
 
 const toPublic = (r: Row): PublicIntegration => ({ id: r.id, projectId: r.project_id, kind: r.kind, name: r.name, config: JSON.parse(r.config_json), createdAt: r.created_at });
@@ -129,6 +139,12 @@ export class IntegrationStore {
                 ...(integrationId ? [integrationId] : []),
             )
             .map(toLink);
+    }
+
+    /** The link now points at the issue a returned bug was filed again as (the finding's history keeps the old one). */
+    replaceLink(id: string, a: { provider: IntegrationKind; externalId: string; url: string; title: string }): IssueLink {
+        this.db.run("UPDATE issue_links SET provider = ?, external_id = ?, url = ?, title = ?, created_at = ? WHERE id = ?", a.provider, a.externalId, a.url, a.title, now(), id);
+        return toLink(this.db.get("SELECT * FROM issue_links WHERE id = ?", id)!);
     }
 
     addLink(a: { testId: string; findingId?: string; integrationId: string; provider: IntegrationKind; externalId: string; url: string; title: string }): IssueLink {

@@ -1,5 +1,5 @@
 /**
- * The AI of an exploration that runs on a runner (round 51): the runner's engine sends each model call here (agent-protocol/explore-llm.ts),
+ * The AI of an exploration that runs on a runner: the runner's engine sends each model call here (agent-protocol/explore-llm.ts),
  * and it runs on the job's own model, built exactly as a server-side job builds it (`jobLlm` in job-runner.ts): the project's AI and who
  * pays, routing to the fast model, the usage meter and the AI budgets. The key, the provider and the configuration never leave the platform.
  *
@@ -7,7 +7,7 @@
  * so the job's usage counters, budgets and routing behave as in a job run here. The route in front (runners/agents-routes.ts) has checked the runner,
  * the task and the attempt.
  *
- * Round 52: each call is metered with the purpose the runner's engine gave it (unknown: authoring); an escalation the runner's own agent
+ * Each call is metered with the purpose the runner's engine gave it (unknown: authoring); an escalation the runner's own agent
  * loop decided is told to the job and counted once, as on the server (the scope of that work is kept per task, so the routed client's
  * own escalation path does it); a call whose request closes before its answer (the runner went away, the task was stopped) stops the
  * provider call; the provider name aliases are kept in the task's row of explore_task_state, so they mean the same after a restart.
@@ -23,7 +23,7 @@ import {
     type ExploreLlmError,
 } from "../../agent-protocol/explore-llm.js";
 import type { EngineEvent } from "../../engine/context.js";
-import { isLlmCallError, LOW_CREDIT_SENTENCE, toLlmCallError } from "../../engine/llm/errors.js";
+import { isLlmCallError, LOW_CREDIT_SENTENCE, QUOTA_USED_SENTENCE, toLlmCallError } from "../../engine/llm/errors.js";
 import { modelCallPurpose, type JobMeter } from "../../engine/llm/metered.js";
 import { addUsage } from "../../engine/llm/prompt-cache.js";
 import { LlmNotConfiguredError, type LlmClient } from "../../engine/llm/provider.js";
@@ -258,7 +258,7 @@ export function errorOf(e: unknown, ai?: Pick<WorkAi, "blocked">): ExploreLlmErr
             message: ai?.blocked ?? (e.message === AI_NOT_AVAILABLE ? AI_NOT_AVAILABLE : AI_NOT_SET_UP),
         };
     const err = isLlmCallError(e) ? e : toLlmCallError(e);
-    const sentence = [AI_REFUSED, AI_NO_ANSWER, LOW_CREDIT_SENTENCE].find((s) => err.message.startsWith(s));
+    const sentence = [AI_REFUSED, AI_NO_ANSWER, LOW_CREDIT_SENTENCE, QUOTA_USED_SENTENCE].find((s) => err.message.startsWith(s));
     return {
         kind: "llm",
         cls: err.cls,

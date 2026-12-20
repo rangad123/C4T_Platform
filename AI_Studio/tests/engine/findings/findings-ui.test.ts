@@ -94,7 +94,7 @@ describe("the rules (no browser)", () => {
     it("names where the expected result comes from", () => {
         expect(sourceText("R-checkout-total")).toBe("Stated in the application’s requirements or rules");
         expect(sourceText("expected:2")).toBe("Expected result 2 of the test’s plan");
-        expect(sourceText(null)).toBe("No stated source: the AI’s own expectation");
+        expect(sourceText(null)).toBe("No stated source: the test’s own expectation");
     });
     it("within a state, lists captured findings first, then by confidence, keeping the platform's order otherwise", () => {
         const r = (id: string, capture: "captured" | "observed_only", confidence: "high" | "medium" | "low") => ({ id, capture, confidence }) as FindingRecord;
@@ -406,7 +406,7 @@ describe("a finished exploration with findings", () => {
         await pwExpect(f).toHaveAttribute("data-capture", "observed_only");
         await pwExpect(f.getByTestId("finding-capture")).toHaveText("Seen, not kept as a check");
         await pwExpect(f.getByTestId("finding-objective")).toHaveText("A planned test · Workflow");
-        await pwExpect(f.getByTestId("finding-source")).toHaveText("No stated source: the AI’s own expectation");
+        await pwExpect(f.getByTestId("finding-source")).toHaveText("No stated source: the test’s own expectation");
         await pwExpect(f.getByTestId("finding-confidence")).toContainText(/^Low confidence · /);
         await pwExpect(f.getByRole("link", { name: /Open the saved test/ })).toHaveAttribute("href", `#/tests/${observedTest}`);
         await f.getByText(/^Evidence/).click();
@@ -607,7 +607,7 @@ describe("an agent project's findings are on the agent that found them (fresh re
 describe("an older run", () => {
     it("without findings says so in one sentence", async () => {
         await visit(olderRun);
-        await pwExpect(page.getByTestId("run-findings-none")).toHaveText("This run has no findings to check: the AI found none, or the run is from before findings were recorded.");
+        await pwExpect(page.getByTestId("run-findings-none")).toHaveText("This run has no findings to check: it found none, or the run is from before findings were recorded.");
         await pwExpect(findings()).toHaveCount(0);
     }, 60_000);
 

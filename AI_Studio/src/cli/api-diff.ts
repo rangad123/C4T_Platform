@@ -5,7 +5,7 @@ import { diffOpenApi, renderDiffMarkdown } from "../engine/contracts/diff.js";
 import { EXIT, InfraError, UsageError } from "./errors.js";
 import type { Io } from "./run.js";
 
-const USAGE = `ai-test api-diff — what changed between two versions of an API description
+export const API_DIFF_HELP = `ai-test api-diff — what changed between two versions of an API description
 
   ai-test api-diff <old> <new> [--fail-on breaking|any|none] [--json file] [--markdown file]
 
@@ -14,8 +14,6 @@ const USAGE = `ai-test api-diff — what changed between two versions of an API 
   --json/--markdown  also write the report to a file
 
 Exit codes: 0 gate passed, 1 gate failed, 2 usage or infrastructure error.`;
-
-export const API_DIFF_HELP = USAGE;
 
 async function load(source: string): Promise<Record<string, any>> {
     let text: string;
@@ -46,7 +44,7 @@ export async function apiDiffCommand(argv: string[], io: Io): Promise<number> {
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i]!;
         if (a === "--help" || a === "-h") {
-            io.out(USAGE);
+            io.out(API_DIFF_HELP);
             return EXIT.OK;
         }
         if (a.startsWith("--")) {

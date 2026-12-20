@@ -107,6 +107,9 @@ export interface DeviceSession {
     readonly serial?: string;
     readonly model?: string;
     readonly emulator?: boolean;
+    /** True when the app's data outlives the session: it did not start the emulator it ran on (that one boots clean next time) and does not remove
+     *  the app it installed. Absent: not known, so treated as not kept. */
+    readonly appDataKept?: boolean;
     /** The session's own caps (actions, minutes), when it has them: the explorer stops before reaching them. */
     readonly actionLimit?: number;
     readonly minuteLimit?: number;
@@ -140,7 +143,7 @@ export interface OpenDeviceOptions {
     serial?: string;
     /** Explore on an emulator even when a real phone is connected (project setting runsOn=emulator): pick a running emulator, else start an AVD. */
     emulatorOnly?: boolean;
-    /** A person's own computer whose owner did not allow their connected phone (round 39): never a real phone, named or not; only an emulator. */
+    /** A person's own computer whose owner did not allow their connected phone: never a real phone, named or not; only an emulator. */
     noRealPhone?: boolean;
     /** On a real phone, uninstall the app when the session closes if this session installed it (it was not on the phone before). */
     removeInstalledApp?: boolean;

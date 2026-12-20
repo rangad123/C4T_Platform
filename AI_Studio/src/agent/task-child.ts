@@ -6,6 +6,7 @@ import { getAdapter } from "../engine/frameworks/index.js";
 import type { MobileRunEnv } from "../engine/validation/mobile-runner.js";
 import type { IosRunEnv } from "../engine/mobile/ios-runner.js";
 import type { LiveRunEvent } from "../engine/validation/runner.js";
+import { executeInLanes } from "../engine/validation/lanes.js";
 import type { ChildRun, FromChild, ToChild } from "./child-protocol.js";
 
 const send = (m: FromChild): Promise<void> => new Promise((resolve) => (process.send ? process.send(m, () => resolve()) : resolve()));
@@ -13,7 +14,7 @@ const send = (m: FromChild): Promise<void> => new Promise((resolve) => (process.
 // Cancelling kills this whole process tree from outside; the signal only matters if the parent disappears.
 const abort = new AbortController();
 
-// Round 51: an exploration's calls for the platform go through the agent and come back as answers (explore-child.ts).
+// An exploration's calls for the platform go through the agent and come back as answers (explore-child.ts).
 // Loaded only for an exploration, so a run's process does not load the whole engine.
 let explorePost: ReturnType<typeof import("./explore-child.js").childPost> | undefined;
 let exploring = false;
@@ -72,7 +73,9 @@ async function runTask(m: ChildRun): Promise<void> {
                   log: (line) => void send({ type: "log", line: String(line).slice(0, 300) }),
               }
             : undefined;
-        const runs = await getAdapter(m.adapterId).execute(
+        // Scripts of one account (their `lane`) run one at a time, inside this one task.
+        const runs = await executeInLanes(
+            getAdapter(m.adapterId),
             { scratchDir: m.scratchDir, scripts: m.scripts, ...(m.helpers?.length ? { helpers: m.helpers } : {}) },
             { run: m.run, ...(mobile ? { mobile } : {}), ...(ios ? { ios } : {}), ...(m.desktop ? { desktop: m.desktop } : {}) },
             { workers: m.opts.workers, signal: abort.signal, ...(m.allowCustom ? { allowCustom: true } : {}), ...(m.browser ? { browser: m.browser } : {}), ...(m.opts.timeoutMs !== undefined ? { timeoutMs: m.opts.timeoutMs } : {}), ...(m.opts.projects ? { projects: m.opts.projects } : {}), ...(m.opts.testTimeoutMs !== undefined ? { testTimeoutMs: m.opts.testTimeoutMs } : {}), ...(m.opts.startTimeoutMs !== undefined ? { startTimeoutMs: m.opts.startTimeoutMs } : {}),

@@ -12,7 +12,8 @@
  * Each page shows its newest result; a run that could not check a page leaves its older result standing, so each run grows the outcome.
  * Stopped runs count with what they checked.
  */
-import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_REVIEW_PREFIX, readA11yLine, type A11yImpact } from "../../engine/a11y/audit.js";
+import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_REVIEW_PREFIX, a11yThreshold, readA11yLine, type A11yImpact } from "../../engine/a11y/audit.js";
+import { checkedPath, JOURNEY_END_TAG } from "../../engine/a11y/specs.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { JobRow, TestRow } from "../repo.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
@@ -48,6 +49,8 @@ export interface A11yRule {
     help: string;
     pages: number;
     elements: number;
+    /** On every page it is below the impact that fails the audit (a moderate issue under the "serious" threshold): one to consider, not a problem. */
+    belowLevel?: true;
 }
 export interface AccessibilityOutcome {
     runs: number;
@@ -67,8 +70,9 @@ export interface PageCheck {
     jobId: string;
 }
 const decided = (t: TestRow) => t.validationStatus === "VALIDATED" || t.validationStatus === "NEEDS_REVIEW";
-// The last page opened: a signed-in check opens the sign-in page first (identity/signed-in.ts signedInPageSteps).
-const pathOf = (t: TestRow): string => (t.spec.steps.findLast((s) => s.action === "navigate") as { url?: string } | undefined)?.url || "/";
+// The page checked: a signed-in check opens the sign-in page first (identity/signed-in.ts signedInPageSteps), and a check through a
+// journey opens the journey's pages first (a11y/specs.ts throughJourney).
+const pathOf = (t: TestRow): string => (t.spec.tags.includes(JOURNEY_END_TAG) ? checkedPath(t.spec.steps) : (t.spec.steps.findLast((s) => s.action === "navigate") as { url?: string } | undefined)?.url || "/");
 
 /** Each page's newest check of `type` in `runs` (newest first): a result beats "not checked", so an older result outlives a newer gap. */
 export function newestPerPage(ctx: AgentOutcomeCtx, runs: readonly JobRow[], type: string): PageCheck[] {
@@ -138,7 +142,10 @@ const STATE_ORDER = { issues: 0, "not-checked": 1, dismissed: 2, clean: 3 } as c
 
 async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<AccessibilityOutcome> {
     const dismissed = await dismissedTests(ctx);
+    // The impact that fails each page's audit (its assert's `expected`, "serious" by default).
+    const failAt = new Map<string, number>();
     const pages: A11yPage[] = newestPerPage(ctx, runs, "accessibility").map(({ path, test, run, jobId }) => {
+        failAt.set(path, worst(a11yThreshold((test.spec.steps.find((s) => s.action === "assert" && s.check === "a11y") as { expected?: string } | undefined)?.expected)));
         const base = { path, run, jobId, testId: test.id, issues: [] as A11yIssue[], review: [] as A11yIssue[], moreRules: 0, note: null as string | null };
         if (test.validationStatus !== "VALIDATED" && test.validationStatus !== "NEEDS_REVIEW") return { ...base, state: "not-checked", note: notCheckedNote(test) };
         // A passed audit lists issues too when it kept every rule (moderate and minor ones pass the "serious" threshold).
@@ -149,16 +156,17 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<Acc
     });
     const top = (p: A11yPage) => Math.max(-1, ...p.issues.map((i) => worst(i.severity)));
     pages.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || top(b) - top(a) || a.path.localeCompare(b.path));
-    const rules = new Map<string, A11yRule>();
-    for (const i of pages.filter((p) => p.state === "issues").flatMap((p) => p.issues)) {
-        const r = rules.get(i.rule) ?? { rule: i.rule, severity: i.severity, help: i.help, pages: 0, elements: 0 };
-        rules.set(i.rule, { ...r, severity: worst(i.severity) > worst(r.severity) ? i.severity : r.severity, pages: r.pages + 1, elements: r.elements + i.elements });
-    }
+    const rules = new Map<string, A11yRule & { failing: boolean }>();
+    for (const p of pages.filter((x) => x.state === "issues"))
+        for (const i of p.issues) {
+            const r = rules.get(i.rule) ?? { rule: i.rule, severity: i.severity, help: i.help, pages: 0, elements: 0, failing: false };
+            rules.set(i.rule, { ...r, severity: worst(i.severity) > worst(r.severity) ? i.severity : r.severity, pages: r.pages + 1, elements: r.elements + i.elements, failing: r.failing || worst(i.severity) >= failAt.get(p.path)! });
+        }
     const count = (s: A11yPage["state"]) => pages.filter((p) => p.state === s).length;
     return {
         runs: runs.length,
         pages,
-        rules: [...rules.values()].sort((a, b) => worst(b.severity) - worst(a.severity) || b.pages - a.pages || a.rule.localeCompare(b.rule)),
+        rules: [...rules.values()].map(({ failing, ...r }) => (failing ? r : { ...r, belowLevel: true as const })).sort((a, b) => worst(b.severity) - worst(a.severity) || b.pages - a.pages || a.rule.localeCompare(b.rule)),
         counts: { issues: count("issues"), clean: count("clean"), notChecked: count("not-checked"), dismissed: count("dismissed"), needsCheck: pages.filter((p) => p.review.length).length },
         ...notAuditedOf(ctx, runs, pages),
     };

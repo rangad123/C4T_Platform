@@ -49,7 +49,7 @@ export interface TestSignals {
     methods: Set<string>;
 }
 
-const stripParams = (p: string) => p.replace(/\{[^}]*\}/g, " ").replace(/\{\{[^}]*\}\}/g, " ");
+const stripParams = (p: string) => p.replace(/\{[^}]*\}/g, " ");
 
 type Mappable = Pick<TestSpec, "title" | "category" | "tags" | "steps"> & { type?: TestSpec["type"] };
 

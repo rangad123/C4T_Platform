@@ -1,5 +1,5 @@
 /**
- * Round 51: the GenerationSink of an exploration job running on this runner. Every call goes to the platform (explore/sink), which applies
+ * The GenerationSink of an exploration job running on this runner. Every call goes to the platform (explore/sink), which applies
  * it to the job's own RepoSink in the order it was made (src/platform/explore/sink.ts).
  *
  * One ordered queue, sent in batches: the methods that return nothing resolve at once and are sent with the next batch; the ones that
@@ -8,7 +8,7 @@
  * (evidence, baselines) are read when the engine hands them over and travel as bytes; evidence too large for one call is uploaded in
  * chunks first and named in the call. Baselines that come back are written into this task's own folder.
  *
- * Round 52: each batch carries its number (`seq`), and a batch or chunk that got no answer because the platform was away (a restart) is
+ * Each batch carries its number (`seq`), and a batch or chunk that got no answer because the platform was away (a restart) is
  * sent again, the same, for a couple of minutes (explore-transport.ts); the platform applies each number once.
  */
 import fs from "node:fs/promises";

@@ -125,7 +125,7 @@ export function parseSnapshot(yaml: string): SnapNode[] {
     return roots;
 }
 
-export function renderSnapshot(nodes: readonly SnapNode[], depth = 0): string {
+export function renderSnapshot(nodes: readonly SnapNode[]): string {
     const out: string[] = [];
     const walk = (list: readonly SnapNode[], d: number) => {
         for (const n of list) {
@@ -133,7 +133,7 @@ export function renderSnapshot(nodes: readonly SnapNode[], depth = 0): string {
             walk(n.children, d + 1);
         }
     };
-    walk(nodes, depth);
+    walk(nodes, 0);
     return out.join("\n");
 }
 
@@ -289,9 +289,6 @@ function foldRun(run: readonly SnapNode[]): SnapNode[] | undefined {
 }
 
 export interface CompactStats {
-    rawChars: number;
-    compactChars: number;
-    dropped: number;
     collapsedRuns: number;
     collapsedItems: number;
     shortenedTexts: number;
@@ -299,14 +296,12 @@ export interface CompactStats {
 
 /** The compact form of one snapshot (text, the tree it was rendered from, and what changed). */
 export function compactSnapshot(yaml: string): { text: string; tree: SnapNode[]; stats: CompactStats } {
-    const raw = parseSnapshot(yaml);
-    const tree = collapse(tidy(raw));
+    const tree = collapse(tidy(parseSnapshot(yaml)));
     const text = renderSnapshot(tree);
-    const count = (list: readonly SnapNode[]) => list.reduce((a, n) => a + [...walk(n)].length, 0);
     const runs = tree.reduce((a, n) => a + [...walk(n)].filter((x) => x.role === "(collapsed)").length, 0);
     const items = tree.reduce((a, n) => a + [...walk(n)].filter((x) => x.role === "(collapsed)").reduce((b, x) => b + Number(/^\((\d+) more/.exec(x.head)?.[1] ?? 0), 0), 0);
     const shortened = (text.match(/… \(\d+ more characters\)/g) ?? []).length;
-    return { text, tree, stats: { rawChars: yaml.length, compactChars: text.length, dropped: Math.max(0, count(raw) - count(tree)), collapsedRuns: runs, collapsedItems: items, shortenedTexts: shortened } };
+    return { text, tree, stats: { collapsedRuns: runs, collapsedItems: items, shortenedTexts: shortened } };
 }
 
 /** Every `role "name"` of an actionable element in a snapshot (for the checks that nothing the model acts on went missing). */

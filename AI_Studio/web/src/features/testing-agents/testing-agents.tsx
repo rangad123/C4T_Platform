@@ -1,12 +1,14 @@
 import { Accessibility, Braces, Gauge, ListChecks, MessagesSquare, MonitorSmartphone, MousePointerClick, ShieldCheck, type LucideIcon } from "lucide-react";
 import { PLATFORM_WORDS, type Platform } from "../../api";
+import { fitsPlatforms, type AgentId } from "./defaults";
 import "./testing-agents.css";
+
+export type { AgentId } from "./defaults";
 
 /**
  * Testing agents as the server describes them (GET /api/testing-agents, platform/testing-agents/agents.ts). Each agent is a name over checks
  * AI Studio already has; the avatar is a lucide icon on a token colour (no pictures, no emoji).
  */
-export type AgentId = "api" | "accessibility" | "security" | "chatbot" | "responsive-ui" | "ux" | "performance" | "test-generation";
 export type AgentSwitch =
     | "functionalTests"
     | "inputChecks"
@@ -85,16 +87,6 @@ export function AgentAvatar({ id, available = true, size = "md" }: { id: AgentId
             <Icon size={size === "lg" ? 28 : size === "sm" ? 16 : 20} />
         </span>
     );
-}
-
-/** Whether an agent can be chosen for a project of these platforms. */
-export const fitsPlatforms = (a: TestingAgent, platforms: readonly Platform[]) => a.available && a.platforms.some((p) => platforms.includes(p));
-
-/** The agents a new project starts with: what an exploration ran before agents existed, for the platform. */
-export function defaultAgents(all: readonly TestingAgent[], platforms: readonly Platform[]): AgentId[] {
-    const wanted: AgentId[] = ["api", "accessibility", "security", "ux", "test-generation"];
-    const fit = all.filter((a) => wanted.includes(a.id) && fitsPlatforms(a, platforms)).map((a) => a.id);
-    return fit.length ? fit : ["test-generation"];
 }
 
 /**

@@ -79,44 +79,6 @@ export function localCodeSource(root: string, label = "the local source folder")
     };
 }
 
-/** What a git-import checkout gives (platform/git-import/checkout.ts `Checkout`), without importing the platform. */
-export interface CheckoutLike {
-    commit: string;
-    entries: ReadonlyArray<{ path: string; type: string; sha: string; size: number }>;
-    read(shas: string[]): Promise<Map<string, Buffer>>;
-}
-
-/**
- * The git-import checkout, while its folder exists (inside `withCheckout`). History: the import is one commit deep, so no file has
- * commits of its own to show; [].
- */
-export function checkoutCodeSource(c: CheckoutLike): CodeSource {
-    const blobs = new Map(c.entries.filter((e) => e.type === "blob" && e.size <= MAX_SOURCE_BYTES).map((e) => [e.path, e.sha]));
-    const cache = new Map<string, string>();
-    const text = async (file: string) => {
-        const sha = blobs.get(file);
-        if (!sha) return undefined;
-        if (!cache.has(file)) cache.set(file, (await c.read([sha])).get(sha)?.toString("utf8") ?? "");
-        return cache.get(file);
-    };
-    return {
-        label: `the imported repository at ${c.commit.slice(0, 7)}`,
-        async files() {
-            return [...blobs.keys()].filter((f) => !f.split("/").slice(0, -1).some(SKIP_DIR)).slice(0, MAX_SOURCE_FILES).sort();
-        },
-        async has(file) {
-            return blobs.has(file);
-        },
-        async read(file, from, to) {
-            const t = await text(file);
-            return t === undefined ? undefined : slice(t, from, to);
-        },
-        async log() {
-            return [];
-        },
-    };
-}
-
 /**
  * The project's repository connection (Phase 6, code-host/github.ts): its code files at `commit`, already read (`sources`, by path).
  * shortcut: no commit history (the connection reads no per-file commits yet); add it through the commits API when root cause needs it.

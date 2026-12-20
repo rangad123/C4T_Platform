@@ -711,23 +711,39 @@ export async function spentOf(client: PlatformClient, projectId: string, started
  * job of its own, on an app started fresh just before it.
  */
 async function replayStage(client: PlatformClient, host: BenchAppHost, switches: Switches, projectId: string, testIds: string[], o: BenchOptions, signal: AbortSignal): Promise<Map<string, ReplayVerdict>> {
+    // A line per stage: an isolated stage can run for minutes, and with-lock stops a command that stays silent (bench-seeded-10).
+    o.log?.(`  replay with ${switches === "none" ? "no seeds" : switches === "all" ? "every seed" : switches.length === 1 ? switches[0] : `${switches.length} seeds`}: ${testIds.length} test${testIds.length === 1 ? "" : "s"}`);
+    const beat = heartbeat(o);
     if (!o.isolatedReplays) {
         await host.start(switches);
-        return replay(client, projectId, testIds, o, signal);
+        return replay(client, projectId, testIds, o, signal, beat);
     }
     const out = new Map<string, ReplayVerdict>();
     for (const id of testIds) {
         if (signal.aborted) throw new Error("Stopped; the replays were stopped.");
         await host.start(switches);
-        for (const [k, v] of await replay(client, projectId, [id], o, signal)) out.set(k, v);
+        for (const [k, v] of await replay(client, projectId, [id], o, signal, beat)) out.set(k, v);
     }
     return out;
 }
 
 const REPLAY_POLL_MS = 100;
+/** A long replay stage says it is still running this often: with-lock stops a command that stays silent for 10 minutes (bench-seeded-10). */
+const REPLAY_BEAT_MS = 2 * 60_000;
+
+/** Says "replay still running, N s" when REPLAY_BEAT_MS have passed since it was made or last said it. */
+function heartbeat(o: BenchOptions): () => void {
+    const from = Date.now();
+    let said = from;
+    return () => {
+        if (Date.now() - said < REPLAY_BEAT_MS) return;
+        said = Date.now();
+        o.log?.(`  replay still running, ${Math.round((said - from) / 1000)} s`);
+    };
+}
 
 /** Run these tests once through the platform's run route and read each one's verdict. No model is involved. */
-export async function replay(client: PlatformClient, projectId: string, testIds: string[], o: BenchOptions, signal: AbortSignal): Promise<Map<string, ReplayVerdict>> {
+export async function replay(client: PlatformClient, projectId: string, testIds: string[], o: BenchOptions, signal: AbortSignal, beat = heartbeat(o)): Promise<Map<string, ReplayVerdict>> {
     const out = new Map<string, ReplayVerdict>();
     if (!testIds.length) return out;
     // Data changes are allowed in every trial: the replays of risky checks need it (engine/validation/risky.ts).
@@ -747,6 +763,7 @@ export async function replay(client: PlatformClient, projectId: string, testIds:
         }
         // A replay job takes 1–3 s and the pin stage runs hundreds of them one after another: a 1 s poll left ≈ 0.5 s idle after each.
         await sleep(Math.min(o.pollMs ?? REPLAY_POLL_MS, REPLAY_POLL_MS));
+        beat();
     }
     const detail = ok(await client.call("GET", `/api/projects/${projectId}/runs/${job.jobId}`), "Reading a replay");
     for (const t of (detail.tests ?? []) as Array<{ id: string; state: string }>) out.set(t.id, t.state === "passed" || t.state === "failed" || t.state === "finding" ? t.state : "not_run");

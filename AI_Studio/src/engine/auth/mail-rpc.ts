@@ -43,6 +43,35 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** A plain sentence for a source that failed (a mailbox that refuses the login, an unreachable server). */
 const sourceProblem = (e: unknown) => `The test mailbox could not be read: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200)}`;
 
+/**
+ * The newest email to `req.to` received since `req.since`, looked for every `pollMs` up to `waitMs`, with its code or link taken out.
+ * Shared by a running script's requests (below) and the AI test writer's email tool (web/author.ts).
+ */
+export async function readEmail(
+    source: MailSource,
+    req: { to: string; use: "code" | "link"; after?: string; since: number; origin: string },
+    o: { waitMs?: number; pollMs?: number; stopped?: () => boolean } = {},
+): Promise<{ ok: true; value: string } | { ok: false; error: string }> {
+    const waitMs = o.waitMs ?? MAIL_WAIT_MS;
+    const deadline = Date.now() + waitMs;
+    let failures = 0;
+    while (!o.stopped?.() && Date.now() < deadline) {
+        try {
+            const msg = await source({ to: req.to, since: req.since });
+            failures = 0;
+            if (msg) {
+                const r = answerFrom(msg, { use: req.use, after: req.after, origin: req.origin });
+                return "value" in r ? { ok: true, value: r.value } : { ok: false, error: r.error };
+            }
+        } catch (e) {
+            // One failed look can be a network hiccup; three in a row is a problem the person must fix.
+            if (++failures >= 3) return { ok: false, error: sourceProblem(e) };
+        }
+        await sleep(o.pollMs ?? 2_000);
+    }
+    return { ok: false, error: o.stopped?.() ? "The run ended before the email arrived." : `No email to ${req.to} arrived within ${Math.round(waitMs / 1000)} seconds.` };
+}
+
 export async function startMailRpc(dir: string, source: MailSource, opts: MailRpcOptions = {}): Promise<MailRpc> {
     await fs.mkdir(dir, { recursive: true });
     const waitMs = opts.waitMs ?? MAIL_WAIT_MS;
@@ -64,23 +93,7 @@ export async function startMailRpc(dir: string, source: MailSource, opts: MailRp
         } catch {
             return answer(id, { ok: false, error: "The email step sent a request the platform could not read." });
         }
-        const deadline = Date.now() + waitMs;
-        let failures = 0;
-        while (!stopped && Date.now() < deadline) {
-            try {
-                const msg = await source({ to: req.to, since: req.since });
-                failures = 0;
-                if (msg) {
-                    const r = answerFrom(msg, { use: req.use, after: req.after, origin: req.origin });
-                    return answer(id, "value" in r ? { ok: true, value: r.value } : { ok: false, error: r.error });
-                }
-            } catch (e) {
-                // One failed look can be a network hiccup; three in a row is a problem the person must fix.
-                if (++failures >= 3) return answer(id, { ok: false, error: sourceProblem(e) });
-            }
-            await sleep(pollMs);
-        }
-        return answer(id, { ok: false, error: stopped ? "The run ended before the email arrived." : `No email to ${req.to} arrived within ${Math.round(waitMs / 1000)} seconds.` });
+        return answer(id, await readEmail(source, req, { waitMs, pollMs, stopped: () => stopped }));
     };
 
     const scan = async () => {

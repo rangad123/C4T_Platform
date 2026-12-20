@@ -87,27 +87,26 @@ export const RETENTION_START_KEY = "retention.first_deploy";
 export function retentionStart(db: Db): number | undefined {
     const r = db.get<Row>("SELECT value_json FROM auth_settings WHERE key = ?", RETENTION_START_KEY);
     if (!r) return undefined;
-    let t = NaN;
-    try {
-        const v: unknown = JSON.parse(String(r.value_json));
-        if (typeof v === "string") t = Date.parse(v);
-    } catch {
-        /* damaged: repaired below */
-    }
-    if (Number.isFinite(t) && t > 0) return t;
+    const t = storedTime(r.value_json);
+    if (t !== undefined) return t;
     const now = Date.now();
     const at = new Date(now).toISOString();
     // Only the damaged value is replaced: a second process that repaired it first keeps its time (read again below).
     db.run("UPDATE auth_settings SET value_json = ?, updated_at = ? WHERE key = ? AND (value_json = ? OR value_json IS NULL)", JSON.stringify(at), at, RETENTION_START_KEY, String(r.value_json ?? ""));
     const again = db.get<Row>("SELECT value_json FROM auth_settings WHERE key = ?", RETENTION_START_KEY);
+    // Could not be rewritten: still held from now.
+    return storedTime(again?.value_json) ?? now;
+}
+
+/** A stored JSON time string as epoch ms, or undefined when it is damaged. */
+function storedTime(json: unknown): number | undefined {
     try {
-        const v: unknown = JSON.parse(String(again?.value_json));
-        const fixed = typeof v === "string" ? Date.parse(v) : NaN;
-        if (Number.isFinite(fixed) && fixed > 0) return fixed;
+        const v: unknown = JSON.parse(String(json));
+        const t = typeof v === "string" ? Date.parse(v) : NaN;
+        return Number.isFinite(t) && t > 0 ? t : undefined;
     } catch {
-        /* could not be rewritten: still held from now */
+        return undefined;
     }
-    return now;
 }
 
 /**

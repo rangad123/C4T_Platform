@@ -232,6 +232,10 @@ async function holdsSecret(b: Uint8Array, n: Needles, pace: Pace): Promise<boole
     return false;
 }
 
+/** A zipped trace over the limits it is cleaned within. */
+const tooLarge = (entries: ReadonlyArray<{ originalSize: number }>): boolean =>
+    entries.length > TRACE_LIMITS.maxEntries || entries.reduce((n, e) => n + e.originalSize, 0) > TRACE_LIMITS.maxTotalBytes || entries.some((e) => e.originalSize > TRACE_LIMITS.maxEntryBytes);
+
 /** One part of a trace (or a whole non-zip trace): masked text, unchanged bytes, or undefined when it cannot be cleaned. */
 async function scrubPart(b: Uint8Array, n: Needles, pace: Pace, refs?: Refs): Promise<{ data: Uint8Array; masked: number; changed: boolean } | undefined> {
     const text = isMedia(b) ? undefined : asText(b);
@@ -422,11 +426,7 @@ export async function scrubTraceBytes(data: Uint8Array, forms: readonly string[]
     const b = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     const entries = readZip(b);
     if (!entries) return { ok: false, reason: "the trace could not be read" };
-    let total = 0;
-    for (const e of entries) total += e.originalSize;
-    if (entries.length > TRACE_LIMITS.maxEntries || total > TRACE_LIMITS.maxTotalBytes || entries.some((e) => e.originalSize > TRACE_LIMITS.maxEntryBytes)) {
-        return { ok: false, reason: "the trace is too large to be cleaned" };
-    }
+    if (tooLarge(entries)) return { ok: false, reason: "the trace is too large to be cleaned" };
     // The names the parts' references use, and the new sha1 of each resource that is masked.
     const keys = new Set<string>();
     for (const e of entries) for (const k of path.posix.basename(e.name).match(REF) ?? []) keys.add(k);
@@ -561,7 +561,7 @@ export async function secretsInTrace(data: Uint8Array): Promise<string[]> {
     } else {
         const b = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
         const entries = readZip(b);
-        if (!entries || entries.length > TRACE_LIMITS.maxEntries || entries.reduce((n, e) => n + e.originalSize, 0) > TRACE_LIMITS.maxTotalBytes || entries.some((e) => e.originalSize > TRACE_LIMITS.maxEntryBytes)) return [];
+        if (!entries || tooLarge(entries)) return [];
         for (const e of entries) {
             await pace();
             const content = await contentOf(b, e);

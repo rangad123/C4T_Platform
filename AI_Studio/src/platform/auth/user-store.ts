@@ -301,10 +301,6 @@ export class UserStore {
         return Number(this.db.run("DELETE FROM user_sessions WHERE user_id = ? AND id != ?", userId, exceptId ?? "").changes);
     }
 
-    sessionCount(userId: string): number {
-        return Number(this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM user_sessions WHERE user_id = ? AND expires_at > ?", userId, Date.now())?.n ?? 0);
-    }
-
     // ── personal API tokens ─────────────────────────────────────────────────
     createToken(userId: string, input: { name: string; role: Role; expiresInDays?: number }): { token: string; info: TokenInfo } {
         const count = Number(this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM user_tokens WHERE user_id = ?", userId)?.n ?? 0);

@@ -25,6 +25,7 @@ import { securityStoreFor } from "../../security/store.js";
 import { CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
 import { fromCandidate, fromSecurity, type TestOf } from "./adapters.js";
 import { claimFix } from "./regression-service.js";
+import { notReplayed } from "./verify-service.js";
 import { HttpError } from "../http/http-error.js";
 import { getScheduleServices } from "../automation/schedule-services.js";
 import type { RouteCtx } from "../routes/types.js";
@@ -64,7 +65,7 @@ export function registerFindingRoutes(ctx: RouteCtx): void {
 
     const testOf = (r: CandidateFindingRecord): TestOf | undefined => {
         const t = r.testId ? repo.getTest(r.testId) : undefined;
-        return t && t.projectId === r.projectId && !t.unreadable ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta } : undefined;
+        return t && t.projectId === r.projectId && !t.unreadable ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason } : undefined;
     };
     const candidateItem = (r: CandidateFindingRecord): Item => ({ ...fromCandidate(r, testOf(r)), severity: r.severity, findingClass: r.findingClass, groupId: r.groupId, readOnly: false });
     const securityItem = (f: Parameters<typeof fromSecurity>[0]): Item => ({ ...fromSecurity(f), severity: f.severity, findingClass: null, groupId: null, readOnly: true });
@@ -123,7 +124,8 @@ export function registerFindingRoutes(ctx: RouteCtx): void {
             try {
                 // A confirmed finding carries its severity, from the rules the card shows, scored again on each confirmation.
                 const severity = to === "confirmed" ? { set: { severity: severityOf(fromCandidate(r, testOf(r))).severity } } : {};
-                return (await store.transition(id, fid, { to, by: "person", actor, reason: b.data.reason ?? null, ...severity }))!;
+                // A fixed rule's result is a fact: a person may confirm it at once.
+                return (await store.transition(id, fid, { to, by: "person", actor, reason: b.data.reason ?? null, fact: notReplayed(r, testOf(r)) !== undefined, ...severity }))!;
             } catch (e) {
                 throw new HttpError(409, (e as Error).message);
             }

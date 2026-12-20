@@ -33,10 +33,8 @@ import {
     exportProxyEnv,
     parseProxyAddress,
     proxyEnvOf,
-    proxyForTarget,
     readCertificateFile,
     redactCredentials,
-    redactProxyUrl,
     withLoopbackBypass,
 } from "../../../src/engine/net/company-network.js";
 import { withTestProxy } from "../../../src/engine/net/test-proxy.js";
@@ -89,8 +87,6 @@ describe("proxy addresses", () => {
                 expect(r.message).not.toContain(PASSWORD);
             }
         }
-        expect(redactProxyUrl(WITH_PASSWORD)).toBe("http://maya:***@proxy.corp.test:8080");
-        expect(redactProxyUrl(`socks5://maya:${PASSWORD}@x:1`)).not.toContain(PASSWORD);
         expect(redactCredentials(`tunnel to x via ${WITH_PASSWORD}/ failed; also https://a:b-${PASSWORD}@y`)).toBe("tunnel to x via http://maya:***@proxy.corp.test:8080/ failed; also https://a:***@y");
     });
 
@@ -111,13 +107,6 @@ describe("proxy addresses", () => {
         expect(bypassMatches("anything", 1, undefined)).toBe(false);
         // This computer's own addresses are always added.
         expect(withLoopbackBypass("a.test")).toBe("a.test,localhost,127.0.0.1,::1,[::1]");
-        const pe = { https: "http://p:1", http: "http://q:2", noProxy: withLoopbackBypass(".corp.test") };
-        expect(proxyForTarget(new URL("https://platform.example.com"), pe)).toBe("http://p:1");
-        expect(proxyForTarget(new URL("http://platform.example.com"), pe)).toBe("http://q:2");
-        expect(proxyForTarget(new URL("https://x.corp.test"), pe)).toBeUndefined();
-        expect(proxyForTarget(new URL("https://127.0.0.1:4100"), pe)).toBeUndefined();
-        // https falls back to the http proxy, as Node's fetch does
-        expect(proxyForTarget(new URL("https://x.example.com"), { http: "http://q:2" })).toBe("http://q:2");
     });
 
     it("reads the variables in either case (lower case wins) and writes them for child processes", () => {

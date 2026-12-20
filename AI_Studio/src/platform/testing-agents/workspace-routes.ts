@@ -10,7 +10,7 @@
  *                                                           or of all: JSON to read; a file (reports/agent-report-html.ts) needs ai_studio.reports.export
  *   GET /api/projects/:id/workspace/api/report[?run=][&format=html|pdf] → the API agent's report as a file (its old address; exporting only)
  *   ?run=latest is the agent's newest finished run (404 before one).
- *   GET /api/projects/:id/workspace/:agentId/runs            → that agent's runs only, newest first (the jobs list's shape), a check
+ *   GET /api/projects/:id/workspace/:agentId/runs[?active=1][&limit=&offset=] → that agent's runs only, newest first (the jobs list's shape), a check
  *                                                           agent's run with its own one line (`headline`: what that run found),
  *                                                           every run with `reuseLine` (what it reused, reuse-metrics.ts; null when nothing)
  *   GET /api/projects/:id/workspace/:agentId/settings        → { keys, settings }: the defaults this agent has and the ones saved (testing-agents.ts)
@@ -50,7 +50,7 @@ import { capturedApisFor, missingInputs, savedInputsFor } from "./inputs-routes.
 import { testingAgentsOf } from "./routes.js";
 import { reuseLineOf, REUSE_LINE_KINDS } from "../knowledge/reuse-metrics.js";
 import { reuseEventsByJob } from "../knowledge/project-routes.js";
-import type { RouteCtx } from "../routes/types.js";
+import { RunListQuery, type RouteCtx } from "../routes/types.js";
 
 export const NOT_THIS_PROJECTS_AGENT = "This testing agent is not one of this project's agents.";
 export const outcomeNotBuilt = (name: string) => `The ${name}'s outcome is not shown here yet.`;
@@ -178,14 +178,18 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         const { agent } = await agentOf(id, agentId);
         const c = outcomeCtx(id, agent.id);
         const module = AGENT_OUTCOMES[agent.id];
+        // ?active=1 and ?limit=&offset= as on the project's run list (RunListQuery): only the rows asked are answered.
+        const q = RunListQuery.parse(req.query);
+        const wanted = c.runs.filter((j) => !q.active || !TERMINAL_STATES.includes(j.status));
+        const rows = q.limit === undefined ? wanted : wanted.slice(q.offset, q.offset + q.limit);
         // Each row's one line of what the run reused (reuse-metrics.ts reuseLineOf; no AI or cost figure), from one event query for all runs.
-        const lines = reuseLinesOf(c.runs.map((j) => j.id));
+        const lines = reuseLinesOf(rows.map((j) => j.id));
         const reuseLine = (jobId: string) => lines.get(jobId) ?? null;
         // Test Case Generation's run rows say what each added to the tree (CaseRuns); a check agent's say what that run found.
-        if (!module || agent.id === "test-generation") return c.runs.map((j) => ({ ...ctx.publicJob(j), reuseLine: reuseLine(j.id) }));
+        if (!module || agent.id === "test-generation") return rows.map((j) => ({ ...ctx.publicJob(j), reuseLine: reuseLine(j.id) }));
         const out = [];
         // shortcut: one run outcome per row on every read (the list polls while a run goes); cache finished runs' lines if a long list gets slow.
-        for (const j of c.runs) {
+        for (const j of rows) {
             let headline: string | null = null;
             try {
                 const one = await module.runOutcome(c, j.id);
@@ -241,7 +245,7 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         if (!job) throw new HttpError(404, NO_SUCH_AGENT_RUN);
         if (agentStatusOf(job, []) !== "failed" || (job.options.mode ?? "generate") !== "generate") throw new HttpError(409, ONLY_FAILED_RETRIES);
         refuseUnlessRunsStart(p, EXPLORING_OFF_MESSAGE);
-        await ctx.assertNoActiveJob(id);
+        await ctx.assertNoActiveJob(id, { verifyYields: true });
         return reply.code(202).send(await resumeRun(repo, p.store, job));
     });
 }

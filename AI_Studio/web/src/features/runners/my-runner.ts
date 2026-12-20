@@ -28,8 +28,8 @@ export interface Can {
 }
 export type RunnerNeed = "web" | "phone" | "ios" | "windows" | "record" | "recordHeaded" | "phoneSession" | "explore" | "plain" | "agent" | "phoneExplore" | "assessment";
 /**
- * `explore` (round 51): whether it can explore an application (an older runner says "Update your runner"); `plain` and `agent` (round 52): a test
- * described in words and an AI agent run; `phoneExplore` and `assessment` (round 52): exploring a phone app on the runner's phone and a security
+ * `explore`: whether it can explore an application (an older runner says "Update your runner"); `plain` and `agent`: a test
+ * described in words and an AI agent run; `phoneExplore` and `assessment`: exploring a phone app on the runner's phone and a security
  * assessment run from the runner. Missing from an older server.
  */
 export type RunnerCan = Record<Exclude<RunnerNeed, "explore" | "plain" | "agent" | "phoneExplore" | "assessment">, Can> & { explore?: Can; plain?: Can; agent?: Can; phoneExplore?: Can; assessment?: Can };
@@ -423,7 +423,7 @@ export function saveBlob(blob: Blob, fileName: string): void {
 /** "14:32", in the person's own clock. */
 export const clockTime = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-/** What to do on the computer once the download is saved (one file on each system: the setup program, the Mac installer package, the one Linux script; rounds 49, 50 and 55). `code` words are typed. */
+/** What to do on the computer once the download is saved (one file on each system: the setup program, the Mac installer package, the one Linux script). `code` words are typed. */
 export function startSteps(os: RunnerOs, kind: "installer" | "files" = os === "linux" ? "files" : "installer"): { steps: string[]; command?: string } {
     if (kind === "files" && os === "windows") {
         return { steps: ["Unzip the download and open the folder.", "Double-click start-runner.cmd. Leave the window open: the runner runs while it is open."] };
@@ -449,7 +449,7 @@ export function startSteps(os: RunnerOs, kind: "installer" | "files" = os === "l
             ],
         };
     }
-    // Linux (round 50): one file, nothing to unzip. It installs the runner in ~/.local/share/ai-testing-runner and starts it.
+    // Linux: one file, nothing to unzip. It installs the runner in ~/.local/share/ai-testing-runner and starts it.
     return {
         steps: ["Open a terminal where the download was saved (usually Downloads). Run the command below and leave the window open: the runner runs while it is open."],
         command: "sh ai-testing-runner.sh",

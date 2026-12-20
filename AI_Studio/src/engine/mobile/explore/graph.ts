@@ -22,7 +22,7 @@
  * screen is found and every 25 actions, and ends with `mobile_exploration_done` whose data is the coverage.
  */
 import type { ScreenElement, ScreenSnapshot } from "../device/types.js";
-import { isScrollingBar, scrollContent, staticLabel } from "../device/uiautomator.js";
+import { HEADING_ID, isScrollingBar, scrollContent, staticLabel } from "../device/uiautomator.js";
 import { cleanAppText } from "./text.js";
 import type { Edge, EdgeVia, MobileAppModel, MobileScreen } from "./types.js";
 
@@ -181,7 +181,6 @@ const TAB_CLASS = /(Tab|TabView|BottomNavigationItemView|NavigationBarItemView|N
 const TAB_ID = /(^|_)(tab|tabs|nav|navigation|bottom_?nav|bottom_?bar|nav_?bar|menu_?item)(_|$)|(tab|nav)_[a-z]+|_tab$/i;
 const MENU_ID = /(overflow|more_options|menu|drawer|hamburger|navigation_drawer|toolbar_action|action_)/i;
 const MENU_WORDS = /^(more options|more|menu|open navigation drawer|navigation drawer|open menu|settings|search|navigate up)$/i;
-const HEADING_ID = /(^|[_.\s-])(title|toolbar|header|heading|action_?bar|app_?bar|top_?bar)([_.\s-]|$)|^(title|toolbar|header|heading)/i;
 
 /** A label as a person reads it on a tab or heading: cleaned, without a trailing count ("Notifications, 3 new" is "Notifications"). */
 export function displayLabel(raw: string, max = 40): string {

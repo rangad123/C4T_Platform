@@ -11,6 +11,7 @@
 import { parse as parseYaml } from "yaml";
 import type { APIRequestContext } from "playwright";
 import type { ApiEndpointModel, OpenApiOperation, OpenApiParameter } from "../understanding/app-model.js";
+import { SIGN_UP } from "./test-specs.js";
 
 type Json = Record<string, any>;
 
@@ -103,13 +104,29 @@ function parseParameters(spec: Json, params: Json[]): OpenApiParameter[] {
         });
 }
 
-function parseRequestBody(spec: Json, op: Json, params: Json[]): OpenApiOperation["requestBody"] {
+/**
+ * The schema with a documented body example: an object's values go to its fields (a field's own example wins), so a field the example
+ * leaves out is still made up and a sign-in field still takes the project's account (workflows.ts); any other example is the whole body's.
+ */
+function withExample(schema: Json, example: unknown): Json {
+    if (!example || typeof example !== "object" || Array.isArray(example) || !schema.properties) return schema.example === undefined ? { ...schema, example } : schema;
+    const given = example as Json;
+    return { ...schema, properties: Object.fromEntries(Object.entries<Json>(schema.properties).map(([k, v]) => [k, k in given && v?.example === undefined ? { ...v, example: given[k] } : v])) };
+}
+
+function parseRequestBody(spec: Json, op: Json, params: Json[], path: string, listed: boolean): OpenApiOperation["requestBody"] {
     const rb = op.requestBody ? resolveObj(spec, op.requestBody) : undefined;
     if (rb?.content) {
         const entries = Object.entries<Json>(rb.content);
         const preferred = entries.find(([ct]) => ct.includes("json")) ?? entries[0];
         if (preferred && preferred[1]?.schema) {
-            return { required: Boolean(rb.required), contentType: preferred[0], schema: deref(spec, preferred[1].schema) };
+            const media = preferred[1];
+            const schema = deref(spec, media.schema);
+            // The media type's documented example (or its first named one) holds the values the API expects: tests send them, not
+            // made-up ones the app must refuse (bench-practice-3: {"code":"SAVE10"}, not "test-code-…"). Not for a resource the path also
+            // reads (`listed`): its creates keep made-up unique values, or every create after the first repeats the example's key.
+            const example = media.example ?? Object.values<Json>(media.examples ?? {}).map((e) => resolveObj(spec, e).value).find((v) => v !== undefined);
+            return { required: Boolean(rb.required), contentType: preferred[0], schema: example === undefined || listed || SIGN_UP.test(path) ? schema : withExample(schema, example) };
         }
     }
     const bodyParam = params.find((p) => p.in === "body");
@@ -170,7 +187,7 @@ export function parseOpenApi(spec: Json, specUrl: string): ParsedOpenApi {
             if (!raw || typeof raw !== "object") continue;
             const op = resolveObj(spec, raw);
             const merged = mergeParameters(spec, item.parameters ?? [], op.parameters ?? []);
-            const requestBody = parseRequestBody(spec, op, merged);
+            const requestBody = parseRequestBody(spec, op, merged, path, Boolean(item.get));
             const detail: OpenApiOperation = {
                 operationId: op.operationId,
                 tags: op.tags ?? [],
@@ -210,19 +227,29 @@ const CANDIDATE_PATHS = [
     "/api/v1/openapi.json",
     "/docs/openapi.json",
     "/.well-known/openapi.json",
+    // Framework defaults: ASP.NET Core (Swashbuckle), NestJS, Quarkus, Django REST framework, express-openapi.
+    "/swagger/v1/swagger.json",
+    "/api-json",
+    "/api/docs-json",
+    "/q/openapi",
+    "/api/schema/",
+    "/api-docs.json",
 ];
 
 /**
  * Try an explicit spec URL first, then well-known locations. Returns the first valid spec found. `hint` (where the project's spec was
- * last found) is tried before the well-known locations, only on this origin; it saves the guessing, never the fetch.
+ * last found) is tried before the well-known locations, only on this origin; it saves the guessing, never the fetch. `base` is the
+ * API's origin, or its base address (https://h/backend): then each location is tried under that path first, then at the origin.
  */
 export async function probeOpenApi(
     request: APIRequestContext,
-    origin: string,
+    base: string,
     explicitUrl?: string,
     hint?: string,
 ): Promise<{ url: string; parsed: ParsedOpenApi } | null> {
-    const known = CANDIDATE_PATHS.map((p) => origin + p);
+    const origin = new URL(base).origin;
+    const under = new URL(base).pathname.replace(/\/+$/, "");
+    const known = [...(under ? CANDIDATE_PATHS.map((p) => origin + under + p) : []), ...CANDIDATE_PATHS.map((p) => origin + p)];
     const onOrigin = hint && URL.canParse(hint) && new URL(hint).origin === origin ? hint : undefined;
     const candidates = explicitUrl ? [explicitUrl] : onOrigin ? [onOrigin, ...known.filter((u) => u !== onOrigin)] : known;
     for (const url of candidates) {

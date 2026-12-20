@@ -206,7 +206,6 @@ CREATE UNIQUE INDEX idx_issue_links_once ON issue_links(test_case_id, integratio
 CREATE UNIQUE INDEX idx_scripts_version ON generated_scripts(test_case_id, framework, version);
 `,
     /* 37: state every process must see, out of DATA_DIR: the worker heartbeat and the runner update settings (schema lives in shared-state.ts) */ SHARED_STATE_MIGRATION,
-    // 38-41 are reserved for round 34, one per builder, so they can be filled in any order. Each is replaced by its SQL before release.
     /* 38: requirements as records, and which test cases cover each (the rules live in requirement-store.ts) */ `
 -- One requirement of a project. ref is what people call it (REQ-12), unique in the project whatever its case (ref_key is its upper case).
 CREATE TABLE requirements (
@@ -358,6 +357,10 @@ CREATE UNIQUE INDEX idx_issue_links_finding ON issue_links(finding_id, integrati
 CREATE INDEX IF NOT EXISTS idx_issue_links_finding_id ON issue_links(finding_id);`,
     /* 87: a written test case's test data (valid, invalid and boundary values) as the AI wrote it for a code project's requirement (manual-case-store.ts; JSON checked by ManualCaseInputSchema and read back by caseDataOf; existing cases have none) */ `ALTER TABLE manual_cases ADD COLUMN test_data_json TEXT;`,
     /* 88: Azure DevOps: a connection's switch that lets the AI set Severity and Priority (off), and whether its process has no Bug type (azure-devops/store.ts; existing connections have the switch off and are not flagged until setup runs again) */ ADO_FIELDS_MIGRATION,
+    /* 89: who wrote a written test case: 'ai' for those "Generate test cases" saved (manual-case-store.ts addGenerated), so they are never read back as a person's stated behaviour (app-analysis.ts) once their generated requirement link is gone; existing cases with a generated link become 'ai', the rest stay 'person' */ `ALTER TABLE manual_cases ADD COLUMN origin TEXT NOT NULL DEFAULT 'person';
+UPDATE manual_cases SET origin = 'ai' WHERE id IN (SELECT manual_case_id FROM requirement_links WHERE origin = 'generated' AND manual_case_id IS NOT NULL);`,
+    /* 90: the language and time zone a project's first exploration used, so every run shows dates and numbers the same way (repo-sink.ts saveModel; existing projects get theirs at their next exploration) */ `ALTER TABLE projects ADD COLUMN browser_locale TEXT;
+ALTER TABLE projects ADD COLUMN browser_time_zone TEXT;`,
 ];
 
 /** TypeScript that belongs to a slot, run right after its SQL in the same transaction (what portable SQL cannot do). */

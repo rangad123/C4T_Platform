@@ -59,6 +59,18 @@ export function signupPathOf(model: Pick<AppModel, "authentication" | "pages"> |
 }
 
 const RECORD_ID = /\b[a-z]+-\d{3,}\b/g;
+/**
+ * A record number of 3+ digits as written after a noun, a # or a slash: "order 1004", "#1004", "/orders/1004".
+ * shortcut: a catalogue record of 3+ digits discovery saw (/products/1042) counts as the account's too; tell them apart once the model
+ * records which pages need sign-in.
+ */
+const RECORD_NUMBER = /(?:\b[a-z]+ |#|\/)(\d{3,})\b/gi;
+
+/** The first of the account's starting records `text` names: an id (ord-1004), or a number startingIdsOf saw in an address ("/1004"). */
+function ownRecordIn(text: string, startingIds: ReadonlySet<string> | undefined): string | undefined {
+    if (!startingIds) return undefined;
+    return [...text.matchAll(RECORD_ID)].find((m) => startingIds.has(m[0]))?.[0] ?? [...text.matchAll(RECORD_NUMBER)].find((m) => startingIds.has(`/${m[1]}`))?.[0].trim();
+}
 
 /** `testAccount`: the replay acts as the project's test account; judged as `clean` says (owner 2026-12-11), never recorded as clean state. */
 export type CleanPlan = { register: true; signupPath: string } | { register: false; clean: boolean; why: string; testAccount?: true };
@@ -72,9 +84,11 @@ export function cleanReplayPlan(p: { steps: readonly Step[]; roleAccount: boolea
             : { register: false, clean: true, why: "signed out in a fresh browser" };
     const shared = (why: string): CleanPlan => ({ register: false, clean: false, why: `on the shared test account (${why}), so not checked on clean state` });
     if (p.roleAccount) return shared("it signs in as a named test account, whose rights a new account would not have");
+    // Its other accounts work with the project's own one ("main"), as it was written (orchestrator.ts writes a hand-off on it).
+    if (p.steps.some((s) => s.action === "continueAs")) return shared("it switches between the project's test accounts, which a new account is not one of");
     if (!p.dataChanges) return shared("the project does not allow tests that change data, so no account is registered for the replay");
     if (!p.signupPath) return shared("the application has no sign-up page the exploration found");
-    const own = [...JSON.stringify(p.steps).matchAll(RECORD_ID)].map((m) => m[0]).find((id) => p.startingIds?.has(id));
+    const own = ownRecordIn(JSON.stringify(p.steps), p.startingIds);
     if (own) return shared(`the test uses the account's own starting data, ${own}, which a new account does not have`);
     return { register: true, signupPath: p.signupPath };
 }
@@ -100,7 +114,7 @@ export function cleanAuthoringPlan(p: { scenario: Pick<Scenario, "title" | "desc
     if (!p.objective && !STATE_WORDS.test(text)) return shared("it does not change cart, orders or account state");
     if (!p.dataChanges) return shared("the project does not allow tests that change data, so no account is registered");
     if (!p.signupPath) return shared("the application has no sign-up page the exploration found");
-    const own = [...text.matchAll(RECORD_ID)].map((m) => m[0]).find((id) => p.startingIds?.has(id));
+    const own = ownRecordIn(text, p.startingIds);
     if (own) return shared(`it uses the account's own starting data, ${own}, which a new account does not have`);
     return { register: true, signupPath: p.signupPath };
 }
@@ -108,13 +122,15 @@ export function cleanAuthoringPlan(p: { scenario: Pick<Scenario, "title" | "desc
 /** The precondition a test written as a newly registered account carries (freshAccountScenario): its runs sign in as a new one too. */
 export const FRESH_ACCOUNT_PRECONDITION = "Signed in as a newly registered account with an empty cart and no orders: build every cart line, order or saved detail the test checks with its own steps";
 
+export const TOTAL_PRECONDITION = "The test checks a total: add at least two different products to the cart with its own steps, the last with quantity 2 or more, before checking it, so every amount comes from the test's own steps";
+
 /** The test was written as a newly registered account (row 235), so it runs as one again (validation/validator.ts ValidationDeps.freshAccount). */
 export const writtenOnFreshAccount = (spec: { preconditions?: readonly string[] }): boolean => spec.preconditions?.includes(FRESH_ACCOUNT_PRECONDITION) === true;
 
-/** The scenario as written on a new account: it starts empty, and a total is checked on two or more lines the test adds itself (BS-01, BS-02). */
+/** The scenario as written on a new account: it starts empty, and a total is checked on two or more lines the test adds itself. */
 export function freshAccountScenario<S extends Pick<Scenario, "title" | "description" | "preconditions" | "requiredData" | "expectedResults">>(s: S): S {
     const lines = [FRESH_ACCOUNT_PRECONDITION];
-    if (TOTAL_WORDS.test(scenarioText(s))) lines.push("The test checks a total: add at least two different products to the cart with its own steps, the last with quantity 2 or more, before checking it, so every amount comes from the test's own steps");
+    if (TOTAL_WORDS.test(scenarioText(s))) lines.push(TOTAL_PRECONDITION);
     return { ...s, preconditions: [...s.preconditions, ...lines] };
 }
 

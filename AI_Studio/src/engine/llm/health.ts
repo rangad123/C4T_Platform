@@ -69,10 +69,10 @@ export interface ModelHealth {
 }
 
 /** Summaries per model over the window, newest activity first. */
-export function summariseHealth(samples: readonly HealthSample[], now: number = Date.now(), windowMs: number = HEALTH_WINDOW_MS): ModelHealth[] {
+export function summariseHealth(samples: readonly HealthSample[], now: number = Date.now()): ModelHealth[] {
     const groups = new Map<string, HealthSample[]>();
     for (const s of samples) {
-        if (now - s.at > windowMs || s.at > now + 60_000) continue;
+        if (now - s.at > HEALTH_WINDOW_MS || s.at > now + 60_000) continue;
         const g = groups.get(s.model) ?? [];
         g.push(s);
         groups.set(s.model, g);

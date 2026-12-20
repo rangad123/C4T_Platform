@@ -1,4 +1,4 @@
-/* Phones (round 24): the ready check, the phone test settings and the sign-in pause. Design tokens only. */
+/* Phones: the ready check, the phone test settings and the sign-in pause. Design tokens only. */
 
 .pd-head { flex-wrap: wrap; gap: 8px; }
 .pd-head .btn { min-height: 44px; }
@@ -27,7 +27,6 @@
 .pd-group .check .title, .pd-group .check .hint { overflow-wrap: anywhere; }
 
 .pd-pause-body { display: grid; gap: 6px; }
-.pd-coverage { margin: 0; }
 
 @media (max-width: 480px) {
     .pd-phone { padding: 12px; }

@@ -1,10 +1,10 @@
 # Agent communication protocol
 
-Every message between the backend and a runner agent. Written 2026-11-07, starting from commit `e344261`, and brought in line with the code after the build the same day.
+Every message between the backend and a runner agent.
 
 Labels used below:
 
-- **Built**: in the code. Sections 1 and 3 describe protocol 1 as it was at `e344261` (line references point at that commit) and as it still is. Sections 4 and later describe protocol 2 and enrollment, built in this round; they name files and functions in the current tree.
+- **Built**: in the code. Sections 1 and 3 describe protocol 1, which the backend keeps for agents that do not speak protocol 2. Sections 4 and later describe protocol 2 and enrollment. References name files and functions, not line numbers.
 - **Not built**: not in the code, with the reason.
 
 `docs/features/runners/runner-protocol-2.md` and `docs/features/runners/runner-enrollment.md` are the feature pages for the same messages.
@@ -15,28 +15,28 @@ The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`s
 
 - HTTPS with JSON bodies. File transfers are raw bytes.
 - The agent always connects out. The backend never connects to the agent. Anything the backend wants to tell the agent rides on the answer to one of the agent's requests (see section 7).
-- The agent refuses plain `http://` to a public address unless started with `--allow-insecure`. Loopback and private addresses are allowed with a warning (`src/agent/config.ts:159-173`). It never follows a redirect (`redirect: "error"`, `src/agent/client.ts:125`). In production TLS ends at nginx.
+- The agent refuses plain `http://` to a public address unless started with `--allow-insecure`. Loopback and private addresses are allowed with a warning (`src/agent/config.ts`). It never follows a redirect (`redirect: "error"`, `src/agent/client.ts`). In production TLS ends at nginx.
 - Every agent request carries `Authorization: Bearer aitg_<token>`. Enrollment is the one exception (section 4.1).
-- The agent routes are an exact, anchored allow-list (`src/platform/runners/agent-routing.ts:33-51`). They are the only routes that skip the API key, and the API key never works on them. One hook checks the token for the whole scope (`src/platform/runners/agents-routes.ts:204-206`).
-- Missing or malformed token: 401. Unknown or retired token: 404. The two refusals look the same on purpose (`src/platform/runners/agent-services.ts:155-162`).
-- Both sides validate every body with the shared zod schemas. The backend parses each body with a size cap (`runners/agents-routes.ts:82-111`). The agent validates every answer (`client.ts:160-172`). An offer that does not match is reported by its id instead of crashing the agent.
+- The agent routes are an exact, anchored allow-list (`src/platform/runners/agent-routing.ts`). They are the only routes that skip the API key, and the API key never works on them. One hook checks the token for the whole scope (`src/platform/runners/agents-routes.ts`).
+- Missing or malformed token: 401. Unknown or retired token: 404. The two refusals look the same on purpose (`src/platform/runners/agent-services.ts`).
+- Both sides validate every body with the shared zod schemas. The backend parses each body with a size cap (`runners/agents-routes.ts`). The agent validates every answer (`client.ts`). An offer that does not match is reported by its id instead of crashing the agent.
 - zod objects drop fields they do not know. A new optional field is therefore ignored by an older reader in either direction. This is what makes additive changes safe.
 
 ## 2. Versions and negotiation
 
 ### Built: protocol 1
 
-- `PROTOCOL_VERSION = 1` (`schema.ts:25`).
-- The hello request carries `protocol`. The backend refuses any other value with 409 and a sentence (`agent-services.ts:171`).
-- The agent checks the `protocol` in the hello answer and stops with exit code 4 when it differs (`src/agent/agent.ts:232-235`).
-- Detail: the agent turns a 409 on hello into "refused" (exit code 5) before it looks for a protocol problem (`client.ts:141-143`). A protocol refusal from the backend therefore ends the agent with code 5 and the backend's sentence, not code 4.
+- `PROTOCOL_VERSION = 1` (`schema.ts`).
+- The hello request carries `protocol`. The backend refuses any other value with 409 and a sentence (`agent-services.ts`).
+- The agent checks the `protocol` in the hello answer and stops with exit code 4 when it differs (`src/agent/agent.ts`).
+- Detail: the agent turns a 409 on hello into "refused" (exit code 5) before it looks for a protocol problem (`client.ts`). A protocol refusal from the backend therefore ends the agent with code 5 and the backend's sentence, not code 4.
 - Many features were added inside version 1 as optional fields: recording, phone sessions, updates, the computer check, browsers, network. The rule was: optional, and sent only to an agent that reports the capability.
 
-### Built in this round: protocol 2
+### Protocol 2
 
 - `PROTOCOL_VERSION` is 2 and `SUPPORTED_PROTOCOLS` is `[1, 2]` (`src/agent-protocol/schema.ts`).
 - The agent's hello carries `protocol: 1` (the oldest version it speaks, so a protocol-1 platform accepts it) and `protocols: [1, 2]`. The backend answers `protocol` with the highest version both speak (`negotiateProtocol`, `src/platform/runners/agent-routing.ts`) and keeps it on the machine row (`agents.protocol`).
-- A protocol-1 agent (no `protocols` list) is answered `protocol: 1` and gets exactly the behaviour of `e344261`. Every server change is additive: new routes, new optional fields.
+- A protocol-1 agent (no `protocols` list) is answered `protocol: 1` and gets the protocol-1 behaviour of sections 1 and 3. Every server change is additive: new routes, new optional fields.
 - If an older platform still refuses the hello because of the version, the agent says hello once more with protocol 1 only and runs as a protocol-1 agent.
 - Where protocol 2 adds a signal, a protocol-1 agent gets the protocol-1 equivalent: the server's deadline arrives as `cancel: true`, and a retired runner sees its token refused.
 
@@ -46,87 +46,87 @@ The shared contract is one file, `src/agent-protocol/schema.ts`. The backend (`s
 
 | | |
 |---|---|
-| Sent by | The agent, at start and again after every connection failure (`agent.ts:190-207`) |
-| Request | `HelloRequest` (`schema.ts:178-186`): `protocol`, `name` (1-64 characters), `version`, `capabilities`, `concurrency` (1-8) |
-| Answer | `HelloResponse` (`schema.ts:189-200`): `agentId`, `projectId` (`"shared"` for a runner with no project of its own), `protocol`, `pollSeconds`, `heartbeatSeconds`, `maxFileBytes`, `serverTime`, and `update` when the runner should update |
-| Backend checks | At most 60 per minute per token, else 429 (`agent-services.ts:150,165-168`). A second computer using the same token while another one is online gets 409 (`:173-174`). Creates or updates the `agents` row for this token and name. |
-| Agent timeout | 20 s (`client.ts:187`) |
-| Retry | Back-off from 1 s to 30 s with ±25% jitter, honouring `Retry-After` up to 120 s (`src/agent/backoff.ts`, `client.ts:139-140`) |
+| Sent by | The agent, at start and again after every connection failure (`agent.ts`) |
+| Request | `HelloRequest` (`schema.ts`): `protocol`, `name` (1-64 characters), `version`, `capabilities`, `concurrency` (1-8) |
+| Answer | `HelloResponse` (`schema.ts`): `agentId`, `projectId` (`"shared"` for a runner with no project of its own), `protocol`, `pollSeconds`, `heartbeatSeconds`, `maxFileBytes`, `serverTime`, and `update` when the runner should update |
+| Backend checks | At most 60 per minute per token, else 429 (`agent-services.ts`). A second computer using the same token while another one is online gets 409. Creates or updates the `agents` row for this token and name. |
+| Agent timeout | 20 s (`client.ts`) |
+| Retry | Back-off from 1 s to 30 s with ±25% jitter, honouring `Retry-After` up to 120 s (`src/agent/backoff.ts`, `client.ts`) |
 | Idempotent | Yes: it updates the same row |
 
-`Capabilities` (`schema.ts:56-158`): `os` (`win32`, `darwin`, `linux`), `arch`, `node`, Playwright `browsers`, `android` (adb, devices, emulators), `ios`, `windows` (UI Automation, interactive session, elevated, allowed apps), `record`, `recordHeaded`, `liveSession`, `deviceSession`, `customScripts`, `phoneTools`, `kitVersion`, `browser`, `installedBrowsers`, `browserNote`, `network`, `update`, `check`. At `e344261` not reported: OS version, memory, CPU count, Playwright version, list of adapters. Built in this round: `osVersion`, `memoryMb`, `cpus`, `playwrightVersion`, `adapters` (`machineIdentity`, `src/agent/capabilities.ts`), and `runnerSwitches` (the agent understands the runner's switches).
+`Capabilities` (`schema.ts`): `os` (`win32`, `darwin`, `linux`), `arch`, `node`, Playwright `browsers`, `android` (adb, devices, emulators), `ios`, `windows` (UI Automation, interactive session, elevated, allowed apps), `record`, `recordHeaded`, `liveSession`, `deviceSession`, `customScripts`, `phoneTools`, `kitVersion`, `browser`, `installedBrowsers`, `browserNote`, `network`, `update`, `check`. Also reported: `osVersion`, `memoryMb`, `cpus`, `playwrightVersion`, `adapters` (`machineIdentity`, `src/agent/capabilities.ts`), and `runnerSwitches` (the agent understands the runner's switches).
 
 ### 3.2 Poll: `POST /api/agent/poll`
 
 | | |
 |---|---|
 | Sent by | The agent, in a loop while it has a free slot. It is also the idle heartbeat and refreshes the capabilities. |
-| Request | `PollRequest` (`schema.ts:276-282`): `agentId`, `capabilities` (optional), `freeSlots` (0-8) |
+| Request | `PollRequest` (`schema.ts`): `agentId`, `capabilities` (optional), `freeSlots` (0-8) |
 | Answer | 200 with a `TaskOffer`, or 204 when nothing came within the wait. Either may carry the header `x-runner-update: <auto\|requested> <version>`. |
-| Backend behaviour | Holds the request open up to `pollSeconds` (25 s), looking for a task every 250 ms (`runners/agents-routes.ts:247-262`). A newer poll from the same agent ends the older one (`agent-services.ts:255`). The token is checked again on every turn, so a retired runner gets nothing more (`runners/agents-routes.ts:253`). Last seen is refreshed every 5 s. |
-| Claim | One conditional `UPDATE … WHERE status = 'queued' AND project_id IN (runner_access of a live token)`, in one transaction with the device reservation (`src/platform/runners/agent-store.ts:541-554`). Exactly one agent can win. |
-| Agent timeout | `pollSeconds` + 20 s (`client.ts:197`) |
+| Backend behaviour | Holds the request open up to `pollSeconds` (25 s), looking for a task every 250 ms (`runners/agents-routes.ts`). A newer poll from the same agent ends the older one (`agent-services.ts`). The token is checked again on every turn, so a retired runner gets nothing more (`runners/agents-routes.ts`). Last seen is refreshed every 5 s. |
+| Claim | One conditional `UPDATE … WHERE status = 'queued' AND project_id IN (runner_access of a live token)`, in one transaction with the device reservation (`src/platform/runners/agent-store.ts`). Exactly one agent can win. |
+| Agent timeout | `pollSeconds` + 20 s (`client.ts`) |
 | Acknowledgement | None. The task is claimed when the answer is made. If the answer is lost, the task stays "running" until its lease runs out, and that uses one of its 2 offers. Fixed by accept/reject in protocol 2. |
 
-Which task a runner is offered (`offerTo`, `agent-services.ts:199-235`): the oldest queued task of its owner (`queuedOfOwner`), skipping a task that needs something this computer lacks (`capabilityProblem`, `agent-routing.ts:108-133`), has hand-written scripts when its owner's switch is off, or needs a device another task holds. Record and phone-session tasks go only to the computer they were started on.
+Which task a runner is offered (`offerTo`, `agent-services.ts`): the oldest queued task of its owner (`queuedOfOwner`), skipping a task that needs something this computer lacks (`capabilityProblem`, `agent-routing.ts`), has hand-written scripts when its owner's switch is off, or needs a device another task holds. Record and phone-session tasks go only to the computer they were started on.
 
 ### 3.3 The task offer
 
-`TaskOffer` (`schema.ts:621-653`), checked on arrival with `CheckedTaskOffer` (`:659-665`; a run task needs at least one script):
+`TaskOffer` (`schema.ts`), checked on arrival with `CheckedTaskOffer` (a run task needs at least one script):
 
 - `taskId`, `jobId`, `adapterId`, `leaseSeconds`, `workers` (1-8), `timeoutMs`, `testTimeoutMs`, `startTimeoutMs`, `projects` (cross-browser).
 - `kind`: `run` (default), `record` or `device`.
-- `scripts`: `WireScript` (`:305-315`): `testId`, `filename`, `content`, `baselines`, `custom` (hand-written), `session` (start signed in). At most 500 per offer; the platform splits a bigger run into several tasks (`JOB_EXECUTION_LIFECYCLE.md`, step 6).
+- `scripts`: `WireScript`: `testId`, `filename`, `content`, `baselines`, `custom` (hand-written), `session` (start signed in). At most 500 per offer; the platform splits a bigger run into several tasks (`JOB_EXECUTION_LIFECYCLE.md`, step 6).
 - `helpers`: up to 20 shared modules of at most 100 KB.
-- `env`: `WireRunEnv` (`:289-302`): `baseUrl`, `apiBaseUrl`, `credentials`, `roles`, `apiToken`, `apiAuthHeader`, `vars`, `cleanup`, `headless`, `storageState`. Each of `roles` is `name`, `username`, `password`, optional `totpSecret`, `apiToken` and `storageState`: the account's saved sign-in ("Signed in by hand", at most 1 MB, a secret like the project's `storageState`), sent only for a run of that sign-in's own address.
+- `env`: `WireRunEnv`: `baseUrl`, `apiBaseUrl`, `credentials`, `roles`, `apiToken`, `apiAuthHeader`, `vars`, `cleanup`, `headless`, `storageState`, `riskyChecks` (the risky-checks gate only the platform decides), `browserLocale` (the language and time zone the project's exploring browser used, set in the test browser). Each of `roles` is `name`, `username`, `password`, optional `totpSecret`, `apiToken` and `storageState`: the account's saved sign-in ("Signed in by hand", at most 1 MB, a secret like the project's `storageState`), sent only for a run of that sign-in's own address.
 - `mobile`, `ios`, `record`, `device` for those task kinds.
 
-The offer carries the run's secrets (accounts, tokens, saved sign-in). It travels only over the authenticated connection. The backend keeps it encrypted at rest. The agent never logs it and never writes it to disk outside the test process's environment (`schema.ts:19-21`).
+The offer carries the run's secrets (accounts, tokens, saved sign-in). It travels only over the authenticated connection. The backend keeps it encrypted at rest. The agent never logs it and never writes it to disk outside the test process's environment (`schema.ts`).
 
 ### 3.4 Heartbeat: `POST /api/agent/tasks/:id/heartbeat`
 
 | | |
 |---|---|
-| Sent by | The agent, for each running task, every `heartbeatSeconds` (10 s). New progress lines go out within about a second (`src/agent/task-runner.ts:146-170`). |
-| Request | `HeartbeatRequest` (`schema.ts:669-674`): `done`, `total`, `log` (at most 20 lines of at most 300 characters, already masked by the agent) |
-| Answer | `HeartbeatResponse` (`schema.ts:677-685`): `cancel`, `leaseSeconds`, and `commands` (recordings) or `deviceCommands` (phone sessions) |
-| Backend checks | Only the agent that claimed the task (`ownedTask`, `agent-services.ts:272-278`); anything else is 404. Extends the lease. Keeps the last 200 lines in `log_json`. Turns the lines into masked `agent_progress` job events (`:434-446`). A task that is no longer running answers `cancel: true`. |
-| Agent timeout | 15 s (`client.ts:216`) |
+| Sent by | The agent, for each running task, every `heartbeatSeconds` (10 s). New progress lines go out within about a second (`src/agent/task-runner.ts`). |
+| Request | `HeartbeatRequest` (`schema.ts`): `done`, `total`, `log` (at most 20 lines of at most 300 characters, already masked by the agent) |
+| Answer | `HeartbeatResponse` (`schema.ts`): `cancel`, `leaseSeconds`, and `commands` (recordings) or `deviceCommands` (phone sessions) |
+| Backend checks | Only the agent that claimed the task (`ownedTask`, `agent-services.ts`); anything else is 404. Extends the lease. Keeps the last 200 lines in `log_json`. Turns the lines into masked `agent_progress` job events. A task that is no longer running answers `cancel: true`. |
+| Agent timeout | 15 s (`client.ts`) |
 | Retry | Unsent lines go with the next beat. A warning after 3 failures; the run continues. A 404, 409 or 410 stops the task on the agent: the backend no longer expects its result. |
 | Idempotent | No. A retried beat stores its lines twice. Fixed by live events with sequence numbers in protocol 2. |
 
 ### 3.5 Download a task file: `GET /api/agent/tasks/:id/files/:ref`
 
-Only files registered for this task, only while it runs, only for the agent that claimed it (`agent-services.ts:305-311`). The answer is streamed with `content-length` and `x-content-sha256`. 409 when the file changed after the task was made, 404 when unknown. The agent checks size and SHA-256 before using the file (`src/agent/file-cache.ts:85-95`) and caches it by hash. Timeout 30 minutes.
+Only files registered for this task, only while it runs, only for the agent that claimed it (`agent-services.ts`). The answer is streamed with `content-length` and `x-content-sha256`. 409 when the file changed after the task was made, 404 when unknown. The agent checks size and SHA-256 before using the file (`src/agent/file-cache.ts`) and caches it by hash. Timeout 30 minutes.
 
 ### 3.6 Upload a file: `PUT /api/agent/tasks/:id/files/:name`
 
 | | |
 |---|---|
-| Rules | `name` must be a safe file name (`SafeName`, `schema.ts:29`). Only while the task runs, only from the agent that claimed it (409 or 404 otherwise). |
+| Rules | `name` must be a safe file name (`SafeName`, `schema.ts`). Only while the task runs, only from the agent that claimed it (409 or 404 otherwise). |
 | Caps | 64 MB per file (`AGENT_MAX_FILE_BYTES`), 512 MB (`AGENT_TASK_MAX_BYTES`) and 300 files (`AGENT_TASK_MAX_FILES`) per task, 413 beyond. nginx allows 100 MB per request. |
 | Integrity | An optional `x-content-sha256` header. The backend's own hash is the truth; a mismatch is refused with 400 and the file is not kept. The file never appears half-written under its name. |
 | Answer | `UploadResponse`: `ref`, `size`, `sha256` |
-| Agent | 3 attempts, waiting 0.4 s and 0.8 s (`task-runner.ts:586-601`). Timeout 30 minutes. |
-| Idempotent | Yes for the same name: the last upload replaces the earlier one and is counted once (`agent-store.ts:662-667`) |
+| Agent | 3 attempts, waiting 0.4 s and 0.8 s (`task-runner.ts`). Timeout 30 minutes. |
+| Idempotent | Yes for the same name: the last upload replaces the earlier one and is counted once (`agent-store.ts`) |
 
 ### 3.7 Result: `POST /api/agent/tasks/:id/result`
 
 | | |
 |---|---|
-| Request | `ResultRequest` (`schema.ts:715-724`): `ok`, `error` (at most 500 characters), `runs` (`WireRun`, at most 500), `browser` |
-| `WireRun` (`:696-712`) | `testId`, `status` (`passed`, `failed`, `timedOut`, `skipped`, `error`), `durationMs`, `error` (2000), `failedStepIndex`, `steps` (title, status, error 800), `artifacts` (kind and uploaded name), `vision`, `notes`, `newBaselines`, `responses`, `metrics`, `variant`, `created` (cleanup ledger) |
+| Request | `ResultRequest` (`schema.ts`): `ok`, `error` (at most 500 characters), `runs` (`WireRun`, at most 500), `browser` |
+| `WireRun` | `testId`, `status` (`passed`, `failed`, `timedOut`, `skipped`, `error`), `durationMs`, `error` (2000), `failedStepIndex`, `steps` (title, status, error 800), `artifacts` (kind and uploaded name), `vision`, `notes`, `newBaselines`, `responses`, `metrics`, `variant`, `created` (cleanup ledger) |
 | Upload names | Most files are named `<test>[-<variant>]-<kind>`. A visual test's new screenshot (`visual-actual`) and a new baseline keep their own names, which carry the machine type (`WEB-001-3.win32-chrome-actual.png`, `WEB-001-3.win32-chrome.png`; `src/agent/mapping.ts` `planUploads`), so accepting the screenshot replaces only that machine type's baseline. |
 | Meaning of `ok: false` | The agent could not run the task (tools missing, cancelled, crashed). It is a problem with the run, never a test verdict. |
-| Backend | Only the claiming agent. A cancelled task answers `{ ok: true }`. A task no longer running answers 409 "already received". The result is masked against the run's secrets and stored encrypted (`agent-services.ts:335-350`). Cap 8 MB (`runners/agents-routes.ts:31`). |
-| Agent | 6 attempts, waiting 1, 2, 4, 8 and 8 s, about 23 s in all (`task-runner.ts:614-628`). It stops early when the backend refuses. Timeout 60 s (`client.ts:292`). |
+| Backend | Only the claiming agent. A cancelled task answers `{ ok: true }`. A task no longer running answers 409 "already received". The result is masked against the run's secrets and stored encrypted (`agent-services.ts`). Cap 8 MB (`runners/agents-routes.ts`). |
+| Agent | 6 attempts, waiting 1, 2, 4, 8 and 8 s, about 23 s in all (`task-runner.ts`). It stops early when the backend refuses. Timeout 60 s (`client.ts`). |
 | Idempotent | Protocol 1: no. A second result gets 409, even when the first one arrived and only its answer was lost. Protocol 2: yes, per attempt (section 4.9). |
 
-Files named in a result but never uploaded were dropped without an event at `e344261`. Built in this round: a `runner_file_missing` event names each one.
+A file named in a result but never uploaded gets a `runner_file_missing` event naming it.
 
 ### 3.8 Recording and phone-session pushes
 
-- `POST /api/agent/tasks/:id/recording` with `RecordingPush` (`schema.ts:484-497`), and `POST /api/agent/tasks/:id/device` with `DevicePush` (`:610-618`). Each is capped at 1 MB.
+- `POST /api/agent/tasks/:id/recording` with `RecordingPush` (`schema.ts`), and `POST /api/agent/tasks/:id/device` with `DevicePush`. Each is capped at 1 MB.
 - Commands from the web page arrive in the heartbeat answer. The agent applies each command, then reports its id in `acked` or answers it in `results`.
 - A recording's `patch` and `delete` commands carry the step's index and, optionally, `at`: the step's own time. When the step at that index no longer has that time (an earlier delete moved it), the agent drops the command instead of changing a neighbour (`stepMoved`, `src/agent/record-child.ts`). An agent without this check uses the index alone.
 - Phone commands are repeated until answered; the agent runs each id once.
@@ -135,16 +135,16 @@ Files named in a result but never uploaded were dropped without an event at `e34
 ### 3.9 Updates
 
 - `POST /api/agent/update` with `{ agentId }` answers `{ update?: RunnerUpdateOffer }`.
-- `GET /api/agent/update/files/:name` streams one file with `x-content-sha256` (`src/platform/runners/updates-routes.ts:45-64`).
-- `RunnerUpdateOffer` (`schema.ts:244-253`): `version`, `reason` (`auto` or `requested`), `files` (name, size, SHA-256), `complete` (parts of a complete download).
-- The runner reports its state in `capabilities.update` (`:219-234`).
-- Exit code 75 asks the host to start the runner again at once (`:214`).
+- `GET /api/agent/update/files/:name` streams one file with `x-content-sha256` (`src/platform/runners/updates-routes.ts`).
+- `RunnerUpdateOffer` (`schema.ts`): `version`, `reason` (`auto` or `requested`), `files` (name, size, SHA-256), `complete` (parts of a complete download).
+- The runner reports its state in `capabilities.update`.
+- Exit code 75 asks the host to start the runner again at once.
 
 ### 3.10 Computer check: `POST /api/agent/check`
 
-Says whether the token is accepted and names the project, if any (`runners/agents-routes.ts:223-233`). Changes nothing.
+Says whether the token is accepted and names the project, if any (`runners/agents-routes.ts`). Changes nothing.
 
-## 4. Protocol 2 and enrollment (built in this round)
+## 4. Protocol 2 and enrollment
 
 The schemas are in `src/agent-protocol/schema.ts` (sections "enrollment" and "protocol 2"); the handlers in `src/platform/runners/agents-routes.ts` and `src/platform/runners/agent-services.ts`; the agent side in `src/agent/client.ts`, `agent.ts`, `task-runner.ts`, `live-events.ts` and `outbox.ts`. Every new agent route is in the anchored allow-list (`ROUTES`, `agent-routing.ts`).
 
@@ -248,7 +248,7 @@ The website side (`POST /api/runners/enroll`, `GET /api/runners/enrollments/:id`
 - The deploy signs the update manifest (version, a sequence number, every file and part with size and SHA-256) with Ed25519 (`scripts/sign-runner-update.mjs`). The offer carries the manifest and signature unchanged (`signed` in `RunnerUpdateOffer`; older runners ignore it).
 - The runner checks the signature against the keys pinned in its bundle (`PINNED_UPDATE_KEYS`), that every offered file is in the manifest with the same size and SHA-256, and that the sequence is newer than its own, before downloading anything. An update that does not check is refused; the runner keeps running and reports `update.state: "needs-manual"`.
 - Without a valid signature the platform offers no update. One key is pinned (`src/agent/update-keys.ts`).
-- A runner from before this round cannot check signatures. It accepts the first signed update through its old checksum check.
+- A runner from an older download cannot check signatures. It accepts the first signed update through its old checksum check.
 
 ### 4.13 Additive fields and runner updates
 
@@ -258,6 +258,8 @@ Every field below is optional, so an older runner drops it (section 1) and keeps
 |---|---|---|
 | `RecordCommand.at` (patch, delete) | The step's own time with each edit of a recording | Applies the edit by index alone, so an edit sent just after an earlier delete can land on the neighbouring step |
 | `WireRunEnv.roles[].storageState` | A test account's saved sign-in, for the checks that sign in as that account | Drops it: the account types its user name and password |
+| `WireRunEnv.browserLocale` | The language and time zone the project's exploring browser used, so tests run with the same dates, numbers and words | Drops it: the tests run in the runner computer's own language and time zone |
+| `WireRunEnv.riskyChecks` | The risky-checks gate the platform decided for the run | Drops it: risky tests skip themselves |
 | Upload names of `visual-actual` and new baselines (no new field: the runner's own naming) | Nothing new; the runner names the files per machine type | Stores a first baseline without a machine type (used by every machine type that has none of its own) and uploads a new screenshot as `<test>-visual-actual.png`, a name that accepting it does not turn into the test's baseline |
 
 Splitting a run into tasks of at most 500 runs is done on the platform alone and needs no runner update.
@@ -266,22 +268,22 @@ Splitting a run into tasks of at most 500 runs is done on the platform alone and
 
 | What | Value | Where it is set | Status |
 |---|---|---|---|
-| Long-poll wait | 25 s (1-55) | `AGENT_POLL_SECONDS` (`agent-services.ts:65`) | Built |
+| Long-poll wait | 25 s (1-55) | `AGENT_POLL_SECONDS` (`agent-services.ts`) | Built |
 | Heartbeat interval | 10 s (1-30) | `AGENT_HEARTBEAT_SECONDS` | Built |
 | Task lease | 60 s (2-600), renewed by each heartbeat | `AGENT_LEASE_SECONDS` | Built |
-| Online window | Seen in the last 45 s | `ONLINE_MS` (`agent-store.ts:166`) | Built |
-| Offers per task | 2, then the task fails | `MAX_OFFERS` (`agent-store.ts:299`) | Built |
+| Online window | Seen in the last 45 s | `ONLINE_MS` (`agent-store.ts`) | Built |
+| Offers per task | 2, then the task fails | `MAX_OFFERS` (`agent-store.ts`) | Built |
 | No capable runner online | A person's run fails after 90 s; a schedule's or trigger's waits to the 30-minute queue limit (`noRunnerWaitMs`) | `AGENT_NO_AGENT_GRACE_SECONDS` | Built |
-| Nobody picked it up | Task fails after 30 minutes | `QUEUE_MAX_MS` (`agent-store.ts:301`) | Built |
-| Backend's wait for a task | `timeoutMs` + 5 minutes, or 4 hours without one | `agent-services.ts:759` | Built |
-| Agent watchdog | The task's limit + 90 s, then the process tree is ended | `WATCHDOG_GRACE_MS` (`task-runner.ts:47`) | Built |
+| Nobody picked it up | Task fails after 30 minutes | `QUEUE_MAX_MS` (`agent-store.ts`) | Built |
+| Backend's wait for a task | `timeoutMs` + 5 minutes, or 4 hours without one | `agent-services.ts` | Built |
+| Agent watchdog | The task's limit + 90 s, then the process tree is ended | `WATCHDOG_GRACE_MS` (`task-runner.ts`) | Built |
 | Job limit | 120 minutes | `JOB_MAX_MINUTES` | Built |
 | Sweep of lost tasks | At most every 5 s from polls, every 1 s per waiting task | `SWEEP_EVERY_MS`, `AGENT_WATCH_MS` | Built |
 | Finished tasks kept | 24 hours | `pruneTasks` | Built |
-| Hello rate | 60 a minute per token | `agent-services.ts:150` | Built |
-| Other requests | 9,000 a minute per token | `agent-services.ts:151` | Built |
+| Hello rate | 60 a minute per token | `agent-services.ts` | Built |
+| Other requests | 9,000 a minute per token | `agent-services.ts` | Built |
 | Polls | One open poll per computer; a newer one ends the older | `beginPoll` | Built |
-| JSON body | 2 MB; result 8 MB; pushes 1 MB | `runners/agents-routes.ts:30-31` | Built |
+| JSON body | 2 MB; result 8 MB; pushes 1 MB | `runners/agents-routes.ts` | Built |
 | Agent request timeouts | hello 20 s, poll wait + 20 s, heartbeat 15 s, push 15 s, update 20 s, file 30 min, result 60 s | `client.ts` | Built |
 | Reconnect back-off | 1 s doubling to 30 s, ±25%, `Retry-After` up to 120 s | `backoff.ts` | Built |
 | Accept window | 30 s (1-300) | `AGENT_ACCEPT_SECONDS` | Built |
@@ -304,7 +306,7 @@ Splitting a run into tasks of at most 500 runs is done on the platform alone and
 | 426, or 400 naming the protocol | Stop, exit code 4 | That request fails |
 | 429, 5xx, network error | Back off and try again | Retried within that request's attempts (upload 3, result 6). A heartbeat never stops the run on these. |
 
-Exit codes (`agent.ts:29`): 0 stopped, 1 failed, 2 usage, 3 token refused, 4 protocol, 5 refused. 75 means start again after an update. Where they come from: `agent.ts:195-199` (hello and poll), `task-runner.ts:159-166` (heartbeat), `task-runner.ts:596-599` (upload), `task-runner.ts:620-625` (result).
+Exit codes (`agent.ts`): 0 stopped, 1 failed, 2 usage, 3 token refused, 4 protocol, 5 refused. 75 means start again after an update. Where they come from: `agent.ts` (hello and poll), `task-runner.ts` (heartbeat), `task-runner.ts` (upload), `task-runner.ts` (result).
 
 ## 7. How the backend reaches a runner
 
@@ -349,21 +351,21 @@ The event names from the requirements, mapped to what exists.
 | UPDATE_AVAILABLE | backend to agent | `update` in hello, the `x-runner-update` header, `POST /api/agent/update` | Same, with a signed manifest |
 | SHUTDOWN_REQUESTED | backend to agent | None; retiring the runner makes its token refused | Heartbeat answer `shutdown` |
 
-## 9. What an unchanged protocol-1 agent sees after this round (built)
+## 9. What an unchanged protocol-1 agent sees (built)
 
 - The same routes and answers. Its `aitg_` token keeps working. It is not asked to rotate and is not bound to a `machineId`.
 - Its claim counts as accepted. A result with `ok: false` behaves as before.
 - It sends no live events. Its heartbeat lines still become progress events on the run (`agent_progress`), now scrubbed before they are stored. The run page shows the phases it can know (queued, running) and says that steps and screenshots appear with the results.
 - It gets no task whose code scripts depend on the runner's switches, and no recording or phone session on a personal runner (both need `runnerSwitches`).
 - The backend's rules still apply to it, because they are checked before an offer is made: personal-runner eligibility, the per-run runner choice, code scripts and capabilities.
-- `tests/platform/runner/runner-protocol2.test.ts` proves that an unchanged protocol-1 agent still runs a job; an upgrade check on a production-shaped copy, with the agent program of `e344261`, is part of integration.
+- `tests/platform/runner/runner-protocol2.test.ts` proves that an unchanged protocol-1 agent still runs a job; an upgrade check on a production-shaped copy, with a protocol-1 agent program, is part of integration.
 
-## Round 45 (2026-11-11): one runner per person
+## One runner per person
 
-This document describes rounds 39 to 44 as they were built. Round 45 replaced the team and shared runners with one simple model; where the text above says otherwise, this section wins.
+Where the text above says otherwise, this section wins.
 
-- **One runner per person**, set up once in Settings (`#/settings#runner`) and used for every run that person starts, in every project they may run tests in. Setting up a computer again retires the person's earlier credential; there is no cap list (the 5-computer cap is gone).
-- **Removed:** team runners, Crowd4Test's shared runner, project runner tokens and kits (`/api/projects/:id/agent-tokens*`, `/runner-kits*`), runner access (`/runner-access*`, `runner_access`), the per-run choice (`/runner-choices`, `runnerId` is accepted and ignored), the project's pinned runner (`runner_settings.agent_id`), the project switch "Allow people's own computers" (`allow_personal`) and the `/api/runners*` fleet routes. The tables and columns stay; nothing reads them. A team or project credential installed before is refused at every runner route with HTTP 401 and a sentence sending its person to Settings (the runner stops, exit code 3).
+- **One runner per person**, set up once in Settings (`#/settings#runner`) and used for every run that person starts, in every project they may run tests in. Setting up a computer again retires the person's earlier credential; there is no list of computers and no cap.
+- **Not in the product:** team runners, Crowd4Test's shared runner, project runner tokens and kits (`/api/projects/:id/agent-tokens*`, `/runner-kits*`), runner access (`/runner-access*`, `runner_access`), the per-run choice (`/runner-choices`, `runnerId` is accepted and ignored), the project's pinned runner (`runner_settings.agent_id`), the project switch "Allow people's own computers" (`allow_personal`) and the `/api/runners*` fleet routes. Their tables and columns stay; nothing reads them. A team or project credential from an older install is refused at every runner route with HTTP 401 and a sentence sending its person to Settings (the runner stops, exit code 3).
 - **Routing by owner only:** a run is its starter's (a schedule's or deploy trigger's: its creator's; on an open server: the server's single owner, `"open"`). The claim itself checks the owner. A person's run is refused up front when their runner is not set up or offline (`RUNNER_NOT_SET_UP`, `RUNNER_OFFLINE`, `RUNNER_CANNOT_RUN`); a schedule's or trigger's run waits for the computer. Runs started with the server's shared access key have no owner and are refused.
 - **Kept:** protocol 1 and 2 with attempts and hand-over, device reservations, signed updates, the server execution guard, machine binding, rotation, the private-address and owner-only rules, `maySeeSession`. The wire format is unchanged (`/api/agent/*`, hello's `projectId` string, `runner.kind` "personal").
-- **New routes:** `GET/PATCH /api/me/runner`, `POST /api/me/runner/retire`, `/update`, `GET /api/me/runner/enrollments/:id`, `POST /api/me/runner/download`; the admins' list `GET /api/admin/runners` was removed on 2026-11-13 (each person sees only their own runner). Migration 55 records who made each deploy trigger token.
+- **Routes:** `GET/PATCH /api/me/runner`, `POST /api/me/runner/retire`, `/update`, `GET /api/me/runner/enrollments/:id`, `POST /api/me/runner/download`. There is no admins' list of runners: each person sees only their own runner. Migration 55 records who made each deploy trigger token.

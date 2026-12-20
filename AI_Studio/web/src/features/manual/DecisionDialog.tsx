@@ -67,7 +67,7 @@ export function DecisionDialog({ projectId, release, decision, name: initialName
     }
 
     return (
-        <Modal title={copy.title} titleId="rel-dialog-title" onClose={onClose} onSubmit={submit}>
+        <Modal title={copy.title} titleId="rel-dialog-title" onClose={onClose} onSubmit={submit} askBeforeDiscard>
             <p className="t-secondary">{release.name}</p>
 
             {needsOverride && (

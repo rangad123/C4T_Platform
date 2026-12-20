@@ -63,7 +63,6 @@ export interface DesktopProbeOptions {
     env?: NodeJS.ProcessEnv;
     run?: RunPowerShell;
     now?: () => number;
-    cacheMs?: number;
 }
 
 let shared: { at: number; value: DesktopProbeResult } | undefined;
@@ -75,7 +74,7 @@ export async function probeDesktop(opts: DesktopProbeOptions = {}): Promise<Desk
     const now = (opts.now ?? Date.now)();
     // A caller that injects its own runner (tests) never shares the cache with the real one.
     const useShared = !opts.run;
-    if (useShared && shared && now - shared.at < (opts.cacheMs ?? DESKTOP_PROBE_CACHE_MS)) return shared.value;
+    if (useShared && shared && now - shared.at < DESKTOP_PROBE_CACHE_MS) return shared.value;
     const run = opts.run ?? runReal(opts.env ?? process.env);
     const value = parseProbe(await run(["-NoProfile", "-NonInteractive", "-Command", PROBE_COMMAND], 20_000));
     if (useShared) shared = { at: (opts.now ?? Date.now)(), value };

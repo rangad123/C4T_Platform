@@ -53,6 +53,8 @@ export interface CiTest {
     link?: string;
     /** Set while the test is in quarantine: it still runs and is reported, but its failure decides nothing. */
     quarantine?: { reason: string; expiresAt: string };
+    /** Not run: held because a shared part it uses changed after approval. It fails the gate, unlike a first draft. */
+    heldBack?: true;
     evidence: EvidenceItem[];
 }
 
@@ -134,6 +136,9 @@ export function meetsThreshold(severity: Severity, failOn: FailOn): boolean {
     return SEVERITY_RANK[severity] >= SEVERITY_RANK[failOn];
 }
 
+/** Why a gate failed on tests held because a shared part they use changed after approval (the CLI, the deploy trigger, the PR check). */
+export const heldNotRun = (n: number): string => `${n} test${n === 1 ? " was" : "s were"} not run: a shared part ${n === 1 ? "it uses" : "they use"} changed after approval. Approve ${n === 1 ? "it" : "them"} again to run ${n === 1 ? "it" : "them"}.`;
+
 export function evaluateGate(tests: CiTest[], failOn: FailOn, failOnFailedValidation: boolean): GateResult {
     const reasons: string[] = [];
     const blocking = tests.filter((t) => t.outcome === "finding" && !t.quarantine && meetsThreshold(t.severity ?? "medium", failOn));
@@ -144,7 +149,17 @@ export function evaluateGate(tests: CiTest[], failOn: FailOn, failOnFailedValida
     }
     const failed = tests.filter((t) => t.outcome === "failed" && !t.quarantine);
     if (failOnFailedValidation && failed.length) reasons.push(`${failed.length} test${failed.length === 1 ? "" : "s"} could not be validated (the test failed, which may mean the application is broken or the test is out of date).`);
+    const held = tests.filter((t) => t.heldBack && !t.quarantine);
+    if (failOnFailedValidation && held.length) reasons.push(heldNotRun(held.length));
     return { failOn, failOnFailedValidation, passed: reasons.length === 0, reasons, exitCode: reasons.length ? 1 : 0 };
+}
+
+/** Why the command has nothing to report: no test ran in this run. */
+export function nothingRan(tests: CiTest[], failOnFailedValidation = true): string | undefined {
+    // A test held because a shared part changed fails the gate (exit 1) even when it is all the run had, unless that check is off.
+    if (!tests.every((t) => t.outcome === "not_run") || (failOnFailedValidation && tests.some((t) => t.heldBack && !t.quarantine))) return undefined;
+    const held = tests.find((t) => t.reason && t.reason !== NOT_RUN)?.reason;
+    return `No tests were executed. (${held ?? "Mobile tests need an emulator and are skipped by this command."})`;
 }
 
 /** A quarantined test that did not pass: reported, but it decides nothing. */
@@ -180,7 +195,7 @@ interface ApiTestSummary {
     quarantine?: { reason: string; expiresAt: string };
 }
 interface ApiTestDetail {
-    executions: Array<{ durationMs: number | null; steps: Array<{ index: number; title: string; status: string }>; artifacts: Array<{ id: string; kind: string }> }>;
+    executions: Array<{ jobId?: string | null; durationMs: number | null; steps: Array<{ index: number; title: string; status: string }>; artifacts: Array<{ id: string; kind: string }> }>;
 }
 
 const IMAGE_KINDS = new Set(["screenshot", "visual-diff", "visual-actual", "vision-shot"]);
@@ -193,11 +208,32 @@ export interface CollectOptions {
     files: boolean;
     /** Base address to build links to tests; omit when there is no reachable UI. */
     platformUrl?: string;
+    /** The run being reported: a test without a result in it is "not run", never its older result. */
+    jobId: string;
+}
+
+const NOT_RUN = "Not run in this run.";
+
+/**
+ * Why each test the run held back did not run (its own words, from the run's detail); others get a plain sentence. `heldBack` marks a
+ * test held because a shared part it uses changed after approval: only those carry a reason in the run's detail (run-view.ts HeldBackTest).
+ */
+export async function heldBackReasons(client: ApiClient, projectId: string, jobId: string): Promise<(id: string) => Pick<CiTest, "reason" | "heldBack">> {
+    const detail = await client.json<{ heldBack?: Array<{ id: string; reason?: string }> }>("GET", `/projects/${projectId}/runs/${jobId}`).catch(() => undefined);
+    const held = new Map((detail?.heldBack ?? []).map((t) => [t.id, t.reason]));
+    return (id) => {
+        if (!held.has(id)) return { reason: NOT_RUN };
+        const reason = held.get(id);
+        return reason ? { reason, heldBack: true } : { reason: "Waiting for approval: only approved versions run." };
+    };
 }
 
 /** Read the final state of a project's tests (and the evidence of those that need attention) through the API. */
 export async function collectTests(client: ApiClient, projectId: string, opts: CollectOptions): Promise<CiTest[]> {
     const summaries = await client.json<ApiTestSummary[]>("GET", `/projects/${projectId}/tests`);
+    const whyNotRun = await heldBackReasons(client, projectId, opts.jobId);
+    // Tests this run made (an analysis): a finding the AI made without running a script is still this run's.
+    const madeHere = new Set((await client.json<Array<{ id: string }>>("GET", `/projects/${projectId}/tests?jobId=${encodeURIComponent(opts.jobId)}`)).map((t) => t.id));
     const out: CiTest[] = [];
     for (const s of summaries) {
         const outcome: TestOutcome = s.validationStatus === "VALIDATED" ? "passed" : s.validationStatus === "NEEDS_REVIEW" ? "finding" : s.validationStatus === "FAILED_VALIDATION" ? "failed" : "not_run";
@@ -218,17 +254,24 @@ export async function collectTests(client: ApiClient, projectId: string, opts: C
             ...(opts.platformUrl ? { link: `${opts.platformUrl.replace(/\/+$/, "")}/#/tests/${s.id}` } : {}),
             ...(s.quarantine ? { quarantine: { reason: s.quarantine.reason, expiresAt: s.quarantine.expiresAt } } : {}),
         };
-        if (outcome === "finding") {
-            test.severity = s.severity?.severity ?? "medium";
-            test.severityBasis = s.severity?.basis;
-            test.category = categorize(test.reason);
-        }
-        if (outcome !== "not_run") {
+        if (outcome === "not_run") Object.assign(test, whyNotRun(s.id));
+        else {
             const detail = await client.json<ApiTestDetail>("GET", `/tests/${s.id}`);
             const last = detail.executions[0];
+            // Left out of this run (held for approval, a phone test, ...): its status is an older run's, so it is not run here.
+            if (last?.jobId !== opts.jobId && !madeHere.has(s.id)) {
+                Object.assign(test, { outcome: "not_run", attempts: 0 }, whyNotRun(s.id));
+                out.push(test);
+                continue;
+            }
             test.durationMs = last?.durationMs ?? 0;
             const failed = last?.steps.find((x) => x.status === "failed");
             if (failed) test.failedStep = { number: failed.index + 1, title: failed.title };
+            if (outcome === "finding") {
+                test.severity = s.severity?.severity ?? "medium";
+                test.severityBasis = s.severity?.basis;
+                test.category = categorize(test.reason);
+            }
             if (last && outcome !== "passed") {
                 for (const a of last.artifacts) {
                     const image = IMAGE_KINDS.has(a.kind);

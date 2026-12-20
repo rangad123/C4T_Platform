@@ -10,8 +10,7 @@
 import { DEFAULT_FRAMEWORK_SETTINGS, FRAMEWORK_IDS, turnedOffMessage, type EffectiveSettings, type FrameworkId } from "./settings.js";
 import type { ExecutionBatch, ExecutionEnv, ExecutionOptions, ScriptExecutor, ScriptRun } from "./types.js";
 import { getAdapter } from "./registry.js";
-
-const refusal = (testId: string, message: string): ScriptRun => ({ testId, status: "error", durationMs: 0, error: message, failedStepIndex: -1, steps: [], artifacts: [], responses: [] });
+import { infra, infrastructureRuns } from "./plugin.js";
 
 const isFramework = (id: string): id is FrameworkId => (FRAMEWORK_IDS as readonly string[]).includes(id);
 
@@ -27,6 +26,9 @@ class SettingsExecutor implements ScriptExecutor {
     get remote(): boolean | undefined {
         return this.inner.remote;
     }
+    get keepsLanes(): boolean | undefined {
+        return this.inner.keepsLanes;
+    }
 
     async execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
         const runtime = (() => {
@@ -40,7 +42,7 @@ class SettingsExecutor implements ScriptExecutor {
         if (runtime === "playwright") return this.playwright(adapterId, batch, env, opts);
         if (!isFramework(adapterId)) return this.inner.execute(adapterId, batch, env, opts);
         const off = this.eff.enabled[adapterId] ? undefined : turnedOffMessage(adapterId);
-        if (off) return batch.scripts.map((s) => refusal(s.testId, off));
+        if (off) return infrastructureRuns(batch.scripts, off);
         return this.inner.execute(adapterId, batch, this.envFor(adapterId, env), this.optsFor(adapterId, opts));
     }
 
@@ -113,7 +115,7 @@ class SettingsExecutor implements ScriptExecutor {
         // One group, or two with the same effect: one call, exactly as before.
         const plans = [...groups.entries()].map(([id, indexes]) => ({ id, indexes, opts: this.optsFor(id, opts), env: this.envFor(id, env), off: this.eff.enabled[id] ? undefined : turnedOffMessage(id) }));
         const live = plans.filter((p) => !p.off);
-        for (const p of plans) if (p.off) for (const i of p.indexes) out[i] = refusal(batch.scripts[i]!.testId, p.off);
+        for (const p of plans) if (p.off) for (const i of p.indexes) out[i] = infra(batch.scripts[i]!.testId, p.off);
         const sameEffect = live.length > 1 && live.every((p) => p.opts.testTimeoutMs === live[0]!.opts.testTimeoutMs && p.opts.workers === live[0]!.opts.workers && p.env.run.headless === live[0]!.env.run.headless);
         if (live.length === 0) return out;
         if (live.length === 1 || sameEffect) {

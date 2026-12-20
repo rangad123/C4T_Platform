@@ -8,7 +8,7 @@
  * What the application did is never an expectation: this source produces no rules. A model from an older runner (pages without the
  * discovery marker) converts the same way, with one missing-context sentence saying what it could not capture.
  */
-import { urlPattern } from "../discovery/crawler.js";
+import { urlPatternOf } from "../discovery/crawler.js";
 import type { Reach } from "../identity/access.js";
 import type { AppModel as UnderstandingModel, FormFieldModel, PageModel } from "../understanding/app-model.js";
 import { ModelFragmentSchema, type ModelFragment } from "./fragment.js";
@@ -32,13 +32,6 @@ export interface ExplorationSource {
 
 const cut = (s: unknown, n: number) => String(s ?? "").slice(0, n);
 const seg = (s: string) => s.replace(/~/g, "~0").replace(/\//g, "~1");
-const patternOf = (path: string) => {
-    try {
-        return urlPattern(new URL(path, "http://app.invalid").toString());
-    } catch {
-        return path;
-    }
-};
 
 const ELEMENT_KIND: Record<string, "link" | "button" | "input" | "select" | "other"> = {
     link: "link",
@@ -149,7 +142,7 @@ export function fragmentFromExploration(src: ExplorationSource): ModelFragment {
     const m = src.model;
     const accounts = (src.reach ?? []).filter((r) => r.who !== "anonymous");
     const anonymous = src.reach?.find((r) => r.who === "anonymous");
-    const reachedBy = (pattern: string, r: Reach) => r.pages.some((p) => patternOf(p.path) === pattern);
+    const reachedBy = (pattern: string, r: Reach) => r.pages.some((p) => urlPatternOf(p.path) === pattern);
 
     // Pages: the crawl's, then any page only a test account reached. Ids are the path, so every source names a page the same way.
     const ids = new Map<string, string>();
@@ -157,7 +150,7 @@ export function fragmentFromExploration(src: ExplorationSource): ModelFragment {
     const screenOf = (path: string) => m.screenMap?.screens.find((s) => s.paths.includes(path))?.key;
     const access = (path: string) => {
         if (!src.reach?.length) return {};
-        const pattern = patternOf(path);
+        const pattern = urlPatternOf(path);
         const roles = accounts.filter((r) => reachedBy(pattern, r)).map((r) => cut(r.who, 100));
         const open = anonymous ? reachedBy(pattern, anonymous) : undefined;
         return {
@@ -166,7 +159,7 @@ export function fragmentFromExploration(src: ExplorationSource): ModelFragment {
         };
     };
     const pages: AppModel["pages"] = [];
-    const knownPattern = (path: string) => [...ids.keys()].some((x) => patternOf(x) === patternOf(path));
+    const knownPattern = (path: string) => [...ids.keys()].some((x) => urlPatternOf(x) === urlPatternOf(path));
     // Who can open a page only test accounts reached: the survey when it is given, else the accounts the exploration recorded.
     const onlyBy = (path: string, who: readonly string[]) => {
         const a = access(path);
@@ -200,14 +193,14 @@ export function fragmentFromExploration(src: ExplorationSource): ModelFragment {
     }
     for (const r of accounts)
         for (const rp of r.pages) {
-            const known = [...ids.keys()].some((path) => patternOf(path) === patternOf(rp.path));
+            const known = [...ids.keys()].some((path) => urlPatternOf(path) === urlPatternOf(rp.path));
             if (known || pages.length >= 2000) continue;
             ids.set(rp.path, `page:${cut(rp.path, 95)}`);
             pages.push({ id: pageId(rp.path), path: cut(rp.path, 500), purpose: "", elements: [], ...access(rp.path), forms: [], structures: [], interactions: [] });
         }
     const idOfPattern = (path: string) => {
-        const pattern = patternOf(path);
-        const hit = pages.find((p) => patternOf(p.path) === pattern);
+        const pattern = urlPatternOf(path);
+        const hit = pages.find((p) => urlPatternOf(p.path) === pattern);
         return hit?.id;
     };
 

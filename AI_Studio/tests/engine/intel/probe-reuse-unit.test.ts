@@ -10,7 +10,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { distillKnowledge } from "../../../src/engine/memory/distill.js";
-import { knownPagesOf, MAX_REUSES, PROBE_TTL_DAYS, ProbeReuse, sameProbes, probesOf, type KnownPages } from "../../../src/engine/memory/probe-reuse.js";
+import { clearProbes, knownPagesOf, MAX_REUSES, PROBE_TTL_DAYS, ProbeReuse, sameProbes, probesOf, type KnownPages } from "../../../src/engine/memory/probe-reuse.js";
 import { planReuse } from "../../../src/engine/memory/reuse.js";
 import type { AppModel, PageModel } from "../../../src/engine/understanding/app-model.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
@@ -88,6 +88,25 @@ describe("which known page's probes are skipped", () => {
         expect(now.reusedFrom).toEqual({ at: before.probedAt });
         expect(now.reuses).toBe(1);
         expect(r.decide(fresh(page("/new"))).kind).toBe("probe");
+    });
+
+    it("a form a tab opened is a probe result: the page as it loads still matches, reuse brings the form back, probing again starts without it", () => {
+        const security = { purpose: "other" as const, openedBy: "Security", fields: [{ type: "email", name: "recovery", required: true }] };
+        const before = page("/settings", { forms: [...page("/settings").forms, security] });
+        const r = reuseOf(knownPagesOf(model([page("/"), before]))!);
+        r.decide(fresh(page("/"))); // the first reusable page is the spot check
+        // Read again now, the Security tab is closed: no opened form, yet the page is the same.
+        const now = fresh(before, { forms: fresh(page("/settings")).forms });
+        const d = r.decide(now);
+        expect(d.kind).toBe("reuse");
+        if (d.kind !== "reuse") return;
+        r.take(now, d.known);
+        expect(now.forms.map((f) => f.openedBy ?? null)).toEqual([null, "Security"]);
+        expect(now.forms[1]!.fields[0]!.name).toBe("recovery");
+        clearProbes(now);
+        expect(now.forms.map((f) => f.openedBy ?? null)).toEqual([null]);
+        // A spot check that no longer finds the form differs.
+        expect(sameProbes(probesOf(before), probesOf(page("/settings")))).toBe(false);
     });
 
     it("a page whose structure or controls changed is probed again and counted as changed", () => {

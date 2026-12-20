@@ -151,14 +151,13 @@ type Event = { kind: string; message: string; data: Record<string, unknown> | nu
  * `objectivePursuits`: since P3-21 (6edcd9e, before rows 180-183) every exploration of a project with the "agent" testing mode (a new
  * project's default) also explores by objectives after the scenarios. A project with an analysed model (statedRule, or the rule case's
  * own) gets objectives from it: the cart workflow and R-TOTAL give 2 objectives. Data changes are off here, so the operators that submit
- * forms or change data (R-TOTAL's and the workflow's "as stated" among them; owner, 2026-11-21) are not run, and the workflow's two
- * read-only operators are the 2 pursuits; each pursuit asks the test writer once
- * (the queue is empty, so it answers "done" and no test is saved). Those 2 agent calls are the objective stage's, not the defect path's;
- * a project without a model gets no objectives and no calls. The independence check, the own-steps replay (row 180) and the finding
- * still add none.
+ * forms or change data (R-TOTAL's "as stated"; owner, 2026-11-21) are not run, nor is any operator of the workflow, whose steps submit
+ * its forms (quality round 3, workflows-2): the stage plans 0 pursuits and asks the test writer nothing. `null`: a project without a
+ * model before the run: its first run plans objectives from its own analysis (r4-bps-4), which here gives nothing to pursue (0 pursuits,
+ * no coverage rows checked). The independence check, the own-steps replay (row 180) and the finding still add none.
  */
 /** `pushedBack`: the writer's defect report was pushed back once for its missing failing check (row 234): one more agent turn. */
-async function explore(projectId: string, objectivePursuits = 0, pushedBack = 0) {
+async function explore(projectId: string, objectivePursuits: number | null = null, pushedBack = 0) {
     calls.length = toolQueue.length = 0;
     onceVisits = driftVisits = 0;
     const queued = await call("POST", `/api/projects/${projectId}/test-generation`, {
@@ -176,21 +175,21 @@ async function explore(projectId: string, objectivePursuits = 0, pushedBack = 0)
     const events = platform.repo.listEvents(queued.body.jobId) as Event[];
     // Every AI call of the job, counted: understanding, planning, the three scripted agent turns, the author's defect verdicts and the
     // objective stage's pursuits (see above) and the analysis after the exploration. The independence check and the finding add none.
-    expect(events.filter((e) => e.kind === "objectives_planned").map((e) => e.data?.pursuits)).toEqual(objectivePursuits ? [objectivePursuits] : []);
+    expect(events.filter((e) => e.kind === "objectives_planned").map((e) => e.data?.pursuits)).toEqual([objectivePursuits ?? 0]);
     // Row 186: each pursuit's test writer answered "done" without finishing, so each says the writer stopped (not that the step budget ran out).
-    expect(events.filter((e) => e.kind === "objective_not_written").map((e) => e.message.replace(/^.*?: /, ""))).toEqual(Array<string>(objectivePursuits).fill(`no test was saved (${WRITER_STOPPED}).`));
-    if (objectivePursuits) {
-        // ...and the coverage record lists the workflow as not finished for that reason, not as done, and R-TOTAL (its only operator,
-        // as stated, submits forms) as not run because the project's "Include API tests that change data" is off.
+    expect(events.filter((e) => e.kind === "objective_not_written").map((e) => e.message.replace(/^.*?: /, ""))).toEqual(Array<string>(objectivePursuits ?? 0).fill(`no test was saved (${WRITER_STOPPED}).`));
+    if (objectivePursuits !== null) {
+        // ...and the coverage record lists R-TOTAL (its only operator, as stated, submits forms) and the workflow (workflows-2) as not run
+        // because the project's "Include API tests that change data" is off.
         const cov = await call("GET", `/api/projects/${projectId}/jobs/${queued.body.jobId}/coverage`);
         expect(cov.status, JSON.stringify(cov.body)).toBe(200);
         const statuses = (cov.body.coverage.unexplored as Array<{ kind: string; status: string }>).map((u) => [u.kind, u.status]).sort();
         expect(statuses).toEqual([
             ["rule", `not run: ${SKIP_REASONS.dataOff}`],
-            ["workflow", `not finished: ${WRITER_STOPPED}`],
+            ["workflow", `not run: ${SKIP_REASONS.dataOff}`],
         ]);
     }
-    expect(calls).toEqual(["object:analysis", "object:planning", "agent", "agent", "agent", ...Array<string>(pushedBack).fill("agent"), "text:review", "text:review", "text:review", ...Array<string>(objectivePursuits).fill("agent"), "object:analysis"]);
+    expect(calls).toEqual(["object:analysis", "object:planning", "agent", "agent", "agent", ...Array<string>(pushedBack).fill("agent"), "text:review", "text:review", "text:review", ...Array<string>(objectivePursuits ?? 0).fill("agent"), "object:analysis"]);
     return { status: job!.status, test: tests[0]!, events };
 }
 
@@ -212,8 +211,8 @@ async function statedRule(projectId: string): Promise<string> {
 const TIED = "The total is $25.00 (source: R-TOTAL)";
 const tiedScenario = (startPath: string) => ({ ...cartScenario(startPath), expectedResults: ["The cart page is shown", TIED] });
 
-/** The objective stage's pursuits for a project with the cart workflow and R-TOTAL (see explore). */
-const OBJECTIVE_PURSUITS = 2;
+/** The objective stage's pursuits for a project with the cart workflow and R-TOTAL, data changes off (see explore). */
+const OBJECTIVE_PURSUITS = 0;
 const metaOf = (t: { generationMeta: unknown }) => t.generationMeta as Record<string, unknown>;
 const defectEvent = (events: Event[]) => {
     const found = events.filter((e) => e.kind === "possible_defect");

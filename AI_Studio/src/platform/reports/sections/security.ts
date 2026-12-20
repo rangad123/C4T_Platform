@@ -6,6 +6,7 @@
  */
 import { isStateful, type SecurityArea, type SecurityCheckItem, type SecurityFindingItem, type SecurityOutcome, type Severity } from "../../agent-outcomes/security.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
+import { SEVERITIES } from "../../../engine/validation/severity.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { addressIn, cited, clip, counted, firstLine, ids, listed } from "./util.js";
@@ -21,7 +22,6 @@ const AREA_WORDS: Record<SecurityArea, string> = { access: "access control", hea
 const surfaces = (c: Pick<SecurityCheckItem, "requested" | "title"> | undefined) => (c?.requested.length ? c.requested : [addressIn(c?.title ?? "")].filter((x): x is string => Boolean(x)));
 /** Problems that depend on the data and accounts: verified by replay, never counted from the message alone. */
 const stateful = (c: Pick<SecurityCheckItem, "area">) => isStateful(c.area);
-const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
 const RULE_FACT = "Rule-based fact";
 const rank = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
 
@@ -141,7 +141,7 @@ function checkFinding(c: SecurityCheckItem, ev: EvidenceIndex): ReportFinding {
         claims: stateful(c) ? cited("observation", firstLine(c.reason, 400) || c.title, refs) : parts.flatMap((x, n) => cited("fact", `[${x.severity}] ${x.what}`, ids(problemRef(ev, c, n, x.what), checkRef(ev, c)))),
         recommendation: fixes.length ? claim("recommendation", fixes.join(" "), refs, "rules", "the fix the check states") : null,
         reproduction: null,
-        steps: c.requested.map((r) => `Request ${r} and read the answer's headers and status.`),
+        steps: c.requested.length || !c.steps ? c.requested.map((r) => `Request ${r} and read the answer's headers and status.`) : c.steps,
         evidence: refs,
         testId: c.testId,
         ...(c.finding ? { findingId: c.finding.id } : {}),

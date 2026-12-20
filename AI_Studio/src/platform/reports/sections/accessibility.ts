@@ -103,6 +103,7 @@ function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][
         confidenceBasis: "An automated axe rule result (rule-based, not AI judgement): a fact, so it needs no replay",
         verified: false,
         ruleBased: true,
+        ...(rule.belowLevel ? { toConsider: true } : {}),
         stateLabel: null,
         affected: [...new Set(paths)],
         claims: hits.flatMap(({ p, i }) => cited("fact", `${p.path}: ${counted(i.elements, "element")}, first ${i.where}.`, ids(ruleRef(ev, p, i)))),
@@ -142,5 +143,6 @@ export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = 
         critical: o.rules.filter((r) => r.severity === "critical").length,
         serious: o.rules.filter((r) => r.severity === "serious").length,
     }),
-    verdict: (o) => (!o.runs ? "not-run" : o.counts.issues ? "problems-found" : !o.pages.length || o.counts.notChecked ? "incomplete" : "no-problems-found"),
+    // Only issues at the impact that fails the audit are problems; the ones below it are to consider.
+    verdict: (o) => (!o.runs ? "not-run" : o.rules.some((r) => !r.belowLevel) ? "problems-found" : !o.pages.length || o.counts.notChecked ? "incomplete" : "no-problems-found"),
 };

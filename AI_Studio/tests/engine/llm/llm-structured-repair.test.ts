@@ -2,12 +2,14 @@
  * Task R, R1: `structured()` with a scripted model (no network, no real provider): an almost-valid answer is used without a re-ask when
  * the same schema passes; a cut-off answer is re-asked for a shorter one; what happened is counted per client and per call (R-f).
  */
+import os from "node:os";
 import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { LlmCallError } from "../../../src/engine/llm/errors.js";
 import { JobMeter, type MeterBackend } from "../../../src/engine/llm/metered.js";
-import { llmClientFromModel } from "../../../src/engine/llm/provider.js";
+import { loadConfig } from "../../../src/config.js";
+import { createLlmClient, llmClientFromModel } from "../../../src/engine/llm/provider.js";
 import { ResilientModel, type ModelV3 } from "../../../src/engine/llm/resilience.js";
 
 const fast = { baseDelayMs: 1, maxDelayMs: 2, attemptTimeoutMs: 2000, deadlineMs: 10_000, breakerFailures: 3, breakerCooldownMs: 60_000 };
@@ -152,5 +154,33 @@ describe("a bad answer is told to the job with how it ended (R-f)", () => {
         expect(String(bad[0]!.data!.head)).toHaveLength(200);
         expect(String(bad[0]!.data!.head)).not.toContain(secret);
         expect(bad[1]!.data).toMatchObject({ finishReason: "stop", length: 14, head: "still not JSON" });
+    });
+});
+
+describe("a JSON answer written as plain text on Anthropic's API (bench-seeded-3)", () => {
+    it("is read from the answer's own body and used, with no second call", async () => {
+        let calls = 0;
+        // Answers as MiniMax does on the Anthropic-compatible route: the JSON as a text block, not through the JSON tool the SDK asked for.
+        const body = { id: "msg_1", type: "message", role: "assistant", model: "MiniMax-M2.7-highspeed", content: [{ type: "thinking", thinking: "plan", signature: "s" }, { type: "text", text: JSON.stringify(good) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 5, output_tokens: 9 } };
+        const fetch = (async () => (calls++, new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }))) as typeof globalThis.fetch;
+        const cfg = loadConfig({ DATA_DIR: os.tmpdir(), LLM_PROVIDER: "anthropic", LLM_MODEL: "MiniMax-M2.7-highspeed", LLM_API_KEY: "fake-key", ANTHROPIC_BASE_URL: "http://127.0.0.1:9/anthropic/v1" });
+        const c = createLlmClient(cfg, { fallbacks: [], fetch, resilience: { policy: fast } });
+        expect(await c.object({ system: "s", prompt: "p", schema })).toEqual(good);
+        expect(calls).toBe(1);
+        // Still judged by the same schema: an answer it refuses is asked for again.
+        body.content = [{ type: "text", text: JSON.stringify({ items: [{ id: "x" }] }) } as never];
+        await expect(c.object({ system: "s", prompt: "p", schema })).rejects.toThrow(LlmCallError);
+        expect(calls).toBe(3);
+    });
+});
+
+describe("dropped items are items (bench-seeded-5)", () => {
+    it("fragments that have none of an item's fields are not counted as dropped", async () => {
+        const dropped: number[] = [];
+        const c = client([reply(JSON.stringify({ items: [{ id: 1, name: "a" }, { item: { id: 9 } }, {}, { id: 2, name: "b" }, { item: { steps: [] } }] })), reply(JSON.stringify({ items: [{ id: 1, name: "a" }, { name: "half" }, {}] }))]);
+        expect((await c.object({ system: "s", prompt: "p", schema, items: { key: "items", onDropped: (n) => dropped.push(n) } })).items.map((i) => i.id)).toEqual([1, 2]);
+        // One item that was an item (it has a name) but not a valid one is counted; the empty fragment beside it is not.
+        expect((await c.object({ system: "s", prompt: "p", schema, items: { key: "items", onDropped: (n) => dropped.push(n) } })).items.map((i) => i.id)).toEqual([1]);
+        expect(dropped).toEqual([1]);
     });
 });

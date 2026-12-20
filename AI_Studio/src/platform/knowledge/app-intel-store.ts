@@ -96,6 +96,7 @@ CREATE TABLE app_workflow_decisions (
 `;
 
 export const WORKFLOW_CHANGED = "This workflow changed since you read it. Read it again, then confirm or reject it.";
+export const RULE_CHANGED = "This rule changed since you read it. Read it again, then confirm or reject it.";
 
 type Workflow = AppModel["workflows"][number];
 /** A person's decision about a workflow, as the API shows it. */
@@ -704,7 +705,7 @@ export class AppIntelStore {
         return this.sql.tx(async (t) => {
             const row = await t.get<RuleRow>("SELECT * FROM app_rules WHERE project_id = ? AND id = ?", projectId, id);
             if (!row) return undefined;
-            if (fingerprint && toRule(row).fingerprint !== fingerprint) throw new HttpError(409, "This rule changed since you read it. Read it again, then confirm or reject it.");
+            if (fingerprint && toRule(row).fingerprint !== fingerprint) throw new HttpError(409, RULE_CHANGED);
             const at = this.now();
             const decided = status === "unverified" ? [null, null] : [personId, at];
             // Undone: no decision holds the old wording any more, so the newest wording becomes the rule's.

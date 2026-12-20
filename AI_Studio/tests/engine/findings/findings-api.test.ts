@@ -11,11 +11,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
-import { findingFingerprint, type CandidateFindingInput } from "../../../src/engine/explore/finding.js";
+import { CandidateFindingSchema, findingFingerprint, type CandidateFindingInput } from "../../../src/engine/explore/finding.js";
 import { accessControlOf } from "../../../src/platform/auth/access.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
-import { fromExecution, SECURITY_STATE } from "../../../src/platform/findings/adapters.js";
+import { attemptOf, executionFinding, fromCandidate, SECURITY_STATE, type TestOf } from "../../../src/platform/findings/adapters.js";
 import { classify } from "../../../src/engine/findings/classify.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
@@ -208,6 +208,35 @@ describe("POST /api/projects/:id/findings/:fid/transition", () => {
     });
 });
 
+describe("a fixed rule's finding (owner decision 46)", () => {
+    /** A failed axe audit stored as its run left it: an execution finding whose first line is the audit's failure (a fact, never replayed). */
+    async function axeFinding(): Promise<string> {
+        const spec = TestSpecSchema.parse({ testId: "WEB-311", title: "Home has no serious+ accessibility violations (/)", kind: "web", type: "accessibility", steps: [{ action: "navigate", url: "/" }, { action: "assert", check: "a11y", expected: "serious" }] });
+        const suiteId = platform.repo.getOrCreateSuite(A.projectId, "Web", "web");
+        const testId = platform.repo.insertTest({ projectId: A.projectId, suiteId, jobId: null, spec, framework: "playwright", validationStatus: "NEEDS_REVIEW" });
+        const error = "Accessibility audit failed: 1 rule violated (impact ≥ serious)\n- [serious] color-contrast: Elements must meet minimum color contrast ratio thresholds (2 elements: a.nav)";
+        const run = { testId, status: "failed", durationMs: 5, failedStepIndex: 1, steps: [{ index: 1, title: "2", status: "failed", error }], artifacts: [], responses: [], error } as unknown as ScriptRun;
+        return (await store.upsert({ projectId: A.projectId, testId, finding: executionFinding({ id: testId, title: spec.title, spec }, run) })).finding.id;
+    }
+    const reviewOf = async (id: string) => (await call("GET", `/api/projects/${A.projectId}/candidate-findings`)).body.findings.find((f: any) => f.id === id).review;
+
+    it("is high confidence, needs no replay, and a person may confirm it at once", async () => {
+        const id = await axeFinding();
+        expect(await reviewOf(id)).toMatchObject({ confidence: "high", fact: true, personMay: { confirm: true, notABug: true } });
+        const c = await move(A, id, { action: "confirm" });
+        expect(c.status).toBe(200);
+        expect(c.body.finding.state).toBe("confirmed");
+    });
+
+    it("leaves an AI-judged candidate as it was: its own confidence, no Confirm before its verification", async () => {
+        const id = await add(A, "ai judged");
+        const rv = await reviewOf(id);
+        expect(rv.fact).toBeUndefined();
+        expect(rv.personMay.confirm).toBe(false);
+        expect((await move(A, id, { action: "confirm" })).status).toBe(409);
+    });
+});
+
 describe("the execution and layer adapter", () => {
     const spec = TestSpecSchema.parse({
         testId: "API-001",
@@ -223,29 +252,36 @@ describe("the execution and layer adapter", () => {
     });
     const run = (o: Partial<ScriptRun>): ScriptRun => ({ testId: "t1", status: "failed", durationMs: 10, failedStepIndex: 1, steps: [{ index: 1, title: "status", status: "failed", error: "Error: expect(received).toBe(expected) // 500" }], artifacts: [], responses: [{ method: "GET", path: "/api/orders/7", status: 500 }], ...o });
     const test = { id: "t1", title: "Order total", spec };
+    // The production path: the first failed run is stored (executionFinding), its replays recorded as attempts (attemptOf), read back (fromCandidate).
+    const fromRuns = (t: TestOf, runs: ScriptRun[]) => {
+        const finding = CandidateFindingSchema.parse(executionFinding(t, runs[0]!));
+        const record = { id: "x", projectId: "p1", testId: t.id, state: "detected", firstSeenAt: "2026-11-21T10:00:00.000Z", fingerprint: finding.fingerprint, finding, attempts: runs.map((r) => attemptOf(r, t.spec)) };
+        return fromCandidate(record as never, t);
+    };
 
     it("reads a failed run as an execution finding, sourced by its failing check, and a Phase 4 test as a layer finding", () => {
-        const v = fromExecution({ id: "x1", projectId: "p1", test, runs: [run({}), run({}), run({})], detectedAt: "2026-11-21T10:00:00.000Z" });
-        expect(v).toMatchObject({ source: { kind: "execution", id: "t1" }, state: "detected", expected: { source: null, stated: "inferred" }, observed: "Error: expect(received).toBe(expected) // 500", origin: "openapi", priority: "high", requirements: ["R-12"] });
+        const v = fromRuns(test, [run({}), run({}), run({})]);
+        expect(v).toMatchObject({ source: { kind: "execution", id: "x" }, testId: "t1", state: "detected", expected: { source: null, stated: "inferred" }, observed: "Error: expect(received).toBe(expected) // 500", origin: "openapi", priority: "high", requirements: ["R-12"] });
         expect(v.attempts[0]).toMatchObject({ outcome: "failed", failedStep: 2, check: "status", value: "200", requests: [{ method: "GET", path: "/api/orders/7", status: 500, own: true }] });
         // Only the planner's written expectation: reproduced, but not an application defect by the rules.
         expect(classify(v).class).toBe("incorrect_expectation");
         const web = TestSpecSchema.parse({ testId: "WEB-002", title: "Total", kind: "web", steps: [{ action: "navigate", url: "/cart" }, { action: "assert", check: "exactText", locator: { by: "testId", value: "total" }, expected: "$30.00", source: "R-4" }] });
         const wrong = run({ responses: [], steps: [{ index: 1, title: "Total", status: "failed", error: "Error: expect(locator).toHaveText(expected) failed" }] });
-        const sourced = fromExecution({ id: "x4", projectId: "p1", test: { id: "t4", title: "Total", spec: web }, runs: [wrong, wrong, wrong], detectedAt: "2026-11-21T10:00:00.000Z" });
+        const sourced = fromRuns({ id: "t4", title: "Total", spec: web }, [wrong, wrong, wrong]);
         expect(sourced.expected).toMatchObject({ source: "R-4", stated: "explicit" });
         expect(sourced.attempts[0]).toMatchObject({ check: "exactText", target: "total", value: "$30.00" });
         expect(classify(sourced).class).toBe("app_defect");
-        const layer = fromExecution({ id: "x2", projectId: "p1", test: { ...test, meta: { layer: "api" } }, runs: [run({})], detectedAt: "2026-11-21T10:00:00.000Z" });
+        const layer = fromRuns({ ...test, meta: { layer: "api" } }, [run({})]);
         expect(layer).toMatchObject({ source: { kind: "layer" }, layer: "api" });
     });
 
     it("marks a run that could not find its element as the test's own step", () => {
         const web = TestSpecSchema.parse({ testId: "WEB-001", title: "Save", kind: "web", steps: [{ action: "navigate", url: "/" }, { action: "click", locator: { by: "role", role: "button", value: "Save" } }] });
         const stuck = run({ failedStepIndex: 1, responses: [], steps: [{ index: 1, title: "Click Save", status: "failed", error: "TimeoutError: locator.click: Timeout 10000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Save' })" }] });
-        const v = fromExecution({ id: "x3", projectId: "p1", test: { id: "t2", title: "Save", spec: web }, runs: [stuck, stuck, stuck], detectedAt: "2026-11-21T10:00:00.000Z" });
+        const v = fromRuns({ id: "t2", title: "Save", spec: web }, [stuck, stuck, stuck]);
         expect(v.attempts[0]!.stepFault).toMatch(/The test needs fixing/);
-        expect(v.expected.stated).toBe("none");
+        // No written expected result: the stored expectation is the test's title (adapters.ts expectationOf).
+        expect(v.expected).toMatchObject({ text: "Save", source: null, stated: "inferred" });
         expect(classify(v).class).toBe("automation");
     });
 });

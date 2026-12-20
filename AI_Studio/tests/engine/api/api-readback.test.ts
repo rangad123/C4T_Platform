@@ -3,6 +3,7 @@
  * and run as the validator runs them, signed in as the project's account (C1), from a dirty start (leftover cart lines, SAVE10 and an
  * extra order for alice). Clean, both are green; BS-06 alone (the profile is not stored, req 7.3) turns the profile chain red on a
  * read-back check, and BS-12 alone (the newest order is missing from the list, req 6.3) turns the order chain red on the list check.
+ * BS-07 alone (the cart is kept after an order, req 5.8; the document says the order "empties the cart") turns it red on the cart read.
  */
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
@@ -72,6 +73,12 @@ describe("C9 read-back chains on bench-shop", () => {
 
     it("BS-12 alone: the list check is red (the newest order is missing); the profile chain stays green", async () => {
         const r = await runOn("BS-12");
+        expect(r.orders).toMatch(/^red at relation: /);
+        expect(r.profile).toBe("green");
+    }, 240_000);
+
+    it("BS-07 alone: the cart read after the order is red (the cart is kept); the profile chain stays green", async () => {
+        const r = await runOn("BS-07");
         expect(r.orders).toMatch(/^red at relation: /);
         expect(r.profile).toBe("green");
     }, 240_000);

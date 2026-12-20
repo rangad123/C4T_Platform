@@ -78,10 +78,11 @@ export function registerProjectKnowledgeRoutes(ctx: RouteCtx): void {
         const counts = await store.counts(id);
         const all = await store.pageList(id);
         const since = new Date(Date.now() - WINDOW_DAYS * 86_400_000);
-        const jobs = repo.listJobs(id);
+        // Only the window's runs: a project's whole history is read in 0.4–0.7 s on SQLite, which blocks the server.
+        const jobs = repo.listJobs(id, { since: since.toISOString() });
         const jobById = new Map(jobs.map((j) => [j.id, j]));
         const agentLabel = (jobId: string | null | undefined) => {
-            const j = jobId ? jobById.get(jobId) : undefined;
+            const j = jobId ? (jobById.get(jobId) ?? repo.getJob(jobId)) : undefined;
             const a = j ? agentOfJob(j) : undefined;
             return { agentId: a ?? null, agentName: a ? agentById(a)!.name : null };
         };
@@ -89,26 +90,39 @@ export function registerProjectKnowledgeRoutes(ctx: RouteCtx): void {
         const byJob = reuseEventsByJob(repo.db, { projectId: id, since: since.toISOString() }, KINDS);
 
         // Newest first (listJobs order); a job is in the window when it was created in it.
-        const recent = jobs.filter((j) => j.createdAt >= since.toISOString());
         const activity = [];
-        for (const j of recent) {
+        for (const j of jobs) {
             if (activity.length >= MAX_ACTIVITY) break;
             const line = reuseLineOf(byJob.get(j.id) ?? []);
             if (line) activity.push({ at: j.finishedAt ?? j.startedAt ?? j.createdAt, jobId: j.id, ...agentLabel(j.id), line });
         }
-        const byAgent = [];
-        const seen = new Set<string>();
+        // Each agent's newest finished run: one LIMIT 1 read per agent for the runs that name it; a run that names none (an older or a
+        // code project's run, agentOfJob) counts from the window's runs.
+        // shortcut: such an unnamed run older than WINDOW_DAYS is left out; read them too if older code-project runs should show here.
+        const finished = `status IN (${TERMINAL_STATES.map(() => "?").join(",")})`;
+        const newest = new Map<AgentId, JobRow>();
         for (const j of jobs) {
-            if (!TERMINAL_STATES.includes(j.status)) continue;
-            const a = agentOfJob(j);
-            if (!a || seen.has(a)) continue;
-            seen.add(a);
-            byAgent.push({ agentId: a, agentName: agentById(a)!.name, jobId: j.id, at: j.finishedAt ?? j.createdAt, line: reuseLineOf(byJob.get(j.id) ?? []) ?? "Nothing was reused on this run." });
+            const a = TERMINAL_STATES.includes(j.status) ? agentOfJob(j) : undefined;
+            if (a && !newest.has(a)) newest.set(a, j);
         }
+        for (const a of AGENT_IDS) {
+            const r = repo.db.get<{ id: string }>(
+                `SELECT id FROM generation_jobs WHERE project_id = ? AND ${repo.db.dialect.jsonText("options_json", "agentId")} = ? AND ${finished} ORDER BY created_at DESC, ${repo.db.dialect.insertionOrder()} DESC LIMIT 1`,
+                id,
+                a,
+                ...TERMINAL_STATES,
+            );
+            const j = r && (jobById.get(r.id) ?? repo.getJob(r.id));
+            const had = newest.get(a);
+            if (j && (!had || j.createdAt > had.createdAt)) newest.set(a, j);
+        }
+        const byAgent = [...newest]
+            .sort(([, x], [, y]) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0))
+            .map(([a, j]) => ({ agentId: a, agentName: agentById(a)!.name, jobId: j.id, at: j.finishedAt ?? j.createdAt, line: reuseLineOf(byJob.get(j.id) ?? []) ?? "Nothing was reused on this run." }));
         const duplicatesPrevented = [...byJob.values()].reduce((n, es) => n + es.filter((e) => e.kind === "discovery_wait").length, 0);
 
         const memory = latestMemory(repo.db, id);
-        const updatedBy = counts.updatedByJob && jobById.has(counts.updatedByJob) ? { ...agentLabel(counts.updatedByJob), jobId: counts.updatedByJob } : null;
+        const updatedBy = counts.updatedByJob && (jobById.has(counts.updatedByJob) || repo.getJob(counts.updatedByJob)) ? { ...agentLabel(counts.updatedByJob), jobId: counts.updatedByJob } : null;
         const answer: Record<string, unknown> = {
             status: knowledgeStatusOf(counts),
             summary: {

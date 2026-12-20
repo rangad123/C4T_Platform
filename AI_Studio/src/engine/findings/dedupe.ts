@@ -149,13 +149,3 @@ export function dedupe(
     }
     return groups;
 }
-
-/** A person's split: the pairs between the members who leave and those who stay, to pass to `dedupe` from then on. */
-export function splitPairs(group: FindingGroup, leaving: readonly string[]): Array<[string, string]> {
-    const strangers = leaving.filter((l) => !group.memberIds.includes(l));
-    if (strangers.length) throw new Error(`Not in this group: ${strangers.join(", ")}.`);
-    const out = new Set(leaving);
-    if (out.size === 0 || out.size === group.memberIds.length) throw new Error("A split leaves some members in the group and moves others out.");
-    const stay = group.memberIds.filter((m) => !out.has(m));
-    return stay.flatMap((s) => group.memberIds.filter((m) => out.has(m)).map((l) => [s, l] as [string, string]));
-}

@@ -22,7 +22,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Db, Row } from "../../platform/db/db.js";
-import { SCANNER_IDS, type ScannerId } from "./contract.js";
+import { SCAN_INTENSITIES, SCANNER_IDS, type ScannerId } from "./contract.js";
 import type { ScanApproval, ScannerCoverage, ScanIntensity } from "./contract.js";
 import { MAX_PER_SOURCE, mergeRequestLogs, totalsOfEntries, type StoredRequestLog } from "../egress/request-log.js";
 import type { EgressCounts, EgressEntry } from "../egress/guard.js";
@@ -31,7 +31,6 @@ import { redactText } from "../../shared/redact-text.js";
 /** How one tool's run ended. Deliberately not the assessment's states: a run is a step inside an assessment. */
 export const SCAN_RUN_STATES = ["QUEUED", "RUNNING", "COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED", "SKIPPED", "UNAVAILABLE"] as const;
 export type ScanRunState = (typeof SCAN_RUN_STATES)[number];
-export const FINISHED_RUN_STATES: readonly ScanRunState[] = ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED", "SKIPPED", "UNAVAILABLE"];
 
 export const SCANNER_MIGRATION = `
 CREATE TABLE IF NOT EXISTS security_scan_runs (
@@ -111,7 +110,7 @@ const json = <T>(raw: unknown, fallback: T): T => {
 };
 
 const isScanner = (v: string): v is ScannerId => (SCANNER_IDS as readonly string[]).includes(v);
-const isProfile = (v: string): v is ScanIntensity => (["passive", "conservative-active", "advanced"] as string[]).includes(v);
+const isProfile = (v: string): v is ScanIntensity => (SCAN_INTENSITIES as readonly string[]).includes(v);
 const isState = (v: string): v is ScanRunState => (SCAN_RUN_STATES as readonly string[]).includes(v);
 
 const rowOf = (r: Row): ScanRun => ({

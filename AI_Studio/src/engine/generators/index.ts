@@ -10,14 +10,8 @@ import type { Framework, RenderContext, RenderedScript, ScriptGenerator } from "
 
 export type { Framework, RenderContext, RenderedScript, ScriptGenerator } from "./types.js";
 
-const registry = new Map<Framework, ScriptGenerator>();
-
-/** Register a generator. Add new frameworks here (see docs: "Adding another testing framework"). */
-export function registerGenerator(g: ScriptGenerator): void {
-    registry.set(g.framework, g);
-}
-
-[playwrightGenerator, apiGenerator, taqwrightGenerator, windowsGenerator, iosGenerator].forEach(registerGenerator);
+/** Add new frameworks here (see docs: "Adding another testing framework"). */
+const registry = new Map<Framework, ScriptGenerator>([playwrightGenerator, apiGenerator, taqwrightGenerator, windowsGenerator, iosGenerator].map((g) => [g.framework, g]));
 
 export function getGenerator(framework: Framework): ScriptGenerator {
     const g = registry.get(framework);
@@ -29,7 +23,6 @@ export function listGenerators(): ScriptGenerator[] {
     return [...registry.values()];
 }
 
-/** The default (executable) framework for a spec kind. */
 export function defaultFramework(kind: TestSpec["kind"]): Framework {
     return kind === "web" ? "playwright" : kind === "api" ? "playwright-api" : kind === "desktop" ? "windows-uia" : "taqwright";
 }

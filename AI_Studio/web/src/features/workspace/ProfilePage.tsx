@@ -148,8 +148,8 @@ function PreferencesCard() {
                             </span>
                         </label>
                     </fieldset>
-                    {/* Round 37: the Projects page is always the list (with pages); the readiness view is on the Dashboard. The stored
-                        `projectsView` preference is kept for older clients but no longer offered. */}
+                    {/* The Projects page is always the list (with pages); the readiness view is on the Dashboard. The stored
+                        `projectsView` preference is kept for older clients but not offered here. */}
                     {note && <Callout tone={note.tone}>{note.text}</Callout>}
                     {saved ? (
                         <div>

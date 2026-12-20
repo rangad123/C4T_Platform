@@ -1,6 +1,6 @@
 # Phone test runs on the right device
 
-Round 24. What changed for a tester: phone tests run on the phone the AI explored on, open the app the way the phone itself says to open it, and a
+Phone tests run on the phone the AI explored on, open the app the way the phone itself says to open it, and a
 problem of the phone is reported as the phone's problem, not as a failing test of the app.
 
 ## Which device a run uses
@@ -71,7 +71,8 @@ repair. A crash of the app found in the phone's log during the run still wins (i
 
 Every generated test watches for system dialogs between its own commands (every 1.5 s):
 
-- a permission question still showing after the test had its chance (its own permission step answers first) is answered "Allow";
+- a permission question still showing after the test had its chance (its own permission step answers first) is answered as the exploration answered
+  it: "Don't allow", and "Allow" when the app asks the same question again straight away or the dialog has no "Don't allow" button;
 - "isn't responding": Wait once; if it comes back, it is closed;
 - a crash dialog is closed;
 - neither dialog fails the test by itself: Android does not say which app it belongs to (it can be System UI or Play services). A crash or freeze of the
@@ -82,7 +83,9 @@ Every generated test watches for system dialogs between its own commands (every 
 
 - Verified only with the fake adb, recorded phone answers and real Taqwright against a scripted Appium server; the owner's OnePlus has not been used
   by the builder. The integrator verifies on the real phone.
-- The permission answer is always "Allow" (there is no project setting for "Don't allow" yet; `MOBILE_PERMISSION_ANSWER=deny` exists in the script).
+- There is no project setting for the permission answer. A script run elsewhere with `MOBILE_PERMISSION_ANSWER=allow` always allows. A stored script
+  whose watcher reads only `MOBILE_PERMISSION_ANSWER` answers every question "Don't allow" in a platform run, which sets it to `deny`. A permission the app was given when it insisted stays given on the phone afterwards, as after
+  exploring.
 - The resolved screen is kept with the project only for runs on the platform's own computer; a runner resolves it again on every run.
 - Exploration itself still opens the first ready device (or the device the session names); the choice above applies to runs.
 - Old runners ignore the device choice fields and start their emulator as before.

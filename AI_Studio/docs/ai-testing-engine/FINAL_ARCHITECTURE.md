@@ -51,7 +51,7 @@ Design rules kept throughout:
 - No new services, queues or agent frameworks. New job modes, runner modes and stores with their own migrations.
 - Deterministic checks first; the AI model for judgement on unstructured input. A verdict comes from a check that ran.
 - Every expectation has a source. What the application does today is never taken as proof of what it should do.
-- Measured by a seeded-defect benchmark. Detection numbers are kept apart from test-quality scores.
+- Measured by a seeded-defect benchmark.
 
 ## Parts and where they live
 
@@ -78,7 +78,6 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | Seeded-defect apps, one switch per bug, a checker per bug | Tested | 31 bugs with checkers; used by all 50 ladder trials and the 10 re-check trials |
 | Benchmark runner, metrics, spend estimate and limits | Tested | 50/50 ladder and 10/10 re-check trials completed; runs stop at the spend limit |
 | Every result records model, prompts and engine build | Tested | model and a build fingerprint in every trial |
-| Test-quality score (kept apart from detection) | Implemented | not wired into generation, by design |
 | Baseline of the original pipeline | Verified in benchmark | 0 [0–0] of 12 / 0 [0–1] of 8 |
 
 ### Application understanding (Phase 2)
@@ -98,7 +97,7 @@ the capability, otherwise the ladder on `3cf5bd04`.
 
 | Capability | Status | Evidence |
 |---|---|---|
-| Objectives for every stated rule and workflow | Partial | rules 100%; inferred workflows get no objective in a live run, by decision (the earlier 88.9% / 65–67.5% workflow figures were from an offline scorer) |
+| Objectives for every stated rule and workflow | Partial | rules 100%; a workflow no source states gets an explore-only objective with its pages only (never its guessed name, steps or outcome); a workflow from an API document gets no objective, as it runs as an API test (the earlier 88.9% / 65–67.5% workflow figures were from an offline scorer) |
 | A pursuit signs in as the account that reaches its pages | Tested | offline re-judge, not yet measured in a paid run: 16 pursuits on the notes app's People page now start signed in as admin |
 | Bounded loop that stops for a reason | Partial | re-check: stop reason 10/10; shop 0/5, notes 5/5 over the token budget by 0.03–0.29%. Later the loop keeps the largest call so far in reserve (unit tests; not yet measured in a paid run) |
 | Finding capture | Verified in benchmark | re-check 88.2% / 92.9% (target ≥ 80%) |
@@ -159,7 +158,7 @@ the capability, otherwise the ladder on `3cf5bd04`.
 | A deploy run of a pull request's head reports back | Tested | the run posts its result as a check on that pull request; tests green |
 | AI calls per pull request | Verified in benchmark | 0 |
 | A real pull request | Partial | recommends a full run, for valid reasons (failing and unmapped tests); offline replay would focus 72 of 261 tests |
-| A deploy token runs a chosen agent (AI agent projects) | Tested | the token names its agent; the pipeline call starts that agent's run; a focused run is refused; a pull request offers "Run the agent". An old token with no agent says how to make a new one. Tests green |
+| A deploy token runs a chosen agent (AI agent projects) | Tested | the token names its agent; the pipeline call starts that agent's run; a focused run is refused; a deploy while the project is busy waits in the queue, and a newer deploy replaces the one still waiting; a pull request offers "Run the agent". An old token with no agent says how to make a new one. Tests green |
 | GitHub App installation, GitLab and Bitbucket | Not implemented | out of scope; fine-grained token only |
 
 ### Evaluation and readiness (Phase 7)

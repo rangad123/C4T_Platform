@@ -71,7 +71,7 @@ describe("check the fix", () => {
         const s = await confirmedFinding("Short runner shop");
         const asked: Array<{ attempts?: number }> = [];
         const execute: VerifyDeps["execute"] = async (_a, _b, _e, opts) => (asked.push(opts), [run("pass", "Attempt 1 of 3: the test never signs in")]);
-        const out = await checkFix(platform, s.job, { execute });
+        await checkFix(platform, s.job, { execute });
         const state = (await store.get(s.projectId, s.findingId))!.state;
         expect(state).not.toBe("fixed");
     });
@@ -86,7 +86,7 @@ describe("check the fix", () => {
             check,
         ]);
         const execute: VerifyDeps["execute"] = async () => [1, 2, 3].map((i) => run("pass", `Attempt ${i} of 3: the test runs as given`));
-        const out = await checkFix(platform, s.job, { execute });
+        await checkFix(platform, s.job, { execute });
         const state = (await store.get(s.projectId, s.findingId))!.state;
         expect(state).not.toBe("fixed");
     });

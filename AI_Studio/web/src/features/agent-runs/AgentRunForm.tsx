@@ -20,7 +20,7 @@ export function AgentRunForm({ projectId, list, seesUsage, onStarted }: { projec
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [refusal, setRefusal] = useState<unknown>(null);
-    // Runners mode (round 52): the run works in a browser on the person's runner, so it needs one that is set up, online and new enough.
+    // Runners mode: the run works in a browser on the person's runner, so it needs one that is set up, online and new enough.
     const ready = useReadiness({ can: ["web", "agent"] });
     const runnerWhy = ready.mode === "runners" ? ready.reason : null;
     const blocked = list.canStart.ok ? (list.agentModeOn ? (runnerWhy ?? undefined) : "Agent mode is off for this project.") : list.canStart.reason;

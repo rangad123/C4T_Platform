@@ -1,5 +1,5 @@
 /**
- * Round 20 (SIGN): an uploaded API document (OpenAPI 3 or Swagger 2, JSON or YAML, at most 2 MB), read only.
+ * An uploaded API document (OpenAPI 3 or Swagger 2, JSON or YAML, at most 2 MB), read only.
  *
  * It is parsed to list its operations as coverage. Of those, only GET operations WITHOUT required parameters (no path parameter, no
  * required query/header/cookie parameter, no required body) may be requested, and only through the scope guard (in scope, not excluded,

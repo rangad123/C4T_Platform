@@ -1,5 +1,5 @@
 /**
- * AI keys (round 57; docs/features/ai/ai-keys.md). Two kinds: a person's own personal keys, and Crowd4Test's organisational keys that admins
+ * AI keys (docs/features/ai/ai-keys.md). Two kinds: a person's own personal keys, and Crowd4Test's organisational keys that admins
  * assign to particular admins and sub-admins. Each person chooses one key; all the AI work they start uses it. Projects choose nothing.
  *
  *   GET    /api/me/ai                          → { chosen, problem, personal, organisational (assigned to me), canManageOrganisational, providers, openServer }

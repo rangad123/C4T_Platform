@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { allowedChangeCommand, allowedReadCommand } from "../../../src/engine/mobile/device/setup-commands.js";
 import { batteryFrom, checkPhoneReady, freeDataBytesFrom, keepScreenOn, launcherFrom, makerOf, OEM_TIPS, restoreAnimations, restoreScreenOn, screenOnFrom, turnAnimationsOff, usersFrom, type ReadyCall, type ReadyInput } from "../../../src/engine/mobile/device/ready.js";
-import { DEPTHS, PHONE_DEPTHS, chosenSerial, effectiveRunsOn, keptPhoneSettings, phoneSettingsProblem, publicPhoneSettings, runsOnSentence, startRules } from "../../../src/engine/mobile/phone-settings.js";
+import { DEPTHS, PHONE_DEPTHS, effectiveRunsOn, keptPhoneSettings, phoneSettingsProblem, publicPhoneSettings, runsOnSentence } from "../../../src/engine/mobile/phone-settings.js";
 import { MobileTargetSchema } from "../../../src/engine/mobile/target.js";
 import { PERSON_MESSAGES, readAuthScreen, signInOnPhone, type PersonAnswer, type PersonGate, type PersonQuestion } from "../../../src/engine/mobile/explore/signin.js";
 import type { ScreenElement, ScreenSnapshot } from "../../../src/engine/mobile/device/types.js";
@@ -117,6 +117,13 @@ describe("Is this phone ready? (recorded answers per maker)", () => {
         expect(byId(r, "app")).toMatchObject({ status: "info", title: `${LI} is not on the phone yet` });
         const missing = await checkPhoneReady(fakePhone({ packages: { 0: [] } }), base);
         expect(byId(missing, "app")).toMatchObject({ status: "problem", title: `${LI} is not installed on this phone` });
+    });
+
+    it("an emulator without the app asks for the .apk, never a store install (the platform's emulator starts clean each run)", async () => {
+        const r = await checkPhoneReady(fakePhone({ packages: { 0: [] } }), { ...base, serial: "emulator-5554", emulator: true });
+        const steps = byId(r, "app")!.steps!.join(" ");
+        expect(steps).toMatch(/Upload the app's \.apk/);
+        expect(steps).not.toMatch(/store/i);
     });
 
     it("Xiaomi, Samsung, vivo and Huawei phones each get their own exact menu steps; a Pixel and an emulator get none", async () => {
@@ -257,8 +264,6 @@ describe("the project's phone settings", () => {
         expect(effectiveRunsOn({ exploredOn: explored })).toEqual({ kind: "explored" });
         expect(effectiveRunsOn({ exploredOn: { ...explored, serial: "emulator-5554", emulator: true } })).toEqual({ kind: "auto" });
         expect(effectiveRunsOn({ runsOn: { kind: "emulator" }, exploredOn: explored })).toEqual({ kind: "emulator" });
-        expect(chosenSerial({ exploredOn: explored })).toBe("R58N20ABCDE");
-        expect(chosenSerial({ runsOn: { kind: "phone", serial: "R58M", model: "Galaxy" } })).toBe("R58M");
         expect(runsOnSentence({ exploredOn: explored })).toBe("Phone tests run on the phone the AI explored on, CPH2467 (R58N20ABCDE).");
         expect(runsOnSentence(undefined)).toBe("Phone tests run on a connected phone that has the app, else on an emulator.");
     });
@@ -275,8 +280,6 @@ describe("the project's phone settings", () => {
         expect(phoneSettingsProblem({ keepSignedIn: true, cleanStart: true, appPackage: LI })).toMatch(/has to be off/);
         expect(phoneSettingsProblem({ keepSignedIn: true })).toMatch(/package name/);
         expect(phoneSettingsProblem({ keepSignedIn: true, appPackage: LI })).toBeUndefined();
-        expect(startRules({ keepSignedIn: true, cleanStart: true })).toEqual({ clearData: false, keepAppData: true });
-        expect(startRules({ cleanStart: true })).toEqual({ clearData: true, keepAppData: false });
     });
 
     it("the depths say their numbers, and the mobile app schema keeps the new fields", () => {
@@ -317,7 +320,7 @@ describe("what a screen asks for", () => {
 
 const APP = "com.example.signin";
 /** A small app: home with Sign in; an e-mail screen; a password screen; optionally a code screen; a signed-in home with Log out. */
-function signinApp(o: { code?: boolean; captcha?: boolean; oneScreen?: boolean } = {}): AppDef {
+function signinApp(o: { code?: boolean; captcha?: boolean; oneScreen?: boolean; autofill?: boolean } = {}): AppDef {
     return {
         pkg: APP,
         start: "welcome",
@@ -333,7 +336,7 @@ function signinApp(o: { code?: boolean; captcha?: boolean; oneScreen?: boolean }
                     {
                         text: "Sign in",
                         tap: (dev) => {
-                            if (dev.fields.password === "right-pass") dev.goto(o.captcha ? "captcha" : o.code ? "code" : "home");
+                            if (dev.fields.password === "right-pass") dev.goto(o.captcha ? "captcha" : o.code ? "code" : o.autofill ? "autofill" : "home");
                             else dev.state.error = "Wrong password";
                         },
                     },
@@ -349,6 +352,7 @@ function signinApp(o: { code?: boolean; captcha?: boolean; oneScreen?: boolean }
             home: { activity: `${APP}.Home`, els: () => [{ text: "Feed" }, { text: "Log out", tap: "welcome" }] },
             forgot: { activity: `${APP}.Forgot`, els: () => [{ text: "Reset your password" }] },
             google: { pkg: "com.google.android.gms", els: () => [{ text: "Choose an account" }] },
+            autofill: { pkg: "android", els: () => [{ text: "Save password to Google?" }, { text: "Not now", tap: "home" }, { text: "Save", tap: "home" }] },
         },
     };
 }
@@ -387,6 +391,12 @@ describe("signing in on the phone", () => {
         expect(JSON.stringify([r.message, r.steps.map((s) => [s.action, s.label])])).not.toContain("tester@example.com");
         expect(dev.tapped).toEqual(["Continue", "Sign in"]);
         expect(r.message).toBe("Signed in with the project's test account.");
+    });
+
+    it("Android's \"Save password?\" sheet right after a good sign-in is still signed in", async () => {
+        const dev = new MemoryDevice(signinApp({ autofill: true }), { credentials: creds });
+        const r = await signInOnPhone({ session: dev, snap: await at(dev, "email"), details: { username: true, password: true } });
+        expect(r.status).toBe("signed-in");
     });
 
     it("a user name and password on one screen, tapped by the button's id", async () => {

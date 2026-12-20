@@ -417,7 +417,7 @@ export function analyzeFile(input: FileChangeInput, source?: string): FileChange
     if (!input.patch) return { ...base, note: "No patch (a binary file, or too large for GitHub to show): the lines changed are not known." };
     if (source !== undefined && input.status !== "removed") {
         const symbols = symbolsOf(input.path, source);
-        if (symbols.length || isJsLike(input.path) || PY_EXT.test(input.path)) {
+        if (isJsLike(input.path) || PY_EXT.test(input.path)) {
             const byKey = new Map<string, ChangedFunction>();
             for (const line of touched) {
                 const s = innermost(symbols, line);

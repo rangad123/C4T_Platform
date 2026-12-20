@@ -1,7 +1,7 @@
 import { HttpError } from "../http/http-error.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import { SecretBox } from "../secrets/secrets.js";
-import { TrackerError } from "../issues/http.js";
+import { TrackerError, trackerUpstream } from "../issues/http.js";
 import { SentryClient, SentrySettings, type SentryConfig } from "./client.js";
 import { relatedCache, relatedErrors } from "./related.js";
 import { SentryStore } from "./store.js";
@@ -17,11 +17,6 @@ import type { RouteCtx } from "../routes/types.js";
 export function registerSentryRoutes(ctx: RouteCtx): void {
     const { app, p, repo } = ctx;
     const store = new SentryStore(p.db, new SecretBox(p.config.dataDir, p.config.SECRET_KEY));
-
-    const upstream = (e: unknown): never => {
-        if (e instanceof TrackerError) throw new HttpError(502, e.message, { code: e.code, upstreamStatus: e.upstreamStatus });
-        throw e;
-    };
 
     /** A Sentry connection shared from Integrations is changed and removed there, never from one project. */
     const notShared = (projectId: string) => {
@@ -56,7 +51,7 @@ export function registerSentryRoutes(ctx: RouteCtx): void {
                 if (settings.token) await new SentryClient(cfg, settings.token).verify();
                 else await store.clientWith(id, cfg)!.verify();
             } catch (e) {
-                upstream(e);
+                trackerUpstream(e);
             }
         }
         const existed = Boolean(store.get(id));

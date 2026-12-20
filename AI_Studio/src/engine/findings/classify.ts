@@ -3,8 +3,9 @@
  * one of the owner's 8 classes, or `open` with the classes the evidence leaves (at least two). The AI (explain.ts) may only pick among
  * an open result's candidates and never overrides a decided class.
  *
- * Order: each failed attempt gets a cause (the test's own step = automation; a transport error = network; a runner error or a 5xx from
- * another origin = infrastructure; the environment not usable = environment; anything else is about the application). Different
+ * Order: each failed attempt gets a cause (the test's own step = automation, unless the application answered it with a 5xx; a transport
+ * error or the application's rate limit = network; a runner or browser error = infrastructure; the environment not usable = environment;
+ * anything else, a third party's 5xx included, is about the application). Different
  * causes leave it open. An application cause is reproduced when the same check failed with the same value in at least 2 attempts and
  * at least two thirds of them (H5: 2 of 3); not reproduced with passes = flaky. A reproduced failure is an application defect only
  * against a stated expectation (unstated or the planner's guess, or contradicted by a stated source = incorrect expectation; a
@@ -37,18 +38,23 @@ export interface Classification {
 
 const NETWORK = /net::ERR_|\bENOTFOUND\b|\bEAI_AGAIN\b|\bECONNREFUSED\b|\bECONNRESET\b|\bETIMEDOUT\b|getaddrinfo|\bDNS\b|\bTLS\b|\bSSL\b|certificate/i;
 const INFRASTRUCTURE = /browser has (?:been )?(?:closed|disconnected)|Target (?:page, context or browser|closed)|page crashed|out of memory|\bENOSPC\b|runner (?:lost|stopped|went away)/i;
-const ENVIRONMENT = /could not sign in|sign-in (?:failed|was refused)|missing (?:run )?secret|environment variable|is not configured|no test account|no test mailbox is available|saved sign-in (?:has run out|no longer works)/i;
+const ENVIRONMENT = /could not sign in|sign-in (?:failed|was refused)|missing (?:run )?secret|environment variable|is not configured|no test account|no test mailbox is available|saved sign-in (?:has run out|ran out|no longer works)/i;
 
-type Cause = Exclude<FindingClass, "app_defect" | "incorrect_expectation" | "flaky" | "unsupported"> | "app";
+/** `limited`: the application's own rate limit (HTTP 429) answered the test, a network-class cause with its own words. */
+type Cause = Exclude<FindingClass, "app_defect" | "incorrect_expectation" | "flaky" | "unsupported"> | "app" | "limited";
+const classOfCause = (c: Cause): FindingClass => (c === "app" ? "app_defect" : c === "limited" ? "network" : c);
 
 function causeOf(a: Attempt): Cause {
-    const texts = [a.error ?? "", ...a.requests.map((r) => r.error ?? "")].join("\n");
-    if (a.stepFault) return "automation";
+    // Playwright's own first line ("page.goto: net::ERR_…") and transport errors only: the lines after it quote the test's target and
+    // the page's text, and a page about certificates or sign-in errors is no network or environment problem.
+    const texts = [a.error?.split("\n")[0] ?? "", ...a.requests.map((r) => r.error ?? "")].join("\n");
+    // The application's own 5xx explains a missing element or a failed check better than the step does.
+    if (a.stepFault && !a.requests.some((r) => r.own && (r.status ?? 0) >= 500)) return "automation";
     if (NETWORK.test(texts)) return "network";
     if (a.environment || ENVIRONMENT.test(texts)) return "environment";
     if (a.outcome === "error" || INFRASTRUCTURE.test(texts)) return "infrastructure";
-    const ownServerError = a.requests.some((r) => r.own && (r.status ?? 0) >= 500);
-    if (!ownServerError && a.requests.some((r) => !r.own && (r.status ?? 0) >= 500)) return "infrastructure";
+    // The test's own load tripped the application's limiter; a check that expects the 429 is not this.
+    if (a.requests.some((r) => r.own && r.status === 429) && !/\b429\b/.test(a.value ?? "")) return "limited";
     return "app";
 }
 
@@ -62,7 +68,8 @@ const CAUSE_WORDS: Record<Cause, string> = {
     automation: "the test's own step",
     network: "a network error",
     environment: "the environment",
-    infrastructure: "the infrastructure (the runner, the browser or another service)",
+    infrastructure: "the infrastructure (the runner or the browser)",
+    limited: "the application limiting the test's requests (HTTP 429)",
     app: "the application's answer",
 };
 
@@ -109,15 +116,13 @@ export function classify(f: Pick<FindingView, "attempts" | "expected" | "layer" 
         return open(["app_defect", "incorrect_expectation"], "No attempt failed: the problem was described, not shown by a failing check.", rep);
 
     const causes = [...new Set(failing.map(causeOf))];
-    if (causes.length > 1) {
-        const classes = causes.map((c) => (c === "app" ? "app_defect" : c)) as FindingClass[];
-        return open(classes, `The attempts failed for different reasons: ${causes.map((c) => CAUSE_WORDS[c]).join("; ")}.`, rep);
-    }
+    const classes = [...new Set(causes.map(classOfCause))];
+    if (classes.length > 1) return open(classes, `The attempts failed for different reasons: ${causes.map((c) => CAUSE_WORDS[c]).join("; ")}.`, rep);
     const cause = causes[0]!;
     const n = f.attempts.length;
     if (cause === "automation" && loneLocatorTimeout(f.attempts))
         return open(["automation", "app_defect"], "One attempt timed out waiting for an element, with no replay: the step may be wrong, or the application never showed the element.", rep);
-    if (cause !== "app") return decided(cause, `${failing.length} of ${n} attempts failed because of ${CAUSE_WORDS[cause]}.`, rep);
+    if (cause !== "app") return decided(classOfCause(cause), `${failing.length} of ${n} attempts failed because of ${CAUSE_WORDS[cause]}.`, rep);
 
     if (!isReproduced(rep)) {
         const passed = n - failing.length;

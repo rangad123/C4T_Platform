@@ -43,8 +43,6 @@ export interface CodeConfig {
 }
 export type ConfigWithCode = PlatformConfig & { customScripts?: CodeConfig };
 
-export const VERSION_KIND_LABEL: Record<VersionKind, string> = { generated: "Generated", "taken-over": "Switched to code", edited: "Edited", git: "From Git", restored: "Restored" };
-
 export const HELPER_NAME = /^[a-z][a-z0-9-]{0,40}$/;
 export const helperNameProblem = (name: string): string =>
     HELPER_NAME.test(name) ? "" : "Use a lowercase name that starts with a letter and has only letters, numbers and dashes (up to 41 characters).";

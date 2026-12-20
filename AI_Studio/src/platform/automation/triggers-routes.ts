@@ -67,7 +67,7 @@ export function registerTriggerRoutes(ctx: RouteCtx): void {
         // A Workspace project's token runs one agent (refused with a sentence when it is not one of the project's agents); other projects' none.
         const agentId = runbookId ? undefined : await runAgentOf(testingAgentsOf(p), project(id), asked);
         if (svc.store.list(id).filter((t) => !t.revokedAt).length >= MAX_ACTIVE_TOKENS) throw new HttpError(409, `A project can have ${MAX_ACTIVE_TOKENS} active tokens. Revoke one you no longer use first.`);
-        // Who made it: its runs go to that person's runner (round 45).
+        // Who made it: its runs go to that person's runner.
         const { token, record } = svc.store.create(id, { ...body, createdBy: makerIdOfActor(actorOf(req) ?? currentActor()), agentId: agentId ?? null });
         // The only time the token is ever shown: only its hash is kept.
         if (runbookId) runbooks.setTokenLink(record.id, runbookId);

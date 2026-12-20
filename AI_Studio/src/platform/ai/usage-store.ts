@@ -14,6 +14,7 @@ import type { EngineEvent } from "../../engine/context.js";
 import { JobMeter } from "../../engine/llm/metered.js";
 import type { Db } from "../db/db.js";
 import { sqliteDialect } from "../db/sql-dialect.js";
+import { putAiSetting } from "./settings-cache.js";
 
 /** Migration slot 17. */
 export const USAGE_MIGRATION = `
@@ -323,7 +324,7 @@ export class UsageStore {
         return this.setting(SETTING.currency) ?? "";
     }
     setCurrency(label: string): void {
-        this.putSetting(SETTING.currency, label);
+        putAiSetting(this.db, SETTING.currency, label);
     }
 
     // ── budgets ──────────────────────────────────────────────────────────────
@@ -331,9 +332,6 @@ export class UsageStore {
     private setting(key: string): string | null | undefined {
         const row = this.db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", key);
         return row ? row.value : undefined;
-    }
-    private putSetting(key: string, value: string | null): void {
-        this.db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
     }
     private tokenSetting(key: string, fallback: number | undefined): { value: number | null; source: "app" | "environment" | "none" } {
         const stored = this.setting(key);
@@ -350,9 +348,9 @@ export class UsageStore {
     /** `undefined` leaves a value as it is, `null` removes the limit. */
     setPlatformBudget(b: { monthlyTokens?: number | null; jobTokens?: number | null; warnPercent?: number }): void {
         this.db.tx(() => {
-            if (b.monthlyTokens !== undefined) this.putSetting(SETTING.month, b.monthlyTokens === null ? null : String(b.monthlyTokens));
-            if (b.jobTokens !== undefined) this.putSetting(SETTING.job, b.jobTokens === null ? null : String(b.jobTokens));
-            if (b.warnPercent !== undefined) this.putSetting(SETTING.warn, String(b.warnPercent));
+            if (b.monthlyTokens !== undefined) putAiSetting(this.db, SETTING.month, b.monthlyTokens === null ? null : String(b.monthlyTokens));
+            if (b.jobTokens !== undefined) putAiSetting(this.db, SETTING.job, b.jobTokens === null ? null : String(b.jobTokens));
+            if (b.warnPercent !== undefined) putAiSetting(this.db, SETTING.warn, String(b.warnPercent));
         });
     }
 

@@ -71,7 +71,7 @@ How one backup is made (`src/platform/ops/backup-schedule.ts`):
 4. When the encryption key lives in the data folder (no `SECRET_KEY` set), `<DATA_DIR>/.secret` is copied beside it as `….db.secret` (mode 0600): without it the stored credentials in the backup cannot be read. With `SECRET_KEY` set, nothing is copied: keep that value safe yourself, with the backups.
 5. Older backups beyond `BACKUP_KEEP` are removed, then the upload command runs, then `backup-status.json` in the folder records the result (time, ok, file name, error).
 
-The schedule runs in every process that runs the scheduler (`SCHEDULER_ENABLED`). A lock file in the backup folder and the "is one due?" check (from the newest backup on disk) mean one backup per slot even with an API process and a standalone worker. The first backup is made about 5 seconds after start when none exists yet.
+The schedule runs in every process that runs the scheduler (`SCHEDULER_ENABLED`). A lock file in the backup folder and the "is one due?" check (from the newest backup on disk) mean one backup per slot even with an API process and a standalone worker. The first backup is made about 5 seconds after start when none exists yet. Stopping the schedule (a shutdown) in those first seconds cancels that first check too, so no backup starts afterwards.
 
 **One now, from a terminal:** `npx tsx src/platform/ops/backup-cli.ts` (same steps). **Check a file:** `npx tsx src/platform/ops/backup-cli.ts --verify FILE`.
 

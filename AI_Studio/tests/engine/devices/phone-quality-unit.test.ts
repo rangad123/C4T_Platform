@@ -393,6 +393,64 @@ describe("the explorer with quality hooks", () => {
     });
 });
 
+describe("a crash caused by signing in", () => {
+    const LOGIN_CRASH: AppCrash = { kind: "crash", package: SHOP, exception: "java.lang.NullPointerException: token", stack: ["at com.example.shop.SignInActivity.onLogin(SignInActivity.java:31)"], at: 3 };
+    const START_CRASH: AppCrash = { kind: "crash", package: SHOP, exception: "java.lang.IllegalStateException: session", stack: ["at com.example.shop.App.onCreate(App.java:9)"], at: 4 };
+    /** The shop whose "Log in" crashes the app (the launcher shows); with `everyStart`, the app then also crashes each time it is opened. */
+    async function exploreLoginCrash(everyStart: boolean) {
+        const app = shopApp({ permission: false });
+        let logged: AppCrash[] = [];
+        app.screens.launcher = { pkg: "com.android.launcher3", activity: "Launcher", els: () => [{ text: "Phone" }, { text: "Messages" }] };
+        const signin = app.screens.signin!.els;
+        app.screens.signin = { activity: "SignInActivity", els: (d) => signin(d).map((e) => (e.id === "login_button" ? { ...e, tap: (x: MemoryDevice) => { logged.push(LOGIN_CRASH); x.state.crashed = true; x.goto("launcher", false); } } : e)) };
+        app.onLaunch = (d) => {
+            if (!everyStart || !d.state.crashed) return "home";
+            logged.push(START_CRASH);
+            return "launcher";
+        };
+        const device = new MemoryDevice(app, { credentials: { username: "tester", password: "Fake-Pass-1234" } });
+        const session: DeviceSession = Object.assign(device, {
+            health: {
+                crashes: async () => {
+                    const c = logged;
+                    logged = [];
+                    return c;
+                },
+                coldStart: async () => ({ measure: { totalMs: 800, launchState: "COLD" } }),
+                densityDpi: async () => 160,
+            },
+        });
+        const { ctx, events } = context(scriptedPhoneModel([]));
+        const q = new QualityCollector({ ctx, session });
+        const model = await explore({ ctx, session, appPackage: SHOP, credentialsGiven: true, allowDataChanges: false, secrets: ["tester", "Fake-Pass-1234"], quality: q.hooks(), strategy: "map" }, new ModelBudget(DEFAULT_LIMITS.maxModelCalls));
+        return { model, events, plan: q.plan(model, { appPackage: SHOP }) };
+    }
+
+    it("is put on the sign-in screen with the sign-in as its last step, and the sign-in is not reported as done", async () => {
+        const { model, events, plan } = await exploreLoginCrash(false);
+        const signInScreen = model.screens.find((x) => x.kind === "signin")!;
+        expect(plan.crashes.map((c) => [c.crash.exception, c.screen.id])).toEqual([[LOGIN_CRASH.exception, signInScreen.id]]);
+        expect(plan.crashes[0]!.steps.at(-1)).toMatch(/^Tapped “Log in”/);
+        expect(events.some((e) => /Signed in with the project's test account/.test(e.message))).toBe(false);
+        // The check test fills the form and taps Log in again: it guards the step that crashed.
+        const t = plan.tests!.find((x) => x.kind === "crash")!;
+        expect(t.title).toBe(`The app does not crash on “${signInScreen.title}”`);
+        const steps = (t.draft as { steps: Array<{ action: string; locator?: { value?: string } }> }).steps;
+        expect(steps.at(-2)).toMatchObject({ action: "click", locator: { value: "login_button" } });
+        expect(steps.filter((x) => x.action === "fill")).toHaveLength(2);
+    });
+
+    it("when the app then crashes at every start, both crashes are reported, not lost when the exploration stops outside the app", async () => {
+        const { model, plan } = await exploreLoginCrash(true);
+        expect(model.stats.stop).toBe("outside-app");
+        expect(plan.crashes.map((c) => [c.crash.exception, c.screen.title])).toEqual([
+            [LOGIN_CRASH.exception, model.screens.find((x) => x.kind === "signin")!.title],
+            [START_CRASH.exception, "App start"],
+        ]);
+        expect(plan.tests!.filter((x) => x.kind === "crash").map((x) => x.title)).toContain("The app does not crash when it starts");
+    });
+});
+
 describe("check tests and plan families", () => {
     const model: MobileAppModel = {
         appPackage: PKG,

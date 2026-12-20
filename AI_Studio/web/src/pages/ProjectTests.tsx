@@ -4,6 +4,7 @@ import { RunsOnLine } from "../features/agents/RunsOnLine";
 import { FrameworksLine } from "../features/frameworks/FrameworksLine";
 import { CheckVariantsPanel } from "../features/variants/CheckVariantsPanel";
 import { MaestroImportPanel } from "../features/imports/MaestroImportPanel";
+import { specImportBody } from "../features/imports/imports";
 import { WriteTestDialog } from "../features/authoring/WriteTestDialog";
 import { BuildTestDialog } from "../features/builder/BuildTestButton";
 import { NewTestMenu } from "../features/authoring/NewTestMenu";
@@ -151,10 +152,10 @@ export function ProjectTests({ id }: { id: string }) {
         return m;
     }, [reqLinks.data]);
     const reviewOf = useMemo(() => new Map((reviews.data?.scripts ?? []).map((r) => [r.testId, r])), [reviews.data]);
-    // Exploring makes tests only for agent projects (and mixed ones, made before round 37); a code project never offers it.
+    // Exploring makes tests only for agent projects (and older mixed ones); a code project never offers it.
     const explores = projectKind(project.data) !== "code";
     const runsHere = useRunsHere();
-    // Runners mode (round 51): an exploration runs on the person's own runner; the explore page says whether it can take it now.
+    // Runners mode: an exploration runs on the person's own runner; the explore page says whether it can take it now.
     const runnersOnly = useExecutionMode() === "runners";
     const reloadAll = () => void Promise.all([tests.reload(), project.reload(), reviews.reload()]);
 
@@ -201,9 +202,9 @@ export function ProjectTests({ id }: { id: string }) {
     async function importSpecs(file: File) {
         try {
             const json = JSON.parse(await file.text());
-            const specs = Array.isArray(json) ? json : json.specs;
-            if (!Array.isArray(specs)) throw new Error("The file should contain a list of test specs, or an object with a “specs” list.");
-            const res = await api(`/projects/${id}/specs`, { method: "POST", body: { specs } });
+            const body = specImportBody(json);
+            if (!body) throw new Error("The file should contain a list of test specs, or an object with a “specs” list.");
+            const res = await api(`/projects/${id}/specs`, { method: "POST", body });
             setNotice({ tone: "success", text: `Imported ${res.tests.length} test${res.tests.length === 1 ? "" : "s"}${res.jobId ? ". We’re running them now." : res.notRun ? `. ${res.notRun}` : "."}` });
             reloadAll();
         } catch (e) {

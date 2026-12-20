@@ -12,14 +12,14 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { ZodError } from "zod";
-import { KEY_HAS_NO_RUNNER, NO_RUNNER_MESSAGE, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, RUNNER_SETTINGS_LINK, runnerRefusal, runnersOnly, RUNNER_TOKEN_GONE, SCHEDULE_HAS_NO_OWNER, TRIGGER_HAS_NO_OWNER, type RunnerRefusalCode } from "./runner-only.js";
+import { KEY_HAS_NO_RUNNER, RUNNER_NOT_SET_UP, RUNNER_OFFLINE, RUNNER_SETTINGS_LINK, runnerRefusal, runnersOnly, RUNNER_TOKEN_GONE, SCHEDULE_HAS_NO_OWNER, TRIGGER_HAS_NO_OWNER, type RunnerRefusalCode } from "./runner-only.js";
 import { isHandedOver, isLeaseLoss, parkForHandover } from "./runner-handover.js";
 import { runnerPreflightOf } from "../preflight/requirements.js";
 import { storePreflight } from "../preflight/service.js";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { describeBrowser } from "../../engine/browsers/choice.js";
-import { LIVE_EVENT_KINDS, PROTOCOL_VERSION, ResultRequest, SafeName, SUPERSEDED, SUPPORTED_PROTOCOLS, TaskOffer, WebBrowserUsed, type Capabilities, type HelloRequest, type DeviceCommand, type DevicePush, type EventsRequest, type HeartbeatRequest, type LiveEvent, type RecordCommand, type RecordingPush, type RejectRequest, type AgentPhase, type RunnerConfigPush, type TaskPhase, type WireRun } from "../../agent-protocol/schema.js";
+import { LIVE_EVENT_KINDS, PROTOCOL_VERSION, ResultRequest, SafeName, SUPERSEDED, TaskOffer, WebBrowserUsed, type HelloRequest, type DeviceCommand, type DevicePush, type EventsRequest, type HeartbeatRequest, type LiveEvent, type RecordCommand, type RecordingPush, type RejectRequest, type AgentPhase, type RunnerConfigPush, type TaskPhase, type WireRun } from "../../agent-protocol/schema.js";
 import { CLEANUP_STATUSES, countItems, summaryLine, type CleanupStatus, type FinishedItem } from "../../engine/cleanup/ledger.js";
 import { parseEvidence } from "../../engine/evidence/model.js";
 import { adapterForSpec, defaultAdapterFor, getAdapter, IOS_ADAPTER_ID, setExecutorResolver } from "../../engine/frameworks/index.js";
@@ -193,8 +193,6 @@ export function ledgerFromAgent(lines: Array<Record<string, unknown>> | undefine
     return items;
 }
 
-const FILE_NAME_SHA = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
-
 /** How often a poll may sweep expired leases (a lease is a minute or more, so a few seconds late changes nothing). */
 export const SWEEP_EVERY_MS = 5_000;
 
@@ -341,7 +339,7 @@ export class AgentService {
         if (this.store.runningCount(agent.id) >= agent.concurrency) return undefined;
         const token = this.store.getToken(agent.tokenId);
         if (!token) return undefined;
-        // A person's runner looks at its owner's runs, wherever they are (round 45: the only runner there is).
+        // A person's runner looks at its owner's runs, wherever they are (the only runner there is).
         const candidates = this.store.queuedOfOwner(token.ownerId);
         for (const t of candidates) {
             // A runner that said no to a task (protocol 2 reject) is never offered it again.
@@ -353,7 +351,7 @@ export class AgentService {
                 continue;
             }
             if (!this.personalMayTake(token, t)) continue;
-            // Round 51: an exploration goes to its starter's runner when that runner can explore (an older one never sees it), and a private
+            // An exploration goes to its starter's runner when that runner can explore (an older one never sees it), and a private
             // address only where they are allowed. It holds no phone.
             if (isExploreAdapter(t.adapterId)) {
                 // Its calls are fenced by attempt, so only a protocol-2 agent (every one that reports `explore` speaks it).
@@ -646,7 +644,7 @@ export class AgentService {
         let count = this.store.liveEventCount(taskId, body.attemptId);
         let bytes = this.liveEventBytes.get(key) ?? 0;
         let full = count >= LIVE_EVENTS_MAX || bytes >= LIVE_EVENT_BYTES_MAX;
-        // Round 52: an assessment's explore task has no job (job_id `sec-<id>`, security/assessment/on-runner.ts): its live events are taken and not kept.
+        // An assessment's explore task has no job (job_id `sec-<id>`, security/assessment/on-runner.ts): its live events are taken and not kept.
         const jobless = isExploreAdapter(t.adapterId) && !this.p.repo.getJob(t.jobId);
         this.p.db.tx(() => {
             for (const raw of [...body.events].sort((a, b) => a.seq - b.seq)) {
@@ -657,7 +655,7 @@ export class AgentService {
                     continue;
                 }
                 const e = scrubSecrets(raw, secrets) as LiveEvent;
-                // An exploration's engine event (round 51) is the job's own event, as it would be on the server; only an explore task sends them.
+                // An exploration's engine event is the job's own event, as it would be on the server; only an explore task sends them.
                 if (e.type === "engine") {
                     if (!isExploreAdapter(t.adapterId)) continue;
                     const data = { ...(e.data ?? {}), taskId, attempt: t.attempt };
@@ -696,7 +694,7 @@ export class AgentService {
     }
 
     /**
-     * Round 52: which engine entry an explore task runs: its offer's own mode (an assessment's task has no job; a phone exploration's offer
+     * Which engine entry an explore task runs: its offer's own mode (an assessment's task has no job; a phone exploration's offer
      * says "mobile"), else its job's mode (an unreadable one: an exploration). Nothing of the offer is logged: it carries the job's secrets.
      */
     /** Why this agent cannot take this explore task: its mode (exploreProblem), or (row 208) a continue of a stopped job on an older runner. */
@@ -729,7 +727,7 @@ export class AgentService {
     }
 
     /**
-     * Round 51: the exploration an explore route is about, fenced like every message of a task: this runner's own task, an exploration, still
+     * The exploration an explore route is about, fenced like every message of a task: this runner's own task, an exploration, still
      * running and not being stopped, on the attempt named in the x-attempt-id header. Anything else is refused (409), so a lost or replaced
      * runner can never write into a job or spend its AI.
      */
@@ -788,7 +786,7 @@ export class AgentService {
         else if (c.kind === "never_accepted") this.emitTask({ jobId: c.jobId, id: c.taskId }, "runner_lost", "warn", `${who} did not accept the run in time. ${NEVER_ACCEPTED}`, { reason: "never_accepted", attempt: c.attempt });
         else if (c.kind === "requeued") this.emitTask({ jobId: c.jobId, id: c.taskId }, "runner_requeued", "warn", `${who} stopped answering; offering the run again.`, { reason: "lost", attempt: c.attempt });
         else if (c.kind === "lost") this.emitTask({ jobId: c.jobId, id: c.taskId }, "runner_lost", "warn", `${who} stopped answering while it was running these tests.`, { attempt: c.attempt });
-        else if (c.kind === "stale") this.emitTask({ jobId: c.jobId, id: c.taskId }, "runner_lost", "warn", "No runner picked up this run within 30 minutes.", { attempt: c.attempt });
+        else if (c.kind === "stale") this.emitTask({ jobId: c.jobId, id: c.taskId }, "runner_lost", "warn", t?.error ?? "No runner picked up this run in time.", { attempt: c.attempt });
         if (t) this.noteRanOn(t, undefined);
     }
 
@@ -1021,7 +1019,7 @@ export class AgentService {
     }
 
     /**
-     * The one runner that may take this project's work for this person (round 45: their own, while they may still run the project's tests),
+     * The one runner that may take this project's work for this person (their own, while they may still run the project's tests),
      * with the computer that last connected with it (`agent`, online or not) and whether it is online. Undefined: nobody's, none, or not allowed.
      */
     ownRunner(ownerId: string | null | undefined, projectId: string): ReturnType<AgentStore["runnerOf"]> {
@@ -1060,13 +1058,13 @@ export class AgentService {
     }
 
     /**
-     * Refuse a job that cannot run where its project runs. Called by `Repo.createJob`. On a runner (round 45): the job's owner's runner,
+     * Refuse a job that cannot run where its project runs. Called by `Repo.createJob`. On a runner: the job's owner's runner,
      * nowhere else. A person's run is refused up front when their runner is not set up or offline; a schedule's or deploy trigger's run whose
      * owner's runner is off is made and waits for it (it fails at the wait limit with a sentence naming the owner, RemoteExecutor.waitFor).
      */
     assertJobAllowed(projectId: string, options: JobOptions): void {
         // An agent run uses the worker's own browser outside runners mode (agent-run.ts), so no runner is needed for it there. In runners mode it goes
-        // to the starter's runner (round 52), like an exploration.
+        // to the starter's runner, like an exploration.
         if (options.mode === "agent" && !runnersOnly(this.p.config)) return;
         // Windows desktop tests start an application: the computer that runs them must be set up for it (allow-list), whoever runs them.
         const desktop = this.adaptersFor(options).includes("windows-uia") ? desktopApps(this.specsOf(options)) : [];
@@ -1112,7 +1110,7 @@ export class AgentService {
         if (address && looksPrivateAddress(address) && !own.token.allowPrivateTargets) {
             throw runnerRefusal("RUNNER_CANNOT_RUN", "This project's address is a private or local one (such as localhost or a computer on your network), and your runner does not open those. Switch on private addresses for your runner in Settings.");
         }
-        // Round 51: in runners mode an exploration runs on this runner as a whole, so it must be one that can explore. Round 52: a described test
+        // In runners mode an exploration runs on this runner as a whole, so it must be one that can explore. A described test
         // and an agent run likewise, each on a runner that knows that mode.
         if (runnersOnly(this.p.config) && isExploreMode(mode)) {
             const why = exploreProblem(agent, mode) ?? (continuesStopped(options) ? continueProblem(agent) : undefined);
@@ -1240,7 +1238,7 @@ export class AgentService {
     ranOn(job: JobRow): { kind: "platform" } | { kind: "agent"; agentId: string; name: string; browser?: WebBrowserUsed; runnerId?: string; phase?: TaskPhase; attempt?: number } | undefined {
         const mode = job.options.mode ?? "generate";
         const tasks = this.store.tasksOfJob(job.id);
-        // Round 51: an exploration that went to a runner says where, as a run does.
+        // An exploration that went to a runner says where, as a run does.
         const explored = isExploreMode(mode) && (tasks.some((t) => isExploreAdapter(t.adapterId)) || (runnersOnly(this.p.config) && job.options.runOn === "agent"));
         if (mode !== "validate" && mode !== "variants" && mode !== "environment" && !explored) return undefined;
         const latest = tasks[tasks.length - 1];
@@ -1377,7 +1375,7 @@ function envKey(env: WireRunEnv | undefined): string {
     );
 }
 
-const sha256Of = (text: string): string => createHash("sha256").update(text).digest("hex");
+const sha256Of = (b: Buffer | string): string => createHash("sha256").update(b).digest("hex");
 
 /** JSON with every object's keys in order, so the same value always gives the same text. */
 function stableJson(v: unknown): string {
@@ -1398,6 +1396,11 @@ class RemoteExecutor implements ScriptExecutor {
         const { projectId, jobId } = this.scope;
         const agent = projectId && jobId ? this.svc.ownRunner(this.svc.jobStarter(jobId).ownerId, projectId)?.agent : undefined;
         return agent ? (agent.capabilities.validationSteps ?? 0) >= VALIDATION_STEPS_VERSION : undefined;
+    }
+    /** true when the job starter's runner keeps a task's lanes itself (`accountLanes`): a batch sharing an account goes as one task. */
+    get keepsLanes(): boolean {
+        const { projectId, jobId } = this.scope;
+        return Boolean(projectId && jobId && this.svc.ownRunner(this.svc.jobStarter(jobId).ownerId, projectId)?.agent?.capabilities.accountLanes === true);
     }
     private seq = 0;
 
@@ -1456,13 +1459,13 @@ class RemoteExecutor implements ScriptExecutor {
                     } catch {
                         throw new RunnerAgentError(`A saved baseline image for ${s.testId} could not be read, so the run was not sent to the runner.`);
                     }
-                    const sha = FILE_NAME_SHA(bytes);
+                    const sha = sha256Of(bytes);
                     const ref = `b${n++}-${sha.slice(0, 12)}.png`;
                     toStore.push({ key: path.posix.join(relIn, ref), bytes });
                     files.push({ direction: "in", ref, path: path.posix.join(relIn, ref), size: bytes.length, sha256: sha });
                     baselines.push({ name: b.name, file: { ref, size: bytes.length, sha256: sha } });
                 }
-                scripts.push({ testId: s.testId, filename: s.filename, content: s.content, ...(baselines.length ? { baselines } : {}), ...(s.custom ? { custom: true } : {}), ...(s.session ? { session: true } : {}) });
+                scripts.push({ testId: s.testId, filename: s.filename, content: s.content, ...(baselines.length ? { baselines } : {}), ...(s.custom ? { custom: true } : {}), ...(s.session ? { session: true } : {}), ...(s.lane ? { lane: s.lane } : {}) });
             }
             let mobile: TaskOffer["mobile"];
             if (adapter.needs.android && env.mobile) {
@@ -1480,7 +1483,7 @@ class RemoteExecutor implements ScriptExecutor {
                     files.push({ direction: "in", ref, path: rel, size, sha256: sha });
                 }
                 mobile = { ...(t.appPackage ? { appPackage: t.appPackage } : {}), ...((env.mobile.avd || t.avd) ? { avd: env.mobile.avd || t.avd } : {}), ...(apk ? { apk } : {}), ...(env.mobile.keepEmulator ? { keepEmulator: true } : {}),
-                    // Round 24: the runner applies the project's device choice itself (the phone the AI explored on, a named phone, an emulator).
+                    // The runner applies the project's device choice itself (the phone the AI explored on, a named phone, an emulator).
                     ...(t.runsOn && t.runsOn.kind !== "auto" && t.runsOn.kind !== "farm" ? { runsOn: t.runsOn } : {}),
                     ...(t.exploredOn ? { exploredOn: { serial: t.exploredOn.serial, ...(t.exploredOn.model ? { model: t.exploredOn.model } : {}), emulator: t.exploredOn.emulator } } : {}),
                     // The run goes to its starter's own runner: their phone only when they turned on "Use my connected phone" (as a phone session).
@@ -1628,6 +1631,7 @@ class RemoteExecutor implements ScriptExecutor {
         const jobId = this.scope.jobId!;
         const deadline = sentMs + (opts.timeoutMs ? opts.timeoutMs + 5 * 60_000 : 4 * 3_600_000);
         let announced = false;
+        let busyNoted = false;
         let logSeen = 0;
         let noAgentSince: number | undefined;
         const starter = svc.jobStarter(jobId);
@@ -1655,8 +1659,14 @@ class RemoteExecutor implements ScriptExecutor {
                 const own = svc.ownRunner(starter.ownerId, projectId);
                 const a = own?.online ? own.agent : undefined;
                 const capable = Boolean(a) && !refused.has(a!.id) && !capabilityProblem(adapter, a!.capabilities, { realPhone: own?.token.allowRealPhone }) && (!needsCustom || svc.mayRunCodeScripts(a!));
-                if (capable) noAgentSince = undefined;
-                else if (refusalsOf(t).length > 0) {
+                if (capable) {
+                    noAgentSince = undefined;
+                    // Online and able, but every slot is taken by other work (not named: it may be a project this run's viewers cannot see).
+                    if (!busyNoted && svc.store.runningCount(a!.id) >= a!.concurrency) {
+                        busyNoted = true;
+                        emit(`Waiting for the runner “${svc.runnerName(a!) ?? "your computer"}”: it is busy with another run. This run starts when it is free; its time limit starts then too.`, "info", "agent_waiting_busy");
+                    }
+                } else if (refusalsOf(t).length > 0) {
                     // Every runner that could take it said no: the run fails now, with their reasons (each is also in the run's events).
                     const reasons = [...new Map(refusalsOf(t).map((r) => [r.agentId, r.message])).values()].join(" ");
                     svc.store.failQueuedOrRunning(taskId, `No runner that may take this run can run it. ${reasons}`.slice(0, 1000), "rejected");
@@ -1765,8 +1775,8 @@ class RemoteExecutor implements ScriptExecutor {
                     }
                 }
                 if (a.kind === "trace") {
-                    // A failure trace holds what the test typed and what the browser sent. A runner from round 40 on masks the run's secrets in it
-                    // before it uploads; older runners do not. It is masked here too, and one that cannot be cleaned is not kept at all.
+                    // A failure trace holds what the test typed and what the browser sent. A current runner masks the run's secrets in it
+                    // before it uploads; an older one does not. It is masked here too, and one that cannot be cleaned is not kept at all.
                     const key = storedKeys.get(a.ref);
                     const clean = await scrubTraceFile(file, traceSecrets);
                     if (!clean.ok) {
@@ -1891,7 +1901,8 @@ export function getAgentServices(p: Platform, opts?: { clock?: () => number; lim
 export function jobRanOn(job: JobRow): ReturnType<AgentService["ranOn"]> {
     for (const s of installed.values()) {
         try {
-            if (s.p.repo.getJob(job.id)) return s.ranOn(job);
+            // Which platform the job is of: an existence check, not a second read of the job (a run list asks this for every run).
+            if (s.p.db.get("SELECT 1 FROM generation_jobs WHERE id = ?", job.id)) return s.ranOn(job);
         } catch {
             /* closed database */
         }

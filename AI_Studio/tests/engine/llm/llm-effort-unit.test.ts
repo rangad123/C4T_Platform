@@ -9,6 +9,7 @@ import { loadConfig } from "../../../src/config.js";
 import { isLlmCallError } from "../../../src/engine/llm/errors.js";
 import { z } from "zod";
 import { createLlmClient, CUT_OFF_DETAIL, SHORT_ANSWER_TOKENS, type LlmProviderId } from "../../../src/engine/llm/provider.js";
+import { THINKING_ROOM_TOKENS } from "../../../src/engine/llm/effort.js";
 import { resetBreakers } from "../../../src/engine/llm/resilience.js";
 import { startFakeProvider, type FakeProvider } from "../../fixtures/fake-llm-provider.js";
 
@@ -153,6 +154,26 @@ describe("text({ effort: 'low' })", () => {
             expect(JSON.stringify(fake.seen[0]!.body)).not.toContain("aitp");
         });
     }
+});
+
+describe("room for thinking (bench-seeded-2)", () => {
+    it("a gateway model on Anthropic's API, which thinks within the answer limit, is sent the limit plus room for it", async () => {
+        const llm = client("anthropic", "MiniMax-M2.7-highspeed", `${fake.url}/anthropic/v1`);
+        await llm.text({ system: "s", prompt: "p", maxOutputTokens: 600 });
+        await llm.text({ system: "s", prompt: "p", maxOutputTokens: 8_000 });
+        expect(fake.seen.map((x) => x.body.max_tokens)).toEqual([600 + THINKING_ROOM_TOKENS, 8_000 + THINKING_ROOM_TOKENS]);
+    });
+
+    it("Claude from 5 on, which thinks without being asked, gets the room too (r4-bshop-1: the 200-token defect verdict)", async () => {
+        for (const m of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]) await client("anthropic", m, `${fake.url}/anthropic/v1`).text({ system: "s", prompt: "p", maxOutputTokens: 200 });
+        expect(fake.seen.map((x) => x.body.max_tokens)).toEqual([200 + THINKING_ROOM_TOKENS, 200 + THINKING_ROOM_TOKENS, 200 + THINKING_ROOM_TOKENS]);
+    });
+
+    it("Claude 4 and an OpenAI-compatible model are sent the limit as it is", async () => {
+        await client("anthropic", "claude-haiku-4-5", `${fake.url}/anthropic/v1`).text({ system: "s", prompt: "p", maxOutputTokens: 600 });
+        await client("openai-compatible", "local-model", `${fake.url}/openai/v1`).text({ system: "s", prompt: "p", maxOutputTokens: 600 });
+        expect(fake.seen.map((x) => x.body.max_tokens ?? x.body.max_completion_tokens)).toEqual([600, 600]);
+    });
 });
 
 describe("OpenRouter's model list", () => {

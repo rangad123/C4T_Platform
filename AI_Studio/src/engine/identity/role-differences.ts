@@ -3,23 +3,15 @@
  * account reaches and another does not, and buttons one sees on a screen they share. Plain lines for the planner, which plans
  * role scenarios from them ("a teacher can open /grades, a student cannot", "the admin sees Delete"). No LLM.
  */
-import { urlPattern } from "../discovery/crawler.js";
+import { urlPatternOf } from "../discovery/crawler.js";
 import type { Credentials } from "../discovery/auth.js";
 import type { Reach, RoleLogin } from "./access.js";
-
-const patternOf = (path: string) => {
-    try {
-        return urlPattern(new URL(path, "http://app.invalid").toString());
-    } catch {
-        return path;
-    }
-};
 
 export function roleDifferences(reach: Reach[], max = 24): string[] {
     const accounts = reach.filter((r) => r.who !== "anonymous");
     if (accounts.length < 2) return [];
-    const screens = new Map(accounts.map((r) => [r.who, new Map(r.pages.map((p) => [patternOf(p.path), p]))]));
-    const controls = new Map(accounts.map((r) => [r.who, new Map((r.controls ?? []).map((c) => [patternOf(c.path), new Set(c.names)]))]));
+    const screens = new Map(accounts.map((r) => [r.who, new Map(r.pages.map((p) => [urlPatternOf(p.path), p]))]));
+    const controls = new Map(accounts.map((r) => [r.who, new Map((r.controls ?? []).map((c) => [urlPatternOf(c.path), new Set(c.names)]))]));
     const reachLines: string[] = [];
     const controlLines: string[] = [];
     for (const a of accounts) {

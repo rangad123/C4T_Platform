@@ -7,15 +7,15 @@
  *   - creating one (POST /orders) needs the operations its summary and conflict name ("needs a delivery address", "Cart empty or no
  *     address"): POST /cart/items and POST /checkout/address. Without one of them the documented conflict is expected.
  * On a fresh account, fast-check `commands` generate sequences of at most 8 steps (at most 6 sequences, the precondition skips
- * first: every needed operation but one, then the create, which must be refused: BS-10). Each step's expected status comes from the
+ * first: every needed operation but one, then the create, which must be refused). Each step's expected status comes from the
  * model, and each step records its request, the answer's status and a summary of the state. A failure is shrunk to a smaller sequence.
  * States a fresh account never reaches (an order the warehouse shipped) are checked on records of the project's account that are in
- * them: the action must get the documented conflict (BS-05). Nothing runs with data changes off.
+ * them: the action must get the documented conflict. Nothing runs with data changes off.
  */
 import fc from "fast-check";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { Step } from "../spec/schema.js";
-import { bodySchema, listFor, listSession, recordsOf, uniqueNow, type ProbeEnv, type ProbeHttp } from "./probes.js";
+import { bodySchema, listFor, listSession, recordsOf, uniqueNow, type ProbeAnswer, type ProbeEnv, type ProbeHttp } from "./probes.js";
 import { sample, signUpOf, type DraftSpec } from "./test-specs.js";
 
 export const MAX_SEQUENCES = 6;
@@ -396,6 +396,17 @@ function sequenceSpec(sm: StateModel, run: { log: LoggedStep[]; steps: Step[]; m
         tags: ["api", "stateful", "sequence", "documented"],
         source: { origin: "openapi" },
     };
+}
+
+/**
+ * The project's account's list of each state model, read now and answered as it was then: read before the run's own tests, since one of
+ * them may move a record (the bug it finds cancels a Shipped order) and the state check would then be written for the state that test
+ * left (r4 bench-shop BS-05).
+ */
+export async function listedRecords(states: readonly StateModel[], main: ProbeHttp): Promise<ProbeHttp> {
+    const lists = new Map<string, ProbeAnswer>();
+    for (const sm of states) if (sm.list && !lists.has(sm.list.path)) lists.set(sm.list.path, structuredClone(await main.send("GET", sm.list.path)));
+    return { send: async (_method, path) => lists.get(path) ?? { status: 404, json: undefined } };
 }
 
 /**

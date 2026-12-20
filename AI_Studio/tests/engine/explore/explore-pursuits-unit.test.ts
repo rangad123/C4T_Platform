@@ -10,12 +10,34 @@
 import { describe, expect, it } from "vitest";
 import { runExploration } from "../../../src/engine/explore/loop.js";
 import { LEVEL_SETTINGS } from "../../../src/engine/levels.js";
-import { endedPursuit, ExplorationStopped, OPERATOR_NOT_APPLIED, ObjectiveLimitReached, objectivePursuits, sessionBudgets, unsavedPursuit } from "../../../src/engine/orchestrator.js";
+import { endedPursuit, explorationTokens, ExplorationStopped, OPERATOR_NOT_APPLIED, ObjectiveLimitReached, objectivePursuits, sessionBudgets, unsavedPursuit } from "../../../src/engine/orchestrator.js";
 import type { Step } from "../../../src/engine/spec/schema.js";
 import type { AuthorOutcome } from "../../../src/engine/web/author.js";
 import { c1eKnowledge } from "../../fixtures/bench-shop-c1e.js";
 
 describe("the session's pursuit budget", () => {
+    it("prompt-cache reads count at their weight: pursuits that read 7.2M tokens from the cache and 0.6M fresh do not stop a 7.5M session (r4-bshop-5)", async () => {
+        const budgets = { ...sessionBudgets(LEVEL_SETTINGS.thorough.exploration, 3, 3), tokens: 7_500_000 };
+        // Each pursuit's calls: 2.4M input read from the prompt cache and 0.2M fresh (2.6M as the provider reports input, 0.44M weighted).
+        const llm = { usage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 } };
+        const ran: string[] = [];
+        const r = await runExploration({
+            objectives: ["OBJ-a", "OBJ-b", "OBJ-c"].map((id, i) => ({ id, priority: 3 - i, fingerprint: id })),
+            budgets,
+            runObjective: async (p) => {
+                ran.push(p.id);
+                llm.usage.inputTokens += 2_600_000;
+                llm.usage.cacheReadTokens += 2_400_000;
+                return { status: "completed" };
+            },
+            now: () => 0,
+            usage: () => ({ aiCalls: ran.length, tokens: explorationTokens(llm) }),
+            reset: async () => undefined,
+        });
+        expect(ran).toEqual(["OBJ-a", "OBJ-b", "OBJ-c"]);
+        expect(r.stopReason).toBe("objectives_done");
+    });
+
     it("3 objectives x 3 operators with an objectives budget of 3 runs all 9 pursuits", async () => {
         const level = { ...LEVEL_SETTINGS.thorough.exploration, objectives: 3 };
         const pursuits = ["OBJ-a", "OBJ-b", "OBJ-c"].flatMap((id, i) =>
@@ -159,9 +181,11 @@ describe("a pursuit whose test is not kept", () => {
         const complete = (steps: Step[], addresses?: string[]): AuthorOutcome => ({ status: "complete", steps, testData: {}, explanation: "", ...(addresses ? { addresses } : {}) });
         expect(unsavedPursuit(complete(once), pursuit("repeat"), false)).toEqual({ status: "writer_stopped", reason: OPERATOR_NOT_APPLIED, result: { applied: false, authoring: "complete" } });
         expect(unsavedPursuit(complete([...once, ...once]), pursuit("repeat"), false)).toBeUndefined();
-        // Back by a click that moved the page: the writer's addresses show it.
-        const back = [nav("/cart"), click("Checkout"), nav("/cart"), assertText("Cart")];
-        expect(unsavedPursuit(complete(back, ["/cart", "/checkout", "/cart", "/cart"]), pursuit("back"), false)).toBeUndefined();
+        // Back after a click that moved the page (the writer's addresses show it): the browser's Back button is kept, the address
+        // opened again is not (owner decision 50).
+        const addresses = ["/cart", "/checkout", "/cart", "/cart"];
+        expect(unsavedPursuit(complete([nav("/cart"), click("Checkout"), { action: "back", description: "" }, assertText("Cart")], addresses), pursuit("back"), false)).toBeUndefined();
+        expect(unsavedPursuit(complete([nav("/cart"), click("Checkout"), nav("/cart"), assertText("Cart")], addresses), pursuit("back"), false)).toMatchObject({ status: "writer_stopped", reason: OPERATOR_NOT_APPLIED });
     });
 
     it("a defect is kept whatever the operator check says: a bug found before the operator's step is still a bug", () => {

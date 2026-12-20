@@ -486,7 +486,7 @@ describe("migration 69", () => {
         expect(db.get<{ v: number }>("SELECT MAX(version) AS v FROM schema_version")!.v).toBe(knownSchemaVersion());
         const after = db.all("SELECT * FROM manual_cases ORDER BY id");
         // Slot 87's test data column comes with the later slots, empty.
-        expect(after).toEqual(before.map((r) => ({ ...r, preconditions_json: "[]", expected: "", page: "", source_ref: "", test_data_json: null })));
+        expect(after).toEqual(before.map((r) => ({ ...r, preconditions_json: "[]", expected: "", page: "", source_ref: "", test_data_json: null, origin: "person" })));
         const fresh = new Db(":memory:");
         expect(schemaOf(db)).toEqual(schemaOf(fresh));
         fresh.close();

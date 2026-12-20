@@ -3,17 +3,19 @@
  * page = open the page + `assert check:"a11y"` (axe-core, WCAG 2.0/2.1 A + AA, fails at "serious"
  * impact or above). Also classifies a failed a11y run as an application finding.
  */
+import { runTagOf } from "../cleanup/helper.js";
 import { sameSiteLanding } from "../discovery/start-url.js";
+import { makeRunTag } from "../testdata/generate.js";
 import type { DraftSpec } from "../api/test-specs.js";
+import type { RenderContext } from "../generators/types.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, PageModel, PageType } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { ownMessage } from "../check-finding.js";
 import { PAGE_END } from "../web/checks.js";
-import { savedSignInTags, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
+import { SAVED_SIGN_IN_TAG, savedSignInTags, signedInPageSteps, signedInPreconditions, signedInTitle, type SignedInPlan } from "../identity/signed-in.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_ALL_RULES_TAG, A11Y_FAILURE_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, WCAG_TAGS, type A11yImpact } from "./audit.js";
 import { A11Y_KEYBOARD_TAG } from "./keyboard.js";
-
-export { A11Y_ALL_RULES_TAG } from "./audit.js";
 
 /**
  * The rule version an audit runs (axe-core release and the WCAG tags), stamped on every generated spec's tags so results of different
@@ -32,7 +34,12 @@ export interface A11yGenOptions {
     allRules?: boolean;
     /** Pages only a signed-in account can open (identity/signed-in.ts): they get signed-in audits instead. */
     excludePaths?: ReadonlySet<string>;
+    /** The run signs in (it has a signed-in plan): a page a visitor cannot reach is not asked to get sign-in details (SIGNS_IN_TAG). */
+    signsIn?: boolean;
 }
+
+/** On a visitor's audit in a run that signs in: notReachedReason does not ask for the sign-in details the project already has. */
+export const SIGNS_IN_TAG = "run-signs-in";
 
 /** Lower = audited first. Types not listed here are skipped. */
 const RANK: Partial<Record<PageType, number>> = {
@@ -146,7 +153,8 @@ export function generateA11ySpecs(model: AppModel, opts: A11yGenOptions): DraftS
     return pickPages(model, opts.maxPages + skip.size, opts.perTypeScale ?? 1)
         .filter(({ page }) => !skip.has(page.path || "/"))
         .slice(0, opts.maxPages)
-        .map(({ page, type }) => a11ySpec(page, type, threshold, opts.allRules === true));
+        .map(({ page, type }) => a11ySpec(page, type, threshold, opts.allRules === true))
+        .map((d) => (opts.signsIn ? { ...d, tags: [...d.tags, SIGNS_IN_TAG] } : d));
 }
 
 /** First words of the step that proves the page opened as itself; notReachedReason keys on it. */
@@ -163,8 +171,8 @@ const STAYED_PAUSE_MS = 1_000;
  * to its sign-in page.
  */
 export function stayedStep(path: string): Step[] {
-    const pathname = (path.split(/[?#]/)[0] ?? "/").replace(/\/+$/, "");
-    if (!pathname) return [];
+    const pathname = barePath(path);
+    if (pathname === "/") return [];
     return [
         { action: "wait", ms: STAYED_PAUSE_MS, description: "Let the page finish loading: a page behind a sign-in may still move to the sign-in page" },
         { action: "assert", check: "urlPattern", expected: `${pathname}${PAGE_END}`, description: `${STAYED_PREFIX}${pathname}: the page was not left for a sign-in page` },
@@ -173,6 +181,105 @@ export function stayedStep(path: string): Step[] {
 
 /** The page a "still on" pattern names: without its end (PAGE_END, or the `**` of steps written before it). */
 const pageOf = (pattern: string) => (pattern.endsWith(PAGE_END) ? pattern.slice(0, -PAGE_END.length) : pattern.replace(/\*+$/, ""));
+
+/** The page a check looked at: the one its last "Still on" step names (a check through a journey), else the last page it opened. */
+export function checkedPath(steps: readonly Step[]): string {
+    for (let i = steps.length - 1; i >= 0; i--) {
+        const s = steps[i]!;
+        if (s.action === "assert" && (s.check === "url" || s.check === "urlPattern") && s.description?.startsWith(STAYED_PREFIX)) return pageOf(String(s.expected));
+        if (s.action === "navigate") return s.url || "/";
+    }
+    return "/";
+}
+
+/** On a check of the page a validated journey ends on, opened through the journey's own steps (it cannot be opened by its address). */
+export const JOURNEY_END_TAG = "journey-end";
+/** Pages checked through a journey at most per run: each check replays its journey. */
+export const MAX_JOURNEY_END_PAGES = 5;
+/** Steps after which the browser may be on another page. */
+const MOVES: ReadonlySet<Step["action"]> = new Set(["click", "press", "select", "check", "dialog", "drag", "upload", "useBlock"]);
+/** A path without its query, fragment and trailing slash: how pages are compared. */
+export const barePath = (p: string) => (p.split(/[?#]/)[0] ?? "/").replace(/\/+$/, "") || "/";
+
+/**
+ * The page a journey ends on, as its own steps say it: the last page it opens or whose address it checks, with nothing after that which
+ * could move the browser on. Undefined when the steps do not say (a click after the last address), or the journey works in a popup.
+ */
+export function journeyEndPath(journey: TestSpec, origin: string): string | undefined {
+    const own = (u: string): string | undefined => {
+        if (u.includes("{{")) return undefined;
+        if (u.startsWith("/")) return barePath(u);
+        try {
+            const x = new URL(u);
+            return x.origin === new URL(origin).origin ? barePath(x.pathname) : undefined;
+        } catch {
+            return undefined;
+        }
+    };
+    let end: string | undefined;
+    for (const s of journey.steps) {
+        if ("inPopup" in s && s.inPopup) return undefined;
+        if (s.action === "navigate") end = own(s.url);
+        else if (s.action === "assert" && s.check === "url" && typeof s.expected === "string") end = own(s.expected);
+        // A glob: the fixed part before its end (PAGE_END, ** or *); one with a wildcard inside names no single page.
+        else if (s.action === "assert" && s.check === "urlPattern" && typeof s.expected === "string") end = /^[^*?[\]{}]+$/.test(pageOf(s.expected)) ? own(pageOf(s.expected)) : undefined;
+        else if (MOVES.has(s.action)) end = undefined;
+    }
+    return end;
+}
+
+export interface JourneyEnd {
+    path: string;
+    journey: TestSpec;
+}
+
+/**
+ * The distinct pages validated journeys end on that were not opened by their address (`reached`: bare paths a check or the crawl did open),
+ * at most MAX_JOURNEY_END_PAGES: first those whose own check said it could not reach them (`first`), then the rest, each in the journeys'
+ * order. The home page is always opened directly.
+ */
+export function journeyEnds(journeys: readonly TestSpec[], origin: string, reached: ReadonlySet<string>, first: ReadonlySet<string> = new Set()): JourneyEnd[] {
+    const ends = journeys.flatMap((journey) => {
+        const path = journeyEndPath(journey, origin);
+        return path && path !== "/" && !reached.has(path) ? [{ path, journey }] : [];
+    });
+    const out = new Map<string, JourneyEnd>();
+    for (const end of [...ends.filter((e) => first.has(e.path)), ...ends.filter((e) => !first.has(e.path))]) {
+        if (out.size >= MAX_JOURNEY_END_PAGES) break;
+        if (!out.has(end.path)) out.set(end.path, end);
+    }
+    return [...out.values()];
+}
+
+/** A check of one page (its address check, then its own steps) made to open the page through a journey: the journey's steps first. */
+export function throughJourney(check: DraftSpec, { path, journey }: JourneyEnd): DraftSpec {
+    const stayed = check.steps.findIndex((s) => s.action === "assert" && s.description?.startsWith(STAYED_PREFIX));
+    const via = journey.title.slice(0, 80);
+    return {
+        ...check,
+        title: check.title.replace(/\)$/, `, through "${via}")`),
+        description: `${check.description} The page is reached through the journey "${via}", the way a visitor gets there.`,
+        priority: journey.priority,
+        preconditions: journey.preconditions,
+        steps: [...journey.steps, ...stayedStep(path), ...check.steps.slice(stayed + 1)],
+        testData: journey.testData,
+        // The journey's account (a role's sign-in in its steps, or a saved sign-in) comes with it.
+        tags: [...new Set([...check.tags, JOURNEY_END_TAG, ...journey.tags.filter((t) => t.startsWith("role:") || t.startsWith(SAVED_SIGN_IN_TAG))])],
+    };
+}
+
+/**
+ * How a check through a journey is rendered: one whose journey makes records (its test data carries a run tag, cleanup/helper.ts) gets a
+ * new tag of its own (the render context's runTag), so it signs up again instead of meeting "already exists" from the journey's own runs.
+ */
+export function journeyEndRender(render: RenderContext, spec: Pick<TestSpec, "testData">): RenderContext {
+    return runTagOf(spec) ? { ...render, runTag: makeRunTag() } : render;
+}
+
+/** Accessibility audits of the pages journeys end on (journeyEnds), each through its journey. */
+export function journeyEndA11ySpecs(ends: readonly JourneyEnd[], opts: { allRules?: boolean } = {}): DraftSpec[] {
+    return ends.map((end) => throughJourney(a11ySpec({ path: end.path, title: "" } as PageModel, "other", "serious", opts.allRules === true), end));
+}
 
 /**
  * A check that failed at its stayedStep never reached its page: "not checked, needs a sign-in", a plain failure, never a finding and
@@ -184,15 +291,24 @@ export function notReachedReason(spec: TestSpec, run: ScriptRun): string | undef
     const step = failed ? spec.steps[failed.index] : undefined;
     // "url": address steps written before the path was matched from its start.
     if (step?.action !== "assert" || (step.check !== "url" && step.check !== "urlPattern") || !step.description?.startsWith(STAYED_PREFIX)) return undefined;
-    return `Not checked: needs a sign-in. Opening ${pageOf(String(step.expected))} as a visitor led to another page, most likely the sign-in page, so this page was not checked. Add the project's sign-in details or a test account to check it signed in.`;
+    const page = pageOf(String(step.expected));
+    const landedAt = /Received(?: string)?:\s*"(https?:\/\/[^"\s]+)"/.exec(failed?.error ?? "")?.[1];
+    if (spec.tags.includes(JOURNEY_END_TAG)) return `Not checked: after the journey's steps the browser was on ${landedAt ? new URL(landedAt).pathname : "another page"} instead of ${page}, so this page was not checked.`;
+    // Where it landed, from Playwright's message: a page that is not a sign-in page (/checkout sent to /cart) needs a journey, not sign-in details.
+    const path = landedAt ? new URL(landedAt).pathname : undefined;
+    if (path && !/log-?in|sign-?in|auth|sso|session/i.test(path)) {
+        return `Not checked: opening ${page} as a visitor led to ${path} instead, so this page was not checked. It may need a sign-in, or be reachable only through a journey (for example a cart with something in it).`;
+    }
+    const why = `Not checked: needs a sign-in. Opening ${page} as a visitor led to another page, most likely the sign-in page, so this page was not checked.`;
+    if (spec.tags.includes(SIGNS_IN_TAG)) return `${why} The run signed in, but this page was not among the pages it checked signed in.`;
+    return `${why} Add the project's sign-in details or a test account to check it signed in.`;
 }
 
 /** Audits of the pages behind a login: sign in as the account, open the page, audit it (same rules as the anonymous audits). */
-export function generateSignedInA11ySpecs(plan: SignedInPlan, opts: { threshold?: A11yImpact; allRules?: boolean } = {}): DraftSpec[] {
-    const threshold = opts.threshold ?? "serious";
+export function generateSignedInA11ySpecs(plan: SignedInPlan, opts: { allRules?: boolean } = {}): DraftSpec[] {
     return plan.accounts.flatMap(({ account, pages }) =>
         pages.map((p): DraftSpec => {
-            const anon = a11ySpec({ path: p.path, title: p.name } as PageModel, "other", threshold, opts.allRules === true);
+            const anon = a11ySpec({ path: p.path, title: p.name } as PageModel, "other", "serious", opts.allRules === true);
             return {
                 ...anon,
                 title: signedInTitle(anon.title.replace(/^Page/, p.label ? `${p.label} page` : "Page"), account),
@@ -275,16 +391,8 @@ export function a11yFinding(spec: TestSpec, run: ScriptRun): string | undefined 
     // failedStepIndex is -1 only when Playwright reported no numbered steps; then rely on the message alone.
     if (step ? !isA11yStep(step) : !spec.steps.some(isA11yStep)) return undefined;
     const text = run.steps.find((s) => s.index === run.failedStepIndex)?.error ?? run.error ?? "";
-    const at = text.indexOf(A11Y_FAILURE_PREFIX);
-    if (at < 0) return undefined;
-    // Keep the rule lines, drop Playwright's trailing call log / stack if any.
-    const lines = text.slice(at).split("\n");
-    const end = lines.findIndex((l, i) => i > 0 && !l.startsWith("- "));
-    const message = lines
-        .slice(0, end < 0 ? lines.length : end)
-        .join("\n")
-        .trim()
-        .slice(0, 1000);
+    const message = ownMessage(text, A11Y_FAILURE_PREFIX)?.slice(0, 1000);
+    if (message === undefined) return undefined;
     // An audit that keeps every rule (A11Y_ALL_RULES_TAG) noted them all: they follow the message, whatever their impact.
     const all = run.notes?.indexOf(A11Y_ALL_RULES_PREFIX) ?? -1;
     return all < 0 ? message : [message, A11Y_ALL_RULES_PREFIX, ...run.notes!.slice(all + 1).filter((l) => l.startsWith("- ") || l === A11Y_NEEDS_REVIEW_PREFIX)].join("\n");

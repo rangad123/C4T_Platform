@@ -282,7 +282,7 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
                 set.retester_id = person!;
                 notices.push({ projectId: pid, bugId, event: "retest", actorId, targetUserId: person });
             } else if (action === "REOPEN") {
-                notices.push({ projectId: pid, bugId, event: "reopened", actorId, targetUserId: (bug.assignee_id as string | null) ?? null });
+                notices.push({ projectId: pid, bugId, event: "reopened", actorId });
             } else if (action === "UNDO") {
                 set.duplicate_of = null;
                 // The accepted match behind the duplicate link is open to decide again.
@@ -302,8 +302,8 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
             await t.run(`UPDATE triage_bugs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...cols.map((c) => set[c]!), bug.id as string);
             await store.addDecision({ projectId: pid, bugId: bug.id as string, action, fromValue, toValue, note: body.note || null, actorId }, t);
         });
-        // After the commit; a notification that fails never undoes the decision.
-        for (const n of notices) await notifyTriage(sql, n).catch(() => undefined);
+        // After the commit; a notification that fails never undoes the decision (notifyTriage never throws).
+        for (const n of notices) await notifyTriage(sql, n);
         return bugDetailFor(ctx, req, pid, bugId);
     });
 

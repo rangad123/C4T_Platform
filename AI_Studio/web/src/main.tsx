@@ -48,9 +48,9 @@ function Pages() {
     if (a === "create") return <CreateProjectPage />;
     // Founder review 2026-11-19 (Q2): Test development is out of the sidebar for now, so an old link or bookmark opens Projects.
     if (a === "develop") return <Home />;
-    // `#/runners` and `#/runners/:id` (removed in round 45) are redirected to Your runner in Settings (lib/aliases.ts).
+    // `#/runners` and `#/runners/:id` are redirected to Your runner in Settings (lib/aliases.ts).
     if (a === "integrations") return <IntegrationsPage />;
-    // Reusable libraries (round 37) took the Folders place; grouping projects into folders opens from the Projects page.
+    // Reusable libraries are in the menu; grouping projects into folders opens from the Projects page.
     if (a === "libraries") return <LibrariesPage />;
     if (a === "project-folders") return <FoldersPage />;
     if (a === "agents") return b ? <AgentDetailPage id={b} key={b} /> : <AgentsPage />;

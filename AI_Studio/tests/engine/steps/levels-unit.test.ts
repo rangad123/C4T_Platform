@@ -19,6 +19,11 @@ describe("exploration levels", () => {
         expect(LEVEL_SETTINGS.everything.checkPages).toBe(Infinity);
     });
 
+    it("Thorough's test writer has room for a cart or order scenario (bench-seeded-7)", () => {
+        // Written cart tests already record 30-32 steps, plus sign-in and the steps that only read the page: 30 ran out on them (owner: 45).
+        expect(LEVEL_SETTINGS.thorough.authoringMaxSteps).toBe(45);
+    });
+
     it("new jobs default to thorough's limits", () => {
         expect(DEFAULT_JOB_OPTIONS).toMatchObject({ maxPages: 60, maxDepth: 4, maxScenarios: 50 });
         expect(DEFAULT_JOB_OPTIONS.level).toBeUndefined();

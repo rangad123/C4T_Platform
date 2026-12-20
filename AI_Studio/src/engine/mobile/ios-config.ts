@@ -1,7 +1,7 @@
 /**
  * The Taqwright configuration for an iOS run, and the environment the Taqwright process gets. Both are built from fixed text and a
  * few validated values (simulator name and id, bundle id, a port, a time limit): nothing a spec says is ever put into the config,
- * no path leaves the machine, and no secret is involved (the test process gets no credentials and no platform variables).
+ * and no path leaves the machine. The test process gets the project's test account, as on Android, and no platform variables.
  */
 
 /**
@@ -48,9 +48,11 @@ export interface IosChildEnvInput {
     bundleId?: string;
     port: number;
     testTimeoutMs: number;
+    /** The project's test account, for steps that type {{credentials.*}} (as on Android). */
+    credentials?: { username: string; password: string } | undefined;
 }
 
-/** The variables the Taqwright process reads for an iOS run. Empty credentials are set on purpose so none can be inherited. */
+/** The variables the Taqwright process reads for an iOS run. Without a test account the credentials are empty on purpose, so none can be inherited. */
 export function iosChildEnv(i: IosChildEnvInput): Record<string, string> {
     return {
         FORCE_COLOR: "0",
@@ -61,8 +63,8 @@ export function iosChildEnv(i: IosChildEnvInput): Record<string, string> {
         // The generated script reads this name for both platforms (it holds the Android package or the iOS bundle id).
         MOBILE_APP_PACKAGE: i.bundleId ?? "",
         MOBILE_TEST_TIMEOUT_MS: String(Math.round(i.testTimeoutMs)),
-        TEST_USERNAME: "",
-        TEST_PASSWORD: "",
+        TEST_USERNAME: i.credentials?.username ?? "",
+        TEST_PASSWORD: i.credentials?.password ?? "",
     };
 }
 

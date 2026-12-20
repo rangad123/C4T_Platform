@@ -26,7 +26,8 @@ import { needsPreparation, runEachPrepared } from "../mobile/state/clean-start.j
 import { runOnConnectedPhones } from "../mobile/cloud/local-parallel.js";
 import { withPhoneChecks } from "../mobile/quality/run-checks.js";
 import { pickRunDevice, ranOnSentence, type RunDevice } from "../mobile/device/choose.js";
-import { preflight, preflightCall } from "../mobile/device/preflight.js";
+import { launcherCall } from "../mobile/device/launcher.js";
+import { preflight } from "../mobile/device/preflight.js";
 import { asInfrastructure, infraKind, PHONE_INFRA_PREFIX } from "../mobile/device/infra.js";
 import { HELPER_PACKAGES } from "../mobile/device/ready.js";
 import { LAUNCH_APP_PATCH } from "../mobile/device/start-script.js";
@@ -63,7 +64,6 @@ export interface MobileRunEnv {
     onDevice?: (d: UsedDevice) => void | Promise<void>;
 }
 
-/** The device a run used, as the run found it. */
 export interface UsedDevice {
     serial: string;
     model?: string | undefined;
@@ -138,7 +138,6 @@ function taqwrightCli(): string {
     return path.join(path.dirname(require.resolve("@taqwright/taqwright")), "bin", "index.js");
 }
 
-/** A TCP port nothing is using right now. */
 export function freePort(): Promise<number> {
     return new Promise((resolve, reject) => {
         const srv = net.createServer();
@@ -262,7 +261,7 @@ async function prepareDevice(env: MobileRunEnv, source: NodeJS.ProcessEnv, signa
             return { problem: e instanceof Error ? e.message : String(e) };
         }
     }
-    const pf = await preflight(preflightCall(adb.forSerial(facts.serial)), { device: facts, appPackage: env.target.appPackage, apkGiven: Boolean(env.target.apkPath) });
+    const pf = await preflight(launcherCall(adb.forSerial(facts.serial)), { device: facts, appPackage: env.target.appPackage, apkGiven: Boolean(env.target.apkPath) });
     for (const n of pf.notes) env.log?.(n);
     if (!pf.ok) return { problem: pf.problem ?? "The phone is not ready to run tests." };
     if (pf.launch?.component) {
@@ -316,10 +315,11 @@ async function execute(scratchDir: string, scripts: ScriptInput[], env: MobileRu
         TEST_USERNAME: env.credentials?.username ?? "",
         TEST_PASSWORD: env.credentials?.password ?? "",
         ...(systemPort ? { MOBILE_SYSTEM_PORT: String(systemPort) } : {}),
-        // Round 24: the screen that opens the app on this device and the user it runs as (pre-flight), how a permission question still showing is
+        // The screen that opens the app on this device and the user it runs as (pre-flight), how a permission question still showing is
         // answered by the test's dialog watch, and whether the device is a real phone (never an emulator Taqwright might start).
         ...(launch ? { MOBILE_APP_COMPONENT: launch.component, MOBILE_APP_USER: String(launch.user) } : {}),
-        MOBILE_PERMISSION_ANSWER: "allow",
+        // As the exploration answered: new scripts deny first and allow when asked again; older scripts deny.
+        MOBILE_PERMISSION_ANSWER: "deny",
         ...(phone ? { MOBILE_DEVICE_KIND: "phone" } : {}),
     };
 

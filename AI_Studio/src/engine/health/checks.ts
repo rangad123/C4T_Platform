@@ -18,7 +18,8 @@
  *  - noBrokenLinks     <a href> to the site on the page (de-duplicated, at most 40, state-changing
  *                      looking paths such as /logout skipped) checked with HEAD (GET to confirm),
  *                      following redirects within the site; 404 / 410 / 5xx / unreachable are broken,
- *                      2xx / 3xx / 401 / 403 are fine.
+ *                      2xx / 3xx / 401 / 403 are fine, except a 2xx page that says "not found" on a single-page app.
+ *                      Also every picture on the page that did not load, from any host (lazy ones loaded first).
  *  - noMixedContent    http:// subresources on an https page (requests, blocked-content console
  *                      messages and http:// attributes in the DOM).
  *  - pageBasics        <title>, <html lang>, viewport meta, exactly one <h1> (all "low").
@@ -46,7 +47,13 @@ export const HEALTH_HELPER_SOURCE = String.raw`const HEALTH_PREFIX = ${JSON.stri
 const HEALTH_MAX_LINES = ${HEALTH_MAX_LINES};
 const HEALTH_MAX_LINKS = ${HEALTH_MAX_LINKS};
 // Known noise: not the application's own defects.
-const HEALTH_NOISE_URL = /favicon\.ico|apple-touch-icon|\/\.well-known\/|(?:chrome|moz|safari)-extension:|google-analytics|googletagmanager|doubleclick|googlesyndication|connect\.facebook|facebook\.net|hotjar|clarity\.ms|segment\.(?:io|com)|sentry\.io|mixpanel|amplitude|fullstory|newrelic|nr-data\.net|datadoghq|plausible\.io|matomo|cloudflareinsights/i;
+const HEALTH_TAG_URL = /favicon\.ico|apple-touch-icon|\/\.well-known\/|(?:chrome|moz|safari)-extension:|google-analytics|googletagmanager|doubleclick|googlesyndication|connect\.facebook|facebook\.net|hotjar|clarity\.ms|segment\.(?:io|com)|mixpanel|amplitude|plausible\.io|matomo|cloudflareinsights/i;
+// Error-monitoring agents wrap the page's timers, handlers and console.error, so they sit in the stack of the app's own errors and the
+// browser reports the app's console.error at the agent's file: their requests are noise, but an error is judged by where it was thrown.
+const HEALTH_WRAPPER_URL = /newrelic|nr-data\.net|datadoghq|fullstory|sentry\.io|sentry-cdn\.com/i;
+const HEALTH_NOISE_URL = new RegExp(HEALTH_TAG_URL.source + "|" + HEALTH_WRAPPER_URL.source, "i");
+// Widgets embedded with a <script src> in the HTML (payments, captchas, maps, video, chat): another company's script, not the app's bundle.
+const HEALTH_WIDGET_URL = /js\.stripe\.com|stripe\.network|google\.com\/recaptcha|gstatic\.com|maps\.googleapis\.com|apis\.google\.com|youtube\.com|ytimg\.com|vimeo\.com|paypal\.com|paypalobjects\.com|calendly\.com|intercom|hs-scripts|zdassets|crisp\.chat|tawk\.to|hcaptcha\.com|challenges\.cloudflare\.com/i;
 const HEALTH_NOISE_TEXT = /^Failed to load resource|(?:chrome|moz|safari)-extension:|ResizeObserver loop|^Script error\.?$/i;
 // Links that look like they change state when fetched are never requested.
 const HEALTH_RISKY_PATH = /(?:^|[\/_-])(?:log-?out|sign-?out|delete|remove|destroy|unsubscribe|cancel|reset)(?:$|[\/._?-])/i;
@@ -77,21 +84,24 @@ function installHealthCollector(page, origin) {
     const scriptHosts = new Set();
     const ownScript = (u) => { try { return isOwn(u) || scriptHosts.has(new URL(u).host); } catch (e) { return false; } };
     const state = { origin, errors: [], failed: [], insecure: [], reading: [], ownScript };
+    // The page the browser was on when something was reported (healthOnlyPage).
+    const on = () => { try { return new URL(page.url()).pathname.replace(/\/+$/, "") || "/"; } catch (e) { return ""; } };
     page.on("response", (r) => {
         if (r.request().resourceType() !== "document" || r.frame() !== page.mainFrame()) return;
         state.reading.push(r.text().then((html) => {
             for (const m of html.matchAll(/<script\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) {
-                try { const u = new URL(m[1], r.url()); if (/^https?:$/.test(u.protocol) && !HEALTH_NOISE_URL.test(u.href)) scriptHosts.add(u.host); } catch (e) { /* not an address */ }
+                try { const u = new URL(m[1], r.url()); if (/^https?:$/.test(u.protocol) && !HEALTH_NOISE_URL.test(u.href) && !HEALTH_WIDGET_URL.test(u.href)) scriptHosts.add(u.host); } catch (e) { /* not an address */ }
             }
         }, () => undefined));
     });
     const where = (u) => { try { const p = new URL(u); return (p.host === new URL(origin).host ? "" : p.host) + p.pathname + p.search; } catch (e) { return String(u); } };
     page.on("pageerror", (e) => {
         const text = String((e && e.message) || e || "");
-        const stack = String((e && e.stack) || "");
-        if (HEALTH_NOISE_TEXT.test(text) || HEALTH_NOISE_URL.test(stack)) return;
+        const scripts = String((e && e.stack) || "").match(/https?:\/\/[^\s)]+/g) || [];
+        // Thrown inside a tag or monitoring script (its first frame) is noise; one that only passes through it is not.
+        if (HEALTH_NOISE_TEXT.test(text) || (scripts.length && HEALTH_NOISE_URL.test(scripts[0]))) return;
         // Judged when asserted (ownScript): thrown where none of the site's own scripts take part (an embedded player or chat widget) is not the page's error.
-        state.errors.push({ kind: "Uncaught error", text, scripts: stack.match(/https?:\/\/[^\s)]+/g) || [] });
+        state.errors.push({ kind: "Uncaught error", text, scripts, at: on() });
     });
     page.on("console", (m) => {
         const text = m.text();
@@ -99,27 +109,43 @@ function installHealthCollector(page, origin) {
         const mixed = /Mixed Content: .*?requested an insecure [\w -]+ '([^']+)'/.exec(text);
         if (mixed) { state.insecure.push(mixed[1]); return; }
         const loc = m.location();
-        if (HEALTH_NOISE_TEXT.test(text) || (loc && loc.url && HEALTH_NOISE_URL.test(loc.url))) return;
-        state.errors.push({ kind: "console.error", text, scripts: loc && /^https?:/i.test(loc.url || "") ? [loc.url] : [] });
+        if (HEALTH_NOISE_TEXT.test(text) || (loc && loc.url && HEALTH_TAG_URL.test(loc.url))) return;
+        // Reported at a monitoring agent's console wrapper, the caller is unknown: the page's own, unless the text names a tag or widget host.
+        if (loc && HEALTH_WRAPPER_URL.test(loc.url || "") && (HEALTH_TAG_URL.test(text) || HEALTH_WIDGET_URL.test(text))) return;
+        const at = loc && /^https?:/i.test(loc.url || "") && !HEALTH_WRAPPER_URL.test(loc.url) ? loc.url + (typeof loc.lineNumber === "number" ? ":" + (loc.lineNumber + 1) : "") : "";
+        state.errors.push({ kind: "console.error", text, scripts: at ? [at] : [], at: on() });
     });
     page.on("response", (r) => {
         const url = r.url();
         if (r.status() < 400 || !isOwn(url) || HEALTH_NOISE_URL.test(url)) return;
         // A visitor refused data by a background call (GET /api/me answering 401) is the expected answer; access is the Security agent's.
         if ((r.status() === 401 || r.status() === 403) && /^(?:fetch|xhr)$/.test(r.request().resourceType())) return;
-        state.failed.push({ method: r.request().method(), status: r.status(), where: where(url) });
+        // doc: the main frame's own page, which a check through a journey does not count when it is the journey's end (healthOnlyPage).
+        const doc = r.request().resourceType() === "document" && r.frame() === page.mainFrame();
+        state.failed.push({ method: r.request().method(), status: r.status(), where: where(url), at: on(), doc });
     });
     page.on("requestfailed", (r) => {
         const url = r.url();
         const reason = (r.failure() && r.failure().errorText) || "network error";
         if (!isOwn(url) || HEALTH_NOISE_URL.test(url) || /ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load request cancelled/i.test(reason)) return;
-        state.failed.push({ method: r.method(), status: 0, where: where(url), reason });
+        state.failed.push({ method: r.method(), status: 0, where: where(url), reason, at: on() });
     });
     page.on("request", (r) => {
         const url = r.url();
         if (/^http:\/\//i.test(url) && r.resourceType() !== "document") state.insecure.push(url);
     });
     return state;
+}
+
+/**
+ * A check through a journey (a11y/specs.ts throughJourney), or after a sign-in, judges the page it ends on, not the way there: what was reported while
+ * the browser was on another page, and the journey's own submissions on this one (a 422 for the invalid coupon it means to try), are dropped.
+ * So is a 4xx the page itself answered: the journey that passed meant to open it (a "not found" page answers 404). A 5xx stays.
+ */
+function healthOnlyPage(health, path) {
+    const own = (f) => f.doc && f.status < 500 && (f.where.split(/[?#]/)[0].replace(/\/+$/, "") || "/") === path;
+    health.errors = health.errors.filter((e) => e.at === path);
+    health.failed = health.failed.filter((f) => f.at === path && (f.method === "GET" || f.method === "HEAD") && !own(f));
 }
 
 function healthClip(s, n) {
@@ -180,6 +206,56 @@ async function healthLinks(page, origin) {
     return out.slice(0, HEALTH_MAX_LINKS);
 }
 
+/**
+ * A single-page app answers 200 at every address and its router draws "Page not found": a link to such a page is broken too. Judged only
+ * when a made-up address of the site draws such a page, so the app's wording is known to match; at most 5 links, opened in a new tab.
+ * Header and menu links are the same on every page: only the home page's check opens them.
+ */
+async function healthSoftNotFound(page, origin, all) {
+    const home = new URL(page.url()).pathname === "/";
+    const menus = home ? [] : await page.$$eval("header a[href], nav a[href], [role=navigation] a[href], [role=banner] a[href]", (els) => els.map((a) => a.href)).catch(() => []);
+    const shared = new Set(menus.map((h) => { try { const u = new URL(h); u.hash = ""; return u.toString(); } catch (e) { return h; } }));
+    const urls = all.filter((u) => !shared.has(u)).slice(0, 5);
+    if (urls.length === 0) return [];
+    const missing = new URL("/aitp-missing-" + Math.random().toString(36).slice(2, 10), origin).href;
+    try {
+        if ((await healthLinkStatus(page, missing)) >= 300) return [];
+        const tab = await page.context().newPage();
+        try {
+            const notFound = async (url) => {
+                await tab.goto(url, { waitUntil: "load", timeout: 10000 });
+                await tab.waitForSelector("h1", { timeout: 2000 }).catch(() => undefined);
+                const seen = await tab.evaluate(() => ({ title: document.title, h1: ((document.querySelector("h1") || {}).textContent || "").slice(0, 200) }));
+                return /\b404\b|not found/i.test(seen.title + " " + seen.h1);
+            };
+            if (!(await notFound(missing))) return [];
+            const out = [];
+            for (const url of urls) if (await notFound(url).catch(() => false)) out.push(url);
+            return out;
+        } finally {
+            await tab.close().catch(() => undefined);
+        }
+    } catch (e) {
+        return [];
+    }
+}
+
+/** Pictures that did not load, wherever they are served from (a shop's CDN); lazy ones are loaded first. A 1×1 tracking pixel is no picture. */
+async function healthBrokenImages(page) {
+    const found = await page.evaluate(async () => {
+        const pause = () => new Promise((r) => setTimeout(r, 100));
+        for (const img of Array.from(document.images)) if (img.loading === "lazy") img.loading = "eager";
+        for (let i = 0, y = 0; i < 20 && y < Math.min(document.documentElement.scrollHeight, 15000); i++, y += window.innerHeight) { window.scrollTo(0, y); await pause(); }
+        window.scrollTo(0, 0);
+        for (let t = 0; t < 50 && !Array.from(document.images).every((i) => i.complete); t++) await pause();
+        return Array.from(document.images).filter((i) => {
+            const r = i.getBoundingClientRect();
+            return i.complete && i.naturalWidth === 0 && /^https?:/i.test(i.currentSrc || i.src) && r.width >= 2 && r.height >= 2;
+        }).map((i) => ({ src: i.currentSrc || i.src, alt: (i.alt || "").trim() }));
+    }).catch(() => []);
+    return (Array.isArray(found) ? found : []).filter((i) => !HEALTH_NOISE_URL.test(i.src));
+}
+
 /** Run one health check against what the collector has seen. Throws "<prefix> ..." when it fails. */
 async function healthAssert(page, health, check) {
     await healthSettle(page);
@@ -188,8 +264,16 @@ async function healthAssert(page, health, check) {
         const seen = new Set();
         const errs = health.errors.filter((e) => { const k = e.kind + e.text; if (seen.has(k) || (e.scripts.length && !e.scripts.some(health.ownScript))) return false; seen.add(k); return true; });
         if (errs.length === 0) return;
+        // Where it came from: the first of the site's own scripts in its stack, "/app.js:12" (the end of a long path is the part that tells).
+        const at = (e) => {
+            try {
+                const u = new URL(e.scripts.find(health.ownScript));
+                const p = (u.host === new URL(health.origin).host ? "" : u.host) + (u.pathname + u.search).replace(/(:\d+):\d+$/, "$1");
+                return " (at " + (p.length > 60 ? "..." + p.slice(-57) : p) + ")";
+            } catch (x) { return ""; }
+        };
         healthFail(healthPlural(errs.length, "JavaScript error") + (errs.length === 1 ? " was" : " were") + " reported on this page",
-            errs.map((e) => "- [medium] " + e.kind + ": " + healthClip(e.text, 140)));
+            errs.map((e) => "- [medium] " + e.kind + ": " + healthClip(e.text, 140) + at(e)));
     } else if (check === "noFailedRequests") {
         const byKey = new Map();
         for (const f of health.failed) {
@@ -205,19 +289,28 @@ async function healthAssert(page, health, check) {
     } else if (check === "noBrokenLinks") {
         const urls = await healthLinks(page, health.origin);
         const bad = [];
+        const fine = [];
         let next = 0;
         const worker = async () => {
             while (next < urls.length) {
                 const url = urls[next++];
                 const status = await healthLinkStatus(page, url);
                 if (status === 404 || status === 410 || status >= 500 || status === 0) bad.push({ url, status });
+                else if (status >= 200 && status < 300) fine.push(url);
             }
         };
         await Promise.all(Array.from({ length: Math.min(6, urls.length) }, worker));
-        if (bad.length === 0) return;
+        for (const url of await healthSoftNotFound(page, health.origin, fine.sort())) bad.push({ url, status: 200 });
+        const images = await healthBrokenImages(page);
+        if (bad.length === 0 && images.length === 0) return;
         bad.sort((a, b) => a.url.localeCompare(b.url));
-        healthFail(healthPlural(bad.length, "link") + " on this page " + (bad.length === 1 ? "is" : "are") + " broken (checked " + urls.length + ")",
-            bad.map((b) => { const p = new URL(b.url); return "- [medium] " + healthClip(p.pathname + p.search, 100) + " " + (b.status ? "returned HTTP " + b.status : "could not be reached"); }));
+        const head = [];
+        if (bad.length) head.push(healthPlural(bad.length, "link") + " on this page " + (bad.length === 1 ? "is" : "are") + " broken (checked " + urls.length + ")");
+        if (images.length) head.push(healthPlural(images.length, "image") + (bad.length ? "" : " on this page") + " did not load");
+        healthFail(head.join(" and "), [
+            ...bad.map((b) => { const p = new URL(b.url); return "- [medium] " + healthClip(p.pathname + p.search, 100) + " " + (b.status === 200 ? 'shows a "not found" page' : b.status ? "returned HTTP " + b.status : "could not be reached"); }),
+            ...images.map((i) => "- [medium] Image " + (i.alt ? '"' + healthClip(i.alt, 40) + '" (' + healthClip(i.src, 100) + ")" : healthClip(i.src, 100)) + " did not load"),
+        ]);
     } else if (check === "noMixedContent") {
         if (!/^https:/i.test(page.url())) return;
         const dom = await page.evaluate(() => {
@@ -261,13 +354,14 @@ export interface HealthCollector {
 export interface HealthRuntime {
     installHealthCollector(page: Page, origin: string): HealthCollector;
     healthAssert(page: Page, health: HealthCollector, check: HealthCheck): Promise<void>;
+    healthOnlyPage(health: HealthCollector, path: string): void;
 }
 
 let runtime: HealthRuntime | undefined;
 
 /** The exact helper the generated scripts carry, compiled for use inside the engine and in tests. */
 export function loadHealthRuntime(): HealthRuntime {
-    runtime ??= new Function(`${HEALTH_HELPER_SOURCE}\nreturn { installHealthCollector, healthAssert };`)() as HealthRuntime;
+    runtime ??= new Function(`${HEALTH_HELPER_SOURCE}\nreturn { installHealthCollector, healthAssert, healthOnlyPage };`)() as HealthRuntime;
     return runtime;
 }
 
@@ -300,7 +394,7 @@ export function worstTag(text: string): "critical" | "high" | "medium" | "low" |
 export const HEALTH_ADVICE: Record<HealthCheck, string> = {
     noConsoleErrors: "Open the page with the browser's developer console (F12) to see the error, then fix the script that throws it.",
     noFailedRequests: "Check the listed addresses: fix the server error or remove/repair the request the page makes to them.",
-    noBrokenLinks: "Fix or remove the listed links so visitors do not land on a missing page.",
+    noBrokenLinks: "Fix or remove the listed links and images so visitors do not land on a missing page or see a broken picture.",
     noMixedContent: "Load these resources over https:// (or relative URLs); browsers block or warn about insecure content on secure pages.",
     pageBasics: "Add the missing basics to the page's HTML; they help search engines, screen readers and phones.",
 };
@@ -318,7 +412,7 @@ export const HEALTH_BASIS: Record<HealthCheck, string> = {
 export function healthCheckOf(message: string): HealthCheck | undefined {
     if (/JavaScript errors? (?:was|were) reported/.test(message)) return "noConsoleErrors";
     if (/requests? to this site failed/.test(message)) return "noFailedRequests";
-    if (/links? on this page (?:is|are) broken/.test(message)) return "noBrokenLinks";
+    if (/links? on this page (?:is|are) broken|images? on this page did not load/.test(message)) return "noBrokenLinks";
     if (/insecure \(http:\/\/\) resources? (?:is|are) loaded/.test(message)) return "noMixedContent";
     if (/basic details? missing or wrong/.test(message)) return "pageBasics";
     return undefined;

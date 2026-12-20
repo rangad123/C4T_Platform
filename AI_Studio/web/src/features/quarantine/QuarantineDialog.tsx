@@ -56,7 +56,7 @@ export function QuarantineDialog({ projectId, testId, title, mode, entryId, sugg
 
     const quarantining = mode === "quarantine";
     return (
-        <Modal title={quarantining ? "Put this test in quarantine" : "Release this test from quarantine"} titleId="q-dialog-title" onClose={onClose} onSubmit={submit}>
+        <Modal title={quarantining ? "Put this test in quarantine" : "Release this test from quarantine"} titleId="q-dialog-title" onClose={onClose} onSubmit={submit} askBeforeDiscard>
             <p className="t-secondary">{title}</p>
             <p className="t-secondary">
                 {quarantining

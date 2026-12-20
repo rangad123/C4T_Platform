@@ -1,7 +1,7 @@
 import { LIBRARY_SECTIONS, RELEASE_SECTIONS, SETTINGS_MOVED, SETUP_SECTIONS, routes } from "./router.js";
 
 /**
- * Links that were written for earlier versions of the project's places (the six places of round 16, and before them single pages):
+ * Links that were written for earlier versions of the project's places (an earlier set of six places, and before them single pages):
  * bookmarks, links in emails and in run-sequence messages, hash routes of earlier versions.
  * Each old page maps to the place and section that now holds it, so nothing that used to open stops opening.
  *
@@ -44,16 +44,16 @@ const sectionOf = <T extends string>(q: URLSearchParams, list: readonly T[]): T 
 /** Where an old link now lives, or null when the link is already current. */
 export function resolveAlias(parts: string[], query: URLSearchParams): string | null {
     const [a, id, c, d] = parts;
-    // The Folders place became Reusable libraries (round 37).
+    // The old Folders place lands on Reusable libraries.
     if (a === "folders") return routes.libraries;
     // The step editor was its own page; it is the Steps tab of the test's workbench now.
     if (a === "tests" && id && c === "builder") return routes.testTab(id, "steps");
-    // Round 38: the Text tab is the DSL tab; its route stays `text` and `dsl` opens it too.
+    // The Text tab is the DSL tab; its route is `text` and `dsl` opens it too.
     if (a === "tests" && id && c === "dsl") return withQuery(routes.testTab(id, "text"), query);
-    // Round 45: the Runners pages are gone; every runner link (the list, one runner, `?add=computer`) lands on Your runner in Settings.
+    // Every old runner link (the list, one runner, `?add=computer`) lands on Your runner in Settings.
     if (a === "runners") return routes.yourRunner;
     if (a === "settings" && query.get("section") === "runners") return routes.yourRunner;
-    // The New project page of before round 37 (a chooser that made a web AI-agent project): Create a project now asks the platform,
+    // The old New project page (a chooser that made a web AI-agent project): Create a project asks the platform,
     // testing mode and agents. `#/new?project=` stays: it is Explore again for an existing project. A testing type and an address
     // carry over (`?type=security`, `?url=`).
     if (a === "new" && !query.get("project")) {
@@ -62,15 +62,15 @@ export function resolveAlias(parts: string[], query: URLSearchParams): string | 
         return withQuery(routes.createProject, keep);
     }
     if (a !== "projects" || !id || !c) return null;
-    // Round 38: the runnable tests are the Test scripts list; the Test cases place holds the written cases. An old link to the tests
+    // The runnable tests are the Test scripts list; the Test cases place holds the written cases. An old link to the tests
     // with a query about running (a status, weak checks, quarantine, a way of starting a test, Git) opens the scripts list with it.
     if (c === "tests" && !d && RUNNABLE_QUERY.some((k) => query.has(k))) return withQuery(routes.tests(id), query);
-    // Round 37 moved a project's runners to the Runners page; round 45 to Your runner in Settings.
+    // An old link to a project's runners lands on Your runner in Settings.
     if (c === "settings" && query.get("section") === "runners") return routes.yourRunner;
     // 2026-11: Test accounts, Frameworks, Storage and backup, Alerts and Issue tracker became parts of the Sign-in, General and Connections tabs.
     const moved = sectionOf(query, Object.keys(SETTINGS_MOVED) as (keyof typeof SETTINGS_MOVED)[]);
     if (c === "settings" && moved) return routes.projectSettings(id, moved);
-    // Round 25 replaced three places: Setup became Settings, and the sections of Library and Release moved to Test scripts,
+    // Three old places: Setup opens Settings, and the sections of Library and Release open in Test scripts,
     // Settings, Test cases and Runs. The old route helpers already point at the new homes (lib/router.ts). Any other query (the
     // welcome page's `start=phone`) is kept.
     if (c === "setup" || c === "library" || (c === "release" && !d)) {

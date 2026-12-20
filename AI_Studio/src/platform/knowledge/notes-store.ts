@@ -1,5 +1,5 @@
 /**
- * Notes for the AI (round 53): plain hints a person writes for their project, optionally tied to a path or page pattern. Written only
+ * Notes for the AI: plain hints a person writes for their project, optionally tied to a path or page pattern. Written only
  * through knowledge/notes-routes.ts (the project settings permission); every exploration reads them (engine/memory/notes.ts says how they are used).
  * Site memory (memory-store.ts) is what the AI learned; these are what people told it, so they live beside it and are never overwritten
  * by an analysis.

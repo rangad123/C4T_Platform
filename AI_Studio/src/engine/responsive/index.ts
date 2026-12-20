@@ -16,6 +16,10 @@ import { discoverBreakpoints, probeEdges } from "./breakpoints.js";
 import { hiddenOnPurpose, inventory, issueKey, measureStable, type Inventory, type RawIssue } from "./detect.js";
 import { checkDialogs, checkDropdowns, checkForms, checkNavigation, checkTabs, plainDialogButtons, type InteractionIssue, type Shoot } from "./interactions.js";
 import { openSettled, stabilise, withOutline } from "./settle.js";
+import { MAX_JOURNEY_END_PAGES, barePath } from "../a11y/specs.js";
+import type { Step } from "../spec/schema.js";
+import { executeStep, runtimeData } from "../web/interpreter.js";
+import { runTagOf } from "../cleanup/helper.js";
 import { RESPONSIVE_REPORT_KIND, type ResponsiveFinding, type ResponsiveKind, type ResponsiveReport, type ViewportRef } from "./types.js";
 
 export * from "./types.js";
@@ -42,6 +46,12 @@ export interface ResponsiveDeps {
     signedIn?: { paths: string[]; storageState?: BrowserContextOptions["storageState"] };
     /** The project allows data changes: plain buttons may be pressed to find their dialogs (a plain button may change data). */
     pressPlainButtons?: boolean;
+    /**
+     * Pages a visitor reaches only through a validated journey (a11y/specs.ts journeyEnds): each journey is replayed once at Laptop size,
+     * and its page is then measured at every size with the browser state the journey left (its cookies and storage: a cart with something
+     * in it). At most MAX_JOURNEY_END_PAGES.
+     */
+    journeys?: Array<{ path: string; title: string; steps: Step[]; testData: Record<string, string>; credentials?: { username: string; password: string; totpSecret?: string } }>;
 }
 
 type Vp = ViewportRef & { label: string; isMobile: boolean; hasTouch: boolean; deviceScaleFactor: number; userAgent?: string };
@@ -120,10 +130,27 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
             return finish(ctx, deps, report, occurrences);
         }
     }
+    // Pages reached only through a journey: the journey once, then its page measured like a signed-in one, with the state it left.
+    const taken = new Set(report.pages.map((p) => p.path));
+    for (const j of (deps.journeys ?? []).filter((j) => !taken.has(j.path)).slice(0, MAX_JOURNEY_END_PAGES)) {
+        throwIfAborted(ctx.signal);
+        // A journey that makes records (its data carries a run tag) is not replayed: this replay has no cleanup, so every run would leave an
+        // account or an order behind. Its page is still checked through the journey's own generated tests, which clean up.
+        const state = runTagOf(j) ? "the journey creates records and this check could not remove them again" : await replayJourney(browser, j, deps.baseUrl);
+        if (typeof state === "string") report.coverageNotes!.push(`Not measured: ${j.path}, reached only through the journey "${j.title.slice(0, 80)}", because ${state}.`);
+        else {
+            sets.push({ paths: [j.path], storageState: state });
+            report.pages.push({ path: j.path, tested: [], notTested: [] });
+            report.coverageNotes!.push(`Measured through a journey: ${j.path}, reached the way the journey "${j.title.slice(0, 80)}" reaches it.`);
+        }
+    }
     const interactive = interactiveIds(vps);
     /** Desktop sizes first (widest first), so the reference (navigation links, key content) is known before the phone and tablet sizes, smallest first. */
     const order = [...vps.filter((v) => !v.isMobile).sort((a, b) => b.width - a.width), ...vps.filter((v) => v.isMobile)];
     const reference = new Map<string, Inventory>();
+    /** Script errors each page reports at desktop size: one also at a phone or tablet size is the UX agent's, not a layout finding. */
+    const desktopSeen = new Map<string, Set<string>>();
+    const desktopErrors = (path: string) => desktopSeen.get(path) ?? desktopSeen.set(path, new Set()).get(path)!;
     let breakpoints: { edges: number[]; source: "css" | "fallback" } | undefined;
     try {
         // No desktop size chosen: the reference is taken at Laptop size, which is not itself reported as tested.
@@ -132,9 +159,10 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
             for (const set of sets) await withContext(browser, ref, set.storageState, async (context) => {
                 for (const path of set.paths) {
                     const page = await context.newPage();
+                    page.on("pageerror", (e) => desktopErrors(path).add(errorText(e)));
                     try {
                         const r = await openSettled(page, urlOf(path));
-                        if (r.response && r.response.status() < 400) {
+                        if (r && r.status() < 400) {
                             reference.set(path, await inventory(page));
                             breakpoints ??= await discoverBreakpoints(page);
                         }
@@ -153,6 +181,8 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                     throwIfAborted(ctx.signal);
                     const page = await context.newPage();
                     const url = urlOf(path);
+                    const thrown: string[] = [];
+                    page.on("pageerror", (e) => thrown.push(errorText(e)));
                     try {
                         let opened;
                         try {
@@ -161,15 +191,16 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                             notTested(path, vp.id, `The page did not open at this size: ${firstLine(e)}`);
                             continue;
                         }
-                        const status = opened.response?.status() ?? 0;
+                        const status = opened?.status() ?? 0;
                         if (status >= 400) {
                             notTested(path, vp.id, `The page answered HTTP ${status}, so its layout was not checked.`);
                             continue;
                         }
-                        // Sent to a sign-in page instead (a visitor, or a session that has expired): measuring it would report the
-                        // sign-in page's layout as this page's, a false clean result.
-                        if (await ledToSignIn(page, url)) {
-                            notTested(path, vp.id, `Opening it led to the sign-in page ${new URL(page.url()).pathname} instead, so its own layout was not checked.`);
+                        // Sent elsewhere (a sign-in page, or a checkout back to the cart): measuring it would report the other page's
+                        // layout as this page's, a false clean result.
+                        const left = await ledElsewhere(page, url);
+                        if (left) {
+                            notTested(path, vp.id, left);
                             continue;
                         }
                         if (!vp.isMobile && !reference.has(path)) reference.set(path, await inventory(page));
@@ -184,15 +215,28 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                             const seen = occurrences.filter((o) => o.path === path && groupKey(o.issue) === groupKey(issue)).map((o) => o.vp.width);
                             return !seen.length || vp.width < Math.min(...seen);
                         };
+                        /** Script errors already named in an interaction defect's words. */
+                        const told = new Set<string>();
+                        const loaded = thrown.length;
                         if (interactive.has(vp.id)) {
                             // Interaction defects are pictured when seen (the menu open, the dialog shown), with the culprit outlined.
                             const shoot: Shoot = async (i) => (smallestYet(i) ? save(shotName(path, vp, base.length + i.steps.length), page, i.selector) : undefined);
+                            // A script error while a check pressed things (not one the page already threw as it loaded) says why a menu or dialog failed.
+                            const onLoad = new Set(thrown);
+                            const during = async (check: () => Promise<InteractionIssue[]>) => {
+                                const from = thrown.length;
+                                const got = await check();
+                                const said = [...new Set(thrown.slice(from))].filter((m) => !onLoad.has(m)).slice(0, 3);
+                                if (said.length) for (const i of got) i.detail += ` The page reported: ${said.join("; ")}`;
+                                if (got.length) for (const m of said) told.add(m);
+                                return got;
+                            };
                             const acts: InteractionIssue[] = [
-                                ...(await checkNavigation(page, url, reference.get(path)?.navLinks ?? [], shoot)),
-                                ...(await checkDropdowns(page, url, shoot)),
-                                ...(await checkDialogs(page, url, deps.pressPlainButtons === true, shoot)),
-                                ...(await checkTabs(page, url, shoot)),
-                                ...(found.some((f) => f.kind === "form-unusable") ? [] : await checkForms(page, shoot)),
+                                ...(await during(() => checkNavigation(page, url, reference.get(path)?.navLinks ?? [], shoot))),
+                                ...(await during(() => checkDropdowns(page, url, shoot))),
+                                ...(await during(() => checkDialogs(page, url, deps.pressPlainButtons === true, shoot))),
+                                ...(await during(() => checkTabs(page, url, shoot))),
+                                ...(found.some((f) => f.kind === "form-unusable") ? [] : await during(() => checkForms(page, shoot))),
                             ];
                             if (!deps.pressPlainButtons && (await plainDialogButtons(page, 1)).length) plainSkipped = true;
                             // The presses changed the page (a tab left selected, a menu open): the static defects are pictured as loaded.
@@ -201,6 +245,11 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
                                 await stabilise(page);
                             }
                             found.push(...acts);
+                        }
+                        if (!vp.hasTouch) for (const m of thrown) desktopErrors(path).add(m);
+                        else {
+                            const own = [...new Set(thrown)].filter((m) => !told.has(m) && !desktopErrors(path).has(m) && !SCRIPT_NOISE.test(m));
+                            if (own.length) found.push(scriptError(own, own.some((m) => thrown.indexOf(m) >= loaded)));
                         }
                         const ref = { id: vp.id, width: vp.width, height: vp.height };
                         for (const issue of found) {
@@ -249,10 +298,59 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
     return finish(ctx, deps, report, occurrences);
 }
 
-/** The page left the address it was opened at for one with a password field: a sign-in page. */
-async function ledToSignIn(page: Page, url: string): Promise<boolean> {
+/**
+ * Why the page was not measured when it left the address it was opened at: for a sign-in page (a password field), or for a page that is
+ * not under it (a checkout sent back to the cart). A move under it (/docs to /docs/intro) or to a locale version is still this page.
+ */
+export async function ledElsewhere(page: Page, url: string): Promise<string | undefined> {
     const at = (u: string) => new URL(u).pathname.replace(/\/+$/, "");
-    return at(page.url()) !== at(url) && (await page.locator("input[type=password]:visible").count().catch(() => 0)) > 0;
+    // A leading locale segment ("/en", "/de-DE", "/pt_br"): /products moving to /en/products, or /en/x to /de/x, stays on the page.
+    const unlocal = (p: string) => p.replace(/^\/[a-z]{2}(?:[-_](?:[a-z]{2}|[a-z]{4}|\d{3}))?(?=\/)/i, "");
+    const want = unlocal(at(url));
+    const landedAt = unlocal(at(page.url()));
+    if (landedAt === want) return undefined;
+    const landed = new URL(page.url()).pathname;
+    if ((await page.locator("input[type=password]:visible").count().catch(() => 0)) > 0) return `Opening it led to the sign-in page ${landed} instead, so its own layout was not checked.`;
+    // The home page moving to a bare locale (/en) is still the home page.
+    if (want ? landedAt.startsWith(`${want}/`) : /^\/[a-z]{2}(?:[-_][a-z0-9]{2,4})?$/i.test(landedAt)) return undefined;
+    return `Opening it led to ${landed} instead, so its own layout was not checked. It may need a sign-in, or be reachable only through a journey (for example a cart with something in it).`;
+}
+
+/** Replay a journey's steps in a fresh Laptop-size window: the browser state it left on its page, or why there is none. */
+async function replayJourney(browser: Browser, j: NonNullable<ResponsiveDeps["journeys"]>[number], baseUrl: string): Promise<StorageState | string> {
+    let out: StorageState | string = "the journey could not be replayed";
+    const made = await withContext(browser, resolveViewports(["laptop"])[0]!, undefined, async (context) => {
+        const page = await context.newPage();
+        try {
+            const data = runtimeData(j.testData, j.credentials);
+            for (const step of j.steps) await executeStep(page, step, data, baseUrl);
+            const at = new URL(page.url()).pathname;
+            out = barePath(at) === barePath(j.path) ? await context.storageState() : `the journey ended on ${at} this time`;
+        } catch (e) {
+            out = `the journey stopped: ${firstLine(e)}`;
+        } finally {
+            await page.close().catch(() => undefined);
+        }
+    });
+    return made === true ? out : `a browser window could not be opened: ${made}`;
+}
+
+const errorText = (e: unknown) => String(e).replace(/\s+/g, " ").slice(0, 140);
+/** Not the page's defect: the browser's resize notice, and an error from another site's script that the browser hides. */
+const SCRIPT_NOISE = /ResizeObserver loop|(?:^|: )Script error\.?$/i;
+
+/** Script errors the page reports at a phone or tablet size and not at desktop size (`pressed`: some came while its controls were pressed). */
+export function scriptError(messages: readonly string[], pressed: boolean): InteractionIssue {
+    const n = messages.length;
+    return {
+        kind: "script-error",
+        name: "the page's scripts",
+        severity: "medium",
+        // One size only may be chance (a load race, a third-party widget): high once another size shows it too (layoutFindings).
+        confidence: "medium",
+        detail: `At this size the page reported ${n === 1 ? "a script error" : `${n} script errors`} that it ${pressed ? "did not report when loaded" : "does not report"} at desktop size${pressed ? ", some while its menu, dropdowns, dialogs or tabs were pressed" : ""}: ${messages.slice(0, 3).join("; ")}${n > 3 ? ` and ${n - 3} more` : ""}.`,
+        steps: [pressed ? "Press the menu, dropdowns, dialogs and tabs, with the browser's console open" : "Look at the browser's console"],
+    };
 }
 
 /** Run `fn` in a fresh context of this size; answers true, or the reason the context could not be made. */
@@ -292,8 +390,8 @@ async function probeEdge(browser: Browser, b: number, paths: readonly string[], 
             const page = await context.newPage();
             try {
                 await openSettled(page, urlOf(path));
-                // A session that expired since: the sign-in page's layout is not this page's.
-                if (await ledToSignIn(page, urlOf(path))) continue;
+                // Sent elsewhere (a session that expired since): the other page's layout is not this page's.
+                if (await ledElsewhere(page, urlOf(path))) continue;
                 const below = await measureStable(page, { touch: mobile });
                 await page.setViewportSize({ width: b, height: vp.height });
                 await stabilise(page);
@@ -341,6 +439,7 @@ const TEXT: Record<ResponsiveKind, { title: (n: string) => string; expected: str
     "hidden-content": { title: () => "Content is missing at this size", expected: "Content shown on desktop is also available at this size, perhaps behind a menu, tab or expandable section.", impact: "Visitors on this screen cannot see or use that part of the page.", remediation: "Do not hide important content with display: none at small sizes; move it, collapse it behind a visible control, or rearrange it." },
     "small-text": { title: () => "Most of the text is too small to read", expected: "On a phone or tablet at least 60% of the visible text is 12px or larger.", impact: "Visitors have to zoom in to read the page.", remediation: "Use a base font size of at least 16px on small screens and avoid sizes under 12px for body text." },
     "meta-viewport": { title: () => "The page is not set up for phone screens", expected: 'The page has <meta name="viewport" content="width=device-width, initial-scale=1"> and lets people zoom.', impact: "Phones show the page shrunk to a desktop width, or people cannot zoom in to read it.", remediation: 'Add <meta name="viewport" content="width=device-width, initial-scale=1"> and remove user-scalable=no and maximum-scale below 2.' },
+    "script-error": { title: () => "A script fails at this size", expected: "The page's scripts run without errors at every screen size, also when its menu, dropdowns, dialogs and tabs are pressed.", impact: "Something the page does only on phones and tablets (a menu, a slider, a form) may not work, and the page shows no sign of why.", remediation: "Open the page at this size with the browser's console open and fix the error: look at code that runs only on small or touch screens (matchMedia, innerWidth checks, touch handlers) and at the handlers of the controls that were pressed." },
     "breakpoint-transition": { title: () => "The layout breaks at a breakpoint edge", expected: "The layout works at every width, including just below and at the app's own layout change.", impact: "Visitors whose screen is that width see a broken layout.", remediation: "Check the media query at this edge: the rules either side must overlap without a gap (for example max-width: 767.98px with min-width: 768px)." },
 };
 const cap = (s: string) => (s.startsWith('"') ? s : s.charAt(0).toUpperCase() + s.slice(1));
@@ -377,7 +476,7 @@ export function layoutFindings(occ: readonly Occurrence[]): ResponsiveFinding[] 
             evidence: [...list, ...all.filter((x) => x.path !== o.path)].flatMap((x) => x.evidence).slice(0, 3),
             severity: worst,
             impact: t.impact,
-            confidence: o.issue.confidence,
+            confidence: o.issue.kind === "script-error" && others.length ? "high" : o.issue.confidence,
             remediation: t.remediation,
             ...(o.issue.selector ? { selector: o.issue.selector } : {}),
         };

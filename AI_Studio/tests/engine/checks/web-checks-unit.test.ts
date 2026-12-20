@@ -210,3 +210,14 @@ describe("a role locator without its role (paid rbac-2 WEB-038: within {by: role
     });
 });
 
+
+describe("absence checks after an action (review engine-a 5)", () => {
+    it("wait for the page's requests once, not once each: a page that polls never goes quiet", () => {
+        const gone = (expected: string) => ({ action: "assert", check: "notText", locator: { by: "css", value: "body" }, expected });
+        const save = { action: "click", locator: { by: "role", role: "button", value: "Save" } };
+        const waits = (steps: unknown[]) => render(steps).split('waitForLoadState("networkidle"').length - 1;
+        expect(waits([save, gone("NaN"), gone("undefined"), { action: "assert", check: "hidden", expected: "Error" }])).toBe(1);
+        // A check of something shown between them does not change the page; a new action does.
+        expect(waits([save, gone("NaN"), { action: "assert", check: "visible", expected: "Saved" }, gone("undefined"), save, gone("NaN")])).toBe(2);
+    });
+});

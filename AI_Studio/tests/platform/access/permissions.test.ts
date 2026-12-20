@@ -359,3 +359,16 @@ describe("testers never see AI cost or tokens", () => {
         expect((await read(`/api/test-generation/${jobA}/stream?ticket=${keyTicket}&lastEventId=0`)).text).toContain("llmInputTokens");
     }, 60_000);
 });
+
+describe("Activity lists changes, not looks (audit r4-walk-5)", () => {
+    it("previews and the editors' checks as people type are not recorded; a real change is", async () => {
+        await asKey("POST", "/api/dsl/parse", { text: "Click the Save button" });
+        await asKey("POST", `/api/projects/${PA}/requirements/import/preview`, { text: "# Login\nPeople sign in." });
+        await asKey("POST", `/api/tests/${testA}/spec/preview`, { spec: {} });
+        await asKey("POST", `/api/tests/${testA}/script/check`, { content: "" });
+        await asKey("PATCH", `/api/projects/${PA}`, { description: "Looked at, then changed" });
+        const actions = ((await asKey("GET", "/api/activity?limit=20")).body.activity as Array<{ action: string }>).map((a) => a.action);
+        expect(actions.filter((a) => /preview|parse|check$/.test(a))).toEqual([]);
+        expect(actions).toContain("PATCH /api/projects/:id");
+    });
+});

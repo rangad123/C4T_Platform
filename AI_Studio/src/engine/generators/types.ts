@@ -1,6 +1,5 @@
 import type { TestKind, TestSpec } from "../spec/schema.js";
 
-/** The frameworks that ship with the platform. */
 export type BuiltInFramework = "playwright" | "playwright-api" | "taqwright" | "windows-uia";
 /** A framework id as stored in databases. Open: a framework adapter registered at start-up adds its own (see ../frameworks). */
 export type Framework = BuiltInFramework | (string & {});

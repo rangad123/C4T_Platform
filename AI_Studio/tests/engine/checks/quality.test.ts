@@ -27,6 +27,7 @@ describe("web tests", () => {
             { action: "assert", check: "title", expected: "Shop" },
             { action: "assert", check: "visible", locator: { by: "css", value: "body" } },
             { action: "assert", check: "visible", locator: { by: "css", value: "main" } },
+            { action: "assert", check: "visible" },
         ]) {
             expect(assessQuality(web([nav, check])).reasons.join(" ")).toMatch(/only checks that a page loaded/);
         }
@@ -34,6 +35,8 @@ describe("web tests", () => {
     it("accepts a specific assertion about the feature", () => {
         expect(assessQuality(web([nav, click, text("1")]))).toEqual({ level: "good", reasons: [] });
         expect(assessQuality(web([nav, { action: "assert", check: "visible", locator: { by: "role", role: "heading", value: "Welcome" } }])).level).toBe("good");
+        // No locator: the expected text is what must be visible (audit r4-walk2, "Check that “Trail Mug” is visible" was called "page loaded").
+        expect(assessQuality(web([nav, { action: "assert", check: "visible", expected: "Trail Mug" }]))).toEqual({ level: "good", reasons: [] });
     });
     it("flags interactions whose result is never verified", () => {
         const q = assessQuality(web([nav, text("0"), click]));

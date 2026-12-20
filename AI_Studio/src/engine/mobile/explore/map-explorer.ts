@@ -479,6 +479,34 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     };
 
     /**
+     * Reads the phone's crash log after an action `perform` did not do itself (signing in, walking a recorded way, an answer outside the app,
+     * a fresh start), so a crash is put on the step that caused it and not on the next action. `at` undefined: the app was being started.
+     * `said` is the step in words, kept in the path only when the app crashed. True: it crashed.
+     */
+    const crashedAfter = async (before: ScreenSnapshot, at: Pos | undefined, prelude: readonly RecordedAction[], rec?: RecordedAction, said?: string): Promise<boolean> => {
+        if (!o.quality?.afterAction) return false;
+        if (said) path.push(said);
+        const verdict = await o.quality.afterAction({ before, screen: at ? { id: at.screen.id, title: at.screen.title } : { id: "", title: "App start" }, path, prelude: at ? prelude : [], ...(at && rec ? { action: rec } : {}) });
+        if (said && verdict !== "restart") path.pop();
+        return verdict === "restart";
+    };
+
+    /** Starts the app again after a crash; a crash as it starts is read at once. False: the screen limit was reached. */
+    const restartAfterCrash = async (): Promise<boolean> => {
+        const again = await act({ kind: "restart" });
+        path.push("Restarted the app after it crashed");
+        pending = [];
+        pendingSteps = [];
+        arrivedBy = undefined;
+        inFlight = undefined;
+        const s = await look(again.snapshot);
+        if (s.outsideApp || s.package !== o.appPackage) await crashedAfter(s, undefined, []);
+        if (!settleOn(s)) return false;
+        await show(s, s.outsideApp ? "Outside the app" : cur.screen.title, "Restarted the app after it crashed");
+        return true;
+    };
+
+    /**
      * Does one action the explorer chose and records what it did. "restart" when the quality checks found a crash (the app was started again);
      * "outside" when the phone left the app; "full" when the screen limit was reached; "ok" otherwise.
      */
@@ -514,18 +542,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         const res = await act(a);
         if (byModel) noteRouteActions([{ key: `${printOf(before)}|${a.kind}|${"index" in a ? a.index : ""}`, ok: res.ok }]);
         const verdict = await o.quality?.afterAction?.({ before, screen: { id: from.screen.id, title: from.screen.title }, path, prelude: pending, ...(rec ? { action: rec } : {}) });
-        if (verdict === "restart") {
-            const again = await act({ kind: "restart" });
-            path.push("Restarted the app after it crashed");
-            pending = [];
-            pendingSteps = [];
-            arrivedBy = undefined;
-            inFlight = undefined;
-            const s = await look(again.snapshot);
-            if (!settleOn(s)) return "full";
-            await show(s, s.outsideApp ? "Outside the app" : cur.screen.title, "Restarted the app after it crashed");
-            return "restart";
-        }
+        if (verdict === "restart") return (await restartAfterCrash()) ? "restart" : "full";
         if (!res.ok) {
             note({ why: "invalid", message: `Could not do that: ${cleanAppText(res.error ?? "the phone did not accept it", 160)}` });
             const s = await look(res.snapshot);
@@ -552,7 +569,14 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         outsideTries++;
         const w = watchdog(snap, outsideTries, false);
         if (!w) return false;
+        const before = snap;
         const r = await act(w.action);
+        // Opening the app is a start; anything else finishes the action that left the app (a permission answered in a flow).
+        const opening = w.action.kind === "launch";
+        if (await crashedAfter(before, opening ? undefined : (inFlight?.from ?? cur), pending, opening ? undefined : inFlight?.rec, w.said)) {
+            await restartAfterCrash();
+            return true;
+        }
         if (w.permission && r.ok) {
             dialogsDenied.add(w.permission.key);
             if (!inFlight) rememberAnswer(permissions, permissionAnswerOf(snap, w.permission.el));
@@ -579,7 +603,9 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             if (cur.screen.id !== edge.from) return false;
             const steps = graph.stepsOf(edge.id) ?? [];
             let ok = true;
-            for (const step of steps) {
+            const recs = [...edge.prelude, edge.action];
+            const aligned = recs.length === steps.length;
+            for (const [i, step] of steps.entries()) {
                 let a: DeviceAction;
                 let el: ScreenElement | undefined;
                 if (step.kind === "tap" || step.kind === "type") {
@@ -595,7 +621,12 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
                         break;
                     }
                 } else a = step.kind === "scroll" ? { kind: "scroll", direction: step.direction } : { kind: step.kind };
+                const before = snap;
                 const res = await act(a);
+                if (await crashedAfter(before, cur, aligned ? recs.slice(0, i) : edge.prelude, aligned ? recs[i] : edge.action, describeDone(a, el, cur.screen.title))) {
+                    await restartAfterCrash();
+                    return false;
+                }
                 const s = await look(res.snapshot);
                 snap = s;
                 if (!res.ok) {
@@ -639,7 +670,10 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         }
         snap = s;
         inFlight = undefined;
-        if (s.outsideApp || s.package !== o.appPackage) return false;
+        if (s.outsideApp || s.package !== o.appPackage) {
+            await crashedAfter(s, undefined, []);
+            return false;
+        }
         path.push("Started the app again");
         // A fresh start can end the signed-in session (an app that keeps nothing): its sign-in screens may be filled again.
         signInDone.clear();
@@ -809,19 +843,27 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             allowDataChanges: o.allowDataChanges,
         });
         actions += outcome.steps.length;
+        path.push(...outcome.steps.map((st) => st.label));
+        // The steps as the edges of the graph: typing stays on its screen, the tap that sent it leads to the next one. The last step's screen
+        // and the typing before it are kept, so a crash it caused is put on it.
+        let at = from;
+        let last: { at: Pos; prelude: RecordedAction[]; rec: RecordedAction | undefined; on: ScreenSnapshot } | undefined;
+        for (const [i, st] of outcome.steps.entries()) {
+            const after = outcome.steps[i + 1]?.on ?? outcome.snapshot;
+            const rec = recordOf(st.action, st.element, at.screen.id, st.on, secrets);
+            const step = stepOf(st.action, st.element, st.on);
+            last = { at, prelude: [...pending], rec, on: st.on };
+            if (after.outsideApp || after.package !== o.appPackage) continue;
+            const p = commit(rec, step, at, after, "sign-in");
+            if (p) at = p;
+        }
+        if (last && (await crashedAfter(last.on, last.at, last.prelude, last.rec))) {
+            await restartAfterCrash();
+            return;
+        }
         emit(outcome.status === "rejected" || outcome.status === "failed" || outcome.status === "no-answer" || outcome.status === "no-details" ? "mobile_sign_in_needed" : "mobile_note", outcome.message, outcome.status === "signed-in" || outcome.status === "person-done" ? "info" : "warn");
         if (outcome.status === "rejected") signInRejected = true;
         if (outcome.status === "person-done") signedInByPerson = true;
-        // The steps as the edges of the graph: typing stays on its screen, the tap that sent it leads to the next one.
-        let at = from;
-        outcome.steps.forEach((s, i) => {
-            const after = outcome.steps[i + 1]?.on ?? outcome.snapshot;
-            const rec = recordOf(s.action, s.element, at.screen.id, s.on, secrets);
-            const step = stepOf(s.action, s.element, s.on);
-            if (after.outsideApp || after.package !== o.appPackage) return;
-            const p = commit(rec, step, at, after, "sign-in");
-            if (p) at = p;
-        });
         snap = outcome.snapshot;
         if (!snap.outsideApp && snap.package === o.appPackage) {
             if (at.snap !== snap) settleOn(snap);
@@ -855,7 +897,11 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             if (stop) break;
 
             if (snap.outsideApp || snap.package !== o.appPackage) {
-                if (!(await handleOutside())) finish("outside-app", "The phone stayed outside the app");
+                if (!(await handleOutside())) {
+                    // A crash logged since the last read is one of the app as it was opened again.
+                    await crashedAfter(snap, undefined, []);
+                    finish("outside-app", "The phone stayed outside the app");
+                }
                 continue;
             }
             outsideTries = 0;
@@ -968,9 +1014,18 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
     };
     emit("mobile_exploration_done", `Exploration ended: ${finalStop.why}. ${graph.screens.length} screens, ${activities.size} ${activities.size === 1 ? "activity" : "activities"}${listed?.length ? ` of the ${listed.length} the phone lists for the app` : ""}, ${actions} actions, ${budget.used} AI calls.`, "info", { ...coverage });
     const signedIn = signedInByPerson || graph.edges.some((e) => [...e.prelude, e.action].some((a) => a.kind === "type" && a.text === PASSWORD_PLACEHOLDER) && graph.screen(e.to)?.kind !== "signin");
+    // Where test runs keep the app's data (pipeline.ts decides), they start signed in after signing in here: one fresh start shows on which screen.
+    let signedInStart: string | undefined;
+    if (signedIn && finalStop.kind !== "device" && !ctx.signal?.aborted) {
+        const r = await session.act({ kind: "restart" }).catch(() => undefined);
+        const s = r?.ok ? (r.snapshot ?? (await session.snapshot().catch(() => undefined))) : undefined;
+        const at = s && !s.outsideApp && s.package === o.appPackage ? resolve(s) : undefined;
+        if (at && at.id !== startId && at.kind !== "signin") signedInStart = at.id;
+    }
     return {
         appPackage: o.appPackage,
         start: startId,
+        ...(signedInStart ? { signedInStart } : {}),
         screens: graph.screens,
         edges: graph.edges,
         submits,

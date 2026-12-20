@@ -272,7 +272,8 @@ set up, else the tag form. These are the exact queries **Set up field and querie
 * Azure DevOps answering "busy" with a wait longer than a minute (Retry-After) is not waited out in one go: the work item is queued again
   for after that wait.
 * Queued work survives a restart of AI Studio: it is kept in AI Studio's database, not in memory. A worker holds a work item for 5
-  minutes and renews that hold before each write; if it stops (the process died), another worker takes the work item over and the first
+  minutes and renews that hold before each write and every 100 seconds while the triage goes (AI calls that take minutes included);
+  if it stops (the process died), another worker takes the work item over and the first
   one writes nothing more. A work item whose last attempt stopped this way becomes **Failed**, on the work item too.
 * An attempt that fails after the comment was posted (while recording the result, or because its hold ran out and another worker took
   the work item over) does not post the comment again: the comment's reference line is found.

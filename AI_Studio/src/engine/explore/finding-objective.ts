@@ -10,7 +10,7 @@
  * Nothing else is guessed: a finding none of these names keeps no objective (an E7 gap that stays visible). No AI.
  */
 import type { AppKnowledge } from "../planning/planner.js";
-import { cites } from "../web/author.js";
+import { cites } from "../requirements/cites.js";
 import type { CandidateFindingInput } from "./finding.js";
 import { MAX_OBJECTIVES, objectivesFrom } from "./objectives.js";
 

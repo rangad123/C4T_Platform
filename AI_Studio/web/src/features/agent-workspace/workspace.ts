@@ -8,6 +8,7 @@ import { isPreflightBlocked } from "../../../../src/engine/preflight/types.js";
 import type { Tone } from "../../lib/labels";
 import { friendlyError, isActive, runningLabel } from "../../lib/labels";
 import { relativeTime } from "../../lib/format";
+import { useFetch } from "../../lib/hooks";
 import type { AgentId } from "../testing-agents/testing-agents";
 
 export type AgentStatus = "not-run" | "running" | "done" | "stopped" | "failed" | "needs-input" | "not-started";
@@ -84,3 +85,6 @@ export function statusWords(a: Pick<WorkspaceAgent, "status" | "lastRun">): { la
             return { label: "Not run yet", tone: "neutral" };
     }
 }
+
+/** An agent's runs, newest first, polled while one goes. */
+export const useAgentRuns = (projectId: string, agentId: string) => useFetch<Job[]>(`/projects/${projectId}/workspace/${agentId}/runs`, (d) => (d?.some((j) => isActive(j.status)) ? 2000 : null));

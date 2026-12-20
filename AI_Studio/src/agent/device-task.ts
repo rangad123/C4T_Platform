@@ -18,6 +18,7 @@ import type { FileCache } from "./file-cache.js";
 import { adbPath } from "../engine/mobile/toolchain.js";
 import type { PhoneToolsSetup } from "./phone-tools.js";
 import type { Logger } from "./log.js";
+import { sleep } from "./backoff.js";
 
 /** Without a good answer from the platform for this long, the session ends (a phone must not stay in use for nothing). */
 export const DEVICE_PLATFORM_SILENCE_MS = 90_000;
@@ -64,8 +65,6 @@ export async function answerDeviceCommand(session: Pick<DeviceSession, "snapshot
     if (res.snapshot && !wire) return { id: cmd.data.id, ok: false, error: NOT_SENT };
     return { id: cmd.data.id, ok: res.ok, ...(res.error ? { error: res.error.slice(0, 400) } : {}), ...(wire ? { snapshot: wire } : {}) };
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class DeviceTask {
     private readonly abort = new AbortController();

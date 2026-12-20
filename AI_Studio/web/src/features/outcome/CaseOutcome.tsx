@@ -31,7 +31,7 @@ export function CaseOutcome({ outcome, downloadHref, onDownload, emptyActions, t
     const note = lastRunNote(outcome.runs);
     const notOpened = notOpenedLine(outcome.notOpened);
     const nothing = outcome.tree.length === 0 && outcome.cases.length === 0;
-    // Requirement areas are not pages (F3 round 2 M5): the list is named for what it holds.
+    // Requirement areas are not pages: the list is named for what it holds.
     const { pages: pageCount, areas } = outcomeCounts(outcome);
     const listName = !areas ? "Pages" : pageCount ? "Pages and requirement areas" : "Requirement areas";
     const heading = title ?? (areas && !pageCount ? "Test cases" : "Pages and test cases");

@@ -11,11 +11,12 @@ import { DeviceSessionError } from "../device/errors.js";
 import { MESSAGES } from "../device/adb.js";
 import { REFUSALS, parseAction, planAction, sameElement, type Plan } from "../device/actions.js";
 import { screenshotJpeg } from "../device/image.js";
-import { SESSION_DEFAULTS, SETTLE } from "../device/session.js";
+import { SESSION_DEFAULTS, settledXml, sleep } from "../device/session.js";
 import type { ActResult, DeviceAction, DeviceSession, OpenDeviceOptions, ScreenElement, ScreenSnapshot } from "../device/types.js";
 import { parseHierarchy, SCREEN_UNREADABLE } from "../device/uiautomator.js";
 import { deviceLabel, uploadFarmApp } from "./farm-runner.js";
 import { capabilitiesFor, connectionProblem, endpointsFor, PROVIDERS } from "./providers.js";
+import { PACKAGE } from "../target.js";
 import type { FarmRunPlan } from "./types.js";
 import { WdSession, WebDriverError, type WebDriverOptions } from "./webdriver.js";
 
@@ -29,25 +30,13 @@ export function appiumSourceToDump(xml: string): string {
     return xml.replace(/<(\/?)([A-Za-z_][\w.$-]*)(?=[\s/>])/g, (m, slash: string, name: string) => (name === "hierarchy" || name === "node" ? m : `<${slash}node`));
 }
 
-const sleep = (ms: number, signal?: AbortSignal) =>
-    new Promise<void>((resolve) => {
-        if (signal?.aborted) return resolve();
-        const t = setTimeout(done, ms);
-        function done() {
-            clearTimeout(t);
-            signal?.removeEventListener("abort", done);
-            resolve();
-        }
-        signal?.addEventListener("abort", done, { once: true });
-    });
-
 const toSessionError = (e: unknown): DeviceSessionError => (e instanceof DeviceSessionError ? e : new DeviceSessionError(e instanceof WebDriverError ? e.message : MESSAGES.failed));
 
 export async function openFarmDeviceSession(opts: OpenDeviceOptions, plan: FarmRunPlan, x: { fetchImpl?: typeof fetch } = {}): Promise<DeviceSession> {
     const conn = plan.connection;
     const problem = connectionProblem(conn);
     if (problem) throw new DeviceSessionError(problem);
-    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(opts.appPackage ?? "")) throw new DeviceSessionError("The app to explore needs an Android application id such as com.example.app.");
+    if (!PACKAGE.test(opts.appPackage ?? "")) throw new DeviceSessionError("The app to explore needs an Android application id such as com.example.app.");
     const ep = endpointsFor(conn);
     const info = PROVIDERS[conn.provider];
     let appRef: string | undefined;
@@ -159,29 +148,8 @@ class FarmSession implements DeviceSession {
         throw new DeviceSessionError(why);
     }
 
-    private quickPrint(xml: string): string {
-        const p = parseHierarchy(xml, { appPackage: this.opts.appPackage });
-        // The fingerprint with text: a screen has settled when nothing visible changes any more (the structural one ignores list content).
-        return p.ok ? (p.snapshot.textFingerprint ?? p.snapshot.fingerprint) : `unreadable:${xml.length}`;
-    }
-
-    private async settle(): Promise<string> {
-        const end = Date.now() + SETTLE.maxMs;
-        let xml = await this.dump();
-        let print = this.quickPrint(xml);
-        let since = Date.now();
-        while (Date.now() < end && Date.now() - since < SETTLE.stableMs) {
-            await sleep(SETTLE.pollMs, this.opts.signal);
-            if (this.opts.signal?.aborted) break;
-            const next = await this.dump();
-            const nextPrint = this.quickPrint(next);
-            if (nextPrint !== print) {
-                print = nextPrint;
-                since = Date.now();
-            }
-            xml = next;
-        }
-        return xml;
+    private settle(): Promise<string> {
+        return settledXml(() => this.dump(), this.opts.appPackage, this.opts.signal);
     }
 
     private async finish(xml: string, picture: boolean): Promise<ScreenSnapshot> {

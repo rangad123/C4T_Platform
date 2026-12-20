@@ -9,6 +9,7 @@ import type { Config } from "../../config.js";
 import type { EngineContext, EngineEvent } from "../../engine/context.js";
 import type { JobMeter } from "../../engine/llm/metered.js";
 import { executorFor, isBuiltInAdapterId, type ScriptExecutor } from "../../engine/frameworks/index.js";
+import type { BrowserLocale } from "../../engine/validation/runner.js";
 import { createLlmClientOrUnavailable, type LlmClient } from "../../engine/llm/provider.js";
 import { runGeneration, type ExploreCheckpoint, type GenerationRequest, type GenerationSummary } from "../../engine/orchestrator.js";
 import type { Scenario, TestSpec } from "../../engine/spec/schema.js";
@@ -99,7 +100,7 @@ import type { Platform } from "../bootstrap.js";
 import { verifyAfterJob } from "../findings/verify-service.js";
 import { checkFix } from "../findings/regression-service.js";
 import type { ArtifactStore } from "../storage/storage.js";
-import { RULE_BASED_AGENTS, runsWithoutAi } from "../testing-agents/rule-based.js";
+import { foundProblemsNote, ruleBasedRun, runsWithoutAi } from "../testing-agents/rule-based.js";
 import type { AppModel } from "../../engine/understanding/app-model.js";
 
 const LEASE_MS = 60_000;
@@ -125,6 +126,30 @@ export interface RunnerDeps {
 
 /** The heartbeat failing this many times in a row counts as a lost lease: about half a lease, so the job stops before another worker takes it. */
 const MAX_BEAT_FAILURES = 6;
+
+/** How long the job's runner tasks waited before the runner took the first one (it was busy with other work); 0 for a job run here. */
+export function runnerWaitMs(db: Repo["db"], jobId: string, nowMs: number = Date.now()): number {
+    const r = db.get<{ sent: number | null; taken: number | null }>("SELECT MIN(created_ms) AS sent, MIN(claimed_ms) AS taken FROM agent_tasks WHERE job_id = ?", jobId);
+    return r?.sent == null ? 0 : Math.max(0, Number(r.taken ?? nowMs) - Number(r.sent));
+}
+
+/**
+ * The job's time limit: `onOver` after `limitMs` of running. Time spent waiting for a runner to take the job's first task (`waitedMs`) is not
+ * running, so each time the limit is reached it moves on by the wait not yet counted. Returns the stop of the timer.
+ */
+export function jobDeadline(limitMs: number, waitedMs: () => number, onOver: () => void): () => void {
+    let counted = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const reached = () => {
+        const more = waitedMs() - counted;
+        if (more > 1000) {
+            counted += more;
+            timer = setTimeout(reached, more);
+        } else onOver();
+    };
+    timer = setTimeout(reached, Math.max(0, limitMs));
+    return () => clearTimeout(timer);
+}
 
 export const jobOverTime = (minutes: number) => `This job was stopped because it ran longer than ${minutes} minute${minutes === 1 ? "" : "s"}, the limit on this server (JOB_MAX_MINUTES).`;
 
@@ -153,6 +178,13 @@ export function leaseTick(o: { beat: () => boolean; cancelRequested: () => boole
             if (++failures >= MAX_BEAT_FAILURES) o.lost();
         }
     };
+}
+
+/** Every run of the job in the language and time zone saved with the project (owner 2026-12-18); none saved yet: the executor as it is. */
+export function inProjectLocale(executor: ScriptExecutor, l: BrowserLocale | undefined): ScriptExecutor {
+    if (!l) return executor;
+    const execute: ScriptExecutor["execute"] = (a, b, e, o) => executor.execute(a, b, { ...e, run: { ...e.run, browserLocale: e.run.browserLocale ?? l } }, o);
+    return Object.assign(Object.create(executor) as ScriptExecutor, { execute });
 }
 
 /** A verification job: the findings of the run it names, or a claimed fix, are verified through `executor`; this job tells the outcome. */
@@ -264,7 +296,7 @@ export async function appKnowledgeOf(repo: Repo, projectId: string): Promise<{ a
     // A workflow a person rejected is left out; one they confirmed counts as confirmed by a person, whatever source guessed it.
     const decided = latest.workflows.filter((w) => w.decision?.status !== "rejected").map((w) => (w.decision?.status === "confirmed" ? { ...w, sourceType: "user_confirmed" as const } : w));
     const usable = usableWorkflows(decided);
-    const workflows = usable.map((w) => ({ id: w.id, name: w.name, steps: w.steps.map((x) => ({ order: x.order, action: x.action })), preconditions: w.preconditions, postconditions: w.postconditions, sourceType: w.sourceType }));
+    const workflows = usable.map((w) => ({ id: w.id, name: w.name, steps: w.steps.map((x) => ({ order: x.order, action: x.action })), preconditions: w.preconditions, postconditions: w.postconditions, roles: w.roles, sourceType: w.sourceType }));
     // What exploration objectives are built from (explore/objectives.ts): never part of a prompt.
     // A workflow no source states gives exploration only its pages (an explore-only objective): never its name, steps or outcomes.
     return { appKnowledge: { modelVersionId: latest.modelVersionId, rules, workflows, objectiveInputs: objectiveInputsOf(version.model, usable, decided.filter((w) => !usable.includes(w))) } };
@@ -316,7 +348,7 @@ function jobSecretsOf(repo: Repo, job: JobRow): string[] {
 /**
  * The job's view of the AI response cache, or null when it is off: for the server (LLM_RESPONSE_CACHE), for this run (`responseCache: false`,
  * or "Explore everything again"), or when there is no AI to answer. Every key and model of the project shares its answers, whoever runs
- * it (owner decision 2026-12-07); only a fallback model's answer is not kept (answerersOf).
+ * it; only a fallback model's answer is not kept (answerersOf).
  */
 function responseCacheFor(deps: JobLlmDeps, job: JobRow, ai: WorkAi, rawLlm: LlmClient, emit: (e: EngineEvent) => void): JobResponseCache | null {
     const { repo, config } = deps;
@@ -343,7 +375,9 @@ function responseCacheFor(deps: JobLlmDeps, job: JobRow, ai: WorkAi, rawLlm: Llm
 }
 
 /** Why a run with no failed stage only partly completed (MM-LIVE B14): its tests without a clear result. */
-export function partialNote(s: Pick<GenerationSummary, "testsNeedingReview" | "testsFailedValidation">, total: number): string {
+export function partialNote(s: Pick<GenerationSummary, "testsValidated" | "testsNeedingReview" | "testsFailedValidation">, total: number, ruleBased = false): string {
+    // A rule-based run's finding is a fixed rule's result: when every test passed or found one, the run completed.
+    if (ruleBased && !s.testsFailedValidation && s.testsValidated + s.testsNeedingReview === total) return foundProblemsNote(s.testsNeedingReview, total);
     const parts = [s.testsNeedingReview ? `${s.testsNeedingReview} ${s.testsNeedingReview === 1 ? "needs" : "need"} review` : "", s.testsFailedValidation ? `${s.testsFailedValidation} failed` : ""].filter(Boolean);
     return `Not every one of its ${total} tests has a clear result${parts.length ? `: ${parts.join(", ")}` : ""}.`;
 }
@@ -388,12 +422,12 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         5_000,
     );
     const maxMinutes = config.JOB_MAX_MINUTES ?? 120;
-    const deadline =
+    const stopDeadline =
         maxMinutes > 0
-            ? setTimeout(() => {
+            ? jobDeadline(maxMinutes * 60_000 - spentMs, () => runnerWaitMs(repo.db, job.id), () => {
                   overTime = jobOverTime(maxMinutes);
                   abort.abort();
-              }, Math.max(0, maxMinutes * 60_000 - spentMs))
+              })
             : undefined;
     let cacheNoted = false;
     // Terminal writes only while we still hold the lease; otherwise another worker owns the job now.
@@ -427,7 +461,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
     const unhook = onHandover(job.id, async () => {
         handingOver = true;
         clearInterval(ticker);
-        clearTimeout(deadline);
+        stopDeadline?.();
         await Promise.allSettled([...going]);
         // An exploration on a runner: the saves still being applied are stored and its AI usage written; the next process carries on (explore-sink.ts).
         await handOverExploreSinks(job.id).catch(() => undefined);
@@ -457,6 +491,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         if (ai.billing.owner === "personal") sink.modelShownAs = PERSONAL_KEY_MODEL;
         const app = repo.getApplication(job.applicationId);
         if (!app) throw new Error("Application record not found");
+        const projectLocale = repo.projectLocale(job.projectId);
         // The run's sign-in details are masked in every event, error and reason this job writes (redact-text.ts).
         // envSecrets adds the Basic-auth (base64 "user:password") forms and an auth header's value part, which the text may quote instead.
         const c = app.credentials;
@@ -465,7 +500,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         // job's executor, which is the starter's runner, as a run's tests do; the job's model only explains open classes (none when blocked).
         if (o.mode === "verify") {
             // The attempts start signed in with the saved sign-in and read the test mailbox, as the run's tests did (hard-signin-service.ts).
-            const verifyCtx = { emit, executor: executorFor({ projectId: job.projectId, jobId: job.id, mode: o.mode }) } as unknown as EngineContext;
+            const verifyCtx = { emit, executor: inProjectLocale(executorFor({ projectId: job.projectId, jobId: job.id, mode: o.mode }), projectLocale) } as unknown as EngineContext;
             const signIn = await prepareJobSignIn(verifyCtx, repo.db, config, job.projectId, app.url);
             if (signIn.stop) {
                 emit({ stage: "orchestration", kind: "sign_in_expired", level: "error", message: signIn.stop });
@@ -479,7 +514,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         }
         // The starter's key cannot be used: the AI work stops here, in plain words. A run of existing tests needs no AI and goes on, and so
         // do a rule-based agent's run and an API-only exploration (rule-based.ts runsWithoutAi).
-        if (ai.blocked && !validateOnly && !runsWithoutAi(o.agentId, o.targets)) throw new Error(ai.blocked);
+        if (ai.blocked && !validateOnly && !runsWithoutAi(o.agentId, o.targets, o.visionChecks)) throw new Error(ai.blocked);
         // Preflight (preflight/requirements.ts): what this run needs, checked before any AI call. On a runner platform this is the server's
         // part; the runner checks its browser and the addresses before its engine starts (explore-child.ts). Blocked: nothing runs, no AI is used.
         // A runner that dropped for a moment gets its reconnect grace first (preflight/runner-grace.ts); past it, the checks say so.
@@ -504,7 +539,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             llm,
             signal: abort.signal,
             // Where this job's scripts run: this machine today (see engine/frameworks/executor.ts).
-            executor: executorFor({ projectId: job.projectId, jobId: job.id, mode: job.options.mode }),
+            executor: inProjectLocale(executorFor({ projectId: job.projectId, jobId: job.id, mode: job.options.mode }), projectLocale),
             emit,
             ...(deps.handOverCrossAccount ? { handOverCrossAccount: ({ origin, rows, findings }) => deps.handOverCrossAccount!({ projectId: job.projectId, origin, rows, source: { runId: job.id, findings } }) } : {}),
         };
@@ -613,8 +648,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         roles = roles.map((r) => (accountSessions[r.name] ? { ...r, storageState: accountSessions[r.name] } : r));
         // A saved sign-in's cookie and storage values are as good as a password: masked in everything this job stores (the project's and each account's).
         sink.addSecrets([...runSecretValues({ roles }), ...(signIn.savedSession ? secretValuesOf(signIn.savedSession.storageState) : [])]);
-        // Round 52: on a platform that runs tests only on runners, a described test and an agent run go to the starter's runner as an explore task
-        // of their mode (explore-dispatch.ts), the AI and the saving staying here. Elsewhere they run here, as before.
+        // On a platform that runs tests only on runners, a described test and an agent run go to the starter's runner as an explore task
+        // of their mode (explore-dispatch.ts), the AI and the saving staying here. Elsewhere they run here.
         const onRunner = runnersOnly(config) ? agentServiceOf(job.projectId) : undefined;
         if (o.mode === "agent") {
             // The AI pursues an objective and keeps its own record (agent-run.ts): the job only says how it ended.
@@ -717,7 +752,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             const gate = riskyGateFor(riskyChecksGateOf(config, deps.hasCurrentAuthorization?.(job.projectId, app.url) ?? false), app.url, apiBase);
             const dataChanges = (o.allowMutatingApiTests ?? (app.config as { allowMutatingApiTests?: boolean }).allowMutatingApiTests) === true;
             const riskyChecks = gate && concurrencyAllowed({ dataChanges, appUrl: apiBase, gate }).allowed ? gate : undefined;
-            summary = await runValidationOnly(ctx, { url: app.url, apiBaseUrl: app.config.apiBaseUrl ?? o.apiBaseUrl, ...(riskyChecks ? { riskyChecks } : {}), ...(dataChanges ? { dataChanges } : {}), credentials: app.credentials, roles, mobile: app.config.mobile, model, retryFailures: o.retryFailures, variants: o.variants, dataSets, cleanup, deleteOps: projectDeleteOps(model?.apis), ...(custom.helpers.length ? { helpers: custom.helpers } : {}), ...(o.stopOnFirstFailure ? { stopOnFirstFailure: true } : {}), ...knownBugsOf(repo.db, tests), ...(await siteNotesOf(repo, job.projectId)) }, tests, engineSink);
+            summary = await runValidationOnly(ctx, { url: app.url, apiBaseUrl: app.config.apiBaseUrl ?? o.apiBaseUrl, ...(riskyChecks ? { riskyChecks } : {}), ...(projectLocale ? { browserLocale: projectLocale } : {}), ...(dataChanges ? { dataChanges } : {}), credentials: app.credentials, roles, mobile: app.config.mobile, model, retryFailures: o.retryFailures, variants: o.variants, dataSets, cleanup, deleteOps: projectDeleteOps(model?.apis), ...(custom.helpers.length ? { helpers: custom.helpers } : {}), ...(o.stopOnFirstFailure ? { stopOnFirstFailure: true } : {}), ...knownBugsOf(repo.db, tests), ...(await siteNotesOf(repo, job.projectId)) }, tests, engineSink);
             // A person's Run of journey tests tells the site memory which journeys have tests that pass (an exploration writes them only).
             if (!abort.signal.aborted && o.useMemory !== false) await noteRunForMemory(repo, sink, { job, url: app.url, tests, secrets: secretValues({ credentials: app.credentials, roles }), emit });
         } else {
@@ -726,7 +761,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             const known = await knownRequestOf(repo, job, app, { fromPlan: !!fromPlan, savedSession: !!signIn.savedSession, signal: abort.signal, emit });
             // A rule-based agent's run reads no web page with AI: the project's latest AI reading (site type, journeys) is kept on its model
             // below, so the understanding's journeys and inferred workflows (app-analysis.ts) do not vanish after such a run.
-            earlierReading = o.agentId && RULE_BASED_AGENTS.has(o.agentId) ? readingOf(repo.getLatestAppModel(job.projectId)) : undefined;
+            earlierReading = ruleBasedRun(o.agentId, o.visionChecks) ? readingOf(repo.getLatestAppModel(job.projectId)) : undefined;
             const request: GenerationRequest = {
                 ...(o.planOnly ? { planOnly: true } : {}),
                 ...(fromPlan ? { plan: fromPlan, excludeIdeas: o.excludeIdeas } : {}),
@@ -743,13 +778,14 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 ...(o.targets?.includes("mobile") && MobileTargetSchema.safeParse(app.config.mobile).success ? { mobile: MobileTargetSchema.parse(app.config.mobile) } : {}),
                 allowMutatingApiTests: o.allowMutatingApiTests,
                 riskyChecksGate: riskyChecksGateOf(config, deps.hasCurrentAuthorization?.(job.projectId, app.url) ?? false),
+                ...(projectLocale ? { browserLocale: projectLocale } : {}),
                 openApiUrl: o.openApiUrl,
                 // Where the last analysis found the OpenAPI document: tried first, then the usual places (http-reuse.ts). Still fetched and checked.
                 openApiHint: await openApiHintOf(repo, job.projectId),
                 apiBaseUrl: o.apiBaseUrl,
                 ...(o.functionalTests === false ? { functionalTests: false } : {}),
                 // Axe, header, layout and timing checks need no AI: a failed reading of the application reduces their coverage, not the run.
-                ...(o.agentId && RULE_BASED_AGENTS.has(o.agentId) ? { aiReadingOptional: true } : {}),
+                ...(ruleBasedRun(o.agentId, o.visionChecks) ? { aiReadingOptional: true } : {}),
                 // Only a job that asked for it (evaluation) runs its new test cases; every other one only writes them.
                 ...(o.runTestCases === true ? { runTestCases: true } : {}),
                 accessibility: o.accessibility,
@@ -779,7 +815,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 // Phase 3 (P3-21): explore by objectives in an AI agent project whose "Explore by objectives" switch is on (never saved: on);
                 // data operators only with EXPLORE_DATA_OPERATORS=true. On a runner too old for it, explore-dispatch.ts takes it off again
                 // and the job says why.
-                ...((project) => (project ? objectivesOf({ ...projectSetupOf(project), exploreByObjectives: new AgentInputsStore(repo.db, new SecretBox(config.dataDir, config.SECRET_KEY)).exploreByObjectives(job.projectId) }, config.EXPLORE_DATA_OPERATORS, { agentId: o.agentId }) : {}))(repo.getProject(job.projectId)),
+                ...((project) => (project ? objectivesOf({ ...projectSetupOf(project), exploreByObjectives: new AgentInputsStore(repo.db, new SecretBox(config.dataDir, config.SECRET_KEY)).exploreByObjectives(job.projectId) }, config.EXPLORE_DATA_OPERATORS, { agentId: o.agentId, planOnly: o.planOnly }) : {}))(repo.getProject(job.projectId)),
                 // What the project's last exploration by objectives explored: the others rank higher ("not explored yet", priority.ts).
                 ...(await exploredObjectivesOf(repo, store, job.projectId)),
                 ...(o.fullExploration ? { fullExploration: true } : {}),
@@ -792,8 +828,8 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 cleanup,
                 ...(signIn.savedSession ? { savedSession: signIn.savedSession } : {}),
             };
-            // Round 51: on a platform that runs tests only on runners, the exploration runs on its starter's runner and the AI stays here
-            // (explore-dispatch.ts); its model calls and what it saves come back through the explore routes. Elsewhere it runs here, as before.
+            // On a platform that runs tests only on runners, the exploration runs on its starter's runner and the AI stays here
+            // (explore-dispatch.ts); its model calls and what it saves come back through the explore routes. Elsewhere it runs here.
             summary = onRunner
                 ? await exploreOnRunner(onRunner, { deps, job, request, modelName: llm.modelName, frameworkSettings: frameworkSettingsOf(repo, job.projectId), signal: abort.signal, emit })
                 : await runGeneration(ctx, request, engineSink);
@@ -838,7 +874,9 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
                 try {
                     const a = await analyseAfterExploration({ db: repo.db, sql: repo.db.sql, repo, config, store }, job.projectId, { ...(o.understandingBaseline ? { noAi: "the baseline run reads no rules." } : ai.blocked ? { noAi: ai.blocked } : { llm }), signal: abort.signal, createdBy: aiOwnerOfJob(o) });
                     if (a.error) emit({ stage: "orchestration", kind: "analysis_failed", level: "warn", message: a.error });
-                    else emit({ stage: "orchestration", kind: "analysis_done", message: a.result!.changed ? `Application understanding updated (version ${a.result!.version}).` : "Application understanding checked: nothing changed." });
+                    // A source that could not be read (in full) is said, whatever else was updated: its rules are missing from what follows.
+                    for (const f of a.result?.failed.slice(0, 10) ?? []) emit({ stage: "orchestration", kind: "analysis_source_failed", level: "warn", message: `The ${f.kind} source ${f.ref.slice(0, 200)} was not read in full: ${f.error}` });
+                    if (!a.error) emit({ stage: "orchestration", kind: "analysis_done", message: a.result!.changed ? `Application understanding updated (version ${a.result!.version}).` : "Application understanding checked: nothing changed." });
                 } catch (e) {
                     emit({ stage: "orchestration", kind: "analysis_failed", level: "warn", message: `The application understanding was not updated: ${e instanceof Error ? e.message : String(e)}` });
                 }
@@ -882,7 +920,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             // (runTestCases false) were never meant to run here: they do not make it partial.
             await finish("COMPLETED");
         } else {
-            const note = summary.errors.length ? summary.errors.join(" | ").slice(0, 900) : partialNote(summary, total);
+            const note = summary.errors.length ? summary.errors.join(" | ").slice(0, 900) : partialNote(summary, total, ruleBasedRun(o.agentId, o.visionChecks));
             await finish("PARTIALLY_COMPLETED", note);
         }
     } catch (err) {
@@ -925,7 +963,7 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
     } finally {
         unhook();
         clearInterval(ticker);
-        clearTimeout(deadline);
+        stopDeadline?.();
         // Nothing about the Explorer view outlives its job.
         frameHub.drop(job.id);
         jl?.meter?.finish();

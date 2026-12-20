@@ -1,5 +1,5 @@
 /**
- * Round 51: the dispatch worker's side of an exploration on a runner (see explore-task.ts for how it works): send the explore task to the
+ * The dispatch worker's side of an exploration on a runner (see explore-task.ts for how it works): send the explore task to the
  * job's starter's runner and wait for its summary, as RemoteExecutor waits for a run (agent-services.ts).
  */
 import { randomUUID } from "node:crypto";
@@ -53,7 +53,7 @@ export async function exploreOnRunner(
     const { job, signal } = o;
     if (signal.aborted) throw new Error("Job cancelled");
     if (svc.draining) return parkForHandover(job.id);
-    // Round 52: an exploration of a phone app is the "mobile" mode (on the phone attached to the runner; an older runner is never offered it).
+    // An exploration of a phone app is the "mobile" mode (on the phone attached to the runner; an older runner is never offered it).
     const mode = exploreModeOfRequest(o.mode, o.request as { targets?: unknown });
     // After a platform restart the job is taken up again: the task already on the runner carries on (or its result is read), never a second one.
     // Not one being stopped: after a crash the re-queue stops it (runner-only.ts), and marks a finished one whose saved tests it removed.

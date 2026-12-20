@@ -39,6 +39,32 @@ export const STATE_LABEL: Record<FindingState, string> = {
     accepted_risk: "Accepted risk",
 };
 
+/** Why verification did not count a finding as a problem, by its class (findings/classify.ts). */
+const NOT_A_DEFECT: Record<string, string> = {
+    incorrect_expectation: "Its expected result may be wrong: nothing states it, or a source such as the API document says otherwise. Check it against the requirement.",
+    open: "Verification could not tell whether the application or the test is wrong.",
+    automation: "Verification found the test's own step at fault.",
+    flaky: "It failed only some of the times it ran.",
+    network: "A network error stopped it.",
+    infrastructure: "The runner or the browser failed.",
+    environment: "The environment (the test account, secrets or settings) stopped it.",
+    unsupported: "The application documents this as not supported.",
+};
+
+/**
+ * What a report counts as a problem. A finding counts once confirmed (by the engine at high confidence, or by a
+ * person) or once verification classed it an application defect. Any other, such as an incorrect expectation (a documented 401/403 on
+ * a happy path) or a finding not verified yet, is listed apart to review. Given a failed test's findings: the reason it is
+ * to review, or undefined when one of them counts or it has none (a failed test with no finding stays a problem).
+ */
+export function toReviewReason(findings: ReadonlyArray<{ state: string; findingClass: string | null }>): string | undefined {
+    const live = findings.filter((f) => f.state !== "not_a_bug");
+    if (!live.length || live.some((f) => f.state === "confirmed" || f.state === "classified" || f.state === "reported" || f.findingClass === "app_defect")) return undefined;
+    const f = live[0]!;
+    if (f.findingClass && NOT_A_DEFECT[f.findingClass]) return NOT_A_DEFECT[f.findingClass];
+    return f.state === "candidate" || f.state === "verification_pending" ? "Not verified yet." : `Verification left it as ${STATE_LABEL[f.state as FindingState] ?? f.state}.`;
+}
+
 /** A move into one of these needs a reason (who decided what, and why). */
 export const NEEDS_REASON: readonly FindingState[] = ["unconfirmed", "not_a_bug", "duplicate", "accepted_risk"];
 
@@ -73,8 +99,12 @@ const MOVES: Record<FindingState, Partial<Record<FindingState, readonly Actor[]>
 /** States a verdict closed: no default move to Duplicate or Not a bug out of them. */
 const CLOSED: readonly FindingState[] = ["duplicate", "not_a_bug", ...CLOSED_STATES];
 
-/** Who may move a finding from `from` to `to`; empty when nobody may. */
-export function moversOf(from: FindingState, to: FindingState): readonly Actor[] {
+/**
+ * Who may move a finding from `from` to `to`; empty when nobody may. `fact`: a fixed rule's result (verify-service.ts notReplayed), which
+ * stays a candidate because it needs no replay: a person may confirm it at once.
+ */
+export function moversOf(from: FindingState, to: FindingState, fact = false): readonly Actor[] {
+    if (fact && from === "candidate" && to === "confirmed") return P;
     const own = MOVES[from][to];
     if (own) return own;
     const open = !CLOSED.includes(from);
@@ -95,13 +125,15 @@ export interface TransitionRequest {
     stepFault?: string | null;
     /** The finding's confidence (score.ts): the engine confirms only at high. */
     confidence?: FindingConfidence;
+    /** A fixed rule's result (moversOf). */
+    fact?: boolean;
 }
 
 /** Undefined when the move is allowed, else the sentence that says why not. */
 export function checkTransition(t: TransitionRequest): string | undefined {
     const name = (s: FindingState) => STATE_LABEL[s];
     if (t.from === t.to) return `The finding is already ${name(t.to)}.`;
-    const movers = moversOf(t.from, t.to);
+    const movers = moversOf(t.from, t.to, t.fact);
     if (!movers.includes(t.by)) {
         if (movers.length === 0) return `A finding cannot move from ${name(t.from)} to ${name(t.to)}.`;
         return `Only ${movers[0] === "person" ? "a person" : "the engine"} can move a finding from ${name(t.from)} to ${name(t.to)}.`;

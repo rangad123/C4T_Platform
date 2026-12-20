@@ -120,7 +120,6 @@ export interface FinishArgs {
     guard?: (url: string) => Promise<void>;
     fetch?: typeof fetch;
     environment?: string;
-    timeoutMs?: number;
 }
 
 /**
@@ -147,7 +146,7 @@ export async function finishCleanup(ctx: EngineContext, collector: CleanupCollec
             item.reason = "Cleanup is switched off for this project, so the record stays in the application.";
             continue;
         }
-        const r = await deleteRecord({ apiBaseUrl: args.apiBaseUrl, deletePath: item.deletePath!, headers, guard: args.guard, fetch: args.fetch, timeoutMs: args.timeoutMs });
+        const r = await deleteRecord({ apiBaseUrl: args.apiBaseUrl, deletePath: item.deletePath!, headers, guard: args.guard, fetch: args.fetch });
         item.status = r.status;
         if (r.reason) item.reason = r.reason;
     }

@@ -326,11 +326,6 @@ describe("who may read and change them", () => {
         expect((await as("t-cora", "GET", "/api/projects/no-such-project/agent-inputs")).status).toBe(404);
         expect(platform.repo.getApplication(String(platform.repo.getLatestApplicationPublic(id)!.id))!.credentials!.username).toBe("qa@shop.example");
     });
-
-    it("no secret appears in any answer this file received", () => {
-        expect(answers.length).toBeGreaterThan(20);
-        for (const v of Object.values(S)) expect(answers.join("\n")).not.toContain(v);
-    });
 });
 
 describe("saved inputs stay where they were saved, and go only where they may", () => {

@@ -8,6 +8,8 @@
 import { z } from "zod";
 import { DesktopTargetSchema } from "../desktop/target.js";
 import { parseRelation, RELATION_MAX_CHARS } from "../validation/relation.js";
+import { HIDDEN } from "../../shared/redact-text.js";
+import { namesSecretField } from "../../shared/secret-field.js";
 
 export const LOCATOR_STRATEGIES = [
     "role",
@@ -126,6 +128,8 @@ const StepLocatorSchema = z
             ctx.addIssue({ code: z.ZodIssueCode.custom, message: "A locator is either a shared element ({ \"ref\": \"name\" }) or a concrete locator, not both" });
         }
     }) as unknown as z.ZodType<Locator, unknown>;
+
+export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 
 const base = { description: z.string().default("") };
 /** Web steps only: the step works in the popup window (or new tab) an earlier click opened (see `opensPopup`), not the page the test started on. */
@@ -298,6 +302,8 @@ type AnyLocatorSchema = z.ZodType<Locator, unknown>;
 function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
     return z.discriminatedUnion("action", [
     z.object({ action: z.literal("navigate"), url: z.string(), ...popupBase, ...base }),
+    /** Web only: the browser's Back button (page.goBack()), for history and single-page routing. */
+    z.object({ action: z.literal("back"), ...popupBase, ...base }),
     z.object({
         action: z.literal("click"),
         locator: LocatorSchema,
@@ -428,7 +434,7 @@ function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
     // ── API steps ──────────────────────────────────────────────────────────
     z.object({
         action: z.literal("request"),
-        method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]),
+        method: z.enum(HTTP_METHODS),
         /** Path relative to the API base URL, may contain {{vars}}. */
         path: z.string(),
         query: z.record(z.string(), z.string()).optional(),
@@ -492,6 +498,13 @@ function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
         after: z.string().max(200).optional(),
         ...base,
     }),
+    // ── web: another test account takes over (workflows-3: submit as one account, approve as another) ──
+    z.object({
+        action: z.literal("continueAs"),
+        /** The project's test account (its name, as in Library → Test accounts): this browser's session is cleared and it signs in. */
+        account: z.string().regex(/^(?:[a-z][a-z0-9_-]{0,59})?$/, "a test account's name: lower-case letters, digits, - and _"),
+        ...base,
+    }),
     // ── web: time and conditions (see ../web/conditions.ts) ──
     z.object({
         action: z.literal("clock"),
@@ -515,7 +528,6 @@ function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
 export const StepSchema = buildStepSchema(LocatorSchema);
 export const StoredStepSchema = buildStepSchema(StepLocatorSchema);
 export type Step = z.infer<typeof StepSchema>;
-export type StepAction = Step["action"];
 
 export const TEST_KINDS = ["web", "api", "mobile", "desktop"] as const;
 export type TestKind = (typeof TEST_KINDS)[number];
@@ -665,23 +677,26 @@ export function repeatOf(name: string): { char: string; count: number } | undefi
     return count <= REPEAT_MAX ? { char: m[1]!, count } : undefined;
 }
 
+/** A `{{name}}` placeholder; group 1 is the name. */
+const PLACEHOLDER = /\{\{\s*([\w.-]+)\s*\}\}/g;
+
 /** The value with only its `{{repeat.<c>.<n>}}` placeholders expanded; every other placeholder is left as written. */
 export function expandRepeats(value: string): string {
-    return value.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, key: string) => {
+    return value.replace(PLACEHOLDER, (m, key: string) => {
         const r = repeatOf(key);
         return r ? r.char.repeat(r.count) : m;
     });
 }
 
+/** Why a by="role" locator without its role is refused (paid rbac-2 WEB-038 was rendered as a button and never matched). */
+export const ROLE_MISSING = 'A locator with by="role" needs its role (button, link, navigation, heading...): add the role, or use by="text" or by="label".';
+
 /**
  * Replace {{name}} placeholders. `{{unique}}` resolves to a per-call token; `{{repeat.<c>.<n>}}` to `c` written `n` times (before any
  * data value, as the rendered script does).
  */
-/** Why a by="role" locator without its role is refused (paid rbac-2 WEB-038 was rendered as a button and never matched). */
-export const ROLE_MISSING = 'A locator with by="role" needs its role (button, link, navigation, heading...): add the role, or use by="text" or by="label".';
-
 export function interpolate(template: string, data: Record<string, string>): string {
-    return template.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, key: string) => {
+    return template.replace(PLACEHOLDER, (m, key: string) => {
         const r = repeatOf(key);
         if (r) return r.char.repeat(r.count);
         if (key in data) return data[key]!;
@@ -691,7 +706,13 @@ export function interpolate(template: string, data: Record<string, string>): str
 }
 
 export function placeholdersIn(value: string): string[] {
-    return [...value.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].map((m) => m[1]!);
+    return [...value.matchAll(PLACEHOLDER)].map((m) => m[1]!);
+}
+
+/** JSON with sorted keys, to compare two values without caring about key order. */
+export function stableJson(v: unknown): string {
+    const walk = (x: unknown): unknown => (Array.isArray(x) ? x.map(walk) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, val]) => [k, walk(val)])) : x);
+    return JSON.stringify(walk(v));
 }
 
 /** Wording of the deterministic health / security checks (they carry no locator and little `expected`). */
@@ -721,6 +742,27 @@ export function describeStep(step: Step): string {
     const inPopup = "inPopup" in step && step.inPopup === true;
     const plain = describePlainStep(step);
     return inPopup ? `${plain} (in the popup)` : plain;
+}
+
+/**
+ * describeStep for a report someone must replay: a step whose own description leaves out the value it types or picks, or the file it
+ * uploads ("Enter the invalid email"), is followed by its plain words ("Enter the invalid email (Enter "not-an-email" into label "Email")").
+ * Not "description: words": a masking rule reads "password: Enter" as a secret's value.
+ */
+export function describeStepWithData(raw: Step): string {
+    const step = withSecretHidden(raw);
+    const data = step.action === "fill" || step.action === "select" ? step.value : step.action === "upload" ? step.file : undefined;
+    if (!step.description || data === undefined || step.description.includes(data)) return describeStep(step);
+    return `${step.description.replace(/[.:\s]+$/, "")} (${describeStep({ ...step, description: "" })})`;
+}
+
+/**
+ * The step with the value it types hidden, in its plain words and its description, when the field it goes into takes a secret (a password,
+ * a PIN, a code: shared/secret-field.ts, the rule the finding card's value uses too). A {{placeholder}} stays: it holds no value.
+ */
+function withSecretHidden(step: Step): Step {
+    if (step.action !== "fill" || /^\{\{[^}]+\}\}$/.test(step.value.trim()) || !namesSecretField(JSON.stringify(step.locator))) return step;
+    return { ...step, value: HIDDEN, ...(step.description && step.value ? { description: step.description.split(step.value).join(HIDDEN) } : {}) };
 }
 
 /** One line for a condition step (the schema's own words; the UI has its own in web/src/lib/labels.ts). */
@@ -767,6 +809,8 @@ function describePlainStep(step: Step): string {
     switch (step.action) {
         case "navigate":
             return `Open ${step.url}`;
+        case "back":
+            return "Go back to the previous page";
         case "click":
             return `Click ${loc(step.locator)}${step.opensPopup ? " and wait for the popup" : ""}`;
         case "upload":
@@ -832,6 +876,8 @@ function describePlainStep(step: Step): string {
             return step.use === "code"
                 ? `Wait for an email to ${step.to} and type its code into ${loc(step.locator)}`
                 : `Wait for an email to ${step.to} and open its link${step.after ? ` containing "${step.after}"` : ""}`;
+        case "continueAs":
+            return `Continue as the test account "${step.account}"`;
         case "clock":
             return step.op === "install"
                 ? `Take over the page's clock${step.time ? ` from ${step.time}` : ""}`

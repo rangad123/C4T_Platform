@@ -9,7 +9,7 @@
  * The decision itself (which routes belong to which project, 404 for a project the person may not see) lives in
  * auth/project-scope.ts; this file only stores the choice.
  *
- * Since round 25 (migration slot 34) the same rows are also a project's members (ACCESS_MODEL.md, D-27): Crowd4Test accounts other
+ * The same rows are also a project's members (ACCESS_MODEL.md, D-27): Crowd4Test accounts other
  * than ADMIN are always "only these projects", and a row is how they were added to one. A row carries the Project Admin flag (who
  * approves there, D-23), where it came from (the creator, or added by someone) and who added it. Organizations (the tenant, D-14) are
  * mirrored here lazily from Crowd4Test's `/auth/me`, and a project may belong to one.

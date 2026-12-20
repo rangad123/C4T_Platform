@@ -102,16 +102,16 @@ interface Ctx {
 }
 
 /** `${NAME}` placeholders in a Maestro string → ours. Anything cleverer (a script expression) cannot be converted. */
+/** The placeholder a Maestro variable becomes: the sign-in details for user and password names, else the project variable. */
+const placeholderFor = (name: string): string => (USERNAME_VARS.test(name) ? "{{credentials.username}}" : PASSWORD_VARS.test(name) ? "{{credentials.password}}" : `{{env.${name}}}`);
+
 function interpolate(text: string, ctx: Ctx): string {
     if (text.includes("{{")) throw new Unsupported("The text contains “{{”, which is reserved for placeholders here.");
     return text.replace(/\$\{([^}]*)\}/g, (_m, inner: string) => {
         const name = inner.trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Unsupported(`It uses the script expression \${${inner.trim().slice(0, 40)}}; only plain variables such as \${PASSWORD} are converted.`);
-        let placeholder: string;
-        if (USERNAME_VARS.test(name)) placeholder = "{{credentials.username}}";
-        else if (PASSWORD_VARS.test(name)) placeholder = "{{credentials.password}}";
-        else if (VARIABLE_NAME.test(name)) placeholder = `{{env.${name}}}`;
-        else throw new Unsupported(`The variable name “${name.slice(0, 40)}” cannot be used (letters, digits and underscores, starting with a letter).`);
+        if (!USERNAME_VARS.test(name) && !PASSWORD_VARS.test(name) && !VARIABLE_NAME.test(name)) throw new Unsupported(`The variable name “${name.slice(0, 40)}” cannot be used (letters, digits and underscores, starting with a letter).`);
+        const placeholder = placeholderFor(name);
         ctx.variables.set(name, placeholder);
         return placeholder;
     });
@@ -120,12 +120,8 @@ function interpolate(text: string, ctx: Ctx): string {
 /** Maestro matches element text as a regular expression; we match the text as typed. */
 const looksLikePattern = (raw: string) => /[.*+?^()|[\]\\]/.test(raw.replace(/\$\{[^}]*\}/g, ""));
 
-interface Target {
-    locator: Locator;
-}
-
 /** A Maestro element selector (a string, or a map with `text` / `id` / `index`) → one of our locators. */
-function selector(raw: unknown, ctx: Ctx, command: string, step: number): Target {
+function selector(raw: unknown, ctx: Ctx, command: string, step: number): Locator {
     if (typeof raw === "string" || typeof raw === "number") raw = { text: String(raw) };
     if (!isMap(raw)) throw new Unsupported("It needs an element given as text, such as “Log in”, or as an id.");
     if ("point" in raw) throw new Unsupported("Tapping a screen position cannot be converted; it names no element.");
@@ -144,12 +140,12 @@ function selector(raw: unknown, ctx: Ctx, command: string, step: number): Target
         const value = interpolate(id, ctx);
         if (ctx.kind === "web") {
             if (!/^[A-Za-z][\w-]*$/.test(value)) throw new Unsupported("A web element id must be letters, digits, dashes and underscores.");
-            return { locator: { by: "css", value: `#${value}`, ...nth } };
+            return { by: "css", value: `#${value}`, ...nth };
         }
-        return { locator: { by: "testId", value, ...nth } };
+        return { by: "testId", value, ...nth };
     }
     if (looksLikePattern(text!)) ctx.notes.push({ step, command, level: "adjusted", reason: "Maestro reads this text as a pattern; here it is matched as typed." });
-    return { locator: { by: "text", value: interpolate(text!, ctx), ...nth } };
+    return { by: "text", value: interpolate(text!, ctx), ...nth };
 }
 
 const direction = (v: unknown, fallback: Direction): Direction => {
@@ -159,17 +155,15 @@ const direction = (v: unknown, fallback: Direction): Direction => {
     throw new Unsupported(`“${String(v).slice(0, 20)}” is not a direction (UP, DOWN, LEFT, RIGHT).`);
 };
 
-const MOBILE_KEYS: Record<string, { key: string; description: string }> = {
-    enter: { key: "Enter", description: "Press Enter" },
-    backspace: { key: "Backspace", description: "Press Backspace" },
-    tab: { key: "Tab", description: "Press Tab" },
-    back: { key: "device:back", description: "Press the Back button" },
-    home: { key: "device:home", description: "Press the Home button" },
-};
 const WEB_KEYS: Record<string, { key: string; description: string }> = {
     enter: { key: "Enter", description: "Press Enter" },
     backspace: { key: "Backspace", description: "Press Backspace" },
     tab: { key: "Tab", description: "Press Tab" },
+};
+const MOBILE_KEYS: Record<string, { key: string; description: string }> = {
+    ...WEB_KEYS,
+    back: { key: "device:back", description: "Press the Back button" },
+    home: { key: "device:home", description: "Press the Home button" },
 };
 
 /** One command. Throws `Unsupported` when it cannot be converted; the caller turns that into a note. */
@@ -186,7 +180,7 @@ function convertCommand(name: string, arg: unknown, ctx: Ctx, step: number): voi
             return;
         }
         case "tapOn": {
-            const { locator } = selector(arg, ctx, name, step);
+            const locator = selector(arg, ctx, name, step);
             ctx.lastTarget = locator;
             push({ action: "click", locator, description: "" });
             return;
@@ -200,7 +194,7 @@ function convertCommand(name: string, arg: unknown, ctx: Ctx, step: number): voi
         }
         case "assertVisible":
         case "assertNotVisible": {
-            const { locator } = selector(arg, ctx, name, step);
+            const locator = selector(arg, ctx, name, step);
             push({ action: "assert", check: name === "assertVisible" ? "visible" : "hidden", locator, description: "" });
             return;
         }
@@ -211,7 +205,7 @@ function convertCommand(name: string, arg: unknown, ctx: Ctx, step: number): voi
         }
         case "scrollUntilVisible": {
             if (!isMap(arg) || arg.element === undefined) throw new Unsupported("It needs an element to scroll to.");
-            const { locator } = selector(arg.element, ctx, name, step);
+            const locator = selector(arg.element, ctx, name, step);
             if (arg.direction !== undefined && direction(arg.direction, "down") !== "down") ctx.notes.push({ step, command: name, level: "adjusted", reason: "The scroll direction is chosen by the test runner, not copied." });
             if (mobile) push({ action: "press", key: "device:scroll-into-view", locator, description: "Scroll until the element is on screen" });
             else {
@@ -359,7 +353,7 @@ export function convertMaestroFlow(file: MaestroFile): FlowReport {
     for (const hook of ["onFlowStart", "onFlowComplete"]) if (hook in header) ctx.notes.push({ step: 0, command: hook, level: "skipped", reason: "Flow start and end hooks are not converted." });
     if (isMap(header.env)) {
         for (const key of Object.keys(header.env)) {
-            if (VARIABLE_NAME.test(key)) ctx.variables.set(key, USERNAME_VARS.test(key) ? "{{credentials.username}}" : PASSWORD_VARS.test(key) ? "{{credentials.password}}" : `{{env.${key}}}`);
+            if (VARIABLE_NAME.test(key)) ctx.variables.set(key, placeholderFor(key));
         }
         if (Object.keys(header.env).length) ctx.notes.push({ step: 0, command: "env", level: "adjusted", reason: "Values given in env are not copied; define each variable on the project instead (see the list of variables)." });
     }

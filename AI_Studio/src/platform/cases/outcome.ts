@@ -31,7 +31,7 @@ import { caseSimilarity, SAME_PAGE_MATCH } from "../../engine/manual/case-simila
 import { isCaseAgentProject } from "./agent.js";
 import { loadStoredPlan } from "../explore/plan-store.js";
 import type { JobRow } from "../repo.js";
-import { RequirementStore, type RequirementSummary } from "./requirement-store.js";
+import { refKey, RequirementStore, type RequirementSummary } from "./requirement-store.js";
 
 /** What one run found, before it is merged with the others. Pages and cases are in the order the run found them. */
 export interface CaseRunPart {
@@ -379,9 +379,9 @@ export async function readCaseRun(p: Platformish, job: JobRow): Promise<CaseRunP
 }
 
 /** When the outcome was last forgotten ("Forget what we learned"), or undefined. */
-async function forgottenAt(p: Platformish, projectId: string): Promise<string | undefined> {
+export async function forgottenAt(store: Platformish["store"], projectId: string): Promise<string | undefined> {
     try {
-        const at = (JSON.parse((await p.store.getBytes(FORGOTTEN_KEY(projectId))).toString("utf8")) as { at?: unknown }).at;
+        const at = (JSON.parse((await store.getBytes(FORGOTTEN_KEY(projectId))).toString("utf8")) as { at?: unknown }).at;
         return typeof at === "string" ? at : undefined;
     } catch {
         return undefined;
@@ -399,7 +399,7 @@ const EMPTY = (caseAgent: boolean): CaseOutcome => ({ caseAgent, runs: [], pages
 async function caseRunsOf(p: Platformish, projectId: string): Promise<JobRow[]> {
     const order = await p.repo.db.sql.all<{ id: string }>(`SELECT id FROM generation_jobs WHERE project_id = ? ORDER BY created_at, ${p.repo.db.dialect.insertionOrder()}`, projectId);
     const byId = new Map(p.repo.listJobs(projectId).map((j) => [j.id, j]));
-    const since = await forgottenAt(p, projectId);
+    const since = await forgottenAt(p.store, projectId);
     return order.flatMap((r) => {
         const j = byId.get(r.id);
         return j && isCaseRun(j) && !(since && j.createdAt <= since) ? [j] : [];
@@ -416,8 +416,7 @@ export const CASE_FLAGS = {
     unchecked: "Written from its requirement alone: no screen the exploration found matches it, so it is not checked against the application",
 };
 
-/** A requirement reference as cases cite it, for matching ("req-1" is REQ-1). */
-const refKey = (s: string) => s.trim().toUpperCase();
+/** The references a case cites, as requirement-store keys them ("req-1" is REQ-1). */
 const refsOf = (requirement: string) => requirement.split(/[,;\s]+/).map(refKey).filter(Boolean);
 
 /**

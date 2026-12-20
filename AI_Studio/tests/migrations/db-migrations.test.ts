@@ -10,13 +10,6 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 const tables = (db: Db) => new Set(db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name));
 
 describe("database migrations", () => {
-    it("creates every table on a new database", () => {
-        const db = new Db(path.join(dir, "fresh.db"));
-        const t = tables(db);
-        for (const n of ["runbooks", "runbook_runs", "custom_tests", "git_repos", "spec_versions", "live_session_audit"]) expect(t.has(n), n).toBe(true);
-        db.raw.close();
-    });
-
     it("repairs a database whose reserved slots were recorded before their SQL existed", () => {
         const file = path.join(dir, "old.db");
         const first = new Db(file);

@@ -1,4 +1,4 @@
-# AI keys (round 57)
+# AI keys
 
 An AI key here is a whole AI configuration: the provider, the model (and an optional fast model), the key itself, and an address: required for a
 custom endpoint, optional for the other providers (a gateway that speaks that provider's API; the key and every call go there, never to the
@@ -23,15 +23,19 @@ runner uses it too: the AI calls stay on the platform. A schedule's or a deploy 
 
 - **No key, no AI.** A person with no usable key is told: "You have no AI key. Add your own key in Settings, AI keys, or ask an admin to
   assign an organisational key." The server's own key (`LLM_*` in `.env`) is never used for a signed-in person.
+- **Agents whose checks are rules.** A website run of the Accessibility, Security, Responsive UI or Performance agent, and of the UX agent
+  without AI screen review, sends no page to the AI: it starts without a usable key and goes on when the AI fails. The UX agent with AI
+  screen review turned on, and any run that explores a phone app, still needs the key.
 - **A key that goes away.** When an admin takes an assignment away or removes an organisational key, the people who had chosen it lose that
   choice and are told so. A person who is no longer a Crowd4Test admin or sub-admin cannot use an organisational key, even if it is still
   assigned. Nothing ever moves to another key on its own.
 - **A key that fails.** The work stops with a plain sentence; the key's own note (only for whoever manages it) says what failed. Its own
   models only: no fallback models and no fast model from Settings.
 - **Without a person.** On a server without accounts (the open server) the work uses the open server's chosen key if it has one, else the
-  server's own key, as before. The shared access key (`API_KEY`) is an operator's credential, not a person's account: work started with it,
+  server's own key. With neither, the page says "This server has no AI key of its own. Add your own key in Settings, AI keys (or set
+  one in the server's .env file and restart the server).", and the pre-run check "AI provider configuration" fails with the same advice. The shared access key (`API_KEY`) is an operator's credential, not a person's account: work started with it,
   and the work of schedules and deploy triggers made with it, uses the server's own key (Crowd4Test pays). This was a deliberate choice, so
-  CI and scripts keep working. Those schedules and triggers still have no runner, as before. An older schedule or trigger with no maker at all
+  CI and scripts keep working. Those schedules and triggers have no runner. An older schedule or trigger with no maker at all
   is refused with a sentence.
 - **A person turned off here** (or no longer here): their keys and assignments no longer serve their schedules and jobs, which stop with a
   sentence.
@@ -83,10 +87,10 @@ A key goes in and never comes out: no answer carries it, only its last four char
 unknown one. "Crowd4Test admins" means the Crowd4Test role ADMIN holding "manage AI keys"; on a server without Crowd4Test sign-in, people
 holding the platform settings. Every change, assignment and choice is in Activity.
 
-## The change from before (migration 61)
+## Keys from an older version (migration 61)
 
-Before round 57 a key belonged to Crowd4Test, to an organisation or to one project, and each project chose which key it used and who paid.
-Migration 61 turned them into the two kinds:
+In an older version a key belonged to Crowd4Test, to an organisation or to one project, and each project chose which key it used and who
+paid. Migration 61 turns such keys into the two kinds:
 
 - The maker is found by the exact "(person id)" at the end of `created_by` (or a `created_by` that is exactly an id).
 - Crowd4Test's keys became organisational keys, assigned to the person who added them. An admin assigns them to others afterwards.

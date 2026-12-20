@@ -1,7 +1,8 @@
 /**
  * One browser journey through "Write a test" in the real UI: Tests -> Write a test -> describe the test -> Create and run test ->
  * live progress -> "Your test is ready" -> the test's own page shows the sentence -> change the description and rebuild it ->
- * a refused description says why and keeps the words -> Escape closes the dialog and focus returns to the button ->
+ * a refused description says why and keeps the words -> Escape asks before the typed words are lost, Discard closes the dialog and
+ * focus returns to the button ->
  * without an AI model the dialog says so and cannot be submitted.
  * Everything underneath is real (platform, worker, authoring agent driving Chromium against a fixture shop, validation); only the model
  * is a scripted double. Ports: 5611 fixture shop, 5612 platform.
@@ -149,13 +150,15 @@ describe("Write a test in the UI", () => {
         await page.setViewportSize({ width: 1280, height: 900 });
     });
 
-    it("says why a description is refused and keeps the words; Escape closes the dialog and gives the focus back", async () => {
+    it("says why a description is refused and keeps the words; Escape asks first, then closes the dialog and gives the focus back", async () => {
         await box().fill("Add a product and pay with the credit card number from my wallet");
         await dialog().getByRole("button", { name: "Create and run test", exact: true }).click();
         await pwExpect(dialog().getByText("We couldn’t start the test", { exact: true })).toBeVisible();
         await pwExpect(dialog().getByText(/We don’t build tests that pay for something/)).toBeVisible();
         await pwExpect(box()).toHaveValue(/credit card number/);
+        // Escape after typing asks first (owner decision 36); Discard closes both.
         await page.keyboard.press("Escape");
+        await page.getByRole("dialog", { name: "Discard what you typed?" }).getByRole("button", { name: "Discard" }).click();
         await pwExpect(dialog()).toBeHidden();
         await pwExpect(writeButton()).toBeFocused();
         expect((await call("GET", `/api/projects/${projectId}/jobs`)).body).toHaveLength(0);

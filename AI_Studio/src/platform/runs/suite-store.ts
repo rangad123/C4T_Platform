@@ -285,11 +285,6 @@ export class SuiteStore {
         return rows.map((r) => ({ jobId: r.job_id, suiteId: r.suite_id, trigger: r.trigger_kind, scheduleId: r.schedule_id ?? null, testCount: Number(r.test_count), createdAt: r.created_at }));
     }
 
-    /** The suite a job ran, if it was a suite run. */
-    async suiteOfJob(jobId: string): Promise<string | null> {
-        return (await this.sql.get<{ suite_id: string }>("SELECT suite_id FROM built_suite_runs WHERE job_id = ?", jobId))?.suite_id ?? null;
-    }
-
     // ── schedules ────────────────────────────────────────────────────────────
 
     /** The suite a schedule runs, or null for a schedule that runs what it ran before suites existed. */

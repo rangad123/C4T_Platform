@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkoutCodeSource, localCodeSource, repositoryCodeSource, type CodeSource } from "../../../src/engine/findings/code-source.js";
+import { localCodeSource, repositoryCodeSource, type CodeSource } from "../../../src/engine/findings/code-source.js";
 import { rootCause, ROOT_CAUSE_LIMITS } from "../../../src/engine/findings/root-cause.js";
 import { FindingViewSchema, type FindingView, type FindingViewInput } from "../../../src/engine/findings/view.js";
 import type { LlmClient } from "../../../src/engine/llm/provider.js";
@@ -232,14 +232,4 @@ describe("stack frames, data operations and commits", () => {
         expect(await src.read("src/app.js", 3, 4)).toEqual(["function total(lines) {", "    return lines.reduce((s, l) => s + l.price, 0) * 2;"]);
     });
 
-    it("the git-import checkout reads files by their object id", async () => {
-        const blob = Buffer.from("line one\nline two\n");
-        const c = checkoutCodeSource({ commit: "0123456789abcdef0123456789abcdef01234567", entries: [{ path: "a/b.js", type: "blob", sha: "s1", size: blob.length }, { path: "node_modules/x.js", type: "blob", sha: "s2", size: 1 }], read: async (shas) => new Map(shas.map((s) => [s, blob])) });
-        expect(await c.files()).toEqual(["a/b.js"]);
-        expect(await c.has("a/b.js")).toBe(true);
-        expect(await c.read("a/b.js", 2, 2)).toEqual(["line two"]);
-        expect(await c.read("nope.js")).toBeUndefined();
-        expect(await c.log("a/b.js", 5)).toEqual([]);
-        expect(c.label).toMatch(/0123456/);
-    });
 });

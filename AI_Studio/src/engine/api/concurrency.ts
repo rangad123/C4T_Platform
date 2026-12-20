@@ -16,8 +16,8 @@
 import type { Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import { refusesRepeat } from "./stated-source.js";
-import { freshAccountSteps, signUpOf, type DraftSpec } from "./test-specs.js";
-import { draft, idPathIn, listItemIdPath, okSchemas, pagedList, queryFor, req, resourceName, resp, setupFor, trimSlash, varFor, writeBody } from "./workflows.js";
+import { freshAccountSteps, queryFor, signUpOf, type DraftSpec } from "./test-specs.js";
+import { AUTH_PATH, draft, idPathIn, listItemIdPath, okSchemas, pagedList, req, resourceName, resp, setupFor, trimSlash, varFor, writeBody } from "./workflows.js";
 
 export const CONCURRENCY_DEFAULT_K = 3;
 export const PARALLEL_MAX = 5;
@@ -93,7 +93,7 @@ export function generateConcurrencySpecs(
     const gate = concurrencyAllowed(o);
     if (!gate.allowed) return { specs: [], refused: gate.reason };
     const k = Math.max(2, Math.min(PARALLEL_MAX, Math.floor(o.k ?? CONCURRENCY_DEFAULT_K)));
-    const fresh = signUpOf(endpoints) ? freshAccountSteps(endpoints) : [];
+    const fresh = freshAccountSteps(endpoints);
     const specs: DraftSpec[] = [];
     /** The k-at-once request's options: the endpoint's own body, the same for every copy. */
     const once = (ep: ApiEndpointModel, body: unknown) => ({ query: queryFor(ep), parallel: k, ...(body !== undefined ? { body } : {}) });
@@ -141,7 +141,7 @@ export function generateConcurrencySpecs(
     for (const ep of endpoints) {
         if (specs.length >= CONCURRENCY_MAX_CHECKS) break;
         const base = trimSlash(ep.path);
-        if (ep.method !== "POST" || base.includes("{") || !refusesRepeat(ep) || signUpOf([ep]) === ep || /\/(auth|login|signin|sign-in|token|oauth|session)(\/|$)/i.test(base)) continue;
+        if (ep.method !== "POST" || base.includes("{") || !refusesRepeat(ep) || signUpOf([ep]) === ep || AUTH_PATH.test(base)) continue;
         const resource = resourceName(base);
         const list = endpoints.find((e) => e.method === "GET" && trimSlash(e.path) === base);
         const item = list && listItemIdPath(okSchemas(list)[0], resource);

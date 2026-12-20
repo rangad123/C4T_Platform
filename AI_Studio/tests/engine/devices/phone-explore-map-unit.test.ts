@@ -15,7 +15,7 @@ import { buildCandidates } from "../../../src/engine/mobile/explore/candidates.j
 import { explore, ModelBudget } from "../../../src/engine/mobile/explore/explorer.js";
 import { depths, displayLabel, elementKeys, findByKey, findRowByKey, landmarksOf, listDetails, mainTabs, pathFromStart, ScreenGraph, screenLabel, shortestPath } from "../../../src/engine/mobile/explore/graph.js";
 import { distinctTitles, FIELDS_SYSTEM, NAME_SYSTEM, RISK_SYSTEM } from "../../../src/engine/mobile/explore/map-explorer.js";
-import { coverageSentence } from "../../../src/engine/mobile/explore/pipeline.js";
+import { coverageSentence, runMobileGeneration } from "../../../src/engine/mobile/explore/pipeline.js";
 import { EXPLORE_SYSTEM } from "../../../src/engine/mobile/explore/prompts.js";
 import { judgeAction } from "../../../src/engine/mobile/explore/safety.js";
 import { depthLimits, PASSWORD_PLACEHOLDER, type Edge, type ExploreLimits, type MobileAppModel, type MobileScreen } from "../../../src/engine/mobile/explore/types.js";
@@ -576,7 +576,7 @@ describe("the map explorer on an in-memory phone", () => {
                 ...Object.fromEntries(PAGES.map((p) => [p.toLowerCase(), { activity: "SubSettings", els: () => [title(p), { text: `${p} options`, id: "body" }] }])),
             },
         };
-        const { model, device } = await mapExplore(app, { depth: "quick" });
+        const { model } = await mapExplore(app, { depth: "quick" });
         expect(model.screens.map((s) => s.title).sort()).toEqual(["Settings", ...PAGES].sort());
         expect(model.stats.stop).toBe("explored");
         // A feed on its own screen: six posts, each opening the same details screen.
@@ -624,6 +624,33 @@ describe("the map explorer on an in-memory phone", () => {
         const signIn = model.edges.find((e) => e.via === "sign-in" && e.prelude.some((p) => p.kind === "type" && p.text === PASSWORD_PLACEHOLDER))!;
         expect(signIn.action).toMatchObject({ kind: "tap", label: "Log in" });
         expect(byTitleIncludes(model, "Shop").length).toBe(2); // signed out and signed in are different screens
+    });
+    it("after signing in, the plan's tests start signed in, where a fresh start of the app opens, only when the app's data survives to the test run", async () => {
+        const plan = async (cleanStart: boolean, appDataKept = true) => {
+            const device = new MemoryDevice(shopApp({ permission: false }), { credentials: { username: "tester", password: "Fake-Pass-1234" } });
+            device.appDataKept = appDataKept;
+            const { ctx } = context(aiDouble().llm);
+            const sink = { phase: async () => undefined, counters: async () => undefined, saveModel: async () => undefined };
+            const req = { targets: ["mobile"], planOnly: true, credentials: { username: "tester", password: "Fake-Pass-1234" }, mobile: { appPackage: SHOP, ...(cleanStart ? { cleanStart: true } : {}) } };
+            const summary = await runMobileGeneration({ ...ctx, openDevice: async () => device }, req as never, sink as never);
+            return { device, plan: summary.plan! };
+        };
+        const { device, plan: signedIn } = await plan(false);
+        // A test run keeps the app's data: the app opens signed in.
+        await device.act({ kind: "restart" });
+        const opened = await device.snapshot();
+        const firstSteps = signedIn.mobile!.ideas.map((i) => (i.draft as { steps: Array<{ locator?: { value?: string } }> }).steps[0]?.locator?.value).filter((v): v is string => Boolean(v));
+        expect(firstSteps.length).toBeGreaterThan(0);
+        for (const v of firstSteps) expect(opened.elements.some((e) => e.id.endsWith(v) || e.text === v || e.desc === v), v).toBe(true);
+        expect(JSON.stringify(signedIn.mobile!.ideas)).not.toContain(PASSWORD_PLACEHOLDER);
+        expect(signedIn.mobile!.dropped).toContainEqual({ title: "Sign in with the test account", reason: "Tests start signed in, because the app keeps the test account's session" });
+        // With a clean start the data is cleared before each test: signing in stays a test.
+        const { plan: clean } = await plan(true);
+        expect(clean.mobile!.ideas.some((i) => i.family === "signIn")).toBe(true);
+        // An emulator the session booted, or an app it installed and removed again, opens signed out on the next run: signing in stays a test.
+        const { plan: fresh } = await plan(false, false);
+        expect(fresh.mobile!.ideas.some((i) => i.family === "signIn")).toBe(true);
+        expect(JSON.stringify(fresh.mobile!.dropped)).not.toContain("Tests start signed in");
     });
     it("without sign-in details leaves the sign-in screen alone and says sign-in is needed", async () => {
         const { model, device, events } = await mapExplore(shopApp({ permission: false }));

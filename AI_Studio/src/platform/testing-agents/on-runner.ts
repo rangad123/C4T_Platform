@@ -1,5 +1,5 @@
 /**
- * Round 52: the platform end of an AI agent run on a runner (docs/features/runners/explore-on-runner.md). The runner's child runs pursueObjective
+ * The platform end of an AI agent run on a runner (docs/features/runners/explore-on-runner.md). The runner's child runs pursueObjective
  * (src/agent/agent-mode.ts) and sends what the run records through the explore sink route (explore-sink.ts hands these calls here, after the
  * route checked the runner token, the task's owner and its attempt).
  *

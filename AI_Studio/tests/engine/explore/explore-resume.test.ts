@@ -169,13 +169,6 @@ const finished = async (jobId: string) => {
 const events = async (jobId: string) => (await call("GET", `/api/test-generation/${jobId}/events`)).body as Array<{ kind: string; level: string; message: string; data?: any }>;
 const testsOf = async (projectId: string) => (await call("GET", `/api/projects/${projectId}/tests`)).body as Array<{ id: string; testId: string; title: string; validationStatus: string }>;
 const START = { url: SITE, maxPages: 10, targets: ["web"], plan: true, useMemory: false };
-const _dump = async (label: string, jobId: string, projectId: string) => {
-    const j = (await call("GET", `/api/test-generation/${jobId}`)).body;
-    const ev = await events(jobId);
-    const tests = await testsOf(projectId);
-    console.log(`\n===== ${label}\n job: ${JSON.stringify({ status: j.status, error: j.error, progress: j.progress, counters: j.counters, cancelled: j.cancelled })}\n events: ${ev.map((e) => `${e.level[0]} ${e.kind}: ${e.message.slice(0, 140)}`).join("\n   ")}\n tests: ${tests.map((t) => `${t.testId} ${t.title} ${t.validationStatus}`).join("; ")}`);
-    return { j, ev, tests };
-};
 
 // The creation also runs its test cases (runTestCases, which a Continue keeps): what is checked here is which tests are run again.
 const create = (projectId: string, planJob: string, body: unknown = { runTestCases: true }) => call("POST", `/api/projects/${projectId}/plans/${planJob}/create`, body);

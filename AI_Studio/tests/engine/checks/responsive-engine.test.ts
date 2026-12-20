@@ -14,6 +14,7 @@ import { launchChromium } from "../../../src/engine/discovery/browser.js";
 import { hiddenOnPurpose, inventory, measure } from "../../../src/engine/responsive/detect.js";
 import { MAX_PROBE_PAGES, runResponsiveChecks, shotName, type ResponsiveDeps, type ResponsiveReport } from "../../../src/engine/responsive/index.js";
 import { checkForms, checkNavigation, checkTabs } from "../../../src/engine/responsive/interactions.js";
+import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { RESPONSIVE_VIEWPORT_IDS } from "../../../src/engine/validation/variants.js";
 
 const DIR = path.join(REPO_ROOT, "tests/fixtures/responsive");
@@ -28,6 +29,12 @@ beforeAll(async () => {
         // The signed-in page: only with the saved sign-in's cookie, else the visitor is refused.
         if (name === "account.html" && !/(?:^|;\s*)sid=ok/.test(req.headers.cookie ?? "")) {
             res.writeHead(401, { "content-type": "text/html" }).end("<h1>Please sign in</h1>");
+            return;
+        }
+        // A checkout with an empty cart goes back to the cart: reached only through the journey that fills it.
+        if (name === "journey-checkout.html") {
+            if (/(?:^|;\s*)cart=1/.test(req.headers.cookie ?? "")) res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(fs.readFileSync(path.join(DIR, "clean.html")));
+            else res.writeHead(302, { location: "/journey-cart.html" }).end();
             return;
         }
         // A page that sends a visitor to the sign-in page (AI-5: measured, that would be a false clean result).
@@ -93,6 +100,30 @@ describe("responsive engine: defect fixtures", () => {
         for (const key of ["title", "observed", "expected", "actual", "impact", "remediation"] as const) expect(f[key].length).toBeGreaterThan(10);
         expect(report.pages[0]).toMatchObject({ path: "/overflow.html", notTested: [] });
         expect([...report.pages[0]!.tested].sort()).toEqual(["laptop", "mobile-m", "mobile-s"]);
+    });
+
+    it("a menu whose button throws says which script error stopped it", async () => {
+        const { report } = await run("menu-throws.html", ["mobile-m", "laptop"]);
+        const f = report.findings.find((x) => x.kind === "nav-broken")!;
+        expect(f.viewport.id).toBe("mobile-m");
+        expect(f.actual).toContain("The page reported: TypeError: Cannot read properties of null (reading 'classList')");
+    });
+
+    it("a script error at phone sizes only is a finding; one already named by a menu that does not open is not repeated", async () => {
+        const { report } = await run("phone-throws.html", ["mobile-m", "laptop"]);
+        expect(report.findings.filter((x) => x.kind === "script-error")).toMatchObject([{ path: "/phone-throws.html", viewport: { id: "mobile-m" }, title: "A script fails at this size" }]);
+        expect(report.findings.find((x) => x.kind === "script-error")!.actual).toContain("TypeError");
+        expect(kinds((await run("menu-throws.html", ["mobile-m", "laptop"])).report)).not.toContain("script-error");
+    });
+
+    it("a page reached only through a journey is measured with the state the journey left", async () => {
+        const s = sinkFor();
+        const { steps } = TestSpecSchema.parse({ testId: "WEB-001", title: "Buy a lamp", kind: "web", steps: [{ action: "navigate", url: "/journey-cart.html" }, { action: "click", locator: { by: "role", role: "button", name: "Add a lamp" } }, { action: "click", locator: { by: "role", role: "link", name: "Checkout" } }] });
+        const journey = { path: "/journey-checkout.html", title: "Buy a lamp", testData: {}, steps };
+        const report = await runResponsiveChecks(ctx(), { baseUrl: base, paths: [], sink: s.sink, browser, viewports: ["mobile-m", "laptop"], journeys: [journey] });
+        expect(report.pages).toMatchObject([{ path: "/journey-checkout.html", notTested: [] }]);
+        expect([...report.pages[0]!.tested].sort()).toEqual(["laptop", "mobile-m"]);
+        expect(report.coverageNotes).toContain('Measured through a journey: /journey-checkout.html, reached the way the journey "Buy a lamp" reaches it.');
     });
 
     it("broken navigation at mobile width: desktop links vanish with no menu button", async () => {
@@ -192,6 +223,22 @@ describe("detectors: no false alarms on common layouts", () => {
     it("an image whose file the browser picked (srcset, <picture>) is not called blurred on a dense screen; a plain small image still is", async () => {
         const issues = await at("srcset.html", true, (p) => measure(p, { touch: true }));
         expect(issues.filter((i) => i.kind === "image-scaling").map((i) => i.selector)).toEqual(["#blurred"]);
+    });
+
+    it("a small button inside a search field is a small tap target (WCAG 2.5.8); two small icons 30px apart are not", async () => {
+        const taps = (await at("tap-clear.html", true, (p) => measure(p, { touch: true }))).filter((i) => i.kind === "tap-target");
+        expect(taps).toHaveLength(1);
+        expect(taps[0]!.name).toContain("Clear");
+        expect((await at("tap-spaced.html", true, (p) => measure(p, { touch: true }))).map((i) => i.kind)).not.toContain("tap-target");
+    });
+
+    it("text cut on purpose behind a Read more / Show more control is not clipped text", async () => {
+        expect((await at("readmore.html", true, (p) => measure(p, { touch: true }))).map((i) => i.kind)).not.toContain("clipped-text");
+        expect((await at("readmore.html", false, (p) => measure(p, { touch: false }))).map((i) => i.kind)).not.toContain("clipped-text");
+    });
+
+    it("text cut before a \"Learn more\" link to another page is clipped text", async () => {
+        expect((await at("learnmore.html", true, (p) => measure(p, { touch: true }))).map((i) => i.kind)).toContain("clipped-text");
     });
 
     it("a fixed side navigation or a narrow share bar does not cover the screen; full-width bars still do", async () => {

@@ -39,8 +39,7 @@ const n = (count: number, one: string, many = `${one}s`) => `${count} ${count ==
 
 // ── protected families ─────────────────────────────────────────────────────
 
-/** Tests the platform generates as a check of one family; their failures are findings, not unreliability. */
-const PROTECTED_ORIGINS = new Set(["a11y-audit", "health-check", "security-check", "performance-check", "input-check", "contract-check", "access-check", "vision-check"]);
+/** Tests of one check family by type; their failures are findings, not unreliability. */
 const PROTECTED_TYPES = new Set(["security", "accessibility", "health", "performance", "input", "vision"]);
 const FAMILY_PREFIXES: Array<[string, string]> = [
     [SECURITY_FAILURE_PREFIX, "security"],
@@ -75,8 +74,7 @@ export function protectedFamily(t: FamilyInput): string | undefined {
         case "access-check": return "access control";
         case "vision-check": return "AI judgement";
     }
-    if (PROTECTED_ORIGINS.has(spec.source.origin)) return "check";
-    if (PROTECTED_TYPES.has(spec.type)) return spec.type === "accessibility" ? "accessibility" : spec.type;
+    if (PROTECTED_TYPES.has(spec.type)) return spec.type;
     if (spec.steps.some((s) => s.action === "assert" && s.check === "a11y")) return "accessibility";
     if (/compliance/i.test([spec.category, ...spec.tags].join(" "))) return "compliance";
     return undefined;

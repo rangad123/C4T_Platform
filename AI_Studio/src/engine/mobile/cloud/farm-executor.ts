@@ -36,6 +36,9 @@ class DeviceChoiceExecutor implements ScriptExecutor {
     get remote(): boolean | undefined {
         return this.inner.remote;
     }
+    get keepsLanes(): boolean | undefined {
+        return this.inner.keepsLanes;
+    }
 
     execute(adapterId: string, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions): Promise<ScriptRun[]> {
         if (adapterId !== ANDROID || !env.mobile) return this.inner.execute(adapterId, batch, env, opts);

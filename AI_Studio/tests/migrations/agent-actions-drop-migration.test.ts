@@ -57,10 +57,6 @@ function oldDatabase(file: string): { tables: string[]; indexes: string[]; trigg
 }
 
 describe("migration 63: agent_actions is dropped", () => {
-    it("is a slot this code knows", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(63);
-    });
-
     /** Tables that slots after 63 add: a database opened by this code has them too. */
     const laterTables = (): string[] => {
         const at63 = path.join(dir, "fresh63.db");
@@ -117,19 +113,6 @@ describe("migration 63: agent_actions is dropped", () => {
             expect(again.get("SELECT 1 FROM sqlite_master WHERE name = 'agent_actions'")).toBeUndefined();
         } finally {
             again.close();
-        }
-    });
-
-    it("a fresh database ends at the last slot without the table, with the same tables as an upgraded one", () => {
-        const fresh = new Db(":memory:");
-        const upgraded = new Db(path.join(dir, "at62.db"));
-        try {
-            expect(fresh.get<{ v: number }>("SELECT MAX(version) AS v FROM schema_version")!.v).toBe(knownSchemaVersion());
-            expect(fresh.get("SELECT 1 FROM sqlite_master WHERE name = 'agent_actions'")).toBeUndefined();
-            expect(tables((s) => fresh.all(s))).toEqual(tables((s) => upgraded.all(s)));
-        } finally {
-            fresh.close();
-            upgraded.close();
         }
     });
 });

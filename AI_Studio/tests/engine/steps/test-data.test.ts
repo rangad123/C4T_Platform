@@ -127,7 +127,8 @@ describe("rendering one test per row", () => {
         expect(s.content).toContain('{ "q": "apple", "shown": "apple" },');
         expect(s.content).toContain("for (const [rowIndex, row] of ROWS.entries()) {");
         expect(s.content).toContain("[row ${rowIndex + 1}/${ROWS.length}]");
-        expect(s.content).toContain("data = { ...baseData, ...row, unique };");
+        // r4-data-3: each row has its own {{unique}}, and the test's own values are made with it.
+        expect(s.content).toContain('const unique = runUnique + String(rowIndex).padStart(2, "0");\n    data = { ...baseDataOf(unique), ...row, unique };');
         // Row values are JSON string literals: a quote, a backtick or ${...} cannot leave its string.
         expect(s.content).toContain(JSON.stringify('a"b`c${7}'));
         expect(s.content).not.toMatch(/^const data: /m);

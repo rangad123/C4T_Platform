@@ -3,7 +3,7 @@
  * sign-in when it runs, saving steps and pictures through the normal artifact path, waiting for a person's approval, and turning a finished run
  * into a draft test.
  *
- * Where it runs: in a job, so on the worker that takes the job. In runners mode (round 52) the objective is pursued on the starter's runner, as an
+ * Where it runs: in a job, so on the worker that takes the job. In runners mode the objective is pursued on the starter's runner, as an
  * explore task of mode "agent" (agent-on-runner.ts): everything else here stays on the platform. On a server with no worker or no AI key a run is
  * refused at the start.
  */
@@ -35,7 +35,7 @@ import { runnersOnly } from "../runners/runner-only.js";
 import type { AgentOnRunnerRequest } from "../../agent/agent-mode.js";
 
 export const NO_RUNNER_YET = "Agent runs use the browser of this platform's worker. They cannot go to a runner yet.";
-/** Round 52: where an agent run works in runners mode. */
+/** Where an agent run works in runners mode. */
 export const ON_YOUR_RUNNER = "Agent runs work in a browser on your runner, the one set up in Settings, Your runner. The AI stays on the platform.";
 /** The runner ended the run without saying how it went (an older runner, or it went away just then). */
 export const AGENT_NO_OUTCOME = "Your runner ended the agent run without saying how it went. Start the run again.";
@@ -52,8 +52,8 @@ export function agentRunStoreFor(p: Pick<Platform, "sql">): AgentRunStore {
 }
 
 /** Can a run started now actually run? Said on the page before the form is used, and checked again at the start. */
-export async function agentRunsCanStart(p: Pick<Platform, "config" | "db" | "llm" | "sql">, projectId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    // EXECUTION_MODE=runners (round 52): the run goes to the starter's runner, so the server's own setting does not apply; the dispatch worker
+export async function agentRunsCanStart(p: Pick<Platform, "config" | "db" | "llm" | "sql">): Promise<{ ok: true } | { ok: false; reason: string }> {
+    // EXECUTION_MODE=runners: the run goes to the starter's runner, so the server's own setting does not apply; the dispatch worker
     // must be up, and the job gate says whether their runner can take it (with the runner's refusal codes).
     if (runnersOnly(p.config)) {
         const can = runsCanStartHere(p);
@@ -110,7 +110,7 @@ export interface AgentJobArgs {
     storageState?: SessionOptions["storageState"];
     /** Used by tests; the worker launches a real browser. */
     launch?: () => ReturnType<typeof launchChromium>;
-    /** Round 52, runners mode: pursue the objective on the starter's runner instead (explore-dispatch.ts); the outcome comes back from it. */
+    /** Runners mode: pursue the objective on the starter's runner instead (explore-dispatch.ts); the outcome comes back from it. */
     onRunner?: (req: AgentOnRunnerRequest) => Promise<Omit<ObjectiveOutcome, "steps"> | undefined>;
 }
 

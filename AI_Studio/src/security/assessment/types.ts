@@ -29,7 +29,7 @@ export interface GuardFetchInit {
      * as it is. Never hand a 3xx to the browser: Chromium follows it itself without asking the route handler (seen in the tests).
      */
     redirect?: "manual" | "follow";
-    /** Signed-in assessments (round 20): false = do not add the saved sign-in's cookies (the browser passes its own). Default true. */
+    /** Signed-in assessments: false = do not add the saved sign-in's cookies (the browser passes its own). Default true. */
     savedCookies?: boolean;    /** The check family in the request log ("discovery", "api-document" …): attributed "platform:<family>". Default: the guard's own. */
     source?: string;
 }
@@ -75,7 +75,7 @@ export interface Guard {
     readonly tlsTarget?: { host: string; port: number };
     /** A raw connection to an https address through the company proxy (for the TLS handshake), or undefined to connect directly. */
     tunnel?(url: string, signal: AbortSignal): Promise<import("node:net").Socket | undefined>;
-    /** Round 21: the saved sign-in stopped working: from now on plain requests carry none of its cookies (sign-out addresses stay refused). */
+    /** The saved sign-in stopped working: from now on plain requests carry none of its cookies (sign-out addresses stay refused). */
     endSignIn?(): void;
     /** Adds to the request log something not sent through fetch (a write a page tried, the TLS handshake), as "platform:<source>". */
     note?(e: { source?: string; method: string; url: string; verdict: "allowed" | "refused" | "failed"; reason?: string }): void;
@@ -118,15 +118,17 @@ export interface DiscoveryResult {
     apiSpec: { url: string; status: number; operations: number } | { url: string; skipped: string } | null;
     /** Pages that could not be loaded, with the plain reason. */
     failures: Array<{ url: string; reason: string }>;
-    // ── round 20 (SIGN), all optional so stored work data of earlier assessments still reads ──
+    /** Pages (no query) with a form whose method attribute says GET and that has a password field. Optional: older work data has none. */
+    getPasswordForms?: string[];
+    // ── signed-in assessments, all optional so stored work data of earlier assessments still reads ──
     /** Sign-out links and addresses that were never requested (path only). */
     signOutSkipped?: string[];
     /** Signed in with a saved sign-in: the signed-in page opened first, and whether it still showed a signed-in page. */
     signedInCheck?: { url: string; ok: boolean; reason: string } | null;
-    /** Round 21: the pages seen when the saved sign-in was last found still working (re-checked every few pages and before the checks). */
+    /** The pages seen when the saved sign-in was last found still working (re-checked every few pages and before the checks). */
     signInConfirmedAfter?: number;
     /**
-     * Round 21: the saved sign-in stopped working while the assessment ran (found by a re-check). From then on nothing was sent signed in:
+     * The saved sign-in stopped working while the assessment ran (found by a re-check). From then on nothing was sent signed in:
      * `afterPages` pages had been seen, `url` is the signed-in page's path (null when it was the cookies that were gone), `when` says
      * whether it was found while looking at the pages or right before the read-only checks.
      */

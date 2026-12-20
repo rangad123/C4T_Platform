@@ -1,8 +1,7 @@
-import dns from "node:dns/promises";
 import { withProjectNotes } from "./knowledge/render-context.js";
+import { ruleBasedRun } from "./testing-agents/rule-based.js";
 import { effectiveLimits, isLevel, LEVEL_SETTINGS, LEVELS } from "../engine/levels.js";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import cors from "@fastify/cors";
@@ -11,7 +10,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { zipSync, strToU8 } from "fflate";
 import { z } from "zod";
 import { REPO_ROOT } from "../config.js";
-import { adapterForSpec, defaultAdapterFor, getAdapter, listAdapters, renderWithAdapter } from "../engine/frameworks/index.js";
+import { getAdapter, listAdapters, renderWithAdapter } from "../engine/frameworks/index.js";
 import { iosSpecIssues } from "../engine/mobile/ios-spec.js";
 import { allowedCredentialOrigins, credentialOriginProblems } from "../engine/spec/credential-origin.js";
 import { interpolate, TEST_KINDS, TestSpecSchema, type TestSpec } from "../engine/spec/schema.js";
@@ -63,7 +62,7 @@ import { MAX_BLOCKS } from "../engine/blocks/model.js";
 import { blocksFor, exportBlocksUsedBy, runStepsOf, withExpandedSpecs } from "./authoring/block-store.js";
 import { qualityOfTest } from "./quality/test-quality.js";
 import { BlockService } from "./authoring/block-service.js";
-import type { RouteCtx } from "./routes/types.js";
+import { RunListQuery, type RouteCtx } from "./routes/types.js";
 import { buildJunit } from "./reports/junit.js";
 import { CleanupStore } from "./environments/cleanup-store.js";
 import { slugify } from "./storage/storage.js";
@@ -85,7 +84,7 @@ import { installRunnerChoice } from "./http/run-request.js";
 import { actorLabel, currentActor, isCrowd4TestActor, sideOf } from "./auth/actor.js";
 import { sortedPermissions } from "./auth/permissions.js";
 import { visibleProjectsOf } from "./auth/project-scope.js";
-import { exportPath, portableFiles, type ExportScript } from "./custom-scripts/portable-export.js";
+import { exportContent, exportPath, portableFiles, type ExportScript } from "./custom-scripts/portable-export.js";
 import { c4tServiceOf, clientIpOf } from "./auth/c4t-service.js";
 import { assertTestingProject, mergeTriageSettings, NEW_PROJECT_TESTING_MODES, PlatformsSchema, TestingModesSchema, TriageSettingsSchema } from "./projects/setup.js";
 import { DEFAULT_TRIAGE_SETTINGS, PROJECT_TYPES } from "./triage/types.js";
@@ -189,18 +188,6 @@ const GenerateSchema = z.object({
 const ImportedSpecSchema = TestSpecSchema.extend({ testId: TestSpecSchema.shape.testId.optional() });
 type ImportedSpec = z.infer<typeof ImportedSpecSchema>;
 
-const ImportSchema = z.object({
-    /** Validated one by one below so every invalid spec is reported, not just the first. */
-    specs: z.array(z.unknown()).min(1).max(500),
-    baseUrl: z.string().url().optional(),
-    apiBaseUrl: z.string().url().optional(),
-    credentials: CredentialsSchema,
-    validate: z.boolean().default(true),
-});
-
-const KEY_PREFIX: Record<TestSpec["kind"], string> = { web: "WEB", api: "API", mobile: "MOB", desktop: "DSK" };
-const isExecutable = (kind: TestSpec["kind"]) => defaultAdapterFor(kind).executable;
-
 /**
  * Imported specs are user input that the platform executes: every URL a step can reach must pass the
  * same SSRF guard as the application URL. Steps resolve against the base like the rendered scripts do
@@ -237,6 +224,8 @@ const publicJob = (j: JobRow) => ({
     projectId: j.projectId,
     // Whose run it is (Agent Workspace D1); absent for runs of projects without the Workspace and for older runs.
     ...(j.options.agentId ? { agentId: j.options.agentId } : {}),
+    // Its checks are fixed rules, not the AI (rule-based.ts): decided here once, so the run page's words never name the AI for it.
+    ...(ruleBasedRun(j.options.agentId, j.options.visionChecks) ? { byRules: true } : {}),
     status: j.status,
     mode: j.options.mode ?? "generate",
     trigger: j.options.trigger ?? "manual",
@@ -350,7 +339,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     app.post("/api/projects", async (req, reply) => {
         const body = z
             .object({
-                // Round 37: the name is always typed by the person; it is never made from the application's address.
+                // The name is always typed by the person; it is never made from the application's address.
                 name: z.string().trim().min(1, "Give the project a name.").max(120, "A project name is at most 120 characters."),
                 description: z.string().max(1000).optional(),
                 organizationId: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, "An organization id is letters, digits, - and _ (at most 64).").optional(),
@@ -364,7 +353,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             const extra = ["platforms", "testingModes", "webUrl", "playStoreUrl", "iosBundleId", "agents"].find((k) => sent[k] !== undefined);
             if (extra) throw new HttpError(400, `A Bug Triage project has no platforms, app or testing agents; leave out "${extra}".`);
         } else if (kind.triageSettings) throw new HttpError(400, "Triage settings belong to a Bug Triage project only.");
-        // Platforms and testing modes (US-010): one of each (round 37). Left out, web and agent mode, so older clients (CLI, MCP) keep working.
+        // Platforms and testing modes (US-010): one of each. Left out, web and agent mode, so older clients (CLI, MCP) keep working.
         const setup = parsePlain(z.object({ platforms: PlatformsSchema.optional(), testingModes: TestingModesSchema.optional() }), req.body);
         // The app by platform (projects/app-routes.ts): checked before anything is created, saved right after.
         const appDetails = await checkedAppDetails(parsePlain(AppDetailsBody, req.body));
@@ -404,8 +393,8 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     });
     // A person limited to some projects sees only those (auth/project-scope.ts).
     // Archived projects are left out unless `?archived=include` asks for them (project-folders.ts).
-    // Round 37: `q` (name or address), `folder` (a folder id, or "none") and paging (`limit`, `offset`). With `limit` or `offset` the
-    // answer is { projects, total, limit, offset }; without either it is the plain list, as before.
+    // `q` (name or address), `folder` (a folder id, or "none") and paging (`limit`, `offset`). With `limit` or `offset` the
+    // answer is { projects, total, limit, offset }; without either it is the plain list.
     app.get("/api/projects", async (req) => {
         const visible = visibleProjectsOf(req, actorOf(req));
         const query = parsePlain(ProjectListQuery, req.query);
@@ -421,7 +410,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     });
     app.get("/api/projects/:id", async (req) => {
         const { id } = req.params as { id: string };
-        const jobs = repo.listJobs(id);
+        const jobs = repo.listJobs(id, { limit: 1 });
         const actor = actorOf(req);
         // What the asker may do here (the page shows and hides actions by it; every route checks it again): the codes that count in
         // this project, and whether they are its Project Admin (who approves, with ai_studio.tests.approve).
@@ -450,7 +439,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     /** One active job per project. Await it right before creating the job: nothing but this check and the job's gates may run in between. */
     const assertNoActiveJob = async (projectId: string, o: { verifyYields?: boolean } = {}) => {
         // verifyYields (a person's Run): a findings verification does not hold the project; the run queues (repo.ts claimNextJob).
-        const active = repo.listJobs(projectId).find((j) => !["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(j.status) && !(o.verifyYields && j.options.mode === "verify"));
+        const active = repo.listJobs(projectId, { active: true }).find((j) => !(o.verifyYields && j.options.mode === "verify"));
         if (active) throw new HttpError(409, `Job ${active.id} is still ${active.status}; wait for it to finish or cancel it`);
     };
 
@@ -475,7 +464,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         if (!body0.url && !phoneUrl) {
             // A Test Case Generation project without an address writes its test cases from its active requirements (SPEC R16).
             if ((agentId && agentId !== "test-generation") || !(await requirementsOnlyRun(repo, id))) throw new HttpError(400, "Give the address of the website or API to test");
-            await assertNoActiveJob(id);
+            await assertNoActiveJob(id, { verifyYields: true });
             // The project's latest application is kept as it is (the form fills its address in next time); a project without one gets an empty one.
             const appId = (repo.getLatestApplicationPublic(id)?.id as string | undefined) ?? repo.createApplication(id, "", {});
             const job = await repo.createJob(id, appId, { ...(await caseAgentOptions(repo, id, { ...DEFAULT_JOB_OPTIONS, requirementsOnly: true })), ...aiModel });
@@ -495,7 +484,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             const refused = await loadTargetProblem(repo.db, id, [body.apiBaseUrl, body.url]);
             if (refused) throw new HttpError(409, refused);
         }
-        await assertNoActiveJob(id);
+        await assertNoActiveJob(id, { verifyYields: true });
 
         const asked: JobOptions = {
             ...DEFAULT_JOB_OPTIONS,
@@ -642,7 +631,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             if (taken.has(spec.testId)) throw new HttpError(409, `testId ${spec.testId} already exists in this project (omit testId to assign a new one)`);
             taken.add(spec.testId);
         }
-        if (body.validate) await assertNoActiveJob(id);
+        if (body.validate) await assertNoActiveJob(id, { verifyYields: true });
         const checkBase = body.baseUrl ?? (repo.getLatestApplicationPublic(id)?.url as string | undefined);
         if (checkBase && !isAppUri(checkBase)) {
             await assertRunTarget(id, checkBase);
@@ -889,7 +878,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         return { ...saved, ...(fromApk ? { apkPackage: fromApk } : {}), ...(notice ? { notice } : {}) };
     });
 
-    // The app by platform (round 37): the web address, the Google Play link and the iOS bundle id (projects/app-routes.ts). Create project uses `apply` too.
+    // The app by platform: the web address, the Google Play link and the iOS bundle id (projects/app-routes.ts). Create project uses `apply` too.
     const projectApp = registerProjectAppRoutes({
         app,
         p,
@@ -926,7 +915,11 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         if (!repo.getJob(jobId)) throw new HttpError(404, "Job not found");
         return reply.code(202).send({ cancelRequested: repo.requestCancel(jobId) });
     });
-    app.get("/api/projects/:id/jobs", async (req) => repo.listJobs((req.params as { id: string }).id).map(publicJob));
+    // ?active=1: only the runs not finished yet (the run strip asks every few seconds while one is going); ?limit=&offset=: one page.
+    app.get("/api/projects/:id/jobs", async (req) => {
+        const q = RunListQuery.parse(req.query);
+        return repo.listJobs((req.params as { id: string }).id, { active: q.active === "1", limit: q.limit, offset: q.offset }).map(publicJob);
+    });
 
     // ── tests ──────────────────────────────────────────────────────────────────
     const customStore = new CustomScriptStore(p.db);
@@ -1120,7 +1113,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             const slug = (s.storage_path as string).split("/")[1] ?? "general";
             // Phone tests go to phone-tests/ (they run with Taqwright, not `npx playwright test`); see portable-export.ts.
             const file = exportPath(s.framework as string, slug, s.filename as string);
-            files[file] = strToU8(s.content);
+            files[file] = strToU8(exportContent(file, s.content as string));
             exported.push({ path: file, framework: s.framework as string, content: s.content as string });
             if (customStore.isCustom(t.id)) handWritten.set(slug, [...(handWritten.get(slug) ?? []), s.content as string]);
             files[`specs/${t.testKey}.json`] = strToU8(JSON.stringify(t.spec, null, 2));
@@ -1141,7 +1134,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         if (sharedElements.length) files["objects.json"] = strToU8(JSON.stringify({ version: 1, elements: sharedElements }, null, 2));
         files["results/validation-junit.xml"] = strToU8(junitXml(project(id).name as string, repo.listTests(id).filter((t) => includeUnvalidated || t.validationStatus === "VALIDATED")));
         // package.json with the exact versions, the lockfile, .nvmrc, playwright.config.ts (and taqwright.config.ts), README.md, .gitignore.
-        for (const [name, text] of Object.entries(portableFiles({ projectName: project(id).name as string, scripts: exported }).files)) files[name] = strToU8(text);
+        for (const [name, text] of Object.entries(portableFiles({ projectName: project(id).name as string, scripts: exported, locale: repo.projectLocale(id) }).files)) files[name] = strToU8(text);
         return reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="tests-${id.slice(0, 8)}.zip"`).send(Buffer.from(zipSync(files)));
     });
 

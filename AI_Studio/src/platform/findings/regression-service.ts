@@ -8,18 +8,20 @@
  *    suggestion, never a link, so it never starts a check.
  *  - Check: a verification job (mode "verify", job-runner.ts) runs the finding's test again through V1 (verify-service.ts attemptsOn: a
  *    fresh browser per attempt, a new account where one can be registered, no video), on the project's runner when its tests run there.
- *  - Fixed only when every attempt passes. Otherwise the finding keeps its state, and its history says "Fix claimed — still reproduces".
+ *  - Fixed only when every attempt passes, and only while the test still has the check the finding failed (checkChanged). Otherwise the
+ *    finding keeps its state, and its history says why ("Fix claimed — still reproduces").
  *  - A fixed finding's test joins the project's "Regression" suite (suite-store.ts) with its sourced check, and the tests of the finding's
  *    area are recommended (the selection preview: a recommendation only, nothing is selected or run).
  *  - Reopen: a later run in which a Fixed finding's test fails, or that finds it again, moves it back to Verification pending.
  * No AI calls.
  */
 import { FINDING_STATES, STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
-import { redactText } from "../../shared/redact-text.js";
+import { HIDDEN, redactText } from "../../shared/redact-text.js";
+import { VIEW_LIMITS, type Attempt } from "../../engine/findings/view.js";
 import type { Platform } from "../bootstrap.js";
 import { CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
 import type { CodeHostStore } from "../code-host/store.js";
-import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow } from "../repo.js";
+import { DEFAULT_JOB_OPTIONS, type JobOptions, type JobRow } from "../repo.js";
 import { projectCoverage } from "../selection/facts.js";
 import { previewSelection, readChanges, RECOMMENDATION_NOTE } from "../selection/preview.js";
 import { SuiteStore } from "../runs/suite-store.js";
@@ -83,7 +85,7 @@ export async function claimFix(
         else ok.push(f);
     }
     if (!ok.length) return { refused };
-    const active = p.repo.listJobs(projectId).filter((j) => !TERMINAL_STATES.includes(j.status));
+    const active = p.repo.listJobs(projectId, { active: true });
     if (claim.by === "issue") {
         // A deployment's claim has nobody to tell "try later": it queues behind a run still going (repo.ts claimNextJob keeps a
         // verification apart from every other job of the project). A second deployment of the same build joins the check already queued.
@@ -140,7 +142,9 @@ export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDep
             continue;
         }
         const test = f.testId ? deps.testOf(f.testId) : undefined;
+        const changed = test && checkChanged(f, test.spec);
         if (!test) await note(f, `Fix claimed — not checked: its test no longer exists or cannot be run.`);
+        else if (changed) await note(f, changed);
         else ready.push({ f, test });
     }
     const asked = attemptsSetting(deps.attempts);
@@ -175,6 +179,25 @@ export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDep
     for (const { item, why } of run.timedOut) await note(item.f, `Fix claimed — not checked: ${why}`);
     for (const { f } of run.left) await note(f, `Fix claimed — not checked: ${run.stopped ?? "the verification budget was used."}`);
     return out;
+}
+
+/**
+ * Why the test as it is now cannot check the fix, or undefined: the check the finding's attempts failed (the step they failed at most) is
+ * no longer that check with that expected value, so a pass would not show the bug gone (a repair or an edit that made the test expect what
+ * the bug shows). A stored value is redacted and cut as the attempts store it; one with a hidden part is taken as the same.
+ */
+export function checkChanged(f: Pick<CandidateFindingRecord, "attempts">, spec: VerifyTest["spec"]): string | undefined {
+    const failed = (f.attempts as Array<Partial<Attempt>>).filter((a) => a.outcome === "failed" && a.failedStep !== undefined && !a.stepFault && (a.check !== undefined || a.value !== undefined));
+    const counts = new Map<number, number>();
+    for (const a of failed) counts.set(a.failedStep!, (counts.get(a.failedStep!) ?? 0) + 1);
+    const at = [...counts].sort((x, y) => y[1] - x[1])[0]?.[0];
+    const a = failed.find((x) => x.failedStep === at);
+    if (!a || at === undefined) return undefined;
+    const step = spec.steps[at - 1] as Record<string, unknown> | undefined;
+    const now = step?.expected === undefined ? undefined : redactText(String(step.expected), VIEW_LIMITS.refMax);
+    const sameValue = a.value === undefined || a.value === now || a.value.includes(HIDDEN);
+    if (step && (a.check ?? "") === String(step.check ?? "") && sameValue) return undefined;
+    return `Fix claimed — not checked: the test no longer has the check the bug failed (step ${at}${a.value !== undefined ? `, “${a.value}”` : ""}), so a pass would not show the bug is gone.`;
 }
 
 /** The finding's test joins the project's Regression suite (made on first use); a test already there is not added twice. */

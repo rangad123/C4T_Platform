@@ -45,15 +45,16 @@ export interface HealInput {
 }
 
 /** Steps that change the page and are therefore replayed to reach the failing step. Checks are not repeated. */
-const REPLAYED = new Set<Step["action"]>(["navigate", "click", "fill", "select", "check", "press", "hover", "wait", "upload", "drag", "dialog", "remember", "clock", "condition"]);
-const STEP_TIMEOUT = 6_000;
+export const REPLAYED = new Set<Step["action"]>(["navigate", "back", "click", "fill", "select", "check", "press", "hover", "wait", "upload", "drag", "dialog", "remember", "clock", "condition"]);
+export const STEP_TIMEOUT = 6_000;
 const OVERALL_TIMEOUT = 90_000;
 
 const none = (reason: string): HealResult => ({ status: "none", reason });
+/** Text a locator can be built on: no placeholder, not too long. */
+export const usable = (s: string | null | undefined): s is string => Boolean(s) && !s!.includes("{{") && s!.length < 200;
 
 /** Locators that could stand for `cand`, best first. The first one that finds exactly this element wins. */
 export function locatorOptions(old: Locator, c: Candidate): Locator[] {
-    const usable = (s: string | null | undefined): s is string => Boolean(s) && !s!.includes("{{") && s!.length < 200;
     const byRole: Locator[] = c.role && usable(c.name) ? [{ by: "role", role: c.role, value: c.name, exact: true }] : [];
     const byTestId: Locator[] = usable(c.testId) ? [{ by: "testId", value: c.testId }] : [];
     switch (old.by) {
@@ -76,13 +77,13 @@ export function locatorOptions(old: Locator, c: Candidate): Locator[] {
     }
 }
 
-/** The first option that Playwright resolves to exactly the candidate element. */
-async function verified(page: Page, options: Locator[], c: Candidate, data: RuntimeData): Promise<Locator | undefined> {
+/** The first option that Playwright resolves to exactly the candidate element (the one marked with `key`). */
+export async function verified(page: Page, options: Locator[], key: number, data: RuntimeData): Promise<Locator | undefined> {
     for (const option of options) {
         try {
             const loc = locate(page, option, data);
             if ((await loc.count()) !== 1) continue;
-            if ((await loc.getAttribute(MARKER, { timeout: 2_000 })) === String(c.key)) return option;
+            if ((await loc.getAttribute(MARKER, { timeout: 2_000 })) === String(key)) return option;
         } catch {
             /* this option cannot be used; try the next */
         }
@@ -125,7 +126,7 @@ async function heal(input: HealInput): Promise<HealResult> {
         if (ranking.status === "none") return none("nothing on the page is a close enough match");
 
         const best = ranking.best;
-        const newLocator = await verified(page, locatorOptions(old, best.cand), best.cand, data);
+        const newLocator = await verified(page, locatorOptions(old, best.cand), best.cand.key, data);
         if (!newLocator) return none("the matching element cannot be described by a locator that finds only it");
 
         // The expectation of a check never changes. It has to hold for the element we would point it at, as it stands now;

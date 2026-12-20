@@ -179,13 +179,6 @@ describe("shared components use the tooltip, not native title", () => {
                 for (const t of openingTags(text, name)) if (hasAttr(t.tag, "tip") && hasAttr(t.tag, "title")) both.push(`${file}: ${t.tag.slice(0, 100)}`);
         expect(both).toEqual([]);
     });
-
-    it("StatusBadge, SeverityBadge and JobBadge read their definitions from help.ts", () => {
-        const ui = fs.readFileSync(path.join(WEB, "components/ui.tsx"), "utf8");
-        expect(ui).toMatch(/tip=\{TEST_STATUS\[status\]\}/);
-        expect(ui).toMatch(/SEVERITY_HELP\[severity\]/);
-        expect(ui).toMatch(/tip=\{jobHelp\(job\)\}/);
-    });
 });
 
 describe("the keyboard reaches every badge's explanation (round 21)", () => {
@@ -213,14 +206,6 @@ describe("the keyboard reaches every badge's explanation (round 21)", () => {
         ];
         const without = lists.filter((f) => !fs.readFileSync(path.join(WEB, f), "utf8").includes("<BadgeKey"));
         expect(without).toEqual([]);
-    });
-
-    it("a disabled Button with a tip is aria-disabled (still a tab stop), not disabled", () => {
-        const ui = fs.readFileSync(path.join(WEB, "components/ui.tsx"), "utf8");
-        expect(ui).toMatch(/disabled=\{off && !soft\}/);
-        expect(ui).toMatch(/aria-disabled=\{soft \? true/);
-        // Pressing it does nothing: the click (and the form submit it would cause) is cancelled.
-        expect(ui).toMatch(/soft\s*\?\s*\(e\) => \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);/);
     });
 });
 

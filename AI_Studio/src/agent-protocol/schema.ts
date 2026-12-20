@@ -90,12 +90,12 @@ export const Capabilities = z.object({
      */
     deviceSession: z.boolean().optional(),
     /**
-     * Round 51 (additive, optional): the agent runs a whole exploration (`explore` task) with the AI on the platform. The platform offers an explore
+     * Additive, optional: the agent runs a whole exploration (`explore` task) with the AI on the platform. The platform offers an explore
      * task only to an agent that reports this; for an older one the person is told to update the runner.
      */
     explore: z.boolean().optional(),
     /**
-     * Round 52 (additive, optional): the other job kinds this agent runs as an explore task, beside an exploration: "plain" (a test described in
+     * Additive, optional: the other job kinds this agent runs as an explore task, beside an exploration: "plain" (a test described in
      * words) and "agent" (an AI agent run); "mobile" (an exploration of a phone app on this computer's phone) and "assessment" (a security
      * assessment, its checks sent from this computer). The platform offers such a task only to an agent that lists the mode; an older one is
      * told to update. Phase 3 (P3-21): "objectives" is not a job kind: this agent's exploration can explore by objectives
@@ -125,6 +125,11 @@ export const Capabilities = z.object({
      * database steps (engine/validation/layers.ts). The platform sends an agent without it its tests without those steps, and says so.
      */
     validationSteps: z.number().int().min(0).max(100).optional(),
+    /**
+     * Additive, optional: this agent runs a task's scripts that share a `lane` (WireScript.lane) one at a time. The platform sends a batch of
+     * tests that share an account as one task only to such an agent; an older one gets one task per round, as before.
+     */
+    accountLanes: z.boolean().optional(),
     /**
      * The runner's own Android phone tools (additive, optional; see docs/features/phone/phone-setup-simple.md): "can-fetch" means this computer has no adb
      * yet and the runner gets Google's platform-tools itself when a phone session arrives; "ready" means it uses the ones it fetched. Reported only
@@ -324,7 +329,7 @@ const Sha = z.string().regex(/^[0-9a-f]{64}$/);
 /** What a runner says about its updates. `state`: idle, preparing (downloading and checking), ready (waiting for its tasks to finish), updated, failed, rolled-back. */
 export const RunnerUpdateState = z.object({
     can: z.boolean(),
-    /** needs-manual: an update was offered but its signature did not check, so it was not installed; a person downloads it (round 39). */
+    /** needs-manual: an update was offered but its signature did not check, so it was not installed; a person downloads it. */
     state: z.enum(["idle", "preparing", "ready", "updated", "failed", "rolled-back", "needs-manual"]),
     /** The version it updated from / tried to update to. */
     from: z.string().max(80).optional(),
@@ -415,6 +420,8 @@ export const WireRunEnv = z.object({
      * runner drops it, so its risky tests skip as before.
      */
     riskyChecks: z.enum(["bench", "fixture", "authorization"]).optional(),
+    /** RunEnv.browserLocale: the language and time zone the project's exploring browser used. An older runner drops it and runs in its own. */
+    browserLocale: z.object({ locale: z.string().max(35).regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/), timezoneId: z.string().max(64).regex(/^[A-Za-z0-9_+\-/]+$/) }).optional(),
 });
 export type WireRunEnv = z.infer<typeof WireRunEnv>;
 
@@ -428,6 +435,8 @@ export const WireScript = z.object({
     custom: z.boolean().optional(),
     /** Start this script signed in with the environment's `storageState` (the project's saved sign-in). */
     session: z.boolean().optional(),
+    /** The account it signs in as (engine/validation/lanes.ts), sent only to an agent that reports `accountLanes`: same-lane scripts never overlap. */
+    lane: z.string().max(200).optional(),
 });
 export type WireScript = z.infer<typeof WireScript>;
 
@@ -440,7 +449,7 @@ export const WireMobile = z.object({
     deviceSerial: z.string().max(80).optional(),
     keepEmulator: z.boolean().optional(),
     /**
-     * Added in round 24 (optional, version stays 1): the project's "Where phone tests run" and the device its last exploration used, so the runner
+     * Optional (the protocol version stays 1): the project's "Where phone tests run" and the device its last exploration used, so the runner
      * makes the same device choice the platform would (engine/mobile/device/choose.ts). An older runner ignores them and starts its emulator.
      */
     runsOn: z.object({ kind: z.enum(["auto", "explored", "phone", "emulator", "farm"]), serial: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/).optional(), model: z.string().max(60).optional() }).optional(),
@@ -671,7 +680,7 @@ export const DeviceElementWire = z.object({
     enabled: z.boolean(),
     focused: z.boolean(),
     bounds: z.tuple([z.number().int().min(-100_000).max(100_000), z.number().int().min(-100_000).max(100_000), z.number().int().min(-100_000).max(100_000), z.number().int().min(-100_000).max(100_000)]),
-    // Added in round 24 (optional, version stays 1): where the element sits, for the locators a written test uses (mobile/explore/locators.ts).
+    // Optional (the protocol version stays 1): where the element sits, for the locators a written test uses (mobile/explore/locators.ts).
     scopes: z.array(z.string().max(120)).max(6).optional(),
     inScroll: z.literal(true).optional(),
     selected: z.literal(true).optional(),
@@ -722,14 +731,14 @@ export const DeviceTask = z.object({
     /** Limits the platform wants enforced (the agent may apply stricter ones). */
     maxActions: z.number().int().min(1).max(500).default(200),
     totalMinutes: z.number().int().min(1).max(120).default(20),
-    /** Additive (round 39): the project wants an emulator even when a real phone is connected. */
+    /** Additive: the project wants an emulator even when a real phone is connected. */
     emulatorOnly: z.boolean().optional(),
     /**
-     * Additive (round 39): false on a person's own computer whose owner did not turn on "Use my connected phone": a plugged-in phone is never
+     * Additive: false on a person's own computer whose owner did not turn on "Use my connected phone": a plugged-in phone is never
      * used, only an emulator. Sent only to a runner that reports `runnerSwitches` (an older one could ignore it, so it gets no such task).
      */
     realPhone: z.boolean().optional(),
-    /** Additive (round 39): on a real phone, remove the app at the end if this session installed it (a person's own computer). */
+    /** Additive: on a real phone, remove the app at the end if this session installed it (a person's own computer). */
     removeInstalledApp: z.boolean().optional(),
 });
 export type DeviceTask = z.infer<typeof DeviceTask>;
@@ -747,13 +756,13 @@ export const DevicePush = z.object({
 export type DevicePush = z.infer<typeof DevicePush>;
 
 /**
- * Round 51: an exploration on the runner (docs/features/runners/explore-on-runner.md). The child calls the engine's runGeneration with `request`; the AI
+ * An exploration on the runner (docs/features/runners/explore-on-runner.md). The child calls the engine's runGeneration with `request`; the AI
  * stays on the platform (POST .../explore/llm) and what the job saves goes there too (POST .../explore/sink). `request` holds the job's test
  * account secrets: the agent registers `secrets` with its log scrubber and never writes the offer to disk.
  */
 export const ExploreTask = z.object({
     /**
-     * Round 52: which engine entry runs. Absent or "generate": runGeneration (an exploration). "plain": runPlainAuthoring (a test described in
+     * Which engine entry runs. Absent or "generate": runGeneration (an exploration). "plain": runPlainAuthoring (a test described in
      * words). "agent": pursueObjective (an AI agent run). "mobile": runGeneration of a phone app, on the phone attached to this computer.
      * "assessment": a security assessment's steps (security/assessment/probe.ts runAssessmentOnRunner); its findings come back in the
      * result (`explore.model.assessment`). Offered only to an agent that lists the mode in `exploreModes`.
@@ -815,7 +824,7 @@ export const TaskOffer = z.object({
     record: RecordTask.optional(),
     /** Present when kind is "device" (AI phone exploration; the agent must have reported `deviceSession: true`). */
     device: DeviceTask.optional(),
-    /** Present when kind is "explore" (round 51; the agent must have reported `explore: true`). */
+    /** Present when kind is "explore" (the agent must have reported `explore: true`). */
     explore: ExploreTask.optional(),
     /**
      * Protocol 2 only (absent for a protocol-1 agent): this hand-out of the task. Every claim mints a new id; the agent sends it with each
@@ -914,7 +923,7 @@ export const WireRun = z.object({
     responses: z.array(z.object({ method: z.string(), path: z.string(), status: z.number(), obs: z.unknown().optional() })).max(500),
     metrics: z.array(z.object({ metric: z.string(), value: z.number(), unit: z.string(), budget: z.number().optional() })).max(100).optional(),
     variant: z.string().optional(),
-    /** A failed run: the accessibility snapshot at the failing check (masked by the runner). Runners before round 54 do not send it. */
+    /** A failed run: the accessibility snapshot at the failing check (masked by the runner). Older runners do not send it. */
     errorContext: z.string().max(6000).optional(),
     /** Cleanup ledger lines (ids and paths only), already executed by the agent when env.cleanup is "agent". */
     created: z.array(z.record(z.string(), z.unknown())).max(500).optional(),
@@ -931,7 +940,7 @@ export const ResultRequest = z.object({
     browser: WebBrowserUsed.optional(),
     /** Protocol 2: the attempt this result is for. A result for an attempt that is no longer current is refused with 409 (superseded). */
     attemptId: z.string().max(64).optional(),
-    /** Explore tasks only (round 51): the engine's GenerationSummary. What it saved went to the platform already (explore/sink). */
+    /** Explore tasks only: the engine's GenerationSummary. What it saved went to the platform already (explore/sink). */
     explore: z
         .object({
             testsGenerated: z.number().int().min(0),
@@ -1011,7 +1020,7 @@ export const LiveEvent = z.discriminatedUnion("type", [
     /** A file already uploaded for this attempt (PUT .../files/:name); `ref` is the name it was uploaded under. */
     z.object({ type: z.literal("screenshot"), ...Seq, ...TestRef, ref: SafeName, step: z.number().int().min(0).max(10_000).optional(), kind: z.enum(["screenshot", "vision-shot", "visual-actual", "visual-diff"]).optional() }),
     z.object({ type: z.literal("phase"), ...Seq, phase: AgentPhase }),
-    /** Explore tasks only (round 51): one event of the engine (ctx.emit), kept as the job's own event. */
+    /** Explore tasks only: one event of the engine (ctx.emit), kept as the job's own event. */
     z.object({ type: z.literal("engine"), ...Seq, stage: z.enum(ENGINE_STAGES), kind: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), level: z.enum(["info", "warn", "error"]).optional(), message: z.string().max(2000), data: z.record(z.string(), z.unknown()).optional() }),
 ]);
 export type LiveEvent = z.infer<typeof LiveEvent>;

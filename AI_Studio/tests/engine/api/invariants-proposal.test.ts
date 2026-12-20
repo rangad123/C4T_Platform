@@ -8,6 +8,7 @@ import type { LlmClient } from "../../../src/engine/llm/provider.js";
 import type { ApiEndpointModel } from "../../../src/engine/understanding/app-model.js";
 import { asAnswered, invariantPrompt, proposeInvariants, type Invariant, type InvariantInput } from "../../../src/engine/validation/invariants.js";
 import { LayerReportSchema, layerReport } from "../../../src/engine/validation/layers.js";
+import { checkRelation } from "../../../src/engine/validation/relation.js";
 
 const ORIGIN = "http://localhost:4400";
 const PASSWORD = "S3cret-Pa55word!";
@@ -198,5 +199,83 @@ describe("invariant proposal: a project too large for one prompt", () => {
         expect(prompt).toContain("POST /api/coupons");
         expect(prompt.match(/^F-\d+: /gm)).toHaveLength(79);
         expect(prompt.match(/^GET \/api\/reports\//gm)).toHaveLength(59);
+    });
+});
+
+describe("invariant proposal: the subtotal a requirement states as the sum of the line totals (bench-seeded-8)", () => {
+    // bench-shop's requirement 3.9 word for word, and its cart answer: lines with unit price, quantity and line total, a subtotal beside them.
+    const lineCart = (type: "integer" | "number") => ({
+        type: "object",
+        properties: {
+            lines: { type: "array", items: { type: "object", properties: { productId: { type: "string" }, unitPrice: { type }, quantity: { type: "integer" }, lineTotal: { type } } } },
+            subtotal: { type },
+            discount: { type },
+            shipping: { type },
+            tax: { type },
+            total: { type },
+        },
+    });
+    const shop = (type: "integer" | "number"): InvariantInput => ({
+        ...base,
+        requirements: [{ id: "3.9", text: "The cart's subtotal is the sum of its line totals." }],
+        apis: [op("POST", "/api/cart/items", { responseSchema: lineCart(type), requestSchema: { type: "object", properties: { productId: { type: "string" }, quantity: { type: "integer" } } } })],
+    });
+    const holds = (expression: string, body: unknown) => checkRelation(expression, { body }).held;
+
+    it("is checked with no AI: a failed proposal still keeps it, exact in whole cents", async () => {
+        const r = await proposeInvariants(scripted(() => new Error("provider paused")).ctx, shop("integer"));
+        expect(r.invariants).toEqual([{ requirementId: "3.9", endpoint: "POST /api/cart/items", setup: [], write: "POST /api/cart/items", expression: "subtotal == sum(lines[*].lineTotal)" }]);
+        const [inv] = r.invariants;
+        const lines = [{ lineTotal: 1000 }, { lineTotal: 2 * 450 }];
+        // Discount, shipping and tax shown separately do not enter the subtotal.
+        expect(holds(inv!.expression, { lines, subtotal: 1900, discount: 190, shipping: 499, tax: 120, total: 2329 })).toBe(true);
+        // BS-02: the last line counts its unit price only.
+        expect(holds(inv!.expression, { lines, subtotal: 1450 })).toBe(false);
+    });
+
+    it("in decimal amounts allows each line's own rounding to the cent, and nothing more", async () => {
+        const [inv] = (await proposeInvariants(scripted(() => new Error("provider paused")).ctx, shop("number"))).invariants;
+        // Three lines of 3.335 each shown rounded to 3.34; the subtotal rounds the unrounded 10.005 to 10.01, not 10.02.
+        expect(holds(inv!.expression, { lines: [{ lineTotal: 3.34 }, { lineTotal: 3.34 }, { lineTotal: 3.34 }], subtotal: 10.01 })).toBe(true);
+        expect(holds(inv!.expression, { lines: [{ lineTotal: 0.1 }, { lineTotal: 0.2 }], subtotal: 0.3 })).toBe(true);
+        expect(holds(inv!.expression, { lines: [], subtotal: 0 })).toBe(true);
+        expect(holds(inv!.expression, { lines: [{ lineTotal: 10 }, { lineTotal: 9 }], subtotal: 14.5 })).toBe(false);
+    });
+
+    it("is not added twice when the model proposes the same relation", async () => {
+        const same: Invariant = { requirementId: "3.9", endpoint: "POST /api/cart/items", setup: [], write: "POST /api/cart/items", expression: "subtotal == sum(lines[*].lineTotal)" };
+        const r = await proposeInvariants(scripted(() => [same]).ctx, shop("integer"));
+        expect(r.invariants).toEqual([same]);
+    });
+
+    it("the stated line total stays when the model's own line-total rule for the requirement is dropped (r4-bps-7)", async () => {
+        const input = { ...shop("number"), requirements: [{ id: "6.6", text: "The line total must be price × quantity, and the subtotal the sum of line totals, both rounded to the cent." }] };
+        // Names the same fields as the stated rule, but a quantity field the answer does not have: invariantProblem drops it.
+        const wrong: Invariant = { requirementId: "6.6", endpoint: "POST /api/cart/items", setup: [], write: "POST /api/cart/items", expression: "lines[*].lineTotal == lines[*].unitPrice * lines[*].qty" };
+        const r = await proposeInvariants(scripted(() => [wrong]).ctx, input);
+        expect(r.invariants.map((i) => i.expression)).toContain("lines[*].lineTotal == round(lines[*].unitPrice * lines[*].quantity, 2)");
+        expect(r.report.dropped.map((d) => d.reason)).toEqual([expect.stringMatching(/the field lines\[\*\]\.qty is not in the answer/)]);
+    });
+
+    it("is not read from a subtotal stated some other way", async () => {
+        const input = { ...shop("integer"), requirements: [{ id: "4.2", text: "The discount comes off the subtotal, before shipping." }] };
+        expect((await proposeInvariants(scripted(() => []).ctx, input)).invariants).toEqual([]);
+    });
+});
+
+describe("invariant proposal: a rule that holds in one state only (r4-bps-6)", () => {
+    // The practice store's 6.3, and the model's reading of it on the bench (C api): a cart of exactly one line, checked after every write.
+    const input: InvariantInput = { ...base, requirements: [{ id: "6.3", text: "Adding a product that is already in the cart must increase that line's quantity, still within 1 to 10." }] };
+    const rule = (expression: string): Invariant => ({ requirementId: "6.3", endpoint: "POST /api/cart/items", setup: [], write: "POST /api/cart/items", read: "GET /api/cart", expression });
+
+    it("a list fixed at a size is dropped: the probe's writes add different records, so the clean store fails it", async () => {
+        const r = await proposeInvariants(scripted(() => [rule("count(items) == 1 and items[*].quantity >= 1 and items[*].quantity <= 10")]).ctx, input);
+        expect(r.invariants).toEqual([]);
+        expect(r.report.dropped.map((d) => d.reason)).toEqual([expect.stringMatching(/count\(items\) == 1/)]);
+    });
+
+    it("the part that holds after every write is kept, and so is a size under its own condition", async () => {
+        const kept = [rule("items[*].quantity >= 1 and items[*].quantity <= 10"), rule("count(items) <= 10"), rule("count(items) == 1 implies subtotal >= 0"), rule("subtotal == 0 implies count(items) == 0")];
+        expect((await proposeInvariants(scripted(() => kept).ctx, input)).invariants).toEqual(kept);
     });
 });

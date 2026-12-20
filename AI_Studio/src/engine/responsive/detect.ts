@@ -19,8 +19,6 @@ export interface RawIssue {
 
 export interface MeasureOptions {
     touch: boolean;
-    /** A dialog the agent opened: judge it for overflow (detector 12) and leave it out of the fixed-cover sum. */
-    openedDialog?: boolean;
 }
 
 /** Runs every static detector once. Persistence (re-measure, keep what stays) is the caller's (measureStable). */
@@ -147,6 +145,11 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
         if (!clipsX && !clipsY) continue;
         const full = (e.textContent ?? "").trim();
         if (e.getAttribute("title")?.trim() === full || e.getAttribute("aria-label")?.trim() === full) continue;
+        // Cut on purpose behind a "Read more" control (a collapsed description, review or answer): no layout defect.
+        if (e.id && document.querySelector(`[aria-controls~="${CSS.escape(e.id)}"][aria-expanded=false]`)) continue;
+        const after = e.nextElementSibling;
+        // Only a control that opens this text: "Learn more" and "Shop more" links lead to other pages.
+        if (after?.matches('button,[role=button],a[href^="#"]') && /^\s*(?:read|show|see|view) (?:more|all)\b|^\s*(?:more|expand)\s*$/i.test(after.textContent ?? "")) continue;
         const ellipsis = s.textOverflow === "ellipsis";
         const important = e.matches("button,a,h1,h2,h3,h4,h5,h6,label,th,[role=button],[role=tab]") || Boolean(e.closest("button,a,label,th,nav"));
         if (ellipsis && !important) continue;
@@ -188,7 +191,6 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
         const spans: Array<[number, number]> = [];
         const els: Element[] = [];
         for (const e of outermost(shown.filter((x) => { const p = cs(x).position; return p === "fixed" || (scrolled && p === "sticky"); }))) {
-            if (opts.openedDialog && e.matches("dialog,[role=dialog],[aria-modal=true]")) continue;
             if (e.matches("dialog,[role=dialog],[aria-modal=true],[role=menu],[popover]")) continue;
             const r = e.getBoundingClientRect();
             const top = Math.max(0, r.top);
@@ -252,14 +254,16 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
         }
     }
 
-    // 7. Tap targets under 24×24 with a neighbour too close (WCAG 2.5.8), touch screens only; inline links in text are exempt.
+    // 7. Tap targets under 24×24 with a neighbour too close (WCAG 2.5.8), touch screens only; inline links in text are exempt. A 24px circle
+    // on the small target must touch no other target, nor the circle of another small one (a "Clear" button inside a search field fails).
     if (opts.touch) {
         const small: Element[] = [];
         const targets = controls.filter((e) => !(e.tagName === "A" && e.parentElement && hasText(e.parentElement)));
-        const centres = targets.map((e) => { const r = e.getBoundingClientRect(); return { e, r, x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        const centres = targets.map((e) => { const r = e.getBoundingClientRect(); return { e, r, x: r.left + r.width / 2, y: r.top + r.height / 2, under: r.width < 24 || r.height < 24 }; });
         for (const t of centres) {
-            if (t.r.width >= 24 && t.r.height >= 24) continue;
-            if (centres.some((o) => o !== t && !o.e.contains(t.e) && !t.e.contains(o.e) && Math.hypot(o.x - t.x, o.y - t.y) < 24)) small.push(t.e);
+            if (!t.under) continue;
+            const [near] = [(o: (typeof centres)[number]) => Math.hypot(Math.max(o.r.left - t.x, 0, t.x - o.r.right), Math.max(o.r.top - t.y, 0, t.y - o.r.bottom)) < 12 || (o.under && Math.hypot(o.x - t.x, o.y - t.y) < 24)];
+            if (centres.some((o) => o !== t && !o.e.contains(t.e) && !t.e.contains(o.e) && near(o))) small.push(t.e);
         }
         if (small.length) {
             const e = small[0]!;

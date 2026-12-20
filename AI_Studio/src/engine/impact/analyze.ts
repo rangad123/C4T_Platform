@@ -18,7 +18,7 @@ import type { AppModel, Rule } from "../intel/model.js";
 import type { CoverageItem, TestCoverage } from "../../platform/selection/coverage.js";
 import { matchesChange, readChanges, type ChangeItem } from "../../platform/selection/preview.js";
 import { analyzeFile, isJsLike, type FileChangeInput } from "./diff.js";
-import { describeRoute, routesForChange, routeTemplate, type RouteEntry } from "./routes.js";
+import { describeRoute, escapeRe, routesForChange, routeTemplate, type RouteEntry } from "./routes.js";
 
 /** A finding seen before, by where it happened (the platform reads them from the findings list: platform/findings/past.ts). */
 export interface PastFinding {
@@ -133,7 +133,7 @@ function pagesOf(file: string, sources: Record<string, string>, known: Set<strin
     seen.add(file);
     if (HTML.test(file)) {
         // An address and the file's name side by side (`'/checkout/review', 'checkout-review.html'`), in either order.
-        const name = at.slice(1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const name = escapeRe(at.slice(1));
         const pair = new RegExp(`(["'\`])(\\/[^"'\`\\s]*)\\1\\s*,\\s*(["'\`])${name}\\3|(["'\`])${name}\\4\\s*,\\s*(["'\`])(\\/[^"'\`\\s]*)\\5`, "g");
         const out: Array<{ route: RouteEntry; evidence: string[] }> = [];
         for (const [src, text] of Object.entries(sources)) {
@@ -141,7 +141,7 @@ function pagesOf(file: string, sources: Record<string, string>, known: Set<strin
             text.split("\n").forEach((l, i) => {
                 for (const m of l.matchAll(pair)) {
                     const addr = (m[2] ?? m[6])!;
-                    const route: RouteEntry = { file: src, method: "GET", path: routeTemplate(addr), line: i + 1, start: i + 1, end: i + 1, style: "table" };
+                    const route: RouteEntry = { file: src, method: "GET", path: routeTemplate(addr), line: i + 1, start: i + 1, end: i + 1 };
                     out.push({ route, evidence: [`${src}:${i + 1} serves ${file} at ${addr}`] });
                 }
             });
@@ -150,7 +150,7 @@ function pagesOf(file: string, sources: Record<string, string>, known: Set<strin
         const bare = at.replace(/(?:\/index)?\.html?$/i, "") || "/";
         return [...new Set([at, bare])]
             .filter((p) => known.has(p))
-            .map((p) => ({ route: { file, method: "GET", path: routeTemplate(p), line: 1, start: 1, end: 1, style: "table" }, evidence: [`${file} is served from the browser folder at ${p}, a page the app's tests or model open`] }));
+            .map((p) => ({ route: { file, method: "GET", path: routeTemplate(p), line: 1, start: 1, end: 1 }, evidence: [`${file} is served from the browser folder at ${p}, a page the app's tests or model open`] }));
     }
     const out: Array<{ route: RouteEntry; evidence: string[] }> = [];
     for (const [src, text] of Object.entries(sources)) {

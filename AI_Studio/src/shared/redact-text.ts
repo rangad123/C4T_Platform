@@ -170,6 +170,15 @@ const decoded = (v: string): string => {
     }
 };
 
+/** The text with its personal data (e-mails, cards, phone numbers, postal addresses) taken out, so what else the rules would hide shows. */
+export function withoutPersonalData(s: string): string {
+    return s
+        .replace(EMAIL, " ")
+        .replace(CARD, (m) => (isCard(m) ? " " : m))
+        .replace(PHONE, (m) => (isPhone(m) ? " " : m))
+        .replace(ADDRESS, " ");
+}
+
 /** Clean one piece of free text (descriptions, comments, locations, header values that are not credentials). */
 export function redactText(input: unknown, max = MAX_TEXT): string {
     // Control and direction-override characters never belong in a report.

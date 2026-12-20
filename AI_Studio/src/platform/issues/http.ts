@@ -1,4 +1,5 @@
 import { guardedFetch } from "../http/guarded-fetch.js";
+import { HttpError } from "../http/http-error.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 
 /** Why an outbound call to an issue tracker (or GitHub) failed, in terms a user can act on. */
@@ -13,6 +14,12 @@ export class TrackerError extends Error {
         super(message);
     }
 }
+
+/** A tracker's failure is a 502 with its plain sentence and a machine-readable code; anything else is thrown on. */
+export const trackerUpstream = (e: unknown): never => {
+    if (e instanceof TrackerError) throw new HttpError(502, e.message, { code: e.code, upstreamStatus: e.upstreamStatus });
+    throw e;
+};
 
 export interface TrackerRequest {
     method: "GET" | "POST" | "PATCH";

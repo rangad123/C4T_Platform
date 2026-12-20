@@ -416,6 +416,36 @@ export function checkRelation(text: string, input: { body: unknown; vars?: Recor
     return relationRuntime().relationEval(text, input.body, input.vars ?? {}, source);
 }
 
+/** The left side of `A implies B` (the condition), or undefined for any other expression or one outside the grammar. */
+export function impliesCondition(text: string): string | undefined {
+    try {
+        const tree = relationRuntime().relationParseTree(text);
+        return tree.t === "bin" && tree.op === "implies" ? text.slice(tree.l!.s, tree.l!.e) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The `count(list) == n` parts (n above 0) outside any `implies`: a list fixed at one size, which holds in one state only. */
+export function fixedCounts(text: string): string[] {
+    let tree: RelationNode;
+    try {
+        tree = relationRuntime().relationParseTree(text);
+    } catch {
+        return [];
+    }
+    const out: string[] = [];
+    const isCount = (n?: RelationNode) => n?.t === "fn" && (n as { name?: string }).name === "count";
+    const isSize = (n?: RelationNode) => n?.t === "lit" && typeof n.v === "number" && n.v > 0;
+    const walk = (n?: RelationNode): void => {
+        if (!n || (n.t === "bin" && n.op === "implies")) return;
+        if (n.t === "bin" && n.op === "==" && ((isCount(n.l) && isSize(n.r)) || (isSize(n.l) && isCount(n.r)))) out.push(text.slice(n.s, n.e).trim());
+        for (const c of [n.l, n.r, n.x, ...(n.args ?? [])]) walk(c);
+    };
+    walk(tree);
+    return out;
+}
+
 /**
  * The comparisons of an expression with a number (`(subtotal - discount) >= 50`): the other side's text, the operator as if the number
  * were on the right, and the number. Empty for an expression outside the grammar.

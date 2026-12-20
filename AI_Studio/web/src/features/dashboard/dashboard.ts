@@ -100,7 +100,7 @@ export function sparkSegments(points: Array<{ passRate: number | null }>, w: num
 
 /**
  * Where the "Attention list" link goes: the review list first, then the tests that could not be validated. Both live on the Test
- * scripts list (round 38: the runnable tests), so the link names that address instead of the old `/tests` one the router rewrites.
+ * scripts list (the runnable tests), so the link names that address instead of the old `/tests` one the router rewrites.
  */
 export function attentionHref(p: FleetProject): string {
     const base = `#/projects/${p.id}/scripts`;

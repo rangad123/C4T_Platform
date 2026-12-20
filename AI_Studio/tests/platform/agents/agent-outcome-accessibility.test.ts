@@ -219,6 +219,14 @@ describe("every severity, every rule, and a person's not a bug", () => {
         expect(body.rules.map((r: any) => r.severity)).toEqual(expect.arrayContaining(["moderate", "minor"]));
     });
 
+    it("marks a rule that is below the failing level on every page as one to consider (owner decision 43)", async () => {
+        const { body } = await call(`/api/projects/${levels}/workspace/accessibility/outcome`);
+        const below = (rule: string) => body.rules.find((r: any) => r.rule === rule).belowLevel;
+        // Moderate and minor: below "serious" on /levels (passed) and on /many (failed, but on its critical and serious rules).
+        expect([below("html-xml-lang-mismatch"), below("server-side-image-map")]).toEqual([true, true]);
+        expect([below("image-alt"), below("label"), below("color-contrast")]).toEqual([undefined, undefined, undefined]);
+    });
+
     it("names every rule of a failed page, not only the five its failure message names", async () => {
         const { body } = await call(`/api/projects/${levels}/workspace/accessibility/outcome`);
         const p = page(body, "/many");

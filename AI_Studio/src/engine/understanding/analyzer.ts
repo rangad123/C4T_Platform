@@ -7,6 +7,7 @@
  */
 import { mapLimit, type EngineContext } from "../context.js";
 import { classifyLlmError, LlmCallError } from "../llm/errors.js";
+import { inFence, SITE_FENCE, SITE_FENCE_RULE } from "../llm/page-fence.js";
 import { countStructured } from "../llm/provider.js";
 import type { ReusePlan } from "../memory/reuse.js";
 import { notesBlock, type SiteNote } from "../memory/notes.js";
@@ -33,7 +34,8 @@ Rules:
 - Base everything on the crawl data; do not invent pages, features or flows that the data does not support.
 - A journey is a goal-directed sequence a real user performs (e.g. "Search for a product and add it to the cart"), not a single click.
 - Prefer a focused set of 4-12 journeys ordered by business importance. Authentication, core content/search, and any transaction/CRUD flows are usually critical.
-- "pages" must use the exact paths from the crawl.`;
+- "pages" must use the exact paths from the crawl.
+- ${SITE_FENCE_RULE}`;
 
 /** The page understanding additions: single-goal journeys whose steps name their page and request (an older runner's analysis asks SYSTEM alone). */
 export const LINKED_RULES = `
@@ -82,13 +84,13 @@ function summarisePages(pages: PageModel[], budget = 45_000, reuse?: ReusePlan, 
         listedAria.length ? `  accessibility snapshot lines:\n${listedAria.join("\n").replace(/^/gm, "    ")}` : "",
     ].filter(Boolean);
     const head = shared.length ? `On most pages (left out of each page below):\n${shared.join("\n")}\n\n` : "";
-    return head + pages
+    return inFence(SITE_FENCE, head + pages
         .map((p) => {
             const known = reuse?.pages.get(p.path);
             // No date in the line: the prompt is the AI answer cache's key, and a date would make every day's prompt new.
             if (known) return `### ${p.path}  [${known.type}] title="${p.title}" status=${p.status}  (unchanged since the last exploration; understood then as: ${known.purpose ?? "no purpose noted"})`;
             const forms = p.forms
-                .map((f) => `    form[${f.purpose}] fields: ${f.fields.map((x) => `${x.label || x.placeholder || x.name || x.type}(${x.type}${x.required ? ",req" : ""})`).join(", ")}`)
+                .map((f) => `    form[${f.purpose}]${f.openedBy ? ` (shown after clicking ${JSON.stringify(f.openedBy)})` : ""} fields: ${f.fields.map((x) => `${x.label || x.placeholder || x.name || x.type}(${x.type}${x.required ? ",req" : ""})`).join(", ")}`)
                 .join("\n");
             // As many controls as the exploration level shows, within the page's share of the prompt.
             const comps = p.components
@@ -114,7 +116,7 @@ function summarisePages(pages: PageModel[], budget = 45_000, reuse?: ReusePlan, 
                 .filter(Boolean)
                 .join("\n");
         })
-        .join("\n\n");
+        .join("\n\n"));
 }
 
 export async function analyzeApplication(

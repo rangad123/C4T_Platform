@@ -19,7 +19,7 @@ export const AUTOMATION_HINT: Record<Automation, string> = {
     manual: "A person does it by hand: how something looks, a printout, a device, a judgement call.",
 };
 
-/** Under an Automated case's steps: every case has steps (owner decision 2026-11-26), and an Automated one's script is made from them. */
+/** Under an Automated case's steps: every case has steps, and an Automated one's script is made from them. */
 export const AUTOMATED_STEPS_NOTE = "Its test script is made from these steps.";
 
 export interface ManualCase {

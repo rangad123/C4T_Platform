@@ -13,7 +13,7 @@
  */
 import { changedParts, DepsReader, describeParts, readDeps } from "../reviews/approval-deps.js";
 import type { Db } from "../db/db.js";
-import { ReviewStore } from "../reviews/store.js";
+import { ReviewStore, upperFirst } from "../reviews/store.js";
 
 export type SharedPartChange =
     /** A run holds it back: it does not run until it is approved again. */
@@ -50,8 +50,6 @@ export function sharedPartChanges(db: Db, projectId: string): Map<string, Shared
     }
     return out;
 }
-
-const upperFirst = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** "Cannot run" words for a held test. */
 export const heldWhy = (what: string): string => `Cannot run: ${what} changed after its approval, so runs hold it back until it is approved again.`;

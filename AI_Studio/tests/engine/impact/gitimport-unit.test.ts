@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyPath, decodeUtf8, importProblems, isSafeRepoPath, isUnder, scanTestFile } from "../../../src/engine/gitimport/files.js";
 import { catFileBatchArgs, cloneArgs, fetchCommitArgs, friendlyGitError, gitEnv, lsRemoteArgs, safetyConfig, scrub, validateToken } from "../../../src/engine/gitimport/git-args.js";
-import { buildProvenance, summarizeDiff } from "../../../src/engine/gitimport/provenance.js";
+import { buildProvenance } from "../../../src/engine/gitimport/provenance.js";
 import { GitInputError, normalizeSubpath, parseRef, parseRepoUrl } from "../../../src/engine/gitimport/url.js";
 import { parseTree } from "../../../src/platform/git-import/checkout.js";
 
@@ -229,10 +229,8 @@ describe("tree listing, provenance and diffs", () => {
         expect(e[1]!.mode).toBe("120000");
         expect(e[2]).toMatchObject({ type: "commit", size: 0 });
     });
-    it("builds provenance and summarises line changes", () => {
+    it("builds provenance", () => {
         const p = buildProvenance({ host: "github.com", path: "acme/tests", ref: "main", commit: "abc", repoId: "r1", file: "a.spec.ts", now: new Date("2026-01-01T00:00:00Z") });
         expect(p).toEqual({ host: "github.com", path: "acme/tests", ref: "main", commit: "abc", importedAt: "2026-01-01T00:00:00.000Z", repoId: "r1", file: "a.spec.ts" });
-        expect(summarizeDiff("a\nb\nc", "a\nB\nc\nd")).toEqual({ added: 2, removed: 1 });
-        expect(summarizeDiff("same", "same")).toEqual({ added: 0, removed: 0 });
     });
 });

@@ -9,7 +9,8 @@
  * standard way.
  *
  * System dialogs (looked at every 1.5 s between the test's own commands): a permission question that is still there after the test had its chance to
- * answer it is answered the project's way (MOBILE_PERMISSION_ANSWER: allow, the default, or deny); "isn't responding" gets one Wait, and if it comes
+ * answer it is answered as the exploration did: "Don't allow", and "Allow" when the app asks the same question again (MOBILE_PERMISSION_ANSWER=allow
+ * always allows; the runner sets deny, which scripts written before this always deny); "isn't responding" gets one Wait, and if it comes
  * back it is closed; a crash dialog is closed. Neither fails the test by itself: the dialog may be another app's (System UI, Play services), and a
  * crash or freeze of the app under test is reported from the phone's log, with its stack. Another app in front is sent back once by bringing the app
  * under test forward. The home screen is left alone (a test may press Home).
@@ -49,7 +50,8 @@ async function startApp(mobile: Mobile): Promise<void> {
 function watchSystemDialogs(mobile: Mobile): { stop(): Promise<void> } {
     const appId = process.env.MOBILE_APP_PACKAGE ?? "";
     const component = process.env.MOBILE_APP_COMPONENT ?? "";
-    const answer = process.env.MOBILE_PERMISSION_ANSWER === "deny" ? ${JSON.stringify(DIALOG_IDS.deny)} : ${JSON.stringify(DIALOG_IDS.allow)};
+    const allowAlways = process.env.MOBILE_PERMISSION_ANSWER === "allow";
+    const denied = new Set<string>();
     const button = (ids: readonly string[]) => mobile.getByUiSelector(\`new UiSelector().resourceIdMatches(".*:id/(\${ids.join("|")})")\`);
     let waited = false;
     let broughtBack = false;
@@ -65,6 +67,12 @@ function watchSystemDialogs(mobile: Mobile): { stop(): Promise<void> } {
             // The test's own permission step answers first; a question still there on the next look is answered here.
             if (++permissionSeen < 2) return;
             permissionSeen = 0;
+            // As the exploration answered: "Don't allow", unless the app asks the same question again or there is no such button (words that
+            // cannot be read count as one question).
+            const question = await button(["permission_message"]).nth(0).getText({ timeout: 1000 }).catch(() => "");
+            const deny = !allowAlways && !denied.has(question) && (await button(${JSON.stringify(DIALOG_IDS.deny)}).count()) > 0;
+            if (deny) denied.add(question);
+            const answer = deny ? ${JSON.stringify(DIALOG_IDS.deny)} : ${JSON.stringify(DIALOG_IDS.allow)};
             if ((await button(answer).count()) > 0) await button(answer).nth(0).click({ timeout: 2000 }).catch(() => undefined);
             return;
         }

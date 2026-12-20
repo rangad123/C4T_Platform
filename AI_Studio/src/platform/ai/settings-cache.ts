@@ -8,7 +8,39 @@
  *   starts a re-read. While reads are synchronous (SQLite) the re-read finishes before the value is returned, as before; once they are
  *   asynchronous the read returns the value it has and the new one lands a moment later.
  */
+import type { Db } from "../db/db.js";
+
 export const SETTINGS_REFRESH_MS = 5_000;
+
+/** A row of the key/value table `ai_settings`: its value, or undefined when there is none (or the table cannot be read). */
+export function aiSetting(db: Db, key: string): string | null | undefined {
+    try {
+        const row = db.get<{ value: string | null }>("SELECT value FROM ai_settings WHERE key = ?", key);
+        return row ? row.value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export function putAiSetting(db: Db, key: string, value: string | null): void {
+    db.run("INSERT INTO ai_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+}
+
+export function deleteAiSetting(db: Db, key: string): void {
+    db.run("DELETE FROM ai_settings WHERE key = ?", key);
+}
+
+/** An on/off switch saved in Settings: true/false, or undefined when nobody saved one. */
+export function savedSwitch(db: Db, key: string): boolean | undefined {
+    const v = aiSetting(db, key);
+    return v === "on" ? true : v === "off" ? false : undefined;
+}
+
+/** Save an on/off switch; null = forget it (the environment decides again). */
+export function saveSwitch(db: Db, key: string, enabled: boolean | null): void {
+    if (enabled === null) deleteAiSetting(db, key);
+    else putAiSetting(db, key, enabled ? "on" : "off");
+}
 
 export class SettingsCache<T> {
     private value: T | undefined;

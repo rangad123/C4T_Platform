@@ -12,7 +12,7 @@
  */
 import { A11Y_NEEDS_REVIEW_PREFIX } from "../a11y/audit.js";
 import { CAPTCHA_FINDING_START } from "../auth/captcha.js";
-import type { Priority, TestSpec } from "../spec/schema.js";
+import type { TestSpec } from "../spec/schema.js";
 import { HEALTH_BASIS } from "../health/checks.js";
 import { parseHealthReason } from "../health/specs.js";
 import { CONTRACT_BASIS } from "../contracts/check.js";
@@ -28,7 +28,9 @@ import { LOAD_BASIS, parseLoadReason } from "../performance/load.js";
 import { parsePerformanceReason } from "../performance/specs.js";
 import { SECURITY_BASIS } from "../security/checks.js";
 import { parseSecurityReason } from "../security/specs.js";
+import { OPEN_WITHOUT_CREDENTIALS } from "../api/test-specs.js";
 import { phoneQualitySeverity } from "../mobile/quality/findings.js";
+import { DOCUMENT_DISAGREES, DOCUMENTED_REFUSAL } from "../api/documented-status.js";
 
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -38,8 +40,6 @@ export interface SeverityAssessment {
     /** Short, factual basis for the score (shown next to it). */
     basis: string;
 }
-
-const BY_PRIORITY: Record<Priority, Severity> = { critical: "critical", high: "high", medium: "medium", low: "low" };
 
 function raise(s: Severity): Severity {
     return SEVERITIES[Math.max(0, SEVERITIES.indexOf(s) - 1)]!;
@@ -77,8 +77,15 @@ export function assessSeverity(spec: TestSpec, validationStatus: string, reason:
     const phone = phoneQualitySeverity(r);
     if (phone) return phone;
 
+    // An undocumented call answered without the credentials the browser sent: maybe public by design, so only worth a look.
+    if (r.startsWith(OPEN_WITHOUT_CREDENTIALS)) return { severity: "low", basis: "undocumented call answered without credentials" };
     // Documented authentication not enforced: data exposure, regardless of journey priority.
     if (/possible security issue/i.test(r)) return { severity: "critical", basis: "authentication not enforced" };
+
+    // Another refusal than the documented one (422 for 400): the request was refused either way, only the document is out of step.
+    if (r.startsWith(DOCUMENT_DISAGREES)) return { severity: "low", basis: "the API document and the application disagree on the refusal" };
+    // A happy path refused with a documented 403: the account, the rule or an ended session, which a person tells apart.
+    if (r.startsWith(DOCUMENTED_REFUSAL)) return { severity: "medium", basis: "a call this account was expected to make was refused as documented" };
 
     // A server error on a core journey breaks it; elsewhere it is still a crash.
     if (/server error/i.test(r)) {
@@ -101,7 +108,7 @@ export function assessSeverity(spec: TestSpec, validationStatus: string, reason:
 
     // Functional defect found by the authoring agent or triage: as important as the journey it broke;
     // one step higher for security-type tests.
-    const base = BY_PRIORITY[spec.priority];
+    const base: Severity = spec.priority;
     return spec.type === "security"
         ? { severity: raise(base), basis: `security test failed on a ${spec.priority}-priority journey` }
         : { severity: base, basis: `defect on a ${spec.priority}-priority journey` };

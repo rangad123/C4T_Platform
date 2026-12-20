@@ -33,7 +33,6 @@ import type { Db, Row } from "../platform/db/db.js";
 import { actorLabel, currentActor } from "../platform/auth/actor.js";
 import {
     FINISHED_STATES,
-    ASSESSMENT_KINDS,
     type AssessmentKind,
     type AssessmentState,
     type Confidence,
@@ -200,9 +199,9 @@ const ensured = new WeakSet<Db>();
 export function ensureSecurityTables(db: Db): void {
     if (ensured.has(db)) return;
     db.raw.exec(SECURITY_MIGRATION);
-    // Round 20 (SIGN, slot 33): the sign-in, sensitive workflows and API document tables (extras.ts).
+    // Migration slot 33: the sign-in, sensitive workflows and API document tables (extras.ts).
     ensureExtrasTables(db);
-    // Round (SCAN): the scanner run and project scanner tables, plus the additive approval column on an assessment that predates them.
+    // The scanner run and project scanner tables, plus the additive approval column on an assessment that predates them.
     ensureScannerTables(db);
     // Scheduled passive assessments (schedules.ts).
     ensureScheduleTables(db);
@@ -263,7 +262,7 @@ export interface ApplicationInput {
     maxRequestsPerSecond?: number;
     apiSpecUrl?: string | null;
     notes?: string | null;
-    /** Round 20 (SIGN): kept in extras.ts's table. */
+    /** Kept in extras.ts's table. */
     signInAccount?: string | null;
     sensitiveWorkflows?: SensitiveWorkflow[];
 }
@@ -378,16 +377,16 @@ export const SECURITY_AUDIT_ACTIONS = [
     "report.exported",
     "testing-type.changed",
     "retention.pruned",
-    // Round 20 (SIGN): the uploaded API document and a saved sign-in uploaded from the security section.
+    // The uploaded API document and a saved sign-in uploaded from the security section.
     "api-document.uploaded",
     "api-document.removed",
     "sign-in.saved",
-    // Round 20 (OPS): the project's assessment messages, and security data restored from a project backup.
+    // The project's assessment messages, and security data restored from a project backup.
     "notifications.changed",
-    // Round (SCAN): which external scanners this project is allowed to use. A run itself is recorded with its assessment.
+    // Which external scanners this project is allowed to use. A run itself is recorded with its assessment.
     "scanners.changed",
     "project.restored",
-    // Round 21: a project backup downloaded without its security data (for a platform from before round 20).
+    // A project backup downloaded without its security data (for an older platform, from before security assessments).
     "project.backup-without-security",
     // Scheduled passive assessments (schedules.ts): set or switched off by a person, or switched off by itself.
     "schedule.changed",
@@ -426,8 +425,6 @@ const json = <T>(s: string | null | undefined, fallback: T): T => {
     }
 };
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
-/** A stored profile. An unreadable or older value reads back as "passive", which is what every assessment before this change was. */
-const isKind = (s: unknown): s is SecurityAssessment["kind"] => typeof s === "string" && (ASSESSMENT_KINDS as readonly string[]).includes(s);
 const clipOrNull = (s: string | null | undefined, n: number) => (s == null || s === "" ? null : clip(s, n));
 /** LIKE pattern for "contains", with the wildcards in the input escaped. */
 const contains = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -493,7 +490,7 @@ const assessmentOf = (r: Row): SecurityAssessment & { cancelRequested: boolean }
     applicationId: r.application_id,
     projectId: r.project_id,
     authorizationId: r.authorization_id,
-    kind: isKind(r.kind) ? r.kind : "passive",
+    kind: maxProfileOf(r.kind),
     approval: json<SecurityAssessment["approval"]>(r.approval_json, null),
     state: r.state,
     progress: r.progress,
@@ -566,7 +563,7 @@ export class SecurityStore {
         return this.getApplication(id)!;
     }
 
-    /** Round 20 (SIGN): the saved sign-in, the sensitive workflows and the API document summary (extras.ts). */
+    /** The saved sign-in, the sensitive workflows and the API document summary (extras.ts). */
     private withExtras(a: SecurityApplication): SecurityApplication {
         const x = readExtras(this.db, a.id);
         return { ...a, signInAccount: x.signInAccount, sensitiveWorkflows: x.sensitiveWorkflows, apiDocument: apiDocumentSummary(this.db, a.id) };

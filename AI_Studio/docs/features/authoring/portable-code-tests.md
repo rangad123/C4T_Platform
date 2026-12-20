@@ -1,11 +1,11 @@
 # Downloaded tests run anywhere
 
-A test downloaded from the platform runs on the tester's own computer or CI, whatever Node.js, npm, browsers and packages that computer happens to have. The rule is the one of round 17: **do not depend on what the computer has, pin it and ship it.**
+A test downloaded from the platform runs on the tester's own computer or CI, whatever Node.js, npm, browsers and packages that computer happens to have. The rule: **do not depend on what the computer has, pin it and ship it.**
 
 ## What a tester does
 
-- **Every passing test of a project:** **Tests**, **More actions**, **Export…**, **Download tests** (`GET /api/projects/:id/download`, unchanged route, new contents).
-- **One test:** open it, **Code**, **Download ready to run** (`GET /api/tests/:id/download`, new; role: viewer). Works for tests made from steps and for code tests (the shared helpers a code test imports come along).
+- **Every passing test of a project:** **Tests**, **More actions**, **Export…**, **Download tests** (`GET /api/projects/:id/download`).
+- **One test:** open it, **Code**, **Download ready to run** (`GET /api/tests/:id/download`; role: viewer). Works for tests made from steps and for code tests (the shared helpers a code test imports come along).
 
 Then, in the unpacked folder:
 
@@ -17,21 +17,25 @@ npx playwright test
 
 The README in the folder says the same, which environment variables the tests read (`BASE_URL`, `API_BASE_URL`, the test account's `TEST_USERNAME` and `TEST_PASSWORD`, `API_TOKEN`, ... only the ones the scripts really read), how to set them on macOS/Linux, PowerShell and the Command Prompt, and which versions the folder pins.
 
+The README lists only settings a tester sets: names that Playwright, the platform's run or a script sets itself (`TEST_PARALLEL_INDEX`, `TEST_RISKY_GATE`, `TEST_RISKY_DIR`, `DB_CHECK_*`, `TEST_PROJECT_SIGN_IN_FROM_SETTINGS_*`, `AITP_*`) are left out, and `TEST_RISKY_CHECKS` and a named account's `TEST_<NAME>_STORAGE_STATE` say what they are for. Database checks and AI judgement ("looks right") get a section of their own when a script has them: outside the platform they do not judge anything, and the test passes without them.
+
+API tests whose API is the site's own address follow `BASE_URL` when `API_BASE_URL` is not set (the platform's runs always set it), so `BASE_URL=https://staging.example.com npx playwright test` moves them too. Tests with generated data (a sign-up, a "create" form) read their run tag when they run (`RUN_TAG`, from `AITP_RUN_TAG`): the download's `playwright.config.ts` sets a new one for each `npx playwright test`, so a rerun signs up a new account instead of meeting "already exists". On the platform no `AITP_RUN_TAG` is set: each generated script is rendered with a new tag, and a taken-over one has its tag swapped for each run. When the project has saved a browser language and time zone (its first exploration records them), the download's config sets the same `locale` and `timezoneId`, so dates and numbers the tests check read the same on any computer.
+
 ## What is in a download
 
 | File | What it is |
 |---|---|
-| `tests/<suite>/<TEST-ID>.spec.ts` | the scripts (browser, API and Windows desktop tests); a code test's helpers in `tests/<suite>/helpers/` |
-| `phone-tests/android/...`, `phone-tests/ios/...` | phone tests, kept out of `tests/` so `npx playwright test` never starts them (before this change they were in `tests/` and broke a plain run) |
+| `tests/<suite>/<TEST-ID>.spec.ts` | the scripts (browser, API and Windows desktop tests); a code test's helpers in `tests/<suite>/helpers/`. Each script starts with `// @ts-nocheck`, so an editor does not mark the platform's loosely typed helpers in it red (Playwright runs it either way); the platform's own runs use the stored text without that line. A plug-in framework's scripts (for example `.mjs`) are in `tests/` too, but `npx playwright test` does not run them: the README names them in a "Plug-in tests" section |
+| `phone-tests/android/...`, `phone-tests/ios/...` | phone tests, kept out of `tests/` so `npx playwright test` never starts them |
 | `package.json` | `devDependencies` with **exact** versions: `@playwright/test` always, `@axe-core/playwright` when a script (or a helper) imports it, `@taqwright/taqwright` when there are phone tests; `engines.node`; `npm test` (and `npm run test:phone`) |
 | `package-lock.json` | exactly those versions and everything they need (see below) |
 | `.nvmrc` | the Node.js major version (`nvm use`) |
 | `playwright.config.ts` | the settings the platform runs tests with: 60 s per test, 8 s per expectation, 10 s per action, 30 s per navigation, service workers blocked (as on the platform, so the tests' routes see every request), no retries, a `chromium` project with Desktop Chrome at 1280 x 800, evidence (screenshot, trace, video) only for failures, the list reporter and JUnit XML in `results/junit.xml`, baselines in `tests/__baselines__/`. With desktop tests, a `windows-desktop` project that exists only on Windows |
 | `taqwright.config.ts` | phone tests only: an `android` and/or `ios` project, configured with `MOBILE_AVD` / `MOBILE_SIMULATOR`, `MOBILE_APP_PACKAGE`, `MOBILE_APK_PATH`, `MOBILE_UDID` |
 | `README.md`, `.gitignore` | the three steps and the settings; `.gitignore` keeps `node_modules/`, `test-results/`, `playwright-report/` and `results/junit.xml` out of Git |
-| `manifest.json`, `specs/`, `blocks.json`, `objects.json`, `results/validation-junit.xml` | as before (project download); the one-test download carries `specs/<TEST-ID>.json` for a test made from steps |
+| `manifest.json`, `specs/`, `blocks.json`, `objects.json`, `results/validation-junit.xml` | the project download only; the one-test download carries `specs/<TEST-ID>.json` for a test made from steps |
 
-The code: `src/platform/custom-scripts/portable-export.ts` (`portableFiles`, `exportPath`), `src/platform/custom-scripts/portable-routes.ts` (the one-test route), the project route in `src/platform/server.ts` (an anchored change: paths through `exportPath`, the old two-line config and README replaced by `portableFiles`), the UI in `web/src/features/portable/RunnableDownload.tsx` (on the Code tab) and the Export dialog's wording in `web/src/pages/ProjectTests.tsx`.
+The code: `src/platform/custom-scripts/portable-export.ts` (`portableFiles`, `exportPath`), `src/platform/custom-scripts/portable-routes.ts` (the one-test route), the project route in `src/platform/server.ts` (paths through `exportPath`, the config and README from `portableFiles`), the UI in `web/src/features/portable/RunnableDownload.tsx` (on the Code tab) and the Export dialog's wording in `web/src/pages/ProjectTests.tsx`.
 
 ## Which versions, and the lockfile
 

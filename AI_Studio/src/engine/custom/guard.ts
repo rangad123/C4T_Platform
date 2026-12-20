@@ -15,7 +15,12 @@
  */
 import { createRequire } from "node:module";
 import type * as TS from "typescript";
+import { CLEANUP_LOG_SOURCE } from "../cleanup/helper.js";
 import { LOAD_HELPER_SOURCE } from "../performance/load.js";
+import { GENERATED_NODE_IMPORTS } from "../generators/node-imports.js";
+import { IDENTITY_WRITES_HELPER_SOURCE } from "../identity/identity-writes.js";
+import { SECURITY_HELPER_SOURCE } from "../security/checks.js";
+import { UPLOAD_HELPER_SOURCE } from "../web/pages.js";
 import { RUN_ADDRESS_MODULE } from "../spec/run-address.js";
 
 export type Severity = "error" | "warning";
@@ -48,7 +53,7 @@ export const ALLOWED_MODULES: readonly string[] = ["@playwright/test", "@axe-cor
  * hands a script these and a short list of system names, never the platform's own secrets, so this is about accidents, not about secrets.
  */
 export const ENV_ALLOWED = (name: string): boolean =>
-    name === "BASE_URL" || name === "API_BASE_URL" || /^TEST_[A-Z0-9_]+$/.test(name) || /^API_[A-Z0-9_]+$/.test(name) || name === "AITP_EVIDENCE" || name === "AITP_CLEANUP" || name === "AITP_CREATED_DIR" || name === "BLOCK_PRIVATE_TARGETS";
+    name === "BASE_URL" || name === "API_BASE_URL" || /^TEST_[A-Z0-9_]+$/.test(name) || /^API_[A-Z0-9_]+$/.test(name) || name === "AITP_EVIDENCE" || name === "AITP_CLEANUP" || name === "AITP_CREATED_DIR" || name === "AITP_RUN_TAG" || name === "BLOCK_PRIVATE_TARGETS";
 
 /** The one statement the platform's own evidence helper uses to look at the run's variables (so a taken-over generated script passes as it is). */
 const BLESSED_ENV_DECLARATION = 'env = typeof process !== "undefined" && process.env ? process.env : {}';
@@ -59,8 +64,8 @@ const ROLE_VAR_SUFFIX = /^_(?:USERNAME|PASSWORD|TOTP_SECRET|API_TOKEN|STORAGE_ST
 export const GUARD_RULES: string[] = [
     "Scripts may import only @playwright/test, @axe-core/playwright and your shared helpers (./helpers/name).",
     "require(), dynamic import(), eval, new Function and import.meta are not allowed.",
-    "Node's system modules (child_process, fs, net, http, os, vm, worker_threads and the like) cannot be imported; node:dns/promises is the one exception, for the address check generated scripts carry.",
-    "Only BASE_URL, API_BASE_URL and TEST_* / API_* values may be read from process.env; process.exit and the rest of process are off limits.",
+    "Node's system modules (child_process, fs, net, http, os, vm, worker_threads and the like) cannot be imported. The exceptions are node:dns/promises, for the address check generated scripts carry, and the import lines generated scripts carry, exactly as written (a test that was generated, then taken over); what those lines bring in from node:fs and node:tls may only be used by the platform's own helpers that come with them.",
+    "Only BASE_URL, API_BASE_URL and TEST_* / API_* values may be read from process.env, and AITP_* / TEST_RISKY_* may not be changed; process.exit and the rest of process are off limits.",
     "globalThis, global, module, Reflect, constructor, __proto__, getPrototypeOf and getOwnPropertyDescriptor are not allowed, also when the name is kept in a constant or used in a destructuring pattern.",
     "Files may only be written or read inside the test's own folder: absolute paths and .. in a file path are refused (also when the path is kept in a constant).",
     "Browser start options args and env, the _electron and android parts of Playwright, and page.goto of a file: address are not allowed.",
@@ -77,8 +82,6 @@ const MAX_DIAGNOSTICS = 300;
 export interface GuardOptions {
     /** "test": imports helpers as ./helpers/<name>. "helper": imports other helpers as ./<name>. */
     kind?: "test" | "helper";
-    /** Byte limit; defaults to the kind's limit. */
-    maxBytes?: number;
 }
 
 export interface GuardResult {
@@ -107,14 +110,28 @@ export const guardAvailable = (): boolean => loadTs() !== null;
 
 /**
  * Whole top-level statements of code the PLATFORM wrote and pastes into generated scripts, which need more than a person's script does
- * (the load check reads and writes its own result file). A statement that matches exactly is not looked at; change one character of it and it
- * is checked like everything else. This is what lets a generated load check be taken over without being rewritten first.
+ * (the load check reads and writes its own result file, and the Node.js imports in generators/node-imports.ts). A statement that matches exactly
+ * is not looked at; change one character of it and it is checked like everything else. This is what lets a generated test be taken over
+ * without being rewritten first. What a trusted node:fs / node:tls import line brings in may only be used by the trusted helpers that come
+ * with it (the cleanup ledger, uploads, writes as another account, the certificate check), never by a person's own code.
  */
+const norm = (node: TS.Node, src: TS.SourceFile): string => node.getText(src).replace(/\s+/g, " ");
 let trustedStatements: Set<string> | undefined;
+/** Trusted import line -> the names it binds that only trusted helpers may use. */
+let platformOnly: Map<string, string[]> | undefined;
 function trusted(ts: typeof TS): Set<string> {
     if (!trustedStatements) {
-        const src = ts.createSourceFile("platform.ts", LOAD_HELPER_SOURCE, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
-        trustedStatements = new Set(src.statements.map((st) => st.getText(src).replace(/\s+/g, " ")));
+        const text = [LOAD_HELPER_SOURCE, GENERATED_NODE_IMPORTS, CLEANUP_LOG_SOURCE, UPLOAD_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE, SECURITY_HELPER_SOURCE].join("\n");
+        const src = ts.createSourceFile("platform.ts", text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+        trustedStatements = new Set(src.statements.map((st) => norm(st, src)));
+        platformOnly = new Map();
+        for (const st of src.statements) {
+            if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !/^node:(?:fs|tls)$/.test(st.moduleSpecifier.text)) continue;
+            const c = st.importClause;
+            const nb = c?.namedBindings;
+            const bound = [...(c?.name ? [c.name.text] : []), ...(nb && ts.isNamespaceImport(nb) ? [nb.name.text] : nb ? nb.elements.map((e) => e.name.text) : [])];
+            platformOnly.set(norm(st, src), bound);
+        }
     }
     return trustedStatements;
 }
@@ -290,7 +307,7 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
         return result();
     }
 
-    const maxBytes = opts.maxBytes ?? (kind === "helper" ? MAX_HELPER_BYTES : MAX_SCRIPT_BYTES);
+    const maxBytes = kind === "helper" ? MAX_HELPER_BYTES : MAX_SCRIPT_BYTES;
     const bytes = Buffer.byteLength(content, "utf8");
     if (bytes > maxBytes) {
         push(1, 1, "error", "size", `This ${kind === "helper" ? "helper" : "script"} is ${Math.ceil(bytes / 1000)} KB; the limit is ${Math.floor(maxBytes / 1000)} KB.`);
@@ -348,6 +365,10 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
         const lc = d.start !== undefined ? source.getLineAndCharacterOfPosition(d.start) : { line: 0, character: 0 };
         push(lc.line + 1, lc.character + 1, "error", "syntax", ts.flattenDiagnosticMessageText(d.messageText, " "));
     }
+
+    // Names a pasted trusted node:fs / node:tls import line brought in (see trusted()).
+    trusted(ts);
+    const helperOnly = new Set(source.statements.flatMap((st) => platformOnly!.get(norm(st, source)) ?? []));
 
     const err = (node: TS.Node, rule: string, message: string) => {
         const p = at(node);
@@ -447,9 +468,25 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
         return false;
     };
 
-    const checkEnvAccess = (node: TS.Node, envExpr: TS.Node) => {
+    /** Is this expression written to (`x = `, `x += `, `x++`, or a destructuring or for-of target)? */
+    const isWritten = (e: TS.Node): boolean => {
+        let n = e;
+        while (n.parent && (ts.isParenthesizedExpression(n.parent) || ts.isArrayLiteralExpression(n.parent) || ts.isObjectLiteralExpression(n.parent) || ts.isPropertyAssignment(n.parent) || ts.isShorthandPropertyAssignment(n.parent) || ts.isSpreadElement(n.parent))) n = n.parent;
+        const p = n.parent;
+        if (!p) return false;
+        if (ts.isBinaryExpression(p)) return p.left === n && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+        if (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) return p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken;
+        return (ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.initializer === n;
+    };
+    /** The folders the platform's helpers write their files in (and the gate for writes as another account) are the runner's to set. */
+    const runnerOwned = (key: string): boolean => /^(?:AITP_|TEST_RISKY_)/.test(key);
+    const checkEnvAccess = (envExpr: TS.Node) => {
         // `envExpr` is the `process.env` expression; look at how it is used.
         const parent = envExpr.parent;
+        if (parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === envExpr && isWritten(parent)) {
+            const key = ts.isPropertyAccessExpression(parent) ? parent.name.text : constString(ts, parent.argumentExpression);
+            if (key === undefined || runnerOwned(key)) return err(parent, "env", `Changing process.env${key ? `.${key}` : " by a computed name"} is not allowed: the runner sets the platform's own folders and switches.`);
+        }
         if (parent && ts.isPropertyAccessExpression(parent) && parent.expression === envExpr) {
             if (!ENV_ALLOWED(parent.name.text)) err(parent, "env", `Reading process.env.${parent.name.text} is not allowed. Only BASE_URL, API_BASE_URL and TEST_* / API_* values can be read.`);
             return;
@@ -471,7 +508,7 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
             }
             return;
         }
-        err(node, "env", "process.env can only be read one allowed name at a time (for example process.env.BASE_URL).");
+        err(envExpr, "env", "process.env can only be read one allowed name at a time (for example process.env.BASE_URL).");
     };
 
     const loopHasAwaitOrExit = (body: TS.Node): boolean => {
@@ -491,7 +528,7 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
     const isTrue = (e: TS.Expression | undefined): boolean => e === undefined || e.kind === ts.SyntaxKind.TrueKeyword || (ts.isNumericLiteral(e) && Number(e.text) !== 0) || (ts.isParenthesizedExpression(e) && isTrue(e.expression));
 
     const visit = (node: TS.Node): void => {
-        if (node.parent && ts.isSourceFile(node.parent) && trusted(ts).has(node.getText(source).replace(/\s+/g, " "))) return;
+        if (node.parent && ts.isSourceFile(node.parent) && trusted(ts).has(norm(node, source))) return;
         // The platform's own evidence helper looks at the run's variables in exactly this form; it is not code a person wrote.
         if (ts.isVariableDeclaration(node) && node.initializer && node.getText(source).replace(/\s+/g, " ") === BLESSED_ENV_DECLARATION) return;
         // ── imports and exports ──
@@ -499,7 +536,7 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
             checkSpecifier(node, ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined, "An import");
             // Named imports of things that launch other programs.
             const nb = node.importClause?.namedBindings;
-            if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (["_electron", "electron", "android"].includes((el.propertyName ?? el.name).text)) err(el, "import", "Launching desktop applications or controlling Android devices is not allowed.");
+            if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (FORBIDDEN_NAMESPACE_MEMBERS.has((el.propertyName ?? el.name).text)) err(el, "import", "Launching desktop applications or controlling Android devices is not allowed.");
         } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
             checkSpecifier(node, ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined, "An export from another module");
         } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
@@ -520,11 +557,13 @@ function checkScriptUnsafe(content: string, opts: GuardOptions): GuardResult {
             const name = node.text;
             if (name === "process" && !isNamePosition(node)) {
                 const p = node.parent;
-                if (p && ts.isPropertyAccessExpression(p) && p.expression === node && p.name.text === "env") checkEnvAccess(p, p);
+                if (p && ts.isPropertyAccessExpression(p) && p.expression === node && p.name.text === "env") checkEnvAccess(p);
                 else err(node, "process", "Only process.env.BASE_URL, API_BASE_URL and TEST_* / API_* may be used from process; process.exit and the rest are not allowed.");
             } else if (FORBIDDEN_IDENTIFIERS[name] && !isNamePosition(node)) {
                 // Shorthand `{ require }` is a reference; a declaration's own name is flagged too: the name itself is reserved.
                 err(node, name === "require" ? "require" : name === "eval" ? "eval" : name === "Function" ? "function-constructor" : name === "Reflect" ? "reflection" : "global", FORBIDDEN_IDENTIFIERS[name]!);
+            } else if (helperOnly.has(name) && !isNamePosition(node)) {
+                err(node, "node-module", `${name} comes from a Node.js import line of the platform's generated code; only the platform's own helpers that come with it may use it.`);
             } else if (name === "__dirname" || name === "__filename") {
                 if (!isNamePosition(node)) warn(node, "path-building", `${name} is the folder the platform runs scripts in; building paths from it will not work on a runner agent.`);
             }
@@ -621,7 +660,8 @@ function sort(list: Diagnostic[]): Diagnostic[] {
 }
 
 /** The errors only, as one plain sentence per line (for refusals that cannot show a list). */
-export function describeErrors(list: readonly Diagnostic[], limit = 3): string {
+export function describeErrors(list: readonly Diagnostic[]): string {
+    const limit = 3;
     const errors = list.filter((d) => d.severity === "error");
     const shown = errors.slice(0, limit).map((d) => `line ${d.line}: ${d.message}`);
     return `${shown.join(" ")}${errors.length > limit ? ` (and ${errors.length - limit} more)` : ""}`;

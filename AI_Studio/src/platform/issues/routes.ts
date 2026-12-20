@@ -10,15 +10,16 @@ import { projectRootCause } from "../code-host/source.js";
 import type { FindingState } from "../../engine/findings/lifecycle.js";
 import { CandidateFindingStore, type CandidateFindingRecord } from "../findings/candidate-finding-store.js";
 import { fromCandidate } from "../findings/adapters.js";
-import { accountSignIns, findingAnswers, findingRunFiles } from "../findings/report-facts.js";
+import { accountSignIns, findingAnswers, findingAppUrl, findingRunFiles, VERIFY_BROWSER } from "../findings/report-facts.js";
 import { latestExplanation } from "../findings/explanation-read.js";
 import { buildFindingReport, buildIssueDraft, findingIssueDraft } from "./content.js";
-import { TrackerError } from "./http.js";
-import { IntegrationStore, providerFor, splitSettings } from "./store.js";
+import { TrackerError, trackerUpstream } from "./http.js";
+import { fixedSinceFiled, IntegrationStore, providerFor, splitSettings } from "./store.js";
 import { IntegrationSettings, NotionDatabaseId } from "./types.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
+import { assertRunTarget } from "../runners/agent-services.js";
 import { cachedTopIssue } from "../sentry/related.js";
-import { DEFAULT_JOB_OPTIONS } from "../repo.js";
+import { DEFAULT_JOB_OPTIONS, sameAddress } from "../repo.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { sharedOrigin, sharedRowMessage } from "./shared-integrations.js";
 import { EnvironmentChoice, startEnvironmentRun } from "../environments/routes.js";
@@ -35,12 +36,6 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
     const { app, p, repo } = ctx;
     // Same key as the repository's own SecretBox (derived from SECRET_KEY or the data dir's key file).
     const store = new IntegrationStore(p.db, new SecretBox(p.config.dataDir, p.config.SECRET_KEY));
-
-    /** Upstream failures are reported as 502 with a plain sentence and a machine-readable code. */
-    const upstream = (e: unknown): never => {
-        if (e instanceof TrackerError) throw new HttpError(502, e.message, { code: e.code, upstreamStatus: e.upstreamStatus });
-        throw e;
-    };
 
     const integration = (id: string) => {
         const i = store.get(id);
@@ -79,7 +74,7 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
             try {
                 await providerFor(config, token).verify();
             } catch (e) {
-                upstream(e);
+                trackerUpstream(e);
             }
         }
         return reply.code(201).send(store.create(id, settings, extras.name));
@@ -193,7 +188,7 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
                 const issue = await store.provider(integrationId)!.createIssue(draft);
                 return store.addLink({ testId: t.id, integrationId, provider: conn.kind, externalId: issue.externalId, url: issue.url, title: draft.title });
             } catch (e) {
-                return upstream(e);
+                return trackerUpstream(e);
             }
         })();
         inFlight.set(key, work);
@@ -222,7 +217,10 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
         const conn = store.get(integrationId)!;
         const linked = () => store.linksForFinding(fid, integrationId)[0];
         const existing = linked();
-        if (existing) return reply.code(200).send({ link: existing, existing: true });
+        // A bug fixed after it was filed that came back gets a new issue linking the old one (reports-8); otherwise the link stands.
+        const history = existing ? await findings.history(id, fid) : [];
+        const cameBack = existing ? fixedSinceFiled(existing, history) : undefined;
+        if (existing && !cameBack) return reply.code(200).send({ link: existing, existing: true });
         if (!FILABLE.includes(r.state)) throw new HttpError(422, "Only a Confirmed finding, or one that needs manual review, can be filed as an issue.");
         const groupIds = r.groupId ? ((await findings.groups(id)).find((g) => g.id === r.groupId)?.findingIds ?? [fid]) : [fid];
         const members = [r, ...(await Promise.all(groupIds.filter((x) => x !== fid).map((x) => findings.get(id, x)))).filter((m): m is CandidateFindingRecord => !!m)];
@@ -235,21 +233,23 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
         if (pending) {
             await pending.catch(() => undefined);
             const made = linked();
-            if (made) return reply.code(200).send({ link: made, existing: true });
+            if (made && !fixedSinceFiled(made, history)) return reply.code(200).send({ link: made, existing: true });
         }
         const work = (async () => {
             const testOf = (m: CandidateFindingRecord) => {
                 const mt = m.testId ? repo.getTest(m.testId) : undefined;
-                return mt && mt.projectId === id && !mt.unreadable ? { id: mt.id, title: mt.title, spec: mt.spec, meta: mt.generationMeta } : undefined;
+                return mt && mt.projectId === id && !mt.unreadable ? { id: mt.id, title: mt.title, spec: mt.spec, meta: mt.generationMeta, reason: mt.validationReason } : undefined;
             };
             const views = members.map((m) => fromCandidate(m, testOf(m)));
             const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.headers.host}`).replace(/\/+$/, "");
-            const evidenceUrl = `${base}/#/tests/${t.id}`;
+            // The finding's run page: its card shows the screenshots and traces the issue lists (the test page shows only its executions).
+            const runId = r.lastJobId ?? r.firstJobId;
+            const evidenceUrl = runId ? `${base}/#/projects/${id}/runs/${runId}` : `${base}/#/tests/${t.id}`;
             const report = buildFindingReport({
                 members: views,
                 spec: blockView(repo.db, id)(t.spec),
                 area: t.suite,
-                environment: { appUrl: repo.getLatestApplicationPublic(id)?.url as string | undefined, appVersion: r.appVersion },
+                environment: { appUrl: findingAppUrl(repo.db, r) ?? (repo.getLatestApplicationPublic(id)?.url as string | undefined), appVersion: r.appVersion, browser: t.kind === "web" ? VERIFY_BROWSER : null },
                 evidenceUrl,
                 // The cause verification kept on the group, else the repository's deterministic answer. No AI call is made here.
                 rootCause: members.find((m) => m.rootCause)?.rootCause ?? (await projectRootCause(p, id, views)),
@@ -260,12 +260,20 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
                 // The AI explanation verification stored for this finding, when there is one (RQ-A's reader of the history notes).
                 ...(await latestExplanation(p.sql, id, r.id).then((x) => (x ? { analysis: { text: x.explanation, next: x.next } } : {}))),
             });
-            const draft = findingIssueDraft(report, evidenceUrl);
+            const old = cameBack ? existing! : undefined;
+            // The run that saw it again, as the reopen after that fix names it (regression-service.ts reopenReturned).
+            const reopened = cameBack && history.find((e) => e.seq > cameBack.seq && e.from === "fixed");
+            const seenIn = /\brun ([0-9a-f]{8})/.exec(reopened ? (reopened.reason ?? "") : "")?.[1] ?? r.lastJobId;
+            const draft = findingIssueDraft(report, evidenceUrl, old && { url: old.url, fixedAt: cameBack!.at, runId: seenIn });
             try {
                 const issue = await store.provider(integrationId)!.createIssue(draft);
-                return store.addLink({ testId: t.id, findingId: fid, integrationId, provider: conn.kind, externalId: issue.externalId, url: issue.url, title: draft.title });
+                const made = { provider: conn.kind, externalId: issue.externalId, url: issue.url, title: draft.title };
+                // A finding's own link now names the new issue; a test-level one stays for the test's other findings.
+                if (!old) return store.addLink({ testId: t.id, findingId: fid, integrationId, ...made });
+                await findings.note(id, fid, { by: "engine", reason: `Filed again: the bug came back after it was fixed. The new issue is ${issue.url}; the earlier one was ${old.url}.` });
+                return old.findingId ? store.replaceLink(old.id, made) : store.addLink({ testId: t.id, findingId: fid, integrationId, ...made });
             } catch (e) {
-                return upstream(e);
+                return trackerUpstream(e);
             }
         })();
         inFlight.set(key, work);
@@ -297,23 +305,26 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
         // Against a named environment (staging, production...): its own address, credentials and variables; results are stored for it.
         if (body.environment) {
             const started = await startEnvironmentRun({ repo, p: ctx.p, applicationFor: (pid) => ctx.applicationFor(pid), assertNoActiveJob: ctx.assertNoActiveJob }, id, tests, body.environment, body.confirmProduction);
-            return reply.code(202).send({ ...started, testCount: started.testCount });
+            return reply.code(202).send(started);
         }
         await ctx.assertNoActiveJob(id, { verifyYields: true });
         let application: { id: string; url: string };
         const hasCredentials = Boolean(body.credentials && Object.keys(body.credentials).length);
-        if (hasCredentials || body.apiBaseUrl) {
-            const latest = repo.getLatestApplicationPublic(id);
+        const latest = repo.getLatestApplicationPublic(id);
+        // A pipeline's address is for its run only: schedules, deploys and re-runs keep testing the project's own.
+        const runOnly = Boolean(latest && body.baseUrl && !sameAddress(body.baseUrl, String(latest.url)));
+        if (hasCredentials || body.apiBaseUrl || runOnly) {
             const url = body.baseUrl ?? (latest?.url as string | undefined);
             if (!url) throw new HttpError(400, "This project has no application yet; provide baseUrl");
-            await assertAllowedTarget(url);
+            await assertRunTarget(id, url);
             if (body.apiBaseUrl) await assertAllowedTarget(body.apiBaseUrl);
             const apiBaseUrl = body.apiBaseUrl ?? latest?.config?.apiBaseUrl;
             const kept = { ...DEFAULT_JOB_OPTIONS, ...(apiBaseUrl ? { apiBaseUrl } : {}) };
             if (hasCredentials) adoptSignIn(ctx.p, id, url, body.credentials); // a CI run's sign-in is the project's saved one (Settings wins)
-            application = { id: repo.createApplication(id, url, kept, hasCredentials ? body.credentials : undefined), url };
+            application = { id: repo.createApplication(id, url, kept, hasCredentials ? body.credentials : undefined, runOnly), url };
         } else {
-            application = await ctx.applicationFor(id, body.baseUrl);
+            // The project's own address (given or not): its application row is reused, not copied each run.
+            application = await ctx.applicationFor(id, latest ? undefined : body.baseUrl);
         }
         const job = await ctx.startValidationJob(id, application.id, tests.map((t) => t.id));
         return reply.code(202).send({ jobId: job.id, testCount: tests.length });

@@ -91,6 +91,22 @@ export function runTitle(job: Pick<Job, "mode" | "environment"> & { planOnly?: b
     }
 }
 
+/** A run list's `shown` runs with `fresh` laid over it (run-list.tsx): a run in both takes its `fresh` answer. Newest first, as the server sends them. */
+export function mergeRuns<T extends Job>(shown: readonly T[], fresh: readonly T[]): T[] {
+    const byId = new Map(shown.map((j) => [j.jobId, j]));
+    for (const j of fresh) byId.set(j.jobId, j);
+    return [...byId.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+}
+
+/** An exploration's "What ran"; `byRules`: the server's Job.byRules, a run whose checks are fixed rules, never described as the AI's work. */
+export const exploredWhat = (byRules: boolean | undefined, planned: number): string =>
+    byRules ? `The app was explored and ${plural(planned, "test")} made from fixed rules` : `The AI explored the app and created ${plural(planned, "test")}`;
+/** The line under a running exploration's title. */
+export const exploringLine = (byRules: boolean | undefined): string =>
+    `${byRules ? "We’re opening each key page and checking it with fixed rules, not AI." : "The AI is exploring the application and building your test suite."} This usually takes a few minutes. You can leave this page.`;
+/** Who found a run's or an agent's findings. */
+export const foundBy = (byRules: boolean | undefined): string => (byRules ? "Found by fixed rules, not AI." : "Found by the AI.");
+
 /** The label of the button that stops it. */
 export const stopLabel = (mode: Mode): string => (mode === "plain" ? "Stop building" : mode === "generate" || mode === undefined ? "Stop exploring" : "Stop run");
 

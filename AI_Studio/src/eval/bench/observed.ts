@@ -35,7 +35,6 @@ import { bindLabels, type LabelSet } from "./labels.js";
 import type { BenchFinding, Benchmark, ExplorationSession, ReplayVerdict } from "./schema.js";
 
 export type ObservedKind = "captured" | "observed_only" | "false_positive" | "unverified";
-export const OBSERVED_KINDS: ObservedKind[] = ["captured", "observed_only", "false_positive", "unverified"];
 
 export interface Ratio {
     n: number;

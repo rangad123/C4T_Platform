@@ -259,15 +259,15 @@ export class CapabilityProbe {
 
         if (this.opts.allowCustomScripts === true) caps.customScripts = true;
         if (this.opts.kitVersion) caps.kitVersion = this.opts.kitVersion;
-        // Who the machine is (round 39): operating system version, memory, processors, the test tool's version, what this program can run.
+        // Who the machine is: operating system version, memory, processors, the test tool's version, what this program can run.
         Object.assign(caps, machineIdentity(platform));
         // This agent applies the platform's switches for it (code scripts, private addresses; hello `runner` and heartbeats).
         caps.runnerSwitches = true;
         // And keeps a plugged-in phone out of test runs and an exploration's check run when "Use my connected phone" is off (WireMobile.realPhone).
         caps.realPhoneRuns = true;
-        // Round 51: this agent runs an exploration task (the engine in a child process, the AI on the platform: explore-child.ts).
+        // This agent runs an exploration task (the engine in a child process, the AI on the platform: explore-child.ts).
         caps.explore = true;
-        // Round 52: and a test described in words, and an AI agent run, as the same kind of task (explore-child.ts runs the matching engine entry).
+        // And a test described in words, and an AI agent run, as the same kind of task (explore-child.ts runs the matching engine entry).
         // Also a phone app's exploration (on this computer's phone; whether one is attached is `android`) and a security assessment.
         // Phase 3 (P3-21): and its explorations can explore by objectives (the engine's objective stage); not a job kind of its own.
         caps.exploreModes = ["plain", "agent", "mobile", "assessment", "objectives"];
@@ -279,6 +279,8 @@ export class CapabilityProbe {
         caps.exploreResume = true;
         // Phase 5 H1: and a finding's verification attempts (a task's attempts, freshAccount and video; validation/runner.ts runs them).
         caps.verifyAttempts = 1;
+        // And keeps a task's scripts of one account (WireScript.lane) from running at the same time (task-child.ts).
+        caps.accountLanes = true;
 
         const parsed = Capabilities.safeParse(caps);
         // A value the protocol cannot carry is a bug here, not a reason to stop: fall back to the part that is certainly valid.

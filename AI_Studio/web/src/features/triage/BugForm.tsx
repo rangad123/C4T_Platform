@@ -77,6 +77,7 @@ export function BugForm({ projectId, bug, onClose, onSaved }: { projectId: strin
             wide
             onClose={onClose}
             testId="bug-form"
+            askBeforeDiscard
             onSubmit={(e) => {
                 e.preventDefault();
                 void save();

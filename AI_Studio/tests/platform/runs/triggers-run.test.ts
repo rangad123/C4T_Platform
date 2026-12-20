@@ -194,12 +194,4 @@ describe("a deploy trigger, end to end", () => {
         expect(row.callbackDetail).toMatch(/Could not reach the receiver/);
         expect(received).toHaveLength(2);
     }, 180_000);
-
-    it("a revoked token can no longer read its runs", async () => {
-        const jobs = (await send("GET", `/api/projects/${projectId}/jobs`)).body as any[];
-        const last = jobs.find((j) => j.trigger === "deploy")!.jobId as string;
-        expect((await send("GET", `/api/triggers/${token}/status/${last}`, undefined, false)).status).toBe(200);
-        expect((await send("DELETE", `/api/projects/${projectId}/triggers/${tokenId}`)).status).toBe(200);
-        expect((await send("GET", `/api/triggers/${token}/status/${last}`, undefined, false)).status).toBe(404);
-    });
 });

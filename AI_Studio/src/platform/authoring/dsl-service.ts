@@ -118,7 +118,7 @@ export class DslService {
             ...(spec.pinnedTime !== undefined ? { pinnedTime: spec.pinnedTime } : {}),
         };
         try {
-            return await this.edit.save(testId, input, note ?? "Edited as text", undefined, opts);
+            return await this.edit.save(testId, input, note ?? "Edited as text", opts);
         } catch (e) {
             const diagnostics = (e as { diagnostics?: BuilderDiagnostic[] }).diagnostics;
             if (e instanceof HttpError && e.status === 422 && diagnostics) throw new DslRefusal(422, e.message, diagnostics.map((d) => onLine(d, read.stepLines)));
@@ -129,8 +129,7 @@ export class DslService {
     // ── a new test ──────────────────────────────────────────────────────────
 
     /** Creates a test from text through the platform's own import. `headers` carries the caller's API key to the inner call. */
-    /** `run: false` saves the test without running it (an AI draft: drafts never run until approved). */
-    async create(projectId: string, text: string, headers: Record<string, string>, opts: { run?: boolean } = {}) {
+    async create(projectId: string, text: string, headers: Record<string, string>) {
         this.ctx.project(projectId);
         const read = parseDsl(text);
         if (!read.spec) throw new DslRefusal(422, `The test was not created: line ${read.diagnostics[0]?.line ?? 1}, ${lowerFirst(read.diagnostics[0]?.message ?? "the text could not be read.")}`, read.diagnostics.map(asError));
@@ -154,14 +153,12 @@ export class DslService {
             throw new DslRefusal(422, `The test was not created: ${first ? lowerFirst(first.message) : "it is not valid."}`, mapped);
         }
 
-        let validate = opts.run !== false;
-        if (validate) {
-            try {
-                await this.ctx.assertNoActiveJob(projectId);
-            } catch (e) {
-                if (!(e instanceof HttpError) || e.status !== 409) throw e;
-                validate = false;
-            }
+        let validate = true;
+        try {
+            await this.ctx.assertNoActiveJob(projectId, { verifyYields: true });
+        } catch (e) {
+            if (!(e instanceof HttpError) || e.status !== 409) throw e;
+            validate = false;
         }
         // testId is left out so the platform gives the next free one.
         const { testId: _ignored, ...rest } = checked.spec;
@@ -183,7 +180,7 @@ export class DslService {
             tests: answer.tests,
             jobId: answer.jobId ?? null,
             diagnostics: mapped,
-            ...(!validate && opts.run !== false ? { note: "Another run is in progress for this project, so the test was saved but not run. Run it when the current run has finished." } : answer.notRun ? { note: answer.notRun } : {}),
+            ...(!validate ? { note: "Another run is in progress for this project, so the test was saved but not run. Run it when the current run has finished." } : answer.notRun ? { note: answer.notRun } : {}),
         };
     }
 

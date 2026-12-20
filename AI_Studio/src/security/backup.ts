@@ -38,7 +38,7 @@ import { forgetNotificationSettings, notificationSettings, saveNotificationSetti
 import { SECURITY_LIMITS as L, securityStoreFor, TESTING_TYPES } from "./store.js";
 import { DesignationSchema } from "./assessment/cross-account.js";
 import { readDesignation } from "./cross-account-store.js";
-import { listApprovals } from "./profile-gate.js";
+import { listApprovals, maxProfileOf } from "./profile-gate.js";
 import { SecurityCadenceSchema } from "./schedules.js";
 
 /** Caps on what one project's security document may hold (export keeps the newest within them; restore refuses more). */
@@ -344,7 +344,7 @@ export function exportSecurityData(db: Db, projectId: string): { doc: SecurityBa
         applicationRef: appRef.get(r.application_id)!,
         authorizationRef: authRef.get(r.authorization_id)!,
         state: r.state,
-        kind: (ASSESSMENT_KINDS as readonly string[]).includes(r.kind) ? r.kind : "passive",
+        kind: maxProfileOf(r.kind),
         approval: (() => {
             const a = json<{ profile?: unknown; approvedByName?: unknown; approvedAt?: unknown; environment?: unknown; statement?: unknown } | null>(r.approval_json, null);
             return a ? { profile: String(a.profile ?? ""), approvedByName: String(a.approvedByName ?? ""), approvedAt: String(a.approvedAt ?? ""), environment: String(a.environment ?? ""), statement: String(a.statement ?? "") } : null;
@@ -746,7 +746,7 @@ export function importSecurityData(db: Db, projectId: string, d: SecurityBackupD
     return { counts, notes };
 }
 
-// ── round 21: the restore message, and a backup without the security data ─────────────────────────────────────────────────────────────
+// ── the restore message, and a backup without the security data ───────────────────────────────────────────────────────────────────────
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const listWords = (parts: string[]) => (parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`);
@@ -783,8 +783,8 @@ export function securityDataCounts(db: Db, projectId: string): { applications: n
 }
 
 /**
- * A project backup was downloaded without its security data (`?withoutSecurity=true`, owner only), in the format of the platform before
- * round 20 so an older platform can restore it. Recorded in the project's security trail and Activity when the project has security data
+ * A project backup was downloaded without its security data (`?withoutSecurity=true`, owner only), in the format an older platform
+ * without security assessments can restore. Recorded in the project's security trail and Activity when the project has security data
  * (what was left out); in Activity only when it has none (nothing was left out, and a trail line would itself be security data).
  */
 export function recordBackupWithoutSecurity(db: Db, projectId: string): void {

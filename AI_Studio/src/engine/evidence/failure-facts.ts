@@ -22,6 +22,8 @@ export interface FailureFacts {
 const ANSI = /\u001b\[[0-9;]*m/g;
 const EXPECTED = /^[ \t]*Expected(?: (?:string|substring|pattern|value|result))?:[ \t]*(.+?)[ \t]*$/m;
 const RECEIVED = /^[ \t]*Received(?: (?:string|value|result))?:[ \t]*(.+?)[ \t]*$/m;
+/** Playwright 1.5x+ says a missing element on its own line instead of in "Received:". */
+const NOT_FOUND = /^[ \t]*Error: element\(s\) not found[ \t]*$/m;
 
 function plain(raw: string): string {
     let v = raw.trim();
@@ -39,7 +41,7 @@ export function failureFacts(message: string | null | undefined, step?: Step): F
     if (!message) return undefined;
     const text = message.replace(ANSI, "");
     const e = EXPECTED.exec(text)?.[1];
-    const r = RECEIVED.exec(text)?.[1];
+    const r = RECEIVED.exec(text)?.[1] ?? (NOT_FOUND.test(text) ? "<element(s) not found>" : undefined);
     if (e === undefined && r === undefined) return undefined;
     let expected = e === undefined ? undefined : plain(e);
     let actual = r === undefined ? undefined : plain(r);
@@ -96,18 +98,40 @@ export function missingApiTokenReason(
     return credentials.signedIn ? SIGNED_IN_401_REASON : MISSING_API_TOKEN_REASON;
 }
 
-/** A run whose failure follows a request sent with the project's saved API token (auth "default") and answered 401: the token was refused. */
+type CallAnswer = { method?: string; path?: string; status: number };
+const callKey = (a: CallAnswer) => `${(a.method ?? "").toUpperCase()} ${(a.path ?? "").split(/[?#]/)[0]}`;
+
+/** The calls (method and path) a run's token-carrying requests (auth not "none") were answered 2xx: what the token was seen to serve. */
+export function tokenServedCalls(runs: ReadonlyArray<{ spec: { steps: Step[] }; run: { responses: CallAnswer[] } }>): Set<string> {
+    const served = new Set<string>();
+    for (const { spec, run } of runs) {
+        // A request sent several times at once (C8 `parallel`) records each copy's answer.
+        const auths = spec.steps.flatMap((s) => (s.action === "request" ? Array<string>(s.parallel ?? 1).fill(s.auth ?? "default") : []));
+        run.responses.forEach((a, i) => {
+            if (auths[i] !== undefined && auths[i] !== "none" && a.status >= 200 && a.status < 300) served.add(callKey(a));
+        });
+    }
+    return served;
+}
+
+/**
+ * A run whose failure follows a request sent with the project's saved API token (auth "default") and answered 401: the token was refused.
+ * A 403 counts only for a call the token was answered 2xx in this run (`served`): a session that ended, as Django REST Framework answers
+ * it. A call the token never had permission for stays its own result.
+ */
 export function apiTokenRefused(
     spec: { kind: string; steps: Step[] },
-    run: { status: string; steps: Array<{ index: number; status: string }>; responses: Array<{ status: number }> },
+    run: { status: string; steps: Array<{ index: number; status: string }>; responses: CallAnswer[] },
     credentials: { apiToken?: string; apiAuthHeader?: string },
+    served: ReadonlySet<string> = new Set(),
 ): boolean {
     if (spec.kind !== "api" || run.status === "passed" || !(credentials.apiToken || credentials.apiAuthHeader)) return false;
     const failed = run.steps.find((s) => s.status === "failed");
     if (!failed) return false;
     const requests = spec.steps.slice(0, failed.index + 1).filter((s): s is Extract<Step, { action: "request" }> => s.action === "request");
     const last = requests.at(-1);
-    return Boolean(last && last.auth !== "none" && run.responses[requests.length - 1]?.status === 401);
+    const answer = run.responses[requests.length - 1];
+    return Boolean(last && last.auth !== "none" && answer && (answer.status === 401 || (answer.status === 403 && served.has(callKey(answer)))));
 }
 
 /**
@@ -115,4 +139,4 @@ export function apiTokenRefused(
  * (a test signed it out, or it expired). `enders` are this run's tests that send a session-ending call.
  */
 export const apiTokenStoppedReason = (refused: number, enders: readonly string[]) =>
-    `The project's API token stopped being accepted during this run: ${refused} tests were refused with HTTP 401 after other tests had used it. ${enders.length ? `A test that signs out or revokes a credential may have ended it (${enders.slice(0, 5).join(", ")}). ` : ""}Save a fresh API token, then run these tests again.`;
+    `The project's API token stopped being accepted during this run: ${refused} tests were refused (HTTP 401, or 403 for calls it had been answered before) after other tests had used it. ${enders.length ? `A test that signs out or revokes a credential may have ended it (${enders.slice(0, 5).join(", ")}). ` : ""}Save a fresh API token, then run these tests again.`;

@@ -71,20 +71,27 @@ const READS = new Set(["GET", "HEAD", "OPTIONS"]);
  * order, so attempts 2 and 3 stopped at the "still shipped" precondition). A failed attempt after an earlier attempt that wrote to the
  * application (an accepted POST, PUT, PATCH or DELETE of its own) is that earlier attempt's side effect, not a reproduction, when the
  * writer passed (attempt 1 created "Widget", so attempts 2 and 3 got 409) or failed at a later step than it: it gets an `environment`
- * note saying so, which keeps it out of the count.
+ * note saying so, which keeps it out of the count. So does a passed attempt after a failed one that wrote: attempt 1 saved the profile and
+ * failed (a first-save bug), and attempts 2 and 3 passed on the profile it left.
  * shortcut: judged by the requests an attempt records (all of an API test's; only the failing step's of a page test), so a page test's
  * earlier writes go unseen; upgrade with the run's whole request list.
  */
 export function carriedOver(attempts: readonly Attempt[]): Attempt[] {
     const wrote = (b: Attempt) => b.requests.find((r) => r.own && !READS.has(r.method.toUpperCase()) && (r.status ?? 0) >= 200 && (r.status ?? 0) < 300);
     return attempts.map((a, i) => {
-        if (a.outcome !== "failed" || a.failedStep === undefined || a.environment) return a;
-        const by = attempts.slice(0, i).findIndex((b) => wrote(b) && (b.outcome === "passed" || (b.outcome === "failed" && b.failedStep !== undefined && a.failedStep! < b.failedStep)));
+        if (a.environment) return a;
+        const passed = a.outcome === "passed";
+        if (!passed && (a.outcome !== "failed" || a.failedStep === undefined)) return a;
+        const by = attempts
+            .slice(0, i)
+            .findIndex((b) => wrote(b) && (passed ? b.outcome === "failed" : b.outcome === "passed" || (b.outcome === "failed" && b.failedStep !== undefined && a.failedStep! < b.failedStep)));
         const w = attempts[by];
         if (!w) return a;
         const write = wrote(w)!;
+        const sent = `${CARRIED_OVER} (attempt ${by + 1} sent ${write.method} ${write.path}, answered ${write.status})`;
+        if (passed) return { ...a, environment: `${sent}, and attempt ${by + 1} failed. It does not count as a pass.` };
         const after = w.outcome === "passed" ? `attempt ${by + 1} passed` : `it stopped at step ${a.failedStep}, before the check attempt ${by + 1} failed at (step ${w.failedStep})`;
-        return { ...a, environment: `${CARRIED_OVER} (attempt ${by + 1} sent ${write.method} ${write.path}, answered ${write.status}), and ${after}. It does not count as a reproduction.` };
+        return { ...a, environment: `${sent}, and ${after}. It does not count as a reproduction.` };
     });
 }
 

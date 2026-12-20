@@ -4,6 +4,7 @@
  * everywhere (`outcomeCounts`): the tree's real pages. Requirement areas are counted apart, and addresses that failed to load are one
  * number, `notOpened`.
  */
+import { plural } from "../../lib/format.js";
 import { friendlyJobErrors } from "../../lib/labels.js";
 import { outcomeCounts, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/cases/outcome-types.js";
 
@@ -19,8 +20,6 @@ export interface TreeNode {
     level: number;
     children: TreeNode[];
 }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Nests the outcome's flat node list. A node goes under its `parent`; a node whose parent is not in the list, names itself, or sits on a

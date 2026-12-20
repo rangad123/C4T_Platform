@@ -178,8 +178,8 @@ function webAndApiFamilies(plan: StoredPlan, o: PlanOptions): PlanFamily[] {
     const hasPages = model.pages.length > 0;
     const lv = levelSettings(o);
 
-    const apiPlain = generateApiSpecs(apis, { allowMutating, maxPerEndpoint: 6, contractChecks: false }).specs.length;
-    const apiWithContract = generateApiSpecs(apis, { allowMutating, maxPerEndpoint: 6, contractChecks: true }).specs.length;
+    const apiPlain = generateApiSpecs(apis, { allowMutating, maxPerEndpoint: 6, contractChecks: false, signedIn: model.authentication.loggedIn }).specs.length;
+    const apiWithContract = generateApiSpecs(apis, { allowMutating, maxPerEndpoint: 6, contractChecks: true, signedIn: model.authentication.loggedIn }).specs.length;
     const workflows = generateApiWorkflowSpecs(apis, { allowMutating, maxWorkflows: lv.apiEndpoints }).specs.length;
     const apiAccess = (plan.apiAccess.length ? generateApiAccessSpecs(plan.apiAccess, { maxSpecs: 8, reach: plan.accessReach }).length : 0) + generateApiListSpecs(plan.apiLists ?? []).length;
     const webAccess = plan.accessReach.length > 1 ? generateAccessSpecs(plan.accessReach).length + generateSessionEndSpecs({ apis, reach: plan.accessReach }).length : 0;

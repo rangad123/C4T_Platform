@@ -133,7 +133,7 @@ export const running: Topic[] = [
             step("Copy it now. It is shown once."),
             step("Give it to the person who runs your build pipeline."),
         ],
-        goodToKnow: ["You can revoke a token at any time.", "A token allows one run per 30 seconds, and a busy project answers busy."],
+        goodToKnow: ["You can revoke a token at any time.", "A token allows one run per 30 seconds. A deploy while tests are running waits and starts after them."],
         open: { label: "Open After a deploy", to: { place: "runs", section: "deploys" } },
         words: ["deploy-token", "build-pipeline"],
         related: ["pipeline", "run-sequences", "schedules"],

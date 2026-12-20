@@ -46,10 +46,6 @@ function oldDatabase(file: string): void {
 }
 
 describe("migration 64", () => {
-    it("is known to this code", () => {
-        expect(knownSchemaVersion()).toBeGreaterThanOrEqual(64);
-    });
-
     it("keeps every model version and rule, with its decision, and adds the new columns empty", () => {
         const file = path.join(dir, "old.db");
         oldDatabase(file);

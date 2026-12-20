@@ -1,5 +1,5 @@
 /**
- * Round 51: one exploration on this runner (an `explore` task; docs/features/runners/explore-on-runner.md). Round 52: the same task also builds a test
+ * One exploration on this runner (an `explore` task; docs/features/runners/explore-on-runner.md). The same task also builds a test
  * from a description (mode "plain", runPlainAuthoring) or does an AI agent run (mode "agent", agent-mode.ts), with the same AI and saving, explores
  * a phone app on this computer's phone (mode "mobile") or runs a security assessment's steps (mode "assessment"). Runs inside the task's own process
  * (task-child.ts hands an `explore` message here), so a cancel kills it and everything it started, as for a run.
@@ -200,7 +200,7 @@ export async function runExplore(m: ChildExplore, io: { send(m: FromChild): Prom
                       : {}),
               }
             : undefined;
-        // Round 52: the job's kind picks the engine entry, as job-runner.ts does on a server worker.
+        // The job's kind picks the engine entry, as job-runner.ts does on a server worker.
         const mode = m.explore.mode ?? "generate";
         const none: GenerationSummary = { model: null, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
         // Preflight on this computer (preflight/requirements.ts EXECUTOR_REQUIREMENTS): the browser it will really launch and the addresses

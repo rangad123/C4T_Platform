@@ -26,7 +26,6 @@
 .nav-item[aria-current="page"] { background: var(--surface-raised); border-color: var(--border-default); color: var(--text-primary); }
 .nav-item[aria-current="page"] svg { color: var(--text-brand); }
 .nav-item .count { margin-left: auto; font-size: var(--type-caption-size); font-weight: var(--fw-medium); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.nav-project { padding: 6px 10px 2px; font-weight: var(--fw-semibold); font-size: 13px; }
 .sidebar-foot { margin-top: auto; padding: 8px 0 0; }
 .ai-chip { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); color: var(--text-secondary); font-size: var(--type-caption-size); background: var(--surface-raised); }
 .ai-chip:hover { text-decoration: none; background: var(--surface-muted); color: var(--text-primary); }
@@ -351,19 +350,13 @@ p.section { max-width: none; }
 .subtab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: var(--radius-full); border: 1px solid var(--border-default); background: var(--surface-canvas); color: var(--text-secondary); font-size: var(--type-body-sm-size); font-weight: var(--fw-medium); white-space: nowrap; transition: var(--transition-control); }
 .subtab:hover { border-color: var(--border-strong); color: var(--text-primary); background: var(--surface-hover); text-decoration: none; }
 .subtab[aria-current="page"] { background: var(--text-primary); color: var(--surface-canvas); border-color: var(--text-primary); }
-.ag-add > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 24px; cursor: pointer; list-style: none; }
-.ag-add > summary::-webkit-details-marker { display: none; }
-.ag-add > summary .chev { color: var(--text-muted); transition: rotate var(--duration-base) var(--ease-standard); }
-.ag-add[open] > summary .chev { rotate: 90deg; }
-.ag-add-body { padding: 8px 24px 24px; }
-.ag-add-body > section.card, .ag-add-body .card { box-shadow: none; }
 .choice-list { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .choice-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border-default); flex-wrap: wrap; }
 .choice-row:first-child { border-top: 0; }
 .choice-row > svg { flex: none; color: var(--text-muted); }
 .choice-text { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
 
-/* A planned place (components/Planned.tsx): a plain list, so it reads as a description, not as data. */
+/* A plain list that reads as a description, not as data (Profile). */
 .planned-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--text-secondary); }
 /* The side a Crowd4Test account is on (admin, customer, tester), beside the product name. */
 .brand-side { margin-left: 2px; padding: 2px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-full); font-family: var(--font-mono); font-size: var(--type-caption-size); font-weight: var(--fw-medium); letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); }
@@ -376,7 +369,6 @@ p.section { max-width: none; }
 /* A group of choices in a form (Create a project, Settings → General): a plain titled list, no browser box. */
 .choice-group { border: 0; margin: 0; padding: 0; min-width: 0; }
 .choice-group legend { padding: 0; margin-bottom: 4px; }
-.choice-text { display: grid; gap: 2px; }
 
 /* AI keys (features/aiconfig): a hairline between keys, and the assignment list scrolls inside itself */
 .ai-key-list { list-style: none; margin: 0; padding: 0; }

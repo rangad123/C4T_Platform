@@ -148,7 +148,7 @@ export function ProjectOverview({ id }: { id: string }) {
     // A restored project asks for the sign-in details a backup never holds: that needs a person, so it is said here, not only in Settings.
     const storage = useFetch<{ needsSecrets: Array<{ label: string }> }>(`/projects/${id}/storage`);
     const p = project.data;
-    // A project with the Agent Workspace (an agent project with its agents chosen, owner decision D2) lands on the Workspace instead.
+    // A project with the Agent Workspace (an agent project with its agents chosen) lands on the Workspace instead.
     const agents = useFetch<ProjectAgents>(`/projects/${id}/testing-agents`);
     useOnFinish(isActive(p?.latestJob?.status), () => void tests.reload());
     useDocumentTitle(p?.name ?? "Project");

@@ -1,5 +1,5 @@
 /**
- * The Linux download as one file (round 50): `ai-testing-runner.sh`, a short POSIX sh header with the kit as a gzip tar at its end. The
+ * The Linux download as one file: `ai-testing-runner.sh`, a short POSIX sh header with the kit as a gzip tar at its end. The
  * person runs `sh ai-testing-runner.sh`; the header unpacks the kit (`tail -c +N "$0" | tar xzf -`, which every Linux has: no unzip, no
  * extra package) into a private temporary folder (0700), moves the runner's files into its install folder (~/.local/share/ai-testing-runner,
  * or $XDG_DATA_HOME/ai-testing-runner), deletes the temporary folder and runs start-runner.sh from there, in the person's window.

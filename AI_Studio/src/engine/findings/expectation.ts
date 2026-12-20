@@ -132,10 +132,14 @@ export function writtenExpectation(spec: TestSpec, failedStep: number | undefine
     return (n ? spec.expectedResults[Number(n[1]) - 1] : undefined) ?? spec.expectedResults.join(" ");
 }
 
+/** Answer fields that hold an amount of money; a count, a stock or an id that happens to equal an amount is not one. */
+const AMOUNT_KEY = /total|subtotal|amount|sum|price|cost|due|balance|fee|tax|discount|shipping/i;
+
 /**
  * Whether the API answers a test captured while it was written hold the amount its failing check expects (in units or in cents):
- * "holds" means the page and the API disagree on it, "lacks" that the API does not support it. Undefined: not an amount check, or no
- * answer with numbers to compare.
+ * "holds" means the page and the API disagree on it, "lacks" that the API does not support it. Only amount fields of answers to the
+ * test's own steps count, and of a read (GET) not what its lists hold: a product list's price 20 does not hold a cart total of $20.00.
+ * Undefined: not an amount check, or no answer with amounts to compare.
  */
 export function apiOnAmount(steps: readonly Step[], source: string | undefined, calls: readonly CapturedCall[] | undefined): ApiAmount | undefined {
     const check = [...steps].reverse().find((s) => s.action === "assert" && s.source === source);
@@ -143,16 +147,18 @@ export function apiOnAmount(steps: readonly Step[], source: string | undefined, 
     const amounts = want ? [...want.matchAll(MONEY)].map((m) => amountOf(m[0])) : [];
     if (!amounts.length || !calls?.length) return undefined;
     const numbers = new Set<number>();
-    const walk = (v: unknown, depth = 0): void => {
+    const walk = (v: unknown, read: boolean, key = "", depth = 0): void => {
         if (depth > 20) return;
-        if (typeof v === "number" && Number.isFinite(v)) numbers.add(Math.abs(v));
-        else if (Array.isArray(v)) for (const x of v) walk(x, depth + 1);
-        else if (v && typeof v === "object") for (const x of Object.values(v)) walk(x, depth + 1);
+        if (typeof v === "number" && Number.isFinite(v)) {
+            if (AMOUNT_KEY.test(key)) numbers.add(Math.abs(v));
+        } else if (Array.isArray(v)) {
+            if (!read) for (const x of v) walk(x, read, key, depth + 1);
+        } else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, read, k, depth + 1);
     };
     for (const c of calls) {
-        if (c.status < 200 || c.status > 299) continue;
+        if (c.status < 200 || c.status > 299 || c.step === undefined) continue;
         try {
-            walk(JSON.parse(c.body));
+            walk(JSON.parse(c.body), c.method.toUpperCase() === "GET");
         } catch {
             /* not JSON, or cut */
         }
@@ -233,7 +239,8 @@ type OwnFaultAttempts = ReadonlyArray<{ outcome: string; failedStep?: number; er
  *    so no page can match it (paid L4 shop-1 WEB-026: "textbox \"Name\": Test User {{unique}}");
  *  - an exact-text check on an element it finds by a different text;
  *  - the page the test itself opened answered 404 at the failing step: the application has no such page, so the check never saw the page it
- *    was written for (paid L4 rbac-3 WEB-049: GET /people → 404, the People page is elsewhere); or, for a check that expects a refusal,
+ *    was written for (paid L4 rbac-3 WEB-049: GET /people → 404, the People page is elsewhere). Not for a test that has passed before
+ *    (`validated`): its page existed, so a 404 now is the application's regression; or, for a check that expects a refusal,
  *    the opened page answered 401/403 itself: the access was refused, so the failure is about the page's words, not about access;
  *  - the action the test is about (its title: delete, remove, archive) is done by none of its steps, so the checks after it never saw its
  *    result (paid L4 rbac-1 WEB-027, rbac-2 WEB-047, rbac-5 WEB-049: "delete a note" tests that never press Delete).
@@ -241,7 +248,7 @@ type OwnFaultAttempts = ReadonlyArray<{ outcome: string; failedStep?: number; er
  * payload echoed inside a JSON answer is data, not markup, the rule the API test writer keeps (api/test-specs.ts answersJson); tests
  * saved before it still carry the check (paid L4 shop-1 API-024, shop-3/shop-5 API-048: {"address":"<script>alert(1)</script>"}).
  */
-export function ownCheckFault(spec: TestSpec, attempts: OwnFaultAttempts): string | undefined {
+export function ownCheckFault(spec: TestSpec, attempts: OwnFaultAttempts, o: { validated?: boolean } = {}): string | undefined {
     const failed = attempts.filter((a) => a.outcome === "failed" && a.failedStep !== undefined);
     if (!failed.length) return undefined;
     if (spec.kind === "api") return echoedInJson(spec, failed);
@@ -256,7 +263,7 @@ export function ownCheckFault(spec: TestSpec, attempts: OwnFaultAttempts): strin
     const opened = new Set(spec.steps.flatMap((s) => (s.action === "navigate" ? [decoded(s.url).replace(ORIGIN, "").split(/[?#]/)[0]!] : [])));
     // A check that expects a refusal, on a page that answered a refusal itself: access was refused, only the page's words differ.
     const wantsRefusal = check?.action === "assert" && REFUSAL.test(`${check.description ?? ""} ${String(check.expected ?? "")} ${check.locator?.value ?? ""}`);
-    const missing = (a: (typeof failed)[number]) => a.requests.find((r) => r.own && r.method.toUpperCase() === "GET" && (r.status === 404 || (wantsRefusal && (r.status === 401 || r.status === 403))) && opened.has(r.path.split(/[?#]/)[0]!));
+    const missing = (a: (typeof failed)[number]) => a.requests.find((r) => r.own && r.method.toUpperCase() === "GET" && ((r.status === 404 && !o.validated) || (wantsRefusal && (r.status === 401 || r.status === 403))) && opened.has(r.path.split(/[?#]/)[0]!));
     const page = failed.every(missing) ? missing(failed[0]!) : undefined;
     if (page?.status === 404) return `The page the test opened, GET ${page.path}, answered 404 in every failed attempt: the application has no such page, so the check never saw the page it was written for. The test needs the application's own address for it.`;
     return page ? `The page the test opened, GET ${page.path}, answered ${page.status} in every failed attempt: the access was refused, as the check expects, so the failure is about how the page words the refusal, not about access. The test needs the application's own page and words for it.` : undefined;
