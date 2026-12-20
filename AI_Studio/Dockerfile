@@ -8,6 +8,8 @@ WORKDIR /app
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 COPY package.json package-lock.json ./
+# The localization engine (file: dependencies in package.json): it must be here before npm ci links it, and stays for the server and the runner kit.
+COPY vendor ./vendor
 # Dev dependencies are kept on purpose: tsx runs the TypeScript sources and Vite builds the UI.
 # Chromium and its system libraries come together, from the pinned Playwright's own installer (--with-deps runs apt as root, here at build
 # time only), into PLAYWRIGHT_BROWSERS_PATH above: the same folder and the same browser the platform and its agents launch at run time.
