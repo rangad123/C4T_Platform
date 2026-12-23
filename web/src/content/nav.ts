@@ -381,7 +381,7 @@ export const SOCIAL_PROFILES = [
   },
   {
     label: 'Instagram',
-    url: 'https://www.instagram.com/crowd4test/',
+    url: 'https://www.instagram.com/crowd_4_test/',
     icon: 'instagram',
   },
 ] as const satisfies readonly { label: string; url: string; icon: SocialIconName }[]
