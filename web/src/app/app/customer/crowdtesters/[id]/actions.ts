@@ -16,10 +16,9 @@ import { ApiError } from '@/lib/api/types'
  * one piece of work, never to a person in the abstract. Duplicates come back
  * as a 409 because one author rates one subject once per project.
  *
- * The delivery team has its own copy of this in the admin portal, gated on
- * `rating.write` — `assertWorkedTogether` admits admin-side authors who hold
- * that permission, so the difference between the two is where they redirect
- * back to, not what they are allowed to say.
+ * The delivery team has its own copy of this in the admin portal, open to
+ * every admin and sub-admin — `assertWorkedTogether` admits every admin-side
+ * author, so the difference between the two is where they redirect back to, not what they are allowed to say.
  */
 export async function rateTesterAction(formData: FormData): Promise<void> {
   await requireRole(['CUSTOMER'])

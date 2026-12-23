@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { actionFetch } from '@/lib/api/action-fetch'
-import { requirePermission } from '@/lib/auth/session'
+import { requirePermission, requireRole } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
 
@@ -132,7 +132,7 @@ export async function revealPaymentAccountAction(
  * Rate a tester on a project they worked on (§2.2 "Ratings & Reviews").
  *
  * The delivery team can leave ratings, not only moderate them. The API is the
- * enforcement point, as everywhere else here: it checks `rating.write`,
+ * enforcement point, as everywhere else here: it admits any admin-side author,
  * refuses a subject who was never on the named project, and refuses a second
  * rating from the same author on the same project. This action only shapes
  * the body and turns a refusal into a notice code the page owns the copy for.
@@ -144,7 +144,7 @@ export async function revealPaymentAccountAction(
  * redirect.
  */
 export async function rateTesterAction(formData: FormData): Promise<void> {
-  await requirePermission('rating.write')
+  await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const testerProfileId = formTrimmed(formData, 'testerProfileId')
   const subjectUserId = formTrimmed(formData, 'subjectUserId')
@@ -202,7 +202,7 @@ export async function rateTesterAction(formData: FormData): Promise<void> {
  * this only shapes the body and maps a refusal onto a notice code.
  */
 export async function awardBadgeAction(formData: FormData): Promise<void> {
-  await requirePermission('rating.write')
+  await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const testerProfileId = formTrimmed(formData, 'testerProfileId')
   const testerUserId = formTrimmed(formData, 'testerUserId')
