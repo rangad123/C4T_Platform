@@ -2,7 +2,6 @@ import { Role, AssignmentStatus } from '@prisma/client'
 import { prisma } from '../prisma.js'
 import { BadRequestError, ForbiddenError } from '../errors.js'
 import { isAdminSide } from '../../middleware/authorize.js'
-import { PERMISSIONS } from '../../config/permissions.js'
 
 /**
  * "You may only say something about work that actually happened."
@@ -40,18 +39,10 @@ export async function assertWorkedTogether(
    * and is the part that matters, is that the recognition has to describe
    * real work: the tester must actually have been on this project.
    *
-   * Gated on a permission rather than on the role, so a sub-admin can be
-   * given read-and-moderate without also being able to author. ADMIN passes
-   * everything, matching `requirePermission`, which cannot be used here —
-   * it is middleware that rejects customers and testers outright, and they
-   * post to these routes too.
+   * Every admin and sub-admin may rate: when a customer does not, the
+   * delivery team can.
    */
   if (isAdminSide(author)) {
-    const mayWrite =
-      author.role === Role.ADMIN || (author.permissions ?? []).includes(PERMISSIONS.RATING_WRITE)
-    if (!mayWrite) {
-      throw new ForbiddenError('You do not have permission to leave ratings')
-    }
     const wasAssigned = await prisma.projectAssignment.findFirst({
       where: { projectId, testerId: subjectUserId, status: { in: WORKED } },
       select: { id: true },

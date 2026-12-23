@@ -72,7 +72,6 @@ export const PERMISSIONS = {
   // Ratings — §2.2 Ratings & Reviews
   RATING_READ: 'rating.read',
   RATING_MODERATE: 'rating.moderate',
-  RATING_WRITE: 'rating.write',
 
   // Transactions — §2.2 Transactions
   TRANSACTION_READ: 'transaction.read',
@@ -262,12 +261,6 @@ export const PERMISSION_CATALOGUE: PermissionDefinition[] = [
     group: PERMISSION_GROUPS.RATINGS,
     label: 'Moderate ratings',
     description: 'Hide or restore a rating',
-  },
-  {
-    code: PERMISSIONS.RATING_WRITE,
-    group: PERMISSION_GROUPS.RATINGS,
-    label: 'Leave ratings',
-    description: 'Rate a tester on a project they worked on',
   },
 
   {
@@ -480,14 +473,6 @@ export const DEFAULT_SUBADMIN_PERMISSIONS: string[] = [
   PERMISSIONS.BUG_READ,
   PERMISSIONS.COMMUNICATION_READ,
   PERMISSIONS.RATING_READ,
-  /**
-   * A manager runs the project day to day, so recognising the crowd who
-   * worked it — a rating, and the badges that share this permission — is
-   * part of the job rather than something to escalate to a full admin. The
-   * write is still bounded by `assertWorkedTogether`: they can only speak
-   * about testers who genuinely worked the project.
-   */
-  PERMISSIONS.RATING_WRITE,
   PERMISSIONS.STATS_READ,
   // A sub-admin who cannot see incoming enquiries cannot do sales triage, which
   // is most of what the role is for.

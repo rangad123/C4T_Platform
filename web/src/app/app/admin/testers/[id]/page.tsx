@@ -596,7 +596,7 @@ export default async function TesterDetailPage({
   // Writing money is a separate grant from reading it — the payout shortcut
   // is hidden for anyone who could only look.
   const canWriteTransactions = hasPermission(viewer, 'transaction.write')
-  const canRate = hasPermission(viewer, 'rating.write')
+  const canRate = viewer.role === 'ADMIN' || viewer.role === 'SUB_ADMIN'
 
   /**
    * Each pair here backs exactly one section — fetching all five on every

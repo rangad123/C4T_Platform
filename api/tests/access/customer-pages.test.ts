@@ -18,17 +18,19 @@ let admin: Client
 let customerA: Client
 let customerB: Client
 let testerActive: Client
+let subAdminLimited: Client
 
 const ids = (body: { data: { id: string }[] }) => body.data.map((row) => row.id)
 
 beforeAll(async () => {
   await resetDatabase()
   world = await seedWorld()
-  ;[admin, customerA, customerB, testerActive] = await Promise.all([
+  ;[admin, customerA, customerB, testerActive, subAdminLimited] = await Promise.all([
     Client.signIn(world.admin.email),
     Client.signIn(world.customerA.email),
     Client.signIn(world.customerB.email),
     Client.signIn(world.testerActive.email),
+    Client.signIn(world.subAdminLimited.email),
   ])
 }, 60_000)
 
@@ -218,5 +220,27 @@ describe('POST /v1/ratings about a customer', () => {
       select: { link: true },
     })
     expect(note.link).toBe('/app/customer/ratings')
+  })
+})
+
+describe('POST /v1/ratings about a tester, from the delivery team', () => {
+  it('lets a sub-admin with read-only permissions rate a tester who worked the project', async () => {
+    const res = await subAdminLimited.post('/v1/ratings', {
+      subjectType: 'TESTER',
+      subjectUserId: world.testerActive.id,
+      projectId: world.projectA.id,
+      score: 4,
+    })
+    expect(res.status).toBe(201)
+  })
+
+  it('refuses a tester who was never on the project', async () => {
+    const res = await subAdminLimited.post('/v1/ratings', {
+      subjectType: 'TESTER',
+      subjectUserId: world.testerUnassigned.id,
+      projectId: world.projectA.id,
+      score: 4,
+    })
+    expect(res.status).toBe(400)
   })
 })

@@ -393,10 +393,19 @@ describe('users — nobody grants what they do not hold', () => {
   })
 
   it('refuses the default grant set when it goes beyond the granter', async () => {
-    const res = await subAdminLimited.post(`/v1/users/${world.testerUnassigned.id}/role`, {
-      role: 'SUB_ADMIN',
-    })
-    expect(res.status).toBe(403)
+    // The default set is all read-only, which this sub-admin holds in full, so
+    // take one of them away for the duration of the test.
+    const lead = await prisma.permission.findUniqueOrThrow({ where: { code: 'lead.read' } })
+    const key = { userId: world.subAdminLimited.id, permissionId: lead.id }
+    await prisma.userPermission.deleteMany({ where: key })
+    try {
+      const res = await subAdminLimited.post(`/v1/users/${world.testerUnassigned.id}/role`, {
+        role: 'SUB_ADMIN',
+      })
+      expect(res.status).toBe(403)
+    } finally {
+      await prisma.userPermission.create({ data: key })
+    }
   })
 
   it('lets an ADMIN grant anything', async () => {

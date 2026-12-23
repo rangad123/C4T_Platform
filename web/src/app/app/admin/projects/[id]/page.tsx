@@ -783,7 +783,7 @@ export default async function ProjectDetailPage({
     return rosterTerms.every((term) => haystack.includes(term))
   })
 
-  const canRate = hasPermission(user, 'rating.write')
+  const canRate = user.role === 'ADMIN' || user.role === 'SUB_ADMIN'
   const canReadTesters = hasPermission(user, 'tester.read')
 
   const ratingTarget =
