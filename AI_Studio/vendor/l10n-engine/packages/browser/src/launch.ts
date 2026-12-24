@@ -309,6 +309,10 @@ export async function launchSecureBrowser(input: SecureBrowserOptions): Promise<
       // browser, no new request), so the response is kept on its Frame.
       if (engine !== 'chromium') ctx.on('response', (r) => { try { if (r.request().isNavigationRequest()) (r.frame() as any)[Symbol.for('l10n.documentResponse')] = r; } catch {} });
       // First layer only (sees URLs, not IPs; not called for redirect hops). The proxy is the real boundary.
+      // E9: with resourceHosts 'any-public' the proxy no longer checks `scope`, so sub-frame documents are checked here too.
+      // shortcut: a redirect hop is not seen here, so an in-scope frame URL that 302s to a public host still loads that document
+      // (cross-origin frames are not entered by the checks; goto()/action() refuse such a main frame); intercept redirects if it matters.
+      const subFrames = opts.resourceHosts === 'any-public';
       await ctx.route('**/*', (route) => {
         const req = route.request();
         const u = new URL(req.url());
@@ -318,6 +322,7 @@ export async function launchSecureBrowser(input: SecureBrowserOptions): Promise<
           try { sub = !!req.frame().parentFrame(); } catch {} // a popup's first navigation has no frame yet: it is a main frame
           try {
             if (!sub) checkUrl(u.href, opts.allowedOrigins, scope);
+            else if (subFrames) checkUrl(u.href, undefined, scope);
           } catch {
             return route.abort('blockedbyclient');
           }

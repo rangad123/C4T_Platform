@@ -56,6 +56,8 @@ describe("the Localization report", () => {
         const labels = overflow.evidence.map((id) => r.evidence.find((e) => e.id === id)?.label);
         expect(labels).toEqual(["Screenshot of /de/ in de"]);
         expect(r.evidence.find((e) => e.id === overflow.evidence[0])?.artifactId).toBe(s.shot);
+        // The overflow (confidence 0.4, under the engine's 0.5 line) is one to consider; the missing lang attribute is a problem.
+        expect(r.findings.map((f) => Boolean(f.toConsider))).toEqual([false, true]);
         // A finding with no picture rests on its run's own record.
         expect(r.evidence.find((e) => e.id === r.findings[0]!.evidence[0])?.kind).toBe("run");
     });
@@ -77,10 +79,12 @@ describe("the Localization report", () => {
         two.findings = [two.findings[0], { ...two.findings[0], fingerprint: "d0000000000000000000000000000001", page: "http://127.0.0.1:4100/de/" }];
         const { pid, runs } = await seedL10nReports(platform, "No lang on two pages", [two]);
         const r = await report(runs[0]!, pid);
-        expect(r.findings.map((f) => f.affected)).toEqual([["/de/about", "de", "html"], ["/de/", "de", "html"]]);
+        // The same problem on two pages is one finding with both pages.
+        expect(r.findings.map((f) => f.affected)).toEqual([["/de/about", "/de/", "de", "html"]]);
+        expect(r.findings[0]!.claims.map((c) => c.text)).toContain("Seen on 2 pages: /de/about and /de/.");
         expect(r.findings[0]!.severityBasis).toBe("Set by the localization check Page language");
         expect(r.recommendations.map((c) => c.text)).toEqual(["Set <html lang> to the BCP 47 tag of the locale actually rendered (for “The <html> element has no lang attribute.”)."]);
-        expect(r.recommendations[0]!.findingIds).toHaveLength(2);
+        expect(r.recommendations[0]!.findingIds).toHaveLength(1);
     });
 
     it("a scan that checked pages but not all of them says what it checked, and only the languages it really checked", async () => {
@@ -108,6 +112,30 @@ describe("the Localization report", () => {
         const { pid, runs } = await seedL10nReports(platform, "Only en opened", [one]);
         const r = await report(runs[0]!, pid);
         expect(r.limitations.map((c) => c.text)).toContain("Only one locale was checked, so nothing was compared between languages.");
+    });
+
+    it("a run whose findings the checks are all less than half sure of found no problem: they are to consider", async () => {
+        const unsure = JSON.parse(JSON.stringify(L10N_FIXTURE));
+        unsure.findings = [unsure.findings[1]];
+        const { pid, runs } = await seedL10nReports(platform, "Only unsure findings", [unsure]);
+        const r = await report(runs[0]!, pid);
+        expect(r.summary.verdict).toBe("no-problems-found");
+        expect(r.summary.headline).toMatch(/^1 Minor issue to consider; start with “The text of nav a.cta/);
+    });
+
+    it("an older run's note no longer makes the report incomplete once a newer run checked everything", async () => {
+        const stopped = JSON.parse(JSON.stringify(L10N_FIXTURE));
+        stopped.verdict.exitCode = 2;
+        stopped.scan.errors = ["http://127.0.0.1:4100/de/about: HTTP 500"];
+        const clean = JSON.parse(JSON.stringify(L10N_FIXTURE));
+        clean.findings = [];
+        const { pid, runs } = await seedL10nReports(platform, "Stopped, then clean", [stopped, clean]);
+        const all = await app.inject({ method: "GET", url: `/api/projects/${pid}/workspace/localization/report?format=json`, headers: { "x-api-key": KEY } });
+        const r = JSON.parse(all.body) as AgentReport;
+        expect(r.summary.verdict).toBe("no-problems-found");
+        expect(r.limitations.map((c) => c.text).join("\n")).not.toContain("could not check everything");
+        // The stopped run's own report still says it.
+        expect((await report(runs[0]!, pid)).limitations.map((c) => c.text).join("\n")).toContain("could not check everything");
     });
 
     it("a run with no report, an unreadable one or a stopped scan is never a clean result", async () => {

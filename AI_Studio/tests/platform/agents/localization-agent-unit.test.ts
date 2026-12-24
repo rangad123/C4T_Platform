@@ -90,7 +90,7 @@ describe("the engine configuration built from a job", () => {
     it("carries the job's address, its host as the whole scope, and none of the engine's risky options", async () => {
         delete process.env.BLOCK_PRIVATE_TARGETS;
         const c = await localizationConfig("https://shop.example.test/en/?x=1", ["/", "/pricing"], { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" });
-        expect(c).toEqual({ url: "https://shop.example.test/en/?x=1", scope: ["shop.example.test"], allowPrivate: [], locales: ["en", "de"], baselineLocale: "en", localeStrategy: { kind: "path" }, pages: ["/", "/pricing"], explore: false, dataChangingAllowed: false });
+        expect(c).toEqual({ url: "https://shop.example.test/en/?x=1", scope: ["shop.example.test"], allowPrivate: [], resourceHosts: "any-public", locales: ["en", "de"], baselineLocale: "en", localeStrategy: { kind: "path" }, pages: ["/", "/pricing"], explore: false, dataChangingAllowed: false });
         for (const k of ["pseudo", "resources", "aiReview", "auth", "browsers", "canonicalOrigin"]) expect(c).not.toHaveProperty(k);
         expect((await localizationConfig("https://shop.example.test/", [], { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "query" })).localeStrategy).toEqual({ kind: "query", param: "lang" });
         expect((await localizationConfig("https://shop.example.test/", [], { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "cookie" })).localeStrategy).toEqual({ kind: "cookie", name: "lang" });
@@ -150,6 +150,14 @@ describe("what the engine is given (l10n lane engine)", () => {
         expect(c.allowPrivate).toEqual(["127.0.0.1:4555"]);
         expect(() => resolveConfig(c)).not.toThrow();
         expect((await localizationConfig("http://shop.example.test/", ["/"], PATH, "http://shop.example.test/api")).scope).toEqual(["shop.example.test"]);
+    });
+
+    it("engine-6: files may load from any public host while pages stay on the scope, and the engine accepts that", async () => {
+        const c = await localizationConfig("https://shop.example.test/en/", ["/"], PATH);
+        expect(c.resourceHosts).toBe("any-public");
+        const resolved = resolveConfig(c);
+        expect(resolved.resourceHosts).toBe("any-public");
+        expect(resolved.scope).toEqual(["shop.example.test"]);
     });
 });
 

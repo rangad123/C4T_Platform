@@ -17,11 +17,12 @@ import type { JobOptions, Repo } from "../repo.js";
 import type { Row } from "../db/db.js";
 import type { Sql } from "../db/sql.js";
 import { HttpError } from "../http/http-error.js";
+import { ruleBasedRun } from "./rule-based.js";
 import { projectSetupOf, type ProjectPlatform } from "../projects/setup.js";
 import { z } from "zod";
 import { RESPONSIVE_VIEWPORT_IDS, SIZE_VARIANT_IDS } from "../../engine/validation/variants.js";
 import { effectiveLimits, LEVELS, type ExploreLevel } from "../../engine/levels.js";
-import { LocalizationSettingsSchema, type LocalizationSettings } from "../../engine/localization/settings.js";
+import { checkLocalizationSettings, LocalizationSettingsSchema, type LocalizationSettings } from "../../engine/localization/settings.js";
 
 export const TESTING_AGENTS_MIGRATION = `
 CREATE TABLE project_testing_agents (
@@ -314,32 +315,39 @@ const AgentSettingsSchema = z
     .strict();
 
 /**
- * The saved defaults an agent has: only the options its run uses. Every agent explores (level) with the AI (model); an `allows` switch is
- * a default only where it costs nothing extra to repeat (sizes, screen review). The load check stays a choice per run: it sends real load.
+ * The saved defaults an agent has: only the options its run uses. Every agent explores (level); the AI model only where its run asks the
+ * AI something on these platforms (usesAiModel). An `allows` switch is a default only where it costs nothing extra to repeat (sizes,
+ * screen review). The load check stays a choice per run: it sends real load. `platforms`: the project's; none given, the agent's own.
  */
-export function agentSettingKeys(id: AgentId): AgentSettingKey[] {
+export function agentSettingKeys(id: AgentId, platforms?: readonly ProjectPlatform[]): AgentSettingKey[] {
     const a = agentById(id);
     if (!a?.available) return [];
-    return ["level", "model", ...(a.allows.includes("variants") ? (["variants"] as const) : []), ...(a.allows.includes("visionChecks") ? (["visionChecks"] as const) : []), ...(a.turnsOn.includes("localizationChecks") ? (["localizationSettings"] as const) : [])];
+    return ["level", ...(usesAiModel(a, platforms ?? a.platforms) ? (["model"] as const) : []), ...(a.allows.includes("variants") ? (["variants"] as const) : []), ...(a.allows.includes("visionChecks") ? (["visionChecks"] as const) : []), ...(a.turnsOn.includes("localizationChecks") ? (["localizationSettings"] as const) : [])];
 }
+/**
+ * A rule-based agent's web run asks the AI nothing (rule-based.ts, orchestrator.ts aiReadingOptional), so a model is no setting of it
+ * unless it can explore a phone app on these platforms. The UX agent keeps it for its screen review (ruleBasedRun with the review on).
+ */
+const usesAiModel = (a: TestingAgent, platforms: readonly ProjectPlatform[]) => !ruleBasedRun(a.id, true) || a.platforms.some((p) => p !== "web" && platforms.includes(p));
 export const noSuchAgentSetting = (a: TestingAgent, key: string) => `The ${a.name} has no setting "${key.slice(0, 40)}".`;
 
 /** A PUT body checked for this agent (400 in words for anything else). */
-export function parseAgentSettings(id: AgentId, raw: unknown): AgentSettings {
+export function parseAgentSettings(id: AgentId, raw: unknown, platforms?: readonly ProjectPlatform[]): AgentSettings {
     const r = AgentSettingsSchema.safeParse(raw ?? {});
     if (!r.success) throw new HttpError(400, r.error.issues[0]?.message ?? "Invalid request");
-    const extra = Object.keys(r.data).find((k) => !agentSettingKeys(id).includes(k as AgentSettingKey));
+    const extra = Object.keys(r.data).find((k) => !agentSettingKeys(id, platforms).includes(k as AgentSettingKey));
     if (extra) throw new HttpError(400, noSuchAgentSetting(agentById(id)!, extra));
     return r.data;
 }
 
 /**
  * A run of this agent with its saved defaults filled in where the request said nothing: the level (with its limits, so the earlier
- * application's numbers do not hold it back), the sizes, the screen review and the model.
+ * application's numbers do not hold it back), the sizes, the screen review and the model. Saved languages win over `options` like the
+ * level: a schedule's options are the latest application's config, which holds the languages of the last run (server.ts).
  */
 export function withAgentSettings(d: AgentSettings, options: JobOptions, asked: AskedSwitches): { options: JobOptions; asked: AskedSwitches } {
     return {
-        options: { ...options, ...(d.level ? { level: d.level, ...effectiveLimits({ level: d.level }) } : {}), ...(d.model ? { aiModel: d.model } : {}), ...(d.localizationSettings && !options.localizationSettings ? { localizationSettings: d.localizationSettings } : {}) },
+        options: { ...options, ...(d.level ? { level: d.level, ...effectiveLimits({ level: d.level }) } : {}), ...(d.model ? { aiModel: d.model } : {}), ...(d.localizationSettings ? { localizationSettings: d.localizationSettings } : {}) },
         asked: { ...(d.variants ? { variants: d.variants } : {}), ...(d.visionChecks !== undefined ? { visionChecks: d.visionChecks } : {}), ...asked },
     };
 }
@@ -370,7 +378,8 @@ export class TestingAgentStore {
         return rows.length ? ordered(rows.map((r) => String(r.agent_id))) : undefined;
     }
 
-    /** One agent's saved defaults ({} when none); a key the agent no longer has is left out. */
+    /** One agent's saved defaults ({} when none); a key the agent no longer has, or has not on this project's platforms (a model of a
+     *  rule-based agent on a web project), is left out, so the Settings answer, run start, preflight and schedules read the same. */
     async settingsOf(projectId: string, agentId: AgentId): Promise<AgentSettings> {
         const r = await this.sql.get<{ settings_json: string }>("SELECT settings_json FROM project_agent_settings WHERE project_id = ? AND agent_id = ?", projectId, agentId);
         if (!r) return {};
@@ -382,7 +391,7 @@ export class TestingAgentStore {
         }
         const ok = AgentSettingsSchema.safeParse(parsed);
         if (!ok.success) return {};
-        const keys = agentSettingKeys(agentId);
+        const keys = agentSettingKeys(agentId, projectSetupOf(this.repo.getProject(projectId) ?? {}).platforms);
         // The earlier default (phone and tablet, all there was then) is no choice of the person's: it reads as today's, every size (sheet 35.9).
         const old = ok.data.variants?.length === 2 && ok.data.variants.includes("phone-375") && ok.data.variants.includes("tablet-768");
         return Object.fromEntries(Object.entries(ok.data).filter(([k]) => keys.includes(k as AgentSettingKey) && !(k === "variants" && old))) as AgentSettings;
@@ -580,5 +589,15 @@ export async function savedAgentRun(store: TestingAgentStore, row: Row, agentId:
     const id = (await runAgentOf(store, row, agentId ?? undefined))!;
     // The agent's own saved defaults (its Settings tab) fill what the schedule or step leaves out.
     const d = withAgentSettings(await store.settingsOf(String(row.id), id), options, asked);
-    return agentRunOptions(id, d.options, d.asked);
+    const run = agentRunOptions(id, d.options, d.asked);
+    // The Localization agent compares the languages saved for it: none (or unusable ones) is refused here, before the run crawls the
+    // site only to fail at its last stage. The Run form's start says the same (server.ts, 422).
+    if (run.localizationChecks === true) {
+        const l10n = checkLocalizationSettings(run.localizationSettings);
+        if (!l10n.ok) throw new HttpError(422, run.localizationSettings ? `${l10n.problem} ${CHANGE_SAVED_LANGUAGES}` : NO_SAVED_LANGUAGES);
+        run.localizationSettings = l10n.settings;
+    }
+    return run;
 }
+export const NO_SAVED_LANGUAGES = "The Localization Testing Agent has no languages saved, so it was not started. Save them on its Settings tab.";
+const CHANGE_SAVED_LANGUAGES = "Change the languages on the Localization Testing Agent's Settings tab.";

@@ -237,11 +237,12 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await at375("setup-375.png");
     });
 
-    it("Settings: its own defaults (level, model, sizes, no screen review); saved sizes prefill the run form, which can still change them", async () => {
+    it("Settings: its own defaults (level, sizes, no AI model, no screen review); saved sizes prefill the run form, which can still change them", async () => {
         await visit(routes.projectAgent(pid, "responsive-ui", "settings"));
         const d = page.getByTestId("agent-defaults");
         await pwExpect(d.getByTestId("explore-level")).toBeVisible();
-        await pwExpect(d.getByTestId("agent-model")).toBeVisible();
+        // A rule-based web agent asks the AI nothing (owner decision L2): no AI model to choose.
+        await pwExpect(d.getByTestId("agent-model")).toHaveCount(0);
         await pwExpect(d.getByTestId("screen-review")).toHaveCount(0);
         await pwExpect(page.getByTestId("agent-schedules-link").getByRole("link", { name: "Schedules" })).toHaveAttribute("href", routes.agentSchedules(pid, "responsive-ui"));
         await axe("responsive settings");

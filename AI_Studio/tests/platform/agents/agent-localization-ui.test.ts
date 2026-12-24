@@ -106,8 +106,9 @@ describe("the Localization Testing Agent's page", () => {
         await pwExpect(row("/about").getByTestId("cell-en")).toContainText("Checked");
         await pwExpect(row("/about").getByTestId("cell-de")).toContainText("To review (1)");
         await pwExpect(row("/about").getByTestId("cell-fr")).toContainText("Not checked");
-        await pwExpect(page.getByTestId("l10n-outcome")).toContainText("This run saved no localization report");
-        await pwExpect(page.getByTestId("l10n-outcome")).toContainText("could not be read");
+        // Only the latest run's notes (the stopped scan's); the older runs' say nothing about what is shown now.
+        await pwExpect(page.getByTestId("l10n-outcome")).toContainText("The scan could not check everything it was asked to.");
+        await pwExpect(page.getByTestId("l10n-outcome")).not.toContainText("This run saved no localization report");
         await pwExpect(page.getByTestId("l10n-outcome")).toContainText("Everything listed is for a person to review; none of it is a failed test.");
         await overflow.locator("img").scrollIntoViewIfNeeded();
         await pwExpect.poll(() => overflow.locator("img").evaluate((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0)).toBe(true);

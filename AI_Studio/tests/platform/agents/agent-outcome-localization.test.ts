@@ -177,6 +177,30 @@ describe("what a run could not check is said, never shown as a finding or as not
     });
 });
 
+describe("the same problem on many pages, and the latest run's notes (owner decisions L3, L4)", () => {
+    it("the same check on the same element with the same words in one language is one row with every page", async () => {
+        const o = await oneRun("No lang on two pages", (r) => {
+            r.findings = [r.findings[0], { ...r.findings[0], fingerprint: "e0000000000000000000000000000001", page: "http://127.0.0.1:4100/de/" }, r.findings[1]];
+        });
+        expect(o.findings.map((f) => f.title)).toEqual(["The <html> element has no lang attribute.", "The text of nav a.cta is wider than its box in de."]);
+        expect(o.findings[0]!.where).toEqual([{ page: "/de/about", route: "/about" }, { page: "/de/", route: "/" }]);
+        expect(o.findings[1]!.where).toEqual([{ page: "/de/", route: "/" }]);
+        // The grid still counts each page's own finding.
+        const cells = Object.fromEntries(o.pages.map((p) => [p.page, p.cells.de]));
+        expect(cells).toEqual({ "/": { status: "to-review", findings: 2 }, "/about": { status: "to-review", findings: 1 } });
+        expect(module.headline(o)).toBe("2 findings to review, 2 pages in 2 languages");
+    });
+
+    it("notes are the latest run's only: an older run's problems are not said once a newer run ran", async () => {
+        const stopped = clone();
+        stopped.verdict.exitCode = 2;
+        stopped.scan.errors = ["http://127.0.0.1:4100/de/about: HTTP 500"];
+        const { pid, runs } = await seedL10nReports(platform, "Stopped, then complete", [stopped, clone()]);
+        expect((await outcomeOf(undefined, pid)).notes).toEqual([]);
+        expect((await outcomeOf(runs[0], pid)).notes.map((n) => n.text)).toEqual(["The scan could not check everything it was asked to. What went wrong: http://127.0.0.1:4100/de/about: HTTP 500."]);
+    });
+});
+
 describe("reading the report's own words", () => {
     it("a page address is its path and query; a scope is detector, language, page and an optional viewport", () => {
         expect(pageName("http://127.0.0.1:4100/de/about?x=1#top")).toBe("/de/about?x=1");
