@@ -20,7 +20,9 @@ export function streamingReason(ep: Pick<ApiEndpointModel, "spec">): string | un
 
 /** The happy path's status check: `statusClass` 2xx (or the observed class), or the documented status when the call lists no success. */
 export function happyStatus(ep: Pick<ApiEndpointModel, "spec" | "source" | "statuses">): { check: "status" | "statusClass"; expected: string | number } {
-    if (ep.source === "network") return { check: "statusClass", expected: `${String(ep.statuses[0] ?? 200).charAt(0)}xx` };
+    // A call seen succeeding expects success, whatever came first: an app asks GET /api/me on its sign-in page too, and is answered 401
+    // there. A 304 is the browser's cache revalidating a success.
+    if (ep.source === "network") return { check: "statusClass", expected: ep.statuses.some((s) => (s >= 200 && s < 300) || s === 304) ? "2xx" : `${String(ep.statuses[0] ?? 200).charAt(0)}xx` };
     const listed = (ep.spec?.responses ?? []).map((r) => Number(r.status)).filter((n) => Number.isInteger(n) && n >= 100).sort((a, b) => a - b);
     if (!listed.length || listed.some((n) => n >= 200 && n < 300)) return { check: "statusClass", expected: "2xx" };
     if (listed.length === 1) return { check: "status", expected: listed[0]! };

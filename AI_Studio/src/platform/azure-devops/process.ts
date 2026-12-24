@@ -22,7 +22,7 @@ import { createAdoClient } from "./client.js";
 import { BUG_FIELDS, toBugInput } from "./mapping.js";
 import { AdoStore, type AdoConnection, type AdoItemResult } from "./store.js";
 import { AdoError, type AdoApi, type AdoTarget, type AdoTriageStatus, type AdoWorkItem } from "./types.js";
-import { commentReference, missingInformation, planUpdate, statusOps } from "./writeback.js";
+import { commentReference, fieldSets, missingInformation, planUpdate, statusOps, type FieldSet, type PlanInput } from "./writeback.js";
 
 /** The row is no longer this worker's (its lease ran out and another worker took it, or it was reset): stop without writing. */
 export class AdoLeaseLost extends Error {
@@ -186,9 +186,16 @@ export async function triageWorkItem(deps: AdoDeps, connection: AdoConnection, w
     const candidates = new Map(others.map((o) => [o.id, { id: o.number, title: o.title }]));
     // The revision the AI read: on a newer one, a Severity or Priority a person changed meanwhile is theirs (writeback.fieldSets).
     const analysed = item;
-    const plan = (wi: AdoWorkItem, r: BugRewrite | null) =>
-        planUpdate({ item: wi, analysis, rewrite: r, candidates, api, statusField: connection.statusField, model: llm.modelName, setFields: connection.aiSetsFields, analysedItem: analysed });
-    let p = plan(item, rewrite);
+    let aiSet: FieldSet[] = lease.saved?.aiSet ?? [];
+    // Kept before each write: when it lands but its answer is lost (a retry, or a 412 from our own write), the comment still says which
+    // field the AI set and from what, though the field already holds the AI's value.
+    const plan = async (wi: AdoWorkItem, r: BugRewrite | null) => {
+        const input: PlanInput = { item: wi, analysis, rewrite: r, candidates, api, statusField: connection.statusField, model: llm.modelName, setFields: connection.aiSetsFields, analysedItem: analysed, aiSet };
+        aiSet = fieldSets(input);
+        if (aiSet.length) await lease.save({ ...lease.saved, aiSet });
+        return planUpdate(input);
+    };
+    let p = await plan(item, rewrite);
     await lease.renew();
     try {
         item = await api.updateWorkItem(item.id, item.rev, p.ops);
@@ -198,7 +205,7 @@ export async function triageWorkItem(deps: AdoDeps, connection: AdoConnection, w
         if (!isConflict(e)) throw e;
         const fresh = await api.getWorkItem(item.id);
         if (!isBug(fresh)) return { ignored: "gone or not a Bug" };
-        p = plan(fresh, null);
+        p = await plan(fresh, null);
         await lease.renew();
         item = await api.updateWorkItem(fresh.id, fresh.rev, p.ops);
     }

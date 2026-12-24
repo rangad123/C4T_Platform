@@ -218,3 +218,51 @@ describe("two workers give up the same lost job", () => {
         expect(repo.getJob(job.id)).toMatchObject({ status: "FAILED" });
     });
 });
+
+describe("a job stopped before its worker was lost (reliability r6)", () => {
+    it("ends as cancelled when it is reclaimed, and is not put back in the queue", async () => {
+        const job = await newJob();
+        // The worker died; the person pressed Stop meanwhile, which only marks a running job (repo.ts requestCancel).
+        platform.db.run("UPDATE generation_jobs SET status = 'GENERATING', attempts = 1, lease_owner = 'w-lost', lease_until = 1 WHERE id = ?", job.id);
+        platform.repo.requestCancel(job.id);
+        const ended: string[] = [];
+        const hook = platform.repo.onJobEnded;
+        platform.repo.onJobEnded = (id) => void ended.push(id);
+        try {
+            platform.repo.reclaimStaleJobs();
+        } finally {
+            platform.repo.onJobEnded = hook;
+        }
+        expect(platform.repo.getJob(job.id)).toMatchObject({ status: "FAILED", error: "Cancelled" });
+        expect(ended).toContain(job.id);
+    });
+});
+
+describe("two workers find the same lost job (reliability r6)", () => {
+    it("the one that comes second leaves alone the attempt the other has already started again", async () => {
+        const job = await newJob();
+        platform.db.run("UPDATE generation_jobs SET status = 'GENERATING', attempts = 1, lease_owner = 'w-lost', lease_until = 1 WHERE id = ?", job.id);
+        const repo = platform.repo;
+        const before = repo.beforeRequeue;
+        let inner = false;
+        let made = "";
+        // Between this worker's read and its write, the other worker re-queues the job, claims it and its new attempt saves a test.
+        repo.beforeRequeue = () => {
+            if (inner) return;
+            inner = true;
+            repo.reclaimStaleJobs();
+            platform.db.run("UPDATE generation_jobs SET status = 'FAILED' WHERE status = 'QUEUED' AND id <> ?", job.id);
+            expect(repo.claimNextJob(60_000, "w-other")?.id).toBe(job.id);
+            const suiteId = repo.getOrCreateSuite(job.projectId, "Web", "web");
+            made = repo.insertTest({ projectId: job.projectId, suiteId, jobId: job.id, spec: { testId: "WEB-001", title: "Home", kind: "web", type: "ui", priority: "high", steps: [] } as never, framework: "playwright" as never, validationStatus: "PENDING" });
+        };
+        try {
+            repo.reclaimStaleJobs();
+        } finally {
+            repo.beforeRequeue = before;
+        }
+        expect(repo.getJob(job.id)?.status).toBe("DISCOVERING");
+        expect(repo.ownsJob(job.id, "w-other")).toBe(true);
+        expect(repo.getTest(made)).toBeDefined();
+    });
+});

@@ -17,6 +17,18 @@ describe("framing protection values", () => {
         }
     });
 
+    it("judges frame-ancestors when it is there, as browsers then ignore X-Frame-Options, and counts a bare scheme as every site", async () => {
+        for (const h of [
+            { "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; frame-ancestors *" } as Record<string, string>,
+            { "x-frame-options": "SAMEORIGIN", "content-security-policy": "frame-ancestors https:" },
+            { "content-security-policy": "frame-ancestors 'self' http: https:" },
+        ]) {
+            expect(await frame(h), JSON.stringify(h)).toContain("Other sites can show this page in a frame");
+        }
+        // a named list protects even next to an X-Frame-Options value browsers do not know
+        expect(await frame({ "x-frame-options": "ALLOWALL", "content-security-policy": "frame-ancestors 'self'" })).toBeUndefined();
+    });
+
     it("passes on DENY, SAMEORIGIN (any case, repeated) and a frame-ancestors list of named sites", async () => {
         for (const h of [{ "x-frame-options": "DENY" } as Record<string, string>, { "x-frame-options": "sameorigin" }, { "x-frame-options": "SAMEORIGIN, SAMEORIGIN" }, { "content-security-policy": "default-src 'self'; frame-ancestors 'none'" }, { "content-security-policy": "frame-ancestors 'self' https://partner.test" }]) {
             expect(await frame(h), JSON.stringify(h)).toBeUndefined();

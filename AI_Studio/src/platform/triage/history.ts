@@ -9,7 +9,7 @@ import type { MemberHistory } from "./analyse.js";
 import { extractErrorSignature, parseEnvironment } from "./extract.js";
 import { CONTEXT_MAX, HOT_AREA_MIN, REPEAT_ENV_MIN, SAME_EVENT_MS, SIMILAR_MAX, WINDOW_DAYS } from "./history-constants.js";
 import { BARE_STATUS } from "./score.js";
-import { norm, type HistorySignal } from "./store.js";
+import { norm, writtenByRun, type HistorySignal } from "./store.js";
 import { bugRef, type BugStatus, type Category } from "./types.js";
 
 const SETTLED: readonly BugStatus[] = ["verified", "closed"];
@@ -42,7 +42,7 @@ export async function memberHistory(sql: Sql, projectId: string): Promise<Member
     return rows.map((r) => ({ assigneeId: r.assignee_id, category: r.category, status: r.status }));
 }
 
-type Other = { id: string; number: number; area: string | null; environment: string | null; created_at: string; status: BugStatus; root_cause: string | null; title: string; description: string | null; steps: string | null; actual: string | null };
+type Other = { id: string; number: number; area: string | null; environment: string | null; created_at: string; status: BugStatus; root_cause: string | null; profile_json: string | null; title: string; description: string | null; steps: string | null; actual: string | null };
 const refsOf = (bugs: Other[]) => bugs.slice(0, CONTEXT_MAX).map((b) => ({ id: b.id, ref: bugRef(b.number) }));
 
 /** The history signals of one bug, all within its project. */
@@ -54,7 +54,7 @@ export async function historySignals(sql: Sql, projectId: string, bug: Row, now 
     if (reopened) signals.push({ kind: "reopened", text: `Reopened ${times(reopened)} after it was thought fixed.`, refs: [] });
 
     const all = await sql.all<Other>(
-        "SELECT id, number, area, environment, created_at, status, root_cause, title, description, steps, actual FROM triage_bugs WHERE project_id = ? AND id <> ? AND status <> 'duplicate' ORDER BY number DESC",
+        "SELECT id, number, area, environment, created_at, status, root_cause, profile_json, title, description, steps, actual FROM triage_bugs WHERE project_id = ? AND id <> ? AND status <> 'duplicate' ORDER BY number DESC",
         projectId,
         bugId,
     );
@@ -100,10 +100,15 @@ export async function historySignals(sql: Sql, projectId: string, bug: Row, now 
     const found = extractErrorSignature(bug.actual as string | null, bug.description as string | null, bug.steps as string | null, bug.title as string);
     // A bare HTTP status ("http 500") is shared by unrelated causes, so it is not the same error.
     const signature = found && !BARE_STATUS.test(found) ? found : null;
+    // A root cause the run wrote and no person accepted is the AI's guess, not that bug's cause (as run.ts keeps it from the AI's context).
+    const accepted = new Set(
+        (await sql.all<{ bug_id: string }>("SELECT bug_id FROM triage_decisions WHERE project_id = ? AND action = 'ACCEPT_RECOMMENDATION' AND from_value = 'root_cause'", projectId)).map((r) => r.bug_id),
+    );
+    const guessed = (b: Other) => writtenByRun(b, accepted.has(b.id) ? [{ action: "ACCEPT_RECOMMENDATION", from_value: "root_cause" }] : []).rootCause;
     let similar = 0;
     for (const b of all) {
         if (similar >= SIMILAR_MAX) break;
-        if (!b.root_cause?.trim()) continue;
+        if (!b.root_cause?.trim() || guessed(b)) continue;
         const sameError = signature !== null && norm(extractErrorSignature(b.actual, b.description, b.steps, b.title)) === norm(signature);
         if (!sameError && !(area && norm(b.area) === area)) continue;
         similar++;

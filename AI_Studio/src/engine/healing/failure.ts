@@ -29,6 +29,9 @@ export function elementWasMissing(error: string | undefined): boolean {
     if (!error) return false;
     if (/strict mode violation/i.test(error)) return false;
     if (/element\(s\) not found/i.test(error)) return true;
+    // A step acting on a field by its label (web/label-fallback.ts): "No field labelled X. Fields on this page: ...". Several fields that
+    // could be it ("..., and 2 fields have a placeholder ...") is not a missing one.
+    if (/No field labelled "(?:[^"\\]|\\.)*"\. /.test(error)) return true;
     return /waiting for (getBy\w+|locator)\(/i.test(error) && !/locator resolved to/i.test(error);
 }
 

@@ -170,7 +170,9 @@ function Editor({ id, data, embed, liveTitle, onRetry, onExtracted, onShared, ju
                 if (n !== seq.current) return;
                 setDiags(r.diagnostics);
             } catch {
-                // The problems list keeps the last answer; saving checks the steps again and names what is wrong.
+                // The errors listed were found in older steps: keeping them would hold Save back ("Fix the problems listed first")
+                // after the person fixed them. Saving checks the steps again and names what is wrong.
+                if (n === seq.current) setDiags((d) => d.filter((x) => x.severity !== "error"));
             }
         }, delay);
         return () => clearTimeout(timer);

@@ -10,7 +10,7 @@ import { NO_GATE, type QuarantineGate } from "../../engine/quarantine/rules.js";
 import type { JobRow, Repo } from "../repo.js";
 import { NOT_FROM_CANCELLED_JOB } from "../runs/cancel-summary.js";
 import { isNothingRan } from "../reviews/store.js";
-import { passRate } from "../../engine/summary/pass-rate.js";
+import { passRate, percent1 } from "../../engine/summary/pass-rate.js";
 import { median } from "../triage/report.js";
 
 /** p = passed, f = the test failed validation (a broken or unreliable test), r = needs review (an application finding). */
@@ -320,7 +320,7 @@ export function trendsFor(db: Db, projectId: string, days: number, nowMs = Date.
     const rated = runs.filter((r) => r.passRate !== null);
     const first = rated[0]?.passRate ?? null;
     const latest = rated.at(-1)?.passRate ?? null;
-    const avg = rated.length ? Math.round((rated.reduce((a, r) => a + r.passRate!, 0) / rated.length) * 10) / 10 : null;
+    const avg = rated.length ? percent1(rated.reduce((a, r) => a + r.passRate!, 0) / rated.length) : null;
     return {
         days,
         runs,
@@ -572,7 +572,7 @@ export function qualityHistory(f: QualityFacts, nowMs = Date.now()): QualityHist
         failureAreas,
         regressions: { reopened: reopens.length, findings: new Set(reopens.map((r) => r.findingId)).size },
         flaky: f.flaky,
-        stability: { runs: rated.length, passRate: rated.length ? round1(rated.reduce((a, r) => a + r.passRate!, 0) / rated.length) : null },
+        stability: { runs: rated.length, passRate: rated.length ? percent1(rated.reduce((a, r) => a + r.passRate!, 0) / rated.length) : null },
         changes: { inWindow: f.prs.filter((p) => inWindow(p.createdAt)).length, prs: f.prs },
         workflowCoverage: f.workflowSteps,
         discovery: { confirmed: confirmed.length, runs: f.runsInWindow, perRun: f.runsInWindow ? Math.round((confirmed.length / f.runsInWindow) * 100) / 100 : null, medianHoursToConfirm: med === null ? null : round1(med) },

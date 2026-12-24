@@ -600,6 +600,8 @@ export async function validateBatch(
                 run: outcome.lastRun,
                 target: deps.mobile.target,
                 credentials: deps.mobile.credentials ?? deps.env.credentials,
+                // The test was written where the project allows changing data ("Save", "Submit"): its steps are repeated the same way.
+                allowDataChanges: deps.allowPurchases === true,
                 rerun: (spec) => runAgain(t, render(spec, t.framework), spec),
             });
             await hooks.onHealing(t, heal);

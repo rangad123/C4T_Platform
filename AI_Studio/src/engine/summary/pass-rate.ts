@@ -8,9 +8,18 @@
  * that shows a pass rate (dashboard, release sign-off, project report, run summaries, alerts, the API, MCP) uses these two functions.
  */
 
+/**
+ * A percentage with one decimal that never rounds to 100 or 0 unless it is exactly that: 1999 of 2000 is 99.9, not "100% passed"
+ * beside a failure (nor an average of runs that had one).
+ */
+export function percent1(pct: number): number {
+    const r = Math.round(pct * 10) / 10;
+    return r === 100 && pct < 100 ? 99.9 : r === 0 && pct > 0 ? 0.1 : r;
+}
+
 /** Percent of the tests that produced a verdict that passed, with one decimal; null when none did. */
 export function passRate(passed: number, ran: number): number | null {
-    return ran > 0 ? Math.round((passed / ran) * 1000) / 10 : null;
+    return ran > 0 ? percent1((passed / ran) * 100) : null;
 }
 
 /** How the tests of a run came out: all of them produced a verdict. */

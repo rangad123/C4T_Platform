@@ -27,6 +27,11 @@ export interface PlanInput {
      * in between is left alone, since the AI decided from the older value.
      */
     analysedItem?: AdoWorkItem;
+    /**
+     * What this triage set before on an earlier try (store.AdoItemResult.aiSet): a write that landed though its answer was lost, so the
+     * field already holds the AI's value; it is still reported as set by the AI, from the value it replaced.
+     */
+    aiSet?: FieldSet[];
 }
 
 const TITLE = "System.Title";
@@ -168,7 +173,7 @@ function titlePlan(input: PlanInput): { change: boolean; kept: string | null; ho
 const linkable = (input: PlanInput) =>
     input.analysis.matches.filter((m) => LINKED_KINDS.includes(m.kind) && input.candidates.has(m.candidateId) && input.candidates.get(m.candidateId)!.id !== input.item.id);
 
-interface FieldSet {
+export interface FieldSet {
     name: "Severity" | "Priority";
     field: string;
     from: string;
@@ -190,7 +195,13 @@ export function fieldSets(input: PlanInput): FieldSet[] {
     const out: FieldSet[] = [];
     for (const w of wanted) {
         const current = item.fields[w.field];
-        if (w.to === null || current === undefined || current === null || (w.confidence ?? 0) < AI_SET_MIN_CONFIDENCE) continue;
+        if (w.to === null || current === undefined || current === null) continue;
+        const before = input.aiSet?.find((s) => s.name === w.name);
+        if (before && String(current).trim() === String(before.to)) {
+            out.push(before);
+            continue;
+        }
+        if ((w.confidence ?? 0) < AI_SET_MIN_CONFIDENCE) continue;
         if (String(current).trim() === String(w.to)) continue;
         if (analysedItem && String(analysedItem.fields[w.field] ?? "") !== String(current)) continue;
         out.push({ name: w.name, field: w.field, from: String(current).trim(), to: w.to, confidence: w.confidence! });

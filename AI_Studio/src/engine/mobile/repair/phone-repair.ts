@@ -19,6 +19,7 @@ import type { HealProposal, HealResult } from "../../healing/heal.js";
 import { applyLocator, sameLocator } from "../../healing/apply.js";
 import { healableAssert, unhealableTest } from "../../healing/failure.js";
 import { confidenceLabel, describeLocator } from "../../healing/rank.js";
+import { contradicts, words } from "../../healing/similarity.js";
 import type { Locator, Step, TestSpec } from "../../spec/schema.js";
 import type { ScriptRun } from "../../validation/runner.js";
 import type { DeviceAction, DeviceSession, ScreenElement, ScreenSnapshot } from "../device/types.js";
@@ -27,8 +28,9 @@ import { SCREEN_CLOSE, SCREEN_OPEN } from "../explore/prompts.js";
 import { dialogButtons, judgeAction, labelOf } from "../explore/safety.js";
 import { cleanAppText, scrubSecrets } from "../explore/text.js";
 import type { MobileTarget } from "../target.js";
+import { effectiveRunsOn } from "../phone-settings.js";
 import { isPermissionStep } from "../state/permission-step.js";
-import { matchesOnScreen } from "./screen-match.js";
+import { matchesOnScreen, stepMatchesOnScreen } from "./screen-match.js";
 import { phoneDeterministicPicks } from "./deterministic.js";
 import { FIX_KIND_WORDS } from "../../healing/deterministic.js";
 import { refOf } from "../../locators/refs.js";
@@ -67,7 +69,8 @@ export function phoneElementMissing(error: string | undefined): boolean {
     if (!error) return false;
     if (/visible but not enabled|is not a checkable control/i.test(error)) return false;
     if (/did not reach state "(visible|attached)"/i.test(error)) return true;
-    if (/\(last: <unresolved>\)/i.test(error)) return true;
+    // "last:" from a state check, "got:" from a text or value check: the element was never there to read.
+    if (/\((last|got): <unresolved>\)/i.test(error)) return true;
     if (/assert visible: expected true .*\(last: false\)/i.test(error)) return true;
     return /element\(s\) not found|no such element|could not be located/i.test(error);
 }
@@ -165,7 +168,8 @@ async function replayStep(session: DeviceSession, step: Step, snap: ScreenSnapsh
     const find = async (loc: Locator): Promise<{ el: ScreenElement; snap: ScreenSnapshot } | undefined> => {
         let s = snap;
         for (let i = 0; i < REPAIR_LIMITS.settleLooks; i++) {
-            const hit = matchesOnScreen(loc, s.elements)[0];
+            // Its fallbacks too: the script takes the first way that finds the element, and the run got past this step.
+            const hit = stepMatchesOnScreen(loc, s.elements)[0];
             if (hit) return { el: hit, snap: s };
             await session.act({ kind: "wait", ms: 500 });
             s = await session.snapshot();
@@ -234,8 +238,14 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
     let snap: ScreenSnapshot;
     let candidates: ScreenElement[];
     try {
+        // The device the run uses (mobile/device/choose.ts) and its app file: a platform emulator boots without the app, and "an emulator" never means the phone.
+        const runsOn = effectiveRunsOn(i.target);
+        const serial = runsOn.kind === "phone" ? runsOn.serial : runsOn.kind === "explored" ? i.target.exploredOn?.serial : undefined;
         session = await i.ctx.openDevice({
             appPackage: pkg,
+            ...(i.target.apkPath ? { apkPath: i.target.apkPath } : {}),
+            ...(serial ? { serial } : {}),
+            ...(runsOn.kind === "emulator" ? { emulatorOnly: true } : {}),
             ...(i.target.avd ? { avd: i.target.avd } : {}),
             ...(i.credentials ? { credentials: i.credentials } : {}),
             ...(i.ctx.signal ? { signal: i.ctx.signal } : {}),
@@ -261,7 +271,7 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
         }
         snap = await settledLook(session, i.ctx.signal);
         if (snap.outsideApp || snap.package !== pkg) return none("the phone was not showing the app at the failing step");
-        if (matchesOnScreen(old, snap.elements).length > 0) return none("the element is on the screen, so it is not missing");
+        if (stepMatchesOnScreen(old, snap.elements).length > 0) return none("the element is on the screen, so it is not missing");
 
         candidates = snap.elements.filter((e) => fits(e, need, step)).slice(0, REPAIR_LIMITS.maxCandidates);
         if (!candidates.length) return none("nothing on the screen could do what the step does");
@@ -314,6 +324,8 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
         // The answer must be one of the elements offered, on this screen.
         const chosen = candidates.find((e) => e.index === reply.index);
         if (!chosen) return none("the AI chose an element that is not on the screen");
+        // A name that says the opposite ("Deactivate" for "Activate") is another control, whatever the model says (the web rules refuse it too).
+        if (old.by !== "testId" && old.by !== "css" && old.value && (chosen.desc || chosen.text) && contradicts(words(old.value), words(chosen.desc || chosen.text))) return none(`the AI chose “${labelOf(chosen)}”, whose name says something other than ${describeLocator(old)}`);
         const verdict = judgeAction(need === "type" ? { kind: "type", index: chosen.index, text: "x" } : { kind: "tap", index: chosen.index }, snap, { allowDataChanges: i.allowDataChanges === true });
         if (need !== "any" && !verdict.ok) return none(`the AI chose “${labelOf(chosen)}”, which the safety rules do not allow (${verdict.message})`);
         const loc = chooseLocator(chosen, snap.elements).loc;

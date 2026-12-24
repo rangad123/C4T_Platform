@@ -21,6 +21,13 @@ describe("form purpose", () => {
         expect(form([field("email", "New email"), field("password", "Current password")])).toBe("other");
     });
 
+    it("does not read an email address as a postal address: a contact form or newsletter box is not a checkout", () => {
+        expect(form([field("text", "Your name"), field("email", "Email address"), field("textarea", "Message")], "https://h.test/contact")).toBe("contact");
+        expect(form([field("email", "", "emailAddress")], "https://h.test/subscribe")).toBe("other");
+        expect(form([field("text", "Web address"), field("text", "IP address")], "https://h.test/settings")).toBe("other");
+        expect(form([field("email", "Email address"), field("text", "Street address")], "https://h.test/checkout")).toBe("checkout");
+    });
+
     it("still reads the password-only second step of a sign-in as sign-in", () => {
         expect(form([field("password", "Password")], "https://h.test/login/password")).toBe("login");
     });

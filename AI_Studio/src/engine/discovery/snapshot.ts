@@ -52,7 +52,9 @@ export interface InteractiveElement {
 /** Bounds on what one page contributes, so a huge page cannot flood the model or the store. */
 export const SNAPSHOT_LIMITS = { textChars: 3_000, links: 120, linkTextChars: 80, controls: 80, controlNameChars: 60, options: 20, constraintChars: 200 } as const;
 
-const CONTROLS = 'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
+/** Rich-text editors and custom text boxes (a comment or message body in Quill, ProseMirror, Lexical, Draft.js): a field without an input element. */
+const EDITORS = '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]';
+const CONTROLS = `button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="tab"], ${EDITORS}`;
 
 type DomRead = Omit<PageSnapshot, "url" | "title">;
 
@@ -73,14 +75,16 @@ const TYPED_INPUT = /^(text|email|number|password|search|tel|url|date|datetime-l
 export async function tagFormless(page: Page): Promise<number> {
     return page
         .evaluate(
-            ({ attr, container, typed }) => {
+            ({ attr, container, typed, editors }) => {
                 const docs: Array<Document | ShadowRoot> = [document];
                 for (let i = 0; i < docs.length; i++) for (const el of Array.from(docs[i]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
                 const roots: Element[] = [];
                 const groups: Element[][] = [];
-                for (const el of docs.flatMap((d) => Array.from(d.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")))) {
+                for (const el of docs.flatMap((d) => Array.from(d.querySelectorAll(`input, select, textarea, ${editors}`)))) {
                     el.removeAttribute(attr);
-                    if (el.form || el.type === "hidden") continue;
+                    // An editor (no input element) belongs to the form around it; one inside another editor is part of it.
+                    const editor = !(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement);
+                    if (editor ? !!el.closest("form") || !!el.parentElement?.closest(editors) : (el as HTMLInputElement).form || (el as HTMLInputElement).type === "hidden") continue;
                     const root = el.closest(container) ?? document.body;
                     let k = roots.indexOf(root);
                     if (k < 0) k = roots.push(root) - 1;
@@ -88,13 +92,13 @@ export async function tagFormless(page: Page): Promise<number> {
                 }
                 let n = 0;
                 for (const g of groups) {
-                    if (!g.some((el) => new RegExp(typed).test((el as HTMLInputElement).type))) continue;
+                    if (!g.some((el) => !(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || new RegExp(typed).test((el as HTMLInputElement).type))) continue;
                     for (const el of g) el.setAttribute(attr, String(n));
                     n++;
                 }
                 return n;
             },
-            { attr: FORMLESS_ATTR, container: FORMLESS_CONTAINER, typed: TYPED_INPUT.source },
+            { attr: FORMLESS_ATTR, container: FORMLESS_CONTAINER, typed: TYPED_INPUT.source, editors: EDITORS },
         )
         .catch(() => 0);
 }
@@ -105,7 +109,7 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
     const loose = await tagFormless(page);
     const read = await page
         .evaluate(
-            ({ limits, controls, loose, attr, formless }): DomRead => {
+            ({ limits, controls, loose, attr, formless, editors }): DomRead => {
                 const docs: Array<Document | ShadowRoot> = [document];
                 for (let i = 0; i < docs.length; i++) for (const el of Array.from(docs[i]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
                 const links: DomRead["links"] = [];
@@ -117,17 +121,37 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
                     if (text && !/^javascript:/i.test(a.href)) links.push({ text, href: a.href, ...(row && row !== text ? { row } : {}) });
                 }
 
-                // The page's forms, then each group of fields outside any form (tagFormless) as one form more.
+                // No named helpers here (see the top of the file): input elements are told by `nativeSel`, an editor's name is written out where used.
+                const nativeSel = "input, select, textarea";
+                // The text of the elements aria-labelledby names, looked up in the element's own document or shadow root.
+                const labelled = new Map(
+                    docs.flatMap((d) => Array.from(d.querySelectorAll("[aria-labelledby]"))).map((el) => {
+                        const root = el.getRootNode() as Document | ShadowRoot;
+                        const ids = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+                        return [el, ids.map((id) => (root.getElementById?.(id) ?? document.getElementById(id))?.textContent ?? "").join(" ").replace(/\s+/g, " ").trim()] as const;
+                    }),
+                );
+                // The page's forms, then each group of fields outside any form (tagFormless) as one form more. A form's editors come after its
+                // fields, so a field keeps the place the probes count it at (they count input elements only).
                 const groups: Array<{ form: HTMLFormElement | null; els: Element[] }> = [
-                    ...Array.from(document.forms).map((form) => ({ form, els: Array.from(form.elements) })),
-                    ...Array.from({ length: loose }, (_, k) => ({ form: null, els: docs.flatMap((d) => Array.from(d.querySelectorAll(`[${attr}="${k}"]`))) })),
+                    ...Array.from(document.forms).map((form) => ({ form, els: [...Array.from(form.elements), ...Array.from(form.querySelectorAll(editors)).filter((e) => !e.matches(nativeSel) && !e.parentElement?.closest(editors))] })),
+                    ...Array.from({ length: loose }, (_, k) => {
+                        const els = docs.flatMap((d) => Array.from(d.querySelectorAll(`[${attr}="${k}"]`)));
+                        return { form: null, els: [...els.filter((e) => e.matches(nativeSel)), ...els.filter((e) => !e.matches(nativeSel))] };
+                    }),
                 ];
                 const forms: DomRead["forms"] = groups.map(({ form, els }) => {
                     const fields: FormField[] = [];
                     for (const el of els) {
-                        if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) continue;
+                        if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) {
+                            if (!el.matches(editors)) continue;
+                            // Its text is what a person wrote, never its name.
+                            const name = (labelled.get(el) || el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim();
+                            fields.push({ type: "textarea", name: el.getAttribute("name") || undefined, id: el.getAttribute("id") || undefined, label: name || undefined, placeholder: (el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("placeholder")) || undefined, required: el.getAttribute("aria-required") === "true" });
+                            continue;
+                        }
                         if (el instanceof HTMLInputElement && el.type === "hidden") continue;
-                        const label = Array.from(el.labels ?? []).map((l) => l.textContent ?? "").join(" ").replace(/\s+/g, " ").trim() || (el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim();
+                        const label = labelled.get(el) || Array.from(el.labels ?? []).map((l) => l.textContent ?? "").join(" ").replace(/\s+/g, " ").trim() || (el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim();
                         // Constraints as attributes, not properties: an absent maxlength reads as -1, an absent min as "".
                         const input = el instanceof HTMLInputElement ? el : null;
                         const minLength = el instanceof HTMLSelectElement ? null : (el.getAttribute("minlength") ?? "").trim();
@@ -177,16 +201,18 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
                 const inMain = new Set(all.filter((el) => el.closest("main, [role=main]")));
                 for (const el of [...inMain, ...all.filter((el) => !inMain.has(el))]) {
                     if (interactiveElements.length >= limits.controls) break;
-                    const name = ((el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim() || (el.textContent ?? "").replace(/\s+/g, " ").trim()).slice(0, limits.controlNameChars);
+                    const editor = !el.matches(nativeSel) && el.matches(editors);
+                    if (editor && el.parentElement?.closest(editors)) continue;
+                    const name = (editor ? (labelled.get(el) || el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim() : (el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim() || (el.textContent ?? "").replace(/\s+/g, " ").trim()).slice(0, limits.controlNameChars);
                     if (!name || named.has(name)) continue;
                     named.add(name);
                     const tagName = el.tagName.toLowerCase();
-                    interactiveElements.push({ role: el.getAttribute("role") || tagName, name, tagName });
+                    interactiveElements.push({ role: el.getAttribute("role") || (editor ? "textbox" : tagName), name, tagName });
                 }
 
                 return { text: (document.body?.innerText ?? "").slice(0, limits.textChars), links, forms, interactiveElements };
             },
-            { limits: SNAPSHOT_LIMITS, controls: CONTROLS, loose, attr: FORMLESS_ATTR, formless: FORMLESS_ID },
+            { limits: SNAPSHOT_LIMITS, controls: CONTROLS, loose, attr: FORMLESS_ATTR, formless: FORMLESS_ID, editors: EDITORS },
         )
         .catch((): DomRead => ({ text: "", links: [], forms: [], interactiveElements: [] }));
     return { url, title, ...read };
@@ -204,8 +230,9 @@ export const STRUCTURE_LIMITS = { dialogs: 20, menus: 10, items: 20, tables: 10,
 /**
  * The page's dialogs (open or closed: dialog elements and dialog roles), menus (menu and menubar roles, with their items) and tables
  * (table elements and grid/table roles, with their column headers: the header row of a table, columnheader roles of a grid). A
- * dialog is named by its label or first heading; a table by its caption or label. A table with no header row is left out: its first
- * row is data.
+ * dialog is named by its label or first heading; a table by its caption or label. Every cell of a table head is a header (td or th);
+ * without a head, the first row is the header row only when all its cells are th (an empty corner aside). A table with no header row is
+ * left out: its first row is data (a row that starts with a row header, <th scope=row>Alice, is a record).
  */
 export async function readStructures(page: Page): Promise<PageStructures> {
     return page
@@ -232,8 +259,10 @@ export async function readStructures(page: Page): Promise<PageStructures> {
                 const labelled = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
                 const caption = el instanceof HTMLTableElement ? (el.caption?.textContent ?? "") : "";
                 const name = (caption || el.getAttribute("aria-label") || labelled).replace(/\s+/g, " ").trim().slice(0, limits.chars);
-                const headerRow = el instanceof HTMLTableElement ? (el.tHead ? el.tHead.rows[el.tHead.rows.length - 1] : el.rows[0]) : undefined;
-                const cells = headerRow ? Array.from(headerRow.cells).filter((c) => c.tagName === "TH") : Array.from(el.querySelectorAll("[role=columnheader]"));
+                const head = el instanceof HTMLTableElement ? el.tHead : null;
+                const headerRow = el instanceof HTMLTableElement ? (head ? head.rows[head.rows.length - 1] : el.rows[0]) : undefined;
+                let cells: Element[] = headerRow ? Array.from(headerRow.cells) : Array.from(el.querySelectorAll("[role=columnheader]"));
+                if (headerRow && !head && !cells.every((c) => c.tagName === "TH" || !(c.textContent ?? "").trim())) cells = [];
                 const headers = cells
                     .map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, limits.chars))
                     .filter(Boolean)

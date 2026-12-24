@@ -858,7 +858,7 @@ export class TaskRunner {
             ctl.pinned.push(apkPath);
         }
         // The project's device choice travels with the app, so this runner picks the same device the platform would (mobile/device/choose.ts).
-        const target = MobileTargetSchema.safeParse({ ...(m.appPackage ? { appPackage: m.appPackage } : {}), ...(apkPath ? { apkPath } : {}), ...(m.avd ? { avd: m.avd } : {}), ...(m.runsOn ? { runsOn: m.runsOn } : {}), ...(m.exploredOn ? { exploredOn: m.exploredOn } : {}) });
+        const target = MobileTargetSchema.safeParse({ ...(m.appPackage ? { appPackage: m.appPackage } : {}), ...(apkPath ? { apkPath } : {}), ...(m.avd ? { avd: m.avd } : {}), ...(m.runsOn ? { runsOn: m.runsOn } : {}), ...(m.exploredOn ? { exploredOn: m.exploredOn } : {}), ...(m.cleanStart ? { cleanStart: true } : {}), ...(m.grantPermissions?.length ? { grantPermissions: m.grantPermissions } : {}), ...(m.startupBudgetMs !== undefined ? { startupBudgetMs: m.startupBudgetMs } : {}) });
         if (!target.success) return { error: `The mobile app settings are not usable (${target.error.issues[0]?.message ?? "unknown problem"}).` };
 
         // MOBILE_RUNNER_CLI replaces the Taqwright entry point (the platform's own tests use it to run without an emulator).

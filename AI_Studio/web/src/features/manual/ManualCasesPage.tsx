@@ -80,6 +80,8 @@ export function TestCaseList({ id, filter, open }: { id: string; filter: CasesSe
     const rows = shown.slice(0, limit);
     const allShownChosen = rows.length > 0 && rows.every((c) => selected.has(c.id));
     const scriptOf = (c: ManualCase) => c.linkedTestIds.map((t) => testById.get(t)).find(Boolean);
+    // The test scripts could not be read: a linked case's script is unknown, not missing ("No script yet" would be false).
+    const scriptUnread = (c: ManualCase) => Boolean(tests.error && !tests.data && c.linkedTestIds.length);
 
     const close = () => go(routes.cases(id, filter));
     const reload = async () => {
@@ -249,6 +251,8 @@ export function TestCaseList({ id, filter, open }: { id: string; filter: CasesSe
                             <>
                                 Its test script: <a href={routes.test(scriptOf(opened)!.id)}>{scriptOf(opened)!.testId} {scriptOf(opened)!.title}</a>
                             </>
+                        ) : scriptUnread(opened) ? (
+                            "Its test script could not be read. Reload the page to try again."
                         ) : (
                             "No test script yet"
                         )}
@@ -434,6 +438,8 @@ export function TestCaseList({ id, filter, open }: { id: string; filter: CasesSe
                                                 <a href={routes.test(script.id)} className="tc-script" aria-label={`Test script ${script.testId}: ${script.title}`}>
                                                     <StatusBadge status={script.validationStatus} />
                                                 </a>
+                                            ) : scriptUnread(c) ? (
+                                                <Badge tone="neutral" tip="The test scripts could not be read. Reload the page to try again.">Not read</Badge>
                                             ) : (
                                                 <Badge tone="neutral">No script yet</Badge>
                                             )}

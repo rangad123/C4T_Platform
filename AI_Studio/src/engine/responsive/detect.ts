@@ -320,10 +320,21 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
     }
 
     // 14. Form fields out of the screen sideways, or squeezed narrow while their container has room.
+    // Narrow is judged on fields people type into, and not when the longest value the field takes fits (a one-digit code box, a
+    // two-digit quantity): a slider, a colour picker or a short select has no typed text to read.
+    const [fitsItsValue] = [(e: Element, r: DOMRect): boolean => {
+        const f = e as HTMLInputElement;
+        const chars = f.maxLength > 0 ? f.maxLength : f.type === "number" && f.max !== "" && Number.isFinite(Number(f.max)) ? String(Math.trunc(Math.abs(Number(f.max)))).length : 0;
+        if (!chars) return false;
+        const s = cs(e);
+        const room = r.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - parseFloat(s.borderLeftWidth) - parseFloat(s.borderRightWidth);
+        return chars * parseFloat(s.fontSize) * 0.6 <= room;
+    }];
+    const TYPED = "textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number]";
     for (const e of shown.filter((x) => x.matches("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]),select,textarea"))) {
         const r = e.getBoundingClientRect();
         if (offX(r, TOL) && !xContainer(e) && !scrolls) issues.push({ kind: "form-unusable", selector: selectorOf(e), name: nameOf(e), severity: "high", confidence: "high", detail: `The field ${nameOf(e)} spans ${Math.round(r.left)}px to ${Math.round(r.right)}px on a ${cw}px screen, so part of it cannot be seen or tapped.` });
-        else if (r.width < 120 && (e.parentElement?.clientWidth ?? 0) >= 200 && cw <= 480) issues.push({ kind: "form-unusable", selector: selectorOf(e), name: nameOf(e), severity: "low", confidence: "medium", detail: `The field ${nameOf(e)} is only ${Math.round(r.width)}px wide although its container has ${e.parentElement!.clientWidth}px, so typed text is hard to read.` });
+        else if (r.width < 120 && (e.parentElement?.clientWidth ?? 0) >= 200 && cw <= 480 && e.matches(TYPED) && !fitsItsValue(e, r)) issues.push({ kind: "form-unusable", selector: selectorOf(e), name: nameOf(e), severity: "low", confidence: "medium", detail: `The field ${nameOf(e)} is only ${Math.round(r.width)}px wide although its container has ${e.parentElement!.clientWidth}px, so typed text is hard to read.` });
     }
 
     // 15. Tables wider than their container, with nothing that lets them scroll sideways.

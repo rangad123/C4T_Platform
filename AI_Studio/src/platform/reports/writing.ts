@@ -213,7 +213,7 @@ export function plainWords(raw: string | null | undefined, max = 400): string {
     return t.length > max ? `${t.slice(0, max - 1).replace(/\s+\S*$/, "")}…` : t;
 }
 const actWord = (a: string) => ({ click: "click", fill: "typing", goto: "page load", waitFor: "wait for the element", check: "tick", selectOption: "selection", press: "key press", hover: "hover" })[a] ?? a;
-const seconds = (ms: number) => (ms >= 1000 ? `${+(ms / 1000).toFixed(1)} seconds` : `${ms} ms`);
+const seconds = (ms: number) => (ms >= 1000 ? counted(+(ms / 1000).toFixed(1), "second") : `${ms} ms`);
 
 /** A sentence: one space between words, a capital first letter and an end mark. */
 export function sentence(s: string): string {

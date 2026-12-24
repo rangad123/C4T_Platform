@@ -37,7 +37,7 @@ import { currentActor } from "../auth/actor.js";
 import { crowd4testFromConfig } from "../auth/crowd4test.js";
 import { isPrivateHost } from "../http/net-guard.js";
 import type { EnrollRequest, EnrollResponse, RotateResponse, WireRunEnv } from "../../agent-protocol/schema.js";
-import { androidSummary, bearerToken, capabilityProblem, deviceNeedOf, envSecrets, liveEventData, liveEventMessage, negotiateProtocol, phaseSentence, RateLimiter, scrubSecrets, toWireEnv } from "./agent-routing.js";
+import { androidSummary, bearerToken, capabilityProblem, deviceNeedOf, envSecrets, liveEventData, liveEventMessage, negotiateProtocol, phaseSentence, RateLimiter, scrubSecrets, toWireEnv, deviceRunEnv } from "./agent-routing.js";
 import { DeviceHub, deviceAgentOf, isDeviceAdapter } from "../mobile/agent-device.js";
 import { isRecordAdapter, RecordHub, RemoteDriver, recordAdapterId, recordAgentOf, recordJobId, type RemoteInit } from "../recorder/agent-record.js";
 import { IdentityStore } from "../environments/identity-store.js";
@@ -1487,7 +1487,8 @@ class RemoteExecutor implements ScriptExecutor {
                     ...(t.runsOn && t.runsOn.kind !== "auto" && t.runsOn.kind !== "farm" ? { runsOn: t.runsOn } : {}),
                     ...(t.exploredOn ? { exploredOn: { serial: t.exploredOn.serial, ...(t.exploredOn.model ? { model: t.exploredOn.model } : {}), emulator: t.exploredOn.emulator } } : {}),
                     // The run goes to its starter's own runner: their phone only when they turned on "Use my connected phone" (as a phone session).
-                    ...(svc.ownRunner(svc.jobStarter(jobId).ownerId, projectId)?.token.allowRealPhone !== true ? { realPhone: false } : {}) };
+                    ...(svc.ownRunner(svc.jobStarter(jobId).ownerId, projectId)?.token.allowRealPhone !== true ? { realPhone: false } : {}),
+                    ...(t.cleanStart ? { cleanStart: true } : {}), ...(t.grantPermissions?.length ? { grantPermissions: [...t.grantPermissions] } : {}), ...(t.startupBudgetMs !== undefined ? { startupBudgetMs: t.startupBudgetMs } : {}) };
             }
             // iOS: the app (already installed on the simulator) and which simulator; no file travels.
             let ios: TaskOffer["ios"];
@@ -1495,8 +1496,8 @@ class RemoteExecutor implements ScriptExecutor {
                 const t = env.ios.target;
                 ios = { ...(t.iosBundleId ? { bundleId: t.iosBundleId } : {}), ...(t.simulator ? { simulator: t.simulator } : {}), ...(env.ios.defaultSimulator ? { defaultSimulator: env.ios.defaultSimulator } : {}), ...(env.ios.keepSimulator ? { keepSimulator: true } : {}) };
             }
-            // A device framework never gets the web credentials (the local mobile runner does not pass them either).
-            const wireEnv = toWireEnv(adapter.needs.android || adapter.needs.ios ? { baseUrl: env.run.baseUrl, headless: env.run.headless } : env.run);
+            // A device framework gets only the project's test account (its tests type {{credentials.*}}, as on this computer: builtin.ts, ios.ts).
+            const wireEnv = toWireEnv(adapter.needs.android || adapter.needs.ios ? deviceRunEnv(env.run) : env.run);
             offer = TaskOffer.parse({
                 taskId,
                 jobId,

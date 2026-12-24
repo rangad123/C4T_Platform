@@ -16,6 +16,7 @@
  * cost fields (auth/cost-hiding.ts).
  */
 import { timingSafeEqual } from "node:crypto";
+import net from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Platform } from "../bootstrap.js";
 import { HttpError } from "../http/http-error.js";
@@ -144,6 +145,30 @@ function originAllowed(req: FastifyRequest): boolean {
     // Compare as URLs so a default port written out in Host ("example.com:443", "localhost:80") still matches the browser's Origin.
     try {
         return Boolean(req.headers.host) && o.host === new URL(`${o.protocol}//${req.headers.host}`).host;
+    } catch {
+        return false;
+    }
+}
+
+export const OPEN_HOST_REFUSED = "This platform has no access key and no accounts, so it answers only at localhost or its IP address. Open it at one of those, or set API_KEY.";
+
+/**
+ * An open platform answers only when it was reached as localhost, an IP address or PUBLIC_URL. A web page on a name the attacker
+ * points at 127.0.0.1 after it loads (DNS rebinding) is the same site to the browser: its reads carry no Origin and its changes carry
+ * a matching one, so the Origin check alone would let it act as the owner. Its Host header still names the attacker's site.
+ */
+function openHostAllowed(req: FastifyRequest): boolean {
+    const raw = req.headers.host;
+    if (!raw) return true; // only a non-browser client leaves Host out
+    let host: string;
+    try {
+        host = new URL(`http://${raw}`).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    } catch {
+        return false;
+    }
+    if (net.isIP(host) || host === "localhost" || host.endsWith(".localhost")) return true;
+    try {
+        return Boolean(process.env.PUBLIC_URL) && new URL(process.env.PUBLIC_URL!).hostname === host;
     } catch {
         return false;
     }
@@ -282,6 +307,7 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
 
     // Open access is for whoever is at this computer: a page of another site open in the same browser must not drive it (no key to steal, no cookie to check).
     const openActor = (req: FastifyRequest): Actor => {
+        if (!openHostAllowed(req)) throw new HttpError(403, OPEN_HOST_REFUSED);
         if (req.headers.origin && !originAllowed(req)) throw new HttpError(403, CSRF_REFUSED);
         return OPEN_ACTOR;
     };

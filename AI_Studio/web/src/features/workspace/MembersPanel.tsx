@@ -171,6 +171,11 @@ function AddMember({ projectId, onAdded }: { projectId: string; onAdded: () => v
             {needle.length >= 2 &&
                 (candidates.loading ? (
                     <p className="t-secondary">Searching…</p>
+                ) : candidates.error && !candidates.data ? (
+                    // A failed search found nobody only in the sense that it did not look.
+                    <Callout tone="danger" actions={<Button size="sm" onClick={() => void candidates.reload()}>Try again</Button>}>
+                        The search for “{needle}” did not work. {msg(candidates.error)}
+                    </Callout>
                 ) : people.length === 0 ? (
                     <p className="t-secondary">Nobody found for “{needle}”. They may not have opened AI Studio yet, or they are a customer of another organisation.</p>
                 ) : (

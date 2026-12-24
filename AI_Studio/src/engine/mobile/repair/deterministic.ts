@@ -12,6 +12,7 @@ import type { ScreenElement } from "../device/types.js";
 import { roleOf } from "../explore/locators.js";
 import { nameSimilarity } from "../../healing/similarity.js";
 import type { FixKind } from "../../healing/deterministic.js";
+import { CONTROL_ROLES } from "../../healing/failure.js";
 import type { Locator } from "../../spec/schema.js";
 import { matchesOnScreen } from "./screen-match.js";
 
@@ -32,6 +33,8 @@ export function phoneMatchesRule(kind: Exclude<FixKind, "shared-element">, old: 
             if (old.by === "text") return readsSame(v, e.desc);
             return false;
         case "same-text":
+            // A missing control is not replaced by a plain label that reads the same (a step list's "Checkout"): that hides the bug (web: authoring-1).
+            if (old.by === "role" && CONTROL_ROLES.has(old.role ?? "") && !(e.clickable || e.checkable || e.editable || CONTROL_ROLES.has(roleOf(e.cls) ?? ""))) return false;
             if (old.by === "text" || old.by === "role" || old.by === "label") return readsSame(v, textOf(e));
             if (old.by === "placeholder") return e.editable && readsSame(v, e.desc);
             return false;

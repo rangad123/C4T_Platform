@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>T</title><style>*{box-sizing:border-box}body{margin:0;font:16px/1.5 sans-serif}main{padding:16px}div{width:300px;margin-bottom:16px}input,select{font-size:16px;padding:4px}</style></head><body><main><h1>Verify</h1>
+<!-- #d1, #d2: one-digit code boxes; #qty: a quantity up to 99; #range, #colour, #code-select: nothing typed. #city: a text field squeezed to 80px, still narrow. -->
+<div><input id="d1" aria-label="Digit 1" maxlength="1" inputmode="numeric" style="width:40px"> <input id="d2" aria-label="Digit 2" maxlength="1" inputmode="numeric" style="width:40px"></div>
+<div><input id="qty" type="number" aria-label="Quantity" min="1" max="99" style="width:70px"></div>
+<div><input id="range" type="range" aria-label="Price" style="width:100px"></div>
+<div><input id="colour" type="color" aria-label="Colour" style="width:60px"></div>
+<div><select id="code-select" aria-label="Country code" style="width:80px"><option>+91</option><option>+44</option></select></div>
+<div><input id="city" aria-label="City" style="width:80px"></div>
+</main></body></html>

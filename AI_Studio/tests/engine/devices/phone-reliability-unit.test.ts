@@ -231,13 +231,16 @@ describe("phone self-repair, the parts that need no phone", () => {
     it("finds elements on the screen the way the phone locators read them", () => {
         const els = [el({ index: 0, id: "signin_button", text: "Sign in" }), el({ index: 1, cls: "ImageButton", desc: "Cart, 0 items", id: "cart_button" }), el({ index: 2, cls: "EditText", editable: true, text: "Search products" }), el({ index: 3, cls: "TextView", text: "Product 1", clickable: false }), el({ index: 4, cls: "TextView", text: "Product 2", clickable: false })];
         expect(matchesOnScreen({ by: "testId", value: "signin_button" }, els).map((e) => e.index)).toEqual([0]);
-        expect(matchesOnScreen({ by: "label", value: "cart, 0 items" }, els).map((e) => e.index)).toEqual([1]);
+        expect(matchesOnScreen({ by: "label", value: "Cart, 0 items" }, els).map((e) => e.index)).toEqual([1]);
         expect(matchesOnScreen({ by: "placeholder", value: "Search products" }, els).map((e) => e.index)).toEqual([2]);
         expect(matchesOnScreen({ by: "role", role: "button", value: "Sign in" }, els).map((e) => e.index)).toEqual([0]);
-        // No exact match: a partial one, like Taqwright's text locator ("Search products" contains it too).
-        expect(matchesOnScreen({ by: "text", value: "Product" }, els).map((e) => e.index)).toEqual([2, 3, 4]);
+        // Taqwright 1.2 (getByText, getByLabel: exact by default, case kept) and the farm runner find only the whole text; `exact: false` a part of it.
+        expect(matchesOnScreen({ by: "label", value: "cart, 0 items" }, els)).toEqual([]);
+        expect(matchesOnScreen({ by: "text", value: "Product" }, els)).toEqual([]);
+        // ("Search products" does not contain "Product": XPath contains() keeps the case too.)
+        expect(matchesOnScreen({ by: "text", value: "Product", exact: false }, els).map((e) => e.index)).toEqual([3, 4]);
         expect(matchesOnScreen({ by: "text", value: "Product 2" }, els).map((e) => e.index)).toEqual([4]);
-        expect(matchesOnScreen({ by: "text", value: "Product", nth: 1 }, els).map((e) => e.index)).toEqual([3]);
+        expect(matchesOnScreen({ by: "text", value: "Product", exact: false, nth: 1 }, els).map((e) => e.index)).toEqual([4]);
         expect(matchesOnScreen({ by: "css", value: "#x" }, els)).toEqual([]);
     });
 

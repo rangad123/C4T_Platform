@@ -18,6 +18,14 @@ import type { ScriptRun } from "../../engine/validation/runner.js";
 import type { SecurityFinding, ValidationState } from "../../security/contract.js";
 import type { CandidateFindingRecord } from "./candidate-finding-store.js";
 import { stepRequests, type Evidence } from "../../engine/evidence/model.js";
+import { HEALTH_FAILURE_PREFIX } from "../../engine/health/checks.js";
+import { INPUT_FAILURE_PREFIX } from "../../engine/inputs/checks.js";
+import { A11Y_FAILURE_PREFIX } from "../../engine/a11y/audit.js";
+import { PERFORMANCE_FAILURE_PREFIX } from "../../engine/performance/checks.js";
+import { LATENCY_FAILURE_PREFIX } from "../../engine/performance/latency.js";
+import { LOAD_FAILURE_PREFIX } from "../../engine/performance/load.js";
+import { SECURITY_FAILURE_PREFIX } from "../../engine/security/checks.js";
+import { CONTRACT_FAILURE_PREFIX } from "../../engine/contracts/check.js";
 
 /** The security module's states in lifecycle words (plan S2). */
 export const SECURITY_STATE: Record<ValidationState, FindingState> = {
@@ -193,6 +201,7 @@ export function fromCandidate(r: CandidateFindingRecord, test?: TestOf, tried?: 
     // An execution finding stores the first line of its error; the attempts carry it in full (masked), so the headline comes from them.
     const error = recorded.find((a) => a.outcome === "failed" && a.error)?.error;
     const expected = failingExpectation(f.expected, test?.spec, tried ?? recorded);
+    const rule = execution && expected.source === null ? ruleSource(f.observed, tried ?? recorded, test.spec) : undefined;
     // The attempts failed at another check than the stored one: the headline is what that check saw, so it matches the expected result.
     const other = expected.source !== f.expected.source ? (tried ?? recorded).find((a) => a.outcome === "failed" && a.failedStep !== undefined)?.error : undefined;
     const observed = other ? headlineOf(other) : error && error.split("\n")[0]!.trim() === f.observed.trim() ? headlineOf(error) : f.observed;
@@ -215,7 +224,7 @@ export function fromCandidate(r: CandidateFindingRecord, test?: TestOf, tried?: 
         title: test?.title ?? f.expected.text,
         testId: r.testId,
         detectedAt: r.firstSeenAt,
-        expected: { text: expected.text, source: expected.source, stated: expected.source ? "explicit" : execution && expected.text ? "inferred" : "none" },
+        expected: { text: expected.text, source: expected.source ?? rule ?? null, stated: expected.source || rule ? "explicit" : execution && expected.text ? "inferred" : "none" },
         observed,
         steps: stepsOf(test?.spec),
         ...(test ? { account: accountOf(test.spec) } : {}),
@@ -224,13 +233,26 @@ export function fromCandidate(r: CandidateFindingRecord, test?: TestOf, tried?: 
         ...(test ? { priority: test.spec.priority } : {}),
         ...(baseSeverity ? { baseSeverity } : {}),
         // The attempts captured the failing sourced check (failingExpectation took its source).
-        capture: expected.source !== null && f.expected.source === null ? "captured" : f.capture,
+        capture: (expected.source ?? rule ?? null) !== null && f.expected.source === null ? "captured" : f.capture,
         independence: f.independence,
         confidence: f.confidence,
         ...(layer ? { layer } : {}),
         ...(execution && test ? { origin: test.spec.source.origin } : {}),
         ...(f.evidence.layers?.length ? { correlated: { disagreed: f.evidence.layers.map((l) => l.layer) } } : {}),
     } satisfies FindingViewInput);
+}
+
+/** The failure messages of checks whose expectation is a fixed rule (axe's rules, no 5xx from the site, the speed budgets, the API document). */
+const RULE_PREFIXES = [HEALTH_FAILURE_PREFIX, INPUT_FAILURE_PREFIX, A11Y_FAILURE_PREFIX, PERFORMANCE_FAILURE_PREFIX, LATENCY_FAILURE_PREFIX, LOAD_FAILURE_PREFIX, SECURITY_FAILURE_PREFIX, CONTRACT_FAILURE_PREFIX];
+
+/**
+ * `rule:<origin>` when the failure is such a check's own message (the attempts' failing step, else the detection's): its expectation is
+ * stated by the rule, never the planner's guess, so a reproduced one is an application defect, not an incorrect expectation.
+ */
+function ruleSource(observed: string, attempts: readonly Attempt[], spec: TestSpec): string | undefined {
+    const failed = attempts.find((a) => a.outcome === "failed" && a.failedStep !== undefined);
+    const first = (failed ? (failed.error ?? "") : observed).split("\n")[0] ?? "";
+    return RULE_PREFIXES.some((p) => first.includes(p)) ? `rule:${spec.source.origin}` : undefined;
 }
 
 /**

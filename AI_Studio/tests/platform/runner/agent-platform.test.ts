@@ -441,8 +441,8 @@ describe("a task, from claim to result", () => {
         expect(offer.adapterId).toBe("taqwright");
         // The runner's owner has not turned on "Use my connected phone": the runner is told to keep their phone out of the run.
         expect(offer.mobile).toMatchObject({ appPackage: "com.example.shop", avd: "Pixel_7", keepEmulator: true, apk: { size: apk.length, sha256: sha256(apk) }, realPhone: false });
-        // a device framework never gets the web credentials (as the local mobile runner never passes them)
-        expect(offer.env).toEqual({ baseUrl: APP, headless: true });
+        // a device framework gets only the project's test account (its steps type {{credentials.*}}, as on this computer), never the API token or other secrets
+        expect(offer.env).toEqual({ baseUrl: APP, headless: true, credentials: { username: "demo", password: PASSWORD } });
         expect((await phone.download(offer.taskId, offer.mobile!.apk!.ref)).bytes.equals(apk)).toBe(true);
         await phone.heartbeat(offer.taskId, { log: ["Emulator booting"] });
         await new Promise((r) => setTimeout(r, 250));

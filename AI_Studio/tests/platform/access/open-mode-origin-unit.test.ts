@@ -59,6 +59,19 @@ describe("an open platform and another site's Origin", () => {
         expect((await open.app.inject({ method: "GET", url: "/api/projects" })).statusCode).toBe(200);
     });
 
+    it("refuses a page on another name that was pointed at this computer (DNS rebinding), and keeps localhost, an IP address and [::1]", async () => {
+        // The rebound page is the same site to the browser: a read carries no Origin, a change carries its own matching Origin.
+        const rebound = { host: "rebind.attacker.example:4000" };
+        expect((await open.app.inject({ method: "GET", url: "/api/projects", headers: rebound })).statusCode).toBe(403);
+        const make = await open.app.inject({ method: "POST", url: "/api/projects", headers: { ...rebound, origin: "http://rebind.attacker.example:4000" }, payload: { name: "Rebound" } });
+        expect(make.statusCode).toBe(403);
+        for (const host of ["localhost:4000", "127.0.0.1:4000", "[::1]:4000", "192.168.1.20:4000", "app.localhost:4000"]) {
+            expect((await open.app.inject({ method: "GET", url: "/api/projects", headers: { host } })).statusCode, host).toBe(200);
+        }
+        // a platform with an access key answers on any name, as the key is the credential
+        expect((await keyed.app.inject({ method: "GET", url: "/api/projects", headers: { ...rebound, "x-api-key": "open-origin-key-5d1c8e" } })).statusCode).toBe(200);
+    });
+
     it("leaves a platform with an access key as it was", async () => {
         const res = await keyed.app.inject({ method: "GET", url: "/api/projects", headers: { ...EVIL, "x-api-key": "open-origin-key-5d1c8e" } });
         expect(res.statusCode).toBe(200);

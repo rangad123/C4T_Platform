@@ -277,7 +277,7 @@ export const NOTIFY_REASON: Record<"new-critical-high" | "reopened-critical-high
 /** What an assessment does with one operation of an uploaded API document (src/security/api-document.ts planOperations; "refused" from routes/signin.ts preview). */
 export const API_OPERATION: Record<"request" | "not-get" | "needs-values" | "sign-out" | "bad-path" | "refused", string> = {
     request: "A GET operation without required parameters. An assessment requests it once, read-only, if the scope checks still allow it then (at most 50 per assessment).",
-    "not-get": "Not a GET operation, so it is never called: other methods could change data.",
+    "not-get": "Not a GET operation, or a GET whose address looks like it changes data (such as delete, clear or unsubscribe), so it is never called.",
     "needs-values": "It needs values the platform would have to make up: path parameters, required parameters or a request body. It is not called.",
     "sign-out": "Its address looks like a sign-out address. It is never called, so a saved sign-in is not ended.",
     "bad-path": "Its address could not be made from the document, so it is not called.",

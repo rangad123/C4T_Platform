@@ -103,7 +103,7 @@ export async function settledXml(dump: () => Promise<string>, appPackage: string
 }
 
 /** The device lock, held for as long as a session is open: one user of the emulator at a time (tests that run on the device wait for it). */
-function holdDeviceLock(signal?: AbortSignal): Promise<() => void> {
+function holdDeviceLock(signal?: AbortSignal, log?: (m: string) => void): Promise<() => void> {
     return new Promise((resolve, reject) => {
         let release!: () => void;
         const held = new Promise<void>((r) => (release = r));
@@ -121,7 +121,7 @@ function holdDeviceLock(signal?: AbortSignal): Promise<() => void> {
             }
             resolve(release);
             await held;
-        });
+        }, { log });
     });
 }
 
@@ -146,7 +146,7 @@ export async function openLocalDeviceSession(opts: OpenDeviceOptions): Promise<D
     const base = Adb.locate({ env, ...(opts.signal ? { signal: opts.signal } : {}), secrets });
     if (!base) throw new DeviceSessionError(MESSAGES.notInstalled);
 
-    const release = await holdDeviceLock(opts.signal);
+    const release = await holdDeviceLock(opts.signal, log);
     let emulator: EmulatorHandle | undefined;
     let closed = false;
     /** A real phone this session installed the app on (removeInstalledApp): it is removed again when the session closes. */

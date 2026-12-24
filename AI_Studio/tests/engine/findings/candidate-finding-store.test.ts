@@ -174,6 +174,28 @@ describe("CandidateFindingStore", () => {
         expect((await store.list("p1", { jobId: "j2-p1" })).map((f) => f.fingerprint).sort()).toEqual([FP, "b".repeat(64)]);
     });
 
+    it("lists the findings an agent's runs found first or last, picked before the cap, once each, however many runs it has", async () => {
+        const { db } = setup();
+        let t = 0;
+        const store = new CandidateFindingStore(db.sql, () => new Date(Date.UTC(2026, 10, 17) + 1000 * t++).toISOString());
+        const fp = (i: number) => i.toString(16).padStart(64, "0");
+        // The agent's one old finding (run j1), then 501 newer ones of another agent's run (j2): the project's newest 500 hold none of the agent's.
+        await store.upsert({ projectId: "p1", jobId: "j1-p1", finding: finding() });
+        for (let i = 0; i < CANDIDATE_FINDINGS_LIST_MAX + 1; i++) await store.upsert({ projectId: "p1", jobId: "j2-p1", finding: finding({ fingerprint: fp(i) }) });
+        expect((await store.list("p1", { jobIds: ["j1-p1"] })).map((f) => f.fingerprint)).toEqual([FP]);
+        expect(await store.list("p1", { jobIds: [] })).toEqual([]);
+        // An agent with many runs: its ids are spread past one chunk; a finding found first by one and last by another comes back once.
+        const many = [...Array.from({ length: 450 }, (_, i) => `other-${i}`), "j1-p1", ...Array.from({ length: 450 }, (_, i) => `more-${i}`), "j2-p1"];
+        await store.upsert({ projectId: "p1", jobId: "j2-p1", finding: finding() });
+        const mine = await store.list("p1", { jobIds: many });
+        expect(mine).toHaveLength(CANDIDATE_FINDINGS_LIST_MAX);
+        expect(mine[0]!.fingerprint).toBe(FP);
+        expect(mine.filter((f) => f.fingerprint === FP)).toHaveLength(1);
+        // With a run as well: only findings that run found first or last, among the agent's.
+        expect((await store.list("p1", { jobId: "j1-p1", jobIds: many })).map((f) => f.fingerprint)).toEqual([FP]);
+        expect(await store.list("p2", { jobIds: many })).toEqual([]);
+    });
+
     it("never reads or writes across projects", async () => {
         const { store, db } = setup();
         const { finding: row } = await store.upsert({ projectId: "p1", jobId: "j1-p1", testId: "t-p1", finding: finding() });

@@ -456,6 +456,10 @@ export const WireMobile = z.object({
     exploredOn: z.object({ serial: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/), model: z.string().max(60).optional(), emulator: z.boolean() }).optional(),
     /** As DeviceTask.realPhone: false when the runner's owner did not turn on "Use my connected phone" (only emulators are used). */
     realPhone: z.boolean().optional(),
+    /** The project's start state and start-up budget (MobileTarget, mobile/state/clean-start.ts): applied by the runner as on the platform. An older runner ignores them. */
+    cleanStart: z.boolean().optional(),
+    grantPermissions: z.array(z.string().max(200)).max(30).optional(),
+    startupBudgetMs: z.number().int().min(500).max(60_000).optional(),
 });
 
 /** iOS tests (adapter `taqwright-ios`; additive and optional): the app already installed on the simulator and which simulator to use. */

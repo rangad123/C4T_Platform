@@ -18,6 +18,12 @@ describe("isPrivateHost", () => {
         expect(isPrivateHost("2002:808:808::")).toBe(false);
     });
 
+    it("reads the IPv4 inside a 6to4 address whose zero groups are left out", () => {
+        // 127.0.0.0, 10.0.0.0, 0.0.0.0, 169.254.0.0, 192.0.0.192, 10.0.0.1 written with `::` in place of zero groups
+        for (const h of ["2002:7f00::", "2002:a00::", "2002::", "2002::1", "2002:a9fe::", "2002:c000:c0::", "2002:a00:1::", "[2002:7f00::1]"]) expect(isPrivateHost(h), h).toBe(true);
+        for (const h of ["2002:808::", "2002:808:808::1"]) expect(isPrivateHost(h), h).toBe(false);
+    });
+
     it("reads the IPv4 inside IPv4-compatible and NAT64 IPv6 addresses", () => {
         for (const h of ["::7f00:1", "::127.0.0.1", "::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1"]) expect(isPrivateHost(h), h).toBe(true);
         for (const h of ["::808:808", "64:ff9b::808:808", "2606:4700::1111"]) expect(isPrivateHost(h), h).toBe(false);

@@ -308,6 +308,14 @@ describe("the uploaded API document", () => {
         expect(odd.operations.map((o) => o.reason)).toEqual(["One of its parameters could not be read, so it is not called.", "It needs a request body, so it is not called.", "Only GET operations are requested; HEAD is not called."]);
     });
 
+    it("never requests a GET operation whose address changes data, the rule the assessment's own crawl keeps", () => {
+        const get = { get: {} };
+        const plan = planOperations({ openapi: "3.0.0", paths: { "/api/cache/clear": get, "/api/newsletter/unsubscribe": get, "/api/account/deactivate": get, "/api/drafts/delete-all": get, "/api/reports": get } }, "https://shop.test/");
+        const by = Object.fromEntries(plan.operations.map((o) => [o.path, o]));
+        for (const p of ["/api/cache/clear", "/api/newsletter/unsubscribe", "/api/account/deactivate", "/api/drafts/delete-all"]) expect(by[p], p).toMatchObject({ request: false, kind: "not-get", url: null });
+        expect(plan.operations.filter((o) => o.request).map((o) => o.path)).toEqual(["/api/reports"]);
+    });
+
     it("the base address comes from servers (variables filled), Swagger host and basePath, or the target", () => {
         expect(baseUrlOf({ openapi: "3", servers: [{ url: "/v1" }] }, "https://shop.test/app/")).toBe("https://shop.test/v1");
         expect(baseUrlOf({ openapi: "3", servers: [{ url: "https://{env}.shop.test/api", variables: { env: { default: "staging" } } }] }, "https://shop.test/")).toBe("https://staging.shop.test/api");

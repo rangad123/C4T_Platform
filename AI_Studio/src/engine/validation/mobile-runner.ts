@@ -240,7 +240,7 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
         } finally {
             if (handle?.started && !env.keepEmulator) await handle.stop();
         }
-    });
+    }, { signal: opts.signal, log: env.log });
 }
 
 /** Every result says when it is about the app already on the phone, not the uploaded build (prepareDevice's `kept`). */

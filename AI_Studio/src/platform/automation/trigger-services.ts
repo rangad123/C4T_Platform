@@ -168,9 +168,12 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
         };
     };
 
-    /** One waiting deploy run per token: a newer deploy replaces the one still queued (never started), as it tests the newer release. */
-    const replaceWaiting = (token: TriggerToken, commit: string | undefined) => {
-        const waiting = repo.db.get<{ id: string }>("SELECT j.id FROM trigger_runs r JOIN generation_jobs j ON j.id = r.job_id WHERE r.token_id = ? AND j.status = 'QUEUED' AND j.started_at IS NULL", token.id);
+    /**
+     * One waiting deploy run per token: a newer deploy replaces the one still queued (never started), as it tests the newer release. Called
+     * once the newer run's job exists (`newJobId`): a newer deploy that a gate refuses leaves the waiting one to run.
+     */
+    const replaceWaiting = (token: TriggerToken, commit: string | undefined, newJobId: string) => {
+        const waiting = repo.db.get<{ id: string }>("SELECT j.id FROM trigger_runs r JOIN generation_jobs j ON j.id = r.job_id WHERE r.token_id = ? AND j.status = 'QUEUED' AND j.started_at IS NULL AND j.id <> ?", token.id, newJobId);
         if (waiting) repo.failQueuedJob(waiting.id, `${REPLACED_BY_NEWER}${commit ? ` (commit ${commit})` : ""}: only the newest waiting deploy runs.`);
     };
 
@@ -232,7 +235,6 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
                 // A token made before tokens kept an agent (migration 76) runs the project's default agent; with none, say how to fix it.
                 if (!token.agentId && row) await runAgentOf(agents, row, undefined).catch((e) => Promise.reject(e instanceof HttpError && e.status === 400 ? new HttpError(400, OLD_TOKEN_NO_AGENT) : e));
                 if (!store.claimSlot(token.id, minGap)) throw new RateLimited(Math.max(1, Math.ceil(store.waitMs(store.find(presented) ?? token, minGap) / 1000)));
-                replaceWaiting(token, input.commit);
                 let job: JobRow;
                 try {
                     job = await startScheduledJob(repo, { id: token.id, projectId: token.projectId, kind: "generate", agentId: token.agentId, createdBy: token.createdBy, retryFailures: 0 }, { trigger: "deploy", startedBy, deploy });
@@ -240,6 +242,7 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
                     if (e instanceof HttpError) throw e;
                     throw new HttpError(409, (e as Error).message);
                 }
+                replaceWaiting(token, input.commit, job.id);
                 store.addRun({ jobId: job.id, tokenId: token.id, commit: input.commit, environment: input.environment, callbackUrl: input.callbackUrl });
                 return { job, testCount: 0, ignored, selection: "full" };
             }
@@ -253,7 +256,6 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
             }
             if (!store.claimSlot(token.id, minGap)) throw new RateLimited(Math.max(1, Math.ceil(store.waitMs(store.find(presented) ?? token, minGap) / 1000)));
             // A busy project is no refusal: the run waits in the queue behind the running job (repo.ts claimNextJob).
-            replaceWaiting(token, input.commit);
 
             const options: JobOptions = {
                 ...DEFAULT_JOB_OPTIONS,
@@ -265,6 +267,7 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
                 deploy,
             };
             const job = await repo.createJob(token.projectId, applicationId, options);
+            replaceWaiting(token, input.commit, job.id);
             await noteCustomSkipped(repo, job.id, token.projectId);
             await notePluginSkipped(repo, job.id, token.projectId);
             store.addRun({ jobId: job.id, tokenId: token.id, commit: input.commit, environment: input.environment, callbackUrl: input.callbackUrl });

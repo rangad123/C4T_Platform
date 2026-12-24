@@ -341,7 +341,7 @@ describe("tasks for a runner agent", () => {
         expect(put.body.avds).toEqual(["Pixel_6", "Pixel_7"]);
         const { offer } = await runOnAgent(ids.mobile!);
         expect(offer).toMatchObject({ adapterId: "taqwright", testTimeoutMs: 240_000, mobile: { appPackage: "com.example.shop", avd: "Pixel_7", keepEmulator: true } });
-        // the web credentials never go to a device run, with or without settings
+        // a project without a test account sends no credentials to a device run (agent-routing.ts deviceRunEnv)
         expect(offer.env.credentials).toBeUndefined();
     }, 120_000);
 

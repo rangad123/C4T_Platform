@@ -75,11 +75,33 @@ async function settledEmulators(adb: string, env?: NodeJS.ProcessEnv): Promise<s
 }
 
 let lock: Promise<unknown> = Promise.resolve();
-/** One device, one user at a time: concurrent jobs queue instead of fighting over the emulator. */
-export function withDeviceLock<T>(fn: () => Promise<T>): Promise<T> {
-    const next = lock.then(fn, fn);
+/** Users of the device holding or waiting for the lock. */
+let users = 0;
+export const DEVICE_BUSY = "Waiting for another phone run or exploration on this computer to finish.";
+/**
+ * One device, one user at a time: concurrent jobs queue instead of fighting over the emulator. A caller that has to wait is told so (`log`), and a
+ * stop (`signal`) while it waits ends the wait at once with "Job cancelled": its turn then passes without running `fn`.
+ */
+export function withDeviceLock<T>(fn: () => Promise<T>, o: { signal?: AbortSignal | undefined; log?: ((m: string) => void) | undefined } = {}): Promise<T> {
+    if (users > 0) o.log?.(DEVICE_BUSY);
+    users++;
+    let started = false;
+    const run = () => {
+        if (o.signal?.aborted) return Promise.reject(new Error("Job cancelled"));
+        started = true;
+        return fn();
+    };
+    const next = lock.then(run, run).finally(() => users--);
     lock = next.catch(() => undefined);
-    return next;
+    const signal = o.signal;
+    if (!signal) return next;
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => {
+            if (!started) reject(new Error("Job cancelled"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        next.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    });
 }
 
 export async function ensureEmulator(avd: string, opts: EmulatorOptions = {}): Promise<EmulatorHandle> {

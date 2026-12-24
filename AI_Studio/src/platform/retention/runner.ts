@@ -505,8 +505,8 @@ export async function runScheduledRetention(p: Platform, now = Date.now()): Prom
     // The first-deploy grace starts at the first start with retention; recorded at start-up too (this is the fallback). Never moved.
     recordRetentionStart(p.db);
     const out: Array<{ projectId: string; result: "pruned" | "busy" | "recent" | "error"; files?: number }> = [];
-    for (const project of p.repo.listProjects()) {
-        const projectId = project.id as string;
+    // Ids only: this runs every scheduler tick, and the project list's counts and latest job are not needed here.
+    for (const { id: projectId } of p.db.all<{ id: string }>("SELECT id FROM projects ORDER BY created_at DESC")) {
         try {
             const policy = store.effective(projectId);
             if (!policy.enabled) continue;

@@ -1,4 +1,5 @@
 /** Types and plain-language wording for named environments and test data sets (see src/platform/environments/routes.ts). */
+import { api } from "../../api.js";
 
 export interface Environment {
     id: string;
@@ -66,3 +67,55 @@ export const ENV_HELP: Record<EnvStatus, string> = {
 export const shortAddress = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 
 export const PRODUCTION_WARNING = "Production is read-only here: tests that change data (create, update or delete something) are never run. Each run still needs your confirmation.";
+
+/** The add / edit form of the Environments panel (EnvironmentsPanel.tsx). */
+export interface VarRow {
+    key: number;
+    name: string;
+    value: string;
+}
+export interface Form {
+    /** Set when editing an existing environment (its name cannot change). */
+    editing: string | null;
+    name: string;
+    baseUrl: string;
+    apiBaseUrl: string;
+    production: boolean;
+    useProjectAccounts: boolean;
+    vars: VarRow[];
+    username: string;
+    password: string;
+    totpSecret: string;
+    apiToken: string;
+    apiAuthHeader: string;
+    /** Remove everything saved for sign-in on save. */
+    clearSecrets: boolean;
+    saved: Pick<Environment, "hasPassword" | "hasTotp" | "hasApiToken" | "hasApiAuthHeader">;
+}
+
+/**
+ * Save the form: the environment, then its sign-in. `created` runs as soon as a new environment exists, so that when its sign-in is
+ * refused (a secret that is not base32) the next Save changes that environment instead of asking to create it again ("already has
+ * an environment called ...").
+ */
+export async function saveEnvironment(projectId: string, form: Form, envs: Environment[], created: () => void): Promise<string> {
+    const variables = Object.fromEntries(form.vars.filter((v) => v.name.trim()).map((v) => [v.name.trim(), v.value]));
+    const body = { baseUrl: form.baseUrl.trim(), apiBaseUrl: form.apiBaseUrl.trim() || (form.editing ? null : undefined), production: form.production, useProjectAccounts: form.useProjectAccounts, variables };
+    const name = form.editing ?? form.name.trim();
+    if (form.editing) await api(`/projects/${projectId}/environments/${name}`, { method: "PUT", body });
+    else {
+        await api(`/projects/${projectId}/environments`, { method: "POST", body: { name, ...body } });
+        created();
+    }
+    const secrets = form.clearSecrets
+        ? { username: "", password: "", totpSecret: "", apiToken: "", apiAuthHeader: "" }
+        : {
+              ...(form.username.trim() !== (form.editing ? (envs.find((e) => e.name === name)?.username ?? "") : "") ? { username: form.username.trim() } : {}),
+              ...(form.password ? { password: form.password } : {}),
+              ...(form.totpSecret.trim() ? { totpSecret: form.totpSecret.trim() } : {}),
+              ...(form.apiToken ? { apiToken: form.apiToken } : {}),
+              ...(form.apiAuthHeader ? { apiAuthHeader: form.apiAuthHeader } : {}),
+          };
+    if (Object.keys(secrets).length) await api(`/projects/${projectId}/environments/${name}/secrets`, { method: "PUT", body: secrets });
+    return name;
+}

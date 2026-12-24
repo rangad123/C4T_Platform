@@ -21,6 +21,7 @@ import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { getTriggerServices, RUNNER_BUSY } from "../../../src/platform/automation/trigger-services.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
+import { HttpError } from "../../../src/platform/http/http-error.js";
 import { summarizeJob } from "../../../src/platform/quality/trends.js";
 import { triggeredEvents } from "../../../src/platform/alerts/channels.js";
 import { jobDeadline, jobOverTime, runnerWaitMs } from "../../../src/platform/runs/job-runner.js";
@@ -505,6 +506,31 @@ describe("a deploy while the project is busy (pipelines-9)", () => {
 
         platform.repo.setJobStatus(running.id, "COMPLETED");
         expect(platform.repo.claimNextJob(60_000, "w", undefined, others())?.id).toBe(second.body.jobId);
+    });
+
+    it("a newer deploy that is refused leaves the waiting one to run (reliability r6)", async () => {
+        getScheduleServices(platform);
+        const s = seedProject(platform, "Refused shop");
+        addTest(platform, s, "a");
+        const running = await platform.repo.createJob(s.projectId, s.appId, { ...DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [s.tests.get("a")!] });
+        platform.repo.setJobStatus(running.id, "VALIDATING");
+        const token = (await call("POST", `/api/projects/${s.projectId}/triggers`, { label: "CI" })).body.token;
+        const first = await call("POST", `/api/triggers/${token}/run`, { commit: "ccccccc" });
+        expect(first.status, JSON.stringify(first.body)).toBe(202);
+        platform.db.run("UPDATE trigger_tokens SET last_run_at = NULL");
+        // The job gate refuses the newer run (no runner can take it now): nothing new is queued, so the waiting deploy must stay.
+        const gate = platform.repo.jobGate;
+        platform.repo.jobGate = async () => {
+            throw new HttpError(409, "No runner can take this run right now.");
+        };
+        try {
+            const second = await call("POST", `/api/triggers/${token}/run`, { commit: "ddddddd" });
+            expect(second.status, JSON.stringify(second.body)).toBe(409);
+        } finally {
+            platform.repo.jobGate = gate;
+        }
+        expect(platform.repo.getJob(first.body.jobId)?.status).toBe("QUEUED");
+        platform.repo.setJobStatus(running.id, "COMPLETED");
     });
 });
 

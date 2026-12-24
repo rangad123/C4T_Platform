@@ -12,6 +12,7 @@
  *   API_DOCUMENT_MAX_REQUESTS                the most operations one assessment requests
  */
 import { parseSpecText } from "../engine/api/openapi.js";
+import { UNSAFE_GET } from "../engine/security/checks.js";
 import { isSignOut } from "./signin-rules.js";
 
 export const API_DOCUMENT_MAX_BYTES = 2 * 1024 * 1024;
@@ -166,6 +167,11 @@ export function planOperations(doc: Json, targetUrl: string): OperationPlan {
             if (!reason && url && isSignOut(url)) {
                 reason = "It looks like a sign-out address, so it is never called.";
                 kind = "sign-out";
+            }
+            // The discovery's rule for crawled links (bad practice, but common): a GET that deletes, clears, unsubscribes or pays.
+            if (!reason && url && UNSAFE_GET.test(new URL(url).pathname + new URL(url).search)) {
+                reason = "Its address looks like it changes data (such as delete, clear or unsubscribe), so it is never called, even as a GET.";
+                kind = "not-get";
             }
             if (!reason) requestable++;
             if (operations.length < API_DOCUMENT_MAX_LISTED) operations.push({ method, path: cleanPath, url: reason ? null : url, request: !reason, reason: reason ?? null, kind });

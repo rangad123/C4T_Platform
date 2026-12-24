@@ -29,23 +29,31 @@ export const RUN_ADDRESS_HELPER_SOURCE = String.raw`/** The rule of platform/htt
 function privateAddress(raw) {
     const h = String(raw).toLowerCase().replace(/\.$/, "");
     if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".internal")) return true;
-    const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+    const v4 = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(h);
     if (v4) {
         const a = Number(v4[1]);
         const b = Number(v4[2]);
-        return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+        const c = Number(v4[3]);
+        return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) || a >= 224;
     }
     if (!h.includes(":")) return false;
-    // IPv4-mapped (::ffff:), the old IPv4-compatible form (::) and NAT64 (64:ff9b::) carry an IPv4 address: judged as that address.
-    const hex = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
-    if (hex) {
-        const x = parseInt(hex[1], 16);
-        const y = parseInt(hex[2], 16);
-        return privateAddress([x >> 8, x & 255, y >> 8, y & 255].join("."));
-    }
-    const dotted = /^(?:::ffff:|::|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/.exec(h);
-    if (dotted) return privateAddress(dotted[1]);
-    return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || /^fe[89a-f]/.test(h) || h.startsWith("ff");
+    // The eight groups, so every spelling of an address gets the same answer (a dotted tail comes from a name lookup).
+    let s = h;
+    const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+    if (tail) s = s.slice(0, tail.index) + ((Number(tail[1]) << 8) | Number(tail[2])).toString(16) + ":" + ((Number(tail[3]) << 8) | Number(tail[4])).toString(16);
+    const halves = s.split("::");
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+    const g = [...left, ...Array(halves.length === 2 ? Math.max(0, 8 - left.length - right.length) : 0).fill("0"), ...right].map((x) => parseInt(x, 16));
+    if (halves.length > 2 || g.length !== 8 || g.some((x) => !(x >= 0 && x <= 0xffff))) return false;
+    const inner = (hi, lo) => privateAddress([hi >> 8, hi & 255, lo >> 8, lo & 255].join("."));
+    const zeros = (from, to) => g.slice(from, to).every((x) => x === 0);
+    // IPv4-mapped (::ffff:), the old IPv4-compatible form (::, which also holds :: and ::1) and NAT64 (64:ff9b::) carry an IPv4 address
+    // in the last 32 bits, 6to4 (2002:AABB:CCDD::) in groups 1-2: judged as that address.
+    if ((zeros(0, 5) && (g[5] === 0xffff || g[5] === 0)) || (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6))) return inner(g[6], g[7]);
+    if (g[0] === 0x2002) return inner(g[1], g[2]);
+    // fc00::/7 unique local, fe80::/10 link-local and the old fec0::/10 site-local, ff00::/8 multicast.
+    return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xff80) === 0xfe80 || (g[0] & 0xff00) === 0xff00;
 }
 
 /** The finished address of a step, as the browser or the request will use it. Throws before anything is opened or sent. */

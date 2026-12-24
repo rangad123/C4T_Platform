@@ -336,10 +336,6 @@ export class CandidateFindingStore {
         });
     }
 
-    /**
-     * A project's findings, newest seen first; with `jobId`, those that run found first or last. At most `limit` of them, and never more
-     * than CANDIDATE_FINDINGS_LIST_MAX (a limit that is not a positive whole number is the cap).
-     */
     /** A project's findings that wait for verification (Candidate or Verification pending, with a test), oldest found first, at most `limit`. */
     async waiting(projectId: string, limit: number): Promise<CandidateFindingRecord[]> {
         const rows = await this.sql.all<FindingRow>(
@@ -349,12 +345,30 @@ export class CandidateFindingStore {
         return rows.map(toRecord);
     }
 
-    async list(projectId: string, opts: { jobId?: string; limit?: number } = {}): Promise<CandidateFindingRecord[]> {
+    /**
+     * A project's findings, newest seen first; with `jobId`, those that run found first or last; with `jobIds` (an agent's runs), those
+     * one of these runs found first or last. At most `limit` of them, and never more than CANDIDATE_FINDINGS_LIST_MAX (a limit that is
+     * not a positive whole number is the cap).
+     */
+    async list(projectId: string, opts: { jobId?: string; jobIds?: readonly string[]; limit?: number } = {}): Promise<CandidateFindingRecord[]> {
         const limit = Number.isInteger(opts.limit) && opts.limit! > 0 ? Math.min(opts.limit!, CANDIDATE_FINDINGS_LIST_MAX) : CANDIDATE_FINDINGS_LIST_MAX;
-        const rows = opts.jobId
-            ? await this.sql.all<FindingRow>("SELECT * FROM candidate_findings WHERE project_id = ? AND (first_job_id = ? OR last_job_id = ?) ORDER BY last_seen_at DESC, id LIMIT ?", projectId, opts.jobId, opts.jobId, limit)
-            : await this.sql.all<FindingRow>("SELECT * FROM candidate_findings WHERE project_id = ? ORDER BY last_seen_at DESC, id LIMIT ?", projectId, limit);
-        return rows.map(toRecord);
+        const run = opts.jobId ? " AND (first_job_id = ? OR last_job_id = ?)" : "";
+        const runArgs = opts.jobId ? [opts.jobId, opts.jobId] : [];
+        if (!opts.jobIds) return (await this.sql.all<FindingRow>(`SELECT * FROM candidate_findings WHERE project_id = ?${run} ORDER BY last_seen_at DESC, id LIMIT ?`, projectId, ...runArgs, limit)).map(toRecord);
+        // A project's runs grow with every scheduled run: the ids go in chunks that stay under the drivers' bound-parameter limits, each
+        // chunk's newest `limit`, then the newest `limit` of them all (a finding can come back from two chunks: first and last run).
+        const byId = new Map<string, FindingRow>();
+        for (let i = 0; i < opts.jobIds.length; i += 400) {
+            const ids = opts.jobIds.slice(i, i + 400);
+            const marks = ids.map(() => "?").join(",");
+            const rows = await this.sql.all<FindingRow>(
+                `SELECT * FROM candidate_findings WHERE project_id = ?${run} AND (first_job_id IN (${marks}) OR last_job_id IN (${marks})) ORDER BY last_seen_at DESC, id LIMIT ?`,
+                projectId, ...runArgs, ...ids, ...ids, limit,
+            );
+            for (const r of rows) byId.set(r.id, r);
+        }
+        const newestFirst = (a: FindingRow, b: FindingRow) => (a.last_seen_at === b.last_seen_at ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.last_seen_at < b.last_seen_at ? 1 : -1);
+        return [...byId.values()].sort(newestFirst).slice(0, limit).map(toRecord);
     }
 
     /** Every finding of these tests, newest seen first, with no cap; with `jobId`, those that run found first or last. */

@@ -668,7 +668,7 @@ function AuthorizationPanel({ app, auths, state, stateText, statement, openForm,
     );
 }
 
-function AuthorizationForm({ app, statement: given, previous, onCancel, onDone }: { app: AppRow; statement?: string; previous?: RecordedAuthorization; onCancel: () => void; onDone: () => void }) {
+export function AuthorizationForm({ app, statement: given, previous, onCancel, onDone }: { app: AppRow; statement?: string; previous?: RecordedAuthorization; onCancel: () => void; onDone: () => void }) {
     const [basis, setBasis] = useState<SecurityAuthorization["basis"]>(previous?.basis ?? "client-permission");
     const [approverName, setName] = useState(previous?.approverName ?? "");
     const [approverRole, setRole] = useState(previous?.approverRole ?? "");
@@ -691,8 +691,12 @@ function AuthorizationForm({ app, statement: given, previous, onCancel, onDone }
     const preview = useFetch<{ statement: string }>(query ? `${SEC}/applications/${app.id}/authorization-statement?${query}` : null);
     // The server words the statement (it names the organization); the page words one itself only when the server sends none.
     const statement = (query ? preview.data?.statement : undefined) ?? given ?? statementFor(app, basis);
+    // Until the server has worded the statement for the chosen profile and accounts, the one on screen is the passive one: confirming
+    // it would record more than the person read.
+    const statementPending = query !== "" && preview.data === undefined;
     async function submit(e: React.FormEvent) {
         e.preventDefault();
+        if (statementPending) return;
         const errs: Record<string, string> = {};
         if (!approverName.trim()) errs.name = "Enter the name of the person at the client who authorized the assessment.";
         if (!approverRole.trim()) errs.role = "Enter the authorizing person’s role at the client, for example their job title.";
@@ -823,9 +827,22 @@ function AuthorizationForm({ app, statement: given, previous, onCancel, onDone }
                     </span>
                 </label>
             )}
-            <p className="sec-statement" data-testid="sec-statement">
-                {statement}
-            </p>
+            {designation.error && <p className="hint">The application’s cross-account test accounts could not be read ({friendlyError(designation.error.message).title}), so this authorization does not name them.</p>}
+            {statementPending ? (
+                preview.error ? (
+                    <Callout tone="danger" title="The statement for this choice could not be worded" actions={<Button size="sm" onClick={() => void preview.reload()}>Try again</Button>}>
+                        {describeApiError(preview.error)}
+                    </Callout>
+                ) : (
+                    <p className="sec-statement t-secondary" role="status">
+                        Wording the statement for this choice…
+                    </p>
+                )
+            ) : (
+                <p className="sec-statement" data-testid="sec-statement">
+                    {statement}
+                </p>
+            )}
             <label className="check">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} aria-invalid={!!errors.confirm} aria-describedby={errors.confirm ? "sa-confirm-err" : undefined} />
                 <span>
@@ -844,7 +861,7 @@ function AuthorizationForm({ app, statement: given, previous, onCancel, onDone }
                 </Callout>
             )}
             <div className="row">
-                <Button type="submit" variant="primary" icon={ShieldCheck} loading={busy}>
+                <Button type="submit" variant="primary" icon={ShieldCheck} loading={busy} disabled={statementPending}>
                     Record authorization
                 </Button>
                 <Button type="button" variant="ghost" onClick={onCancel}>
@@ -856,14 +873,16 @@ function AuthorizationForm({ app, statement: given, previous, onCancel, onDone }
 }
 
 /** Approvals of a profile above passive (src/security/profile-gate.ts): listed for everyone, recorded and withdrawn by a Crowd4Test admin only. */
-function ApprovalsPanel({ app }: { app: AppRow }) {
+export function ApprovalsPanel({ app }: { app: AppRow }) {
     const answer = useFetch<{ approvals: ProfileApprovalRow[]; statements: Record<string, string>; activeProfilesOn: boolean; environmentAllowed?: boolean; mayApprove?: boolean; approveRefusal?: string | null }>(`${SEC}/applications/${app.id}/approvals`);
     const [profile, setProfile] = useState<Exclude<ProfileKey, "passive">>("conservative-active");
     const [open, setOpen] = useState(false);
     const [confirmed, setConfirmed] = useState(false);
     const [problem, setProblem] = useState("");
     const [busy, setBusy] = useState(false);
-    if (!answer.data) return null;
+    const [withdrawing, setWithdrawing] = useState("");
+    const [withdrawProblem, setWithdrawProblem] = useState("");
+    if (!answer.data) return answer.error ? <ErrorState error={friendlyError(answer.error.message)} onRetry={answer.reload} /> : null;
     const live = answer.data.approvals.filter((x) => !x.withdrawnAt);
     // The server decides who may approve (a Crowd4Test admin) and where (development or staging only).
     const mayApprove = answer.data.mayApprove === true && answer.data.environmentAllowed !== false;
@@ -886,11 +905,16 @@ function ApprovalsPanel({ app }: { app: AppRow }) {
         }
     }
     async function withdraw(id: string) {
+        // Its own message: the approval form (where `problem` shows) is usually closed, and a refused withdrawal leaves the profile approved.
+        setWithdrawing(id);
+        setWithdrawProblem("");
         try {
             await api(`${SEC}/applications/${app.id}/approvals/${id}`, { method: "DELETE" });
             await answer.reload();
         } catch (err) {
-            setProblem(describeApiError(err));
+            setWithdrawProblem(describeApiError(err));
+        } finally {
+            setWithdrawing("");
         }
     }
     return (
@@ -922,7 +946,7 @@ function ApprovalsPanel({ app }: { app: AppRow }) {
                                 </span>
                             )}
                             {mayApprove && (
-                                <Button size="sm" variant="ghost" icon={Undo2} onClick={() => void withdraw(x.id)} aria-label={`Withdraw the approval of ${PROFILE_WORDS[x.profile]}`}>
+                                <Button size="sm" variant="ghost" icon={Undo2} loading={withdrawing === x.id} disabled={withdrawing !== ""} onClick={() => void withdraw(x.id)} aria-label={`Withdraw the approval of ${PROFILE_WORDS[x.profile]}`}>
                                     Withdraw
                                 </Button>
                             )}
@@ -931,6 +955,11 @@ function ApprovalsPanel({ app }: { app: AppRow }) {
                 </ul>
             ) : (
                 <p className="hint">No profile above passive is approved for this application.</p>
+            )}
+            {withdrawProblem && (
+                <Callout tone="danger" title="We couldn’t withdraw the approval">
+                    {withdrawProblem}
+                </Callout>
             )}
             {mayApprove && !open && (
                 <div className="row">

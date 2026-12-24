@@ -33,7 +33,8 @@ export function ReleaseDetail({ id, releaseId }: { id: string; releaseId: string
     const [busy, setBusy] = useState(false);
     useEffect(() => setView(fetched.data), [fetched.data]);
 
-    const v = view;
+    // Until the effect copies it, the first answer is shown as it is (else "Release not found" flashes once on every load).
+    const v = view ?? fetched.data;
     const projectName = project.data?.name;
     useDocumentTitle(v ? `${v.name}, release` : "Release");
     usePage({ crumbs: [{ label: "Projects", href: routes.home }, { label: projectName ?? "…", href: routes.project(id) }, { label: "Releases", href: routes.releases(id) }, { label: v?.name ?? "…" }], nav: "projects" });
@@ -219,16 +220,27 @@ function Checklist({ v, projectId, name, setName, setView, trackers }: { v: Rele
     const groups = groupByArea(v.manual.items);
     const [pending, setPending] = useState<Record<string, Result>>({});
     const [error, setError] = useState("");
+    // Saves that overlap (a note's blur, then a click on a result) may answer in any order, and each answer is the whole release as
+    // that save left it: only an answer with no other save out is shown, and after an overlap the release is read once more.
+    const out = useRef({ count: 0, overlapped: false });
 
     async function save(item: ViewItem, patch: { result: Result; note?: string }) {
         setError("");
         setPending((p) => ({ ...p, [item.id]: patch.result }));
+        const o = out.current;
+        if (o.count > 0) o.overlapped = true;
+        o.count++;
         try {
             const updated = await api<ReleaseView>(`/projects/${projectId}/releases/${v.id}/results/${item.id}`, { method: "PUT", body: { ...patch, ...(name.trim() ? { by: name.trim() } : {}) } });
-            setView(updated);
+            if (o.count === 1 && !o.overlapped) setView(updated);
         } catch (e) {
             setError(`Could not save the result for “${item.title}”. ${describeApiError(e)}`);
         } finally {
+            o.count--;
+            if (o.count === 0 && o.overlapped) {
+                o.overlapped = false;
+                await api<ReleaseView>(`/projects/${projectId}/releases/${v.id}`).then(setView, () => setError((had) => had || "The checklist could not be read again. Reload the page to see what was saved."));
+            }
             setPending((p) => {
                 const { [item.id]: _gone, ...rest } = p;
                 return rest;

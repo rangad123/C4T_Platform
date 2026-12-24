@@ -17,7 +17,7 @@
  */
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
-import { freshAccountSteps, observedBody, queryFor, referenceIds, signUpOf, SIGN_UP, uniqueByDocument, withRequiredHeaders, type DraftSpec } from "./test-specs.js";
+import { fitLength, freshAccountSteps, lowest, observedBody, queryFor, referenceIds, signUpOf, SIGN_UP, uniqueByDocument, withRequiredHeaders, type DraftSpec } from "./test-specs.js";
 import { backendOpsChains } from "./backend-ops.js";
 
 export interface WorkflowGenOptions {
@@ -215,8 +215,8 @@ function fillPath(path: string, values: Record<string, string>): string | null {
     return ok ? out : null;
 }
 
-const USERNAME_FIELD = /^(email|e-?mail|username|user_?name|user|login)$/i;
-const PASSWORD_FIELD = /^(password|pass|passwd|pwd)$/i;
+export const USERNAME_FIELD = /^(email|e-?mail|username|user_?name|user|login)$/i;
+export const PASSWORD_FIELD = /^(password|pass|passwd|pwd)$/i;
 
 /**
  * Example value for a body field — schema first, then chain_test_generator.py `_example_value`
@@ -233,9 +233,9 @@ function sample(schema: Schema | undefined, name: string, credentials: boolean, 
     const type = schema.type ?? (schema.properties ? "object" : schema.items ? "array" : "string");
     switch (type) {
         case "integer":
-            return schema.minimum ?? 1;
+            return lowest(schema, 1);
         case "number":
-            return schema.minimum ?? 1.5;
+            return lowest(schema, 1.5);
         case "boolean":
             return true;
         case "array":
@@ -258,9 +258,9 @@ function sample(schema: Schema | undefined, name: string, credentials: boolean, 
             if (schema.format === "uuid") return "123e4567-e89b-12d3-a456-426614174000";
             if (schema.format === "uri" || n.includes("url")) return "https://example.com";
             if (n.includes("phone")) return "+15550000001";
-            if (n.includes("tag")) return "test";
-            if (n.includes("name")) return `Test ${name} {{unique}}`;
-            return `test-${name}-{{unique}}`;
+            if (n.includes("tag")) return fitLength("test", schema);
+            if (n.includes("name")) return fitLength(`Test ${name} {{unique}}`, schema);
+            return fitLength(`test-${name}-{{unique}}`, schema);
         }
     }
 }
