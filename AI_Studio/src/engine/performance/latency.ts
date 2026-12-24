@@ -21,6 +21,7 @@ import type { ScriptRun } from "../validation/runner.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
 import { streamingReason } from "../api/documented-status.js";
 import { UNSAFE_GET } from "../security/checks.js";
+import { budgetValue, budgetValueSource } from "./budgets.js";
 
 /** First words of every latency failure; the finding classifier keys on it. */
 export const LATENCY_FAILURE_PREFIX = "API speed check failed:";
@@ -30,11 +31,13 @@ export const LATENCY_DEFAULT_P95_MS = 1000;
 export const LATENCY_DEFAULT_RUNS = 20;
 
 export const LATENCY_HELPER_SOURCE = String.raw`const LATENCY_PREFIX = ${JSON.stringify(LATENCY_FAILURE_PREFIX)};
+${budgetValueSource("latencyValue")}
 function latencyParse(spec) {
     const b = { p95: ${LATENCY_DEFAULT_P95_MS}, runs: ${LATENCY_DEFAULT_RUNS} };
     for (const tok of String(spec == null ? "" : spec).split(/[\s,;]+/).filter(Boolean)) {
-        const m = /^(p50|p95|max|runs)[:=]([0-9.]+)$/i.exec(tok);
-        if (m) b[m[1].toLowerCase()] = Number(m[2]);
+        const m = /^(p50|p95|max|runs)[:=](\S+)$/i.exec(tok);
+        const v = m ? latencyValue(m[1], m[2]) : NaN;
+        if (isFinite(v)) b[m[1].toLowerCase()] = v;
     }
     b.runs = Math.max(3, Math.min(30, Math.round(b.runs)));
     return b;
@@ -123,8 +126,9 @@ export interface LatencyGenOptions {
 }
 
 const budgetLabel = (budgets?: string) => {
-    const m = /(?:^|[\s,;])p95[:=]([0-9.]+)/i.exec(budgets ?? "");
-    const ms = m ? Number(m[1]) : LATENCY_DEFAULT_P95_MS;
+    const m = /(?:^|[\s,;])p95[:=](\S+)/i.exec(budgets ?? "");
+    const v = m ? budgetValue("p95", m[1]!) : NaN;
+    const ms = Number.isFinite(v) ? v : LATENCY_DEFAULT_P95_MS;
     return ms >= 1000 ? `${+(ms / 1000).toFixed(1)} s` : `${ms} ms`;
 };
 

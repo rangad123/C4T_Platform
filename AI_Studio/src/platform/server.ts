@@ -9,6 +9,7 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance } from "fastify";
 import { zipSync, strToU8 } from "fflate";
 import { z } from "zod";
+import { budgetProblem } from "../engine/performance/budgets.js";
 import { REPO_ROOT } from "../config.js";
 import { getAdapter, listAdapters, renderWithAdapter } from "../engine/frameworks/index.js";
 import { iosSpecIssues } from "../engine/mobile/ios-spec.js";
@@ -119,6 +120,12 @@ const CredentialsSchema = z
     })
     .optional();
 
+/** A budget word the checks would not understand is refused with the word named, never dropped for the default (owner 2026-12-24). */
+const budgetWords = (kind: "performance" | "load") => (v: string, ctx: z.RefinementCtx) => {
+    const problem = budgetProblem(v, kind);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+};
+
 const GenerateSchema = z.object({
     /** The website or API address. Left out only when the project's own Android app is explored (targets: ["mobile"]). */
     url: z.string().url().optional(),
@@ -146,7 +153,7 @@ const GenerateSchema = z.object({
     /** Basic load check: up to 3 safe GET endpoints, up to 10 users at once, at most 300 requests each (default false; refused for production). */
     loadChecks: z.boolean().optional(),
     /** Lower limits for the load check, e.g. "p95:500 users:5 seconds:5"; the numbers are clamped to the caps. */
-    loadBudgets: z.string().max(120).regex(/^[\w:.\s,;=-]*$/, "limits look like p95:500 errors:2 users:5 seconds:5").optional(),
+    loadBudgets: z.string().max(120).regex(/^[\w:.\s,;=-]*$/, "limits look like p95:500 errors:2 users:5 seconds:5").superRefine(budgetWords("load")).optional(),
     /** Check how search-type forms handle unusual input (default true). */
     inputChecks: z.boolean().optional(),
     /** AI judgement of screenshots by a vision-capable model (default false). */
@@ -167,7 +174,7 @@ const GenerateSchema = z.object({
     /** Remove the records that data-changing API tests create once the run ends (default true; also becomes the project's switch). */
     cleanupAfter: z.boolean().optional(),
     /** Budget overrides, e.g. "lcp:3000 weight:5000000 slow-4g". */
-    performanceBudgets: z.string().max(200).regex(/^[\w:.\s,;=-]*$/, "budgets look like lcp:3000 cls:0.1 slow-4g").optional(),
+    performanceBudgets: z.string().max(200).regex(/^[\w:.\s,;=-]*$/, "budgets look like lcp:3000 cls:0.1 slow-4g").superRefine(budgetWords("performance")).optional(),
     /** Capture visual-regression baselines for key pages (default false). */
     visual: z.boolean().optional(),
     /** Compare each key page across languages (the Localization agent; needs localizationSettings, checked below with a plain sentence). */

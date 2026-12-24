@@ -84,6 +84,8 @@ export function fitLength(value: string, schema: Schema): string {
     const min = typeof schema.minLength === "number" ? schema.minLength : 0;
     let v = rendered(value, 17) > max ? "{{unique}}" : value;
     if (rendered(v, 13) < min) v += "a".repeat(min - rendered(v, 13));
+    // shortcut: under 17 characters the value is the same every run, so a field that must be unique (a short username) is created once
+    // and then refused as taken; upgrade with a short unique placeholder that every renderer resolves.
     return rendered(v, 17) <= max ? v : "a".repeat(Math.min(max, Math.max(min, 1)));
 }
 
@@ -494,8 +496,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         // 2 ── Unauthenticated access
         // Never on a made-up record id or reference: an API without the check answers 404 there, which the "4xx" step would pass.
         // An undocumented call the browser sent signed in with a cookie gets it too (owner 2026-12-18); its 2xx is only a "check this" finding.
-        // Not on an observed sign-in, sign-up or sign-out: they are called without a session by design, so answering one is no finding.
-        const publicByUse = origin === "network" && (SIGN_IN_LIKE.test(ep.path) || SIGN_UP.test(ep.path));
+        // Not on an observed sign-in, sign-up or sign-out (never a GET such as /auth/me): called without a session by design, so answering one is no finding.
+        const publicByUse = origin === "network" && ep.method !== "GET" && (SIGN_IN_LIKE.test(ep.path) || SIGN_UP.test(ep.path));
         if ((ep.requiresAuth || (origin === "network" && ep.sentCookie && opts.signedIn)) && !publicByUse && happyPath && !unresolved.length) {
             add(
                 "auth",

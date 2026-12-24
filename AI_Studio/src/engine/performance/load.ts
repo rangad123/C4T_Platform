@@ -28,6 +28,7 @@ import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
 import { streamingReason } from "../api/documented-status.js";
+import { budgetValueSource } from "./budgets.js";
 
 /** First words of every load failure; the finding classifier keys on it. */
 export const LOAD_FAILURE_PREFIX = "Load check failed:";
@@ -43,6 +44,7 @@ export const LOAD_DEFAULT_ERROR_PERCENT = 1;
 export const LOAD_PRODUCTION_SKIP_REASON = "load checks don't run on production, so this test was not run here.";
 
 export const LOAD_HELPER_SOURCE = String.raw`const LOAD_PREFIX = ${JSON.stringify(LOAD_FAILURE_PREFIX)};
+${budgetValueSource("loadValue")}
 const LOAD_MAX_USERS = ${LOAD_MAX_USERS};
 const LOAD_MAX_REQUESTS = ${LOAD_MAX_REQUESTS};
 const LOAD_MAX_SECONDS = ${LOAD_MAX_SECONDS};
@@ -56,8 +58,8 @@ function loadNum(v, def, lo, hi) {
 function loadParse(spec) {
     const raw = {};
     for (const tok of String(spec == null ? "" : spec).split(/[\s,;]+/).filter(Boolean)) {
-        const m = /^(p95|errors|users|seconds|requests)[:=]([0-9.]+)$/i.exec(tok);
-        if (m) raw[m[1].toLowerCase()] = m[2];
+        const m = /^(p95|errors|users|seconds|requests)[:=](\S+)$/i.exec(tok);
+        if (m) raw[m[1].toLowerCase()] = loadValue(m[1], m[2]);
     }
     return {
         p95: loadNum(raw.p95, ${LOAD_DEFAULT_P95_MS}, 1, 600000),

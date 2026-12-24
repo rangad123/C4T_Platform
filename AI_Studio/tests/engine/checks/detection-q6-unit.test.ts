@@ -8,6 +8,9 @@ import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { attemptOf, executionFinding, fromCandidate } from "../../../src/platform/findings/adapters.js";
 import { modelFor } from "../../fixtures/checks-app.js";
+import { loadLatencyRuntime, generateLatencySpecs } from "../../../src/engine/performance/latency.js";
+import { loadLoadRuntime } from "../../../src/engine/performance/load.js";
+import { budgetProblem } from "../../../src/engine/performance/budgets.js";
 
 describe("page speed: layout shift", () => {
     const { perfCls } = loadPerfRuntime();
@@ -24,9 +27,11 @@ describe("page speed: layout shift", () => {
 });
 
 /** A page whose forms the input check reads through this stand-in: one GET form, one required text field. */
-function fakePage(o: { submits: Array<{ formNoValidate: boolean }>; onGoto?: (emit: (status: number) => void) => void; onClick?: (emit: (status: number) => void) => void }) {
+type Emit = (status: number, sentAt?: number) => void;
+function fakePage(o: { submits: Array<{ formNoValidate: boolean }>; onGoto?: (emit: Emit) => void; onClick?: (emit: Emit) => void }) {
     const handlers: Record<string, Array<(x: unknown) => void>> = {};
-    const emit = (status: number) => (handlers.response ?? []).forEach((h) => h({ status: () => status, url: () => "http://shop.test/api/recommendations" }));
+    const emit: Emit = (status, sentAt = Date.now()) =>
+        (handlers.response ?? []).forEach((h) => h({ status: () => status, url: () => "http://shop.test/api/recommendations?_=" + sentAt, request: () => ({ timing: () => ({ startTime: sentAt }) }) }));
     const form = { noValidate: false, querySelector: () => o.submits[0] ?? null, querySelectorAll: () => o.submits };
     const field = { tagName: "INPUT", getAttribute: (k: string) => (k === "type" ? "text" : null), required: true, name: "q", validity: { valueMissing: true }, willValidate: true };
     let evaluations = 0;
@@ -77,6 +82,15 @@ describe("input handling", () => {
         // The same error only after a submit is.
         await expect(rt.inputAssert(fakePage({ submits: [{ formNoValidate: false }], onClick: (emit) => emit(500) }), "safe nolimits")).rejects.toThrow(/makes the server fail \(HTTP 500\)/);
     });
+
+    it("errors are told apart by when their request was sent, not by when the answer came", async () => {
+        // A slow 500 from a request the page sent before the probe began, answered after the submit: the page's own.
+        await expect(rt.inputAssert(fakePage({ submits: [{ formNoValidate: false }], onClick: (emit) => emit(500, Date.now() - 60_000) }), "safe nolimits")).resolves.toBeUndefined();
+        // The probe's own 500 answered so late that the next probe's page is opening: still the probe's.
+        let sent = 0;
+        const late = fakePage({ submits: [{ formNoValidate: false }], onClick: () => { sent = Date.now(); while (Date.now() <= sent); /* the next page opens a moment later */ }, onGoto: (emit) => void (sent && emit(500, sent)) });
+        await expect(rt.inputAssert(late, "safe nolimits")).rejects.toThrow(/makes the server fail \(HTTP 500\)/);
+    });
 });
 
 describe("verification of a page health finding", () => {
@@ -104,5 +118,29 @@ describe("verification of a page health finding", () => {
         const verdict = verdictOf(view, tried, { clean: true, note: "in a fresh browser each time" });
         expect(verdict.classification.class).toBe("app_defect");
         expect(verdict.to).toBe("reproduced");
+    });
+});
+
+describe("speed and load budgets (owner 2026-12-24: units are understood, an unknown word is refused)", () => {
+    it("a time takes ms or s and page weight kb or mb; a plain number keeps its meaning", () => {
+        const perf = loadPerfRuntime().perfParse("lcp:2.5s ttfb:800ms weight:3mb cls:0.1 fcp:1500").budgets;
+        expect(perf).toMatchObject({ lcp: 2500, ttfb: 800, weight: 3 * 1048576, cls: 0.1, fcp: 1500 });
+        expect(loadLatencyRuntime().latencyParse("p95:800ms max:2s").p95).toBe(800);
+        expect(loadLatencyRuntime().latencyParse("p95:800ms max:2s").max).toBe(2000);
+        expect(loadLoadRuntime().loadParse("p95:2s seconds:5s users:4")).toMatchObject({ p95: 2000, seconds: 5, users: 4 });
+        // The step's own description quotes the budget as set.
+        const spec = generateLatencySpecs([{ method: "GET", path: "/api/items", source: "traffic", examplePath: "/api/items" } as never], { maxEndpoints: 1, budgets: "p95:2.5s" })[0]!;
+        expect(spec.expectedResults).toEqual(["95% of responses arrive within 2.5 s"]);
+    });
+
+    it("a word the checks would not understand is refused with that word named", () => {
+        expect(budgetProblem("lcp:2.5s p95:800ms cls:0.1 slow-4g signed-in", "performance")).toBeUndefined();
+        expect(budgetProblem("p95:500ms errors:2 users:5 seconds:5", "load")).toBeUndefined();
+        expect(budgetProblem("lcp:fast", "performance")).toMatch(/^“lcp:fast” is not understood\. Budgets look like /);
+        expect(budgetProblem("lcp:3000 speedy", "performance")).toMatch(/^“speedy” is not understood/);
+        // A unit that does not fit the measure, and a load word among the speed budgets.
+        expect(budgetProblem("cls:0.1s", "performance")).toMatch(/“cls:0\.1s”/);
+        expect(budgetProblem("users:5", "performance")).toMatch(/“users:5”/);
+        expect(budgetProblem("lcp:2500", "load")).toMatch(/^“lcp:2500” is not understood\. Limits look like /);
     });
 });

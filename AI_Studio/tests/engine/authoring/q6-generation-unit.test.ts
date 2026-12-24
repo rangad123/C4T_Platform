@@ -14,7 +14,7 @@ import type { DeviceSession, ScreenElement, ScreenSnapshot } from "../../../src/
 import { phoneMatchesRule } from "../../../src/engine/mobile/repair/deterministic.js";
 import { phoneElementMissing, proposePhoneRepair, REPAIR_SYSTEM } from "../../../src/engine/mobile/repair/phone-repair.js";
 import { matchesOnScreen } from "../../../src/engine/mobile/repair/screen-match.js";
-import { TestSpecSchema, type Step, type TestSpec } from "../../../src/engine/spec/schema.js";
+import { TestSpecSchema, type Locator, type Step, type TestSpec } from "../../../src/engine/spec/schema.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { validateBatch } from "../../../src/engine/validation/validator.js";
@@ -89,6 +89,17 @@ describe("phone repair judges the screen the way Taqwright finds elements", () =
         const r = await proposePhoneRepair({ ctx: { llm: model(0).llm, emit: () => undefined, openDevice: p.open, config }, spec: spec(steps), run: failedAt(1, NOT_FOUND), target: { appPackage: PKG } as never, rerun: async () => passed() });
         expect(p.taps).toEqual(["Menu"]);
         expect(r).toMatchObject({ status: "proposed", proposal: { stepIndex: 1, newLocator: { by: "testId", value: "settings_btn" } } });
+    });
+
+    it("the repaired step gets fallbacks for the new element, and the old step's fallbacks are dropped (owner 2026-12-24)", async () => {
+        const p = phone([[el(0, { text: "Settings", id: "settings_btn" })]]);
+        const old: Locator = { by: "testId", value: "settings_old", fallbacks: [{ by: "label", value: "Old settings" }] };
+        const r = await proposePhoneRepair({ ctx: { llm: model(0).llm, emit: () => undefined, openDevice: p.open, config }, spec: spec([{ action: "click", locator: old } as Step]), run: failedAt(0, NOT_FOUND), target: { appPackage: PKG } as never, rerun: async () => passed() });
+        expect(r.status).toBe("proposed");
+        if (r.status !== "proposed") return;
+        expect(r.proposal.newLocator).toMatchObject({ by: "testId", value: "settings_btn" });
+        expect(r.proposal.newLocator.fallbacks).toContainEqual({ by: "text", value: "Settings" });
+        expect(r.proposal.newLocator.fallbacks).not.toContainEqual({ by: "label", value: "Old settings" });
     });
 
     it("a text or value check whose element was never there is a missing element", () => {

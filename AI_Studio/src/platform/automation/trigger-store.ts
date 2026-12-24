@@ -176,6 +176,16 @@ export class TriggerStore {
         return this.secrets.decrypt<{ url: string }>(r.callback_enc).url;
     }
 
+    /**
+     * Start-up: the finished runs whose callback a stopped process never sent, or was still sending, become "pending" again and are returned
+     * (owner 2026-12-24). One left "sending" may have arrived already: the receiver tells the copy by its deliveryId.
+     */
+    takeBackUnsent(finished: readonly string[]): string[] {
+        const ids = this.db.all<{ job_id: string }>(`SELECT r.job_id FROM trigger_runs r JOIN generation_jobs j ON j.id = r.job_id WHERE r.callback_state IN ('pending','sending') AND j.status IN (${finished.map((s) => `'${s.replace(/[^A-Z_]/g, "")}'`).join(",")})`).map((r) => r.job_id);
+        for (const id of ids) this.db.run("UPDATE trigger_runs SET callback_state = 'pending' WHERE job_id = ? AND callback_state = 'sending'", id);
+        return ids;
+    }
+
     finishCallback(jobId: string, ok: boolean, detail?: string): void {
         this.db.run("UPDATE trigger_runs SET callback_state = ?, callback_detail = ? WHERE job_id = ?", ok ? "sent" : "failed", detail ?? null, jobId);
     }

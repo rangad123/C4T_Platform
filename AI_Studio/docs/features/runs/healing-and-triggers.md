@@ -173,7 +173,9 @@ wait for its owner's runner) the platform POSTs a JSON body with `event:
 "deploy_run_finished"`, the same fields as the status answer, the project name and a link to its runs. It goes through
 the same delivery as alerts: the address must pass the platform's address rules (and is checked again at delivery),
 redirects are not followed, and temporary failures (5xx, 429, network) are retried with a short backoff. Whether it
-arrived is recorded; a callback that cannot be delivered never affects the run. The address is stored encrypted
+arrived is recorded; a callback that cannot be delivered never affects the run. A callback the platform had not sent, or was
+still sending, when it stopped is sent when it starts again, so a receiver may get one twice: every delivery of a run's callback
+carries the same `deliveryId` (the run's job id), and a receiver drops one whose `deliveryId` it has seen. The address is stored encrypted
 (it may carry a secret) and is never shown again.
 
 **`url`.** A pipeline can run the tests against another address (a preview deployment) **only** if the token was

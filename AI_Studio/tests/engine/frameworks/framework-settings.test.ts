@@ -341,8 +341,8 @@ describe("tasks for a runner agent", () => {
         expect(put.body.avds).toEqual(["Pixel_6", "Pixel_7"]);
         const { offer } = await runOnAgent(ids.mobile!);
         expect(offer).toMatchObject({ adapterId: "taqwright", testTimeoutMs: 240_000, mobile: { appPackage: "com.example.shop", avd: "Pixel_7", keepEmulator: true } });
-        // a project without a test account sends no credentials to a device run (agent-routing.ts deviceRunEnv)
-        expect(offer.env.credentials).toBeUndefined();
+        // a device run never carries the API token, roles or a saved sign-in (agent-routing.ts deviceRunEnv)
+        expect(Object.keys(offer.env).filter((k) => ["apiToken", "roles", "storageState"].includes(k))).toEqual([]);
     }, 120_000);
 
     it("a switched-off framework is not offered to the agent at all", async () => {

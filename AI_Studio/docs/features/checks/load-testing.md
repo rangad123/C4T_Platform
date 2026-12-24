@@ -47,7 +47,8 @@ An import may contain at most 3 load checks, a test contains at most one, and a 
 | Requests that fail (5xx or no answer) | 1% (and at least 2 failures) | `errors:2` |
 
 The step's `expected` text takes a space-separated list that can also **lower** `users:5 seconds:5 requests:100`. From the API, pass `loadBudgets`
-next to `loadChecks: true` when starting an analysis.
+next to `loadChecks: true` when starting an analysis. `p95` also takes `ms` or `s` (`p95:800ms`) and `seconds` takes `s`; a word that is not
+understood is refused, and the message names the word.
 
 A budget breach is a **finding** ("Needs review") only after the half-load round, and it says what happened at both levels:
 

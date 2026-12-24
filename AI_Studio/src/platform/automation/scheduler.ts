@@ -18,6 +18,7 @@ import { isLoadSpec } from "../../engine/performance/load.js";
 import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow, type Repo } from "../repo.js";
 import { nextRunAfter, type Schedule, type ScheduleStore } from "./schedule-store.js";
 import { ACTOR_WORDS, runAs } from "../auth/actor.js";
+import { OWNER_UNCONFIRMED } from "../auth/c4t-service.js";
 
 /** The project already has a job in flight; a scheduled run must wait (one active job per project). */
 export class OverlapError extends Error {
@@ -256,8 +257,9 @@ export class Scheduler {
                 store.recordRun(s.id, { outcome: "started", jobId: job.id, at });
                 out.push({ scheduleId: s.id, result: "started", jobId: job.id });
             } catch (e) {
-                if (e instanceof OverlapError) {
-                    // Someone started a job between the check and the create: give the slot back and wait.
+                if (e instanceof OverlapError || (e instanceof Error && e.message === OWNER_UNCONFIRMED)) {
+                    // Someone started a job between the check and the create, or Crowd4Test could not be asked about the schedule's maker
+                    // (owner 2026-12-24): give the slot back and try again at the next tick.
                     store.unclaim(s.id, nextRun, s.nextRunAt!);
                     store.recordRun(s.id, { outcome: "skipped", note: e.message, at });
                     out.push({ scheduleId: s.id, result: "skipped", note: e.message });

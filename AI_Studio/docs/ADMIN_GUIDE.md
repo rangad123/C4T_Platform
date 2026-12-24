@@ -75,7 +75,7 @@ Source reuse in the app analysis ([repair-and-reuse-without-ai.md](features/ai/r
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` / `HOST` | `4000` / `127.0.0.1` | Where the server listens |
-| `API_KEY` | none | Require `x-api-key` on all API calls. **Set it on any shared host.** |
+| `API_KEY` | none | Require `x-api-key` on all API calls. **Set it on any shared host.** Without it (and without accounts) the platform answers only at localhost, an IP address or the `PUBLIC_URL` host, so a network name such as `studio-box:4000` gets 403. |
 | `SECRET_KEY` | auto-generated | Encrypts stored credentials |
 | `DATA_DIR` | `./data` | Database and generated tests |
 | `CONCURRENCY` | `3` | Parallel test authoring and validation |

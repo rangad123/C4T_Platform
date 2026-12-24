@@ -4,6 +4,7 @@ import { installCrashGuard } from "./platform/ops/crash-guard.js";
 import { secretKeyNote } from "./platform/secrets/secrets.js";
 import { getRunbookServices } from "./platform/automation/runbook-runner.js";
 import { getScheduleServices } from "./platform/automation/schedule-services.js";
+import { getTriggerServices } from "./platform/automation/trigger-services.js";
 import { installProcessLogging, startProcessOps } from "./platform/ops/process.js";
 import { applyServerNetwork } from "./platform/http/outbound-network.js";
 import { Worker } from "./platform/worker.js";
@@ -24,6 +25,8 @@ if (keyNote) (platform.config.SECRET_KEY ? console.warn : console.log)(`[securit
 // A standalone worker runs the jobs, so it needs the same adapter plug-ins as the API process (same environment, same rules).
 await loadConfiguredPlugins(platform.config);
 const schedules = getScheduleServices(platform);
+// Deploy callbacks a stopped process left unsent or half sent go out now, in the background (each carries its deliveryId).
+void getTriggerServices(platform).resendUnsent().then((n) => n && console.log(`[triggers] resent ${n} deploy callback(s) left by the last process`));
 // A runbook run left going by a process that is gone is marked interrupted (never resumed).
 const runbooks = getRunbookServices(platform);
 runbooks.recover();

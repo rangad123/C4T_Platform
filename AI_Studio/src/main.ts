@@ -4,6 +4,7 @@ import { secretKeyNote } from "./platform/secrets/secrets.js";
 import { bootstrap } from "./platform/bootstrap.js";
 import { getRunbookServices } from "./platform/automation/runbook-runner.js";
 import { getScheduleServices } from "./platform/automation/schedule-services.js";
+import { getTriggerServices } from "./platform/automation/trigger-services.js";
 import { installProcessLogging, startProcessOps } from "./platform/ops/process.js";
 import { applyServerNetwork } from "./platform/http/outbound-network.js";
 import { buildServer } from "./platform/server.js";
@@ -26,6 +27,8 @@ if (keyNote) (platform.config.SECRET_KEY ? console.warn : console.log)(`[securit
 await loadConfiguredPlugins(platform.config);
 const app = await buildServer(platform);
 const schedules = getScheduleServices(platform);
+// Deploy callbacks a stopped process left unsent or half sent go out now, in the background (each carries its deliveryId).
+void getTriggerServices(platform).resendUnsent().then((n) => n && console.log(`[triggers] resent ${n} deploy callback(s) left by the last process`));
 // A runbook run left going by a process that is gone is marked interrupted (never resumed).
 const runbooks = getRunbookServices(platform);
 runbooks.recover();

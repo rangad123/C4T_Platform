@@ -50,6 +50,8 @@ rates the severity by the typical one, and records no 95th-percentile value. In 
 
 ## Custom budgets and slow networks
 The speed step's `expected` is a space-separated list: `lcp:3000 fcp:2000 ttfb:600 cls:0.05 weight:5000000 requests:80 slow-4g`.
+A plain number is milliseconds (bytes for `weight`); a time also takes `ms` or `s` (`lcp:2.5s`, `p95:800ms`) and `weight` takes `kb` or `mb`.
+Starting an analysis with a word that is not understood is refused, and the message names the word.
 `slow-4g` throttles network and CPU (Chromium only). From the API, pass `performanceBudgets` next to `performanceChecks: true` when starting an
 analysis. In an imported spec:
 

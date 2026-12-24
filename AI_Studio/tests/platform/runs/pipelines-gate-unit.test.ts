@@ -534,6 +534,39 @@ describe("a deploy while the project is busy (pipelines-9)", () => {
     });
 });
 
+describe("deploy callbacks left by a stopped process (reliability r6)", () => {
+    it("are sent when the platform starts again, with the same deliveryId as any earlier delivery", async () => {
+        getScheduleServices(platform);
+        const got: Array<Record<string, any>> = [];
+        const rx = http.createServer((req, res) => {
+            let body = "";
+            req.on("data", (c) => (body += c));
+            req.on("end", () => (got.push(JSON.parse(body)), res.end("ok")));
+        });
+        await new Promise<void>((r) => rx.listen(0, "127.0.0.1", r));
+        try {
+            const s = seedProject(platform, "Restarted shop");
+            addTest(platform, s, "a");
+            const token = (await call("POST", `/api/projects/${s.projectId}/triggers`, { label: "CI" })).body.token;
+            const callbackUrl = `http://127.0.0.1:${(rx.address() as { port: number }).port}/done`;
+            const half = await call("POST", `/api/triggers/${token}/run`, { callbackUrl });
+            // It started, so the next deploy does not replace it.
+            platform.db.run("UPDATE generation_jobs SET status = 'VALIDATING', started_at = ? WHERE id = ?", new Date().toISOString(), half.body.jobId);
+            platform.db.run("UPDATE trigger_tokens SET last_run_at = NULL");
+            const unsent = await call("POST", `/api/triggers/${token}/run`, { callbackUrl, commit: "eeeeeee" });
+            expect([half.status, unsent.status], JSON.stringify([half.body, unsent.body])).toEqual([202, 202]);
+            // The process stopped after the runs ended: one callback was being sent (it may have arrived), the other never started.
+            for (const r of [half, unsent]) platform.repo.setJobStatus(r.body.jobId, "COMPLETED");
+            platform.db.run("UPDATE trigger_runs SET callback_state = 'sending' WHERE job_id = ?", half.body.jobId);
+            expect(await getTriggerServices(platform).resendUnsent()).toBe(2);
+            expect(got.map((b) => b.deliveryId).sort()).toEqual([half.body.jobId, unsent.body.jobId].sort());
+            for (const r of [half, unsent]) expect(platform.db.get<{ s: string }>("SELECT callback_state AS s FROM trigger_runs WHERE job_id = ?", r.body.jobId)?.s).toBe("sent");
+        } finally {
+            rx.close();
+        }
+    });
+});
+
 describe("the JUnit file follows --fail-on (pipelines-11)", () => {
     const report = (tests: Array<Partial<CiTest>>, failOn: CiReport["gate"]["failOn"]) =>
         ({
