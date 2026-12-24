@@ -48,18 +48,36 @@ export interface LocalizationDeps {
     secrets?: readonly string[];
     /** The run's saved sign-in, used in every browser the scan opens. */
     storageState?: StorageState;
+    /** The project's API address, when it has one: in the scan's scope as in the crawl's. */
+    apiBaseUrl?: string;
 }
 
 const firstLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\u001b\[[0-9;]*m/g, "").split("\n").find((l) => l.trim())?.trim().slice(0, 300) ?? "unknown error";
 
-/** Exact "ip:port" entries for the target when this run may open private addresses; none when the guard is on (the engine then refuses them itself). */
+/**
+ * Exact "ip:port" entries the engine may open for an address of the job (the target, the project's API). Private addresses only when this
+ * run may open them (with the guard on the engine refuses them itself). Public ones only on a port other than 80 and 443: the engine opens
+ * no other port of a public address unless it is named here.
+ */
 export async function allowPrivateFor(url: string): Promise<string[]> {
-    if (privateTargetsBlocked()) return [];
     const u = new URL(url);
     const host = u.hostname.replace(/^\[|\]$/g, "");
     const port = u.port || (u.protocol === "https:" ? "443" : "80");
+    const usualPort = port === "80" || port === "443";
     const addresses = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
-    return [...new Set(addresses.filter((a) => isPrivateHost(a)).map((a) => (net.isIPv6(a) ? `[${a}]:${port}` : `${a}:${port}`)))];
+    const named = addresses.filter((a) => (isPrivateHost(a) ? !privateTargetsBlocked() : !usualPort));
+    return [...new Set(named.map((a) => (net.isIPv6(a) ? `[${a}]:${port}` : `${a}:${port}`)))];
+}
+
+/** The engine adds the language to the address itself (/de/pricing): a crawled page that already has one (/en/pricing) is given without it. */
+function pagesFor(paths: readonly string[], s: LocalizationSettings): string[] {
+    if (s.localeStrategy !== "path") return paths.length ? [...paths] : ["/"];
+    const locales = new Set(s.locales.map((l) => l.toLowerCase()));
+    const bare = paths.map((p) => {
+        const m = /^\/([^/?#]+)(.*)$/.exec(p);
+        return m && locales.has(m[1]!.toLowerCase()) ? (m[2]!.startsWith("/") ? m[2]! : `/${m[2]!}`) : p;
+    });
+    return bare.length ? [...new Set(bare)] : ["/"];
 }
 
 /**
@@ -93,16 +111,19 @@ async function withNameStandIn<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** The engine's configuration for a job: only what the job says (see the file's comment). */
-export async function localizationConfig(url: string, paths: readonly string[], s: LocalizationSettings): Promise<Record<string, unknown>> {
+export async function localizationConfig(url: string, paths: readonly string[], s: LocalizationSettings, apiBaseUrl?: string): Promise<Record<string, unknown>> {
     const u = new URL(url);
+    // The project's API (on another host or port) is reached as in the crawl: the pages that read their text from it are not left empty.
+    const api = apiBaseUrl && URL.canParse(apiBaseUrl) && /^https?:$/.test(new URL(apiBaseUrl).protocol) && new URL(apiBaseUrl).origin !== u.origin ? apiBaseUrl : undefined;
+    const hostOf = (x: string) => new URL(x).hostname.replace(/^\[|\]$/g, "");
     return {
         url: u.href,
-        scope: [u.hostname.replace(/^\[|\]$/g, "")],
-        allowPrivate: await allowPrivateFor(url),
+        scope: [...new Set([hostOf(url), ...(api ? [hostOf(api)] : [])])],
+        allowPrivate: [...new Set([...(await allowPrivateFor(url)), ...(api ? await allowPrivateFor(api) : [])])],
         locales: s.locales,
         baselineLocale: s.baselineLocale,
         localeStrategy: s.localeStrategy === "query" ? { kind: "query", param: "lang" } : s.localeStrategy === "cookie" ? { kind: "cookie", name: "lang" } : { kind: "path" },
-        pages: paths.length ? [...paths] : ["/"],
+        pages: pagesFor(paths, s),
         explore: false,
         dataChangingAllowed: false,
     };
@@ -169,7 +190,7 @@ export async function runLocalizationChecks(ctx: EngineContext, deps: Localizati
     const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "aitp-l10n-"));
     let last = 0;
     try {
-        const config = await localizationConfig(deps.url, deps.paths, settings);
+        const config = await localizationConfig(deps.url, deps.paths, settings, deps.apiBaseUrl);
         ctx.emit({ stage: "validation", kind: "localization_started", message: `Localization checks: ${(config.pages as string[]).length} page(s) in ${settings.locales.length} language(s), compared with ${settings.baselineLocale}.` });
         let result;
         try {

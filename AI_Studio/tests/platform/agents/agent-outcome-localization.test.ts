@@ -15,10 +15,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
-import { outcome as module, pageName, scopeOf, type LocalizationOutcome } from "../../../src/platform/agent-outcomes/localization.js";
+import { outcome as module, pageName, routeName, scopeOf, type LocalizationOutcome } from "../../../src/platform/agent-outcomes/localization.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { buildServer } from "../../../src/platform/server.js";
-import { seedLocalization, type L10nSeeded } from "../../fixtures/l10n-seed.js";
+import { L10N_FIXTURE, seedL10nReports, seedLocalization, type L10nSeeded } from "../../fixtures/l10n-seed.js";
 
 const KEY = "agent-outcome-l10n-key-5c2d";
 let platform: Platform;
@@ -30,7 +30,15 @@ const call = async (url: string) => {
     const r = await app.inject({ method: "GET", url, headers: { "x-api-key": KEY } });
     return { status: r.statusCode, body: JSON.parse(r.body) } as { status: number; body: any };
 };
-const outcomeOf = async (run?: string): Promise<LocalizationOutcome> => (await call(`/api/projects/${s.pid}/workspace/localization/outcome${run ? `?run=${run}` : ""}`)).body;
+const outcomeOf = async (run?: string, pid = s.pid): Promise<LocalizationOutcome> => (await call(`/api/projects/${pid}/workspace/localization/outcome${run ? `?run=${run}` : ""}`)).body;
+const clone = () => JSON.parse(JSON.stringify(L10N_FIXTURE));
+/** One run of its own project, from the fixture's report changed by `edit`. */
+const oneRun = async (name: string, edit: (r: any) => void) => {
+    const r = clone();
+    edit(r);
+    const { pid, runs } = await seedL10nReports(platform, name, [r]);
+    return outcomeOf(runs[0], pid);
+};
 
 beforeAll(async () => {
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "LLM_API_KEY"]) process.env[k] = "";
@@ -48,17 +56,27 @@ afterAll(async () => {
 });
 
 describe("the Localization agent's outcome", () => {
-    it("builds the page × language grid; a cell is checked or to review", async () => {
+    it("builds the page × language grid, one row per page in every language; a cell is checked or to review", async () => {
         const o = await outcomeOf(s.fresh);
         expect(o.locales).toEqual(["en", "de"]);
         expect(o.baselineLocale).toBe("en");
-        expect(o.pages.map((p) => p.page)).toEqual(["/de/", "/de/about", "/en/", "/en/about"]);
+        // The scan opened /en/about and /de/about for the one configured page /about: one row, a cell per language.
+        expect(o.pages.map((p) => p.page)).toEqual(["/", "/about"]);
         const cells = Object.fromEntries(o.pages.map((p) => [p.page, p.cells]));
-        expect(cells["/de/about"]!.de).toEqual({ status: "to-review", findings: 1 });
-        expect(cells["/de/"]!.de).toEqual({ status: "to-review", findings: 1 });
-        expect(cells["/en/"]!.en).toEqual({ status: "checked", findings: 0 });
-        // Nothing was checked in de for the English pages: no cell, not a pass.
-        expect(cells["/en/about"]!.de).toBeUndefined();
+        expect(cells["/about"]).toEqual({ de: { status: "to-review", findings: 1 }, en: { status: "checked", findings: 0 } });
+        expect(cells["/"]).toEqual({ de: { status: "to-review", findings: 1 }, en: { status: "checked", findings: 0 } });
+    });
+
+    it("a language whose pages were not checked has no cell, and is not counted as checked", async () => {
+        const o = await oneRun("Three languages, fr not opened", (r) => {
+            r.scan.config.locales = ["en", "de", "fr"];
+            r.verdict.exitCode = 2;
+            r.scan.errors = ["http://127.0.0.1:4100/fr/: HTTP 404", "http://127.0.0.1:4100/fr/about: HTTP 404"];
+            r.findings = [];
+        });
+        expect(o.locales).toEqual(["en", "de", "fr"]);
+        expect(o.pages.every((p) => p.cells.fr === undefined)).toBe(true);
+        expect(module.headline(o)).toBe("Nothing to review, 2 pages in 2 languages");
     });
 
     it("lists each fingerprint once, with severity, confidence, page, language, element, evidence and its kept picture", async () => {
@@ -67,6 +85,10 @@ describe("the Localization agent's outcome", () => {
         expect(o.findings.map((f) => f.id)).toEqual([s.lang, s.overflow]);
         expect(o.findings[0]).toMatchObject({ severity: "major", confidence: 1, confidenceLabel: "high", page: "/de/about", locale: "de", element: "html", expected: 'lang="de"', actual: "no lang attribute", shots: [], missingShots: 0 });
         expect(o.findings[0]!.evidence[0]).toEqual({ kind: "dom", summary: "html[lang]=(absent)" });
+        // The engine checked it again in a fresh browser (status "reproduced"): said with the evidence. The overflow was not re-checked.
+        expect(o.findings[0]!.evidence.map((e) => e.summary)).toContain("Checked again in a new browser window: it showed again.");
+        expect(o.findings[1]!.evidence.map((e) => e.kind)).not.toContain("recheck");
+        expect(o.findings[0]!.route).toBe("/about");
         expect(o.findings[0]!.steps).toContain("Go to http://127.0.0.1:4100/de/about");
         expect(o.findings[1]).toMatchObject({ severity: "minor", confidence: 0.4, confidenceLabel: "low", page: "/de/", locale: "de", element: "nav a.cta", shots: [s.shot], missingShots: 0 });
     });
@@ -89,7 +111,7 @@ describe("the Localization agent's outcome", () => {
         const broken = await outcomeOf(s.broken);
         expect(broken.notes).toEqual([{ jobId: s.broken, text: "This run's localization report could not be read, so nothing from it is shown." }]);
         const stopped = await outcomeOf(s.stopped);
-        expect(stopped.notes[0]!.text).toContain("The scan stopped before it finished, so some pages or locales were not checked.");
+        expect(stopped.notes[0]!.text).toContain("The scan could not check everything it was asked to.");
         expect(module.headline(none)).toBeNull();
     });
 
@@ -108,8 +130,50 @@ describe("the Localization agent's outcome", () => {
     it("says on the Workspace card what it found", async () => {
         const ws = await call(`/api/projects/${s.pid}/workspace`);
         const card = ws.body.agents.find((a: any) => a.id === "localization");
-        expect(card.headline).toBe("3 findings to review, 5 pages in 3 languages");
+        // The stopped run (the newest) found one on the fr home page: / and /about, in en, de and fr.
+        expect(card.headline).toBe("3 findings to review, 2 pages in 3 languages");
         expect(module.headline({ runs: 1, locales: ["en", "de"], baselineLocale: "en", pages: [{ page: "/", cells: { en: { status: "checked", findings: 0 }, de: { status: "checked", findings: 0 } } }], findings: [], notes: [] })).toBe("Nothing to review, 1 page in 2 languages");
+    });
+});
+
+describe("what a run could not check is said, never shown as a finding or as nothing", () => {
+    it("every problem the scan reported is a note, also when the scan completed, with how many were left out", async () => {
+        const truncated = await oneRun("Report cut to size", (r) => {
+            r.scan.errors = ["1 lower-ranked finding(s) were left out because the report grew too large."];
+        });
+        expect(truncated.notes.map((n) => n.text)).toEqual(["The scan could not check everything it was asked to. What went wrong: 1 lower-ranked finding(s) were left out because the report grew too large."]);
+        const many = await oneRun("Seven pages not opened", (r) => {
+            r.verdict.exitCode = 2;
+            r.scan.errors = [1, 2, 3, 4, 5, 6, 7].map((n) => `http://127.0.0.1:4100/de/p${n}: HTTP 500`);
+        });
+        expect(many.notes[0]!.text).toMatch(/de\/p5: HTTP 500; and 2 more\.$/);
+    });
+
+    it("a check that could not run, or content it could not enter, is a note; the cell stays checked", async () => {
+        const base = clone().findings[0];
+        const frame = (page: string, fp: string) => ({ ...base, fingerprint: fp, page, element: "iframe", category: "functional", subcategory: "not-checked", detector: "checks/coverage@1", severity: "info", confidence: 1, description: "The frame https://video.example/embed is cross-origin, so its content was not checked.", expected: "content the checks can enter", actual: "cross-origin-frame", evidence: [], status: "detected" });
+        const o = await oneRun("Engine records", (r) => {
+            r.verdict.exitCode = 2;
+            r.scan.errors = ["checks/overflow@1 did not run on http://127.0.0.1:4100/en/: Check \"overflow\" failed to run: boom"];
+            r.findings = [
+                { ...base, fingerprint: "c0000000000000000000000000000001", page: "http://127.0.0.1:4100/en/", locale: "en", category: "functional", subcategory: "check-error", detector: "checks/overflow@1", severity: "info", confidence: 1, description: 'Check "overflow" failed to run: boom', evidence: [{ kind: "text", summary: "Error: boom\n    at /home/runner/vendor/checks.ts:1:1" }] },
+                frame("http://127.0.0.1:4100/de/", "c0000000000000000000000000000002"),
+                frame("http://127.0.0.1:4100/de/about", "c0000000000000000000000000000003"),
+            ];
+        });
+        expect(o.findings).toEqual([]);
+        expect(o.pages.flatMap((p) => Object.values(p.cells)).every((c) => c.status === "checked")).toBe(true);
+        expect(o.notes.map((n) => n.text)).toEqual([
+            'The scan could not check everything it was asked to. What went wrong: checks/overflow@1 did not run on http://127.0.0.1:4100/en/: Check "overflow" failed to run: boom.',
+            "Some content was not checked: The frame https://video.example/embed is cross-origin, so its content was not checked.",
+        ]);
+    });
+
+    it("a finding the engine's re-check did not see again says so", async () => {
+        const o = await oneRun("Not seen again", (r) => {
+            r.findings = [{ ...clone().findings[0], status: "unconfirmed" }];
+        });
+        expect(o.findings[0]!.evidence.at(-1)).toEqual({ kind: "recheck", summary: "Checked again in a new browser window: it did not show again, so it may come and go or depend on timing." });
     });
 });
 
@@ -121,5 +185,17 @@ describe("reading the report's own words", () => {
         expect(scopeOf("checks/overflow|de|http://127.0.0.1:4100/de/")).toEqual({ locale: "de", page: "/de/" });
         expect(scopeOf("checks/overflow|de|http://127.0.0.1:4100/de/|375x800@firefox")).toEqual({ locale: "de", page: "/de/" });
         expect(scopeOf("nonsense")).toBeNull();
+        expect(scopeOf("checks/overflow|de|http://127.0.0.1:4100/de/about", { kind: "path" })).toEqual({ locale: "de", page: "/about" });
+    });
+
+    it("a page in a language is named as the configured page: the language's own part of the address taken out", () => {
+        expect(routeName("http://h/de/about", "de", { kind: "path" })).toBe("/about");
+        expect(routeName("http://h/de-DE", "de-de", { kind: "path" })).toBe("/");
+        expect(routeName("http://h/de/", "de", undefined)).toBe("/");
+        // Another language's prefix, or a segment that only starts like one, stays.
+        expect(routeName("http://h/en/about", "de", { kind: "path" })).toBe("/en/about");
+        expect(routeName("http://h/delivery", "de", { kind: "path" })).toBe("/delivery");
+        expect(routeName("http://h/about?lang=de&x=1", "de", { kind: "query", param: "lang" })).toBe("/about?x=1");
+        expect(routeName("http://h/about", "de", { kind: "cookie", name: "lang" })).toBe("/about");
     });
 });

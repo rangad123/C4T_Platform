@@ -14,7 +14,7 @@
  *                                                           agent's run with its own one line (`headline`: what that run found),
  *                                                           every run with `reuseLine` (what it reused, reuse-metrics.ts; null when nothing)
  *   GET /api/projects/:id/workspace/:agentId/settings        → { keys, settings }: the defaults this agent has and the ones saved (testing-agents.ts)
- *   PUT /api/projects/:id/workspace/:agentId/settings        { level?, model?, variants?, visionChecks? } → the same; replaces them all
+ *   PUT /api/projects/:id/workspace/:agentId/settings        { level?, model?, variants?, visionChecks?, localizationSettings? } → the same; replaces them all
  *   GET  /api/projects/:id/workspace/:agentId/runs/:jobId/retry → { from }: where a Retry of that run would carry on now (explore-resume.ts resumeFrom)
  *   POST /api/projects/:id/workspace/:agentId/runs/:jobId/retry → { jobId, status, from }: a failed run again, with the same inputs, from where
  *                                                           it failed (explore-resume.ts): what it explored and the journeys it found are reused
@@ -171,6 +171,8 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         level: j.options.level ?? "thorough",
         ...sizesAsked(j.options.variants ?? []),
         ...(j.options.visionChecks !== undefined ? { screenReview: j.options.visionChecks } : {}),
+        // A Localization run's languages: said while it runs and after it failed, before any report names them.
+        ...(j.options.localizationChecks === true && j.options.localizationSettings ? { languages: { locales: j.options.localizationSettings.locales, source: j.options.localizationSettings.baselineLocale } } : {}),
     });
 
     app.get("/api/projects/:id/workspace/:agentId/runs", async (req) => {

@@ -2,12 +2,15 @@
  * The Localization Testing Agent's outcome, read from the `l10n-report` artifact its runs saved (the engine's ScanReport as JSON,
  * vendor/l10n-engine/packages/report/src/reporters.ts):
  *
- *   grid      page × locale, from the report's checkedScopes (`detector|locale|page[|viewport]`) and its findings. A cell is "checked" (the
- *             checks ran there and found nothing) or "to-review" (it has findings). The newest run that checked a page in a locale decides
- *             that cell, so a problem an older run found and a newer run did not see again is not shown.
+ *   grid      page × locale, from the report's checkedScopes (`detector|locale|page[|viewport]`) and its findings. A row is the page as
+ *             configured: the locale's own part of its address (the /de prefix, the lang= parameter) is taken out, so /de/about and
+ *             /en/about are one row. A cell is "checked" (the checks ran there and found nothing) or "to-review" (it has findings). The
+ *             newest run that checked a page in a locale decides that cell, so a problem an older run found and a newer run did not see
+ *             again is not shown.
  *   findings  one row per fingerprint (the newest run's), each with severity, confidence, page, locale, element and the pictures kept.
- *             Findings are things to review. They never fail anything: no result here is a pass or a fail of the application.
- *   notes     a run that saved no readable report, and a scan that stopped early (exit code 2, scan.errors), in plain sentences.
+ *             Findings are things to review. They never fail anything: no result here is a pass or a fail of the application. The
+ *             engine's own records that a check could not run or could not reach part of a page are notes, not findings.
+ *   notes     a run that saved no readable report, the problems a scan reported (scan.errors), and content it could not check.
  *
  * Every piece of text that came from a page or from the engine goes through the shared redaction before it is kept.
  */
@@ -40,6 +43,8 @@ export interface L10nFindingRow {
     confidenceLabel: "high" | "medium" | "low";
     /** Shown as a path (and query) when it is an address; null for a finding that names no page. */
     page: string | null;
+    /** The grid row it belongs to: `page` without the locale's own part of the address. */
+    route: string | null;
     locale: string;
     element: string | null;
     expected: string;
@@ -85,6 +90,9 @@ const FindingSchema = z.object({
     fingerprint: z.string().min(1).max(200),
     detector: text(100),
     category: text(60),
+    subcategory: z.string().max(100).optional(),
+    /** After the engine's re-check in a fresh browser: "reproduced" or "unconfirmed" (a page finding), else "detected". */
+    status: z.string().max(40).optional(),
     locale: text(40),
     page: text(1000).optional(),
     element: text(300).optional(),
@@ -131,14 +139,49 @@ export function pageName(page: string | undefined): string | null {
     }
 }
 
-/** A checkedScopes entry `detector|locale|page[|viewport]` as its locale and page; null when it is not one. */
-export function scopeOf(scope: string): { locale: string; page: string | null } | null {
+/**
+ * The page an address in `locale` stands for, as the grid names it: the engine opened `/<locale><page>` (path) or `<page>?<param>=<locale>`
+ * (query), so that part is taken out again; a cookie strategy leaves the address as it is. Not an address: as it is.
+ */
+export function routeName(page: string | undefined, locale: string, strategy: unknown): string | null {
+    if (!page) return null;
+    let u: URL;
+    try {
+        u = new URL(page);
+    } catch {
+        return redactText(page, 500);
+    }
+    const s = (strategy ?? { kind: "path" }) as { kind?: unknown; param?: unknown };
+    let p = u.pathname;
+    if (s.kind === "path") {
+        const parts = p.split("/");
+        if (parts[1]?.toLowerCase() === locale.toLowerCase()) p = `/${parts.slice(2).join("/")}`;
+    } else if (s.kind === "query" && typeof s.param === "string") u.searchParams.delete(s.param);
+    return redactText(`${p}${u.search}` || "/", 500);
+}
+
+/** A checkedScopes entry `detector|locale|page[|viewport]` as its locale and page (its grid row when `strategy` is given); null when it is not one. */
+export function scopeOf(scope: string, strategy?: unknown): { locale: string; page: string | null } | null {
     const parts = scope.split("|");
     if (parts.length < 3 || !parts[1]) return null;
     const rest = parts.slice(2);
     if (rest.length > 1 && /^\d+x\d+(?:@[a-z]+)?$/.test(rest.at(-1)!)) rest.pop();
-    return { locale: redactText(parts[1], 40), page: pageName(rest.join("|")) };
+    const locale = redactText(parts[1], 40);
+    return { locale, page: strategy === undefined ? pageName(rest.join("|")) : routeName(rest.join("|"), locale, strategy) };
 }
+
+/** The engine's records that are about its own coverage, not the application (checks/src: index.ts runIn, shared.ts notChecked). */
+const CHECK_ERROR = "check-error";
+const NOT_CHECKED = "not-checked";
+
+/** The engine's re-check of a page finding in a fresh browser (scan.ts replayStatic), in plain words. */
+const RECHECK: Record<string, string> = {
+    reproduced: "Checked again in a new browser window: it showed again.",
+    unconfirmed: "Checked again in a new browser window: it did not show again, so it may come and go or depend on timing.",
+};
+
+/** "a; b; c; and 4 more": the first few, and how many were left out. */
+const fewOf = (xs: readonly string[], max = 5) => `${xs.slice(0, max).join("; ")}${xs.length > max ? `; and ${xs.length - max} more` : ""}`;
 
 const confidenceWord = (c: number): "high" | "medium" | "low" => (c >= 0.8 ? "high" : c >= 0.5 ? "medium" : "low");
 
@@ -179,14 +222,15 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
         const configured = Array.isArray(config.locales) ? config.locales.filter((l): l is string => typeof l === "string").map((l) => redactText(l, 40)) : [];
         for (const l of configured) addLocale(l);
         if (baselineLocale === null && typeof config.baselineLocale === "string") baselineLocale = redactText(config.baselineLocale, 40);
-        if (rep.verdict.exitCode === 2) {
-            const errors = (rep.scan.errors ?? []).slice(0, 5).map((e) => redactText(e, 300));
-            notes.push({ jobId: job.id, text: `The scan stopped before it finished, so some pages or locales were not checked.${errors.length ? ` What went wrong: ${errors.join("; ")}.` : ""}` });
-        }
+        const strategy = config.localeStrategy ?? { kind: "path" };
+        // Every problem the scan reported, whatever its exit code: the adapter adds one (findings left out of a report too large) to a
+        // report that otherwise completed.
+        const errors = (rep.scan.errors ?? []).map((e) => redactText(e, 300).replace(/[.\s]+$/, ""));
+        if (rep.verdict.exitCode === 2 || errors.length) notes.push({ jobId: job.id, text: `The scan could not check everything it was asked to.${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}` });
 
         const now = new Set<string>();
         for (const s of new Set(rep.checkedScopes)) {
-            const at = scopeOf(s);
+            const at = scopeOf(s, strategy);
             if (!at?.page) continue;
             const k = `${at.page}|${at.locale}`;
             if (decided.has(k)) continue;
@@ -195,10 +239,17 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
             cellOf(at.page, at.locale);
         }
         const resolve = shotResolver(p, job.id);
+        const gaps = new Set<string>();
         for (const f of rep.findings) {
-            const page = pageName(f.page) ?? "(no page)";
+            const page = routeName(f.page, f.locale, strategy) ?? "(no page)";
             const k = `${page}|${f.locale}`;
             if (decided.has(k) || findings.has(f.fingerprint)) continue;
+            // A check that threw is already one of scan.errors; content the checks could not enter is a gap in what was checked.
+            if (f.subcategory === CHECK_ERROR) continue;
+            if (f.subcategory === NOT_CHECKED) {
+                gaps.add(f.description.replace(/[.\s]+$/, ""));
+                continue;
+            }
             now.add(k);
             addLocale(f.locale);
             const shots: string[] = [];
@@ -218,11 +269,12 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
                 confidence: f.confidence,
                 confidenceLabel: confidenceWord(f.confidence),
                 page: pageName(f.page),
+                route: page === "(no page)" ? null : page,
                 locale: f.locale,
                 element: f.element ?? null,
                 expected: f.expected,
                 actual: f.actual,
-                evidence: f.evidence.map((e) => ({ kind: e.kind, summary: e.summary })),
+                evidence: [...f.evidence.map((e) => ({ kind: e.kind, summary: e.summary })), ...(f.status && Object.hasOwn(RECHECK, f.status) ? [{ kind: "recheck", summary: RECHECK[f.status]! }] : [])],
                 steps: f.reproduction,
                 shots,
                 missingShots: missing,
@@ -231,6 +283,7 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
             cell.status = "to-review";
             cell.findings++;
         }
+        if (gaps.size) notes.push({ jobId: job.id, text: `Some content was not checked: ${fewOf([...gaps])}.` });
         for (const k of now) decided.add(k);
     }
 
@@ -256,6 +309,12 @@ export const outcome: AgentOutcomeModule<LocalizationOutcome> = {
     headline: (o) => {
         if (!o.pages.length && !o.findings.length) return null;
         const checked = o.pages.filter((p) => Object.keys(p.cells).length).length;
-        return `${o.findings.length ? `${counted(o.findings.length, "finding")} to review` : "Nothing to review"}, ${counted(checked, "page")} in ${counted(o.locales.length, "language")}`;
+        return `${o.findings.length ? `${counted(o.findings.length, "finding")} to review` : "Nothing to review"}, ${counted(checked, "page")} in ${counted(checkedLocales(o).length, "language")}`;
     },
 };
+
+/** The locales some page was really checked in, in the outcome's order (a chosen locale whose every page failed to open is not one). */
+export function checkedLocales(o: { locales: readonly string[]; pages: readonly GridRow[] }): string[] {
+    const seen = new Set(o.pages.flatMap((p) => Object.keys(p.cells)));
+    return o.locales.filter((l) => seen.has(l));
+}

@@ -4,7 +4,8 @@
  * (mapped to the report's scale) and nothing is called a defect. A run that saved no readable report or stopped early is said as a
  * limitation, never as "nothing found".
  */
-import type { L10nFindingRow, LocalizationOutcome } from "../../agent-outcomes/localization.js";
+import { DETECTORS } from "../../../../vendor/l10n-engine/packages/report/src/catalogue.ts";
+import { checkedLocales, type L10nFindingRow, type LocalizationOutcome } from "../../agent-outcomes/localization.js";
 import { claim, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -12,6 +13,9 @@ import { cited, counted, ids, listed } from "./util.js";
 
 const SEVERITY: Record<L10nFindingRow["severity"], Severity> = { critical: "critical", major: "high", minor: "medium", info: "low" };
 const WORDS: Record<L10nFindingRow["severity"], string> = { critical: "Critical", major: "Major", minor: "Minor", info: "Info" };
+
+/** The engine's own words for a check (its catalogue: title and how to fix), by detector id without its version; undefined when it has none. */
+const checkInfo = (detector: string) => (Object.hasOwn(DETECTORS, detector.split("@")[0]!) ? DETECTORS[detector.split("@")[0]!] : undefined);
 
 /** The pictures kept for a finding; with none, the run's own record is what it rests on. */
 function refsOf(f: L10nFindingRow, ev: EvidenceIndex): string[] {
@@ -21,12 +25,13 @@ function refsOf(f: L10nFindingRow, ev: EvidenceIndex): string[] {
 
 function coverage(o: LocalizationOutcome, ev: EvidenceIndex): ReportSection | null {
     if (!o.pages.length) return null;
+    const langs = checkedLocales(o);
     const refs = ids(o.findings.flatMap((f) => f.shots.slice(0, 1).map((s) => ev.artifact(s, `Screenshot of ${f.page ?? "the page"} in ${f.locale}`))));
     return {
         id: "l10n-coverage",
         kind: "coverage",
         title: "Pages and locales checked",
-        claims: cited("fact", `${counted(o.pages.length, "page")} checked in ${counted(o.locales.length, "language")}: ${listed(o.locales, 10)}${o.baselineLocale ? `. ${o.baselineLocale} is the baseline the others are compared with` : ""}.`, refs.length ? refs : ids(ev.runIds.map((j) => ev.run(j, "The run that checked these pages")))),
+        claims: cited("fact", `${counted(o.pages.length, "page")} checked in ${counted(langs.length, "language")}: ${listed(langs, 10)}${o.baselineLocale ? `. ${o.baselineLocale} is the baseline the others are compared with` : ""}.`, refs.length ? refs : ids(ev.runIds.map((j) => ev.run(j, "The run that checked these pages")))),
         table: {
             columns: [
                 { key: "page", label: "Page" },
@@ -52,7 +57,7 @@ function findingsSection(o: LocalizationOutcome, ev: EvidenceIndex): ReportSecti
         id: "l10n-findings",
         kind: "findings",
         title: "Findings to review",
-        claims: cited("fact", `${counted(o.findings.length, "finding")} to review on ${counted(new Set(o.findings.map((f) => f.page)).size, "page")}, in ${listed([...new Set(o.findings.map((f) => f.locale))])}. They are for a person to judge; none of them fails the run.`, all),
+        claims: cited("fact", `${counted(o.findings.length, "finding")} to review on ${counted(new Set(o.findings.map((f) => f.route)).size, "page")}, in ${listed([...new Set(o.findings.map((f) => f.locale))])}. They are for a person to judge; none of them fails the run.`, all),
         findings: o.findings.map((f) => f.id),
         table: {
             columns: [
@@ -80,7 +85,7 @@ function findingOf(f: L10nFindingRow, ev: EvidenceIndex): ReportFinding {
         title: f.title,
         severity: SEVERITY[f.severity],
         severityLabel: WORDS[f.severity],
-        severityBasis: `Set by the localization check ${f.detector.split("@")[0]}`,
+        severityBasis: `Set by the localization check ${checkInfo(f.detector)?.title ?? f.detector.split("@")[0]}`,
         impact: null,
         confidence: f.confidenceLabel,
         confidenceBasis: `The check's own confidence is ${Math.round(f.confidence * 100)} percent; this is to review, not a verified problem`,
@@ -94,7 +99,8 @@ function findingOf(f: L10nFindingRow, ev: EvidenceIndex): ReportFinding {
             ...f.evidence.slice(0, 5).flatMap((e) => cited("observation", `${e.summary.replace(/\.*$/, "")}.`, refs)),
             ...(f.missingShots ? cited("fact", `${counted(f.missingShots, "picture")} the scan named for this finding ${f.missingShots === 1 ? "was" : "were"} not kept.`, ids(ev.run(f.jobId, "The run that found it"))) : []),
         ],
-        recommendation: claim("recommendation", `Look at ${f.page ?? "the page"} in ${f.locale}${f.element ? ` (${f.element})` : ""} and decide whether the translation or the layout needs a change.`, refs),
+        // The check's own fix, without the page: findings of one check share it, and the report says it once for all of them.
+        recommendation: claim("recommendation", checkInfo(f.detector)?.fix ?? "Look at the page in that language and decide whether the translation or the layout needs a change.", refs),
         reproduction: null,
         steps: f.steps,
         evidence: refs,
@@ -108,13 +114,13 @@ export const localizationSections: AgentSectionBuilder<LocalizationOutcome> = {
     limitations: (o, ev) => {
         const out: Claim[] = [];
         for (const n of o.notes) out.push(...cited("fact", n.text, ids(ev.run(n.jobId, "The run this note is about"))));
-        if (o.pages.length && o.locales.length < 2) out.push(...cited("fact", "Only one locale was checked, so nothing was compared between languages.", ids(ev.runIds.map((j) => ev.run(j, "The run that checked it")))));
+        if (o.pages.length && checkedLocales(o).length < 2) out.push(...cited("fact", "Only one locale was checked, so nothing was compared between languages.", ids(ev.runIds.map((j) => ev.run(j, "The run that checked it")))));
         if (o.pages.length) out.push(claim("recommendation", "Treat every finding as something to look at, not as a failed check: the checks measure the page, they do not judge the translation.", [], "rules"));
         return out;
     },
     metrics: (o) => ({
         pages: o.pages.length,
-        locales: o.locales.length,
+        locales: checkedLocales(o).length,
         findingsToReview: o.findings.length,
         screenshots: o.findings.reduce((n, f) => n + f.shots.length, 0),
         notes: o.notes.length,

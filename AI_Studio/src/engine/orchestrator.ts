@@ -2080,7 +2080,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             const viaJourney = new Set(journeyPages.map((j) => j.path));
             const keys = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => barePath(page.path || "/"));
             const paths = [...new Set(keys)].filter((p) => !viaJourney.has(p) && (state || !signedIn?.gated.has(p)));
-            await runLocalizationChecks(ctx, { url: req.url, paths, settings: req.localizationSettings, sink, secrets: authoringSecretsOf(req), ...(state ? { storageState: state } : {}) });
+            await runLocalizationChecks(ctx, { url: req.url, paths, settings: req.localizationSettings, sink, secrets: authoringSecretsOf(req), ...(state ? { storageState: state } : {}), ...(req.apiBaseUrl ? { apiBaseUrl: req.apiBaseUrl } : {}) });
         }
 
         // The screen map: which transitions the authored web tests follow (and the ones they took that the crawl did not see).

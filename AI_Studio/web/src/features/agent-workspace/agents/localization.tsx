@@ -205,7 +205,8 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                     </h3>
                     <BadgeKey label="the grid’s words" entries={present.map((s) => ({ word: CELL[s].label, text: CELL[s].help }))} />
                 </div>
-                <div style={{ overflowX: "auto" }}>
+                {/* Wider than a phone with several languages: focusable, so the keyboard can scroll it. */}
+                <div style={{ overflowX: "auto" }} role="region" aria-labelledby="l10n-grid" tabIndex={0} data-testid="l10n-grid-scroll">
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--type-body-sm-size)" }}>
                         <thead>
                             <tr>
@@ -268,8 +269,10 @@ function Run({ projectId, jobId }: { projectId: string; jobId: string }) {
 /** What it uses: the address, the sign-in, and the languages saved for this agent. */
 function Setup({ projectId }: { projectId: string }) {
     const inputs = useFetch<AgentInputs>(`/projects/${projectId}/agent-inputs`);
-    const saved = useFetch<AgentSettingsAnswer>(`/projects/${projectId}/workspace/${ID}/settings`).data?.settings.localizationSettings;
-    if (inputs.loading) return <ListSkeleton rows={3} />;
+    const settings = useFetch<AgentSettingsAnswer>(`/projects/${projectId}/workspace/${ID}/settings`);
+    const saved = settings.data?.settings.localizationSettings;
+    // Not "None saved yet" while the saved languages load, or when they could not be read.
+    if (inputs.loading || settings.loading) return <ListSkeleton rows={3} />;
     const d = inputs.data;
     if (!d) return <ErrorState error={{ title: "What this agent uses could not be loaded", body: inputs.error?.message ?? "" }} onRetry={() => void inputs.reload()} />;
     return (
@@ -286,7 +289,11 @@ function Setup({ projectId }: { projectId: string }) {
                 </dd>
                 <dt>Languages</dt>
                 <dd data-testid="setup-locales">
-                    {saved ? `${saved.locales.join(", ")} (source: ${saved.baselineLocale}; the site picks its language by ${STRATEGY[saved.localeStrategy].noun})` : "None saved yet. Choose them in the settings above, or when you start a run."}
+                    {settings.error
+                        ? "The saved languages could not be loaded."
+                        : saved
+                          ? `${saved.locales.join(", ")} (source: ${saved.baselineLocale}; the site picks its language by ${STRATEGY[saved.localeStrategy].noun})`
+                          : "None saved yet. Save them in the settings above: a schedule or a runbook step of this agent needs them, and the Run form starts from them."}
                 </dd>
             </dl>
         </section>
@@ -302,12 +309,26 @@ const STRATEGY: Record<LocalizationSettings["localeStrategy"], { label: string; 
 /** Common languages offered as ticks; any other tag can be added by hand. */
 const COMMON = ["en", "de", "fr", "es", "it", "pt-BR", "nl", "sv", "pl", "tr", "ru", "ja", "ko", "zh-CN", "ar", "he", "hi"];
 export const LOCALIZATION_DEFAULT: LocalizationSettings = { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" };
-const TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
 const MAX_LOCALES = 10;
+const TOO_MANY = `Choose at most ${MAX_LOCALES} languages.`;
 
-/** The plain sentence saying why these settings cannot start a run, or null when they can. */
+/** A tag the server and the engine take (src/engine/localization/settings.ts): its shape, and Intl can read it (not en-12 or en-US-US). */
+export function isTag(tag: string): boolean {
+    if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(tag)) return false;
+    try {
+        Intl.getCanonicalLocales(tag);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** The plain sentence saying why these settings cannot start a run, or null when they can: the server's refusals, in its words. */
 export function localizationProblem(s: LocalizationSettings): string | null {
     if (s.locales.length < 2) return "Choose at least two languages: the source language and one to compare it with.";
+    if (s.locales.length > MAX_LOCALES) return TOO_MANY;
+    if (!s.locales.every(isTag)) return "A language is written as a tag such as en, de-DE or pt-BR.";
+    if (new Set(s.locales.map((l) => l.toLowerCase())).size !== s.locales.length) return "Each language can be chosen once.";
     if (!s.locales.includes(s.baselineLocale)) return "The source language must be one of the chosen languages.";
     return null;
 }
@@ -326,12 +347,19 @@ export function LocalePicker({ value, onChange }: { value: LocalizationSettings;
     const [error, setError] = useState("");
     const shown = [...COMMON, ...value.locales.filter((l) => !COMMON.includes(l))];
     const set = (locales: string[]) => onChange({ ...value, locales, baselineLocale: locales.includes(value.baselineLocale) ? value.baselineLocale : (locales[0] ?? "") });
-    const toggle = (l: string, on: boolean) => set(on ? [...value.locales, l].slice(0, MAX_LOCALES) : value.locales.filter((x) => x !== l));
+    const toggle = (l: string, on: boolean) => {
+        // An eleventh tick says why it did not take, rather than staying empty without a word.
+        if (on && value.locales.length >= MAX_LOCALES) return setError(TOO_MANY);
+        // "fr" when "FR" was added by hand: the server takes each language once, whatever its case.
+        if (on && value.locales.some((x) => x.toLowerCase() === l.toLowerCase())) return setError("That language is already chosen.");
+        setError("");
+        set(on ? [...value.locales, l] : value.locales.filter((x) => x !== l));
+    };
     function add() {
         const tag = extra.trim();
-        if (!TAG.test(tag)) return setError("Write a language as a tag such as en, de-DE or pt-BR.");
+        if (!isTag(tag)) return setError("Write a language as a tag such as en, de-DE or pt-BR.");
         if (value.locales.some((l) => l.toLowerCase() === tag.toLowerCase())) return setError("That language is already chosen.");
-        if (value.locales.length >= MAX_LOCALES) return setError(`Choose at most ${MAX_LOCALES} languages.`);
+        if (value.locales.length >= MAX_LOCALES) return setError(TOO_MANY);
         setError("");
         setExtra("");
         set([...value.locales, tag]);
