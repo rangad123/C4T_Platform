@@ -5,7 +5,7 @@
  * into every script containing a `pageSpeed` assert (so a downloaded script runs on its own), and
  * `loadPerfRuntime()` compiles the very same text for the live interpreter and for tests.
  *
- * The assert's `expected` is an optional space-separated list of overrides: "lcp:2500 fcp:1800 ttfb:800 cls:0.1 tbt:200
+ * The assert's `expected` is an optional space-separated list of overrides: "lcp:2500 fcp:1800 ttfb:800 cls:0.1 tbt:200 (times take ms or s, weight kb or mb; budgets.ts)
  * weight:3000000 requests:100 slow-4g". Defaults are Google's "good" Core Web Vitals thresholds (plus a page weight and
  * request-count budget). `slow-4g` throttles network and CPU (Chromium only). `signed-in` carries the session of the page
  * under test (cookies + local storage) into the fresh measurement contexts, for pages that sit behind a login
@@ -19,6 +19,7 @@
  */
 import type { Page } from "@playwright/test";
 import { guardedContext } from "../discovery/guard-proxy.js";
+import { budgetValueSource } from "./budgets.js";
 
 /** First words of every page-speed failure; the finding classifier keys on it. */
 export const PERFORMANCE_FAILURE_PREFIX = "Page speed check failed:";
@@ -43,14 +44,16 @@ export const PERF_HELPER_SOURCE = String.raw`const PERF_PREFIX = ${JSON.stringif
 const PERF_GOOD = ${JSON.stringify(PERF_GOOD)};
 const PERF_POOR = ${JSON.stringify(PERF_POOR)};
 const PERF_RUNS = ${PERF_RUNS};
+${budgetValueSource("perfValue")}
 
 function perfParse(spec) {
     const budgets = Object.assign({}, PERF_GOOD);
     let throttle = false;
     for (const tok of String(spec == null ? "" : spec).split(/[\s,;]+/).filter(Boolean)) {
         if (tok.toLowerCase() === "slow-4g") { throttle = true; continue; }
-        const m = /^(lcp|fcp|ttfb|cls|tbt|weight|requests)[:=]([0-9.]+)$/i.exec(tok);
-        if (m) budgets[m[1].toLowerCase()] = Number(m[2]);
+        const m = /^(lcp|fcp|ttfb|cls|tbt|weight|requests)[:=](\S+)$/i.exec(tok);
+        const v = m ? perfValue(m[1], m[2]) : NaN;
+        if (isFinite(v)) budgets[m[1].toLowerCase()] = v;
     }
     return { budgets, throttle };
 }

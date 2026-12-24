@@ -156,12 +156,12 @@ export function capabilityProblem(adapter: { id: string; label?: string; runtime
 
 // ── the run environment on the wire ─────────────────────────────────────────
 
-/** RunEnv → the wire form. A remote run is cleaned up by the agent, because the application may only be reachable from its network. */
 /** What a phone test run (Android or iOS) needs of the run's environment: the address, the window choice and the project's test account, nothing else. */
 export function deviceRunEnv(env: RunEnv): RunEnv {
     return { baseUrl: env.baseUrl, headless: env.headless, ...(env.credentials ? { credentials: { username: env.credentials.username, password: env.credentials.password } } : {}) };
 }
 
+/** RunEnv → the wire form. A remote run is cleaned up by the agent, because the application may only be reachable from its network. */
 export function toWireEnv(env: RunEnv): WireRunEnv {
     const w: WireRunEnv = { baseUrl: env.baseUrl, headless: env.headless };
     if (env.apiBaseUrl !== undefined) w.apiBaseUrl = env.apiBaseUrl;

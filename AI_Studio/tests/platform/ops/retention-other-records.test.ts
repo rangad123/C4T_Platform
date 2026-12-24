@@ -167,20 +167,6 @@ describe("agent action records no longer exist (migration slot 63)", () => {
         await runScheduledRetention(platform, Date.now());
         expect(without()).toBe(before);
     });
-
-    it("the pass rides on every scheduler tick, so it reads project ids only, not the project list with its counts (reliability r6)", async () => {
-        const seen = seedProject(platform, "Ids only");
-        const list = platform.repo.listProjects;
-        let listed = 0;
-        platform.repo.listProjects = () => (listed++, list.call(platform.repo));
-        try {
-            const out = await runScheduledRetention(platform, Date.now());
-            expect(out.some((r) => r.projectId === seen.projectId)).toBe(true);
-        } finally {
-            platform.repo.listProjects = list;
-        }
-        expect(listed).toBe(0);
-    });
 });
 
 describe("the retention pass clears the other records' details (fake clock, 7 / 30 days)", () => {

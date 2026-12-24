@@ -1,7 +1,10 @@
 /**
  * Quality round 6, lane apitest: generated API tests that were wrong or weak (no browser, no AI).
  */
+import { EventEmitter } from "node:events";
+import type { Page } from "playwright";
 import { describe, expect, it } from "vitest";
+import { NetworkInterceptor } from "../../../src/engine/discovery/network.js";
 import { parseOpenApi } from "../../../src/engine/api/openapi.js";
 import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
 import { generateApiWorkflowSpecs } from "../../../src/engine/api/workflows.js";
@@ -90,6 +93,12 @@ describe("apitest-4: sign-ins and observed passwords", () => {
     it("no observed sign-in or sign-up gets the no-credentials check (they are public by use)", () => {
         expect(specs.filter((s) => s.title.includes("rejects requests without credentials"))).toEqual([]);
     });
+    it("a signed-in GET under /auth/ or /session still gets it: who-am-I calls must refuse a visitor", () => {
+        const me = observed({ path: "/api/auth/me", examplePath: "/api/auth/me", sentCookie: true, responseSchema: { type: "object", properties: {} } });
+        const session = observed({ path: "/api/session", examplePath: "/api/session", sentCookie: true, responseSchema: { type: "object", properties: {} } });
+        const got = generateApiSpecs([me, session], { allowMutating: false, maxPerEndpoint: 10, signedIn: true }).specs.filter((s) => s.title.includes("rejects requests without credentials"));
+        expect(got.map((s) => s.title.split(":")[0])).toEqual(["GET /api/auth/me", "GET /api/session"]);
+    });
     it("a redacted observed password is sent as a made-up strong one, the same in its confirmation", () => {
         const body = requests(byTitle(specs, "POST /api/register: succeeds")!).at(-1)!.body;
         expect(body.password).not.toContain("redacted");
@@ -129,5 +138,30 @@ describe("apitest-5: a form-only endpoint gets its body form-encoded", () => {
             expect(sent[0]).not.toHaveProperty("data");
             expect(sent[1]).toMatchObject({ data: { name: "a" } });
         });
+    });
+});
+
+describe("apitest-6 (owner 2026-12-24): discovery keeps card and session record ids, and still redacts card data and session tokens", () => {
+    /** The body the interceptor keeps for one observed POST (just enough of a Playwright request and response). */
+    async function kept(url: string, sent: Record<string, unknown>): Promise<{ body: unknown; examplePath?: string }> {
+        const page = new EventEmitter();
+        const net = new NetworkInterceptor();
+        net.attach(page as unknown as Page);
+        net.setCurrentPage("https://board.test/");
+        const request = { url: () => url, method: () => "POST", resourceType: () => "fetch", headers: () => ({}), allHeaders: async () => ({}), postData: () => JSON.stringify(sent) };
+        page.emit("response", { url: () => url, status: () => 201, request: () => request, headers: () => ({ "content-type": "application/json" }), json: async () => ({}) });
+        await new Promise((r) => setTimeout(r, 0));
+        const ep = net.getDiscoveredEndpoints()[0]!;
+        return { body: ep.sampleRequestBody, examplePath: ep.examplePath };
+    }
+    it("a moved kanban card and a booked class keep their ids", async () => {
+        expect((await kept("https://board.test/api/moves", { cardId: 12, card_id: 12, sessionId: "s-9", session_id: 9, listId: 3 })).body).toEqual({ cardId: 12, card_id: 12, sessionId: "s-9", session_id: 9, listId: 3 });
+    });
+    it("card numbers, CVV/CVC, expiry and session tokens stay redacted", async () => {
+        const { body } = await kept("https://board.test/api/pay", { cardNumber: "4111111111111111", cvv: "123", cvc: "123", expiry: "12/30", exp_month: 12, cardExpiry: "12/30", sessionToken: "t", sessionid: "abc", cardTokenId: "tok_1", session: "s" });
+        expect(Object.values(body as object).every((v) => v === "[redacted]")).toBe(true);
+    });
+    it("a session_id in an address stays redacted (there it is a session token)", async () => {
+        expect((await kept("https://board.test/api/checkout?session_id=cs_1", {})).examplePath).toBe("/api/checkout?session_id=redacted");
     });
 });

@@ -170,7 +170,9 @@ describe("phone repair: without AI first", () => {
         expect(reruns).toHaveLength(1);
         expect(r.status).toBe("proposed");
         if (r.status !== "proposed") return;
-        expect(r.proposal.newLocator).toEqual({ by: "testId", value: "basket_link" });
+        expect(r.proposal.newLocator).toMatchObject({ by: "testId", value: "basket_link" });
+        // With fallbacks for the new element, as exploration writes them (owner decision 2026-12-24).
+        expect(r.proposal.newLocator.fallbacks).toContainEqual({ by: "text", value: "Cart" });
         expect(r.proposal.reason).toBe("Found without AI: the text “cart!” is not on the phone's screen at this step, and “Cart” is (found by the same text). The test passed when it was run once with it.");
         expect(events.find((e) => e.kind === "repaired_without_ai")?.data).toEqual({ testId: "MOB-001", kind: "same-text", stepIndex: 0 });
         expect(phone.closed()).toBe(1);

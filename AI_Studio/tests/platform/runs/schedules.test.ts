@@ -19,6 +19,8 @@ import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { getScheduleServices, type ScheduleServices } from "../../../src/platform/automation/schedule-services.js";
 import { describeCadence, nextRunAfter, ScheduleStore } from "../../../src/platform/automation/schedule-store.js";
 import { Scheduler, startScheduledJob } from "../../../src/platform/automation/scheduler.js";
+import { OWNER_UNCONFIRMED } from "../../../src/platform/auth/c4t-service.js";
+import { HttpError } from "../../../src/platform/http/http-error.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { detectFlaky } from "../../../src/platform/quality/trends.js";
 
@@ -336,6 +338,28 @@ describe("scheduler (injected clock)", () => {
         expect(after.lastOutcome).toBe("error");
         expect(after.lastNote).toMatch(/no tests/i);
         expect(after.nextRunAt).toBeGreaterThan(clockNow);
+    });
+
+    it("keeps its slot when Crowd4Test cannot confirm the schedule's maker for a moment, and runs at the next tick (reliability r6)", async () => {
+        const s = seedProject("Owner unconfirmed");
+        clockNow = Date.UTC(2026, 6, 6, 0, 0);
+        const sched = svc.store.create({ projectId: s.projectId, name: "nightly", kind: "validate", cadence: { type: "daily", time: "02:00" } });
+        let reachable = false;
+        const scheduler = new Scheduler({
+            store: svc.store,
+            repo: platform.repo,
+            clock: () => clockNow,
+            startRun: async (x) => {
+                if (!reachable) throw new HttpError(503, OWNER_UNCONFIRMED);
+                return await platform.repo.createJob(x.projectId, platform.repo.getLatestApplicationPublic(x.projectId)!.id as string, { ...DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [], trigger: "schedule", scheduleId: x.id });
+            },
+        });
+        clockNow = sched.nextRunAt! + 1;
+        expect((await scheduler.tick())[0]).toMatchObject({ result: "skipped", note: OWNER_UNCONFIRMED });
+        expect(svc.store.get(sched.id)).toMatchObject({ nextRunAt: sched.nextRunAt, lastOutcome: "skipped" });
+        reachable = true;
+        clockNow += 30_000;
+        expect((await scheduler.tick())[0]).toMatchObject({ result: "started" });
     });
 });
 

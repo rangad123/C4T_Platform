@@ -23,7 +23,7 @@ import { contradicts, words } from "../../healing/similarity.js";
 import type { Locator, Step, TestSpec } from "../../spec/schema.js";
 import type { ScriptRun } from "../../validation/runner.js";
 import type { DeviceAction, DeviceSession, ScreenElement, ScreenSnapshot } from "../device/types.js";
-import { chooseLocator } from "../explore/locators.js";
+import { locatorFor } from "../explore/locators.js";
 import { SCREEN_CLOSE, SCREEN_OPEN } from "../explore/prompts.js";
 import { dialogButtons, judgeAction, labelOf } from "../explore/safety.js";
 import { cleanAppText, scrubSecrets } from "../explore/text.js";
@@ -290,7 +290,8 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
         for (const pick of phoneDeterministicPicks(old, candidates, snap.elements, alternatives)) {
             if (i.ctx.signal?.aborted) return none("the job was stopped");
             if (!safe(pick.element)) continue;
-            const loc = pick.locator ?? chooseLocator(pick.element, snap.elements).loc;
+            // With checked fallbacks for the new element, as exploration writes them; the old ones named the element that is gone (owner 2026-12-24).
+            const loc = pick.locator ?? locatorFor(pick.element, snap.elements).loc;
             if (!loc || sameLocator(loc, old)) continue;
             const patched = applyLocator(i.spec, stepIndex, old, loc);
             if (!patched.ok) continue;
@@ -328,7 +329,7 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
         if (old.by !== "testId" && old.by !== "css" && old.value && (chosen.desc || chosen.text) && contradicts(words(old.value), words(chosen.desc || chosen.text))) return none(`the AI chose “${labelOf(chosen)}”, whose name says something other than ${describeLocator(old)}`);
         const verdict = judgeAction(need === "type" ? { kind: "type", index: chosen.index, text: "x" } : { kind: "tap", index: chosen.index }, snap, { allowDataChanges: i.allowDataChanges === true });
         if (need !== "any" && !verdict.ok) return none(`the AI chose “${labelOf(chosen)}”, which the safety rules do not allow (${verdict.message})`);
-        const loc = chooseLocator(chosen, snap.elements).loc;
+        const loc = locatorFor(chosen, snap.elements).loc;
         if (!loc) return none(`the AI chose “${labelOf(chosen)}”, which has no name a test can use`);
         if (sameLocator(loc, old)) return none("the AI chose the element the step already names");
         proposal = { newLocator: loc, label: labelOf(chosen), why: reply.reason ? cleanAppText(reply.reason, 160) : "" };

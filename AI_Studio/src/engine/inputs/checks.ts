@@ -274,6 +274,7 @@ async function inputAssert(page, mode) {
     // What the page does on its own when it is opened again before a probe (a widget's 500, a script error on load) is no answer to the
     // input: kept aside, and only what is new after the probe is the form's.
     const onLoad = new Set();
+    let settled = false, last = null, opening = 0;
     const onError = (e) => {
         const text = String((e && e.message) || e).slice(0, 80);
         if (!current) onLoad.add("script|" + text);
@@ -282,9 +283,14 @@ async function inputAssert(page, mode) {
     const onResponse = (r) => {
         try {
             if (r.status() < 500 || new URL(r.url()).origin !== origin) return;
-            const key = "server|" + r.status() + "|" + r.url();
-            if (!current) onLoad.add(key);
-            else if (!onLoad.has(key)) note("server", "high", current.form, current.probe, "HTTP " + r.status());
+            const u = new URL(r.url());
+            const key = "server|" + r.status() + "|" + u.origin + u.pathname;
+            // Judged by when the request was sent, however late it is answered: during a probe it is that probe's, while the page
+            // is being opened it is the page's own.
+            const sent = r.request().timing().startTime;
+            const owner = !(sent > 0) ? current : current && sent >= current.start ? current : last && sent >= last.start && sent < opening ? last : null;
+            if (!owner) onLoad.add(key);
+            else if (!onLoad.has(key)) note("server", "high", owner.form, owner.probe, "HTTP " + r.status());
         } catch (e) { /* ignore */ }
     };
     page.on("pageerror", onError);
@@ -293,12 +299,15 @@ async function inputAssert(page, mode) {
         for (const form of forms) {
             if (!form.text) continue;
             for (const probe of INPUT_PROBES) {
+                if (current) last = current;
                 current = null;
+                opening = Date.now();
                 try {
                     await page.goto(url, { waitUntil: "load", timeout: 30000 });
-                    // A single-page app fetches after "load": what those requests answer is still the page's own, not the probe's.
-                    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => undefined);
-                    current = { form: form, probe: probe };
+                    // Once: a single-page app's script errors after "load" are the page's own; the kept set serves every later probe.
+                    if (!settled) await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => undefined);
+                    settled = true;
+                    current = { form: form, probe: probe, start: Date.now() };
                     const f = page.locator("form").nth(form.index);
                     const fields = f.locator("input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],textarea");
                     const n = Math.min(await fields.count(), 3);

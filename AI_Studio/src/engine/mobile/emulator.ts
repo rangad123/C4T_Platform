@@ -83,6 +83,7 @@ export const DEVICE_BUSY = "Waiting for another phone run or exploration on this
  * stop (`signal`) while it waits ends the wait at once with "Job cancelled": its turn then passes without running `fn`.
  */
 export function withDeviceLock<T>(fn: () => Promise<T>, o: { signal?: AbortSignal | undefined; log?: ((m: string) => void) | undefined } = {}): Promise<T> {
+    if (o.signal?.aborted) return Promise.reject(new Error("Job cancelled"));
     if (users > 0) o.log?.(DEVICE_BUSY);
     users++;
     let started = false;

@@ -23,7 +23,13 @@ export function normalizeApiPath(pathname: string): string {
  * Field and query-parameter names whose values are credentials or personal secrets. Short words only match the whole
  * name, so ordinary fields (postcode, author, spinner) keep their values.
  */
-const SECRET_NAME = /pass(word)?|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|cookie|^(auth|sig|otp|pin|code)$/i;
+const SECRET_NAME = /pass(word)?|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|expir(?:y|ation)|^exp[-_]?(?:month|year)$|cookie|^(auth|sig|otp|pin|code)$/i;
+/**
+ * A body field naming a card or session record by its id (cardId, card_id, sessionId: a kanban card, a booked class) is a reference, not a
+ * secret (owner 2026-12-24): replayed as "[redacted]", every test of that write is refused. A name with another secret word (tokenId,
+ * cardTokenId), all-lower "sessionid" (Django's session key) and query parameters (session_id there is a session token) stay redacted.
+ */
+const recordId = (name: string) => /(?:[a-z0-9]I[dD]|[_-][iI][dD])$/.test(name) && !SECRET_NAME.test(name.replace(/card|session/gi, ""));
 
 export const REDACTED = "[redacted]";
 /** How far into a JSON body the redaction and the shape description go, and how many array items a sample keeps. */
@@ -43,7 +49,7 @@ export function redactQuery(u: URL): string {
 function sampleOf(value: unknown, depth = 0): unknown {
     if (depth > MAX_SAMPLE_DEPTH || value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) return value.slice(0, MAX_SAMPLE_ITEMS).map((item) => sampleOf(item, depth + 1));
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SECRET_NAME.test(k) ? REDACTED : sampleOf(v, depth + 1)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SECRET_NAME.test(k) && !recordId(k) ? REDACTED : sampleOf(v, depth + 1)]));
 }
 
 /** A JSON-Schema-like description of a value's shape, as far as one example shows it. */

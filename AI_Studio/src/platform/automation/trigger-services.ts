@@ -99,6 +99,8 @@ export interface TriggerServices {
     status(token: string, jobId: string): TriggerStatus;
     /** Worker hook: delivers the callback of a finished deploy run. Never throws. */
     onJobFinished(job: JobRow): Promise<void>;
+    /** Start-up: delivers the callbacks of finished deploy runs that a stopped process left unsent or half sent. Returns how many. Never throws. */
+    resendUnsent(): Promise<number>;
 }
 
 const cache = new WeakMap<Platform, TriggerServices>();
@@ -293,13 +295,29 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
                 const base = (p.config.PUBLIC_URL || `http://${p.config.HOST === "0.0.0.0" || p.config.HOST === "::" ? "localhost" : p.config.HOST}:${p.config.PORT}`).replace(/\/+$/, "");
                 const result = await deliver(
                     url,
-                    { event: "deploy_run_finished", sentAt: new Date().toISOString(), project: { id: job.projectId, name: project?.name ?? null }, link: `${base}/#/projects/${job.projectId}/runs`, ...status },
+                    // deliveryId: the same on every delivery of this run's callback, so a receiver can drop a copy sent again after a restart.
+                    { event: "deploy_run_finished", deliveryId: job.id, sentAt: new Date().toISOString(), project: { id: job.projectId, name: project?.name ?? null }, link: `${base}/#/projects/${job.projectId}/runs`, ...status },
                     opts.delivery,
                 );
                 store.finishCallback(job.id, result.ok, result.ok ? undefined : (result.error ?? "not delivered"));
             } catch (err) {
                 console.error(`[job ${job.id.slice(0, 8)}] trigger callback failed:`, err instanceof Error ? err.message : err);
             }
+        },
+
+        async resendUnsent() {
+            let ids: string[];
+            try {
+                ids = store.takeBackUnsent(TERMINAL_STATES);
+            } catch (err) {
+                console.error("[triggers] could not look for unsent callbacks:", err instanceof Error ? err.message : err);
+                return 0;
+            }
+            for (const id of ids) {
+                const job = repo.getJob(id);
+                if (job) await services.onJobFinished(job);
+            }
+            return ids.length;
         },
     };
     cache.set(p, services);
