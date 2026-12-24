@@ -10,7 +10,7 @@ describe("isPrivateHost", () => {
 
     it("counts 192.0.0.0/24 (the 192.0.0.192 metadata address) and the documentation ranges as not public", () => {
         for (const h of ["192.0.0.192", "192.0.0.1", "192.0.2.5", "198.51.100.7", "203.0.113.9"]) expect(isPrivateHost(h), h).toBe(true);
-        for (const h of ["192.0.3.1", "192.1.0.1", "198.51.101.1", "203.0.114.1"]) expect(isPrivateHost(h), h).toBe(false);
+        for (const h of ["192.0.1.1", "192.0.3.1", "192.1.0.1", "198.51.101.1", "203.0.114.1"]) expect(isPrivateHost(h), h).toBe(false);
     });
 
     it("reads the IPv4 inside a 6to4 address", () => {

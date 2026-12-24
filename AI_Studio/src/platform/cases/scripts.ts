@@ -53,7 +53,9 @@ export function caseDescription(c: Pick<ManualCase, "title" | "steps"> & Partial
  * instead of losing its last steps and the case's own expected results, which come last (a script then checks less than the case says).
  */
 function fitLines(lines: string[], max: number): string {
-    const joined = (cap: number) => lines.map((l) => (l.length > cap ? `${l.slice(0, cap - 3)}...` : l)).join("\n");
+    // The title and the test data stay whole: a shortened value (a 256-character boundary string) would make the script test another value.
+    const whole = (l: string, i: number) => i === 0 || l.startsWith("Test data: ");
+    const joined = (cap: number) => lines.map((l, i) => (!whole(l, i) && l.length > cap ? `${l.slice(0, cap - 3)}...` : l)).join("\n");
     for (let cap = 400; cap >= 40; cap -= 20) {
         const text = joined(cap);
         if (text.length <= max) return text;

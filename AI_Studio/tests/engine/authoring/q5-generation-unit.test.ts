@@ -51,6 +51,13 @@ describe("a long written case keeps its last steps and its own expected results"
         expect(text).toContain("12. Step 12");
         expect(text).toContain("Check that The order confirmation shows the order number");
     });
+    it("never shortens the test data, so the script uses the exact value", () => {
+        const steps = Array.from({ length: 12 }, (_, i) => ({ action: `Step ${i + 1}: ${"do the thing ".repeat(8)}`, expected: `Result ${i + 1} shows ${"details ".repeat(14)}` }));
+        const value = "a".repeat(256);
+        const text = caseDescription({ title: "Name at the 256-character limit", steps, testData: [{ field: "Name", kind: "boundary", value, missing: false }] });
+        expect(text).toContain(value);
+        expect(text.length).toBeLessThanOrEqual(PLAIN_MAX_LENGTH);
+    });
     it("leaves a short case exactly as written", () => {
         const text = caseDescription({ title: "Log in", steps: [{ action: "Open /login", expected: "the form shows" }] });
         expect(text).toBe("Log in\n1. Open /login\nCheck that the form shows");
