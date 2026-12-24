@@ -186,6 +186,8 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
         const project = await resolveProject(client, args.project);
         // --env: the platform runs the tests against that named environment (address, sign-in and variables saved there).
         const envChoice = args.env ? { environment: args.env, ...(args["confirm-production"] ? { confirmProduction: true } : {}) } : {};
+        // --timeout covers waiting for a busy project and the run itself together.
+        const deadline = Date.now() + args.timeout * 1000;
         let jobId: string;
         try {
             if (specsFile) {
@@ -221,7 +223,7 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
         stopUnfinished = () => Promise.race([client.json("DELETE", `/test-generation/${jobId}`).then(() => undefined, () => undefined), new Promise<void>((r) => setTimeout(r, 5000).unref())]);
         let job;
         try {
-            job = await waitForJob(client, jobId, args.timeout, remote ? 2000 : 400, io);
+            job = await waitForJob(client, jobId, Math.max(1, Math.ceil((deadline - Date.now()) / 1000)), remote ? 2000 : 400, io);
         } catch (e) {
             await stopUnfinishedRun();
             throw e;
