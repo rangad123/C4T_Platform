@@ -100,14 +100,14 @@ export default async function BlogCategoriesPage({
             <form action={toggleCategoryActiveAction}>
               <input type="hidden" name="id" value={row.id} />
               <input type="hidden" name="isActive" value={(!row.isActive).toString()} />
-              <Button
-                type="submit"
+              <SubmitButton
                 variant="ghost"
                 size="sm"
                 iconLeft={row.isActive ? 'eye-off' : 'eye'}
+                pendingLabel={row.isActive ? 'Retiring…' : 'Reactivating…'}
               >
                 {row.isActive ? 'Retire' : 'Reactivate'}
-              </Button>
+              </SubmitButton>
             </form>
           </div>
         ) : null,

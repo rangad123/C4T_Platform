@@ -200,8 +200,10 @@ ratingsRouter.post(
     body: z.object({ isVisible: z.boolean(), reason: z.string().trim().max(1000).optional() }),
   }),
   async (req, res) => {
-    const existing = await prisma.rating.findUnique({
-      where: { id: param(req, 'id') },
+    // Only a rating the caller can see: a Sub-Admin scoped to their assigned
+    // projects moderates those projects' ratings, not every project's.
+    const existing = await prisma.rating.findFirst({
+      where: { id: param(req, 'id'), ...ratingScope(req.user!) },
       select: { id: true, subjectUserId: true },
     })
     if (!existing) throw new NotFoundError('Rating')

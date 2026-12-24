@@ -314,7 +314,11 @@ export default async function CustomerCommunicationPage({
             description="Conversations and platform announcements, newest first."
             flush={inboxItems.length > 0}
           >
-            {inboxItems.length === 0 ? (
+            {'error' in threadsResult || 'error' in announcementsResult ? (
+              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                Your inbox could not be loaded. Refresh in a moment.
+              </p>
+            ) : inboxItems.length === 0 ? (
               <EmptyState
                 icon="message-square"
                 title="Nothing here yet"
@@ -330,7 +334,11 @@ export default async function CustomerCommunicationPage({
             title="Start a conversation"
             description="Pick the project it is about, and the team working on it is included automatically."
           >
-            {projects.length === 0 ? (
+            {'error' in projectsResult ? (
+              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                Your projects could not be loaded. Refresh in a moment.
+              </p>
+            ) : projects.length === 0 ? (
               <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
                 You need a project before you can start a conversation about one.
               </p>

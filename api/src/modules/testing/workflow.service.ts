@@ -94,7 +94,15 @@ async function queueScope(
 
   if (projectId) {
     const resolved = await projectRelations(user, projectId)
-    if (!resolved || !can(user, action, resolved.relations)) throw new NotFoundError('Project')
+    // The same two checks a decision makes (`authorizeOnProject`), so the
+    // queue never lists a row its own review button would 404 on.
+    if (
+      !resolved ||
+      !can(user, 'project.read', resolved.relations) ||
+      !can(user, action, resolved.relations)
+    ) {
+      throw new NotFoundError('Project')
+    }
     return { project: { id: projectId }, ...(query.buildId ? { buildId: query.buildId } : {}) }
   }
 
@@ -104,6 +112,7 @@ async function queueScope(
       action === 'testing.review' ? PERMISSIONS.PROJECT_WRITE : PERMISSIONS.PROJECT_ASSIGN
     const broad =
       user.permissions.includes(permission) &&
+      user.permissions.includes(PERMISSIONS.PROJECT_READ) &&
       !user.permissions.includes(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED)
     return {
       project: broad

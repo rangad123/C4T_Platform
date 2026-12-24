@@ -99,7 +99,8 @@ describe('normaliseReport', () => {
     const p = await prisma.triageReportProfile.findUniqueOrThrow({ where: { bugId: w.bugA.id } })
     expect(p.projectId).toBe(w.projectA.id)
     expect(p.contentHash).toBe(facts.contentHash)
-    expect(p.errorSignature).toBe('typeerror: cannot read properties of undefined (reading <str>)')
+    // A short property name says which error it is and is kept (see `quotedValue` and extract.test.ts).
+    expect(p.errorSignature).toBe("typeerror: cannot read properties of undefined (reading 'id')")
     expect(p.environment).toMatchObject({
       browser: 'Chrome',
       browserVersion: '120.0.6099',

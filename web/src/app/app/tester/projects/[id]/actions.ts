@@ -6,6 +6,7 @@ import { actionFetch } from '@/lib/api/action-fetch'
 import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
+import { failureDetail } from '@/lib/testing/workflow'
 
 /**
  * Server Actions for the tester's build workspace.
@@ -114,7 +115,7 @@ export async function reportTestResult(formData: FormData): Promise<void> {
   const devices = formTrimmed(formData, 'devices')
   const browsers = formTrimmed(formData, 'browsers')
 
-  let notice = 'result-saved'
+  let target = back('result-saved')
   try {
     await actionFetch(`test-cases/${testCaseId}/reports`, {
       method: 'POST',
@@ -127,8 +128,11 @@ export async function reportTestResult(formData: FormData): Promise<void> {
     })
     revalidatePath(detailPath(id))
   } catch (error) {
-    notice = reasonFor(error)
+    // Not `reasonFor`: its codes are worded for invitations, so "this case is
+    // not assigned to you" (409) read as "that invitation was already answered".
+    const detail = failureDetail(error)
+    target = `${back('error')}${detail ? `&detail=${encodeURIComponent(detail)}` : ''}`
   }
 
-  redirect(back(notice))
+  redirect(target)
 }

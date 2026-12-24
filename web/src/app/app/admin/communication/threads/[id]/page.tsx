@@ -11,7 +11,7 @@ import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Field } from '@/components/ds/forms/Field'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { serverFetch } from '@/lib/api/server'
-import { requireRole } from '@/lib/auth/session'
+import { hasPermission, requireRole } from '@/lib/auth/session'
 import { formatDateTime, personName, titleCase } from '@/lib/admin/format'
 import { ApiError } from '@/lib/api/types'
 import { closeThread, postThreadMessage } from './actions'
@@ -95,7 +95,7 @@ export default async function ThreadDetailPage({
   params: Promise<{ id: string }>
   searchParams: Promise<{ error?: string }>
 }) {
-  await requireRole(['ADMIN', 'SUB_ADMIN'])
+  const viewer = await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const { id } = await params
   const { error: errorCode } = await searchParams
@@ -152,6 +152,10 @@ export default async function ThreadDetailPage({
 
   const messageCount = thread._count.messages
   const title = threadTitle(thread)
+  // The API's rules: closing needs communication.write; posting needs it too
+  // unless the viewer takes part in the conversation.
+  const canModerate = hasPermission(viewer, 'communication.write')
+  const canPost = canModerate || thread.participants.some((p) => p.user.id === viewer.id)
 
   return (
     <DetailShell
@@ -262,7 +266,7 @@ export default async function ThreadDetailPage({
             )}
           </Panel>
 
-          {thread.isClosed ? null : (
+          {thread.isClosed || !canModerate ? null : (
             <Panel
               title="Moderation"
               description="Closing stops every participant from posting. The API has no reopen route, so treat it as final."
@@ -428,7 +432,7 @@ export default async function ThreadDetailPage({
             route, so a new thread is the way to carry on this subject.
           </p>
         </Panel>
-      ) : (
+      ) : !canPost ? null : (
         <Panel
           title="Add a message"
           description="Posted under your own name and role. Every participant is notified."

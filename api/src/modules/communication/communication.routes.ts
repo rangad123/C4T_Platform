@@ -12,7 +12,7 @@ import {
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
-import { requirePermission, isAdminSide } from '../../middleware/authorize.js'
+import { requirePermission, isAdminSide, hasPermission } from '../../middleware/authorize.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { ForbiddenError, NotFoundError, BadRequestError } from '../../lib/errors.js'
@@ -276,6 +276,12 @@ communicationRouter.post(
       },
     })
     if (!thread) throw new NotFoundError('Conversation')
+    // `thread.post` in policy.ts: a participant may always reply; a Sub-Admin
+    // reading someone else's thread needs `communication.write` to post in it.
+    const isParticipant = thread.participants.some((p) => p.userId === req.user!.id)
+    if (!isParticipant && !hasPermission(req.user!, PERMISSIONS.COMMUNICATION_WRITE)) {
+      throw new ForbiddenError('Missing required permission: communication.write')
+    }
     if (thread.isClosed) throw new ForbiddenError('This conversation is closed')
 
     if (input.attachmentFileIds.length > 0) {
@@ -333,8 +339,15 @@ communicationRouter.post(
   requirePermission(PERMISSIONS.COMMUNICATION_WRITE),
   validate({ params: threadIdParam }),
   async (req, res) => {
+    // Only a thread the caller can see: a Sub-Admin scoped to their assigned
+    // projects may not close conversations on anyone else's.
+    const visible = await prisma.thread.findFirst({
+      where: { id: param(req, 'id'), ...threadVisibility(req.user!) },
+      select: { id: true },
+    })
+    if (!visible) throw new NotFoundError('Conversation')
     const thread = await prisma.thread.update({
-      where: { id: param(req, 'id') },
+      where: { id: visible.id },
       data: { isClosed: true },
       select: { id: true, isClosed: true },
     })

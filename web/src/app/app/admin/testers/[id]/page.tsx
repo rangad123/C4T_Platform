@@ -441,6 +441,10 @@ const RATING_NOTICES: Record<string, { tone: 'success' | 'error'; message: strin
     tone: 'error',
     message: 'That status change was not accepted — reload the page and try again.',
   },
+  'tester-status-archived': {
+    tone: 'error',
+    message: 'This account is archived. Reinstate it from Users first.',
+  },
   'tester-status-failed': {
     tone: 'error',
     message: 'The tester status could not be changed. Try again.',

@@ -35,6 +35,7 @@ import {
   lastEditedColumn,
 } from '@/components/bug-tracker/ProjectBugFilters'
 import { DownloadLink } from '@/components/admin/DownloadLink'
+import { workflowNotices } from '@/lib/testing/workflow'
 import { reportTestResult, respondToInvitation } from './actions'
 import type {
   AnnouncementRow,
@@ -129,6 +130,8 @@ export default async function TesterProjectWorkspacePage({
   searchParams: Promise<{
     section?: string
     notice?: string
+    /** The API's own sentence for a refused test result (`notice=error`). */
+    detail?: string
     announcement?: string
     buildId?: string
     /** The Bugs tabs' filters — see `ProjectBugFilters`. */
@@ -148,6 +151,7 @@ export default async function TesterProjectWorkspacePage({
   const {
     section: rawSection,
     notice,
+    detail,
     announcement: announcementId,
     buildId: requestedBuildId,
   } = resolvedSearchParams
@@ -479,7 +483,7 @@ export default async function TesterProjectWorkspacePage({
         )
       }
     >
-      <Notice code={notice} notices={NOTICES} />
+      <Notice code={notice} notices={workflowNotices(NOTICES, detail)} />
 
       {/* ── The invitation, when it is still open ─────────────────────── */}
       {isInvited ? (
@@ -906,13 +910,16 @@ export default async function TesterProjectWorkspacePage({
                       <SubmitButton variant="primary" pendingLabel="Saving…">
                         {latest ? 'Report again' : 'Report result'}
                       </SubmitButton>
-                      <Button
-                        href={`/app/tester/bugs/new?projectId=${project.id}&buildId=${activeBuildId}&testCaseId=${tc.id}`}
-                        variant="secondary"
-                        iconLeft="bug"
-                      >
-                        Failed — file a bug
-                      </Button>
+                      {/* Same gate as Report a bug: a paused or closed project takes no reports. */}
+                      {capabilities.canReportBug ? (
+                        <Button
+                          href={`/app/tester/bugs/new?projectId=${project.id}&buildId=${activeBuildId}&testCaseId=${tc.id}`}
+                          variant="secondary"
+                          iconLeft="bug"
+                        >
+                          Failed — file a bug
+                        </Button>
+                      ) : null}
                     </form>
                   </li>
                 )

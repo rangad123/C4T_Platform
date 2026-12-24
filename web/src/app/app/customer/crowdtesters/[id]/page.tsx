@@ -158,9 +158,10 @@ export default async function CrowdtesterProfilePage({
   }
 
   // Optional: a profile is still worth showing if the history fails to load.
-  const engagements =
-    (await serverFetchOrNull<readonly TesterEngagement[]>(`testers/discover/${id}/engagements`)) ??
-    []
+  const engagementsRead = await serverFetchOrNull<readonly TesterEngagement[]>(
+    `testers/discover/${id}/engagements`,
+  )
+  const engagements = engagementsRead ?? []
 
   const rating = formatRating(tester.ratingAverage)
 
@@ -354,7 +355,9 @@ export default async function CrowdtesterProfilePage({
           description="What this tester has done on your projects."
           flush={engagements.length > 0}
         >
-          {engagements.length === 0 ? (
+          {engagementsRead === null ? (
+            <Muted>Their work history could not be loaded. Refresh in a moment.</Muted>
+          ) : engagements.length === 0 ? (
             <Muted>This tester has not worked on any of your projects yet.</Muted>
           ) : (
             <Table

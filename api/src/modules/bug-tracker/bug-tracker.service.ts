@@ -3,6 +3,7 @@ import { type BugSeverity, BugTrackerProvider, ExternalIssueStatus, Prisma } fro
 import { env } from '../../config/env.js'
 import { prisma } from '../../lib/prisma.js'
 import { authorize, can } from '../../lib/access/policy.js'
+import { isAdminSide } from '../../middleware/authorize.js'
 import { bugRelations, organisationRelations } from '../../lib/access/relations.js'
 import { BadRequestError, ConflictError, NotFoundError } from '../../lib/errors.js'
 import { decryptSecret, encryptSecret } from '../../lib/payment-encryption.js'
@@ -273,6 +274,10 @@ async function resolveBug(user: Express.AuthenticatedUser, bugId: string) {
 /** What the bug page shows: the issue if exported, and whether this caller may export. */
 export async function getBugExport(user: Express.AuthenticatedUser, bugId: string) {
   const { relations, bug } = await resolveBug(user, bugId)
+  const canExport = can(user, 'bug.export', relations)
+  // The tracker is the customer's own (see `bug.export`): a tester reading
+  // their bug learns nothing about it, not even its issue key or Jira site.
+  if (!canExport && !isAdminSide(user)) return { issue: null, connected: false, canExport }
   const [issue, connection] = await Promise.all([
     prisma.bugExternalIssue.findUnique({
       where: { bugId_provider: { bugId, provider: BugTrackerProvider.JIRA_CLOUD } },
@@ -286,7 +291,7 @@ export async function getBugExport(user: Express.AuthenticatedUser, bugId: strin
   return {
     issue,
     connected: connection !== null,
-    canExport: can(user, 'bug.export', relations),
+    canExport,
   }
 }
 

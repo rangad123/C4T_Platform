@@ -83,6 +83,8 @@ export default async function NewTesterBugPage({
 }: {
   searchParams: Promise<{
     error?: string
+    /** The API's own sentence for a refused report — "\"Platforms tested\" is required". */
+    detail?: string
     projectId?: string
     buildId?: string
     /** Set by "Failed — file a bug" on a test case: this bug is that case's failure. */
@@ -91,7 +93,9 @@ export default async function NewTesterBugPage({
 }) {
   await requireRole(['TESTER'])
   const params = await searchParams
-  const errorMessage = params.error ? (ERROR_MESSAGES[params.error] ?? ERROR_MESSAGES.failed) : null
+  const errorMessage = params.error
+    ? (params.detail ?? ERROR_MESSAGES[params.error] ?? ERROR_MESSAGES.failed)
+    : null
 
   const assignments = await serverFetchOrNull<readonly Assignment[]>('projects/my-assignments')
   const reportable = (assignments ?? []).filter(
@@ -223,7 +227,13 @@ export default async function NewTesterBugPage({
       ) : null}
 
       {!preselected ? (
-        reportable.length === 0 ? (
+        assignments === null ? (
+          <EmptyState
+            icon="alert-triangle"
+            title="Your projects could not be loaded"
+            description="Refresh in a moment. Nothing has been filed."
+          />
+        ) : reportable.length === 0 ? (
           <EmptyState
             icon="clipboard-check"
             title="No project to report against"

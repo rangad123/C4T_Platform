@@ -155,7 +155,9 @@ export default async function CustomerOrganisationPage({
           title="Organisation"
         >
           <p style={{ color: 'var(--text-secondary)' }}>
-            You are not attached to an organisation yet. Contact support if this looks wrong.
+            {mine === null
+              ? 'Your organisation could not be loaded. Refresh in a moment.'
+              : 'You are not attached to an organisation yet. Contact support if this looks wrong.'}
           </p>
         </DetailShell>
       </>

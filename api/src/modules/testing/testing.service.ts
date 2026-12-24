@@ -5,10 +5,12 @@ import {
   type TestCaseResult,
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
-import { NotFoundError, BadRequestError, ConflictError } from '../../lib/errors.js'
+import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
-import { projectRelations } from '../../lib/access/relations.js'
+import { bugRelations, projectRelations } from '../../lib/access/relations.js'
+import { isProjectOpenForWork } from '../projects/projects.service.js'
 import { authorize, can } from '../../lib/access/policy.js'
+import { isAdminSide } from '../../middleware/authorize.js'
 import type { RelationSet } from '../../lib/access/relations.js'
 import { createNotifications } from '../notifications/notifications.service.js'
 import { onTestReportCreated } from '../triage/regression/index.js'
@@ -109,11 +111,57 @@ const testCaseSelect = {
   _count: { select: { reports: true } },
 } satisfies Prisma.TestCaseSelect
 
+type TestCaseRow = Prisma.TestCaseGetPayload<{ select: typeof testCaseSelect }>
+
+/** Tester relations only — no platform, manager or customer standing. */
+function isPlainTesterOn(relations: RelationSet): boolean {
+  return (
+    !relations.has('platform:admin') &&
+    !relations.has('platform:subadmin') &&
+    !relations.has('project:manager') &&
+    !relations.has('project:customer')
+  )
+}
+
+function withoutEmail<T extends { email: string }>(person: T): Omit<T, 'email'> {
+  const { email: _omit, ...rest } = person
+  return rest
+}
+
+/**
+ * What one viewer may see of a test case. Testers never see each other
+ * (`project.read_team`): a plain tester gets only their own assignment and
+ * their own reports. Email addresses stay admin-side, as on bugs and rosters.
+ */
+function shapeTestCase(
+  user: Express.AuthenticatedUser,
+  plainTester: boolean,
+  testCase: TestCaseRow,
+) {
+  const assignments = plainTester
+    ? testCase.assignments.filter((a) => a.tester.id === user.id)
+    : testCase.assignments
+  const reports = plainTester
+    ? testCase.reports.filter((r) => r.tester.id === user.id)
+    : testCase.reports
+  if (isAdminSide(user)) {
+    return { ...testCase, assignments, reports, _count: { reports: reports.length } }
+  }
+  return {
+    ...testCase,
+    createdBy: withoutEmail(testCase.createdBy),
+    assignments: assignments.map((a) => ({ ...a, tester: withoutEmail(a.tester) })),
+    reports: reports.map((r) => ({ ...r, tester: withoutEmail(r.tester) })),
+    _count: { reports: reports.length },
+  }
+}
+
 // ─── Read ────────────────────────────────────────────────────────────────────
 
 export async function listTestCases(user: Express.AuthenticatedUser, query: ListTestCasesQuery) {
   let where: Prisma.TestCaseWhereInput
   let approvedResultsOnly = false
+  let plainTester = true
 
   if (query.buildId) {
     const { projectId } = await projectIdForBuild(query.buildId)
@@ -124,17 +172,12 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
 
     // A tester sees only the cases assigned to them — mirrors bugScope's
     // reporter-only default for a plain tester.
-    const isPlainTester =
-      !resolved.relations.has('platform:admin') &&
-      !resolved.relations.has('platform:subadmin') &&
-      !resolved.relations.has('project:manager') &&
-      !resolved.relations.has('project:customer')
-
+    plainTester = isPlainTesterOn(resolved.relations)
     approvedResultsOnly = seesApprovedOnly(resolved.relations)
     where = {
       buildId: query.buildId,
       deletedAt: null,
-      ...(isPlainTester ? { assignments: { some: { testerId: user.id } } } : {}),
+      ...(plainTester ? { assignments: { some: { testerId: user.id } } } : {}),
     }
   } else {
     // No build named — only a tester may ask this ("every case assigned to
@@ -143,7 +186,30 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
     if (user.role !== 'TESTER') {
       throw new BadRequestError('buildId is required')
     }
-    where = { deletedAt: null, assignments: { some: { testerId: user.id } } }
+    // Only on projects whose cases they may still open (`testcase.read`:
+    // an active or past roster row), so the list agrees with GET /:id.
+    where = {
+      deletedAt: null,
+      assignments: { some: { testerId: user.id } },
+      build: {
+        deletedAt: null,
+        project: {
+          deletedAt: null,
+          assignments: {
+            some: {
+              testerId: user.id,
+              status: {
+                in: [
+                  AssignmentStatus.ACCEPTED,
+                  AssignmentStatus.ACTIVE,
+                  AssignmentStatus.COMPLETED,
+                ],
+              },
+            },
+          },
+        },
+      },
+    }
   }
 
   where = {
@@ -170,7 +236,9 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
   ])
 
   return {
-    items: approvedResultsOnly ? items.map(approvedOnly) : items,
+    items: items.map((item) =>
+      shapeTestCase(user, plainTester, approvedResultsOnly ? approvedOnly(item) : item),
+    ),
     meta: buildMeta(query, total),
   }
 }
@@ -189,15 +257,15 @@ export async function getTestCase(user: Express.AuthenticatedUser, id: string) {
   }
 
   const isAssignee = testCase.assignments.some((a) => a.tester.id === user.id)
-  const isPlainTester =
-    !resolved.relations.has('platform:admin') &&
-    !resolved.relations.has('platform:subadmin') &&
-    !resolved.relations.has('project:manager') &&
-    !resolved.relations.has('project:customer')
+  const isPlainTester = isPlainTesterOn(resolved.relations)
   if (isPlainTester && !isAssignee) throw new NotFoundError('Test case')
 
   return {
-    ...(seesApprovedOnly(resolved.relations) ? approvedOnly(testCase) : testCase),
+    ...shapeTestCase(
+      user,
+      isPlainTester,
+      seesApprovedOnly(resolved.relations) ? approvedOnly(testCase) : testCase,
+    ),
     capabilities: {
       canManage: can(user, 'testcase.manage', resolved.relations),
       canReport: can(user, 'testreport.create', resolved.relations) && isAssignee,
@@ -361,8 +429,29 @@ export async function createTestReport(
 
   const { projectId } = await projectIdForBuild(testCase.buildId)
   const resolved = await projectRelations(user, projectId)
-  if (!resolved) throw new NotFoundError('Test case')
+  // 404 to anyone who may not read the case, as every other write here does.
+  if (!resolved || !can(user, 'testcase.read', resolved.relations)) {
+    throw new NotFoundError('Test case')
+  }
   authorize(user, 'testreport.create', resolved.relations)
+
+  // The same two gates as filing a bug (`createBug`): the project is open for
+  // work, and the tester is live on THIS build, not merely on some build of
+  // the project. A tester removed from the build keeps the case assignment
+  // row, so that row alone does not prove they may still report.
+  if (!isProjectOpenForWork(resolved.project.status)) {
+    throw new ConflictError('This project is not currently accepting test reports')
+  }
+  const liveOnBuild = await prisma.projectAssignment.findFirst({
+    where: {
+      projectId,
+      buildId: testCase.buildId,
+      testerId: user.id,
+      status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+    },
+    select: { id: true },
+  })
+  if (!liveOnBuild) throw new ForbiddenError('You are not assigned to that build')
 
   const assignment = await prisma.testCaseAssignment.findUnique({
     where: { testCaseId_testerId: { testCaseId, testerId: user.id } },
@@ -371,11 +460,12 @@ export async function createTestReport(
   if (!assignment) throw new ConflictError('This test case is not assigned to you')
 
   if (input.linkedBugId) {
-    const bug = await prisma.bug.findFirst({
-      where: { id: input.linkedBugId, projectId },
-      select: { id: true },
-    })
-    if (!bug) throw new BadRequestError('That bug does not belong to this project')
+    // A bug the tester may read: linking someone else's bug would hand them
+    // its reference and title back through this report.
+    const linked = await bugRelations(user, input.linkedBugId)
+    if (linked?.bug.projectId !== projectId || !can(user, 'bug.read', linked.relations)) {
+      throw new BadRequestError('That bug does not belong to this project')
+    }
   }
 
   const report = await prisma.testReport.create({
@@ -436,7 +526,9 @@ export async function createTestReview(
 ) {
   const { projectId } = await projectIdForBuild(buildId)
   const resolved = await projectRelations(user, projectId)
-  if (!resolved) throw new NotFoundError('Build')
+  if (!resolved || !can(user, 'project.read', resolved.relations)) {
+    throw new NotFoundError('Build')
+  }
   authorize(user, 'testreview.create', resolved.relations)
 
   return prisma.testReview.create({

@@ -48,8 +48,10 @@ const ERROR_MESSAGES: Record<string, string> = {
     'Google sign-in is not configured on this deployment. Use email and password instead.',
   google_failed: 'Google sign-in did not complete. Try again, or use email and password.',
   google_state: 'That sign-in took too long. Try again.',
-  google_rejected:
-    'Google could not verify this email address, so it cannot sign you into an existing local account. Use email and password.',
+  google_rejected: 'Google sign-in could not be verified. Try again, or use email and password.',
+  google_unverified:
+    'Google has not verified this email address, so we cannot use it to sign you in. Use email and password instead.',
+  password_not_set: 'This account has no password yet. Use Forgot password to set one.',
   account_unavailable: 'This account is suspended or deactivated. Contact an administrator.',
   google_login_password_required:
     'This account uses Google sign-in. Use the Continue with Google button.',

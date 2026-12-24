@@ -6,6 +6,7 @@ import { actionFetch } from '@/lib/api/action-fetch'
 import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
+import { failureDetail } from '@/lib/testing/workflow'
 import { BUG_REPRODUCIBILITIES, BUG_SEVERITIES, BUG_TYPES, isOneOf } from '@/lib/domain/enums'
 
 const NEW_PATH = '/app/tester/bugs/new'
@@ -16,9 +17,10 @@ const projectPath = (projectId: string): string => `/app/tester/projects/${proje
 const SEVERITIES: readonly string[] = BUG_SEVERITIES
 
 /**
- * Maps an API failure to one of the reason codes `new/page.tsx` renders.
- * Nothing from the API's message is echoed into the page — only these fixed
- * codes cross the boundary, and the page owns the copy for each.
+ * Maps an API failure to one of the reason codes `new/page.tsx` renders. A 4xx
+ * also carries the API's own sentence (`detail`), which the page shows instead:
+ * "\"Platforms tested\" is required" says what to fix, where the fixed copy for
+ * `invalid` pointed at the title, description and steps.
  */
 function reasonFor(error: unknown): string {
   if (error instanceof ApiError) {
@@ -99,8 +101,9 @@ export async function reportBugAction(formData: FormData): Promise<void> {
    * project happens to sort first, which is a far worse outcome than the
    * error itself.
    */
-  const back = (code: string): string => {
+  const back = (code: string, detail?: string | null): string => {
     const sp = new URLSearchParams({ error: code })
+    if (detail) sp.set('detail', detail)
     if (projectId) sp.set('projectId', projectId)
     if (buildId) sp.set('buildId', buildId)
     if (testCaseId) sp.set('testCaseId', testCaseId)
@@ -164,6 +167,7 @@ export async function reportBugAction(formData: FormData): Promise<void> {
   })
 
   let reason: string | null = null
+  let detail: string | null = null
   try {
     await actionFetch<{ id: string }>('bugs', {
       method: 'POST',
@@ -196,6 +200,7 @@ export async function reportBugAction(formData: FormData): Promise<void> {
     })
   } catch (error) {
     reason = reasonFor(error)
+    detail = failureDetail(error)
   }
 
   revalidatePath(`/app/tester/projects/${projectId}`)
@@ -204,5 +209,5 @@ export async function reportBugAction(formData: FormData): Promise<void> {
   const done = testCaseId
     ? `/app/tester/projects/${projectId}?section=testing${buildId ? `&buildId=${buildId}` : ''}&notice=failure-filed`
     : `${projectPath(projectId)}&notice=reported`
-  redirect(reason ? back(reason) : done)
+  redirect(reason ? back(reason, detail) : done)
 }

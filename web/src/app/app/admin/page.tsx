@@ -44,7 +44,8 @@ interface StatsResponse {
   organisations: { byStatus: Record<string, number> }
   users: { byRole: Record<string, number> }
   leads: Record<string, number> | null
-  finance: { collected: MoneyByCurrency; paidOut: MoneyByCurrency }
+  /** Null without `transaction.read`, like `leads` without `lead.read`. */
+  finance: { collected: MoneyByCurrency; paidOut: MoneyByCurrency } | null
   payouts: {
     /** Payouts already sent — a payout is only ever recorded once the money has gone. */
     paidOut: { indian: MoneyByCurrency; international: MoneyByCurrency }
@@ -52,7 +53,7 @@ interface StatsResponse {
     tdsDeducted: MoneyByCurrency
     /** Credits not yet paid out, summed per tester so one overpayment never offsets another's balance. */
     owed: MoneyByCurrency
-  }
+  } | null
 }
 
 /**
@@ -109,7 +110,7 @@ function buildNarrative(stats: StatsResponse, newLeads: number): string {
   if (stats.leads && newLeads > 0) {
     notes.push(`${newLeads} new lead${newLeads === 1 ? '' : 's'} waiting for a response`)
   }
-  if (stats.payouts.owed.length > 0) {
+  if (stats.payouts && stats.payouts.owed.length > 0) {
     notes.push('testers waiting to be paid')
   }
   if (notes.length === 0) {
@@ -207,12 +208,15 @@ export default async function AdminDashboardPage({
   // Owed can each be a different currency, and summing across them would not be
   // a real amount in any of them (same reasoning as `byCurrency` on the API
   // side).
-  const paymentSlices = [
-    { label: 'Indian paid', tone: 'info', amounts: stats.payouts.paidOut.indian },
-    { label: 'International paid', tone: 'accent', amounts: stats.payouts.paidOut.international },
-    { label: 'TDS deducted', tone: 'neutral', amounts: stats.payouts.tdsDeducted },
-    { label: 'Still owed', tone: 'warning', amounts: stats.payouts.owed },
-  ] as const
+  const payouts = stats.payouts
+  const paymentSlices = payouts
+    ? ([
+        { label: 'Indian paid', tone: 'info', amounts: payouts.paidOut.indian },
+        { label: 'International paid', tone: 'accent', amounts: payouts.paidOut.international },
+        { label: 'TDS deducted', tone: 'neutral', amounts: payouts.tdsDeducted },
+        { label: 'Still owed', tone: 'warning', amounts: payouts.owed },
+      ] as const)
+    : []
   const paymentTotal = totalByCurrency(...paymentSlices.map((slice) => slice.amounts))
 
   return (
@@ -274,12 +278,14 @@ export default async function AdminDashboardPage({
             value={verifiedTesters}
             href="/app/admin/testers?status=ACTIVE"
           />
-          <KpiCard
-            icon="clock"
-            label="Owed to testers"
-            value={joinedAmount(stats.payouts.owed)}
-            href="/app/admin/transactions?section=pending"
-          />
+          {payouts ? (
+            <KpiCard
+              icon="clock"
+              label="Owed to testers"
+              value={joinedAmount(payouts.owed)}
+              href="/app/admin/transactions?section=pending"
+            />
+          ) : null}
           {stats.leads ? (
             <KpiCard
               icon="mail"
@@ -345,21 +351,23 @@ export default async function AdminDashboardPage({
             is exact; only how its size reads next to a different-currency
             slice is a rough visual cue, not a claim.
           */}
-          <ChartCard>
-            <DonutChart
-              title="Tester payments"
-              href="/app/admin/transactions"
-              centerLabel={joinedAmount(paymentTotal)}
-              segments={paymentSlices.flatMap(({ label, tone, amounts }) =>
-                amounts.map(({ currency, amountMinor }) => ({
-                  label: amounts.length > 1 ? `${label} (${currency})` : label,
-                  tone,
-                  value: Number(amountMinor),
-                  displayValue: formatMoney(amountMinor, currency),
-                })),
-              )}
-            />
-          </ChartCard>
+          {payouts ? (
+            <ChartCard>
+              <DonutChart
+                title="Tester payments"
+                href="/app/admin/transactions"
+                centerLabel={joinedAmount(paymentTotal)}
+                segments={paymentSlices.flatMap(({ label, tone, amounts }) =>
+                  amounts.map(({ currency, amountMinor }) => ({
+                    label: amounts.length > 1 ? `${label} (${currency})` : label,
+                    tone,
+                    value: Number(amountMinor),
+                    displayValue: formatMoney(amountMinor, currency),
+                  })),
+                )}
+              />
+            </ChartCard>
+          ) : null}
         </div>
 
         <Panel

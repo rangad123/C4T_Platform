@@ -1181,7 +1181,7 @@ export default async function CustomerProjectDetailPage({
             <Panel title="At a glance">
               <DescriptionList
                 items={[
-                  { label: 'Testers on the roster', value: String(project._count.assignments) },
+                  { label: 'Testers on the roster', value: String(project.distinctTesterCount) },
                   { label: 'Bugs logged', value: String(project._count.bugs) },
                   { label: 'Materials attached', value: String(project._count.materials) },
                 ]}

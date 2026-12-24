@@ -1,7 +1,7 @@
 import { type Prisma, BugStatus, FileScope, TesterStatus, Role, UserStatus } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { searchTerms } from '../../lib/search.js'
-import { NotFoundError, BadRequestError, ForbiddenError } from '../../lib/errors.js'
+import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import {
   TESTER_SORT_FIELDS,
@@ -128,9 +128,14 @@ export function testerFilterWhere(query: TesterFilterQuery): Prisma.TesterProfil
     // outright — deleteUser() sets both together) are hidden by default,
     // same as an archived Organisation — but, unlike Organisation (which has
     // no way back), explicitly asking for ARCHIVED here still finds them.
+    //
+    // Only accounts that are still testers. Changing someone's role away from
+    // TESTER keeps their profile (changing it back reuses it), so without this
+    // a customer who first signed up as a tester stayed in the pool, the
+    // assignment picker and the message composer.
     ...(query.status === TesterStatus.ARCHIVED
-      ? {}
-      : { user: { deletedAt: null }, deletedAt: null }),
+      ? { user: { role: Role.TESTER } }
+      : { user: { deletedAt: null, role: Role.TESTER }, deletedAt: null }),
     ...(query.status ? { status: query.status } : {}),
     ...(query.countryCode ? { countryCode: query.countryCode } : {}),
     ...(query.city ? { city: { contains: query.city, mode: 'insensitive' } } : {}),
@@ -713,9 +718,15 @@ export async function changeTesterStatus(
 ) {
   const profile = await prisma.testerProfile.findUnique({
     where: { id: testerProfileId },
-    select: { id: true, status: true, userId: true },
+    select: { id: true, status: true, userId: true, user: { select: { status: true } } },
   })
   if (!profile) throw new NotFoundError('Tester')
+  // Bringing the profile back alone would leave a live tester on an account
+  // that cannot sign in. A profile archived the old way, on its own, sits on
+  // a live account with nothing to reinstate in Users, so it may move here.
+  if (profile.user.status === UserStatus.ARCHIVED) {
+    throw new ConflictError('This account is archived. Reinstate it from Users first.')
+  }
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.testerProfile.update({
@@ -1185,6 +1196,16 @@ function shapeDiscoverableTester(t: DiscoverableTesterRow) {
   }
 }
 
+/**
+ * The account behind a tester a customer may see: live, and still a tester.
+ * A profile outlives a role change, so the role is checked here too.
+ */
+const DISCOVERABLE_ACCOUNT = {
+  deletedAt: null,
+  status: UserStatus.ACTIVE,
+  role: Role.TESTER,
+} satisfies Prisma.UserWhereInput
+
 export async function discoverTesters(query: {
   page: number
   limit: number
@@ -1224,7 +1245,7 @@ export async function getDiscoverableTester(testerId: string) {
     where: {
       id: testerId,
       status: TesterStatus.ACTIVE,
-      user: { deletedAt: null, status: UserStatus.ACTIVE },
+      user: DISCOVERABLE_ACCOUNT,
     },
     select: DISCOVERABLE_TESTER_SELECT,
   })
@@ -1272,12 +1293,16 @@ export async function getTesterEngagementsForOrganisation(
 ) {
   if (organisationIds !== null && organisationIds.length === 0) return []
 
+  /*
+    A customer only reaches testers the crowd directory shows. An admin-side
+    caller reaches any tester: the admin record rates past work from this
+    list, and a tester suspended since still did that work.
+  */
   const tester = await prisma.testerProfile.findFirst({
-    where: {
-      id: testerProfileId,
-      status: TesterStatus.ACTIVE,
-      user: { deletedAt: null, status: UserStatus.ACTIVE },
-    },
+    where:
+      organisationIds === null
+        ? { id: testerProfileId }
+        : { id: testerProfileId, status: TesterStatus.ACTIVE, user: DISCOVERABLE_ACCOUNT },
     select: { userId: true },
   })
   if (!tester) throw new NotFoundError('Tester')
@@ -1372,7 +1397,7 @@ function discoverableTesterWhere(query: {
      * account is platform-internal state a client has no business browsing.
      */
     status: TesterStatus.ACTIVE,
-    user: { deletedAt: null, status: UserStatus.ACTIVE },
+    user: DISCOVERABLE_ACCOUNT,
     ...(query.countryCode ? { countryCode: query.countryCode } : {}),
     ...(query.skills?.length
       ? { skills: { some: { skill: { slug: { in: query.skills } } } } }

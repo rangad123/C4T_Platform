@@ -28,6 +28,7 @@ import {
   EMAIL_VERIFY_TTL_MS,
 } from '../../lib/tokens.js'
 import {
+  AppError,
   ConflictError,
   UnauthorizedError,
   BadRequestError,
@@ -506,8 +507,17 @@ export async function login(
     throw new UnauthorizedError('Incorrect email or password')
   }
 
+  /*
+   * The refusals below carry their own codes: the sign-in page shows a
+   * sentence per code, and a bare UNAUTHORIZED or FORBIDDEN read there as
+   * "email and password did not match" or "Sign-in failed".
+   */
   if (record.lockedUntil && record.lockedUntil > new Date()) {
-    throw new ForbiddenError('Too many failed attempts. Try again in a few minutes.')
+    throw new AppError(
+      403,
+      'ACCOUNT_LOCKED',
+      'Too many failed attempts. Try again in a few minutes.',
+    )
   }
 
   /**
@@ -521,11 +531,17 @@ export async function login(
    */
   if (!record.passwordHash) {
     const provider = record.oauthAccounts[0]?.provider
-    throw new UnauthorizedError(
-      provider === 'google'
-        ? 'This account uses Google sign-in. Use the "Continue with Google" button.'
-        : 'This account has no password set. Reset your password to create one.',
-    )
+    throw provider === 'google'
+      ? new AppError(
+          401,
+          'GOOGLE_LOGIN_PASSWORD_REQUIRED',
+          'This account uses Google sign-in. Use the "Continue with Google" button.',
+        )
+      : new AppError(
+          401,
+          'PASSWORD_NOT_SET',
+          'This account has no password set. Reset your password to create one.',
+        )
   }
 
   /**
@@ -550,8 +566,10 @@ export async function login(
     throw new UnauthorizedError('Incorrect email or password')
   }
 
-  if (record.status === UserStatus.SUSPENDED) throw new ForbiddenError('This account is suspended')
-  if (record.status === UserStatus.ARCHIVED) throw new ForbiddenError('This account is deactivated')
+  if (record.status === UserStatus.SUSPENDED)
+    throw new AppError(403, 'ACCOUNT_UNAVAILABLE', 'This account is suspended')
+  if (record.status === UserStatus.ARCHIVED)
+    throw new AppError(403, 'ACCOUNT_UNAVAILABLE', 'This account is deactivated')
 
   /**
    * UPGRADE THE HASH. This is the only moment the plaintext is legitimately in
@@ -868,20 +886,39 @@ export async function resetPassword(rawToken: string, newPassword: string): Prom
 
   const passwordHash = await hashPassword(newPassword)
 
-  await prisma.$transaction([
-    prisma.passwordResetToken.update({ where: { id: stored.id }, data: { usedAt: new Date() } }),
-    prisma.user.update({
+  const verifiedNow = await prisma.$transaction(async (tx) => {
+    await tx.passwordResetToken.update({ where: { id: stored.id }, data: { usedAt: new Date() } })
+    await tx.user.update({
       where: { id: stored.userId },
       data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
-    }),
+    })
     // A password reset ends every existing session. Because auth is stateful,
     // this takes effect immediately rather than at token expiry — which is the
     // whole point when the reset was triggered by a suspected compromise.
-    prisma.session.updateMany({
+    await tx.session.updateMany({
       where: { userId: stored.userId, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: 'password_reset' },
-    }),
-  ])
+    })
+    // The emailed link proves the mailbox just as the verification link does,
+    // so an account still waiting on verification is verified here too.
+    const verified = await tx.user.updateMany({
+      where: { id: stored.userId, emailVerifiedAt: null },
+      data: { emailVerifiedAt: new Date() },
+    })
+    if (verified.count !== 1) return false
+    await tx.user.updateMany({
+      where: { id: stored.userId, status: UserStatus.PENDING },
+      data: { status: UserStatus.ACTIVE },
+    })
+    return true
+  })
+  // Only when this reset is what verified the address: an account verified
+  // earlier and then moved back to PENDING by an admin stays where the admin
+  // put it, as does an organisation an admin created PENDING.
+  if (verifiedNow) {
+    await verifyTesterOnEmailConfirmed(stored.userId)
+    await verifyOrganisationOnEmailConfirmed(stored.userId)
+  }
   return stored.userId
 }
 
@@ -1028,6 +1065,22 @@ export async function signInWithGoogle(
     return { user, tokens: await openSession(user, context), created: false }
   }
 
+  /**
+   * Linking (2) and creating (3) both rest on Google vouching for the address.
+   * An unverified identity is refused for both rather than creating a PENDING
+   * account: Google sign-in never sends our own verification email, so such an
+   * account could never be verified, and mailing one would let whoever holds
+   * that Google login get a verified account on someone else's address the
+   * moment the mailbox owner clicks.
+   */
+  if (!identity.emailVerified) {
+    throw new AppError(
+      401,
+      'GOOGLE_EMAIL_UNVERIFIED',
+      'Google has not verified this email address. Use email and password instead.',
+    )
+  }
+
   // ── 2. Existing local account with the same verified address ─────────────
   const existing = await prisma.user.findUnique({
     where: { email: identity.email },
@@ -1035,11 +1088,6 @@ export async function signInWithGoogle(
   })
 
   if (existing) {
-    if (!identity.emailVerified) {
-      throw new UnauthorizedError(
-        'Google has not verified this email address, so it cannot be linked to an existing account.',
-      )
-    }
     if (existing.deletedAt) throw new UnauthorizedError('This account is no longer active')
     assertUsableStatus(existing.status)
 
@@ -1089,8 +1137,14 @@ export async function signInWithGoogle(
     ])
 
     // Google has verified this email (checked above), and a verified email is
-    // what makes a pending tester active. A no-op for anyone else.
-    await verifyTesterOnEmailConfirmed(existing.id)
+    // what makes a pending tester and a customer's pending organisation
+    // active, as `verifyEmail` does. Only when this sign-in is what verified
+    // the address, so it never re-opens a tester or organisation an admin
+    // moved back to pending.
+    if (unverifiedClaim) {
+      await verifyTesterOnEmailConfirmed(existing.id)
+      await verifyOrganisationOnEmailConfirmed(existing.id)
+    }
 
     const user = await loadPublicUser(existing.id)
     return { user, tokens: await openSession(user, context), created: false }
@@ -1105,10 +1159,10 @@ export async function signInWithGoogle(
         // rather than reporting a wrong password for one they never set.
         passwordHash: null,
         role: signUpRole,
-        // Google has already proven the address, so there is nothing for our
-        // own verification email to add.
-        status: identity.emailVerified ? UserStatus.ACTIVE : UserStatus.PENDING,
-        emailVerifiedAt: identity.emailVerified ? new Date() : null,
+        // Google has already proven the address (checked above), so there is
+        // nothing for our own verification email to add.
+        status: UserStatus.ACTIVE,
+        emailVerifiedAt: new Date(),
         firstName: identity.firstName ?? null,
         lastName: identity.lastName ?? null,
         lastLoginAt: new Date(),
@@ -1134,8 +1188,8 @@ export async function signInWithGoogle(
       await tx.testerProfile.create({
         data: {
           userId: created.id,
-          status: identity.emailVerified ? TesterStatus.ACTIVE : TesterStatus.PENDING,
-          verifiedAt: identity.emailVerified ? new Date() : null,
+          status: TesterStatus.ACTIVE,
+          verifiedAt: new Date(),
         },
       })
     }

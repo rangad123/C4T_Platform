@@ -119,7 +119,8 @@ export async function listOrganisations(
       where,
       select: {
         ...orgSelect,
-        _count: { select: { members: true, projects: true } },
+        // Archived projects are soft-deleted and gone from every project list.
+        _count: { select: { members: true, projects: { where: { deletedAt: null } } } },
       },
       orderBy: buildOrderBy(query.sort, query.order, ORG_SORT_FIELDS, 'createdAt'),
       ...toSkipTake(query),
@@ -157,7 +158,7 @@ export async function getOrganisation(user: Express.AuthenticatedUser, id: strin
           },
         },
       },
-      _count: { select: { projects: true, transactions: true } },
+      _count: { select: { projects: { where: { deletedAt: null } }, transactions: true } },
     },
   })
 
