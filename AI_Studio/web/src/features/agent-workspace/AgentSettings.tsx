@@ -119,6 +119,12 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
                 )}
                 {keys.includes("variants") && <SizePicker value={sizes} onChange={(v) => (setSizes(v), edited())} />}
                 {keys.includes("localizationSettings") && <LocalePicker value={locales} onChange={(v) => (setLocales(v), edited())} />}
+                {/* The ticks above are a suggestion until saved: a schedule of this agent has no languages to compare before that. */}
+                {keys.includes("localizationSettings") && !saved.localizationSettings && (
+                    <p className="hint" data-testid="locales-not-saved">
+                        These languages are not saved yet. Save them so that this agent’s schedules and runbook steps can run.
+                    </p>
+                )}
                 {keys.includes("visionChecks") && <ScreenReviewChoice level={level} canReadImages value={review} onChange={(v) => (setReview(v), edited())} />}
             </fieldset>
             {note && <Callout tone={note.tone}>{note.text}</Callout>}

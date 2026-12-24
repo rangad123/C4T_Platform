@@ -20,12 +20,15 @@ export interface RunAsked {
     level: string;
     sizes?: string[];
     screenReview?: boolean;
+    /** A Localization run: the languages it compares and the source among them. */
+    languages?: { locales: string[]; source: string };
 }
 
 /** "https://shop.test · Thorough · 2 screen sizes: … · AI screen review off": what the person chose when they started the run. */
 export function askedLine(a: RunAsked): string {
     const sizes = a.sizes ? `${a.sizes.length === 1 ? "1 screen size" : `${a.sizes.length} screen sizes`}: ${a.sizes.join(", ")}` : null;
-    return [a.url, a.level.charAt(0).toUpperCase() + a.level.slice(1), sizes, a.screenReview === undefined ? null : `AI screen review ${a.screenReview ? "on" : "off"}`].filter(Boolean).join(" · ");
+    const languages = a.languages ? `${a.languages.locales.length} languages: ${a.languages.locales.map((l) => (l === a.languages!.source ? `${l} (source)` : l)).join(", ")}` : null;
+    return [a.url, a.level.charAt(0).toUpperCase() + a.level.slice(1), sizes, languages, a.screenReview === undefined ? null : `AI screen review ${a.screenReview ? "on" : "off"}`].filter(Boolean).join(" · ");
 }
 
 /**

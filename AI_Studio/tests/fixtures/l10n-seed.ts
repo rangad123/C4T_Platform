@@ -30,6 +30,24 @@ export interface L10nSeeded {
     overflow: string;
 }
 
+/** A project of its own with one completed Localization run per report body given (oldest first); answers the project and the run ids. */
+export async function seedL10nReports(platform: Platform, name: string, bodies: unknown[]): Promise<{ pid: string; runs: string[] }> {
+    const repo = platform.repo;
+    const pid = repo.createProject({ name, platforms: ["web"], testingModes: ["agent"] }).id as string;
+    await testingAgentsOf(platform).set(pid, ["localization"] as never, "test");
+    const appId = repo.createApplication(pid, "http://localhost:4100", { ...DEFAULT_JOB_OPTIONS });
+    const runs: string[] = [];
+    for (const body of bodies) {
+        const jobId = (await repo.createJob(pid, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "localization", localizationChecks: true, localizationSettings: { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" } } as never)).id as string;
+        const rel = `${pid}/_artifacts/${jobId}/l10n-report.json`;
+        const saved = await putText(platform.store, rel, JSON.stringify(body));
+        repo.addArtifact({ projectId: pid, jobId, kind: "l10n-report", path: rel, size: saved.size });
+        repo.setJobStatus(jobId, "COMPLETED");
+        runs.push(jobId);
+    }
+    return { pid, runs };
+}
+
 export async function seedLocalization(platform: Platform, name = "Garden shop"): Promise<L10nSeeded> {
     const repo = platform.repo;
     const pid = repo.createProject({ name, platforms: ["web"], testingModes: ["agent"] }).id as string;

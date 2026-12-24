@@ -100,9 +100,12 @@ describe("the Localization Testing Agent's page", () => {
         const grid = page.getByTestId("l10n-grid");
         expect(await grid.locator("thead th").allTextContents()).toEqual(["Page", "en · source", "de", "fr"]);
         const row = (p: string) => grid.locator("tbody tr", { has: page.locator("th", { hasText: new RegExp(`^${p.replace(/\//g, "\\/")}$`) }) });
-        await pwExpect(row("/en/").getByTestId("cell-en")).toContainText("Checked");
-        await pwExpect(row("/de/about").getByTestId("cell-de")).toContainText("To review (1)");
-        await pwExpect(row("/en/about").getByTestId("cell-de")).toContainText("Not checked");
+        // One row per page (/en/about and /de/about are /about), a cell per language; fr was checked on no page but the home page.
+        await pwExpect(grid.locator("tbody tr")).toHaveCount(2);
+        await pwExpect(row("/").getByTestId("cell-en")).toContainText("Checked");
+        await pwExpect(row("/about").getByTestId("cell-en")).toContainText("Checked");
+        await pwExpect(row("/about").getByTestId("cell-de")).toContainText("To review (1)");
+        await pwExpect(row("/about").getByTestId("cell-fr")).toContainText("Not checked");
         await pwExpect(page.getByTestId("l10n-outcome")).toContainText("This run saved no localization report");
         await pwExpect(page.getByTestId("l10n-outcome")).toContainText("could not be read");
         await pwExpect(page.getByTestId("l10n-outcome")).toContainText("Everything listed is for a person to review; none of it is a failed test.");

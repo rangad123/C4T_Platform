@@ -4,9 +4,9 @@
  * from a job (nothing from a person's own configuration; private addresses only when the platform allows them).
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { ConfigError, runScan } from "@l10n/report";
+import { ConfigError, resolveConfig, runScan } from "@l10n/report";
 import { L10N_REPORT_KIND, allowPrivateFor, localizationConfig, maskedReport, reportJson, runLocalizationChecks } from "../../../src/engine/localization/index.js";
-import { BASELINE_NOT_CHOSEN, NEEDS_TWO_LOCALES, checkLocalizationSettings } from "../../../src/engine/localization/settings.js";
+import { BASELINE_NOT_CHOSEN, NEEDS_TWO_LOCALES, checkLocalizationSettings, type LocalizationSettings } from "../../../src/engine/localization/settings.js";
 import { AGENT_REQUIREMENTS } from "../../../src/platform/preflight/requirements.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { agentById, agentRunOptions, agentSettingKeys, agentsMatching, applyAgentChoice, parseAgentSettings, switchesFor, switchNeedsAgent, TESTING_AGENTS } from "../../../src/platform/testing-agents/agents.js";
@@ -105,6 +105,55 @@ describe("the engine configuration built from a job", () => {
         expect(await allowPrivateFor("http://127.0.0.1:4321/en/")).toEqual([]);
     });
 });
+
+describe("what the engine is given (l10n lane engine)", () => {
+    const saved = process.env.BLOCK_PRIVATE_TARGETS;
+    afterEach(() => {
+        if (saved === undefined) delete process.env.BLOCK_PRIVATE_TARGETS;
+        else process.env.BLOCK_PRIVATE_TARGETS = saved;
+    });
+    const PATH: LocalizationSettings = { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" };
+
+    it("engine-1: crawled pages of a site with the language in the address are given without it, once each", async () => {
+        // The crawl of a /en/ + /de/ site records /en and /de/pricing; the engine puts the language in front itself (/de/en would not exist).
+        const c = await localizationConfig("http://shop.example.test/en/", ["/en", "/de", "/en/pricing", "/DE/pricing", "/about", "/english"], PATH);
+        expect(c.pages).toEqual(["/", "/pricing", "/about", "/english"]);
+        // Another strategy keeps the paths as they are.
+        expect((await localizationConfig("http://shop.example.test/", ["/en/pricing"], { ...PATH, localeStrategy: "query" })).pages).toEqual(["/en/pricing"]);
+    });
+
+    it("engine-2: a source language written in another case than the chosen one is the chosen one, so the engine accepts it", async () => {
+        const r = checkLocalizationSettings({ locales: ["en-US", "de"], baselineLocale: "en-us" });
+        expect(r).toMatchObject({ ok: true, settings: { baselineLocale: "en-US" } });
+        if (!r.ok) return;
+        expect(() => resolveConfig(fakeConfig(r.settings))).not.toThrow();
+    });
+
+    it("engine-3: a tag the engine would refuse at run time is refused when the settings are saved", () => {
+        for (const bad of ["en-12", "en-x1", "ab-cd-ef-gh"]) expect(checkLocalizationSettings({ locales: ["en", bad], baselineLocale: "en" })).toMatchObject({ ok: false, problem: expect.stringMatching(/tag such as en, de-DE or pt-BR/) });
+        expect(checkLocalizationSettings({ locales: ["en", "en-123", "sr-Latn-RS"], baselineLocale: "en" })).toMatchObject({ ok: true });
+    });
+
+    it("engine-4: a public target on a port other than 80 or 443 is named exactly, as the engine opens only those two ports otherwise", async () => {
+        process.env.BLOCK_PRIVATE_TARGETS = "true";
+        expect(await allowPrivateFor("https://93.184.216.34:8443/")).toEqual(["93.184.216.34:8443"]);
+        expect(await allowPrivateFor("http://93.184.216.34:8080/")).toEqual(["93.184.216.34:8080"]);
+        expect(await allowPrivateFor("https://93.184.216.34/")).toEqual([]);
+        // The guard still keeps private addresses out, on any port.
+        expect(await allowPrivateFor("http://127.0.0.1:4321/")).toEqual([]);
+    });
+
+    it("engine-5: the project's API address is in the scope, so the pages load their data as in the crawl", async () => {
+        delete process.env.BLOCK_PRIVATE_TARGETS;
+        const c = await localizationConfig("http://shop.example.test/", ["/"], PATH, "http://127.0.0.1:4555/api");
+        expect(c.scope).toEqual(["shop.example.test", "127.0.0.1"]);
+        expect(c.allowPrivate).toEqual(["127.0.0.1:4555"]);
+        expect(() => resolveConfig(c)).not.toThrow();
+        expect((await localizationConfig("http://shop.example.test/", ["/"], PATH, "http://shop.example.test/api")).scope).toEqual(["shop.example.test"]);
+    });
+});
+
+const fakeConfig = (s: { locales: string[]; baselineLocale: string }) => ({ url: "https://shop.example.test/", scope: ["shop.example.test"], locales: s.locales, baselineLocale: s.baselineLocale, explore: false });
 
 describe("the report that is kept", () => {
     const finding = (over: Record<string, unknown> = {}) => ({

@@ -13,7 +13,7 @@ import { loadConfig } from "../../../src/config.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import type { AgentReport } from "../../../src/platform/reports/agent-report.js";
 import { buildServer } from "../../../src/platform/server.js";
-import { seedLocalization, type L10nSeeded } from "../../fixtures/l10n-seed.js";
+import { L10N_FIXTURE, seedL10nReports, seedLocalization, type L10nSeeded } from "../../fixtures/l10n-seed.js";
 
 const KEY = "localization-report-key-8a41";
 let platform: Platform;
@@ -21,8 +21,8 @@ let app: Awaited<ReturnType<typeof buildServer>>;
 let dir = "";
 let s: L10nSeeded;
 
-const report = async (run: string): Promise<AgentReport> => {
-    const r = await app.inject({ method: "GET", url: `/api/projects/${s.pid}/workspace/localization/report?format=json&run=${run}`, headers: { "x-api-key": KEY } });
+const report = async (run: string, pid = s.pid): Promise<AgentReport> => {
+    const r = await app.inject({ method: "GET", url: `/api/projects/${pid}/workspace/localization/report?format=json&run=${run}`, headers: { "x-api-key": KEY } });
     expect(r.statusCode).toBe(200);
     return JSON.parse(r.body);
 };
@@ -63,12 +63,51 @@ describe("the Localization report", () => {
     it("says which pages were checked in which languages, and that nothing here fails the run", async () => {
         const r = await report(s.fresh);
         const cov = r.sections.find((x) => x.id === "l10n-coverage")!;
-        expect(cov.claims[0]!.text).toBe("4 pages checked in 2 languages: en and de. en is the baseline the others are compared with.");
+        expect(cov.claims[0]!.text).toBe("2 pages checked in 2 languages: en and de. en is the baseline the others are compared with.");
         const rows = Object.fromEntries(cov.table!.rows.map((row) => [row.cells.page, row.cells]));
-        expect(rows["/de/about"]).toMatchObject({ checked: "de", review: 1 });
+        expect(rows["/about"]).toMatchObject({ checked: "de, en", review: 1 });
+        expect(r.metrics).toMatchObject({ pages: 2, locales: 2, findingsToReview: 2 });
         const list = r.sections.find((x) => x.id === "l10n-findings")!;
         expect(list.claims[0]!.text).toContain("none of them fails the run");
         expect(JSON.stringify([r.sections.map((x) => [x.claims, x.table]), r.findings, r.limitations])).not.toMatch(/no problems found|defect/i);
+    });
+
+    it("advises the check's own fix, once for every finding of that check, and names the check in plain words", async () => {
+        const two = JSON.parse(JSON.stringify(L10N_FIXTURE));
+        two.findings = [two.findings[0], { ...two.findings[0], fingerprint: "d0000000000000000000000000000001", page: "http://127.0.0.1:4100/de/" }];
+        const { pid, runs } = await seedL10nReports(platform, "No lang on two pages", [two]);
+        const r = await report(runs[0]!, pid);
+        expect(r.findings.map((f) => f.affected)).toEqual([["/de/about", "de", "html"], ["/de/", "de", "html"]]);
+        expect(r.findings[0]!.severityBasis).toBe("Set by the localization check Page language");
+        expect(r.recommendations.map((c) => c.text)).toEqual(["Set <html lang> to the BCP 47 tag of the locale actually rendered (for “The <html> element has no lang attribute.”)."]);
+        expect(r.recommendations[0]!.findingIds).toHaveLength(2);
+    });
+
+    it("a scan that checked pages but not all of them says what it checked, and only the languages it really checked", async () => {
+        const partial = JSON.parse(JSON.stringify(L10N_FIXTURE));
+        partial.scan.config.locales = ["en", "de", "fr"];
+        partial.verdict.exitCode = 2;
+        partial.scan.errors = ["http://127.0.0.1:4100/fr/: HTTP 404", "http://127.0.0.1:4100/fr/about: HTTP 404"];
+        partial.findings = [];
+        const { pid, runs } = await seedL10nReports(platform, "fr not opened", [partial]);
+        const r = await report(runs[0]!, pid);
+        expect(r.summary.verdict).toBe("incomplete");
+        expect(r.summary.headline).toBe("No problem was found, but part of the result could not be judged (Nothing to review, 2 pages in 2 languages): see the limitations.");
+        expect(r.sections.find((x) => x.id === "scope")!.claims[0]!.text).toContain("checked 2 pages in 2 languages (en and de)");
+        expect(r.sections.find((x) => x.id === "l10n-coverage")!.claims[0]!.text).toBe("2 pages checked in 2 languages: en and de. en is the baseline the others are compared with.");
+        expect(r.metrics.locales).toBe(2);
+        expect(r.limitations.map((c) => c.text).join("\n")).toContain("What went wrong: http://127.0.0.1:4100/fr/: HTTP 404");
+    });
+
+    it("only one language really checked: said, though two were chosen", async () => {
+        const one = JSON.parse(JSON.stringify(L10N_FIXTURE));
+        one.verdict.exitCode = 2;
+        one.scan.errors = ["http://127.0.0.1:4100/de/: HTTP 500", "http://127.0.0.1:4100/de/about: HTTP 500"];
+        one.checkedScopes = one.checkedScopes.filter((x: string) => x.includes("|en|"));
+        one.findings = [];
+        const { pid, runs } = await seedL10nReports(platform, "Only en opened", [one]);
+        const r = await report(runs[0]!, pid);
+        expect(r.limitations.map((c) => c.text)).toContain("Only one locale was checked, so nothing was compared between languages.");
     });
 
     it("a run with no report, an unreadable one or a stopped scan is never a clean result", async () => {
@@ -78,7 +117,7 @@ describe("the Localization report", () => {
             expect(r.findings).toEqual([]);
         }
         const stopped = await report(s.stopped);
-        expect(stopped.limitations.map((c) => c.text).join("\n")).toContain("The scan stopped before it finished");
+        expect(stopped.limitations.map((c) => c.text).join("\n")).toContain("The scan could not check everything it was asked to.");
         expect(JSON.stringify(stopped)).not.toContain("ana.keller@example.com");
     });
 });

@@ -268,7 +268,6 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                 </div>
                 <LevelChoice value={chosenLevel} onChange={setLevel} caseAgent={caseAgent} />
                 {agentId === "responsive-ui" && <SizePicker value={sizes} onChange={setSizes} />}
-                    {agentId === "localization" && <LocalePicker value={locales} onChange={setLocales} />}
                 {offerReview && <ScreenReviewChoice level={chosenLevel} canReadImages value={screenReview} onChange={setScreenReview} />}
                 {loadCheckBox}
                 {agentSettingsNote}

@@ -8,6 +8,7 @@
  */
 import type { AccessibilityOutcome, A11yIssue } from "../agent-outcomes/accessibility.js";
 import type { ApiOutcome } from "../agent-outcomes/api.js";
+import { checkedLocales, type LocalizationOutcome } from "../agent-outcomes/localization.js";
 import type { PerformanceOutcome } from "../agent-outcomes/performance.js";
 import { testedPages, testedSizes, type ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
 import { isStateful, type SecurityOutcome } from "../agent-outcomes/security.js";
@@ -257,6 +258,12 @@ export function checkedItems(agentId: AgentId, outcome: unknown): { noun: string
         case "performance": {
             const pf = o as unknown as PerformanceOutcome;
             return { noun: "page or API call", plural: "pages and API calls", items: uniq([...arr(pf.pages).map((p) => p.path), ...arr(pf.calls).map((c) => c.endpoint), ...arr(pf.load).map((c) => `${c.endpoint} under load`)]) };
+        }
+        case "localization": {
+            // The grid's rows: a page counts as checked when it was checked in one language; the languages are those really checked.
+            const l = o as unknown as LocalizationOutcome;
+            const langs = checkedLocales({ locales: arr(l.locales), pages: arr(l.pages) });
+            return { noun: "page", plural: "pages", items: uniq(arr(l.pages).filter((p) => Object.keys(p.cells ?? {}).length).map((p) => p.page)), missing: 0, ...(langs.length ? { extra: `in ${langs.length === 1 ? "one language" : `${langs.length} languages`} (${listWords(langs)})` } : {}) };
         }
         case "test-generation": {
             const pages = arr((o as { pages?: Array<{ path?: string; url?: string; title?: string }> }).pages);

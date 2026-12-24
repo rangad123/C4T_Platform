@@ -263,7 +263,8 @@ function findingRecommendations(findings: ReportFinding[]): Claim[] {
         if (!f.recommendation) continue;
         const k = normalise(f.recommendation.text);
         const g = by.get(k) ?? { rec: f.recommendation, titles: [], ids: [], evidence: [] };
-        g.titles.push(f.title);
+        // The same check on several pages shares one title: name it once.
+        if (!g.titles.includes(f.title)) g.titles.push(f.title);
         g.ids.push(f.id);
         for (const e of f.recommendation.evidence.length ? f.recommendation.evidence : f.evidence) if (!g.evidence.includes(e)) g.evidence.push(e);
         by.set(k, g);
