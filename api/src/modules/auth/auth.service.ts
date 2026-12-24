@@ -1088,6 +1088,10 @@ export async function signInWithGoogle(
       }),
     ])
 
+    // Google has verified this email (checked above), and a verified email is
+    // what makes a pending tester active. A no-op for anyone else.
+    await verifyTesterOnEmailConfirmed(existing.id)
+
     const user = await loadPublicUser(existing.id)
     return { user, tokens: await openSession(user, context), created: false }
   }
@@ -1125,8 +1129,14 @@ export async function signInWithGoogle(
     // review (§2.2). A customer's organisation is NOT created here — Google
     // gives us no company name, so that is collected during onboarding.
     if (signUpRole === Role.TESTER) {
+      // Google vouching for the address counts as a confirmed email, which is
+      // what makes a tester active (see `verifyTesterOnEmailConfirmed`).
       await tx.testerProfile.create({
-        data: { userId: created.id, status: TesterStatus.PENDING },
+        data: {
+          userId: created.id,
+          status: identity.emailVerified ? TesterStatus.ACTIVE : TesterStatus.PENDING,
+          verifiedAt: identity.emailVerified ? new Date() : null,
+        },
       })
     }
 

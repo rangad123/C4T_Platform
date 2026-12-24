@@ -620,7 +620,7 @@ export default async function CustomerProjectDetailPage({
   )
 
   /** Mirrors `assertWorkedTogether` on the API: an invitation is not work. */
-  const RATEABLE = new Set(['ACTIVE', 'COMPLETED'])
+  const RATEABLE = new Set(['ACCEPTED', 'ACTIVE', 'COMPLETED'])
 
   // The assignment the rating dialog is open for, if any.
   /**

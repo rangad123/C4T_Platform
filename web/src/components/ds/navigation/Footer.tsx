@@ -12,6 +12,9 @@ import { SOCIAL_ICONS } from '@/components/SocialIcons'
 import { FOOTER_CONTACT, SOCIAL_PROFILES } from '@/content/nav'
 import type { FooterColumn } from '@/content/nav'
 
+const TELEGRAM = SOCIAL_PROFILES.find((profile) => profile.icon === 'telegram')!
+const TelegramGlyph = SOCIAL_ICONS.telegram
+
 export interface FooterProps {
   columns: FooterColumn[]
   /** Show the email capture in the brand column. Default true. */
@@ -220,6 +223,41 @@ export function Footer({ columns, newsletter = true, style, className }: FooterP
                 {FOOTER_CONTACT.phone}
               </a>
             </div>
+
+            {/* The tester community: bigger than the icon row, so testers notice it. */}
+            <a
+              href={TELEGRAM.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="c4t-inverse-link"
+              style={{
+                marginTop: 'var(--space-6)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 'var(--space-3)',
+                padding: 'var(--space-3) var(--space-4)',
+                border: '1px solid var(--border-inverse)',
+                borderRadius: 10,
+                background: 'var(--surface-inverse-raised)',
+                color: 'var(--text-inverse)',
+                textDecoration: 'none',
+              }}
+            >
+              <TelegramGlyph width={24} height={24} aria-hidden="true" />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                <span style={{ fontWeight: 'var(--fw-semibold)' }}>
+                  Testers can join our community
+                </span>
+                <span
+                  style={{
+                    fontSize: 'var(--type-body-sm-size)',
+                    color: 'var(--text-inverse-muted)',
+                  }}
+                >
+                  Join on Telegram
+                </span>
+              </span>
+            </a>
           </div>
 
           <div

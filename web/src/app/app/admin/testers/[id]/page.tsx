@@ -396,7 +396,7 @@ const ratingColumns: readonly TableColumn<RatingRow>[] = [
  * taken up is not work, so it cannot be rated, and offering the button on
  * one would be offering a guaranteed refusal.
  */
-const RATEABLE_STATUSES = new Set(['ACTIVE', 'COMPLETED'])
+const RATEABLE_STATUSES = new Set(['ACCEPTED', 'ACTIVE', 'COMPLETED'])
 
 /** One engagement of this tester, from `GET /testers/discover/:id/engagements`. */
 interface TesterEngagement {
