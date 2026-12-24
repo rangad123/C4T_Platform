@@ -142,6 +142,60 @@ describe('Google sign-in linking to an existing account', () => {
   })
 })
 
+// A verified email is what makes a tester active, on every path that verifies one.
+describe('a tester whose email is verified is active', () => {
+  const testerStatus = (email: string) =>
+    prisma.testerProfile
+      .findFirstOrThrow({ where: { user: { email } }, select: { status: true } })
+      .then((p) => p.status)
+
+  it('after signing up with Google', async () => {
+    const email = 'google-new-tester@test.local'
+    await signInWithGoogle(
+      { subject: 'google-sub-new-tester', email, emailVerified: true },
+      Role.TESTER,
+      {},
+    )
+    expect(await testerStatus(email)).toBe('ACTIVE')
+  })
+
+  it('after Google verifies an existing pending tester', async () => {
+    const email = 'google-pending-tester@test.local'
+    await prisma.user.create({
+      data: {
+        email,
+        passwordHash: await hashPassword(PASSWORD),
+        role: Role.TESTER,
+        status: UserStatus.PENDING,
+        testerProfile: { create: { status: 'PENDING' } },
+      },
+    })
+    await signInWithGoogle(
+      { subject: 'google-sub-pending-tester', email, emailVerified: true },
+      Role.TESTER,
+      {},
+    )
+    expect(await testerStatus(email)).toBe('ACTIVE')
+  })
+
+  it('when an admin creates the account with activate now, and not without it', async () => {
+    for (const [email, activateImmediately, expected] of [
+      ['admin-made-active@test.local', true, 'ACTIVE'],
+      ['admin-made-pending@test.local', false, 'PENDING'],
+    ] as const) {
+      const res = await admin.post('/v1/users', {
+        email,
+        password: 'Str0ng-enough-password!',
+        role: 'TESTER',
+        firstName: 'Made',
+        activateImmediately,
+      })
+      expect(res.status).toBe(201)
+      expect(await testerStatus(email)).toBe(expected)
+    }
+  })
+})
+
 // ─── 2. x-c4t-client-ip only from the web server's own calls ────────────────
 
 describe('clientAddress', () => {

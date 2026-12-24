@@ -243,4 +243,25 @@ describe('POST /v1/ratings about a tester, from the delivery team', () => {
     })
     expect(res.status).toBe(400)
   })
+
+  // Accepting the invitation is what puts a tester on a project; nothing moves
+  // the assignment on to ACTIVE by itself, so ACCEPTED has to be rateable.
+  it('rates a tester who accepted the invitation, and refuses one still only invited', async () => {
+    const rate = () =>
+      subAdminLimited.post('/v1/ratings', {
+        subjectType: 'TESTER',
+        subjectUserId: world.testerInvited.id,
+        projectId: world.projectA.id,
+        score: 5,
+      })
+    expect((await rate()).status).toBe(400)
+
+    const where = { projectId: world.projectA.id, testerId: world.testerInvited.id }
+    await prisma.projectAssignment.updateMany({ where, data: { status: 'ACCEPTED' } })
+    try {
+      expect((await rate()).status).toBe(201)
+    } finally {
+      await prisma.projectAssignment.updateMany({ where, data: { status: 'INVITED' } })
+    }
+  })
 })

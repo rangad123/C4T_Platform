@@ -25,7 +25,7 @@ import { rateTesterAction } from './actions'
  * Assignments that can be rated, matching `assertWorkedTogether` on the API.
  * Anything earlier than this is an invitation, not work.
  */
-const RATEABLE_STATUSES = new Set(['ACTIVE', 'COMPLETED'])
+const RATEABLE_STATUSES = new Set(['ACCEPTED', 'ACTIVE', 'COMPLETED'])
 
 /** Wording for each score, so the number is not the only cue. */
 const SCORE_LABEL: Record<number, string> = {

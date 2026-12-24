@@ -13,10 +13,16 @@ import { isAdminSide } from '../../middleware/authorize.js'
  * authorisation drift apart would mean a badge could be handed out in a
  * situation where a rating is refused.
  *
- * Statuses that count as work are ACTIVE and COMPLETED: an invitation never
- * taken up is not work, so it can be neither rated nor badged.
+ * Statuses that count as work are ACCEPTED, ACTIVE and COMPLETED: accepting
+ * the invitation is what puts a tester on the project (nothing moves it on to
+ * ACTIVE by itself), while an invitation never taken up is not work, so it
+ * can be neither rated nor badged.
  */
-const WORKED: AssignmentStatus[] = [AssignmentStatus.ACTIVE, AssignmentStatus.COMPLETED]
+const WORKED: AssignmentStatus[] = [
+  AssignmentStatus.ACCEPTED,
+  AssignmentStatus.ACTIVE,
+  AssignmentStatus.COMPLETED,
+]
 
 export async function assertWorkedTogether(
   author: Express.AuthenticatedUser,

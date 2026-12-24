@@ -759,7 +759,7 @@ export default async function ProjectDetailPage({
   ]
 
   /** Mirrors `assertMayRate` on the API: an invitation never taken up is not work. */
-  const RATEABLE_ASSIGNMENTS = new Set(['ACTIVE', 'COMPLETED'])
+  const RATEABLE_ASSIGNMENTS = new Set(['ACCEPTED', 'ACTIVE', 'COMPLETED'])
 
   /**
    * The roster, narrowed by the panel's own filters.

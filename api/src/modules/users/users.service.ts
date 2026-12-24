@@ -179,12 +179,15 @@ export async function createUser(actor: Express.AuthenticatedUser, input: NewUse
       select: userSelect,
     })
 
-    // An admin-created tester still needs a profile row to exist.
+    // An admin-created tester still needs a profile row to exist. Activating
+    // now marks the email verified, and a verified email is what makes a
+    // tester active (see `verifyTesterOnEmailConfirmed`).
     if (input.role === Role.TESTER) {
       await tx.testerProfile.create({
         data: {
           userId: user.id,
-          status: TesterStatus.PENDING,
+          status: input.activateImmediately ? TesterStatus.ACTIVE : TesterStatus.PENDING,
+          verifiedAt: input.activateImmediately ? new Date() : null,
           countryCode: input.countryCode ?? null,
         },
       })
@@ -243,7 +246,7 @@ export async function updateUser(id: string, input: Record<string, unknown>) {
 export async function changeRole(actor: Express.AuthenticatedUser, id: string, role: Role) {
   const user = await prisma.user.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, role: true },
+    select: { id: true, role: true, emailVerifiedAt: true },
   })
   if (!user) throw new NotFoundError('User')
   if (user.role === role) {
@@ -275,9 +278,16 @@ export async function changeRole(actor: Express.AuthenticatedUser, id: string, r
       await grantPermissions(tx, id, DEFAULT_SUBADMIN_PERMISSIONS, actor.id)
     }
     if (role === Role.TESTER) {
+      // A verified email is what makes a tester active, so an account that
+      // already proved its address starts active.
+      const verified = user.emailVerifiedAt !== null
       await tx.testerProfile.upsert({
         where: { userId: id },
-        create: { userId: id, status: TesterStatus.PENDING },
+        create: {
+          userId: id,
+          status: verified ? TesterStatus.ACTIVE : TesterStatus.PENDING,
+          verifiedAt: verified ? new Date() : null,
+        },
         update: {},
       })
     }
