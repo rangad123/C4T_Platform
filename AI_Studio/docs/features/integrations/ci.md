@@ -69,6 +69,8 @@ With `--server` and neither `--specs` nor `--analyze`, the command re-runs the e
 * While it waits for the run, a status read that fails for a moment (the platform restarting, a proxy answering 5xx or 429, the
   network) is asked again for up to 2 minutes. When the command ends before the run does (it gave up, `--timeout`, or the pipeline
   cancelled it: SIGTERM or Ctrl-C), it stops the run on the platform first, so the next pipeline run is not refused with 409.
+* When another run holds the project (the platform answers 409 "Job … is still …" to the start), `ai-test run --server` waits for it and
+  starts when the project is free, as a deploy trigger's run does. It gives up with the platform's sentence once `--timeout` is used up.
 * Findings come from the platform's own deterministic rules (see the severity rules in the user guide): authentication not enforced
   is critical, server errors high (critical on a critical journey), accessibility violations by their impact, visual changes low, and
   the security-header and page-health checks by the severity each problem carries.

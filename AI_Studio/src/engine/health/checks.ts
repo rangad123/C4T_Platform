@@ -58,10 +58,13 @@ const HEALTH_NOISE_TEXT = /^Failed to load resource|(?:chrome|moz|safari)-extens
 // Links that look like they change state when fetched are never requested.
 const HEALTH_RISKY_PATH = /(?:^|[\/_-])(?:log-?out|sign-?out|delete|remove|destroy|unsubscribe|cancel|reset)(?:$|[\/._?-])/i;
 
+// Hosts that give every app its own first label: the site is that label and the host.
+const HEALTH_SHARED_HOSTS = /\.(?:vercel\.app|netlify\.app|herokuapp\.com|onrender\.com|github\.io|gitlab\.io|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|appspot\.com|azurewebsites\.net|azurestaticapps\.net|fly\.dev|railway\.app|glitch\.me|replit\.app|surge\.sh|ngrok-free\.app|trycloudflare\.com)$/i;
+
 /**
  * The site an address belongs to: the host without "www." and, for a domain name, its last two labels (three under co.uk-style
- * suffixes), so the app's api. subdomain and a move to www. or https stay the same site. An IP address or localhost keeps its port.
- * shortcut: two labels also join unrelated apps under shared hosts such as vercel.app or github.io; use the public suffix list if that bites.
+ * suffixes and under the shared hosts above, where each app owns its own first label), so the app's api. subdomain and a move to www. or
+ * https stay the same site. An IP address or localhost keeps its port.
  */
 function healthSite(u) {
     try {
@@ -70,7 +73,7 @@ function healthSite(u) {
         const h = x.hostname.replace(/^www\./, "");
         if (!h.includes(".") || /^[\d.]+$|^\[/.test(h)) return x.host;
         const l = h.split(".");
-        const cc = l.length > 2 && l[l.length - 1].length === 2 && /^(?:co|com|net|org|gov|edu|ac)$/.test(l[l.length - 2]);
+        const cc = l.length > 2 && ((l[l.length - 1].length === 2 && /^(?:co|com|net|org|gov|edu|ac)$/.test(l[l.length - 2])) || HEALTH_SHARED_HOSTS.test(h));
         return l.slice(cc ? -3 : -2).join(".");
     } catch (e) { return ""; }
 }

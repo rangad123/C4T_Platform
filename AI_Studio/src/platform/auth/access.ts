@@ -280,6 +280,12 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
         return undefined;
     };
 
+    // Open access is for whoever is at this computer: a page of another site open in the same browser must not drive it (no key to steal, no cookie to check).
+    const openActor = (req: FastifyRequest): Actor => {
+        if (req.headers.origin && !originAllowed(req)) throw new HttpError(403, CSRF_REFUSED);
+        return OPEN_ACTOR;
+    };
+
     app.addHook("onRequest", (req, _reply, done) => {
         try {
             // Decide on the *decoded* path: the router decodes %xx, so a raw prefix check is bypassable (/%61pi/...).
@@ -310,14 +316,14 @@ export function installAccessControl(app: FastifyInstance, p: Platform): AccessC
             if (rule === "public") {
                 // A public route (sign-in, the auth state) ignores a stale or wrong credential instead of refusing.
                 if (found && found !== "bad" && found !== "csrf") return enter(req, found, done);
-                if (isOpen()) return enter(req, OPEN_ACTOR, done);
+                if (isOpen()) return enter(req, openActor(req), done);
                 return done();
             }
             let actor: Actor;
             if (found === "bad") throw new HttpError(401, KEY_REFUSED);
             if (found === "csrf") throw new HttpError(403, CSRF_REFUSED);
             if (found) actor = found;
-            else if (isOpen()) actor = OPEN_ACTOR;
+            else if (isOpen()) actor = openActor(req);
             else {
                 const c4t = c4tOutcomeOf(req);
                 if (c4t && "error" in c4t) throw c4t.error;

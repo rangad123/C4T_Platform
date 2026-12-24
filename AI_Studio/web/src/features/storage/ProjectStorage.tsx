@@ -1,6 +1,6 @@
 import { Archive, Download, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, ApiError, csrfHeader, getKey } from "../../api";
+import { api, ApiError, csrfHeader, failWith, getKey } from "../../api";
 import { Modal } from "../../components/Modal";
 import { Badge, Button, Callout, FilePicker, Skeleton } from "../../components/ui";
 import { downloadBlob, formatBytes, plural, relativeTime } from "../../lib/format";
@@ -37,10 +37,7 @@ async function raw(path: string, init?: { method?: string; body?: Blob }): Promi
     } catch {
         throw new ApiError(0, "Could not reach the platform server");
     }
-    if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new ApiError(res.status, data.error || res.statusText);
-    }
+    if (!res.ok) return failWith(res);
     return res;
 }
 

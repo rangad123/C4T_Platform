@@ -225,6 +225,18 @@ describe("detectors: no false alarms on common layouts", () => {
         expect(issues.filter((i) => i.kind === "image-scaling").map((i) => i.selector)).toEqual(["#blurred"]);
     });
 
+    it("an SVG picture drawn larger than its own size is not called blurred; the same size as a bitmap still is", async () => {
+        const issues = await at("svg-image.html", true, (p) => measure(p, { touch: true }));
+        expect(issues.filter((i) => i.kind === "image-scaling").map((i) => i.selector)).toEqual(["#bitmap"]);
+    });
+
+    it("an icon-only menu button with no label or aria attributes (class \"burger\") is the menu button, and it opens the menu", async () => {
+        await at("nav-burger.html", true, async (p, url) => {
+            expect((await inventory(p)).toggle).toBeDefined();
+            expect(await checkNavigation(p, url, ["/a", "/b", "/c"])).toEqual([]);
+        });
+    });
+
     it("a small button inside a search field is a small tap target (WCAG 2.5.8); two small icons 30px apart are not", async () => {
         const taps = (await at("tap-clear.html", true, (p) => measure(p, { touch: true }))).filter((i) => i.kind === "tap-target");
         expect(taps).toHaveLength(1);

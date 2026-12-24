@@ -37,8 +37,11 @@ const OPPOSITES: Array<[string, string]> = [
     ["expand", "collapse"], ["subscribe", "unsubscribe"], ["follow", "unfollow"], ["like", "unlike"], ["buy", "sell"],
     ["allow", "block"], ["start", "stop"], ["lock", "unlock"], ["join", "leave"], ["import", "export"], ["upload", "download"],
     ["publish", "unpublish"], ["approve", "reject"], ["confirm", "cancel"], ["select", "deselect"], ["undo", "redo"],
-    ["first", "last"], ["up", "down"], ["more", "less"], ["on", "off"],
+    ["first", "last"], ["up", "down"], ["more", "less"], ["on", "off"], ["ascending", "descending"],
 ];
+/** A word and the same word with one of these in front mean opposite things ("activate" / "deactivate", "archive" / "unarchive"). */
+const OPPOSING_PREFIXES = ["un", "de", "dis", "in", "non"];
+const oppositeByPrefix = (a: string, b: string) => OPPOSING_PREFIXES.some((p) => b === p + a && a.length >= 3);
 const NEGATIONS = new Set(["not", "no", "never", "dont", "cannot", "cant", "without"]);
 
 export function words(raw: string): string[] {
@@ -56,6 +59,7 @@ export function contradicts(a: string[], b: string[]): boolean {
     const onlyA = a.filter((w) => !b.includes(w));
     const onlyB = b.filter((w) => !a.includes(w));
     if (OPPOSITES.some(([x, y]) => (onlyA.includes(x) && onlyB.includes(y)) || (onlyA.includes(y) && onlyB.includes(x)))) return true;
+    if (onlyA.some((x) => onlyB.some((y) => oppositeByPrefix(x, y) || oppositeByPrefix(y, x)))) return true;
     if (a.some((w) => NEGATIONS.has(w)) !== b.some((w) => NEGATIONS.has(w))) return true;
     return numbersOf(a) !== numbersOf(b);
 }

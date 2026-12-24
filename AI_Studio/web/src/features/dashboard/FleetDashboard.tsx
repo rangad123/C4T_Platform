@@ -149,7 +149,7 @@ function ProjectRow({ p }: { p: FleetProject }) {
     const ticks = ticksFor(p.tests);
     const rate = p.latestRun?.passRate ?? null;
     const trendLabel = p.trend.length
-        ? `Pass rate of the last ${plural(p.trend.length, "run")}: ${p.trend.map((t) => (t.passRate === null ? "no tests ran" : `${Math.round(t.passRate)}%`)).join(", ")}`
+        ? `Pass rate of the last ${plural(p.trend.length, "run")}: ${p.trend.map((t) => (t.passRate === null ? "no tests ran" : `${t.passRate}%`)).join(", ")}`
         : "No runs yet";
     const needAttention = p.tests.needsAttention + p.tests.couldNotValidate;
 

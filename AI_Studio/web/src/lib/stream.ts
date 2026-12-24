@@ -125,20 +125,34 @@ export async function readEventsAfter(jobId: string, after = 0, maxPages = 200):
     return all;
 }
 
+export interface SeenEvents {
+    jobId: string | null;
+    rows: EventRow[];
+    loaded: boolean;
+    failed?: boolean;
+}
+/** What a read of a job's events leaves: a failed first read says so (never an empty list read as "no events"); a later failure keeps what is there. */
+export function afterRead(s: SeenEvents, jobId: string, got: EventRow[], failed: boolean): SeenEvents {
+    const same = s.jobId === jobId;
+    if (failed) return same && s.loaded ? s : { jobId, rows: [], loaded: true, failed: true };
+    return same && s.loaded && !got.length && !s.failed ? s : { jobId, rows: mergeEvents(same ? s.rows : [], got), loaded: true };
+}
+
 /** Every event of a job (readEventsAfter), read again from the last one seen every `everyMs` while it is set and the tab is in view. */
-export function useJobEvents(jobId: string | null, everyMs: number | null): { data: EventRow[]; loading: boolean; reload: () => Promise<void> } {
-    const [seen, setSeen] = useState<{ jobId: string | null; rows: EventRow[]; loaded: boolean }>({ jobId, rows: [], loaded: false });
+export function useJobEvents(jobId: string | null, everyMs: number | null): { data: EventRow[]; loading: boolean; /** The first read failed: an empty list then is not "no events". */ failed: boolean; reload: () => Promise<void> } {
+    const [seen, setSeen] = useState<SeenEvents>({ jobId, rows: [], loaded: false });
     const cursor = useRef({ id: 0, busy: false });
     const reload = useCallback(async () => {
         const c = cursor.current;
         if (!jobId || c.busy) return;
         c.busy = true;
         // A failed read keeps what the list has; the next one tries again.
-        const got = await readEventsAfter(jobId, c.id).catch(() => [] as EventRow[]);
+        let failed = false;
+        const got = await readEventsAfter(jobId, c.id).catch(() => ((failed = true), [] as EventRow[]));
         c.busy = false;
         if (c !== cursor.current) return; // another job by now
         for (const e of got) c.id = Math.max(c.id, e.id);
-        setSeen((s) => (s.jobId === jobId && s.loaded && !got.length ? s : { jobId, rows: mergeEvents(s.jobId === jobId ? s.rows : [], got), loaded: true }));
+        setSeen((s) => afterRead(s, jobId, got, failed));
     }, [jobId]);
     useEffect(() => {
         cursor.current = { id: 0, busy: false };
@@ -152,7 +166,7 @@ export function useJobEvents(jobId: string | null, everyMs: number | null): { da
         return () => clearInterval(t);
     }, [everyMs, reload]);
     const mine = seen.jobId === jobId;
-    return { data: mine ? seen.rows : [], loading: !mine || !seen.loaded, reload };
+    return { data: mine ? seen.rows : [], loading: !mine || !seen.loaded, failed: mine && !!seen.failed, reload };
 }
 
 export interface JobStream {

@@ -88,7 +88,8 @@ export function checkedImpact<V extends { roles?: { role: string; evidence: Quot
     rows: Rows,
     v: V,
 ): V {
-    const quoted = (ref: EvidenceRef) => verifiedEvidence(rows, [ref]).length === 1;
+    // Earlier bugs are context only: a flag quoted from one of them says nothing about this bug.
+    const quoted = (ref: EvidenceRef) => ref.type !== "issue" && verifiedEvidence(rows, [ref]).length === 1;
     const roles = v.roles?.filter((r) => quoted(r.evidence) && norm(r.evidence.quote).includes(norm(r.role)));
     const flags = v.flags?.filter((f) => quoted(f.evidence));
     return { ...v, ...(roles && { roles }), ...(flags && { flags }) };

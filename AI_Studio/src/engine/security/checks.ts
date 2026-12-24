@@ -139,7 +139,11 @@ function secHeaders(calls, expected) {
     const metaCsp = /<meta\b(?=[^>]*http-equiv\s*=\s*["']?content-security-policy["'\s/>])(?=[^>]*\bcontent\s*=\s*["']?[^"'\s>])[^>]*>/i.test(String(c.text || ""));
     const lines = [];
     if (want.has("csp") && !csp && !metaCsp) lines.push("- [medium] Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self').");
-    if (want.has("frame") && !h["x-frame-options"] && !/(?:^|;)\s*frame-ancestors\s/i.test(csp)) lines.push("- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or a CSP frame-ancestors rule.");
+    // Only DENY or SAMEORIGIN protect (ALLOWALL and the dropped ALLOW-FROM do not), and a frame-ancestors rule that lists * allows every site.
+    const xfoOk = String(h["x-frame-options"] || "").split(",").every((v) => /^\s*(?:deny|sameorigin)\s*$/i.test(v)) && !!h["x-frame-options"];
+    const ancestors = /(?:^|;)\s*frame-ancestors\s+([^;]*)/i.exec(csp);
+    const ancestorsOk = !!ancestors && !/(?:^|\s)\*(?:\s|$)/.test(ancestors[1]);
+    if (want.has("frame") && !xfoOk && !ancestorsOk) lines.push("- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or SAMEORIGIN, or a CSP frame-ancestors rule that does not list *.");
     if (want.has("nosniff") && String(h["x-content-type-options"] || "").trim().toLowerCase() !== "nosniff") lines.push("- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add X-Content-Type-Options: nosniff.");
     if (want.has("referrer") && (!String(h["referrer-policy"] || "").trim() || /unsafe-url/i.test(h["referrer-policy"]))) lines.push("- [low] Referrer-Policy is missing or unsafe, so full page addresses may leak. Add Referrer-Policy: strict-origin-when-cross-origin.");
     // Plain http cannot have HSTS, so it is only judged on https responses.

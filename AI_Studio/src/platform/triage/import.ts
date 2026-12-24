@@ -157,7 +157,9 @@ export function bugOf(row: string[], mapping: Mapping, line: number, problems: s
         const raw = cell(f);
         if (!raw) return null;
         // "2 - High" (Azure DevOps), "P1 - High": the leading word when the whole is unknown.
-        const v = words[key(raw)] ?? words[key(raw).split(" ")[0]!];
+        // Own keys only: a cell reading "constructor" is not a word we know.
+        const at = (k: string) => (Object.hasOwn(words, k) ? words[k] : undefined);
+        const v = at(key(raw)) ?? at(key(raw).split(" ")[0]!);
         if (v === undefined) problems.push(`Row ${line}: "${raw.slice(0, 40)}" is not a ${f} we know, so it was left empty.`);
         return v ?? null;
     };

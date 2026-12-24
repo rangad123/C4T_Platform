@@ -199,7 +199,8 @@ describe("outputs", () => {
         expect(md).toContain("## AI Testing Platform: gate failed");
         expect(md).toContain("| Run | Passed | Findings | Could not validate | Not run |");
         expect(md).toContain("| High | WEB-002 Finding WEB-002 |");
-        expect(md).toContain("waiting</b> \\| pipe");
+        // the app's own markup is shown as text, and the pipe cannot end the cell
+        expect(md).toContain("waiting\\</b\\> \\| pipe");
         expect(md.indexOf("High |")).toBeLessThan(md.indexOf("Medium |")); // worst first
         expect(md).not.toContain(COMMENT_MARKER);
         expect(renderMarkdown(r, { comment: true }).startsWith(COMMENT_MARKER)).toBe(true);

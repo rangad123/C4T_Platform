@@ -65,6 +65,8 @@ export function eligibility(spec: TestSpec, run: ScriptRun): Eligibility {
     if (!elementWasMissing(result.error)) return no("the failure is not a missing element");
     if (!("locator" in step) || !step.locator) return no("the failing step has no element locator");
     if (step.locator.nth !== undefined) return no("the step picks one of several matching elements by position");
+    // A repair would drop the container or the row text and could point the step at the same control of another row.
+    if (step.locator.within || step.locator.filter) return no("the step looks for its element inside a container or by the text around it, so a repair could pick another one");
     // A repair replays the steps and looks for the element on the main page only.
     if (("inPopup" in step && step.inPopup) || step.locator.frame?.length) return no("the step runs in a popup or a frame");
     if (step.action === "assert") {

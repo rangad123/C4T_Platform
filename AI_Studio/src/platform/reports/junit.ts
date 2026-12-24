@@ -1,3 +1,5 @@
+import { xmlSafe } from "../../shared/xlsx.js";
+
 /** One test's latest result, in the shape the JUnit writer needs (no database access here). */
 export interface JunitCase {
     suite: string;
@@ -15,14 +17,8 @@ export interface JunitCase {
     belowGate?: string;
 }
 
-const esc = (s: string) =>
-    s
-        // XML 1.0 forbids most control characters, even escaped.
-        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+// XML 1.0 forbids most control characters, even escaped, and lone surrogates (a 300-character cut can split an emoji).
+const esc = (s: string) => xmlSafe(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /**
  * JUnit XML of each test's most recent validation run — for CI systems and test-management tools.

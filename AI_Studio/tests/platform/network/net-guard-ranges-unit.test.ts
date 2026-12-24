@@ -8,6 +8,16 @@ describe("isPrivateHost", () => {
         for (const h of ["198.17.0.1", "198.20.0.1", "223.255.255.1", "8.8.8.8"]) expect(isPrivateHost(h), h).toBe(false);
     });
 
+    it("counts 192.0.0.0/24 (the 192.0.0.192 metadata address) and the documentation ranges as not public", () => {
+        for (const h of ["192.0.0.192", "192.0.0.1", "192.0.2.5", "198.51.100.7", "203.0.113.9"]) expect(isPrivateHost(h), h).toBe(true);
+        for (const h of ["192.0.3.1", "192.1.0.1", "198.51.101.1", "203.0.114.1"]) expect(isPrivateHost(h), h).toBe(false);
+    });
+
+    it("reads the IPv4 inside a 6to4 address", () => {
+        for (const h of ["2002:7f00:1::", "2002:a9fe:a9fe::1", "2002:0a00:0001:1::5"]) expect(isPrivateHost(h), h).toBe(true);
+        expect(isPrivateHost("2002:808:808::")).toBe(false);
+    });
+
     it("reads the IPv4 inside IPv4-compatible and NAT64 IPv6 addresses", () => {
         for (const h of ["::7f00:1", "::127.0.0.1", "::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1"]) expect(isPrivateHost(h), h).toBe(true);
         for (const h of ["::808:808", "64:ff9b::808:808", "2606:4700::1111"]) expect(isPrivateHost(h), h).toBe(false);

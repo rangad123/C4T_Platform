@@ -23,6 +23,7 @@ import { pageKey, routeHash, type NetworkInterceptor } from "./network.js";
 import { captureSnapshot, FORMLESS_ATTR, FORMLESS_ID, mergeStructures, readStructures, tagFormless, type FormSnapshot, type PageStructures } from "./snapshot.js";
 import { FRAME_READ_LIMITS, readFrameElements } from "../web/frame-elements.js";
 import { captchaMessage, detectCaptcha, type CaptchaKind } from "../auth/captcha.js";
+import { SIGN_IN_PATH } from "../auth/storage-state.js";
 import type { CrawlTransition } from "../screenmap/map.js";
 import { redactText } from "../../shared/redact-text.js";
 import { clearProbes, probesOf, type PageProbes, type ProbeReuse } from "../memory/probe-reuse.js";
@@ -94,6 +95,14 @@ const DANGEROUS_WORD =
     /(?:^|[/_.?=&-])(?:log[-_]?out|sign[-_]?out|signoff)|(delete|remove|destroy)(?!(?:d|s|ed)(?![a-z]))|unsubscribe|deactivate(?!(?:d|s)(?![a-z]))|cancel-account|\/pay(?!\w)(?![-_/]?(?:history|slips?)(?![\w-]))|checkout\/confirm|(?:^|[/_.-])(?:log[-_]?off|sign[-_]off|end[-_]?session|clear)(?:[/_.?;-]|$)/i;
 const CAMEL_SIGN_OUT = /[a-z](?:Log|Sign)[-_]?[Oo](?:ut|ff)(?![a-z])/;
 export const DANGEROUS = { test: (s: string) => DANGEROUS_WORD.test(s) || CAMEL_SIGN_OUT.test(s) };
+
+/**
+ * Is a path under one of the "test only these paths" prefixes? The crawl drops the trailing slash from every address, so the section
+ * "/docs/" must take its own page /docs too.
+ */
+export function inIncludedPaths(pathname: string, prefixes: readonly string[]): boolean {
+    return prefixes.some((p) => pathname.startsWith(p) || (p.length > 1 && p.endsWith("/") && pathname === p.slice(0, -1)));
+}
 
 /** Back to the page a click left: the previous history entry, else the page's address opened again. */
 async function backTo(page: Page, pageUrl: string): Promise<void> {
@@ -196,11 +205,26 @@ function classifyPage(url: string, title: string, aria: string, forms: FormModel
     return "content";
 }
 
-function classifyForm(f: FormSnapshot): FormModel["purpose"] {
+export function classifyForm(f: FormSnapshot): FormModel["purpose"] {
     const types = f.fields.map((x) => x.type);
     const text = f.fields.map((x) => `${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`).join(" ").toLowerCase();
     const hasPw = types.includes("password");
     const pwCount = types.filter((t) => t === "password").length;
+    // A form that asks for a password but no name or email (change password, reset password, "enter your password to confirm"), or for
+    // the current one, is on a signed-in page and signs nobody in or up. Left as login or sign-up, its page was read as the sign-in or
+    // sign-up page: dropped from the access survey, and used as the page to register a fresh account on. A sign-in's second step (the
+    // password alone) is told by its address.
+    if (hasPw) {
+        const named = types.some((t) => ["text", "email", "tel", ""].includes(t));
+        const pwText = f.fields.filter((x) => x.type === "password").map((x) => `${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`).join(" ").toLowerCase();
+        let signInAddress = false;
+        try {
+            signInAddress = SIGN_IN_PATH.test(new URL(f.action ?? "", "http://x.invalid").pathname);
+        } catch {
+            /* no address */
+        }
+        if (/\b(current|old|existing)\b/.test(pwText) || (!named && !signInAddress)) return "other";
+    }
     if (hasPw && (pwCount > 1 || /confirm|repeat|signup|register|first.?name|last.?name/.test(text))) return "signup";
     if (hasPw) return "login";
     if (types.includes("search") || /search|query|\bq\b/.test(text)) return "search";
@@ -1162,7 +1186,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             skipped++;
             return false;
         }
-        if (opts.includePaths?.length && !opts.includePaths.some((p) => u.pathname.startsWith(p)) && depth > 0) {
+        if (opts.includePaths?.length && !inIncludedPaths(u.pathname, opts.includePaths) && depth > 0) {
             skipped++;
             return false;
         }
@@ -1454,7 +1478,7 @@ export async function sitemapUrls(session: BrowserSession, origin: string, cap: 
         if (!/<(urlset|sitemapindex)\b/i.test(xml)) continue;
         const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/g)].map((m) => m[1]!.replace(/&amp;/g, "&"));
         if (/<sitemapindex\b/i.test(xml)) {
-            for (const l of locs) if (!files.includes(l) && l.startsWith(origin)) files.push(l);
+            for (const l of locs) if (!files.includes(l) && URL.canParse(l) && new URL(l).origin === origin) files.push(l);
         } else {
             for (const l of locs) if (out.length < cap && !out.includes(l)) out.push(l);
         }

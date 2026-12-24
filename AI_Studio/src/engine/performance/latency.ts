@@ -44,10 +44,15 @@ function latencyTime(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : M
 
 /**
  * Send the request one warm-up time and then b.runs measured times, strictly one after another. send() returns
- * { status }. Fails with one line per budget that was exceeded; metrics go to attach("metrics", json).
+ * { status }. Fails with one line per budget that was exceeded; metrics go to attach("metrics", json). probeStatus is the status of the
+ * test's own request before this check: a refusal (401, 404) is answered quickly whatever the real endpoint costs, so nothing is measured.
  */
-async function latencyAssert(send, spec, attach) {
+async function latencyAssert(send, spec, attach, probeStatus) {
     const b = latencyParse(spec);
+    if (probeStatus >= 400 && probeStatus < 500 && probeStatus !== 429) {
+        if (attach) await attach("notes", JSON.stringify(["Speed check skipped: the request answered HTTP " + probeStatus + ", so the endpoint's normal speed was not measured (a refusal is answered quickly)."]));
+        return;
+    }
     const times = [];
     const report = async () => {
         if (!attach || times.length === 0) return;
@@ -92,7 +97,7 @@ async function latencyAssert(send, spec, attach) {
 `;
 
 export interface LatencyRuntime {
-    latencyAssert(send: () => Promise<{ status: number }>, spec: string | undefined, attach?: (name: string, body: string) => Promise<void> | void): Promise<void>;
+    latencyAssert(send: () => Promise<{ status: number }>, spec: string | undefined, attach?: (name: string, body: string) => Promise<void> | void, probeStatus?: number): Promise<void>;
     latencyParse(spec: string | undefined): { p95: number; p50?: number; max?: number; runs: number };
 }
 

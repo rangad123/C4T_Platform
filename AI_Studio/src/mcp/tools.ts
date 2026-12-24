@@ -164,7 +164,7 @@ const getProjectTool = defineTool({
         if (s.tests.total) lines.push(`Needs attention: ${s.needsAttention}${s.needsAttention ? " (use get_failures)" : ""}`);
         if (s.latestJob) lines.push(`Latest job: ${s.latestJob.jobId}  ${s.latestJob.status} (${s.latestJob.mode})${s.latestJob.error ? `  error: ${oneLine(s.latestJob.error, 200)}` : ""}`);
         else lines.push("Latest job: none yet");
-        if (s.latestRun) lines.push(`Latest finished run: ${s.latestRun.finishedAt}${s.latestRun.sentence ? `, ${s.latestRun.sentence}` : s.latestRun.passRate !== null ? `, ${Math.round(s.latestRun.passRate)}% of the tests that ran passed` : ""}`);
+        if (s.latestRun) lines.push(`Latest finished run: ${s.latestRun.finishedAt}${s.latestRun.sentence ? `, ${s.latestRun.sentence}` : s.latestRun.passRate !== null ? `, ${s.latestRun.passRate}% of the tests that ran passed` : ""}`);
         return lines.join("\n");
     },
 });

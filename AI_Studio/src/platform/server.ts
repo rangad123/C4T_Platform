@@ -1,6 +1,6 @@
 import { withProjectNotes } from "./knowledge/render-context.js";
 import { ruleBasedRun } from "./testing-agents/rule-based.js";
-import { effectiveLimits, isLevel, LEVEL_SETTINGS, LEVELS } from "../engine/levels.js";
+import { effectiveLimits, LEVEL_SETTINGS, LEVELS } from "../engine/levels.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +17,7 @@ import { interpolate, TEST_KINDS, TestSpecSchema, type TestSpec } from "../engin
 import type { Platform } from "./bootstrap.js";
 import { extractDocumentText, RequirementsDocumentError } from "../engine/requirements/extract.js";
 import { assessSeverity } from "../engine/validation/severity.js";
+import { keptApplicationConfig } from "./projects/kept-config.js";
 import { MobileTargetBase, MobileTargetSchema, type MobileTarget } from "../engine/mobile/target.js";
 import { keptStartState, preparationProblem } from "../engine/mobile/state/clean-start.js";
 import { keptPhoneSettings, phoneSettingsProblem, publicPhoneSettings } from "../engine/mobile/phone-settings.js";
@@ -268,7 +269,9 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     // A deploy-trigger token travels in the URL; whatever the logger writes about a request must not contain it.
     // With PUBLIC_URL the server stands behind a proxy on this machine: only that proxy is believed, so rate limits see each visitor, not 127.0.0.1.
     const app = Fastify({ logger: { level: process.env.LOG_LEVEL === "debug" ? "debug" : "warn", serializers: { req: (req: { method?: string; url?: string }) => ({ method: req.method, url: redactStreamUrl(redactTriggerUrl(req.url ?? "")) }) } }, bodyLimit: 8_000_000, ...(p.config.PUBLIC_URL?.trim() ? { trustProxy: "127.0.0.1" } : {}) });
-    await app.register(cors, { origin: true });
+    // An open platform (no key, nobody signed up) is for the person at this computer: no other site gets a CORS grant to read or change it.
+    let openPlatform = (): boolean => false;
+    await app.register(cors, { delegator: (_req, cb) => cb(null, { origin: !openPlatform() }) });
     // Body-less POSTs (re-validate, accept baseline) often still carry `content-type: application/json`;
     // treat an empty JSON body as "no body" instead of Fastify's default 400.
     app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
@@ -292,6 +295,7 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
     // Registered before any route, so it also sees every route as it is added (the route-to-role table test reads that list).
     // Trigger, runner, stream-ticket and health routes keep their own credentials exactly as before.
     const access = installAccessControl(app, p);
+    openPlatform = access.isOpen;
     // `runnerId` in a run-start body is accepted and ignored, removed before any route checks its body (run-request.ts).
     installRunnerChoice(app);
 
@@ -568,15 +572,11 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         if (!isAppUri(url)) await assertRunTarget(projectId, url);
         if (credentials?.oauth2) await assertAllowedTarget(credentials.oauth2.tokenUrl);
         if (!baseUrl && !credentials && !mobile && latest) return { id: latest.id as string, url };
-        // Keep the project's earlier settings (apiBaseUrl, mobile app) on the new application row.
-        const kept = { ...DEFAULT_JOB_OPTIONS, ...(latest?.config?.apiBaseUrl ? { apiBaseUrl: latest.config.apiBaseUrl } : {}), ...(target ? { mobile: target } : {}), ...keptLevel(latest?.config) };
+        // Keep the project's earlier settings (apiBaseUrl, mobile app, level) on the new application row.
+        const kept = keptApplicationConfig(latest?.config, { ...(target ? { mobile: target } : {}) });
         adoptSignIn(p, projectId, url, credentials); // a sign-in brought with an import is the project's saved one (Settings wins)
         return { id: repo.createApplication(projectId, url, kept, credentials), url };
     };
-
-    /** The project's "How much to explore" and the limits saved with it (engine/levels), carried onto a new application row. */
-    const keptLevel = (config: Record<string, any> | undefined) =>
-        isLevel(config?.level) ? { level: config.level, ...effectiveLimits({ level: config.level, maxPages: config.maxPages, maxDepth: config.maxDepth, maxScenarios: config.maxScenarios }) } : {};
 
     // Project Settings, "How much to explore": the level later explorations, schedules and "Explore again" start from.
     app.put("/api/projects/:id/explore-level", async (req) => {

@@ -419,7 +419,8 @@ describe("a platform with an access key and people", () => {
                 expect(cb.status).toBe(302);
                 expect(location, JSON.stringify(n.claims ?? n.alg ?? "key")).toMatch(words);
                 expect(location).toContain("/#/?ssoError=");
-                expect(cb.headers["set-cookie"]).toBeUndefined();
+                // No session starts; only the sign-in's own state cookie is cleared.
+                expect(String(cb.headers["set-cookie"] ?? "")).not.toContain("aitp_session");
             }
             // A callback that was not started here, or is replayed, is refused too.
             const replay = await new Browser(app).call("GET", `/api/auth/sso/callback?code=x&state=${lastAuthorize.searchParams.get("state")}`);

@@ -3,7 +3,7 @@
  * The API shapes are fixed in .scratch/briefs/CODE-API-SHAPES.md. Nothing here imports CodeMirror, so every page that
  * touches this file stays light: the editor itself is a separate, lazily loaded module.
  */
-import { ApiError, getKey } from "../../api.js";
+import { ApiError, failWith, getKey } from "../../api.js";
 import type { PlatformConfig } from "../../api.js";
 
 export interface Diagnostic {
@@ -68,7 +68,7 @@ export function asDiagnostics(v: unknown): Diagnostic[] {
 export async function fetchScriptText(testId: string): Promise<string> {
     const res = await fetch(`/api/tests/${testId}/script`, { headers: getKey() ? { "x-api-key": getKey() } : {} }).catch(() => null);
     if (!res) throw new ApiError(0, "We couldn’t reach the platform server. Check that it is running and try again.");
-    if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "This test has no script yet." : res.statusText);
+    if (!res.ok) return failWith(res, res.status === 404 ? "This test has no script yet." : undefined);
     return res.text();
 }
 

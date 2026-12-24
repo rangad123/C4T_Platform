@@ -15,7 +15,7 @@ import { generateText, jsonSchema, NoObjectGeneratedError, Output, zodSchema, ty
 import type { z } from "zod";
 import type { Config } from "../../config.js";
 import type { EngineEvent } from "../context.js";
-import { classifyLlmError, LlmCallError, scrubDetail } from "./errors.js";
+import { classifyLlmError, isLlmCallError, LlmCallError, scrubDetail } from "./errors.js";
 import { redactText } from "../../shared/redact-text.js";
 import { candidates, tolerate } from "./json-tolerance.js";
 import { isResilientModel, ResilientModel, SHORT_ANSWER_TOKENS, type ChainEntry, type ModelV3, type OwnKeyHandling, type ResiliencePolicy, type ResilientOptions } from "./resilience.js";
@@ -514,7 +514,8 @@ export function callOptions(o: { cacheKeyHint?: string; lowEffort?: boolean }) {
 }
 
 const isShort = (maxOutputTokens: number | undefined) => maxOutputTokens !== undefined && maxOutputTokens <= SHORT_ANSWER_TOKENS;
-const refusedTemperature = (err: unknown) => /temperature/i.test(err instanceof Error ? err.message : String(err));
+// An answer that was unusable or declined says nothing about the setting, even when its words (a field named "temperature") do.
+const refusedTemperature = (err: unknown) => !(isLlmCallError(err) && (err.cls === "bad_output" || err.cls === "refused")) && /temperature/i.test(err instanceof Error ? err.message : String(err));
 
 /** The client around an already-built model (also how tests wrap a scripted model double). */
 export function llmClientFromModel(model: LanguageModel, modelName: string): LlmClient {
