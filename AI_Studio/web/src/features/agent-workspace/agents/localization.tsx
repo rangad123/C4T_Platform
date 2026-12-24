@@ -329,7 +329,8 @@ export function localizationProblem(s: LocalizationSettings): string | null {
     if (s.locales.length > MAX_LOCALES) return TOO_MANY;
     if (!s.locales.every(isTag)) return "A language is written as a tag such as en, de-DE or pt-BR.";
     if (new Set(s.locales.map((l) => l.toLowerCase())).size !== s.locales.length) return "Each language can be chosen once.";
-    if (!s.locales.includes(s.baselineLocale)) return "The source language must be one of the chosen languages.";
+    // Whatever its case, as the server reads it (it then takes the chosen language's spelling).
+    if (!s.locales.some((l) => l.toLowerCase() === s.baselineLocale.toLowerCase())) return "The source language must be one of the chosen languages.";
     return null;
 }
 

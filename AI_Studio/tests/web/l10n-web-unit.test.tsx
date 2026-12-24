@@ -61,7 +61,8 @@ describe("the picker and the server agree on what can start a run", () => {
         // The tags the shape alone let through, which the engine refuses as "not a BCP 47 tag".
         for (const t of ["en-12", "en-US-US", "de-de-de"]) expect(isTag(t), t).toBe(false);
         for (const t of ["en", "pt-BR", "sv-FI", "zh-Hant-TW"]) expect(isTag(t), t).toBe(true);
-        expect(checkLocalizationSettings(s(["en", "de"], "EN"))).toMatchObject({ ok: false, problem: "The source language must be one of the chosen languages." });
+        // A source in another case is the chosen language's spelling, which the engine matches exactly.
+        expect(checkLocalizationSettings(s(["en", "de"], "EN"))).toMatchObject({ ok: true, settings: { baselineLocale: "en" } });
     });
 });
 
