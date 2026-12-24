@@ -762,7 +762,12 @@ export default async function OrganisationDetailPage({
 
                     <form
                       action={addOrganisationMember}
-                      style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-end',
+                        gap: 'var(--space-4)',
+                        flexWrap: 'wrap',
+                      }}
                     >
                       <input type="hidden" name="id" value={organisation.id} />
                       <Field label="Account" htmlFor="userId" style={{ flex: 1 }}>
@@ -798,7 +803,12 @@ export default async function OrganisationDetailPage({
                 ) : (
                   <form
                     action={addOrganisationMember}
-                    style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      gap: 'var(--space-4)',
+                      flexWrap: 'wrap',
+                    }}
                   >
                     <input type="hidden" name="id" value={organisation.id} />
                     <Field
@@ -842,7 +852,12 @@ export default async function OrganisationDetailPage({
             {canArchive ? (
               <form
                 action={archiveOrganisation}
-                style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-4)' }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  gap: 'var(--space-4)',
+                  flexWrap: 'wrap',
+                }}
               >
                 <input type="hidden" name="id" value={organisation.id} />
                 <Field
@@ -853,14 +868,14 @@ export default async function OrganisationDetailPage({
                 >
                   <Input id="confirm" name="confirm" required placeholder="ARCHIVE" />
                 </Field>
-                <Button
-                  type="submit"
+                <SubmitButton
                   variant="secondary"
                   iconLeft="shield-alert"
+                  pendingLabel="Archiving…"
                   style={{ color: 'var(--status-error-fg)' }}
                 >
                   Archive this organisation
-                </Button>
+                </SubmitButton>
               </form>
             ) : (
               <p
@@ -889,6 +904,8 @@ interface OrgProjectRow {
   priority: string
   createdAt: string
   _count: { bugs: number; assignments: number }
+  /** People on the project, the count `maxTesters` is held to: declined and removed left out. */
+  distinctTesterCount: number
 }
 
 /**
@@ -920,7 +937,7 @@ async function WorkHistory({ organisationId }: { organisationId: string }) {
     { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
     { key: 'priority', header: 'Priority', render: (row) => titleCase(row.priority) },
     { key: 'bugs', header: 'Bugs', align: 'right', render: (row) => row._count.bugs },
-    { key: 'testers', header: 'Testers', align: 'right', render: (row) => row._count.assignments },
+    { key: 'testers', header: 'Testers', align: 'right', render: (row) => row.distinctTesterCount },
     { key: 'raised', header: 'Raised', align: 'right', render: (row) => formatDate(row.createdAt) },
   ]
 

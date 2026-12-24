@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { dashboardAssignments } from '@/lib/projects/tester-dashboard'
 import { requireRole } from '@/lib/auth/session'
 import { serverFetchOrNull, serverFetchPage } from '@/lib/api/server'
 import { Topbar } from '@/components/admin/shell/Topbar'
@@ -14,7 +15,10 @@ import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
 import { formatDate, formatMoney, formatRating, titleCase } from '@/lib/admin/format'
+import { payoutBlocker } from '@/lib/domain/payout-gate'
+import { Panel } from '@/components/admin/Panel'
 import { requestPayoutAction, cancelPayoutRequestAction } from './actions'
+import { resendVerificationEmail } from './profile/actions'
 
 const ROOT = { label: 'Tester', href: '/app/tester' }
 
@@ -36,8 +40,9 @@ interface PayoutState {
   minimumMinor: string
   hasPaymentAccount: boolean
   meetsMinimum: boolean
+  emailVerified: boolean
   /** A request is not a ledger row: it has no reference and no status, only an amount and a date. */
-  openRequest: { id: string; amountMinor: string; createdAt: string } | null
+  openRequest: { id: string; amountMinor: string; currency: string; createdAt: string } | null
   canRequest: boolean
 }
 
@@ -152,20 +157,18 @@ const STAT_TILE_STYLE: CSSProperties = {
  * all — then payout state, since "there is money waiting" or "your request
  * is in progress" is the next thing worth knowing without reading the tiles.
  */
-function buildNarrative(
-  openInvitations: number,
-  payout: PayoutState | null,
-  currency: string,
-): string {
+function buildNarrative(openInvitations: number | null, payout: PayoutState | null): string {
+  // A failed read is not "nothing waiting": an unanswered invitation may be in it.
+  if (openInvitations === null) return 'Your invitations could not be loaded. Refresh in a moment.'
   if (openInvitations > 0) {
     return `You have ${openInvitations} invitation${openInvitations === 1 ? '' : 's'} waiting on an answer.`
   }
   if (!payout) return 'Nothing waiting on you right now.'
   if (payout.openRequest) {
-    return `Your payout request for ${formatMoney(payout.openRequest.amountMinor, currency)} is in progress.`
+    return `Your payout request for ${formatMoney(payout.openRequest.amountMinor, payout.openRequest.currency)} is in progress.`
   }
   if (payout.canRequest) {
-    return `${formatMoney(payout.availableMinor, currency)} is ready to withdraw.`
+    return `${formatMoney(payout.availableMinor, payout.currency)} is ready to withdraw.`
   }
   if (!payout.hasPaymentAccount && BigInt(payout.availableMinor || '0') > 0n) {
     return 'You have earnings ready, but no payment details on file yet.'
@@ -232,7 +235,7 @@ export default async function TesterHomePage({
     serverFetchOrNull<readonly TransactionRow[]>(
       'transactions?limit=50&sort=occurredAt&order=desc',
     ),
-    serverFetchOrNull<readonly AssignmentRow[]>('projects/my-assignments?limit=6'),
+    serverFetchOrNull<readonly AssignmentRow[]>('projects/my-assignments?limit=100'),
     serverFetchOrNull<PayoutState>('transactions/payouts/mine'),
     serverFetchOrNull<TesterStanding>('testers/me'),
     serverFetchOrNull<readonly BadgeAward[]>('badges/awards/mine'),
@@ -263,13 +266,11 @@ export default async function TesterHomePage({
 
   /**
    * An invitation needs answering before anything else on this page matters,
-   * so those sort to the front. `REMOVED`/`DECLINED` rows are dropped: they
-   * are history, and history lives on the Projects page.
+   * so those sort to the front. Read wide and cut to six afterwards: reading
+   * only the newest six rows counted just the invitations among them, and a
+   * tester whose six newest rows were all declined saw "No projects yet".
    */
-  const liveAssignments = (assignments ?? [])
-    .filter((a) => a.project !== null && a.status !== 'REMOVED' && a.status !== 'DECLINED')
-    .sort((a, b) => (a.status === 'INVITED' ? -1 : 0) - (b.status === 'INVITED' ? -1 : 0))
-  const openInvitations = liveAssignments.filter((a) => a.status === 'INVITED').length
+  const { cards: liveAssignments, openInvitations } = dashboardAssignments(assignments ?? [])
 
   const currency = summary?.currency ?? 'INR'
 
@@ -284,7 +285,7 @@ export default async function TesterHomePage({
    * endpoint itself enforces against.
    */
   const availableBalanceMinor = payout?.availableMinor ?? null
-  const narrative = buildNarrative(openInvitations, payout, currency)
+  const narrative = buildNarrative(assignments === null ? null : openInvitations, payout)
 
   const columns: readonly TableColumn<TransactionRow>[] = [
     {
@@ -326,6 +327,22 @@ export default async function TesterHomePage({
         }}
       >
         <Notice code={notice} notices={NOTICES} />
+
+        {/* Where a new sign-up lands, so the one step left is said here and
+            not only on the profile page. */}
+        {!user.emailVerified ? (
+          <Panel
+            title="Verify your email"
+            description={`We sent a link to ${user.email}. Projects can't reach you and your application can't be reviewed until this is done.`}
+          >
+            <form action={resendVerificationEmail}>
+              <input type="hidden" name="email" value={user.email} />
+              <SubmitButton variant="primary" iconLeft="mail" pendingLabel="Sending…">
+                Resend verification email
+              </SubmitButton>
+            </form>
+          </Panel>
+        ) : null}
 
         <header style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
           <span className="c4t-eyebrow" style={{ color: 'var(--text-muted)' }}>
@@ -531,7 +548,13 @@ export default async function TesterHomePage({
             </Button>
           </div>
 
-          {liveAssignments.length === 0 ? (
+          {assignments === null ? (
+            <EmptyState
+              icon="alert-triangle"
+              title="Your projects could not be loaded"
+              description="Refresh in a moment."
+            />
+          ) : liveAssignments.length === 0 ? (
             <EmptyState
               icon="briefcase"
               title="No projects yet"
@@ -613,7 +636,11 @@ export default async function TesterHomePage({
               >
                 <StatTile
                   label="Available to withdraw"
-                  value={formatMoney(availableBalanceMinor ?? '0', currency)}
+                  value={
+                    availableBalanceMinor === null
+                      ? '—'
+                      : formatMoney(availableBalanceMinor, currency)
+                  }
                   hint="Credited, minus anything already paid out or requested"
                 />
                 <StatTile
@@ -628,7 +655,7 @@ export default async function TesterHomePage({
                 />
                 <StatTile
                   label="Requested"
-                  value={formatMoney(payout?.requestedMinor ?? '0', currency)}
+                  value={payout ? formatMoney(payout.requestedMinor, currency) : '—'}
                   hint="Asked for, not yet paid"
                 />
                 <StatTile
@@ -672,13 +699,18 @@ export default async function TesterHomePage({
                         color: 'var(--text-secondary)',
                       }}
                     >
-                      {payout.openRequest
-                        ? `${formatMoney(payout.openRequest.amountMinor, currency)} requested on ${formatDate(payout.openRequest.createdAt)}`
-                        : !payout.hasPaymentAccount
-                          ? 'Add your payment details before you can be paid.'
-                          : !payout.meetsMinimum
-                            ? `You can request a payout once your balance reaches ${formatMoney(payout.minimumMinor, currency)}.`
-                            : `${formatMoney(payout.availableMinor, currency)} is ready to be paid to your saved account.`}
+                      {
+                        {
+                          'open-request': payout.openRequest
+                            ? `${formatMoney(payout.openRequest.amountMinor, payout.openRequest.currency)} requested on ${formatDate(payout.openRequest.createdAt)}`
+                            : '',
+                          'no-account': 'Add your payment details before you can be paid.',
+                          'below-minimum': `You can request a payout once your balance reaches ${formatMoney(payout.minimumMinor, payout.currency)}.`,
+                          'email-unverified':
+                            'Verify your email address before requesting a payout.',
+                          ready: `${formatMoney(payout.availableMinor, payout.currency)} is ready to be paid to your saved account.`,
+                        }[payoutBlocker(payout) ?? 'ready']
+                      }
                     </span>
                   </div>
 
@@ -696,7 +728,7 @@ export default async function TesterHomePage({
                         disabled={!payout.canRequest}
                         pendingLabel="Requesting…"
                       >
-                        Request {formatMoney(payout.availableMinor, currency)}
+                        Request {formatMoney(payout.availableMinor, payout.currency)}
                       </SubmitButton>
                     </form>
                   ) : (
@@ -705,7 +737,12 @@ export default async function TesterHomePage({
                     </Button>
                   )}
                 </div>
-              ) : null}
+              ) : (
+                <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                  Your payout status could not be loaded, so payouts cannot be requested right now.
+                  Refresh in a moment.
+                </p>
+              )}
 
               <p
                 style={{
@@ -740,7 +777,13 @@ export default async function TesterHomePage({
           >
             Transaction history
           </h2>
-          {!transactions || transactions.length === 0 ? (
+          {transactions === null ? (
+            <EmptyState
+              icon="alert-triangle"
+              title="Your transactions could not be loaded"
+              description="Refresh in a moment."
+            />
+          ) : transactions.length === 0 ? (
             <EmptyState
               icon="credit-card"
               title="No transactions yet"

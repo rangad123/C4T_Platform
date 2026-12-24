@@ -52,6 +52,11 @@ export async function bulkChangeBugStatusAction(formData: FormData): Promise<voi
     ? severityInput
     : undefined
   if (!status && !severity) return
+  // The API's own rules for a batch, caught here so the page can say which one.
+  if (status === 'DUPLICATE') redirect(`${LIST_PATH}?notice=bulk-duplicate`)
+  if ((status === 'REJECTED' || status === 'WONT_FIX') && !note) {
+    redirect(`${LIST_PATH}?notice=bulk-note-required`)
+  }
 
   /*
     The response is the point, not a side effect.

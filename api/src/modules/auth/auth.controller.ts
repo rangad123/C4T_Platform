@@ -1,7 +1,12 @@
 import type { Request, Response } from 'express'
 import { param, clientAddress } from '../../lib/http.js'
 import { env, isProduction, googleOAuthEnabled } from '../../config/env.js'
-import { UnauthorizedError, ForbiddenError, ServiceUnavailableError } from '../../lib/errors.js'
+import {
+  AppError,
+  UnauthorizedError,
+  ForbiddenError,
+  ServiceUnavailableError,
+} from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
 import { ACCESS_COOKIE, REFRESH_COOKIE } from '../../middleware/authenticate.js'
 import { parseDuration, verifyAccessToken } from '../../lib/tokens.js'
@@ -475,11 +480,13 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
     res.redirect(completeUrl.toString())
   } catch (error) {
     const reason =
-      error instanceof ForbiddenError
-        ? 'account_unavailable'
-        : error instanceof UnauthorizedError
-          ? 'google_rejected'
-          : 'google_failed'
+      error instanceof AppError && error.code === 'GOOGLE_EMAIL_UNVERIFIED'
+        ? 'google_unverified'
+        : error instanceof ForbiddenError
+          ? 'account_unavailable'
+          : error instanceof UnauthorizedError
+            ? 'google_rejected'
+            : 'google_failed'
     return failTo(reason)
   }
 }

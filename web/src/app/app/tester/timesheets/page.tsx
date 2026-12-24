@@ -86,7 +86,11 @@ export default async function TesterTimesheetsPage({
       <Notice code={notice} notices={workflowNotices(NOTICES, detail)} />
 
       <Panel title="Log time">
-        {working.length === 0 ? (
+        {assignments === null ? (
+          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+            Your builds could not be loaded. Refresh in a moment.
+          </p>
+        ) : working.length === 0 ? (
           <EmptyState
             icon="clock"
             title="No build to log time against"

@@ -8,7 +8,7 @@ import { param } from '../../lib/http.js'
 import { NotFoundError, BadRequestError } from '../../lib/errors.js'
 import { projectRelations } from '../../lib/access/relations.js'
 import { bugScope } from '../../lib/access/scopes.js'
-import { authorize } from '../../lib/access/policy.js'
+import { authorize, can } from '../../lib/access/policy.js'
 import * as testingService from '../testing/testing.service.js'
 
 /**
@@ -29,7 +29,10 @@ async function assertProjectReportAccess(
   projectId: string,
 ): Promise<{ organisationId: string }> {
   const resolved = await projectRelations(user, projectId)
-  if (!resolved) throw new NotFoundError('Project')
+  // 404 to anyone who cannot see the project, so a report cannot confirm it exists.
+  if (!resolved || !can(user, 'project.read', resolved.relations)) {
+    throw new NotFoundError('Project')
+  }
   authorize(user, 'report.generate', resolved.relations)
   return { organisationId: resolved.project.organisationId }
 }

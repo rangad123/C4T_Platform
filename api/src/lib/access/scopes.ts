@@ -113,9 +113,11 @@ export function bugScope(user: Express.AuthenticatedUser): Prisma.BugWhereInput 
         // agree with the ACCEPTED/ACTIVE-only relation computed in
         // bugRelations() (relations.ts), or a tester would see a row here
         // they get a 404 opening, or vice versa.
+        // Per build, as in bugRelations: being active on build A does not
+        // open build B's reports.
         {
-          project: {
-            testersCanSeeOtherBugs: true,
+          project: { testersCanSeeOtherBugs: true },
+          build: {
             assignments: {
               some: {
                 testerId: user.id,
@@ -168,7 +170,16 @@ export function threadScope(user: Express.AuthenticatedUser): Prisma.ThreadWhere
   if (lacksPermission(user, PERMISSIONS.COMMUNICATION_READ)) {
     return { participants: { some: { userId: user.id } } }
   }
-  if (isScopedSubAdmin(user)) return { project: assignedProjectsRelation(user) }
+  // A scoped Sub-Admin still sees the conversations they take part in, as
+  // anyone does; beyond those, only the threads on projects they manage.
+  if (isScopedSubAdmin(user)) {
+    return {
+      OR: [
+        { participants: { some: { userId: user.id } } },
+        { project: assignedProjectsRelation(user) },
+      ],
+    }
+  }
   if (isPlatform(user)) return {}
   return { participants: { some: { userId: user.id } } }
 }
@@ -196,9 +207,12 @@ export function transactionScope(user: Express.AuthenticatedUser): Prisma.Transa
  * no public directory of who was rated what.
  */
 export function ratingScope(user: Express.AuthenticatedUser): Prisma.RatingWhereInput {
+  const own: Prisma.RatingWhereInput[] = [{ subjectUserId: user.id }, { authorId: user.id }]
+  // Without `rating.read` a Sub-Admin sees only the ratings they gave, like the
+  // admin Ratings page they cannot open.
+  if (lacksPermission(user, PERMISSIONS.RATING_READ)) return { isVisible: true, OR: own }
   if (isScopedSubAdmin(user)) return { project: assignedProjectsRelation(user) }
   if (isPlatform(user)) return {}
-  const own: Prisma.RatingWhereInput[] = [{ subjectUserId: user.id }, { authorId: user.id }]
   if (user.role === Role.CUSTOMER) own.push({ project: projectScope(user) })
   return { isVisible: true, OR: own }
 }

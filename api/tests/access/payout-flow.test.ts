@@ -222,3 +222,86 @@ describe('removing a payout recorded in error', () => {
     expect(await prisma.transaction.count({ where: { id: stray.id } })).toBe(1)
   })
 })
+
+describe('a payout row stays consistent when it is edited', () => {
+  it('changing only the TDS moves Net paid with it', async () => {
+    await credit(10_000)
+    const res = await transfer(10_000)
+    expect(res.status).toBe(201)
+    expect(res.body.data.paidAmountMinor).toBe('10000')
+    const before = await wallet()
+
+    const edited = await admin.patch(`/v1/transactions/${res.body.data.id}`, {
+      tdsAmountMinor: '1000',
+    })
+    expect(edited.status).toBe(200)
+    // The wallet now says 9,000 reached the tester; the row must say the same.
+    expect(edited.body.data.paidAmountMinor).toBe('9000')
+    expect(BigInt((await wallet()).paidOutMinor)).toBe(BigInt(before.paidOutMinor) - 1_000n)
+  })
+
+  it('refuses a Net paid that, with the TDS, is more than the amount', async () => {
+    await credit(10_000)
+    const created = await transfer(10_000, { tdsAmountMinor: 1_000, paidAmountMinor: 9_500 })
+    expect(created.status).toBe(400)
+    expect(created.body.error.message).toMatch(/Net paid and TDS/)
+
+    const ok = await transfer(10_000)
+    expect(ok.status).toBe(201)
+    const edited = await admin.patch(`/v1/transactions/${ok.body.data.id}`, {
+      paidAmountMinor: '10001',
+    })
+    expect(edited.status).toBe(400)
+    const row = await prisma.transaction.findUniqueOrThrow({ where: { id: ok.body.data.id } })
+    expect(row.paidAmountMinor).toBe(10_000n)
+  })
+
+  it('links a row only to its own counterparty’s payment account', async () => {
+    const other = await prisma.paymentAccount.create({
+      data: {
+        userId: world.testerOther.id,
+        country: PaymentAccountCountry.INDIAN,
+        paymentType: PaymentMethod.IND_BANK_ACCOUNT,
+        bankName: 'Other Bank',
+        accountNumberLast4: '9999',
+        secureDetails: Buffer.from('opaque'),
+      },
+    })
+    const row = await prisma.transaction.findFirstOrThrow({
+      where: { counterpartyId: testerId, type: TransactionType.TESTER_PAYOUT },
+    })
+    const patched = await admin.patch(`/v1/transactions/${row.id}`, { paymentAccountId: other.id })
+    expect(patched.status).toBe(400)
+    const after = await prisma.transaction.findUniqueOrThrow({ where: { id: row.id } })
+    expect(after.paymentAccountId).toBeNull()
+    // Nor can the tester then read another tester's bank on their own row.
+    const mine = await tester.get(`/v1/transactions/${row.id}`)
+    expect(JSON.stringify(mine.body)).not.toContain('Other Bank')
+
+    // A row with no counterparty has no account to link at all.
+    const orphan = await admin.post('/v1/transactions', {
+      type: TransactionType.ADJUSTMENT,
+      amountMinor: 100,
+      paymentAccountId: other.id,
+    })
+    expect(orphan.status).toBe(400)
+  })
+})
+
+describe('an open request keeps its own currency', () => {
+  it('shows the request in the currency it was made in after the payment details change', async () => {
+    await credit(60_000)
+    const made = await tester.post('/v1/transactions/payouts/request', {})
+    expect(made.status).toBe(201)
+    expect(made.body.data.currency).toBe('INR')
+
+    await prisma.paymentAccount.update({
+      where: { userId: testerId },
+      data: { country: PaymentAccountCountry.NON_INDIAN, paymentType: PaymentMethod.PAYPAL },
+    })
+    const mine = await tester.get('/v1/transactions/payouts/mine')
+    expect(mine.status).toBe(200)
+    expect(mine.body.data.currency).toBe('USD')
+    expect(mine.body.data.openRequest).toMatchObject({ id: made.body.data.id, currency: 'INR' })
+  })
+})

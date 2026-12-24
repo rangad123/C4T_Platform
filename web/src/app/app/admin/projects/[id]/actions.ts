@@ -140,15 +140,15 @@ export async function updateProjectDelivery(formData: FormData): Promise<void> {
   const buildId = formTrimmed(formData, 'buildId')
   try {
     await actionFetch(`projects/${id}`, { method: 'PATCH', body })
-  } catch {
-    redirect(
-      projectHref(id, { section, buildId, edit: 'brief', error: 'brief-save-failed' }),
-      'replace',
-    )
+  } catch (error) {
+    // Its own notice on the panel it came from. This used to open the Edit the
+    // brief dialog with "The brief could not be saved", a form nobody had used.
+    const detail = error instanceof ApiError && error.status < 500 ? error.message : undefined
+    redirect(projectHref(id, { section, buildId, notice: 'delivery-failed', detail }), 'replace')
   }
 
   revalidateProject(id)
-  redirect(projectHref(id, { section, buildId }), 'replace')
+  redirect(projectHref(id, { section, buildId, notice: 'delivery-saved' }), 'replace')
 }
 
 /**

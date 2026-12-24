@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import {
+  AssignmentStatus,
   ProjectStatus,
   BugStatus,
   BugSeverity,
@@ -63,6 +64,9 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
   // "not permitted to see leads". Mirrors the pre-existing web-side check in
   // the old dashboard page, just moved server-side.
   const canReadLeads = hasPermission(req.user!, PERMISSIONS.LEAD_READ)
+  // Same for money: the ledger totals are `transaction.read`, which the
+  // Transactions pages themselves require.
+  const canReadMoney = hasPermission(req.user!, PERMISSIONS.TRANSACTION_READ)
 
   const [
     projectsByStatus,
@@ -84,7 +88,12 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
     prisma.project.groupBy({ by: ['status'], where: { deletedAt: null }, _count: true }),
     prisma.bug.groupBy({ by: ['status'], where: { deletedAt: null }, _count: true }),
     prisma.bug.groupBy({ by: ['severity'], where: { deletedAt: null }, _count: true }),
-    prisma.testerProfile.groupBy({ by: ['status'], _count: true }),
+    // Same pool as the Testers list: a profile left behind by a role change is not a tester.
+    prisma.testerProfile.groupBy({
+      by: ['status'],
+      where: { user: { role: Role.TESTER } },
+      _count: true,
+    }),
     prisma.organisation.groupBy({ by: ['status'], where: { deletedAt: null }, _count: true }),
     prisma.user.groupBy({ by: ['role'], where: { deletedAt: null }, _count: true }),
     prisma.bug.count({
@@ -163,20 +172,24 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
             Object.values(LeadStatus).filter((s) => s !== LeadStatus.SPAM),
           )
         : null,
-      finance: {
-        collected: byCurrency(revenue),
-        paidOut: paidToTesters(payouts),
-      },
-      payouts: {
-        paidOut: {
-          indian: paidToTesters(paidOutIndian),
-          international: paidToTesters(paidOutInternational),
-        },
-        /** Withheld from payouts and already paid to the government — not owed to testers. */
-        tdsDeducted: tdsDeducted(payouts),
-        /** Still owed to testers — credits not yet paid out, per tester, per currency. */
-        owed,
-      },
+      finance: canReadMoney
+        ? {
+            collected: byCurrency(revenue),
+            paidOut: paidToTesters(payouts),
+          }
+        : null,
+      payouts: canReadMoney
+        ? {
+            paidOut: {
+              indian: paidToTesters(paidOutIndian),
+              international: paidToTesters(paidOutInternational),
+            },
+            /** Withheld from payouts and already paid to the government — not owed to testers. */
+            tdsDeducted: tdsDeducted(payouts),
+            /** Still owed to testers — credits not yet paid out, per tester, per currency. */
+            owed,
+          }
+        : null,
     },
   })
 })
@@ -185,6 +198,12 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
 statsRouter.get('/customer', async (req, res) => {
   if (isAdminSide(req.user!)) {
     res.json({ data: null, meta: { message: 'Use /stats/admin for the admin dashboard' } })
+    return
+  }
+  // The counts below are a customer's: for a tester they would include other
+  // testers' bugs, which the tester's own bug list never shows.
+  if (req.user!.role !== Role.CUSTOMER) {
+    res.json({ data: null, meta: { message: 'Use /stats/tester for the tester dashboard' } })
     return
   }
 
@@ -206,10 +225,15 @@ statsRouter.get('/customer', async (req, res) => {
       },
     }),
     // Distinct testers, not roster rows — one person active on two builds
-    // across this customer's projects is still one active tester.
+    // across this customer's projects is still one active tester. ACCEPTED
+    // counts: accepting is what puts a tester to work, and nothing moves a
+    // row on to ACTIVE by itself.
     prisma.projectAssignment
       .findMany({
-        where: { status: 'ACTIVE', project: { deletedAt: null, ...scope } },
+        where: {
+          status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+          project: { deletedAt: null, ...scope },
+        },
         select: { testerId: true },
         distinct: ['testerId'],
       })
@@ -231,7 +255,12 @@ statsRouter.get('/tester', async (req, res) => {
   const userId = req.user!.id
 
   const [assignments, bugsByStatus, profile, earnings] = await Promise.all([
-    prisma.projectAssignment.groupBy({ by: ['status'], where: { testerId: userId }, _count: true }),
+    // Deleted projects left out, the same as the tester's own Projects list.
+    prisma.projectAssignment.groupBy({
+      by: ['status'],
+      where: { testerId: userId, project: { deletedAt: null } },
+      _count: true,
+    }),
     prisma.bug.groupBy({
       by: ['status'],
       where: { reportedById: userId, deletedAt: null },

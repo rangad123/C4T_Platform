@@ -25,6 +25,14 @@ async function mutedInApp(userIds: string[], type: NotificationType): Promise<Se
   return new Set(rows.map((row) => row.userId))
 }
 
+/** The users not yet emailed in this batch, recorded as emailed now. */
+function onceInBatch(userIds: string[], emailed: Set<string> | undefined): string[] {
+  if (!emailed) return userIds
+  const fresh = userIds.filter((userId) => !emailed.has(userId))
+  for (const userId of fresh) emailed.add(userId)
+  return fresh
+}
+
 /**
  * Notifications. Deliberately fire-and-forget: a notification failing to write
  * must never roll back the business action that triggered it.
@@ -53,6 +61,11 @@ export async function createNotification(input: {
   /** Written even when the recipient turned this type off in the app (work they must do); email still follows their choice. */
   alwaysInApp?: boolean
   metadata?: Prisma.InputJsonValue
+  /**
+   * One action raising many notices (a bulk bug move): who has already been
+   * emailed during it. They still get every in-app row, but one email.
+   */
+  emailedInBatch?: Set<string>
 }): Promise<void> {
   // Captured before the write — the throttle needs to tell an EARLIER unread
   // nudge from the one being created right now. See `NotificationEmailInput`.
@@ -81,8 +94,10 @@ export async function createNotification(input: {
     return
   }
 
+  const emailTo = onceInBatch([input.userId], input.emailedInBatch)
+  if (emailTo.length === 0) return
   dispatchNotificationEmails({
-    userIds: [input.userId],
+    userIds: emailTo,
     type: input.type,
     title: input.title,
     body: input.body,
@@ -124,8 +139,10 @@ export async function createNotifications(
     return
   }
 
+  const emailTo = onceInBatch(unique, input.emailedInBatch)
+  if (emailTo.length === 0) return
   dispatchNotificationEmails({
-    userIds: unique,
+    userIds: emailTo,
     type: input.type,
     title: input.title,
     body: input.body,

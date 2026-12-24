@@ -106,9 +106,10 @@ describe('GET /v1/reports/by-project/:projectId/bug-analytics', () => {
   })
 
   it("gives another organisation's customer nothing", async () => {
-    // 403, as the project report itself answers: the shared access check.
+    // 404, as the project report itself answers: someone who cannot see the
+    // project is not told it exists (the shared access check).
     const res = await customerB.get(url())
-    expect(res.status).toBe(403)
+    expect(res.status).toBe(404)
     expect(res.body.data).toBeUndefined()
   })
 

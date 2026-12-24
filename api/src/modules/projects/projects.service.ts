@@ -54,7 +54,8 @@ const projectSelect = {
   updatedAt: true,
   organisation: { select: { id: true, name: true, slug: true, status: true } },
   createdBy: { select: { id: true, firstName: true, lastName: true, email: true } },
-  _count: { select: { bugs: true, assignments: true, materials: true } },
+  // Withdrawn bugs are soft-deleted; the bug list leaves them out, so the count does too.
+  _count: { select: { bugs: { where: { deletedAt: null } }, assignments: true, materials: true } },
 } satisfies Prisma.ProjectSelect
 
 /**
@@ -78,6 +79,26 @@ async function assertOwnUpload(
   })
   if (!file) {
     throw new BadRequestError('That upload could not be found. Upload the file again.')
+  }
+}
+
+/**
+ * A project or build may not end before it starts. The project create schema
+ * checks this, but an edit can move only one of the two dates, so the other is
+ * taken from what is stored. `stored` is null on a create. Checked only when
+ * the input sets one of the dates.
+ */
+function assertDatesInOrder(
+  input: Record<string, unknown>,
+  stored: { startDate: Date | null; endDate: Date | null } | null,
+): void {
+  // An edit that moves neither date is not refused for dates already stored
+  // out of order (builds were never checked before this).
+  if (input.startDate === undefined && input.endDate === undefined) return
+  const startDate = 'startDate' in input ? (input.startDate as Date | null) : stored?.startDate
+  const endDate = 'endDate' in input ? (input.endDate as Date | null) : stored?.endDate
+  if (startDate && endDate && endDate < startDate) {
+    throw new BadRequestError('End date must be on or after the start date')
   }
 }
 
@@ -143,7 +164,13 @@ const buildSelect = {
   createdAt: true,
   updatedAt: true,
   _count: {
-    select: { assignments: true, bugs: true, materials: true, features: true, testCases: true },
+    select: {
+      assignments: true,
+      bugs: { where: { deletedAt: null } },
+      materials: true,
+      features: true,
+      testCases: { where: { deletedAt: null } },
+    },
   },
 } satisfies Prisma.BuildSelect
 
@@ -340,24 +367,9 @@ export async function listProjects(user: Express.AuthenticatedUser, query: ListP
    * left as-is, since "how many invitations exist" is a real number in its
    * own right. The "Testers" column on the list wants PEOPLE, though: a
    * tester on two builds of one project must count once there, matching
-   * every other headcount on the platform. `groupBy` on both columns is a
-   * distinct-pairs count with no `_count` needed — one row per person per
-   * project, tallied in JS.
+   * every other headcount on the platform — see `testerHeadcounts`.
    */
-  const projectIds = items.map((p) => p.id)
-  const testerPairs = projectIds.length
-    ? await prisma.projectAssignment.groupBy({
-        by: ['projectId', 'testerId'],
-        where: { projectId: { in: projectIds } },
-      })
-    : []
-  const distinctTesterCountByProject = new Map<string, number>()
-  for (const pair of testerPairs) {
-    distinctTesterCountByProject.set(
-      pair.projectId,
-      (distinctTesterCountByProject.get(pair.projectId) ?? 0) + 1,
-    )
-  }
+  const distinctTesterCountByProject = await testerHeadcounts(items.map((p) => p.id))
 
   return {
     items: items.map((p) => ({
@@ -366,6 +378,26 @@ export async function listProjects(user: Express.AuthenticatedUser, query: ListP
     })),
     meta: buildMeta(query, total),
   }
+}
+
+/** Statuses that hand a tester's seat back — they count toward no headcount. */
+const SEAT_RELEASED: AssignmentStatus[] = [AssignmentStatus.DECLINED, AssignmentStatus.REMOVED]
+
+/**
+ * People on each project: distinct testers on any build, leaving out anyone
+ * who declined or was removed. The same count `maxTesters` is enforced
+ * against in `assignTesters`, so a page showing "3 / 5" agrees with what the
+ * next invitation is allowed to do.
+ */
+async function testerHeadcounts(projectIds: string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>()
+  if (projectIds.length === 0) return counts
+  const pairs = await prisma.projectAssignment.groupBy({
+    by: ['projectId', 'testerId'],
+    where: { projectId: { in: projectIds }, status: { notIn: SEAT_RELEASED } },
+  })
+  for (const pair of pairs) counts.set(pair.projectId, (counts.get(pair.projectId) ?? 0) + 1)
+  return counts
 }
 
 /**
@@ -511,6 +543,7 @@ export async function getProject(
 
   return {
     ...maskCreatorForTester(user, project),
+    distinctTesterCount: (await testerHeadcounts([id])).get(id) ?? 0,
     activeBuildId,
     instructions: seesBrief ? project.instructions : null,
     materials: seesBrief ? project.materials.filter((m) => m.buildId === activeBuildId) : [],
@@ -560,7 +593,11 @@ export async function getProject(
       // Being active on SOME build grants the `bug.create` relation
       // project-wide (see `projectRelations`), but filing must still target
       // the build the tester is actually active on — the one selected here.
+      // And the project must be open for work: `createBug` refuses a paused,
+      // completed or unapproved one, so offering the button there led to a
+      // report form that could never be filed.
       canReportBug:
+        isProjectOpenForWork(project.status) &&
         can(user, 'bug.create', relations) &&
         myAssignment !== null &&
         ACTIVE_ASSIGNMENT_STATUSES.includes(myAssignment.status),
@@ -750,10 +787,15 @@ export async function updateProject(
     delete input.progressPercent
   }
 
+  const stored = await prisma.project.findUnique({
+    where: { id },
+    select: { logoFileId: true, startDate: true, endDate: true },
+  })
   if ('logoFileId' in input) {
-    const stored = await prisma.project.findUnique({ where: { id }, select: { logoFileId: true } })
     await assertOwnUpload(user, input.logoFileId, stored?.logoFileId)
   }
+
+  assertDatesInOrder(input, stored)
 
   return prisma.project.update({
     where: { id },
@@ -944,7 +986,12 @@ export async function listFeatures(
   const buildId = await resolveBuildId(projectId, requestedBuildId)
   return prisma.feature.findMany({
     where: { projectId, buildId },
-    select: { id: true, name: true, createdAt: true, _count: { select: { bugs: true } } },
+    select: {
+      id: true,
+      name: true,
+      createdAt: true,
+      _count: { select: { bugs: { where: { deletedAt: null } } } },
+    },
     orderBy: { name: 'asc' },
   })
 }
@@ -1207,8 +1254,11 @@ export async function assignTesters(
     select: { id: true, title: true, status: true, maxTesters: true },
   })
   if (!project) throw new NotFoundError('Project')
-  if (!isProjectOpenForWork(project.status)) {
-    throw new ConflictError('Testers can only be assigned to a project that is approved or running')
+  // The rostering gate, not the working one (see OPEN_FOR_ROSTERING): a draft
+  // can be staffed before it goes live. a661b28 added the wider list but left
+  // this call on the narrow one, so drafts still could not be staffed.
+  if (!isProjectOpenForRostering(project.status)) {
+    throw new ConflictError('Testers cannot be added to a paused, completed or cancelled project')
   }
 
   const buildId = await resolveBuildId(projectId, requestedBuildId)
@@ -1262,10 +1312,7 @@ export async function assignTesters(
     // one does not consume a second seat. REMOVED/DECLINED testers freed up
     // their slot; everything else still occupies one.
     const currentlyOnRoster = await prisma.projectAssignment.findMany({
-      where: {
-        projectId,
-        status: { notIn: [AssignmentStatus.REMOVED, AssignmentStatus.DECLINED] },
-      },
+      where: { projectId, status: { notIn: SEAT_RELEASED } },
       select: { testerId: true },
       distinct: ['testerId'],
     })
@@ -1605,11 +1652,35 @@ export async function listBuilds(user: Express.AuthenticatedUser, projectId: str
   if (!resolved || !can(user, 'project.read', resolved.relations)) {
     throw new NotFoundError('Project')
   }
-  return prisma.build.findMany({
+  const builds = await prisma.build.findMany({
     where: { projectId, deletedAt: null },
     select: buildSelect,
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
   })
+  const seesBrief = can(user, 'project.read_brief', resolved.relations)
+  return builds.map((build) => withoutBriefUnless(seesBrief, build))
+}
+
+/**
+ * A build's brief — the app link, instructions, scope notes, release notes and
+ * test document — is `project.read_brief`, exactly like the project's own
+ * instructions and materials in `getProject`. An invited tester still sees the
+ * build's name, window, targets and reward: enough to decide, not the scope.
+ */
+function withoutBriefUnless<T extends Prisma.BuildGetPayload<{ select: typeof buildSelect }>>(
+  seesBrief: boolean,
+  build: T,
+): T {
+  if (seesBrief) return build
+  return {
+    ...build,
+    appUrl: null,
+    instructions: null,
+    specialRequirements: null,
+    releaseNotes: null,
+    testDocumentFileId: null,
+    testDocument: null,
+  }
 }
 
 export async function getBuild(
@@ -1626,7 +1697,10 @@ export async function getBuild(
     select: buildSelect,
   })
   if (!build) throw new NotFoundError('Build')
-  return { ...build, capabilities: { canUpdate: can(user, 'project.update', resolved.relations) } }
+  return {
+    ...withoutBriefUnless(can(user, 'project.read_brief', resolved.relations), build),
+    capabilities: { canUpdate: can(user, 'project.update', resolved.relations) },
+  }
 }
 
 /**
@@ -1654,6 +1728,7 @@ export async function createBuild(
   })
   if (existing) throw new ConflictError('A build with this name already exists on this project')
   await assertOwnUpload(user, input.testDocumentFileId)
+  assertDatesInOrder(input, null)
 
   return prisma.build.create({
     data: { ...input, projectId },
@@ -1682,10 +1757,11 @@ export async function updateBuild(
 
   const build = await prisma.build.findFirst({
     where: { id: buildId, projectId, deletedAt: null },
-    select: { id: true, testDocumentFileId: true },
+    select: { id: true, testDocumentFileId: true, startDate: true, endDate: true },
   })
   if (!build) throw new NotFoundError('Build')
   await assertOwnUpload(user, input.testDocumentFileId, build.testDocumentFileId)
+  assertDatesInOrder(input, build)
 
   if (input.name) {
     const clash = await prisma.build.findFirst({

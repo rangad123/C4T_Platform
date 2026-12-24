@@ -100,7 +100,7 @@ managersRouter.get(
             status: true,
             priority: true,
             organisation: { select: { id: true, name: true } },
-            _count: { select: { bugs: true, assignments: true } },
+            _count: { select: { bugs: { where: { deletedAt: null } }, assignments: true } },
           },
         },
       },

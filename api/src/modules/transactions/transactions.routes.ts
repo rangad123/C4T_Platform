@@ -546,16 +546,13 @@ transactionsRouter.post(
     }
 
     if (input.paymentAccountId) {
-      const account = await prisma.paymentAccount.findFirst({
-        where: {
-          id: input.paymentAccountId,
-          ...(input.counterpartyId ? { userId: input.counterpartyId } : {}),
-        },
-        select: { id: true },
-      })
-      if (!account)
-        throw new BadRequestError('paymentAccountId does not belong to the counterparty')
+      await assertCounterpartysAccount(input.paymentAccountId, input.counterpartyId)
     }
+    assertNetPaidFits({
+      amountMinor: input.amountMinor,
+      tdsAmountMinor: input.tdsAmountMinor,
+      paidAmountMinor: input.paidAmountMinor,
+    })
     /**
      * A build must belong to the project it is filed under, or the pairing
      * says something untrue: "paid for build X on project Y" when X was never
@@ -664,6 +661,36 @@ transactionsRouter.post(
   },
 )
 
+/**
+ * A transaction may only be linked to its own counterparty's payment account.
+ * The row's `paymentAccount` is shown to that counterparty, so a link to
+ * someone else's account would show tester A another tester's bank name and
+ * last four digits. A row with no counterparty has no account to link.
+ */
+async function assertCounterpartysAccount(
+  paymentAccountId: string,
+  counterpartyId: string | null | undefined,
+): Promise<void> {
+  const account = counterpartyId
+    ? await prisma.paymentAccount.findFirst({
+        where: { id: paymentAccountId, userId: counterpartyId },
+        select: { id: true },
+      })
+    : null
+  if (!account) throw new BadRequestError('paymentAccountId does not belong to the counterparty')
+}
+
+/** What reached the tester and the tax withheld are both parts of the amount, so together they cannot exceed it. */
+function assertNetPaidFits(row: {
+  amountMinor: bigint
+  tdsAmountMinor?: bigint | null
+  paidAmountMinor?: bigint | null
+}): void {
+  if ((row.paidAmountMinor ?? 0n) + (row.tdsAmountMinor ?? 0n) > row.amountMinor) {
+    throw new BadRequestError('Net paid and TDS together cannot be more than the amount')
+  }
+}
+
 const updateSchema = z.object({
   description: z.string().trim().max(1000).optional(),
   externalRef: z.string().trim().max(120).optional(),
@@ -684,7 +711,14 @@ transactionsRouter.patch(
 
     const existing = await prisma.transaction.findUnique({
       where: { id: param(req, 'id') },
-      select: { id: true, amountMinor: true, tdsAmountMinor: true },
+      select: {
+        id: true,
+        type: true,
+        amountMinor: true,
+        tdsAmountMinor: true,
+        paidAmountMinor: true,
+        counterpartyId: true,
+      },
     })
     if (!existing) throw new NotFoundError('Transaction')
 
@@ -692,10 +726,33 @@ transactionsRouter.patch(
     if (tds !== null && tds !== undefined && tds > existing.amountMinor) {
       throw new BadRequestError('TDS cannot be more than the amount')
     }
+    if (input.paymentAccountId) {
+      await assertCounterpartysAccount(input.paymentAccountId, existing.counterpartyId)
+    }
+
+    // A payout's net paid is the amount minus TDS unless the admin says
+    // otherwise, as on create. Changing only the TDS used to leave the old
+    // net paid behind: the wallet then said one figure reached the tester
+    // and the ledger's "Net paid" another.
+    const data = { ...input }
+    if (
+      existing.type === TransactionType.TESTER_PAYOUT &&
+      input.tdsAmountMinor !== undefined &&
+      input.paidAmountMinor === undefined
+    ) {
+      data.paidAmountMinor = existing.amountMinor - input.tdsAmountMinor
+    }
+    if (data.paidAmountMinor !== undefined || data.tdsAmountMinor !== undefined) {
+      assertNetPaidFits({
+        amountMinor: existing.amountMinor,
+        tdsAmountMinor: tds,
+        paidAmountMinor: data.paidAmountMinor ?? existing.paidAmountMinor,
+      })
+    }
 
     const tx = await prisma.transaction.update({
       where: { id: param(req, 'id') },
-      data: input,
+      data,
       select: txSelect,
     })
 
@@ -704,7 +761,7 @@ transactionsRouter.patch(
       action: 'transaction.updated',
       entityType: 'Transaction',
       entityId: tx.id,
-      after: input,
+      after: data,
     })
 
     res.json({ data: maskCounterparty(req.user!, tx) })
@@ -953,7 +1010,9 @@ transactionsRouter.get('/payouts/mine', async (req, res) => {
     }),
     prisma.payoutRequest.findFirst({
       where: { testerId: req.user!.id, ...OPEN_REQUEST },
-      select: { id: true, amountMinor: true, createdAt: true },
+      // Its own currency: the wallet's follows the current payment details,
+      // which may have changed since the request was made.
+      select: { id: true, amountMinor: true, currency: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     }),
     prisma.user.findUnique({ where: { id: req.user!.id }, select: { emailVerifiedAt: true } }),

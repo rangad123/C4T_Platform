@@ -56,6 +56,7 @@ import {
   deleteAccountAction,
 } from './actions'
 import { loadTermOptions, withStored } from '@/lib/catalog/target-options'
+import { payoutBlocker } from '@/lib/domain/payout-gate'
 import {
   DEVICE_TYPES,
   LANGUAGE_PROFICIENCIES,
@@ -165,8 +166,9 @@ interface PayoutState {
   minimumMinor: string
   hasPaymentAccount: boolean
   meetsMinimum: boolean
+  emailVerified: boolean
   /** A request is not a ledger row: it has no reference and no status, only an amount and a date. */
-  openRequest: { id: string; amountMinor: string; createdAt: string } | null
+  openRequest: { id: string; amountMinor: string; currency: string; createdAt: string } | null
   canRequest: boolean
 }
 
@@ -2196,9 +2198,12 @@ export default async function TesterProfilePage({
                   >
                     <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
                       You asked to be paid{' '}
-                      {formatMoney(payoutState.openRequest.amountMinor, payoutState.currency)} on{' '}
-                      {formatDate(payoutState.openRequest.createdAt)}. It shows in your history once
-                      it has been paid. You can ask again after that, or cancel the request.
+                      {formatMoney(
+                        payoutState.openRequest.amountMinor,
+                        payoutState.openRequest.currency,
+                      )}{' '}
+                      on {formatDate(payoutState.openRequest.createdAt)}. It shows in your history
+                      once it has been paid. You can ask again after that, or cancel the request.
                     </p>
                     <form action={cancelPayoutRequestFromProfileAction}>
                       <input type="hidden" name="id" value={payoutState.openRequest.id} />
@@ -2207,15 +2212,17 @@ export default async function TesterProfilePage({
                       </SubmitButton>
                     </form>
                   </div>
-                ) : !payoutState.hasPaymentAccount ? (
+                ) : payoutBlocker(payoutState) === 'no-account' ? (
                   <Muted>
                     Add your payment details above before requesting a payout — there is nowhere to
                     send it otherwise.
                   </Muted>
-                ) : !payoutState.meetsMinimum ? (
+                ) : payoutBlocker(payoutState) === 'below-minimum' ? (
                   <Muted>
                     {`The minimum payout is ${formatMoney(payoutState.minimumMinor, payoutState.currency)}. Keep earning and the option appears here.`}
                   </Muted>
+                ) : payoutBlocker(payoutState) === 'email-unverified' ? (
+                  <Muted>Verify your email address before requesting a payout.</Muted>
                 ) : (
                   /* No amount field: the server pays out whatever is
                      available at the moment it runs. A number typed here

@@ -1,6 +1,7 @@
 import type { Request } from 'express'
 import { prisma } from './prisma.js'
 import { logger } from './logger.js'
+import { clientAddress } from './http.js'
 
 /**
  * Append-only trail for admin-sensitive actions: status changes, permission
@@ -26,7 +27,8 @@ export async function recordAudit(params: {
         entityId: params.entityId ?? null,
         before: (params.before ?? null) as never,
         after: (params.after ?? null) as never,
-        ipAddress: params.req.ip ?? null,
+        // The visitor, not the web server that relays almost every call.
+        ipAddress: clientAddress(params.req),
         userAgent: params.req.header('user-agent')?.slice(0, 512) ?? null,
       },
     })

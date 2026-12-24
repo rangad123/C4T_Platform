@@ -250,11 +250,32 @@ export const bugAttachmentParam = z.object({
  * can't make the requested transition is skipped rather than aborting the
  * whole batch, so a single misclicked row does not waste the other 49.
  */
-export const bulkChangeBugStatusSchema = z.object({
-  ids: z.array(z.string().cuid()).min(1).max(200),
-  status: z.nativeEnum(BugStatus).optional(),
-  severity: z.nativeEnum(BugSeverity).optional(),
-  note: z.string().trim().max(2000).optional(),
-})
+export const bulkChangeBugStatusSchema = z
+  .object({
+    ids: z.array(z.string().cuid()).min(1).max(200),
+    status: z.nativeEnum(BugStatus).optional(),
+    severity: z.nativeEnum(BugSeverity).optional(),
+    note: z.string().trim().max(2000).optional(),
+  })
+  /**
+   * The single-bug rules hold in a batch too. A duplicate names the bug it
+   * duplicates, and a batch has no one target to name, so it is marked from
+   * the bug's own page.
+   */
+  .refine((d) => d.status !== BugStatus.DUPLICATE, {
+    message:
+      'Mark duplicates one at a time, from the bug page, so each names the bug it duplicates',
+    path: ['status'],
+  })
+  .refine(
+    (d) => {
+      const needsNote: BugStatus[] = [BugStatus.REJECTED, BugStatus.WONT_FIX]
+      return !d.status || !needsNote.includes(d.status) || !!d.note?.trim()
+    },
+    {
+      message: 'A note is required when rejecting a bug or marking it won’t fix',
+      path: ['note'],
+    },
+  )
 
 export type ListBugsQuery = z.infer<typeof listBugsQuery>

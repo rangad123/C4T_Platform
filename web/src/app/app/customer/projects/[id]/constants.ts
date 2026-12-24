@@ -194,6 +194,8 @@ export interface ProjectDetail {
   organisation: { id: string; name: string; slug: string; status: string }
   createdBy: ProjectPerson | null
   _count: { bugs: number; assignments: number; materials: number }
+  /** People on the project, the count `maxTesters` is held to: declined and removed left out. */
+  distinctTesterCount: number
   builds: ProjectBuild[]
   activeBuildId: string
   materials: ProjectMaterial[]

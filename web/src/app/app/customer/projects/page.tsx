@@ -23,6 +23,8 @@ interface ProjectRow {
   startDate: string | null
   createdAt: string
   _count: { bugs: number; assignments: number }
+  /** People on the project, the count `maxTesters` is held to: declined and removed left out. */
+  distinctTesterCount: number
   /** The application under test, when one was uploaded. */
   logo: { id: string } | null
 }
@@ -73,7 +75,7 @@ export default async function CustomerProjectsPage({
     { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
     { key: 'priority', header: 'Priority', render: (row) => titleCase(row.priority) },
     { key: 'bugs', header: 'Bugs', align: 'right', render: (row) => row._count.bugs },
-    { key: 'testers', header: 'Testers', align: 'right', render: (row) => row._count.assignments },
+    { key: 'testers', header: 'Testers', align: 'right', render: (row) => row.distinctTesterCount },
     {
       key: 'start',
       header: 'Started',

@@ -6,6 +6,7 @@ import { ListFilters } from '@/components/admin/ListFilters'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { Select } from '@/components/ds/forms/Select'
+import { Input } from '@/components/ds/forms/Input'
 import { loadList, parsePage, pageHrefBuilder } from '@/lib/admin/list'
 import { formatDate, personName, searchTerm, titleCase, hasFilter } from '@/lib/admin/format'
 import { bugHref } from '@/lib/admin/bug-back'
@@ -123,6 +124,19 @@ export default async function BugsPage({
       return {
         tone: 'error',
         message: 'That change was not accepted. Pick a status or a severity.',
+      }
+    }
+    if (p.notice === 'bulk-note-required') {
+      return {
+        tone: 'error',
+        message: 'Rejecting a bug or marking it won’t fix needs a note. Add one and apply again.',
+      }
+    }
+    if (p.notice === 'bulk-duplicate') {
+      return {
+        tone: 'error',
+        message:
+          'Mark duplicates one at a time, from the bug page, so each names the bug it duplicates.',
       }
     }
     if (p.notice === 'bulk-failed') {
@@ -398,7 +412,11 @@ export default async function BugsPage({
               defaultValue=""
               options={[
                 { value: '', label: 'Set status…' },
-                ...STATUSES.map((value) => ({ value, label: titleCase(value) })),
+                // A duplicate names the bug it duplicates; a batch has no one target.
+                ...STATUSES.filter((value) => value !== 'DUPLICATE').map((value) => ({
+                  value,
+                  label: titleCase(value),
+                })),
               ]}
               aria-label="Bulk status change"
             />
@@ -410,6 +428,12 @@ export default async function BugsPage({
                 ...SEVERITIES.map((value) => ({ value, label: titleCase(value) })),
               ]}
               aria-label="Bulk severity change"
+            />
+            <Input
+              name="note"
+              maxLength={2000}
+              placeholder="Note (needed to reject or mark won’t fix)"
+              aria-label="Note for the status change"
             />
             <SubmitButton variant="secondary" iconLeft="check-check" pendingLabel="Applying…">
               Apply to selected

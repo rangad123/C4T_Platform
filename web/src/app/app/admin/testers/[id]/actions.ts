@@ -54,9 +54,11 @@ async function patchTesterStatus(
     notice =
       code === 403
         ? 'tester-status-forbidden'
-        : code === 409 || code === 400 || code === 422
-          ? 'tester-status-illegal'
-          : 'tester-status-failed'
+        : code === 409
+          ? 'tester-status-archived'
+          : code === 400 || code === 422
+            ? 'tester-status-illegal'
+            : 'tester-status-failed'
   }
 
   // The pool list shows status, and the detail page shows the whole workflow.

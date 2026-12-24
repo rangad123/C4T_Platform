@@ -48,7 +48,9 @@ export default async function CustomerBugTrackerPage({
       <BugTrackerNotices notice={notice} error={error} />
       {!organisation ? (
         <p style={{ color: 'var(--text-secondary)' }}>
-          You are not attached to an organisation yet.
+          {mine === null
+            ? 'Your organisation could not be loaded. Refresh in a moment.'
+            : 'You are not attached to an organisation yet.'}
         </p>
       ) : isOwner ? (
         <BugTrackerConnectionPanel orgId={organisation.id} back={PATH} connection={connection} />

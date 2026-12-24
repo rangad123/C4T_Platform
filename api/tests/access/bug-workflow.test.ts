@@ -60,6 +60,8 @@ describe('reporting', () => {
         title: 'Search returns no results',
         description: 'Searching for a known product returns an empty list',
         stepsToReproduce: '1. Open search 2. Type "shoes" 3. Submit',
+        expectedResult: 'The expected screen appears',
+        actualResult: 'Something else appears',
         severity: 'MEDIUM',
       })
       .expect(201)
@@ -75,6 +77,8 @@ describe('reporting', () => {
         title: 'Should not be allowed',
         description: 'This tester has no assignment here',
         stepsToReproduce: '1. Try 2. Fail',
+        expectedResult: 'The expected screen appears',
+        actualResult: 'Something else appears',
         severity: 'LOW',
       })
       .expect(403)
@@ -87,6 +91,8 @@ describe('reporting', () => {
         title: 'Customer-reported',
         description: 'Customers raise these through their account manager',
         stepsToReproduce: '1. n/a 2. n/a',
+        expectedResult: 'The expected screen appears',
+        actualResult: 'Something else appears',
         severity: 'LOW',
       })
       .expect(403)
@@ -243,6 +249,8 @@ describe('editing and withdrawing', () => {
         title: 'Filed by mistake',
         description: 'Withdrawing this one',
         stepsToReproduce: '1. oops 2. oops',
+        expectedResult: 'The expected screen appears',
+        actualResult: 'Something else appears',
         severity: 'LOW',
       })
       .expect(201)

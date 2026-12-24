@@ -11,7 +11,8 @@ import { uploadLimiter } from '../../middleware/rateLimit.js'
 import { NotFoundError, ForbiddenError, BadRequestError } from '../../lib/errors.js'
 import { env } from '../../config/env.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { bugRelations, projectRelations, threadRelations } from '../../lib/access/relations.js'
+import { bugRelations, projectRelations } from '../../lib/access/relations.js'
+import { threadScope } from '../../lib/access/scopes.js'
 import { authorize } from '../../lib/access/policy.js'
 import {
   createUploadUrl,
@@ -130,7 +131,7 @@ uploadsRouter.post(
 /**
  * Resolves whether the caller may download this file, by walking to whatever
  * it's actually attached to and reusing that resource's own visibility rule
- * — the same `bugRelations`/`projectRelations`/`threadRelations` + `authorize`
+ * — the same `bugRelations`/`projectRelations` + `authorize` (and `threadScope`)
  * pattern every other module uses. An Admin bypasses. A Sub-Admin goes through
  * those same checks, so a file on a bug, project or thread needs the matching
  * read permission and respects `project.scope_to_assigned`, exactly as opening
@@ -221,7 +222,8 @@ async function assertCanDownload(
   if (testDocumentBuild) {
     const ctx = await projectRelations(user, testDocumentBuild.projectId)
     if (!ctx) throw new NotFoundError('File')
-    authorize(user, 'project.read', ctx.relations)
+    // The spec is part of the brief, which an invited tester does not get yet.
+    authorize(user, 'project.read_brief', ctx.relations)
     return
   }
 
@@ -249,7 +251,8 @@ async function assertCanDownload(
     if (material) {
       const ctx = await projectRelations(user, material.projectId)
       if (!ctx) throw new NotFoundError('File')
-      authorize(user, 'project.read', ctx.relations)
+      // Materials are listed only to `project.read_brief` (see getProject).
+      authorize(user, 'project.read_brief', ctx.relations)
       return
     }
   }
@@ -260,9 +263,13 @@ async function assertCanDownload(
       select: { message: { select: { threadId: true } } },
     })
     if (attachment) {
-      const ctx = await threadRelations(user, attachment.message.threadId)
-      if (!ctx) throw new NotFoundError('File')
-      authorize(user, 'thread.read', ctx.relations)
+      // The same visibility as opening the thread (`GET /communication/
+      // threads/:id`), which also narrows a scoped Sub-Admin to their projects.
+      const visible = await prisma.thread.findFirst({
+        where: { id: attachment.message.threadId, ...threadScope(user) },
+        select: { id: true },
+      })
+      if (!visible) throw new NotFoundError('File')
       return
     }
   }

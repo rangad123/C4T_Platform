@@ -1,6 +1,6 @@
 import { type Prisma, HrLeaveRequestStatus } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
-import { BadRequestError, ForbiddenError, NotFoundError } from '../../../lib/errors.js'
+import { BadRequestError, NotFoundError } from '../../../lib/errors.js'
 import { countWorkingDays, todayInIndia } from '../../../lib/hrms/hr-calendar.js'
 import { accruesMonthly, creditsEarned, daysEarned } from '../../../lib/hrms/hr-leave-accrual.js'
 import { listHolidayDatesForYears } from './hr-holidays.service.js'
@@ -199,10 +199,9 @@ export async function cancelLeaveRequest(employeeId: string, id: string) {
     where: { id },
     select: { id: true, employeeId: true, status: true },
   })
-  if (!existing) throw new NotFoundError('Leave request')
-  if (existing.employeeId !== employeeId) {
-    throw new ForbiddenError('You do not have access to this leave request')
-  }
+  // Someone else's request answers like a missing one, as `decideLeaveRequest`
+  // does: a 403 would confirm the id exists.
+  if (existing?.employeeId !== employeeId) throw new NotFoundError('Leave request')
   if (
     existing.status === HrLeaveRequestStatus.REJECTED ||
     existing.status === HrLeaveRequestStatus.CANCELLED

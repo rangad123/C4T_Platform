@@ -130,6 +130,36 @@ describe('project visibility', () => {
     expect(ids).toContain(world.projectA.id)
     expect(ids).toContain(world.projectB.id)
   })
+
+  it('an active tester is offered Report a bug only while the project takes reports', async () => {
+    const open = await testerActive.get(`/v1/projects/${world.projectA.id}`).expect(200)
+    expect(open.body.data.capabilities.canReportBug).toBe(true)
+
+    await prisma.project.update({ where: { id: world.projectA.id }, data: { status: 'PAUSED' } })
+    try {
+      const paused = await testerActive.get(`/v1/projects/${world.projectA.id}`).expect(200)
+      expect(paused.body.data.capabilities.canReportBug).toBe(false)
+      // The button and the filing agree: the API refuses the report itself.
+      await testerActive
+        .post('/v1/bugs')
+        .send({
+          projectId: world.projectA.id,
+          buildId: world.projectA.buildId,
+          title: 'Paused project report',
+          description: 'Filed while the project is paused.',
+          stepsToReproduce: 'Open it',
+          expectedResult: 'It works',
+          actualResult: 'It does not',
+          severity: 'MEDIUM',
+        })
+        .expect(409)
+    } finally {
+      await prisma.project.update({
+        where: { id: world.projectA.id },
+        data: { status: 'IN_PROGRESS' },
+      })
+    }
+  })
 })
 
 describe('bug visibility', () => {

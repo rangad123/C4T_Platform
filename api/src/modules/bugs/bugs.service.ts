@@ -582,14 +582,16 @@ const RESOLVED_STATUSES: BugStatus[] = [
 /**
  * The bug columns a status write sets, the same for every writer: the status (when one is given), when it was
  * first triaged, and the resolution time (cleared when a bug comes back to life).
+ *
+ * Only an actual move touches the timestamps. A severity correction or a duplicate link on a bug fixed last
+ * month used to rewrite `resolvedAt` to now, so the bug page and the build report dated the fix to the edit.
  */
 function statusFields(current: BugStatus, next: BugStatus | undefined) {
+  if (!next || next === current) return {}
   return {
-    ...(next ? { status: next } : {}),
-    ...(current === BugStatus.NEW && next && next !== BugStatus.NEW
-      ? { triagedAt: new Date() }
-      : {}),
-    resolvedAt: RESOLVED_STATUSES.includes(next ?? current) ? new Date() : null,
+    status: next,
+    ...(current === BugStatus.NEW ? { triagedAt: new Date() } : {}),
+    resolvedAt: RESOLVED_STATUSES.includes(next) ? new Date() : null,
   }
 }
 
@@ -719,6 +721,8 @@ export async function notifyStatusMoved(
   actorId: string,
   note?: string,
   metadata?: Record<string, string>,
+  /** A bulk move: one email per person for the whole batch (see `createNotification`). */
+  emailedInBatch?: Set<string>,
 ) {
   const label = to.toLowerCase().replace(/_/g, ' ')
 
@@ -737,6 +741,7 @@ export async function notifyStatusMoved(
         needsVerification: to === BugStatus.FIXED,
         ...metadata,
       },
+      emailedInBatch,
     })
   }
 
@@ -751,6 +756,7 @@ export async function notifyStatusMoved(
         body: note,
         link: `/app/bugs/${bug.id}`,
         ...(metadata ? { metadata } : {}),
+        emailedInBatch,
       },
       actorId,
     )
@@ -819,6 +825,8 @@ export async function bulkChangeBugStatus(
 
   const updated: string[] = []
   const skipped: { id: string; reason: string }[] = []
+  // Every in-app notice is written, but each person gets one email for the batch.
+  const emailedInBatch = new Set<string>()
 
   // Sequential rather than concurrent — the per-row auth check is cheap, but
   // hammering the transition matrix and aggregate refresh in parallel is a
@@ -860,13 +868,14 @@ export async function bulkChangeBugStatus(
         }
       }
 
-      await prisma.$transaction(async (tx) => {
-        await tx.bug.update({
+      const { reference } = await prisma.$transaction(async (tx) => {
+        const row = await tx.bug.update({
           where: { id },
           data: {
             ...statusFields(current, input.status),
             ...(input.severity ? { severity: input.severity } : {}),
           },
+          select: { reference: true },
         })
 
         if (input.status && input.status !== current) {
@@ -880,11 +889,22 @@ export async function bulkChangeBugStatus(
             },
           })
         }
+        return row
       })
 
       await refreshTesterAggregates(bug.reportedById)
       updated.push(id)
       if (input.status && input.status !== current) {
+        // The same notices a single move sends: a reporter whose bug was fixed in a batch still has to re-test it.
+        await notifyStatusMoved(
+          { ...bug, reference },
+          current,
+          input.status,
+          user.id,
+          input.note,
+          undefined,
+          emailedInBatch,
+        )
         onBugStatusChanged(id, current, input.status, user.id)
       }
     } catch (err) {

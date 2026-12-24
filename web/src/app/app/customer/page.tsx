@@ -11,6 +11,8 @@ import { Button } from '@/components/ds/core/Button'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { formatDate } from '@/lib/admin/format'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
+import { SubmitButton } from '@/components/ds/core/SubmitButton'
+import { resendVerificationEmail } from './profile/actions'
 
 const ROOT = { label: 'Customer', href: '/app/customer' }
 
@@ -123,7 +125,12 @@ export default async function CustomerDashboardPage({
   const criticalOpenCount = bugRows.filter(
     (b) => b.severity === 'CRITICAL' && OPEN_BUG_STATUSES.has(b.status),
   ).length
-  const narrative = buildNarrative(criticalOpenCount, openBugCount, inProgressCount)
+  // A failed read is not a calm "no open bugs": say it failed, and show no number.
+  const narrative =
+    projects === null || bugs === null
+      ? 'Your projects and bugs could not be loaded. Refresh in a moment.'
+      : buildNarrative(criticalOpenCount, openBugCount, inProgressCount)
+  const count = (n: number, rows: unknown[] | null) => (rows === null ? '—' : n)
 
   return (
     <>
@@ -139,6 +146,22 @@ export default async function CustomerDashboardPage({
         }}
       >
         <Notice code={notice} notices={NOTICES} />
+
+        {/* Where a new sign-up lands, so the one step left is said here and
+            not only on the profile page. */}
+        {!user.emailVerified ? (
+          <Panel
+            title="Verify your email"
+            description={`We sent a link to ${user.email}. Verify it before you create a project or invite your team.`}
+          >
+            <form action={resendVerificationEmail}>
+              <input type="hidden" name="email" value={user.email} />
+              <SubmitButton variant="primary" iconLeft="mail" pendingLabel="Sending…">
+                Resend verification email
+              </SubmitButton>
+            </form>
+          </Panel>
+        ) : null}
 
         <header>
           <p
@@ -176,25 +199,25 @@ export default async function CustomerDashboardPage({
           <KpiCard
             icon="briefcase"
             label="Projects"
-            value={projectRows.length}
+            value={count(projectRows.length, projects)}
             href="/app/customer/projects"
           />
           <KpiCard
             icon="clock"
             label="In progress"
-            value={inProgressCount}
+            value={count(inProgressCount, projects)}
             href="/app/customer/projects?status=IN_PROGRESS"
           />
           <KpiCard
             icon="clipboard-check"
             label="Open bugs"
-            value={openBugCount}
+            value={count(openBugCount, bugs)}
             href="/app/customer/bugs"
           />
           <KpiCard
             icon="alert-triangle"
             label="Critical bugs"
-            value={criticalOpenCount}
+            value={count(criticalOpenCount, bugs)}
             href="/app/customer/bugs?severity=CRITICAL"
           />
         </div>
@@ -221,7 +244,13 @@ export default async function CustomerDashboardPage({
             </Button>
           </div>
 
-          {recentProjects.length === 0 ? (
+          {projects === null ? (
+            <EmptyState
+              icon="alert-triangle"
+              title="Your projects could not be loaded"
+              description="Refresh in a moment."
+            />
+          ) : recentProjects.length === 0 ? (
             <EmptyState
               icon="briefcase"
               title="No projects yet"

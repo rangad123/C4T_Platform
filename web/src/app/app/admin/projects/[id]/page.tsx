@@ -467,6 +467,11 @@ export default async function ProjectDetailPage({
       message: 'That AI key could not be chosen. Pick one from the list and try again.',
     },
     'status-changed': { tone: 'success', message: 'The project status has been updated.' },
+    'delivery-saved': { tone: 'success', message: 'Priority and progress are saved.' },
+    'delivery-failed': {
+      tone: 'error',
+      message: 'Priority and progress could not be saved.',
+    },
     'status-illegal': {
       tone: 'error',
       message:
@@ -1231,6 +1236,8 @@ export default async function ProjectDetailPage({
               {capabilities.canUpdate ? (
                 <form action={updateProjectDelivery} style={stackStyle}>
                   <input type="hidden" name="id" value={project.id} />
+                  <input type="hidden" name="section" value={section} />
+                  <input type="hidden" name="buildId" value={activeBuildId} />
                   <Field label="Priority" htmlFor="priority">
                     <Select
                       id="priority"
@@ -1274,8 +1281,8 @@ export default async function ProjectDetailPage({
                   {
                     label: 'Testers on the roster',
                     value: project.maxTesters
-                      ? `${project._count.assignments} / ${project.maxTesters}`
-                      : String(project._count.assignments),
+                      ? `${project.distinctTesterCount} / ${project.maxTesters}`
+                      : String(project.distinctTesterCount),
                   },
                   { label: 'Bugs logged', value: String(project._count.bugs) },
                   { label: 'Materials attached', value: String(project._count.materials) },

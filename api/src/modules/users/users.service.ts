@@ -90,7 +90,13 @@ export async function getUser(id: string) {
         select: { orgRole: true, organisation: { select: { id: true, name: true, status: true } } },
       },
       testerProfile: { select: { id: true, status: true, ratingAverage: true } },
-      _count: { select: { bugsReported: true, assignments: true, projectsCreated: true } },
+      _count: {
+        select: {
+          bugsReported: { where: { deletedAt: null } },
+          assignments: true,
+          projectsCreated: true,
+        },
+      },
     },
   })
   if (!user) throw new NotFoundError('User')
@@ -163,7 +169,7 @@ export async function createUser(actor: Express.AuthenticatedUser, input: NewUse
 
   const passwordHash = await hashPassword(input.password)
 
-  return prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
       data: {
         email: input.email,
@@ -199,6 +205,11 @@ export async function createUser(actor: Express.AuthenticatedUser, input: NewUse
 
     return user
   })
+
+  // The form promises that leaving "Activate now" off sends the verification
+  // email; without it the account sat PENDING with no link anywhere.
+  if (!input.activateImmediately) await sendVerificationEmail(created.id, created.email)
+  return created
 }
 
 /**
