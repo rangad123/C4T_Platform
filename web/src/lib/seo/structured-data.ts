@@ -44,7 +44,10 @@ export function organizationJsonLd() {
     // renders — so the markup and the visible links can never disagree. The
     // four URLs were supplied by the client and are confirmed; this previously
     // held two hand-written guesses.
-    sameAs: SOCIAL_PROFILES.map((profile) => profile.url),
+    // The Telegram link is a private invite, not a public profile Google can reconcile.
+    sameAs: SOCIAL_PROFILES.filter((profile) => profile.icon !== 'telegram').map(
+      (profile) => profile.url,
+    ),
   }
 }
 

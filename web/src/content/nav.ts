@@ -384,6 +384,11 @@ export const SOCIAL_PROFILES = [
     url: 'https://www.instagram.com/crowd_4_test/',
     icon: 'instagram',
   },
+  {
+    label: 'Telegram',
+    url: 'https://t.me/+eOJkHpaxJdg1NDdl',
+    icon: 'telegram',
+  },
 ] as const satisfies readonly { label: string; url: string; icon: SocialIconName }[]
 
 /**
