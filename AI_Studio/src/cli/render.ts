@@ -1,4 +1,5 @@
 import { SEVERITIES } from "../engine/validation/severity.js";
+import { inert } from "../shared/markdown-inert.js";
 import { buildJunit } from "../platform/reports/junit.js";
 import { isQuarantinedFailure, meetsThreshold, SEVERITY_RANK, type CiReport, type CiTest } from "./model.js";
 
@@ -68,14 +69,15 @@ export function renderConsole(r: CiReport, evidenceFiles: string[]): string {
 
 // ── Markdown (file, $GITHUB_STEP_SUMMARY, PR comment) ─────────────────────────
 
-const cell = (s: string | undefined) => oneLine(s, 200).replace(/\|/g, "\\|");
+// The page's own words and the AI's go to a pull request: no @mention, #n link or formatting (inert also escapes the table pipe).
+const cell = (s: string | undefined) => inert(oneLine(s, 200));
 
 export function renderMarkdown(r: CiReport, opts: { comment?: boolean } = {}): string {
     const s = r.summary;
     const M: string[] = [];
     if (opts.comment) M.push(COMMENT_MARKER);
     M.push(`## AI Testing Platform: ${r.gate.passed ? "passed" : "gate failed"}`, "");
-    M.push(r.gate.passed ? `No blocking problems (fail-on **${r.gate.failOn}**).` : r.gate.reasons.map((x) => `- ${x}`).join("\n"), "");
+    M.push(r.gate.passed ? `No blocking problems (fail-on **${r.gate.failOn}**).` : r.gate.reasons.map((x) => `- ${inert(x)}`).join("\n"), "");
     M.push("| Run | Passed | Findings | Could not validate | Not run |", "| ---: | ---: | ---: | ---: | ---: |", `| ${s.total - s.notRun} | ${s.passed} | ${s.findings} | ${s.failedValidation} | ${s.notRun} |`, "");
     const f = findings(r);
     if (f.length) {

@@ -1,5 +1,5 @@
-import { ApiError, getKey, csrfHeader, projectKind, projectShape, type ProjectDetail } from "../../api";
-import { useFetch, type Fetched } from "../../lib/hooks";
+import { ApiError, failWith, getKey, csrfHeader, projectKind, projectShape, type ProjectDetail } from "../../api.js";
+import { useFetch, type Fetched } from "../../lib/hooks.js";
 
 /**
  * What the platform knows about the application a project tests (GET /api/projects/:id/intel/...): the latest analysis, its sources,
@@ -161,9 +161,8 @@ export async function uploadSchema(projectId: string, file: File): Promise<Sourc
     } catch {
         throw new ApiError(0, "Could not reach the platform server");
     }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error || res.statusText);
-    return data as Source;
+    if (!res.ok) return failWith(res);
+    return (await res.json().catch(() => ({}))) as Source;
 }
 
 /**

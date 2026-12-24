@@ -10,6 +10,7 @@ import type { FindingView } from "../../engine/findings/view.js";
 import { describeStepWithData, type TestSpec } from "../../engine/spec/schema.js";
 import { FRESH_ACCOUNT_PRECONDITION, TOTAL_PRECONDITION, writtenOnFreshAccount } from "../../engine/explore/clean-account.js";
 import { HIDDEN, redactText, withoutPersonalData } from "../../shared/redact-text.js";
+import { inert } from "../../shared/markdown-inert.js";
 import { namesSecretField } from "../../shared/secret-field.js";
 import { NO_ACCOUNT } from "../findings/adapters.js";
 
@@ -133,16 +134,6 @@ export function buildIssueDraft(src: IssueSource): IssueDraft {
         }),
     };
 }
-
-/**
- * Running text made inert in GitHub Markdown, since it carries what the app showed: no @mention (GitHub would notify that account), no
- * #n cross-link to another issue, no link, image or formatting. An e-mail address keeps its @ (GitHub mentions only after a non-word).
- */
-const inert = (s: string) =>
-    s
-        .replace(/[\\`*_[\]<>|~]/g, "\\$&")
-        .replace(/(?<!\w)@(?=\w)/g, "@\u200b")
-        .replace(/#(?=\d)/g, "#\u200b");
 
 /** GitHub-flavoured Markdown. */
 export function toMarkdown(blocks: Block[]): string {

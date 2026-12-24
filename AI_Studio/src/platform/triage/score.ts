@@ -55,7 +55,8 @@ export function stepsFingerprint(text: string | null | undefined): string | null
                 .toLowerCase()
                 .replace(/^\s*(?:step\s*)?(?:\d+|[a-z])[.):]\s+/, "")
                 .replace(/^\s*[-*•]+\s*/, "")
-                .replace(/(["'`“”‘’]).*?\1|“.*?”|‘.*?’/g, " ")
+                // A quote is not glued to a word: the apostrophes of "user's" and "admin's" do not hide the words between them.
+                .replace(/(?<![\p{L}\d])(["'`“”‘’]).*?\1(?![\p{L}\d])|“.*?”|‘.*?’/gu, " ")
                 .replace(/\d+/g, " ")
                 .replace(/[^\p{L}\s]+/gu, " ")
                 .replace(/\s+/g, " ")

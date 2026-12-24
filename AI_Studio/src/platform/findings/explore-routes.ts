@@ -33,7 +33,7 @@ import { FINDING_STATES, moversOf, STATE_LABEL } from "../../engine/findings/lif
 import { ROOT_CAUSE_LABEL_TEXT } from "../../engine/findings/root-cause.js";
 import { confidenceScore, label, severityOf } from "../../engine/findings/score.js";
 import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
-import { CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
+import { CANDIDATE_FINDINGS_LIST_MAX, CandidateFindingStore, type CandidateFindingRecord } from "./candidate-finding-store.js";
 import { fromCandidate } from "./adapters.js";
 import { notReplayed } from "./verify-service.js";
 import { projectRootCause } from "../code-host/source.js";
@@ -125,12 +125,13 @@ export function registerExploreFindingRoutes(ctx: RouteCtx): void {
         const q = req.query as { job?: unknown; agent?: unknown };
         const job = typeof q.job === "string" && q.job !== "" ? q.job : undefined;
         if (job !== undefined && repo.getJob(job)?.projectId !== id) throw new HttpError(404, "Run not found");
-        let list = await store.list(id, job ? { jobId: job } : {});
+        const byAgent = typeof q.agent === "string" && q.agent !== "" ? (q.agent as AgentId) : undefined;
+        // An agent's findings are picked out of all the project's, then capped: the newest 500 of the project may belong to other agents.
+        let list = byAgent ? await store.inStates(id, FINDING_STATES) : await store.list(id, job ? { jobId: job } : {});
         // One agent's findings (its agent page): found first or last by one of that agent's runs (agent-workspace.ts jobBelongsTo).
-        if (typeof q.agent === "string" && q.agent !== "") {
-            const agent = q.agent as AgentId;
-            const mine = new Set(repo.listJobs(id).filter((j) => jobBelongsTo(j, agent)).map((j) => j.id));
-            list = list.filter((r) => (r.firstJobId !== null && mine.has(r.firstJobId)) || (r.lastJobId !== null && mine.has(r.lastJobId)));
+        if (byAgent) {
+            const mine = new Set(repo.listJobs(id).filter((j) => jobBelongsTo(j, byAgent)).map((j) => j.id));
+            list = list.filter((r) => (!job || r.firstJobId === job || r.lastJobId === job) && ((r.firstJobId !== null && mine.has(r.firstJobId)) || (r.lastJobId !== null && mine.has(r.lastJobId)))).slice(0, CANDIDATE_FINDINGS_LIST_MAX);
         }
         // The project's fix-check runs, read once for the whole list and only when a finding had a fix check.
         let fixChecks: JobRow[] | undefined;

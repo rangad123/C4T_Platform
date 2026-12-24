@@ -85,6 +85,27 @@ export function readSpecsFile(file: string): { specs: unknown[]; text: string } 
 const POLL_OUTAGE_MS = 2 * 60_000;
 const transient = (e: unknown) => e instanceof UnreachableError || (e instanceof ApiCallError && (e.status >= 500 || e.status === 429));
 
+/**
+ * A pipeline that starts while another run holds the project (a nightly exploration, the run of an earlier deploy) waits for it instead of
+ * failing: the platform answers 409 "Job … is still …" and the run starts when the project is free, as a deploy trigger's run does.
+ * Gives up, with the platform's own sentence, once `--timeout` is used up.
+ */
+async function startWhenFree<T>(go: () => Promise<T>, timeoutS: number, pollMs: number, io: Io): Promise<T> {
+    const until = Date.now() + timeoutS * 1000;
+    let told = false;
+    for (;;) {
+        try {
+            return await go();
+        } catch (e) {
+            const busy = e instanceof ApiCallError && e.status === 409 && /\bis still\b/.test(e.message);
+            if (!busy || Date.now() + pollMs > until) throw e;
+            if (!told) io.err("[ai-test] The project is busy with another run; waiting for it to finish…");
+            told = true;
+            await sleep(pollMs);
+        }
+    }
+}
+
 async function waitForJob(client: ApiClient, jobId: string, timeoutS: number, pollMs: number, io: Io) {
     const started = Date.now();
     let lastStatus = "";
@@ -173,7 +194,7 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
                 const fresh = specsFile.specs.filter((s) => !(typeof (s as { testId?: unknown })?.testId === "string" && have.has((s as { testId: string }).testId)));
                 // --url is the run's address, not the project's: it is sent with the import only to a project that has none yet.
                 if (fresh.length) await client.json("POST", `/projects/${project.id}/specs`, { specs: fresh, baseUrl: project.url ? undefined : args.url, credentials, validate: false });
-                const v = await client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice });
+                const v = await startWhenFree(() => client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice }), args.timeout, remote ? 5000 : 400, io);
                 jobId = v.jobId;
             } else if (args.analyze) {
                 const g = await client.json<{ jobId: string }>("POST", `/projects/${project.id}/test-generation`, {
@@ -185,7 +206,7 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
                 });
                 jobId = g.jobId;
             } else {
-                const v = await client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice });
+                const v = await startWhenFree(() => client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice }), args.timeout, remote ? 5000 : 400, io);
                 jobId = v.jobId;
             }
         } catch (e) {

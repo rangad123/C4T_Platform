@@ -71,7 +71,7 @@ ${v.notes ? `<p>${esc(v.notes)}</p>` : ""}
 <p><strong>${esc(a.readiness.label)}</strong>${a.readiness.reasons.length ? "" : ", nothing needs attention"}</p>
 ${list(a.readiness.reasons.map((x) => x.text))}
 <p class="mute">${a.tests.total} tests: ${a.tests.validated} passed, ${a.tests.needsAttention} need review, ${a.tests.couldNotValidate} could not be validated, ${a.tests.waiting} waiting.
-${a.latestRun?.sentence ? ` Last run: ${a.latestRun.sentence}${a.latestRun.others ? ` ${a.latestRun.others}` : ""}` : a.latestRun?.passRate != null ? ` Last run: ${Math.round(a.latestRun.passRate)}% of the tests that ran passed.` : ""}
+${a.latestRun?.sentence ? ` Last run: ${a.latestRun.sentence}${a.latestRun.others ? ` ${a.latestRun.others}` : ""}` : a.latestRun?.passRate != null ? ` Last run: ${a.latestRun.passRate}% of the tests that ran passed.` : ""}
 ${a.findings.critical + a.findings.high + a.findings.medium + a.findings.low ? ` Findings: ${a.findings.critical} critical, ${a.findings.high} high, ${a.findings.medium} medium, ${a.findings.low} low.` : ""}
 ${a.flaky ? ` ${a.flaky} unreliable.` : ""}${a.apiBreakingChanges ? ` ${a.apiBreakingChanges} breaking API changes.` : ""}
 State taken ${esc(when(a.takenAt))}${v.frozen ? " (frozen at sign-off)" : " (live)"}.</p>

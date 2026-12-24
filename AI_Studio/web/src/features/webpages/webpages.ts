@@ -2,7 +2,7 @@
  * Test files (for upload steps) and the test data reset before a run: the shapes the platform answers with and the plain sentences made
  * from them. No React here, so a plain test can run it. Platform side: src/platform/environments/web-pages-routes.ts.
  */
-import { ApiError, csrfHeader, getKey } from "../../api";
+import { ApiError, csrfHeader, failWith, getKey } from "../../api.js";
 
 export interface TestFileRow {
     name: string;
@@ -58,8 +58,7 @@ export async function uploadTestFile(projectId: string, file: File, name = file.
     } catch {
         throw new ApiError(0, "Could not reach the platform server");
     }
-    const data = (await res.json().catch(() => ({}))) as { error?: string } & TestFileRow;
-    if (!res.ok) throw new ApiError(res.status, data.error || (res.status === 413 ? "The file is too large." : res.statusText));
-    return data;
+    if (!res.ok) return failWith(res, res.status === 413 ? "The file is too large." : undefined);
+    return (await res.json().catch(() => ({}))) as TestFileRow;
 }
 

@@ -13,8 +13,8 @@ import type { ScriptRun } from "./runner.js";
 const AMBIGUOUS = /strict mode violation|No field labelled "[^"]*", and \d+ fields/i;
 /** The step's element was not there (or not found in time). */
 const NOT_FOUND = /No field labelled "|element\(s\) not found|resolved to 0 elements|waiting for (getBy\w+|locator|frameLocator|selector)\(|waiting for selector/i;
-/** Playwright found the element, but the page kept it from being used (disabled, hidden, read-only): the application's state, not the step. */
-const FOUND_BUT_UNUSABLE = /locator resolved to <[\s\S]*?element is not (?:enabled|visible|editable)\b/;
+/** Playwright found the element, but the page kept it from being used (disabled, hidden, read-only, covered by another element): the application's state, not the step. */
+const FOUND_BUT_UNUSABLE = /locator resolved to <[\s\S]*?(?:element is not (?:enabled|visible|editable)\b|intercepts pointer events)/;
 /** A Playwright expectation: a claim about the page, whose element missing is a result about the application. */
 const EXPECTATION = /^(Error: )?expect\(/;
 

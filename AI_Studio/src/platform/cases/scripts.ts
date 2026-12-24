@@ -45,7 +45,20 @@ export function caseDescription(c: Pick<ManualCase, "title" | "steps"> & Partial
         check(s.expected);
     });
     for (const e of (c.expected ?? "").split("\n")) check(e);
-    return lines.join("\n").slice(0, PLAIN_MAX_LENGTH);
+    return fitLines(lines, PLAIN_MAX_LENGTH);
+}
+
+/**
+ * The lines as one text of at most `max` characters. A long case keeps every step and every expected result, each line shortened,
+ * instead of losing its last steps and the case's own expected results, which come last (a script then checks less than the case says).
+ */
+function fitLines(lines: string[], max: number): string {
+    const joined = (cap: number) => lines.map((l) => (l.length > cap ? `${l.slice(0, cap - 3)}...` : l)).join("\n");
+    for (let cap = 400; cap >= 40; cap -= 20) {
+        const text = joined(cap);
+        if (text.length <= max) return text;
+    }
+    return joined(40).slice(0, max);
 }
 
 /** One script per case: a linked test that still exists in this project is its script. */

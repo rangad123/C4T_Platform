@@ -152,7 +152,10 @@ const isPhone = (m: string): boolean => !m.startsWith("+") || (m.replace(/\D/g, 
 const ADDRESS =
     /\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][a-z]+\s+){1,4}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Boulevard|Blvd|Drive|Dr|Court|Ct|Way|Place|Pl|Terrace|Close|Crescent|Parkway|Highway|Square|Row)\b\.?(?:,\s*[A-Z][a-z]+(?:\s[A-Z][a-z]+){0,2})?/g;
 /** API keys in formats that name themselves (Stripe, GitHub, Slack, AWS, Google), with or without a key word before them. */
-export const KEY_FORMAT = /\b(?:(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g;
+export const KEY_FORMAT = /\b(?:(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|SG\.[\w-]{16,}\.[\w-]{16,}|glpat-[\w-]{20,}|xapp-[\w-]{10,})\b/g;
+/** A private key block (to its end line, or to the end of the text when it is cut), and a Slack webhook's secret path part. */
+const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+const SLACK_WEBHOOK = /(hooks\.slack\.com\/services\/[A-Z0-9]+\/[A-Z0-9]+\/)[A-Za-z0-9]{8,}/g;
 /**
  * A secret-shaped word (owner 2026-11-24, V9): a password, token or session id written as plain page text, with no key word around it.
  * 8 to 64 characters with a digit, whose case goes from lower to upper at least three times, or twice with a symbol inside
@@ -233,7 +236,9 @@ function redactCore(input: string, found: Found = () => undefined, depth = 0): s
             return `${scheme}${HIDDEN}@`;
         })
         .replace(JWT, (m: string) => (found(m), HIDDEN))
-        .replace(KEY_FORMAT, (m: string) => (found(m), HIDDEN));
+        .replace(KEY_FORMAT, (m: string) => (found(m), HIDDEN))
+        .replace(PRIVATE_KEY_BLOCK, (m: string) => (found(m), HIDDEN))
+        .replace(SLACK_WEBHOOK, (m: string, head: string) => (found(m.slice(head.length)), `${head}${HIDDEN}`));
     s = hideAuthCredentials(s, undefined, { found })
         .replace(SECRET_PARAM, (m: string, head: string, offset: number, all: string) => `${head}${hid(m.slice(head.length), offset + m.length, all)}`)
         .replace(JSON_PAIR, hideQuotedPair)

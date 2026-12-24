@@ -10,11 +10,13 @@ export function isPrivateHost(raw: string): boolean {
     if (net.isIPv6(host)) host = new URL(`http://[${host}]/`).hostname.slice(1, -1);
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) return true;
     if (net.isIPv4(host)) {
-        const [a, b] = host.split(".").map(Number) as [number, number];
+        const [a, b, c] = host.split(".").map(Number) as [number, number, number];
         return (
             a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
             (a === 100 && b >= 64 && b <= 127) || // CGNAT
             (a === 198 && (b === 18 || b === 19)) || // benchmarking
+            (a === 192 && b === 0 && c <= 2) || // 192.0.0.0/24 (holds the 192.0.0.192 cloud metadata address) and the 192.0.2.0/24 test range
+            (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) || // test ranges
             a >= 224 // multicast, reserved and broadcast
         );
     }
@@ -25,6 +27,12 @@ export function isPrivateHost(raw: string): boolean {
         const hex = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
         if (hex) {
             const [x, y] = [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16)];
+            return isPrivateHost(`${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`);
+        }
+        // 6to4 (2002:AABB:CCDD::) carries an IPv4 address in its next 32 bits.
+        const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(h);
+        if (sixToFour) {
+            const [x, y] = [parseInt(sixToFour[1]!, 16), parseInt(sixToFour[2]!, 16)];
             return isPrivateHost(`${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`);
         }
         const dotted = /^(?:::ffff:|::|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/.exec(h);

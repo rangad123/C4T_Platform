@@ -301,7 +301,7 @@ function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): stri
                     return `accessStatusAssert(last, ${lit(typeof exp === "string" ? exp : "{}")});`;
                 case "latency":
                     if (!prev) throw new Error("A latency check needs a request step before it");
-                    return `await latencyAssert(() => ${callExpr(prev)}, ${lit(typeof exp === "string" ? exp : "")}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }));`;
+                    return `await latencyAssert(() => ${callExpr(prev)}, ${lit(typeof exp === "string" ? exp : "")}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }), last.status);`;
                 case "load":
                     // Load checks only ever send GET, and the numbers are clamped here too (the helper clamps them again when it runs).
                     if (!prev || prev.method !== "GET") throw new Error("A load check needs a GET request step before it (load checks never send anything else)");

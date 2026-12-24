@@ -24,7 +24,7 @@ import { HttpError } from "../http/http-error.js";
 import { accessControlOf, actorOf, crowd4testStatusOf, isOriginAllowed } from "./access.js";
 import { atLeast, permissionsOf, ROLE_WORDS, sideOf, type Actor } from "./actor.js";
 import { ROLE_PERMISSIONS, sortedPermissions } from "./permissions.js";
-import { clearSessionCookies, readCookie, SESSION_COOKIE, setSessionCookies } from "./cookies.js";
+import { clearSessionCookies, clearSsoStateCookie, readCookie, SESSION_COOKIE, setSessionCookies, setSsoStateCookie, SSO_STATE_COOKIE } from "./cookies.js";
 import { SignInLimiter } from "./limiter.js";
 import { finishSignIn, SsoError, startSignIn } from "./oidc.js";
 import { hashPassword, PASSWORD_MAX, passwordProblem, verifyPassword } from "./password.js";
@@ -216,6 +216,7 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         try {
             const start = await startSignIn({ issuer: s.issuer, clientId: s.clientId, redirectUri });
             users.addPending({ state: start.state, nonce: start.nonce, verifier: start.verifier, redirectUri });
+            setSsoStateCookie(req, reply, start.state);
             return reply.redirect(start.url, 302);
         } catch (e) {
             return ssoFailed(reply, req, e instanceof SsoError ? e.message : "The sign-in provider could not be reached.");
@@ -224,7 +225,10 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
 
     app.get("/api/auth/sso/callback", async (req, reply) => {
         const q = z.object({ code: z.string().max(4000).optional(), state: z.string().max(200).optional(), error: z.string().max(200).optional(), error_description: z.string().max(500).optional() }).parse(req.query);
-        const pending = q.state ? users.takePending(q.state) : undefined;
+        // Only the browser that started this sign-in may finish it (its cookie holds the same state).
+        const started = q.state !== undefined && readCookie(req, SSO_STATE_COOKIE) === q.state;
+        clearSsoStateCookie(req, reply);
+        const pending = q.state && started ? users.takePending(q.state) : undefined;
         if (q.error) return ssoFailed(reply, req, `The sign-in provider said: ${(q.error_description ?? q.error).slice(0, 200)}`);
         if (!pending || !q.code) return ssoFailed(reply, req, "This sign-in was not started here or took too long. Try again.");
         const s = users.ssoSettings();

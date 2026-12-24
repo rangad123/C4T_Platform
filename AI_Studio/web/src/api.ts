@@ -408,6 +408,16 @@ async function refused<T>(res: Response, data: unknown, again: (() => Promise<T>
     throw new ApiError(res.status, (typeof body.error === "string" && body.error) || res.statusText || `The server could not answer (${res.status}). Try again in a moment.`, body.details, body);
 }
 
+/**
+ * A refused raw request (an upload, a download of bytes) that is not sent through `api`: the same refusal handling, so a signed-out page
+ * is told, and a proxy's HTML error (no JSON, no status text over HTTP/2) still gets a sentence. `fallback` is used when the server gave none.
+ */
+export async function failWith(res: Response, fallback?: string): Promise<never> {
+    const body = await res.json().catch(() => ({}));
+    const o = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    return refused(res, fallback && typeof o.error !== "string" ? { ...o, error: fallback } : o, undefined);
+}
+
 export async function api<T = any>(path: string, init?: { method?: string; body?: unknown }, renewed = false): Promise<T> {
     let res: Response;
     try {
@@ -463,10 +473,7 @@ export async function uploadApk(projectId: string, file: File): Promise<{ apkPac
     }
     // Too big for this server's own limit, or for the web server in front of it (which answers with a page, not a reason).
     if (res.status === 413) throw new ApiError(413, "This app file is too big for this server to accept.");
-    if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new ApiError(res.status, (data as { error?: string }).error || res.statusText);
-    }
+    if (!res.ok) return failWith(res);
     return (await res.json().catch(() => ({}))) as { apkPackage?: string; notice?: string };
 }
 

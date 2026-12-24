@@ -188,7 +188,7 @@ function Automated({ v, kind }: { v: ReleaseView; kind: ProjectKind | null }) {
                     </p>
                 )}
                 <div className="metrics">
-                    <Metric value={rate === null || rate === undefined ? "No run" : `${Math.round(rate)}%`} label="Of the tests that ran, passed" tip={`From the newest run. ${help("metric", "passRate")}`} tone={rate === 100 && !a.tests.couldNotValidate && !a.tests.needsAttention ? "ok" : undefined} />
+                    <Metric value={rate === null || rate === undefined ? "No run" : `${rate}%`} label="Of the tests that ran, passed" tip={`From the newest run. ${help("metric", "passRate")}`} tone={rate === 100 && !a.tests.couldNotValidate && !a.tests.needsAttention ? "ok" : undefined} />
                     <Metric value={findings} label="Findings" tip="Tests that need a look now, at any severity. Tests in quarantine are not counted." tone={findings ? "warn" : undefined} />
                     <Metric value={a.flaky} label="Unreliable tests" tip="Tests whose last 20 results changed at least twice, or that passed when run again straight after failing." tone={a.flaky ? "warn" : undefined} />
                     <Metric value={a.apiBreakingChanges} label="Breaking API changes" tip="Changes between the API answers of the last two runs that can break existing clients: a field, type or endpoint they rely on." tone={a.apiBreakingChanges ? "warn" : undefined} />

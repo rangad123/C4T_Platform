@@ -158,7 +158,9 @@ function securityNames(op: Json, global: any[]): string[] {
 }
 
 function baseUrlOf(spec: Json, specUrl: string): string {
-    const server = Array.isArray(spec.servers) ? spec.servers[0]?.url : undefined;
+    const first = Array.isArray(spec.servers) ? spec.servers[0] : undefined;
+    // A server address may hold variables ({env}, {version}): each is replaced by its default, or the address is not an address.
+    const server = typeof first?.url === "string" ? first.url.replace(/\{([^}]+)\}/g, (m: string, name: string) => String(first.variables?.[name]?.default ?? m)) : undefined;
     if (server) {
         try {
             return new URL(server, specUrl).toString().replace(/\/$/, "");
@@ -170,7 +172,8 @@ function baseUrlOf(spec: Json, specUrl: string): string {
         const scheme = spec.schemes?.[0] ?? "https";
         return `${scheme}://${spec.host}${spec.basePath ?? ""}`.replace(/\/$/, "");
     }
-    return new URL(specUrl).origin;
+    // Swagger 2 with no host: the API is on the host that served the spec, under basePath.
+    return `${new URL(specUrl).origin}${spec.swagger && typeof spec.basePath === "string" ? spec.basePath : ""}`.replace(/\/$/, "");
 }
 
 export function parseOpenApi(spec: Json, specUrl: string): ParsedOpenApi {

@@ -13,12 +13,13 @@ let close: (() => void) | undefined;
 afterEach(() => close?.());
 
 /** A platform with one project, one test and one run "j1", whose status reads answer `polls` in turn (the last one repeats). */
-async function platform(polls: Answer[]) {
+async function platform(polls: Answer[], starts: Answer[] = [[202, { jobId: "j1", testCount: 1 }]]) {
     const seen: string[] = [];
     let n = 0;
+    let starting = 0;
     const routes: Record<string, () => Answer> = {
         "GET /api/projects": () => [200, [{ id: "p1", name: "Shop" }]],
-        "POST /api/projects/p1/validation": () => [202, { jobId: "j1", testCount: 1 }],
+        "POST /api/projects/p1/validation": () => starts[Math.min(starting++, starts.length - 1)]!,
         "GET /api/test-generation/j1": () => polls[Math.min(n++, polls.length - 1)]!,
         "DELETE /api/test-generation/j1": () => [200, { cancelled: true }],
         "GET /api/projects/p1/tests": () => [200, [{ id: "t1", testId: "API-001", title: "Health", suite: "API", kind: "api", type: "functional", priority: "high", validationStatus: "VALIDATED", validationReason: null, severity: null, attempts: 1 }]],
@@ -44,6 +45,26 @@ const run = (url: string) => {
     const lines: string[] = [];
     return { lines, done: runCommand(parsed.args, { env: {}, out: (l) => lines.push(l), err: (l) => lines.push(l) }) };
 };
+
+describe("starting while the project is busy", () => {
+    it("waits for the run that holds the project, then runs", async () => {
+        const p = await platform([[200, { status: "COMPLETED", error: null }]], [
+            [409, { error: "Job j0 is still VALIDATING; wait for it to finish or cancel it" }],
+            [202, { jobId: "j1", testCount: 1 }],
+        ]);
+        const { done, lines } = run(p.url);
+        expect(await done).toBe(0);
+        expect(p.seen.filter((s) => s === "POST /api/projects/p1/validation")).toHaveLength(2);
+        expect(lines.join("\n")).toContain("The project is busy with another run");
+    }, 30_000);
+
+    it("does not wait for any other refusal", async () => {
+        const p = await platform([[200, { status: "COMPLETED", error: null }]], [[409, { error: "No tests can run here" }]]);
+        const { done } = run(p.url);
+        await expect(done).rejects.toThrow("No tests can run here");
+        expect(p.seen.filter((s) => s === "POST /api/projects/p1/validation")).toHaveLength(1);
+    }, 30_000);
+});
 
 describe("waiting for the run", () => {
     it("asks again after a 502 and reports the run's result", async () => {

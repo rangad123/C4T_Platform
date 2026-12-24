@@ -20,6 +20,60 @@ export function pollDelay<T>(pollMs: ((data: T | undefined) => number | null) | 
 }
 
 /**
+ * The fetch-and-poll loop of `useFetch`. Only the newest look counts: a reload made while a poll is still out would otherwise be
+ * overwritten by the older, slower answer, and each such pair would leave a second polling chain running.
+ */
+export function startPolling<T>(path: string, pollMs: () => ((data: T | undefined) => number | null) | undefined, onData: (d: T) => void, onError: (e: Error) => void): { run: () => Promise<void>; stop: () => void } {
+    let cancelled = false;
+    let timer: number | undefined;
+    let looks = 0;
+    // While the sign-in has ended (features/auth/AuthGate.tsx) a poll waits, and goes on once the person is back.
+    let paused = false;
+    let last: T | undefined;
+    let fails = 0;
+    const schedule = () => {
+        const delay = pollDelay(pollMs(), last, fails);
+        if (delay === null || delay === undefined) return;
+        timer = window.setTimeout(() => {
+            if (sessionHasEnded()) paused = true;
+            else void run();
+        }, delay);
+    };
+    const resume = onSessionEndedChange((ended) => {
+        if (!ended && paused) {
+            paused = false;
+            void run();
+        }
+    });
+    const run = async () => {
+        clearTimeout(timer);
+        const mine = ++looks;
+        try {
+            const d = await api<T>(path);
+            if (cancelled || mine !== looks) return;
+            last = d;
+            fails = 0;
+            onData(d);
+            schedule();
+        } catch (e) {
+            if (cancelled || mine !== looks) return;
+            onError(e as Error);
+            // One failed look must not end the polling: it goes on as the last answer said (a run going keeps being followed).
+            fails++;
+            schedule();
+        }
+    };
+    return {
+        run,
+        stop: () => {
+            cancelled = true;
+            clearTimeout(timer);
+            resume();
+        },
+    };
+}
+
+/**
  * Fetch `path` (null = skip). With `pollMs`, fetch again after the returned delay; return null to stop
  * (e.g. once a job has finished). A failed background refresh keeps the data already on screen.
  */
@@ -35,50 +89,11 @@ export function useFetch<T>(path: string | null, pollMs?: (data: T | undefined) 
             return;
         }
         setState({ loading: true });
-        let cancelled = false;
-        let timer: number | undefined;
-
-        // While the sign-in has ended (features/auth/AuthGate.tsx) a poll waits, and goes on once the person is back.
-        let paused = false;
-        let last: T | undefined;
-        let fails = 0;
-        const schedule = () => {
-            const delay = pollDelay(pollRef.current, last, fails);
-            if (delay === null || delay === undefined) return;
-            timer = window.setTimeout(() => {
-                if (sessionHasEnded()) paused = true;
-                else void run();
-            }, delay);
-        };
-        const resume = onSessionEndedChange((ended) => {
-            if (!ended && paused) {
-                paused = false;
-                void run();
-            }
-        });
-        const run = async () => {
-            clearTimeout(timer);
-            try {
-                const d = await api<T>(path);
-                if (cancelled) return;
-                last = d;
-                fails = 0;
-                setState({ data: d, loading: false });
-                schedule();
-            } catch (e) {
-                if (cancelled) return;
-                setState((s) => (s.data !== undefined ? s : { error: e as Error, loading: false }));
-                // One failed look must not end the polling: it goes on as the last answer said (a run going keeps being followed).
-                fails++;
-                schedule();
-            }
-        };
-        runRef.current = run;
-        void run();
+        const poller = startPolling<T>(path, () => pollRef.current, (d) => setState({ data: d, loading: false }), (e) => setState((s) => (s.data !== undefined ? s : { error: e, loading: false })));
+        runRef.current = poller.run;
+        void poller.run();
         return () => {
-            cancelled = true;
-            clearTimeout(timer);
-            resume();
+            poller.stop();
             runRef.current = undefined;
         };
     }, [path]);

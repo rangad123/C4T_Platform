@@ -19,7 +19,8 @@ import { IntegrationSettings, NotionDatabaseId } from "./types.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
 import { assertRunTarget } from "../runners/agent-services.js";
 import { cachedTopIssue } from "../sentry/related.js";
-import { DEFAULT_JOB_OPTIONS, sameAddress } from "../repo.js";
+import { sameAddress } from "../repo.js";
+import { keptApplicationConfig } from "../projects/kept-config.js";
 import { SecretBox } from "../secrets/secrets.js";
 import { sharedOrigin, sharedRowMessage } from "./shared-integrations.js";
 import { EnvironmentChoice, startEnvironmentRun } from "../environments/routes.js";
@@ -318,8 +319,7 @@ export function registerIntegrationRoutes(ctx: RouteCtx): void {
             if (!url) throw new HttpError(400, "This project has no application yet; provide baseUrl");
             await assertRunTarget(id, url);
             if (body.apiBaseUrl) await assertAllowedTarget(body.apiBaseUrl);
-            const apiBaseUrl = body.apiBaseUrl ?? latest?.config?.apiBaseUrl;
-            const kept = { ...DEFAULT_JOB_OPTIONS, ...(apiBaseUrl ? { apiBaseUrl } : {}) };
+            const kept = keptApplicationConfig(latest?.config, body.apiBaseUrl ? { apiBaseUrl: body.apiBaseUrl } : {});
             if (hasCredentials) adoptSignIn(ctx.p, id, url, body.credentials); // a CI run's sign-in is the project's saved one (Settings wins)
             application = { id: repo.createApplication(id, url, kept, hasCredentials ? body.credentials : undefined, runOnly), url };
         } else {

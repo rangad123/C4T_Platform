@@ -242,7 +242,8 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
             issues.push({ kind: "media-overflow", selector: selectorOf(e), name: nameOf(e), severity: r.right > cw + TOL ? "high" : "medium", confidence: "high", detail: `${nameOf(e)} is ${Math.round(r.width)}px wide; its container has ${Math.round(inner)}px and the screen ${cw}px.` });
             continue;
         }
-        if (e instanceof HTMLImageElement && e.complete && e.naturalWidth > 0 && e.naturalHeight > 0) {
+        // A vector image is drawn sharp at any size and keeps its own proportions: its intrinsic size says nothing about blur or stretching.
+        if (e instanceof HTMLImageElement && e.complete && e.naturalWidth > 0 && e.naturalHeight > 0 && !/^data:image\/svg|\.svg(?:[?#]|$)/i.test(e.currentSrc || e.src)) {
             const fit = cs(e).objectFit;
             if (fit === "fill") {
                 const natural = e.naturalWidth / e.naturalHeight;
@@ -360,7 +361,7 @@ export async function inventory(page: Page): Promise<Inventory> {
             ...Array.from(document.querySelectorAll("h1,h2,h3")).filter(vis).map((h) => `heading:${(h.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}`),
             ...Array.from(document.querySelectorAll("input[name]:not([type=hidden]),select[name],textarea[name]")).filter(vis).map((f) => `field:${f.getAttribute("name")}`),
         ].filter((k) => !k.endsWith(":"));
-        const toggle = Array.from(document.querySelectorAll("button,[role=button],a[aria-controls],a[aria-expanded]")).find((b) => vis(b) && (b.hasAttribute("aria-expanded") || b.hasAttribute("aria-controls") || /menu|navigation|\bnav\b/i.test(`${b.getAttribute("aria-label") ?? ""} ${(b as HTMLElement).innerText ?? ""} ${b.className}`)) && !b.closest("form") && b.getAttribute("aria-haspopup") !== "dialog");
+        const toggle = Array.from(document.querySelectorAll("button,[role=button],a[aria-controls],a[aria-expanded]")).find((b) => vis(b) && (b.hasAttribute("aria-expanded") || b.hasAttribute("aria-controls") || /menu|navigation|\bnav\b|burger/i.test(`${b.getAttribute("aria-label") ?? ""} ${(b as HTMLElement).innerText ?? ""} ${b.className}`)) && !b.closest("form") && b.getAttribute("aria-haspopup") !== "dialog");
         // Escaped: React's useId ids (":r1:") are not valid in a bare #id selector.
         const [sel] = [(el: Element) => (el.id ? `#${CSS.escape(el.id)}` : el.getAttribute("aria-label") ? `${el.tagName.toLowerCase()}[aria-label="${CSS.escape(el.getAttribute("aria-label")!)}"]` : null)];
         return { navLinks, keyContent: [...new Set(keyContent)], ...(toggle && sel(toggle) ? { toggle: sel(toggle)! } : toggle ? { toggle: "__first-toggle__" } : {}) };

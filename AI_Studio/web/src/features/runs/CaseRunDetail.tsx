@@ -176,6 +176,8 @@ function ObjectivesFound({ projectId, jobId }: { projectId: string; jobId: strin
                 </h2>
                 {events.loading ? (
                     <ListSkeleton rows={2} />
+                ) : events.failed ? (
+                    <p className="t-secondary">What exploring found could not be read just now. Open this page again in a moment.</p>
                 ) : found.length ? (
                     <ul className="stack-sm">
                         {found.map((e) => (

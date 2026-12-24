@@ -1,7 +1,8 @@
 /** Changing a spec by a healing proposal: only ever the locator of one step, never what the step checks or does. */
-import type { Locator, Step, TestSpec } from "../spec/schema.js";
+import { stableJson, type Locator, type Step, type TestSpec } from "../spec/schema.js";
 
-const norm = (l: Locator) => JSON.stringify([l.by, l.role ?? null, l.value ?? null, l.exact ?? false, l.nth ?? null]);
+// The container, the row filter and the frame are part of what a locator finds: two locators that differ only there are not the same.
+const norm = (l: Locator) => stableJson([l.by, l.role ?? null, l.value ?? null, l.exact ?? false, l.nth ?? null, l.within ?? null, l.filter ?? null, l.frame ?? null]);
 export const sameLocator = (a: Locator, b: Locator): boolean => norm(a) === norm(b);
 
 export type ApplyResult = { ok: true; spec: TestSpec } | { ok: false; reason: string };

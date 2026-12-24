@@ -32,7 +32,7 @@ export interface XlsxSheet {
 }
 
 /** Characters XML 1.0 cannot carry (C0 controls except tab/LF/CR, the two non-characters, lone surrogates) are dropped. */
-function xmlSafe(s: string): string {
+export function xmlSafe(s: string): string {
     return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "");
 }
 const esc = (s: string) => xmlSafe(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);

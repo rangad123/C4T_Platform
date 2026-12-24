@@ -41,8 +41,8 @@ export function secureCookies(req: FastifyRequest): boolean {
     return /^https:/i.test(process.env.PUBLIC_URL ?? "");
 }
 
-function cookie(name: string, value: string, opts: { httpOnly: boolean; maxAgeMs: number; secure: boolean }): string {
-    return [`${name}=${encodeURIComponent(value)}`, "Path=/", `Max-Age=${Math.floor(opts.maxAgeMs / 1000)}`, "SameSite=Lax", opts.httpOnly ? "HttpOnly" : "", opts.secure ? "Secure" : ""].filter(Boolean).join("; ");
+function cookie(name: string, value: string, opts: { httpOnly: boolean; maxAgeMs: number; secure: boolean; path?: string }): string {
+    return [`${name}=${encodeURIComponent(value)}`, `Path=${opts.path ?? "/"}`, `Max-Age=${Math.floor(opts.maxAgeMs / 1000)}`, "SameSite=Lax", opts.httpOnly ? "HttpOnly" : "", opts.secure ? "Secure" : ""].filter(Boolean).join("; ");
 }
 
 export function setSessionCookies(req: FastifyRequest, reply: FastifyReply, token: string, csrf: string): void {
@@ -53,4 +53,17 @@ export function setSessionCookies(req: FastifyRequest, reply: FastifyReply, toke
 export function clearSessionCookies(req: FastifyRequest, reply: FastifyReply): void {
     const secure = secureCookies(req);
     reply.header("set-cookie", [cookie(SESSION_COOKIE, "", { httpOnly: true, maxAgeMs: 0, secure }), cookie(CSRF_COOKIE, "", { httpOnly: false, maxAgeMs: 0, secure })]);
+}
+
+/**
+ * Single sign-on: the browser that started a sign-in holds its `state` here until the provider sends it back, so a callback link
+ * made by someone else (their own code, their own state) cannot sign this browser into their account. Only sent to the sso routes.
+ */
+export const SSO_STATE_COOKIE = "aitp_sso";
+const SSO_STATE_PATH = "/api/auth/sso";
+export function setSsoStateCookie(req: FastifyRequest, reply: FastifyReply, state: string): void {
+    reply.header("set-cookie", cookie(SSO_STATE_COOKIE, state, { httpOnly: true, maxAgeMs: 10 * 60_000, secure: secureCookies(req), path: SSO_STATE_PATH }));
+}
+export function clearSsoStateCookie(req: FastifyRequest, reply: FastifyReply): void {
+    reply.header("set-cookie", cookie(SSO_STATE_COOKIE, "", { httpOnly: true, maxAgeMs: 0, secure: secureCookies(req), path: SSO_STATE_PATH }));
 }
