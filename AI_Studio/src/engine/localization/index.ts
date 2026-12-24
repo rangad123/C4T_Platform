@@ -120,6 +120,8 @@ export async function localizationConfig(url: string, paths: readonly string[], 
         url: u.href,
         scope: [...new Set([hostOf(url), ...(api ? [hostOf(api)] : [])])],
         allowPrivate: [...new Set([...(await allowPrivateFor(url)), ...(api ? await allowPrivateFor(api) : [])])],
+        // Fonts, scripts and translation files may come from any public host (a CDN); pages and frames stay on the scope (owner, L1).
+        resourceHosts: "any-public",
         locales: s.locales,
         baselineLocale: s.baselineLocale,
         localeStrategy: s.localeStrategy === "query" ? { kind: "query", param: "lang" } : s.localeStrategy === "cookie" ? { kind: "cookie", name: "lang" } : { kind: "path" },

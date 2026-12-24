@@ -16,6 +16,10 @@ export interface EgressProxyOptions {
   allowedPorts?: number[];
   /** Required hostname scope (see parseScope): exact hosts/IPs, or "*.example.com" for strict subdomains. Checked before DNS. */
   scope: string[];
+  /** Hosts requests may go to. 'scope' (default): only `scope`. 'any-public' (E9, AI Studio decision L1): any host whose every
+   *  address is public unicast on an allowed port; allowPrivate still holds only for names in `scope`. Out-of-scope names then reach the resolver.
+   *  The proxy cannot tell a page from a file, so launchSecureBrowser keeps document navigations on `scope`. */
+  resourceHosts?: 'scope' | 'any-public';
   /** DNS resolver; default dns.promises.lookup(host, { all: true }). Injectable for tests. */
   lookup?: LookupFn;
   /** Max simultaneous client connections to the proxy. Default 64. */
@@ -113,6 +117,9 @@ const HOP_BY_HOP = ['connection', 'proxy-connection', 'keep-alive', 'proxy-autho
 export async function startEgressProxy(opts: EgressProxyOptions): Promise<EgressProxy> {
   // Every option is read once into a private copy: later getters or mutation of the caller's arrays change nothing.
   const scope = parseScope(opts?.scope); // fail closed: no valid scope, no proxy
+  const resourceHosts = opts.resourceHosts ?? 'scope';
+  if (resourceHosts !== 'scope' && resourceHosts !== 'any-public') throw new Error(`resourceHosts must be "scope" or "any-public", got ${JSON.stringify(resourceHosts)}`);
+  const anyPublic = resourceHosts === 'any-public';
   const allowPrivate = new Set((opts.allowPrivate ?? []).map(parseAllowPrivate));
   const allowedPorts = new Set(opts.allowedPorts ?? [80, 443]);
   const lookup: LookupFn = opts.lookup ?? ((h) => dns.promises.lookup(h, { all: true }));
@@ -164,7 +171,7 @@ export async function startEgressProxy(opts: EgressProxyOptions): Promise<Egress
       (socket && conns.get(socket))?.vetted.push(`${method} ${host}:${port} ${allowed ? 'allowed' : 'denied'} ${reason}`);
       return allowed ? ip : undefined;
     };
-    // Budgets and scope are checked before any DNS lookup, so out-of-scope names never reach the resolver.
+    // Budgets and scope are checked before any DNS lookup, so out-of-scope names never reach the resolver (unless 'any-public').
     if (++stats.requests > maxRequests) return record(false, `request limit (${maxRequests}) exceeded`);
     if (stats.bytes > maxTotalBytes) return record(false, `scan byte limit (${maxTotalBytes}) exceeded`);
     const now = performance.now();
@@ -172,7 +179,7 @@ export async function startEgressProxy(opts: EgressProxyOptions): Promise<Egress
     refilled = now;
     if (tokens < 1) return record(false, `rate limit (${rate}/s) exceeded`);
     tokens--;
-    if (!scope.allows(rawHost)) return record(false, 'out-of-scope');
+    if (!anyPublic && !scope.allows(rawHost)) return record(false, 'out-of-scope');
     let addresses: string[];
     try {
       addresses = ipaddr.isValid(host) ? [host] : (await lookup(host)).map((a) => a.address);
@@ -183,7 +190,9 @@ export async function startEgressProxy(opts: EgressProxyOptions): Promise<Egress
     let viaAllowlist = false;
     for (const addr of addresses) {
       if (!ipaddr.isValid(addr)) return record(false, 'invalid address', addr);
-      if (allowPrivate.has(ipPortKey(addr, port))) { viaAllowlist = true; continue; }
+      // allowPrivate holds only for in-scope names: with 'any-public', another name resolving to the same private ip:port
+      // (an internal site behind the runner's gateway) must not pass. In 'scope' mode the check above already guarantees it.
+      if (allowPrivate.has(ipPortKey(addr, port)) && scope.allows(rawHost)) { viaAllowlist = true; continue; }
       if (!isPublicUnicast(addr)) return record(false, `non-public address (${ipaddr.process(addr).range()})`, addr);
       if (!allowedPorts.has(port)) return record(false, `port ${port} not allowed`, addr);
     }

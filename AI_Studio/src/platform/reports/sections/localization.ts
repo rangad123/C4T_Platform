@@ -14,12 +14,20 @@ import { cited, counted, ids, listed } from "./util.js";
 const SEVERITY: Record<L10nFindingRow["severity"], Severity> = { critical: "critical", major: "high", minor: "medium", info: "low" };
 const WORDS: Record<L10nFindingRow["severity"], string> = { critical: "Critical", major: "Major", minor: "Minor", info: "Info" };
 
+/**
+ * The engine's line for a review candidate (vendor/l10n-engine/packages/report/src/verdict.ts REVIEW_CONFIDENCE, not imported: that file
+ * loads the engine's core): a finding it is less than this sure of never fails its build, so the report lists it as one to consider.
+ */
+const REVIEW_CONFIDENCE = 0.5;
+const isProblem = (f: L10nFindingRow) => f.confidence >= REVIEW_CONFIDENCE;
+const pagesOf = (f: L10nFindingRow) => f.where.map((w) => w.page).filter((x): x is string => Boolean(x));
+
 /** The engine's own words for a check (its catalogue: title and how to fix), by detector id without its version; undefined when it has none. */
 const checkInfo = (detector: string) => (Object.hasOwn(DETECTORS, detector.split("@")[0]!) ? DETECTORS[detector.split("@")[0]!] : undefined);
 
 /** The pictures kept for a finding; with none, the run's own record is what it rests on. */
 function refsOf(f: L10nFindingRow, ev: EvidenceIndex): string[] {
-    const shots = ids(f.shots.map((s) => ev.artifact(s, `Screenshot of ${f.page ?? "the page"} in ${f.locale}`)));
+    const shots = ids(f.shots.map((s) => ev.artifact(s, `Screenshot of ${f.where.length > 1 ? "one of its pages" : (f.page ?? "the page")} in ${f.locale}`)));
     return shots.length ? shots : ids(ev.run(f.jobId, `The run whose checks found “${f.title}”`));
 }
 
@@ -57,7 +65,7 @@ function findingsSection(o: LocalizationOutcome, ev: EvidenceIndex): ReportSecti
         id: "l10n-findings",
         kind: "findings",
         title: "Findings to review",
-        claims: cited("fact", `${counted(o.findings.length, "finding")} to review on ${counted(new Set(o.findings.map((f) => f.route)).size, "page")}, in ${listed([...new Set(o.findings.map((f) => f.locale))])}. They are for a person to judge; none of them fails the run.`, all),
+        claims: cited("fact", `${counted(o.findings.length, "finding")} to review on ${counted(new Set(o.findings.flatMap((f) => f.where.map((w) => w.route))).size, "page")}, in ${listed([...new Set(o.findings.map((f) => f.locale))])}. They are for a person to judge; none of them fails the run.`, all),
         findings: o.findings.map((f) => f.id),
         table: {
             columns: [
@@ -70,7 +78,7 @@ function findingsSection(o: LocalizationOutcome, ev: EvidenceIndex): ReportSecti
                 { key: "pictures", label: "Pictures", align: "right" },
             ],
             rows: o.findings.map((f) => ({
-                cells: { title: f.title, page: f.page ?? "—", locale: f.locale, element: f.element ?? "—", severity: WORDS[f.severity], confidence: f.confidenceLabel, pictures: f.shots.length },
+                cells: { title: f.title, page: listed(pagesOf(f), 3) || "—", locale: f.locale, element: f.element ?? "—", severity: WORDS[f.severity], confidence: f.confidenceLabel, pictures: f.shots.length },
                 evidence: refsOf(f, ev),
                 tone: "warn" as const,
             })),
@@ -92,8 +100,10 @@ function findingOf(f: L10nFindingRow, ev: EvidenceIndex): ReportFinding {
         verified: false,
         ruleBased: true,
         stateLabel: "To review",
-        affected: [f.page, f.locale, f.element].filter((x): x is string => Boolean(x)),
+        ...(isProblem(f) ? {} : { toConsider: true }),
+        affected: [...pagesOf(f), f.locale, f.element].filter((x): x is string => Boolean(x)),
         claims: [
+            ...(f.where.length > 1 ? cited("fact", `Seen on ${counted(f.where.length, "page")}: ${listed(pagesOf(f), 10)}.`, refs) : []),
             ...cited("fact", `Expected: ${f.expected.replace(/\.*$/, "")}.`, refs),
             ...cited("observation", `Actual: ${f.actual.replace(/\.*$/, "")}.`, refs),
             ...f.evidence.slice(0, 5).flatMap((e) => cited("observation", `${e.summary.replace(/\.*$/, "")}.`, refs)),
@@ -127,7 +137,8 @@ export const localizationSections: AgentSectionBuilder<LocalizationOutcome> = {
     }),
     verdict: (o) => {
         if (!o.runs) return "not-run";
-        if (o.findings.length) return "problems-found";
+        // A finding the checks are less than half sure of is one to consider, not a problem (compose.ts verdictOf reads the same).
+        if (o.findings.some(isProblem)) return "problems-found";
         if (!o.pages.length) return o.notes.length ? "not-run" : "incomplete";
         return o.notes.length ? "incomplete" : "no-problems-found";
     },

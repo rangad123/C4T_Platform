@@ -28,6 +28,8 @@ interface Finding {
     confidence: number;
     confidenceLabel: "high" | "medium" | "low";
     page: string | null;
+    /** Every page the same problem was seen on, its own page first. */
+    where: Array<{ page: string | null; route: string | null }>;
     locale: string;
     element: string | null;
     expected: string;
@@ -72,6 +74,13 @@ function Shot({ id, alt }: { id: string; alt: string }) {
     );
 }
 
+/** The first 10 pages of a problem seen on several, then how many more (as the report's `listed`). */
+const PAGES_SHOWN = 10;
+const pagesLine = (f: Finding) => {
+    const pages = f.where.map((w) => w.page ?? "No page named");
+    return pages.slice(0, PAGES_SHOWN).join(", ") + (pages.length > PAGES_SHOWN ? ` and ${pages.length - PAGES_SHOWN} more` : "");
+};
+
 /** One finding to review: page, language, element, what was expected and what was seen, the evidence and its pictures. */
 function FindingItem({ f }: { f: Finding }) {
     return (
@@ -82,9 +91,9 @@ function FindingItem({ f }: { f: Finding }) {
                 <span className="t-meta">{cap(f.confidenceLabel)} confidence</span>
             </div>
             <dl className="ws-inputs">
-                <dt>Page</dt>
+                <dt>{f.where.length > 1 ? `Pages (${f.where.length})` : "Page"}</dt>
                 <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                    {f.page ?? "No page named"}
+                    {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
                 </dd>
                 <dt>Language</dt>
                 <dd>{f.locale}</dd>
@@ -122,7 +131,7 @@ function FindingItem({ f }: { f: Finding }) {
             {f.shots.length > 0 && (
                 <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
                     {f.shots.map((s) => (
-                        <Shot key={s} id={s} alt={`${f.page ?? "The page"} in ${f.locale}`} />
+                        <Shot key={s} id={s} alt={`${f.where.length > 1 ? "One of its pages" : (f.page ?? "The page")} in ${f.locale}`} />
                     ))}
                 </div>
             )}
@@ -174,12 +183,14 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
             </div>
         );
     const present = [...new Set(o.pages.flatMap((p) => Object.values(p.cells).map((c) => c.status)))];
+    // The languages some page was really checked in, as the card and the report count them (agent-outcomes/localization.ts checkedLocales).
+    const checkedIn = o.locales.filter((l) => o.pages.some((p) => p.cells[l]));
     return (
         <div className="stack" data-testid="l10n-outcome">
             {progress}
             {notes}
             <p className="t-secondary" style={{ margin: 0 }} data-testid="l10n-tested">
-                Checked: {o.pages.length === 1 ? "1 page" : `${o.pages.length} pages`} in {o.locales.length === 1 ? "1 language" : `${o.locales.length} languages`} ({o.locales.join(", ")}).
+                Checked: {o.pages.length === 1 ? "1 page" : `${o.pages.length} pages`} in {checkedIn.length === 1 ? "1 language" : `${checkedIn.length} languages`} ({checkedIn.join(", ")}).
                 {o.baselineLocale ? ` ${o.baselineLocale} is the source language the others are compared with.` : ""} Everything listed is for a person to review; none of it is a failed test.
             </p>
             <section className="card card-pad stack-sm" aria-labelledby="l10n-findings" data-testid="l10n-findings">
@@ -198,7 +209,8 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                     </ul>
                 )}
             </section>
-            <section className="card card-pad stack-sm" aria-labelledby="l10n-grid" data-testid="l10n-grid">
+            {/* Unnamed: the scroll area below carries the heading's name, and two regions may not share one. */}
+            <section className="card card-pad stack-sm" data-testid="l10n-grid">
                 <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
                     <h3 className="t-card" id="l10n-grid" style={{ margin: 0 }}>
                         Pages in each language

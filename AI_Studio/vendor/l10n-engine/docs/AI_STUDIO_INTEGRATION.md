@@ -4,6 +4,7 @@ Status:
 - **Engine side done (prompt 76).** `runScan()` is in place, cancellation and progress work, and scans are safe to run at once. Playwright is aligned to AI Studio's 1.65.0.
 - **AI Studio side not started.** AI Studio (c4t-platform, `AI_Studio/`, HEAD `97935f62`) was inspected read-only, with the user's permission. Changing that repository needs a new explicit decision (CLAUDE.md: "Never touch any Crowd4Test repository").
 - **Licence: not required** (the owner's decision, prompt 77). The kit still carries the third-party notices ([LICENSING_RECOMMENDATION.md](LICENSING_RECOMMENDATION.md) §1, gap G2).
+- **E9 `resourceHosts` (2026-12-24, tag `aistudio-v2`).** AI Studio decision L1: files may load from any public host, pages stay on `scope` (§3.11).
 - **Integration prompt** for Claude Code inside AI Studio: [AI_STUDIO_CLAUDE_PROMPT.md](AI_STUDIO_CLAUDE_PROMPT.md).
 
 Evidence:
@@ -186,6 +187,28 @@ export async function runLocalizationChecks(job: { url: string; locales: string[
 }
 ```
 
+### 3.11 `config.resourceHosts` (E9)
+
+| Value | Requests the egress proxy allows | Pages |
+|---|---|---|
+| `"scope"` (default; also when the key is absent) | Hosts in `scope` only, checked before DNS. Unchanged from `aistudio-v1`. | `scope` (and the start origin for main frames) |
+| `"any-public"` | Any host whose **every** resolved address is public unicast, on ports 80/443. An exact `allowPrivate` `ip:port` still counts only for names in `scope`. Request, byte and rate budgets are unchanged. | Main frames as before; sub-frame (iframe) documents are now checked against `scope` by the context route, because the proxy no longer does. `goto()`, `action()` and exploration's link scope stay on `scope`. |
+
+Use it when a site loads fonts, scripts, styles, images or translation files from CDNs that are not in `scope`. The resolved config
+(`report.scan.config`) carries `resourceHosts` only when it is `"any-public"`.
+
+Security notes (also in SECURITY_REVIEW.md §16):
+- **Names outside `scope` now reach the resolver.** With `"scope"`, out-of-scope names never reach DNS; with `"any-public"`, every name a
+  page asks for is resolved (by the proxy, never by the browser), then refused unless every address is public. A page can therefore
+  signal through DNS lookups, and fetch from (or send GET data to) any public host, as it could from a normal browser.
+- **Redirect hops are not seen by the route.** An in-scope frame URL that 302s to a public host loads that document. The checks do not
+  enter cross-origin frames, and a main frame that ends outside `scope` is refused by `goto()` / `action()` (`NavigationBlockedError`),
+  but that one document request is made.
+- The private-address guard is the same: loopback, private, link-local (metadata) and other non-public addresses are refused unless
+  they are an exact `allowPrivate` entry **reached by a name in `scope`**; DNS is resolved once and the vetted IP is connected to.
+  (`aistudio-v3`: in `aistudio-v2`, `allowPrivate` held for any name, so an out-of-scope name such as `admin.corp` resolving to the
+  target's private `ip:port` on a runner's network was allowed.)
+
 ## 4. Readiness of the engine as a reusable capability
 
 | Item | State | Evidence |
@@ -217,6 +240,7 @@ export async function runLocalizationChecks(job: { url: string; locales: string[
 | E6 | LICENSE, `license` fields, NOTICE | **Not required** (owner, prompt 77) |
 | E7 (phase 2) | Accept an injected completion client for the AI review (today: `llm` config and `ledger` only) | Not started (phase 2) |
 | E8 | Remove the process-global origin state | **Done** (per-scan identity; the old setters remain for the scripts) |
+| E9 | `resourceHosts: "any-public"`: files from any public host, pages on `scope` (AI Studio decision L1; called "E4" in AI Studio's notes) | **Done** (2026-12-24, tag `aistudio-v2`; `allowPrivate` limited to `scope` names in `aistudio-v3`) |
 
 ### AI Studio (needs explicit permission first; nothing here was changed)
 

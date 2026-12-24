@@ -15,6 +15,8 @@ export interface ExploreConfig {
 /** A validated config with every default filled in. */
 export interface ScanConfig {
   url: string; scope: string[]; allowPrivate: string[]; application: string; locales: string[]; baselineLocale: string;
+  /** E9: files may load from any public host (pages stay on scope); unset = 'scope'. */
+  resourceHosts?: 'any-public';
   localeFallbacks?: Record<string, string[]>; localeStrategy: LocaleStrategy; pages: string[]; viewports: { width: number; height: number }[]; checks?: string[];
   /** Phase 4 Milestone E checks across locales, pages or files (default all). */
   scanChecks: string[];
@@ -118,6 +120,7 @@ export function resolveConfig(raw: unknown, overrides: { url?: string } = {}): S
   } as ExploreConfig;
   return {
     url: start!.href, scope: c.scope, allowPrivate: c.allowPrivate ?? [], application: c.application ?? start!.hostname, locales, baselineLocale,
+    ...(c.resourceHosts === 'any-public' && { resourceHosts: 'any-public' as const }),
     ...(c.localeFallbacks && { localeFallbacks: c.localeFallbacks }), localeStrategy: strategy, pages: c.pages ?? ['/'], viewports: c.viewports ?? [{ width: 1280, height: 900 }],
     ...(c.checks && { checks: c.checks }), scanChecks: c.scanChecks ?? [...SCAN_CHECKS],
     ...(c.resources && { resources: { reference: false, ...c.resources } }),

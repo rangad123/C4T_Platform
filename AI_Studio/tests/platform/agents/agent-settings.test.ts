@@ -68,11 +68,13 @@ describe("an agent's own settings: only the options its run uses", () => {
         const pid = await project("Keys", ["test-generation", "responsive-ui", "ux", "performance", "security"]);
         const keys = async (a: string) => (await call("GET", settingsUrl(pid, a))).body.keys;
         expect(await keys("test-generation")).toEqual(["level", "model"]);
-        expect(await keys("responsive-ui")).toEqual(["level", "model", "variants"]);
+        // A rule-based agent's web run asks the AI nothing (owner decision L2, 2026-12-24): no AI model to choose.
+        expect(await keys("responsive-ui")).toEqual(["level", "variants"]);
+        // The UX agent's screen review uses the AI.
         expect(await keys("ux")).toEqual(["level", "model", "visionChecks"]);
         // The load check sends real load: a choice per run, never a saved default.
-        expect(await keys("performance")).toEqual(["level", "model"]);
-        expect(await keys("security")).toEqual(["level", "model"]);
+        expect(await keys("performance")).toEqual(["level"]);
+        expect(await keys("security")).toEqual(["level"]);
         expect((await call("GET", settingsUrl(pid, "test-generation"))).body.settings).toEqual({});
     });
 
@@ -86,8 +88,9 @@ describe("an agent's own settings: only the options its run uses", () => {
         expect(await call("PUT", settingsUrl(pid, "test-generation"), { variants: ["phone-375"] })).toMatchObject({ status: 400, body: { error: 'The Test Case Generation Agent has no setting "variants".' } });
         expect((await call("PUT", settingsUrl(pid, "responsive-ui"), { level: "huge" })).status).toBe(400);
         expect((await call("PUT", settingsUrl(pid, "responsive-ui"), { variants: ["desktop-4k"] })).status).toBe(400);
-        // The access key's person has no AI keys: no model is theirs to choose.
-        expect(await call("PUT", settingsUrl(pid, "responsive-ui"), { model: { provider: "openai", model: "gpt-x" } })).toMatchObject({ status: 403, body: { error: PROJECT_MODEL_NOT_YOURS } });
+        // The access key's person has no AI keys: no model is theirs to choose. A rule-based web agent has no model setting at all.
+        expect(await call("PUT", settingsUrl(pid, "test-generation"), { model: { provider: "openai", model: "gpt-x" } })).toMatchObject({ status: 403, body: { error: PROJECT_MODEL_NOT_YOURS } });
+        expect(await call("PUT", settingsUrl(pid, "responsive-ui"), { model: { provider: "openai", model: "gpt-x" } })).toMatchObject({ status: 400, body: { error: 'The Responsive UI Testing Agent has no setting "model".' } });
         expect((await call("GET", settingsUrl(pid, "responsive-ui"))).body.settings).toEqual({ level: "deep", variants: ["phone-375"] });
         // Not one of this project's agents, or not an agent at all.
         expect((await call("GET", settingsUrl(pid, "ux"))).status).toBe(404);

@@ -42,6 +42,7 @@ import type { Row } from "../db/db.js";
 import { TERMINAL_STATES, type JobRow } from "../repo.js";
 import { isSizeVariant, VARIANTS } from "../../engine/validation/variants.js";
 import { RequirementStore } from "../cases/requirement-store.js";
+import { projectSetupOf } from "../projects/setup.js";
 import { agentById, agentSettingKeys, parseAgentSettings, type AgentId } from "./agents.js";
 import { aiOwnerOfActor, modelChoicesOf, PROJECT_MODEL_NOT_YOURS } from "../ai/config.js";
 import { actorOf, assertHoldsHere } from "../auth/access.js";
@@ -208,7 +209,9 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         return new Map([...reuseEventsByJob(repo.db, { jobIds }, REUSE_LINE_KINDS)].map(([id, es]) => [id, reuseLineOf(es)]));
     }
 
-    const settingsAnswer = async (id: string, agentId: AgentId) => ({ keys: agentSettingKeys(agentId), settings: await store.settingsOf(id, agentId) });
+    // The keys for this project's platforms (no AI model for a rule-based agent that explores no phone app here), and the saved values
+    // of those (settingsOf filters by the same platforms).
+    const settingsAnswer = async (id: string, agentId: AgentId) => ({ keys: agentSettingKeys(agentId, projectSetupOf(ctx.project(id)).platforms), settings: await store.settingsOf(id, agentId) });
 
     app.get("/api/projects/:id/workspace/:agentId/settings", async (req) => {
         const { id, agentId } = req.params as { id: string; agentId: string };
@@ -219,7 +222,7 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
     app.put("/api/projects/:id/workspace/:agentId/settings", async (req) => {
         const { id, agentId } = req.params as { id: string; agentId: string };
         const { agent } = await agentOf(id, agentId);
-        const settings = parseAgentSettings(agent.id, req.body);
+        const settings = parseAgentSettings(agent.id, req.body, projectSetupOf(ctx.project(id)).platforms);
         const before = (await store.settingsOf(id, agent.id)).model;
         const changed = settings.model && (settings.model.provider !== before?.provider || settings.model.model !== before?.model);
         if (changed && !(await modelChoicesOf({ sql: p.sql, config: p.config }, aiOwnerOfActor(currentActor()))).some((c) => c.provider === settings.model!.provider && c.model === settings.model!.model)) throw new HttpError(403, PROJECT_MODEL_NOT_YOURS);

@@ -196,9 +196,10 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
     const exploreCfg = cfg.explore;
     const coverage: Record<string, unknown> = { pages: 0, dataChangingAllowed: cfg.dataChangingAllowed, explore: exploreCfg ? 'on' : 'off' };
     // Navigation stays on the start URL's origin (as in the benchmark runners); `scope` still governs every request.
+    // E9: with resourceHosts "any-public", `scope` governs pages and frames, and files may come from any public host.
     const launch = async (maxPages: number, maxActions = 1000, engine: 'chromium' | 'firefox' | 'webkit' = 'chromium') => {
       input.signal?.throwIfAborted(); // no new browser after an abort
-      const sb = await launchSecureBrowser({ engine, scope: cfg.scope, allowPrivate: cfg.allowPrivate, allowedOrigins: [origin], maxPages, maxActions, deadlineMs: 15 * 60_000,
+      const sb = await launchSecureBrowser({ engine, scope: cfg.scope, ...(cfg.resourceHosts && { resourceHosts: cfg.resourceHosts }), allowPrivate: cfg.allowPrivate, allowedOrigins: [origin], maxPages, maxActions, deadlineMs: 15 * 60_000,
         blockRedirect: cfg.dataChangingAllowed ? undefined : isDestructiveUrl, ...(input.signal && { signal: input.signal }) }); // T21: proxy refuses plain-HTTP redirects to destructive URLs
       // T30: every context of this browser (static pages, exploration, both replays) starts signed in.
       if (storageState) { const open = sb.newContext; sb.newContext = (c = {}) => open({ storageState: storageState as any, ...c }); }

@@ -7,10 +7,12 @@
  *             /en/about are one row. A cell is "checked" (the checks ran there and found nothing) or "to-review" (it has findings). The
  *             newest run that checked a page in a locale decides that cell, so a problem an older run found and a newer run did not see
  *             again is not shown.
- *   findings  one row per fingerprint (the newest run's), each with severity, confidence, page, locale, element and the pictures kept.
- *             Findings are things to review. They never fail anything: no result here is a pass or a fail of the application. The
+ *   findings  one row per problem: the findings of one check on one element with the same words in one locale are one row with every
+ *             page it was seen on (`where`), so a missing lang attribute on 12 pages is one row, not 12. Each finding is the newest run's
+ *             of its fingerprint. A row has severity, confidence, locale, element and the pictures kept. Findings are things to review. They never fail anything: no result here is a pass or a fail of the application. The
  *             engine's own records that a check could not run or could not reach part of a page are notes, not findings.
- *   notes     a run that saved no readable report, the problems a scan reported (scan.errors), and content it could not check.
+ *   notes     the latest run's only (the newest one that ended or saved a report): it saved no readable report, the problems its scan
+ *             reported (scan.errors), and content it could not check. An older run's note says nothing about what is shown now.
  *
  * Every piece of text that came from a page or from the engine goes through the shared redaction before it is kept.
  */
@@ -30,7 +32,7 @@ export type L10nSeverity = "critical" | "major" | "minor" | "info";
 export type CellStatus = "checked" | "to-review";
 
 export interface L10nFindingRow {
-    /** The engine's fingerprint: one row per fingerprint. */
+    /** The fingerprint of the row's first finding (its most severe, then most sure, page). */
     id: string;
     jobId: string;
     /** The one-sentence description the engine wrote. */
@@ -45,6 +47,8 @@ export interface L10nFindingRow {
     page: string | null;
     /** The grid row it belongs to: `page` without the locale's own part of the address. */
     route: string | null;
+    /** Every page the problem was seen on, the row's own `page` first: the address opened and its grid row. */
+    where: Array<{ page: string | null; route: string | null }>;
     locale: string;
     element: string | null;
     expected: string;
@@ -195,6 +199,11 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
     const rows = new Map<string, GridRow>();
     const findings = new Map<string, L10nFindingRow>();
     const notes: Array<{ jobId: string; text: string }> = [];
+    // The latest run: the newest that ended or saved a report. Only its notes are kept (one still going and saving nothing has none yet).
+    let latest: string | undefined;
+    const note = (jobId: string, text: string) => {
+        if (jobId === latest) notes.push({ jobId, text });
+    };
     const decided = new Set<string>();
     const locales: string[] = [];
     let baselineLocale: string | null = null;
@@ -210,12 +219,13 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
     // Newest run first: it decides each page × locale it checked.
     for (const job of jobs) {
         const rep = await reportOf(p, job.id);
+        if (latest === undefined && (rep !== undefined || TERMINAL_STATES.includes(job.status))) latest = job.id;
         if (rep === undefined) {
-            if (TERMINAL_STATES.includes(job.status)) notes.push({ jobId: job.id, text: "This run saved no localization report, so nothing from it is shown." });
+            if (TERMINAL_STATES.includes(job.status)) note(job.id, "This run saved no localization report, so nothing from it is shown.");
             continue;
         }
         if (rep === null) {
-            notes.push({ jobId: job.id, text: "This run's localization report could not be read, so nothing from it is shown." });
+            note(job.id, "This run's localization report could not be read, so nothing from it is shown.");
             continue;
         }
         const config = rep.scan.config ?? {};
@@ -226,7 +236,7 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
         // Every problem the scan reported, whatever its exit code: the adapter adds one (findings left out of a report too large) to a
         // report that otherwise completed.
         const errors = (rep.scan.errors ?? []).map((e) => redactText(e, 300).replace(/[.\s]+$/, ""));
-        if (rep.verdict.exitCode === 2 || errors.length) notes.push({ jobId: job.id, text: `The scan could not check everything it was asked to.${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}` });
+        if (rep.verdict.exitCode === 2 || errors.length) note(job.id, `The scan could not check everything it was asked to.${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}`);
 
         const now = new Set<string>();
         for (const s of new Set(rep.checkedScopes)) {
@@ -270,6 +280,7 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
                 confidenceLabel: confidenceWord(f.confidence),
                 page: pageName(f.page),
                 route: page === "(no page)" ? null : page,
+                where: [],
                 locale: f.locale,
                 element: f.element ?? null,
                 expected: f.expected,
@@ -283,7 +294,7 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
             cell.status = "to-review";
             cell.findings++;
         }
-        if (gaps.size) notes.push({ jobId: job.id, text: `Some content was not checked: ${fewOf([...gaps])}.` });
+        if (gaps.size) note(job.id, `Some content was not checked: ${fewOf([...gaps])}.`);
         for (const k of now) decided.add(k);
     }
 
@@ -295,9 +306,29 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
         locales: ordered,
         baselineLocale,
         pages: [...rows.values()].sort((a, b) => a.page.localeCompare(b.page)),
-        findings: [...findings.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.confidence - a.confidence || a.id.localeCompare(b.id)),
+        findings: grouped([...findings.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.confidence - a.confidence || a.id.localeCompare(b.id))),
         notes,
     };
+}
+
+/**
+ * The same problem on several pages as one row: one check (its version left out), on one element, with the same words, in one locale.
+ * The first finding (in the order given: most severe, then most sure) is the row; the others add their page and pictures.
+ */
+function grouped(sorted: readonly L10nFindingRow[]): L10nFindingRow[] {
+    const by = new Map<string, L10nFindingRow>();
+    for (const f of sorted) {
+        const k = JSON.stringify([f.detector.split("@")[0], f.category, f.locale, f.element, f.title]);
+        const row = by.get(k);
+        if (!row) {
+            by.set(k, { ...f, where: [{ page: f.page, route: f.route }], shots: [...f.shots] });
+            continue;
+        }
+        if (!row.where.some((w) => w.page === f.page)) row.where.push({ page: f.page, route: f.route });
+        for (const s of f.shots) if (!row.shots.includes(s)) row.shots.push(s);
+        row.missingShots += f.missingShots;
+    }
+    return [...by.values()];
 }
 
 export const outcome: AgentOutcomeModule<LocalizationOutcome> = {

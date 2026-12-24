@@ -209,6 +209,7 @@ export default defineConfig({
             "tests/platform/runner-install/runner-kit-l10n-unit.test.ts",
             "tests/platform/agents/localization-agent-unit.test.ts",
             "tests/platform/agents/l10n-web-routes-unit.test.ts",
+            "tests/platform/agents/l10n2-web-unit.test.ts",
             "tests/web/l10n-web-unit.test.tsx",
             "tests/platform/runner/runner-refused-unit.test.ts",
             "tests/platform/runner-install/runner-browsers-unit.test.ts",
