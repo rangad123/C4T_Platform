@@ -131,6 +131,11 @@ export function CreateProjectPage() {
                     <label htmlFor="project-description">Description (optional)</label>
                     <input id="project-description" className="input" maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} />
                 </div>
+                {side === "admin" && orgs.error && !orgs.data && (
+                    <Callout tone="danger" title="The organisations could not be read" actions={<Button size="sm" onClick={() => void orgs.reload()}>Try again</Button>}>
+                        A project created now would belong to no organisation. Try again to choose one.
+                    </Callout>
+                )}
                 {side === "admin" && orgList.length > 0 && (
                     <div className="field">
                         <label htmlFor="project-org">Organisation</label>
@@ -192,7 +197,7 @@ export function CreateProjectPage() {
                     </Callout>
                 )}
                 <div className="row" style={{ gap: 12 }}>
-                    <Button type="submit" variant="primary" icon={FolderPlus} loading={busy} disabled={busy || Boolean(created)}>
+                    <Button type="submit" variant="primary" icon={FolderPlus} loading={busy} disabled={busy || Boolean(created) || (side === "admin" && !orgs.data)}>
                         Create project
                     </Button>
                     <a href={routes.home}>Cancel</a>

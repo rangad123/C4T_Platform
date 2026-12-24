@@ -25,7 +25,7 @@ export function normalizeApiPath(pathname: string): string {
  */
 const SECRET_NAME = /pass(word)?|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|cookie|^(auth|sig|otp|pin|code)$/i;
 
-const REDACTED = "[redacted]";
+export const REDACTED = "[redacted]";
 /** How far into a JSON body the redaction and the shape description go, and how many array items a sample keeps. */
 const MAX_SAMPLE_DEPTH = 4;
 const MAX_SAMPLE_ITEMS = 3;
@@ -96,7 +96,8 @@ export function isFrameworkPageRequest(url: string): boolean {
 
 /**
  * Is this a call to an API? Every fetch() is (apart from a framework loading its own pages); an XHR only when its address
- * looks like one (/api/, /graphql, .json, ?format=). Images, scripts, documents and the like never are.
+ * looks like one (/api/, /graphql, .json, ?format=), or (NetworkInterceptor.record) when it answers JSON. Images, scripts, documents and
+ * the like never are.
  */
 export function isApiRequest(url: string, resourceType: string): boolean {
     if ((resourceType !== "fetch" && resourceType !== "xhr") || isFrameworkPageRequest(url)) return false;
@@ -130,6 +131,8 @@ export function pageKey(url: string): string {
 /** Watches one page's traffic. `setCurrentPage` tells it which page the next calls belong to. */
 export class NetworkInterceptor {
     private readonly endpoints = new Map<string, ApiEndpointModel>();
+    /** Endpoints answered with a success (below 400) at least once: their example and shapes come from a success from then on. */
+    private readonly answered = new Set<string>();
     private readonly otherHosts = new Set<string>();
     private readonly authSchemes = new Set<string>();
     /** WebSocket addresses (no query string: it can carry a token) and the pages that opened them. */
@@ -215,11 +218,14 @@ export class NetworkInterceptor {
 
     private async record(res: Response): Promise<void> {
         const req = res.request();
-        if (!isApiRequest(res.url(), req.resourceType())) return;
+        // application/json, and its +json kinds (JSON:API's vnd.api+json, problem+json).
+        const json = /^application\/(?:[\w.-]+\+)?json\b/i.test(res.headers()["content-type"] ?? "");
+        // An XHR that answers JSON is an API call wherever it lives (axios sends XHRs: /v1/orders, /rest/..., admin-ajax.php).
+        if (!isApiRequest(res.url(), req.resourceType()) && !(json && req.resourceType() === "xhr" && !isFrameworkPageRequest(res.url()))) return;
         // The page this call belongs to: read before the body is awaited, by which time the crawl may be on the next page.
         const pagePath = this.pagePath;
         let body: unknown;
-        if ((res.headers()["content-type"] ?? "").includes("application/json")) body = await res.json().catch(() => undefined);
+        if (json) body = await res.json().catch(() => undefined);
         let u: URL;
         try {
             u = new URL(res.url());
@@ -238,16 +244,22 @@ export class NetworkInterceptor {
         const authorization = headers["authorization"];
         if (authorization) this.authSchemes.add(authorization.split(" ")[0]!.toLowerCase());
         const before = this.endpoints.get(key);
+        // A success's example and shapes are not replaced by an error's (a 404 for a gone record, a 401 once the session ended): tests
+        // replay the example path and expect the success's shape. Until a success is seen, the first example and the latest shapes stand.
+        const ok = res.status() < 400;
+        const take = ok || !this.answered.has(key);
+        const firstOk = ok && !this.answered.has(key);
+        if (ok) this.answered.add(key);
         this.endpoints.set(key, {
             method,
             path,
             ...(graphql ? { graphql } : {}),
             origin: u.origin,
             statuses: union(before?.statuses, [res.status()]),
-            responseSchema: body ? shapeOf(body) : before?.responseSchema,
-            requestSchema: sent === undefined ? before?.requestSchema : shapeOf(sent),
-            sampleRequestBody: sent === undefined ? before?.sampleRequestBody : sampleOf(sent),
-            examplePath: before?.examplePath ?? u.pathname + redactQuery(u),
+            responseSchema: body && take ? shapeOf(body) : before?.responseSchema,
+            requestSchema: sent === undefined || !take ? before?.requestSchema : shapeOf(sent),
+            sampleRequestBody: sent === undefined || !take ? before?.sampleRequestBody : sampleOf(sent),
+            examplePath: (firstOk ? undefined : before?.examplePath) ?? u.pathname + redactQuery(u),
             queryParams: union(before?.queryParams, [...u.searchParams.keys()]),
             requiresAuth: before?.requiresAuth || Boolean(authorization || headers["x-api-key"]) || undefined,
             sentCookie: before?.sentCookie || cookie || undefined,

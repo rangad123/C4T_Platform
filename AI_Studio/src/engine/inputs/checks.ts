@@ -89,10 +89,11 @@ async function inputLimits(page, forms) {
     for (const form of forms) {
         try {
             const f = page.locator("form").nth(form.index);
-            // A form (or its submit control) that turns the browser's checks off lets anything through on submit.
+            // A form that turns the browser's checks off, or whose every submit control does, lets anything through on submit. A
+            // "Save draft" button with formnovalidate beside a "Publish" button that validates does not.
             const off = await f.evaluate((el) => {
-                const sub = el.querySelector("button[type=submit],input[type=submit],button:not([type])");
-                return !!(el.noValidate || (sub && sub.formNoValidate));
+                const subs = Array.from(el.querySelectorAll("button[type=submit],input[type=submit],button:not([type])"));
+                return !!(el.noValidate || (subs.length > 0 && subs.every((s) => s.formNoValidate)));
             });
             const fields = f.locator(INPUT_TEXT_FIELDS);
             const meta = await fields.evaluateAll((els) => els.map((e) => ({
@@ -270,9 +271,21 @@ async function inputAssert(page, mode) {
     if (words.indexOf("nolimits") < 0) {
         for (const l of await inputLimits(page, forms)) note(l.kind, l.severity, l.form, { id: l.id, words: "" }, l.text);
     }
-    const onError = (e) => { if (current) note("script", "medium", current.form, current.probe, String((e && e.message) || e).slice(0, 80)); };
+    // What the page does on its own when it is opened again before a probe (a widget's 500, a script error on load) is no answer to the
+    // input: kept aside, and only what is new after the probe is the form's.
+    const onLoad = new Set();
+    const onError = (e) => {
+        const text = String((e && e.message) || e).slice(0, 80);
+        if (!current) onLoad.add("script|" + text);
+        else if (!onLoad.has("script|" + text)) note("script", "medium", current.form, current.probe, text);
+    };
     const onResponse = (r) => {
-        try { if (current && r.status() >= 500 && new URL(r.url()).origin === origin) note("server", "high", current.form, current.probe, "HTTP " + r.status()); } catch (e) { /* ignore */ }
+        try {
+            if (r.status() < 500 || new URL(r.url()).origin !== origin) return;
+            const key = "server|" + r.status() + "|" + r.url();
+            if (!current) onLoad.add(key);
+            else if (!onLoad.has(key)) note("server", "high", current.form, current.probe, "HTTP " + r.status());
+        } catch (e) { /* ignore */ }
     };
     page.on("pageerror", onError);
     page.on("response", onResponse);
@@ -280,9 +293,12 @@ async function inputAssert(page, mode) {
         for (const form of forms) {
             if (!form.text) continue;
             for (const probe of INPUT_PROBES) {
-                current = { form: form, probe: probe };
+                current = null;
                 try {
                     await page.goto(url, { waitUntil: "load", timeout: 30000 });
+                    // A single-page app fetches after "load": what those requests answer is still the page's own, not the probe's.
+                    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => undefined);
+                    current = { form: form, probe: probe };
                     const f = page.locator("form").nth(form.index);
                     const fields = f.locator("input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],textarea");
                     const n = Math.min(await fields.count(), 3);

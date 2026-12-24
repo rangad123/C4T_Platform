@@ -326,6 +326,8 @@ export function YourAccount() {
     const [pwNote, setPwNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
     /** Why "Sign out everywhere" did not work (shown beside it; on success the page signs out). */
     const [signOutError, setSignOutError] = useState<string | null>(null);
+    // A second press while the first is out would make a second live token nobody sees, or report a changed password as wrong.
+    const [sending, setSending] = useState<"" | "token" | "password">("");
 
     const load = useCallback(() => {
         api<{ tokens: TokenInfo[] }>("/me/tokens")
@@ -335,6 +337,8 @@ export function YourAccount() {
     useEffect(load, [load]);
 
     const makeToken = async () => {
+        if (sending) return;
+        setSending("token");
         setError(null);
         try {
             const r = await api<{ token: string; note: string }>("/me/tokens", { method: "POST", body: { name: tok.name, role: tok.role, ...(tok.days ? { expiresInDays: Number(tok.days) } : {}) } });
@@ -343,10 +347,14 @@ export function YourAccount() {
             load();
         } catch (e) {
             setError(msg(e));
+        } finally {
+            setSending("");
         }
     };
 
     const changePassword = async () => {
+        if (sending) return;
+        setSending("password");
         setPwNote(null);
         try {
             const r = await api<{ otherSessionsEnded: number }>("/me/password", { method: "PUT", body: pw });
@@ -354,6 +362,8 @@ export function YourAccount() {
             setPwNote({ tone: "success", text: r.otherSessionsEnded ? `Password changed. ${r.otherSessionsEnded} other sign-in${r.otherSessionsEnded === 1 ? " was" : "s were"} ended.` : "Password changed." });
         } catch (e) {
             setPwNote({ tone: "danger", text: msg(e) });
+        } finally {
+            setSending("");
         }
     };
 
@@ -391,7 +401,7 @@ export function YourAccount() {
                     </div>
                     {pwNote && <Callout tone={pwNote.tone}>{pwNote.text}</Callout>}
                     <div className="row">
-                        <Button type="submit" disabled={!pw.next}>
+                        <Button type="submit" loading={sending === "password"} disabled={!pw.next}>
                             Change password
                         </Button>
                     </div>
@@ -450,7 +460,7 @@ export function YourAccount() {
                                 <option value="">Never</option>
                             </select>
                         </div>
-                        <Button type="submit" icon={KeyRound} disabled={!tok.name.trim() || me.via !== "session"}>
+                        <Button type="submit" icon={KeyRound} loading={sending === "token"} disabled={!tok.name.trim() || me.via !== "session"}>
                             Make token
                         </Button>
                     </form>

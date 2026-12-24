@@ -118,7 +118,6 @@ export function Home() {
     const pendingOf = (p: ProjectRow) => projectKind(p) === "agent" && (catalogue.loading || (caseIds.includes(p.id) && !outcomes.has(p.id)));
     const total = Array.isArray(data) ? data.length : (data?.total ?? 0);
     const filtering = showArchived || q !== "" || folder !== "all";
-    if (error && !data) return <ErrorState error={friendlyError(error.message)} onRetry={reload} />;
     // No project yet (a first visit, or someone not added to any project): the Projects page itself, with one card that says what to do.
     const firstRun = !loading && Boolean(data) && total === 0 && !filtering && page === 1;
     const folderList = folders.data?.folders ?? [];
@@ -132,7 +131,7 @@ export function Home() {
         <div className="row" style={{ gap: 12, flexWrap: "wrap", marginBottom: 16 }} data-testid="projects-tools">
             <div className="input-wrap" style={{ flex: "1 1 240px", maxWidth: 360 }}>
                 <Search size={16} className="lead" aria-hidden />
-                <input className="input" type="search" aria-label="Search projects" placeholder="Search by name or address" value={text} onChange={(e) => setText(e.target.value)} />
+                <input className="input" type="search" aria-label="Search projects" placeholder="Search by name or address" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
             </div>
             {folderList.length > 0 && (
                 <div className="row" style={{ gap: 8 }}>
@@ -194,7 +193,10 @@ export function Home() {
                 actions={data && !firstRun ? <NewProjectLink /> : null}
             />
             {!firstRun && tools}
-            {loading && !data ? (
+            {/* Under the search box, not instead of it: a refused search must stay changeable. */}
+            {error && !data ? (
+                <ErrorState error={friendlyError(error.message)} onRetry={reload} />
+            ) : loading && !data ? (
                 <ListSkeleton rows={3} />
             ) : firstRun ? (
                 <FirstProject onShowArchived={() => setShowArchived(true)} />

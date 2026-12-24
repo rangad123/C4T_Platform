@@ -108,7 +108,11 @@ export async function judge(c: RuleCase): Promise<string | undefined> {
             for (let i = 0; i < (run.requests ?? 0); i++) finished({ sizes: async () => ({ responseBodySize: i === 0 ? (run.weight ?? 0) : 0, responseHeadersSize: 0 }) });
         };
         const on = (event: string, fn: (r: unknown) => void) => void (event === "requestfinished" && (finished = fn));
-        const load = { addInitScript: noop, goto, on, waitForLoadState: noop, waitForTimeout: noop, close: noop, evaluate: async () => c.runs![n++ % c.runs!.length] };
+        const load = { addInitScript: noop, goto, on, waitForLoadState: noop, waitForTimeout: noop, close: noop, evaluate: async () => {
+                // The page reports its layout shifts, not a score: the case's score as one shift.
+                const { cls, ...run } = c.runs![n++ % c.runs!.length]!;
+                return { ...run, shifts: cls ? [[0, cls]] : [] };
+            } };
         const context = { browser: () => null, newPage: async () => load };
         const page = { url: () => "https://shop.test/", context: () => context, viewportSize: () => null };
         return failure(() => loadPerfRuntime().pageSpeedAssert(page as never, c.spec));

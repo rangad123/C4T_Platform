@@ -8,6 +8,7 @@ import type { Row } from "../db/db.js";
 import type { SecretBox } from "../secrets/secrets.js";
 import type { Sql } from "../db/sql.js";
 import type { AdoTarget, AdoTriageStatus } from "./types.js";
+import type { FieldSet } from "./writeback.js";
 
 export const ADO_MIGRATION = `CREATE TABLE ado_connections (
     id TEXT PRIMARY KEY,
@@ -82,6 +83,8 @@ export interface AdoItemResult {
     missingInfo?: number;
     titleRewritten?: boolean;
     model?: string;
+    /** The Severity and Priority this triage set (values only, no bug text), kept before the write so a retry still reports them. */
+    aiSet?: FieldSet[];
 }
 
 export interface AdoItem {
@@ -279,7 +282,7 @@ export class AdoStore {
     /** Ends a claimed row; false when the claim was lost (another worker owns the row now). */
     async finish(itemId: string, claim: string, status: Exclude<AdoTriageStatus, "Pending" | "Processing">, result: AdoItemResult | null, error: string | null = null): Promise<boolean> {
         const r = await this.sql.run(
-            "UPDATE ado_triage_items SET status = ?, claimed_at = NULL, result_json = ?, last_error = ?, updated_at = ? WHERE id = ? AND status = 'Processing' AND claimed_at = ?",
+            "UPDATE ado_triage_items SET status = ?, claimed_at = NULL, result_json = COALESCE(?, result_json), last_error = ?, updated_at = ? WHERE id = ? AND status = 'Processing' AND claimed_at = ?",
             status, result ? JSON.stringify(result) : null, error, nowIso(), itemId, claim,
         );
         return r.changes > 0;

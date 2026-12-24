@@ -275,6 +275,9 @@ function LinkPicker({ projectId, rid, linked, onCancel, onLinked }: { projectId:
             </div>
             {tests.loading || manual.loading ? (
                 <ListSkeleton rows={3} />
+            ) : (tests.error && !tests.data) || (manual.error && !manual.data) ? (
+                // Not "every test case is already linked": the list could not be read.
+                <ErrorState error={friendlyError((tests.error ?? manual.error)?.message)} onRetry={() => void Promise.all([tests.reload(), manual.reload()])} />
             ) : options.length === 0 ? (
                 <p className="t-secondary">{needle ? "No test case matches." : "Every test case of this project is already linked, or the project has none yet."}</p>
             ) : (

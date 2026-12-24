@@ -62,6 +62,8 @@ export function PhoneProgress({ job }: { job: Job }) {
 export function LeftAlone({ jobId, known }: { jobId: string; known?: string[] }) {
     const events = useJobEvents(known ? null : jobId, null);
     const skips = known ?? skippedOf(events.data);
+    // A failed read is not "nothing was left alone".
+    if (skips.length === 0 && events.failed) return <p className="t-meta" data-testid="phone-left-alone-failed">What the AI left alone could not be read. Reload the page to try again.</p>;
     if (skips.length === 0) return null;
     return (
         <Disclosure label={`What the AI left alone (${skips.length})`}>

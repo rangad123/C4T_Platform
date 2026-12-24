@@ -19,6 +19,8 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
+import { streamingReason } from "../api/documented-status.js";
+import { UNSAFE_GET } from "../security/checks.js";
 
 /** First words of every latency failure; the finding classifier keys on it. */
 export const LATENCY_FAILURE_PREFIX = "API speed check failed:";
@@ -131,9 +133,10 @@ export function generateLatencySpecs(endpoints: ApiEndpointModel[], opts: Latenc
     const out: DraftSpec[] = [];
     for (const ep of endpoints) {
         if (out.length >= opts.maxEndpoints) break;
-        if (ep.method !== "GET") continue;
+        // Never a GET that acts (GET /user/logout, 21 times, would end the shared session) or an event stream (no answer ever ends).
+        if (ep.method !== "GET" || streamingReason(ep) || UNSAFE_GET.test(ep.path)) continue;
         const path = ep.source === "openapi" ? fillPath(ep.path, ep) : (ep.examplePath ?? ep.path);
-        if (!path || path.includes("{")) continue;
+        if (!path || path.includes("{") || UNSAFE_GET.test(path)) continue;
         const steps: Step[] = [
             { action: "request", method: "GET", path, ...(queryFor(ep) ? { query: queryFor(ep) } : {}), auth: "default", description: `Send GET ${path}` },
             { action: "assertResponse", check: "latency", ...(opts.budgets ? { expected: opts.budgets } : {}), description: `Responses arrive quickly (95% within ${budgetLabel(opts.budgets)}), measured one request at a time` },

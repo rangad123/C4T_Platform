@@ -228,7 +228,8 @@ export function classifyForm(f: FormSnapshot): FormModel["purpose"] {
     if (hasPw && (pwCount > 1 || /confirm|repeat|signup|register|first.?name|last.?name/.test(text))) return "signup";
     if (hasPw) return "login";
     if (types.includes("search") || /search|query|\bq\b/.test(text)) return "search";
-    if (/card|cvv|cvc|expir|billing|shipping|address|zip|postal/.test(text)) return "checkout";
+    // A postal address, not an email, web or IP address: "Email address" alone is a contact form or a newsletter box.
+    if (/card|cvv|cvc|expir|billing|shipping|(?<!(?:e-?mail|web|ip)[\s_-]?)address|zip|postal/.test(text)) return "checkout";
     if (/message|subject|comment/.test(text)) return "contact";
     return "other";
 }
@@ -866,12 +867,13 @@ const OPEN_ATTR = "data-aitp-open";
  * and return their texts in mark order. The spot is the first part of the row with text and no control in or around it
  * (a name cell, a card's title), so a row's buttons, checkboxes and menus are never clicked. Links are not needed: the crawl follows them.
  */
-function markFirstRows(): string[] {
+export function markFirstRows(): string[] {
     const ATTR = "data-aitp-open";
     const CONTROL = "a, button, input, select, textarea, label, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=menuitem], [role=tab], [aria-haspopup], [contenteditable]";
     const firsts: Element[] = [];
     for (const t of Array.from(document.querySelectorAll("table, [role=grid], [role=table], [role=treegrid]"))) {
-        const row = Array.from(t.querySelectorAll("tr, [role=row]")).find((r) => r.querySelector("td, [role=gridcell], [role=cell]"));
+        // Not a row of the table's head: its td cells are column headers (a click there sorts), not a record.
+        const row = Array.from(t.querySelectorAll("tr, [role=row]")).find((r) => r.querySelector("td, [role=gridcell], [role=cell]") && !r.closest("thead"));
         if (row) firsts.push(row);
     }
     const content = document.querySelector("main, [role=main]") ?? document.body;

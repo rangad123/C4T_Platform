@@ -58,11 +58,16 @@ async function call(
             if (i > 0) headers[process.env.API_AUTH_HEADER.slice(0, i).trim()] = process.env.API_AUTH_HEADER.slice(i + 1).trim();
         }
     }
+    // A form endpoint (its API document takes application/x-www-form-urlencoded only) gets the fields form-encoded, not as JSON.
+    const type = Object.entries(headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
+    const form = /x-www-form-urlencoded/i.test(type) && opts.body !== null && typeof opts.body === "object" && !Array.isArray(opts.body)
+        ? Object.fromEntries(Object.entries(opts.body as object).map(([k, v]) => [k, v !== null && typeof v === "object" ? JSON.stringify(v) : v]))
+        : undefined;
     const res = await request.fetch(target, {
         method,
         headers,
         params: opts.query,
-        data: opts.body === undefined ? undefined : (opts.body as object),
+        ...(form ? { form } : { data: opts.body === undefined ? undefined : (opts.body as object) }),
         failOnStatusCode: false,
         maxRedirects: 0,
         ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS,

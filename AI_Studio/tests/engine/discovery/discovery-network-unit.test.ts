@@ -6,7 +6,7 @@ import { NetworkInterceptor, normalizeApiPath, redactQuery } from "../../../src/
 import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
 
 /** Just enough of a Playwright request/response pair for the interceptor. */
-function exchange(o: { url: string; method?: string; type?: string; status?: number; body?: unknown; sent?: string; headers?: Record<string, string> }) {
+function exchange(o: { url: string; method?: string; type?: string; status?: number; body?: unknown; sent?: string; headers?: Record<string, string>; contentType?: string }) {
     const request = {
         url: () => o.url,
         method: () => o.method ?? "GET",
@@ -19,7 +19,7 @@ function exchange(o: { url: string; method?: string; type?: string; status?: num
         url: () => o.url,
         status: () => o.status ?? 200,
         request: () => request,
-        headers: () => (o.body === undefined ? { "content-type": "text/html" } : { "content-type": "application/json; charset=utf-8" }),
+        headers: () => ({ "content-type": o.contentType ?? (o.body === undefined ? "text/html" : "application/json; charset=utf-8") }),
         json: async () => o.body,
     };
     return { request, response };
@@ -74,6 +74,34 @@ describe("API calls seen while exploring", () => {
         expect(put.requiresAuth).toBeUndefined();
         expect(net.getAuthSchemes()).toEqual(["bearer"]);
         expect(net.getExternalHosts()).toEqual(["cdn.other.test"]);
+    });
+});
+
+describe("API calls answered with an error as well as a success", () => {
+    it("keeps the success's example address and shape, so the replayed call expects what the success answered", async () => {
+        const net = await watch("https://shop.test/orders", [
+            { url: "https://shop.test/api/orders/999", status: 404, body: { error: "Not found" } },
+            { url: "https://shop.test/api/orders/12", body: [{ id: 12, total: 3 }] },
+            { url: "https://shop.test/api/orders/13", status: 500, body: { error: "boom" } },
+        ]);
+        const [ep] = net.getDiscoveredEndpoints();
+        expect(ep!.examplePath).toBe("/api/orders/12");
+        expect(ep!.responseSchema).toMatchObject({ type: "array" });
+        const happy = generateApiSpecs([ep!], { allowMutating: false, maxPerEndpoint: 6 }).specs.find((x) => x.tags.includes("happy-path"))!;
+        expect(happy.steps.map((x) => (x.action === "request" ? x.path : x.action === "assertResponse" ? `${x.check} ${x.expected}` : x.action))).toEqual(["/api/orders/12", "statusClass 2xx", "jsonType array"]);
+    });
+});
+
+describe("XHR calls outside /api/", () => {
+    it("records an XHR that answers JSON (axios), also a +json kind, and still leaves out one that answers a page", async () => {
+        const net = await watch("https://shop.test/billing", [
+            { url: "https://shop.test/v1/invoices", type: "xhr", body: [{ id: 1 }] },
+            { url: "https://shop.test/rest/users/3", type: "xhr", body: { data: { id: "3" } }, contentType: "application/vnd.api+json" },
+            { url: "https://shop.test/partials/menu", type: "xhr" },
+        ]);
+        const eps = net.getDiscoveredEndpoints();
+        expect(eps.map((e) => `${e.method} ${e.path}`)).toEqual(["GET /v1/invoices", "GET /rest/users/{id}"]);
+        expect(eps[1]!.responseSchema).toMatchObject({ type: "object" });
     });
 });
 

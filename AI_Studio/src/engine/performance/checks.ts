@@ -58,6 +58,20 @@ function perfMedian(xs) {
     const s = xs.slice().sort((a, b) => a - b);
     return s[Math.floor(s.length / 2)];
 }
+/**
+ * Cumulative Layout Shift as the web metric defines it: the worst burst of shifts ([startTime, value] pairs, in time order), a burst
+ * ending at a gap of 1 s or more or after 5 s; shifts far apart are not added up.
+ */
+function perfCls(shifts) {
+    let worst = 0, sum = 0, first = -Infinity, last = -Infinity;
+    for (const [t, v] of shifts) {
+        if (t - last >= 1000 || t - first > 5000) { sum = 0; first = t; }
+        sum += v;
+        last = t;
+        worst = Math.max(worst, sum);
+    }
+    return worst;
+}
 function perfTime(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"; }
 function perfBytes(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB"; }
 
@@ -95,9 +109,10 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
             throw new Error("The signed-in session was not accepted in a fresh browser (it showed the sign-in form instead of the page), so the speed of the page could not be measured.");
         }
         const timings = await p.evaluate(() => new Promise((resolve) => {
-            let lcp = 0, cls = 0;
+            let lcp = 0;
+            const shifts = [];
             const o1 = new PerformanceObserver((l) => { for (const e of l.getEntries()) lcp = e.startTime; });
-            const o2 = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) cls += e.value; });
+            const o2 = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) shifts.push([e.startTime, e.value]); });
             try { o1.observe({ type: "largest-contentful-paint", buffered: true }); } catch (e) { /* unsupported */ }
             try { o2.observe({ type: "layout-shift", buffered: true }); } catch (e) { /* unsupported */ }
             // Buffered entries are delivered asynchronously; give them a moment.
@@ -111,14 +126,16 @@ async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
                     ttfb: nav ? Math.max(0, nav.responseStart - nav.startTime) : null,
                     fcp: fcp ? fcp.startTime : null,
                     lcp: lcp > 0 ? lcp : null,
-                    cls: cls,
+                    shifts: shifts,
                     tbt: tbt,
                     load: nav && nav.loadEventEnd > 0 ? nav.loadEventEnd : null,
                 });
             }, 150);
         }));
         const bytes = await Promise.all(sizes);
-        return Object.assign(timings, { weight: bytes.reduce((n, b) => n + b, 0), requests: bytes.length });
+        const shifts = timings.shifts.slice().sort((a, b) => a[0] - b[0]);
+        delete timings.shifts;
+        return Object.assign(timings, { cls: perfCls(shifts), weight: bytes.reduce((n, b) => n + b, 0), requests: bytes.length });
     } finally {
         await p.close().catch(() => undefined);
         if (browser) await ctx.close().catch(() => undefined);
@@ -183,6 +200,7 @@ export interface PerfRuntime {
     pageSpeedAssert(page: Page, spec: string | undefined, attach?: (name: string, body: string) => Promise<void> | void): Promise<void>;
     perfParse(spec: string | undefined): { budgets: Record<string, number>; throttle: boolean };
     perfMedian(xs: number[]): number;
+    perfCls(shifts: Array<[number, number]>): number;
 }
 
 let runtime: PerfRuntime | undefined;
@@ -190,7 +208,7 @@ let runtime: PerfRuntime | undefined;
 /** The exact helper the generated scripts carry, compiled for use inside the engine and in tests. */
 export function loadPerfRuntime(): PerfRuntime {
     // In the engine a fresh context keeps to the engine's address guard; a script carries its own guardedContext (spec/run-address.ts).
-    runtime ??= new Function("guardedContext", `${PERF_HELPER_SOURCE}\nreturn { pageSpeedAssert, perfParse, perfMedian };`)(guardedContext) as PerfRuntime;
+    runtime ??= new Function("guardedContext", `${PERF_HELPER_SOURCE}\nreturn { pageSpeedAssert, perfParse, perfMedian, perfCls };`)(guardedContext) as PerfRuntime;
     return runtime;
 }
 

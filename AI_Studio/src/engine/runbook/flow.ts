@@ -86,7 +86,8 @@ export function evaluateCondition(c: Condition, f: Facts): ConditionResult {
         case "passRate": {
             const rate = passRateOf(f);
             if (rate === null) return { passed: false, measured: "no tests ran", reason: "No tests ran, so there is no pass rate." };
-            const ok = rate >= c.atLeast;
+            // The exact share decides, not the rounded one shown: 1999 of 2000 does not meet "at least 100%".
+            const ok = f.passed! * 100 >= c.atLeast * f.total!;
             const q = f.quarantined ? ` ${ignoredNote(f.quarantined)}` : "";
             return { passed: ok, measured: `${pct(rate)} passed (${f.passed} of ${f.total})${q}`, reason: (ok ? `${pct(rate)} passed, which meets the ${pct(c.atLeast)} needed.` : `${pct(rate)} passed, below the ${pct(c.atLeast)} needed.`) + q };
         }

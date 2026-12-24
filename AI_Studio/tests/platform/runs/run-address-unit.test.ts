@@ -63,6 +63,19 @@ describe("the check made when a step runs", () => {
         // the URL parser's own form of a bracketed address is what the helper sees
         expect(rt.privateAddress(new URL("http://[::127.0.0.1]/").hostname.replace(/^\[|\]$/g, ""))).toBe(true);
     });
+
+    it("agrees with platform/http/net-guard.ts on 192.0.0.0/24 (the 192.0.0.192 metadata address), the documentation ranges and 6to4", () => {
+        const refused = ["192.0.0.192", "192.0.2.5", "198.51.100.7", "203.0.113.9", "2002:7f00::", "2002:a00:1::", "2002::1", "2002:c000:c0::", "2002:a9fe:a9fe::1", "0:0:0:0:0:ffff:7f00:1", "::ffff:10.1.2.3"];
+        const allowed = ["192.0.1.1", "198.51.101.1", "203.0.114.1", "2002:808:808::", "2002:808::", "2001:4860::8888"];
+        for (const h of refused) {
+            expect(isPrivateHost(h), h).toBe(true);
+            expect(rt.privateAddress(h), h).toBe(true);
+        }
+        for (const h of allowed) {
+            expect(isPrivateHost(h), h).toBe(false);
+            expect(rt.privateAddress(h), h).toBe(false);
+        }
+    });
 });
 
 describe("the rule when a test is saved", () => {

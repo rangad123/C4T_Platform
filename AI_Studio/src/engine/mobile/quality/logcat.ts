@@ -72,6 +72,17 @@ export function isAppProcess(name: string, appPackage: string): boolean {
 }
 
 /**
+ * A native crash names the process by its kernel name (/proc/self/comm), at most 15 characters: Android keeps the last 15 of a longer dotted
+ * name ("com.example.shopapp" is "example.shopapp"). Is `name` that short form of the app or one of its processes?
+ */
+function isAppComm(name: string, appPackage: string): boolean {
+    if (isAppProcess(name, appPackage)) return true;
+    if (name.length !== 15) return false;
+    const colon = name.indexOf(":");
+    return colon < 0 ? appPackage.endsWith(name) : appPackage.endsWith(name.slice(0, colon));
+}
+
+/**
  * The crashes and freezes of `appPackage` in log text, newest last. `after` drops entries at or before that time (the mark of the run), except
  * entries whose exact text is in `seenAtMark` (logged in the same millisecond as the mark but not seen yet).
  */
@@ -103,7 +114,7 @@ export function crashesIn(text: string, appPackage: string, o: { after?: number;
         // A native crash: "Fatal signal 11 (SIGSEGV), code 1 ..., pid 4321 (com.example.app)", then the backtrace from the crash dumper.
         if (/^Fatal signal \d+/.test(l.msg)) {
             const name = /\bpid\s+\d+\s+\(([^)]{1,200})\)/.exec(l.msg)?.[1] ?? /\(([A-Za-z][\w.]*(?::[\w.]+)?)\)/.exec(l.msg)?.[1] ?? "";
-            if (!isAppProcess(name, appPackage)) continue;
+            if (!isAppComm(name, appPackage)) continue;
             const signal = /^(Fatal signal \d+(?: \([A-Z]+\))?)/.exec(l.msg)?.[1] ?? "Fatal signal";
             const stack: string[] = [];
             for (let j = i + 1; j < lines.length && stack.length < MAX_STACK_LINES; j++) {

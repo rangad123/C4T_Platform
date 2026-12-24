@@ -419,7 +419,9 @@ function SettingsCard({ projectId, d, canWrite, onChanged }: { projectId: string
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [saved, setSaved] = useState(false);
-    useEffect(() => setDraft(d.suite.settings), [d.suite.settings]);
+    // Keyed on the stored value, not the object: each poll while a run goes brings a new object and would wipe unsaved choices.
+    const stored = JSON.stringify(d.suite.settings);
+    useEffect(() => setDraft(JSON.parse(stored) as SuiteSettings), [stored]);
     const env = envs.data?.environments.find((e) => e.name === draft.environment);
     const onEnv = Boolean(draft.environment);
     const changed = JSON.stringify(draft) !== JSON.stringify(d.suite.settings);

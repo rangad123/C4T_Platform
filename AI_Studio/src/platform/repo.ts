@@ -765,20 +765,22 @@ export class Repo {
     }
 
     /**
-     * Jobs whose worker died (lease expired) are re-queued, or failed after 3 attempts. Partial output of
+     * Jobs whose worker died (lease expired) are re-queued, or failed after 3 attempts (or as Cancelled when a stop was asked for). Partial output of
      * generation jobs is removed; validation-only jobs never own generated output (their tests were
      * imported or already existed), so those tests are only taken out of VALIDATING.
      */
     reclaimStaleJobs(): number {
         const stale = this.db.all<Row>(
-            `SELECT id, attempts, lease_owner, ${this.db.dialect.jsonText("options_json", "mode")} AS mode, ${this.db.dialect.jsonText("options_json", "testIds")} AS test_ids
+            `SELECT id, attempts, lease_owner, cancel_requested, ${this.db.dialect.jsonText("options_json", "mode")} AS mode, ${this.db.dialect.jsonText("options_json", "testIds")} AS test_ids
                FROM generation_jobs WHERE status IN ('DISCOVERING','ANALYZING','PLANNING','GENERATING','VALIDATING') AND lease_until < ?`,
             Date.now(),
         );
         for (const s of stale) {
             // A job handed over by a graceful restart was not lost: it goes back to the queue whatever its attempts (handOverJob did not count it).
             const handedOver = s.lease_owner === HANDED_OVER;
-            const giveUp = !handedOver && s.attempts >= 3;
+            // A person stopped it before its worker was lost: it ends as cancelled now instead of starting again until its first lease beat.
+            const cancelled = Boolean(s.cancel_requested);
+            const giveUp = cancelled || (!handedOver && s.attempts >= 3);
             // A runner may still be running the earlier attempt: the next attempt picks that task up (never a second one at once); a job
             // given up, or one that no longer goes to a runner, has it cancelled first.
             try {
@@ -790,6 +792,21 @@ export class Repo {
             const keepsWork = handedOver && !!this.db.get("SELECT 1 FROM agent_tasks WHERE job_id = ? AND adapter_id = 'explore' AND status IN ('queued','running','done') AND cancel_requested = 0", s.id);
             let gaveUp = false;
             this.db.tx(() => {
+                // Only while still lost: another worker may have given it up, or re-queued and taken it again, since the read above. Then
+                // nothing here is done: its status, and the tests of the attempt now running, are that worker's.
+                const stillLost = "AND status IN ('DISCOVERING','ANALYZING','PLANNING','GENERATING','VALIDATING') AND lease_until < ?";
+                const r = giveUp
+                    ? this.db.run(`UPDATE generation_jobs SET status='FAILED', error=?, finished_at=?, updated_at=? WHERE id=? ${stillLost}`, cancelled ? "Cancelled" : WORKER_LOST_GIVE_UP, now(), now(), s.id, Date.now())
+                    : this.db.run(
+                          `UPDATE generation_jobs SET status='QUEUED', progress_json=?, counters_json=${keepsWork ? "counters_json" : "?"}, lease_until=NULL, lease_owner=NULL, updated_at=? WHERE id=? ${stillLost}`,
+                          JSON.stringify(emptyProgress()),
+                          ...(keepsWork ? [] : [JSON.stringify(emptyCounters())]),
+                          now(),
+                          s.id,
+                          Date.now(),
+                      );
+                if (Number(r.changes) === 0) return;
+                gaveUp = giveUp;
                 if (s.mode === "validate") {
                     // Losing the worker is not a verdict on any test, the third time either: tests without a result go back to not run yet
                     // (what they were before the run is known only to the process that was lost), and the job says why it was given up.
@@ -797,26 +814,6 @@ export class Repo {
                     this.resetValidatingTests(ids, "PENDING", null);
                 } else if (!keepsWork) {
                     this.db.run("DELETE FROM test_cases WHERE job_id = ?", s.id);
-                }
-                if (giveUp) {
-                    // Only while still lost: another worker may have given it up (or a worker taken it) since the read above.
-                    const r = this.db.run(
-                        "UPDATE generation_jobs SET status='FAILED', error=?, finished_at=?, updated_at=? WHERE id=? AND status IN ('DISCOVERING','ANALYZING','PLANNING','GENERATING','VALIDATING') AND lease_until < ?",
-                        WORKER_LOST_GIVE_UP,
-                        now(),
-                        now(),
-                        s.id,
-                        Date.now(),
-                    );
-                    gaveUp = Number(r.changes) > 0;
-                } else {
-                    this.db.run(
-                        "UPDATE generation_jobs SET status='QUEUED', progress_json=?, counters_json=?, lease_until=NULL, lease_owner=NULL, updated_at=? WHERE id=?",
-                        JSON.stringify(emptyProgress()),
-                        keepsWork ? (this.db.get<Row>("SELECT counters_json FROM generation_jobs WHERE id = ?", s.id)!.counters_json as string) : JSON.stringify(emptyCounters()),
-                        now(),
-                        s.id,
-                    );
                 }
             });
             if (gaveUp) this.onJobEnded?.(s.id);

@@ -7,9 +7,9 @@
 import { CalendarClock, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import { Button, Callout, Skeleton } from "../../components/ui";
+import { Button, Callout, ErrorState, Skeleton } from "../../components/ui";
 import { useFetch } from "../../lib/hooks";
-import { describeApiError } from "../../lib/labels";
+import { describeApiError, friendlyError } from "../../lib/labels";
 import { SEC, when, type AppRow } from "./security";
 
 interface ScheduleView {
@@ -67,6 +67,9 @@ export function SchedulePanel({ app, canChange, authorized }: { app: AppRow; can
             <p className="t-secondary">A scheduled assessment is always passive, the same as one started here. It runs only while the authorization is current, in the name of the person who set the schedule.</p>
             {got.loading && !got.data ? (
                 <Skeleton h={60} />
+            ) : got.error && !got.data ? (
+                // Not "Off": the schedule could not be read, and saving the form's "Off" would switch a real schedule off.
+                <ErrorState error={friendlyError(got.error.message)} onRetry={got.reload} />
             ) : (
                 <>
                     <p data-testid="sa-schedule-words">

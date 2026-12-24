@@ -210,7 +210,7 @@ function ProjectRow({ p }: { p: FleetProject }) {
                 <div className="dash-fig">
                     {/* One run is a dot, not a trend: the sparkline needs at least two. */}
                     {p.trend.length > 1 ? <Sparkline points={p.trend} label={trendLabel} /> : null}
-                    <span className="t-meta">{rate === null ? (p.latestRun ? "No tests ran last time" : "No runs yet") : p.latestRun?.sentence ? `Last run: ${p.latestRun.sentence.replace(/.$/, "")} (${Math.round(rate)}%).` : `${Math.round(rate)}% of the tests that ran passed in the last run`}</span>
+                    <span className="t-meta">{rate === null ? (p.latestRun ? "No tests ran last time" : "No runs yet") : p.latestRun?.sentence ? `Last run: ${p.latestRun.sentence.replace(/.$/, "")} (${rate}%).` : `${rate}% of the tests that ran passed in the last run`}</span>
                     {rate !== null && p.latestRun?.others ? <span className="t-meta">{p.latestRun.others}</span> : null}
                 </div>
                 <div className="t-meta">{scheduleText(p.schedule)}</div>

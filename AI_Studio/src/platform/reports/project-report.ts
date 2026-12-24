@@ -250,7 +250,7 @@ function trendSvg(points: ProjectReportData["trend"]): string {
     const w = 360;
     const h = 70;
     const xy = points.map((p, i) => `${(6 + (i / (points.length - 1)) * (w - 12)).toFixed(1)},${(h - 6 - (p.passRate / 100) * (h - 12)).toFixed(1)}`).join(" ");
-    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Pass rate over the last ${points.length} runs, from ${Math.round(points[0]!.passRate)}% to ${Math.round(points.at(-1)!.passRate)}%"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Pass rate over the last ${points.length} runs, from ${points[0]!.passRate}% to ${points.at(-1)!.passRate}%"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
 }
 
 export function renderReportHtml(d: ProjectReportData): string {

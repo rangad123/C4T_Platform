@@ -20,7 +20,8 @@ import { endsSession } from "../validation/risky.js";
 import { answersJson, happyStatus, streamingReason } from "./documented-status.js";
 import { refusesRepeat } from "./stated-source.js";
 import { RUN_VALUE } from "../web/leftovers.js";
-import { listIdsPath, resourceName, resp, stripIdSuffix } from "./workflows.js";
+import { REDACTED } from "../discovery/network.js";
+import { listIdsPath, PASSWORD_FIELD, resourceName, resp, stripIdSuffix, USERNAME_FIELD } from "./workflows.js";
 
 export type DraftSpec = Omit<TestSpec, "testId">;
 
@@ -71,6 +72,28 @@ type Schema = Record<string, any>;
 /** A field that repeats a password: confirmPassword, password_confirmation, repeatPassword, password2, passwordAgain. */
 const CONFIRMS = /confirm|repeat|retype|again|verif|2$/i;
 
+/** The rendered length of a value: {{unique}} becomes 13 to 17 digits (the time, the worker, a data row's number). */
+const rendered = (v: string, digits: number) => v.replaceAll("{{unique}}", "0".repeat(digits)).length;
+
+/**
+ * A made-up text kept within the field's documented length ("test-username-{{unique}}" is 31 characters, too long for a username of at most
+ * 20): a body the app must refuse fails the happy path, and every negative case built on it then passes on that refusal, not on its own rule.
+ */
+export function fitLength(value: string, schema: Schema): string {
+    const max = typeof schema.maxLength === "number" ? schema.maxLength : Infinity;
+    const min = typeof schema.minLength === "number" ? schema.minLength : 0;
+    let v = rendered(value, 17) > max ? "{{unique}}" : value;
+    if (rendered(v, 13) < min) v += "a".repeat(min - rendered(v, 13));
+    return rendered(v, 17) <= max ? v : "a".repeat(Math.min(max, Math.max(min, 1)));
+}
+
+/** The lowest valid number: the documented minimum, or one above it when it is exclusive (OpenAPI 3.0's flag, 3.1's number). */
+export function lowest(schema: Schema, fallback: number): number {
+    if (typeof schema.exclusiveMinimum === "number") return schema.exclusiveMinimum + 1;
+    if (typeof schema.minimum === "number") return schema.exclusiveMinimum === true ? schema.minimum + 1 : schema.minimum;
+    return fallback;
+}
+
 export function sample(schema: Schema | undefined, name = "value", depth = 0): unknown {
     if (!schema || depth > 4) return "test";
     if (schema.example !== undefined) return schema.example;
@@ -78,9 +101,9 @@ export function sample(schema: Schema | undefined, name = "value", depth = 0): u
     if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
     switch (schema.type) {
         case "integer":
-            return schema.minimum ?? 1;
+            return lowest(schema, 1);
         case "number":
-            return schema.minimum ?? 1.5;
+            return lowest(schema, 1.5);
         case "boolean":
             return true;
         case "array":
@@ -102,7 +125,7 @@ export function sample(schema: Schema | undefined, name = "value", depth = 0): u
             if (schema.format === "date") return "2030-01-01";
             if (schema.format === "uuid") return "123e4567-e89b-12d3-a456-426614174000";
             if (schema.format === "uri" || /url/i.test(name)) return "https://example.com";
-            return `test-${name}-{{unique}}`;
+            return fitLength(`test-${name}-{{unique}}`, schema);
         }
     }
 }
@@ -129,11 +152,15 @@ export function uniqueByDocument(ep: Pick<ApiEndpointModel, "spec">, body: unkno
     );
 }
 
-/** A body seen in the browser, with the exploration's own {{unique}} values (a time in ms) as {{unique}} again: sent as they were, they would meet the record the exploration made. */
+/**
+ * A body seen in the browser, with the exploration's own {{unique}} values (a time in ms) as {{unique}} again: sent as they were, they would
+ * meet the record the exploration made. A password the discovery kept out ("[redacted]") becomes a made-up strong one: "[redacted]" itself
+ * is refused by any password rule.
+ */
 export function observedBody(body: unknown): unknown {
     if (typeof body === "string") return body.replace(RUN_VALUE, "{{unique}}");
     if (Array.isArray(body)) return body.map(observedBody);
-    if (body && typeof body === "object") return Object.fromEntries(Object.entries(body).map(([k, v]) => [k, observedBody(v)]));
+    if (body && typeof body === "object") return Object.fromEntries(Object.entries(body).map(([k, v]) => [k, v === REDACTED && /pass/i.test(k) ? "Pa55word-{{unique}}" : observedBody(v)]));
     return body;
 }
 
@@ -186,6 +213,7 @@ const RUN_HEADERS = /^(authorization|cookie|content-type|accept)$|api[-_]?key|to
  * Every request carries the required header parameters its operation documents (an Idempotency-Key, X-Tenant-Id): without them the
  * happy path is refused, and a negative case passes on that refusal. An idempotency key is new for every request, so two creates in one
  * test are two records; another header takes its documented example or first allowed value. A header the step sets itself stays.
+ * A body for an operation that takes only a form (OAuth2's POST /token) says so in its Content-Type, so the script sends it form-encoded.
  */
 export function withRequiredHeaders(specs: DraftSpec[], endpoints: ApiEndpointModel[]): DraftSpec[] {
     let n = 0;
@@ -197,10 +225,12 @@ export function withRequiredHeaders(specs: DraftSpec[], endpoints: ApiEndpointMo
         steps: spec.steps.map((step) => {
             if (step.action !== "request") return step;
             const own = Object.keys(step.headers ?? {}).map((h) => h.toLowerCase());
-            const params = (operationOf(step.method, step.path)?.spec?.parameters ?? []).filter((p) => p.location === "header" && p.required && !RUN_HEADERS.test(p.name) && !own.includes(p.name.toLowerCase()));
-            if (!params.length) return step;
-            n++;
-            return { ...step, headers: { ...step.headers, ...Object.fromEntries(params.map((p) => [p.name, String(documented(p) ?? `test-{{unique}}-${n}`)])) } };
+            const op = operationOf(step.method, step.path)?.spec;
+            const params = (op?.parameters ?? []).filter((p) => p.location === "header" && p.required && !RUN_HEADERS.test(p.name) && !own.includes(p.name.toLowerCase()));
+            const form = /x-www-form-urlencoded/i.test(op?.requestBody?.contentType ?? "") && !own.includes("content-type") && step.body !== null && typeof step.body === "object" && !Array.isArray(step.body);
+            if (!params.length && !form) return step;
+            if (params.length) n++;
+            return { ...step, headers: { ...step.headers, ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), ...Object.fromEntries(params.map((p) => [p.name, String(documented(p) ?? `test-{{unique}}-${n}`)])) } };
         }),
     }));
 }
@@ -410,6 +440,11 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         const refs = references.filter((r): r is { field: string; step: Step } => r.step !== undefined);
         const unresolved = references.filter((r) => !r.step).map((r) => r.field);
         const realBody = refs.length && typeof validBody === "object" && validBody ? { ...(validBody as object), ...Object.fromEntries(refs.map((r) => [r.field, `{{${r.field}}}`])) } : validBody;
+        // A sign-in succeeds only with a real account: its happy path signs in as the project's account. The other cases keep made-up
+        // names, so their refused sign-ins never count against (or lock) that account.
+        const keys = typeof realBody === "object" && realBody && !Array.isArray(realBody) ? Object.keys(realBody) : [];
+        const signIn = ep.method === "POST" && SIGN_IN_LIKE.test(ep.path) && !SIGN_UP.test(ep.path) && !endsSession(ep.method, ep.path) && keys.some((k) => USERNAME_FIELD.test(k)) && keys.some((k) => PASSWORD_FIELD.test(k));
+        const happyBody = signIn ? Object.fromEntries(Object.entries(realBody as object).map(([k, v]) => [k, USERNAME_FIELD.test(k) ? "{{credentials.username}}" : PASSWORD_FIELD.test(k) ? "{{credentials.password}}" : v])) : realBody;
         // A record path only for reads: a write would change (or delete) a record this test did not create.
         const listed = filledPath || !SAFE.has(ep.method) ? undefined : pathFromList(ep, endpoints);
         const happyPath = filledPath ?? listed?.path;
@@ -425,7 +460,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             const steps: Step[] = [
                 ...(listed ? [listed.step] : []),
                 ...refs.map((r) => r.step),
-                req(ep, happyPath, { query: queryObj, ...(hasBody ? { body: realBody } : {}) }, `Send a valid ${ep.method} request`),
+                req(ep, happyPath, { query: queryObj, ...(hasBody ? { body: happyBody } : {}) }, `Send a valid ${ep.method} request`),
                 // The document's answer: a success, or the one status a call that never succeeds lists (documented-status.ts).
                 resp(h.check, h.expected, undefined, h.check === "status" ? `Answers ${h.expected}, as documented` : "Request succeeds"),
             ];
@@ -459,7 +494,9 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         // 2 ── Unauthenticated access
         // Never on a made-up record id or reference: an API without the check answers 404 there, which the "4xx" step would pass.
         // An undocumented call the browser sent signed in with a cookie gets it too (owner 2026-12-18); its 2xx is only a "check this" finding.
-        if ((ep.requiresAuth || (origin === "network" && ep.sentCookie && opts.signedIn)) && happyPath && !unresolved.length) {
+        // Not on an observed sign-in, sign-up or sign-out: they are called without a session by design, so answering one is no finding.
+        const publicByUse = origin === "network" && (SIGN_IN_LIKE.test(ep.path) || SIGN_UP.test(ep.path));
+        if ((ep.requiresAuth || (origin === "network" && ep.sentCookie && opts.signedIn)) && !publicByUse && happyPath && !unresolved.length) {
             add(
                 "auth",
                 make(

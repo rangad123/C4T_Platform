@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import type { ProjectRow } from "../../api";
-import { Button, Callout, Skeleton } from "../../components/ui";
+import { Button, Callout, ErrorState, Skeleton } from "../../components/ui";
 import { useFetch } from "../../lib/hooks";
-import { describeApiError } from "../../lib/labels";
+import { describeApiError, friendlyError } from "../../lib/labels";
 import { exact, limitText, parseLimit, serverKeySentence, type BudgetsAnswer, type PricesAnswer, type ProjectBudget } from "./usage";
 
 type Notice = { tone: "success" | "danger"; text: string } | null;
@@ -94,6 +94,9 @@ export function LimitsForms({ onSaved }: { onSaved: () => Promise<void> | void }
                 )}
                 {budgets.loading ? (
                     <Skeleton h={70} />
+                ) : !budgets.data ? (
+                    // Empty fields read as "no limit": saving them after a failed read would remove the real limits.
+                    <ErrorState error={friendlyError(budgets.error?.message)} onRetry={budgets.reload} />
                 ) : (
                     <div className="usage-form">
                         <LimitField id="usage-month-limit" label="Tokens per month, all projects" hint={`Leave empty for no limit. The month is the calendar month in UTC.${SOURCE_NOTE(b?.monthlySource ?? "none", "AI_MONTHLY_TOKEN_LIMIT")}`} value={month} onChange={setMonth} invalid={monthParsed === undefined} />
@@ -108,7 +111,7 @@ export function LimitsForms({ onSaved }: { onSaved: () => Promise<void> | void }
                     </div>
                 )}
                 <div className="row">
-                    <Button type="submit" variant="primary" loading={busy} disabled={budgets.loading}>
+                    <Button type="submit" variant="primary" loading={busy} disabled={!budgets.data}>
                         Save limits
                     </Button>
                 </div>
@@ -134,6 +137,9 @@ function ProjectLimit({ projects, loading, used, onSaved }: { projects: ProjectR
     }, [current.data]);
     useEffect(() => {
         setNotice(null);
+        // The last project's numbers must not stay in the fields for this one (a failed read would save them onto it).
+        setMonth("");
+        setJob("");
     }, [projectId]);
 
     const monthParsed = parseLimit(month);
@@ -182,7 +188,8 @@ function ProjectLimit({ projects, loading, used, onSaved }: { projects: ProjectR
                         ))}
                     </select>
                 </div>
-                {projectId && (
+                {projectId && current.error && !current.data && <ErrorState error={friendlyError(current.error.message)} onRetry={current.reload} />}
+                {projectId && current.data && (
                     <>
                         <LimitField id="usage-project-month" label="Tokens per month" hint="Leave empty for no limit." value={month} onChange={setMonth} invalid={monthParsed === undefined} />
                         <LimitField id="usage-project-job" label="Tokens per job" hint="Leave empty for no limit." value={job} onChange={setJob} invalid={jobParsed === undefined} />
@@ -204,7 +211,7 @@ function ProjectLimit({ projects, loading, used, onSaved }: { projects: ProjectR
                 </ul>
             )}
             <div className="row">
-                <Button type="submit" variant="primary" loading={busy} disabled={!projectId || current.loading}>
+                <Button type="submit" variant="primary" loading={busy} disabled={!projectId || !current.data}>
                     Save project limits
                 </Button>
             </div>

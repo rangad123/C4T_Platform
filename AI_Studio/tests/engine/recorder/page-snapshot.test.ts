@@ -2,7 +2,8 @@
 import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchChromium } from "../../../src/engine/discovery/browser.js";
-import { captureSnapshot, SNAPSHOT_LIMITS } from "../../../src/engine/discovery/snapshot.js";
+import { captureSnapshot, FORMLESS_ID, readStructures, SNAPSHOT_LIMITS } from "../../../src/engine/discovery/snapshot.js";
+import { markFirstRows } from "../../../src/engine/discovery/crawler.js";
 
 let browser: Browser;
 beforeAll(async () => {
@@ -65,6 +66,42 @@ describe("page snapshot", () => {
         expect(controls.filter((c) => c.name === "Close")).toHaveLength(1);
         expect(controls.find((c) => c.name === "Details tab")).toEqual({ role: "tab", name: "Details tab", tagName: "div" });
         expect(controls.find((c) => c.name === "Page 0")).toEqual({ role: "a", name: "Page 0", tagName: "a" });
+    });
+
+    it("reads rich-text editors and custom text boxes as fields and controls, named by their label and never by their text", async () => {
+        const snap = await snapshotOf(`<main>
+<form id="comment" method="post"><input name="title" required><div contenteditable="true" aria-label="Comment body" aria-required="true"><p>Draft that a person wrote</p></div><button>Post</button></form>
+<section><span id="to">Message to the team</span><div role="textbox" contenteditable="true" aria-labelledby="to"></div><button>Send</button></section>
+<label><span id="co">Company name</span><input name="company" aria-labelledby="co"></label>
+</main>`);
+        const comment = snap.forms.find((f) => f.id === "comment")!;
+        expect(comment.fields.map((f) => [f.type, f.name, f.label, f.required])).toEqual([
+            ["text", "title", undefined, true],
+            ["textarea", undefined, "Comment body", true],
+        ]);
+        const loose = snap.forms.filter((f) => f.id === FORMLESS_ID).flatMap((f) => f.fields);
+        expect(loose.map((f) => [f.type, f.label])).toEqual(expect.arrayContaining([["textarea", "Message to the team"], ["text", "Company name"]]));
+        expect(snap.interactiveElements).toEqual(expect.arrayContaining([{ role: "textbox", name: "Comment body", tagName: "div" }, { role: "textbox", name: "Message to the team", tagName: "div" }]));
+        expect(JSON.stringify(snap)).not.toContain("Draft that a person wrote");
+    });
+
+    it("reads td header cells of a table head, and never takes a row header for a column header", async () => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(`<main>
+<table aria-label="Orders"><thead><tr><td>Name</td><td>Status</td></tr></thead><tbody><tr><td>Ann</td><td>open</td></tr></tbody></table>
+<table aria-label="People"><tr><th scope="row">Alice</th><td>admin</td></tr><tr><th scope="row">Bob</th><td>user</td></tr></table>
+<table aria-label="Quarters"><tr><td></td><th>Q1</th><th>Q2</th></tr><tr><th>Sales</th><td>3</td><td>4</td></tr></table>
+</main>`);
+            expect((await readStructures(page)).tables).toEqual([
+                { name: "Orders", headers: ["Name", "Status"] },
+                { name: "Quarters", headers: ["Q1", "Q2"] },
+            ]);
+            // The row opened to reach a record's page is the first one of the table's body, not its head.
+            expect((await page.evaluate(markFirstRows))[0]).toBe("Ann open");
+        } finally {
+            await page.close();
+        }
     });
 
     it("returns an empty reading instead of failing on a page it cannot read", async () => {

@@ -17,8 +17,9 @@ import type { TriageSettings } from "./types.js";
 type Extras = Pick<BugDetail, "history" | "seenElsewhere" | "plan" | "suggestedAssignee">;
 
 export async function detailExtras(sql: Sql, req: FastifyRequest, projectId: string, settings: TriageSettings, row: Row, base: Pick<BugDetail, "recommendations" | "matches">): Promise<Extras> {
-    // Before its first analysis the bug's facts are read from its text, so missing information shows at once.
-    const profile = parseJson<ReportFacts | null>(row.profile_json, null) ?? extractFacts(bugInputOf(row));
+    // The stored facts only while the text is as analysed; before the first analysis, or after an edit (steps added), read from the text.
+    const stored = row.analysed_hash != null && row.analysed_hash === row.content_hash ? parseJson<ReportFacts | null>(row.profile_json, null) : null;
+    const profile = stored ?? extractFacts(bugInputOf(row));
 
     let suggestedAssignee: Extras["suggestedAssignee"] = null;
     const rec = settings.options.assignment ? base.recommendations.find((r) => r.kind === "assignee" && r.state === "proposed") : undefined;

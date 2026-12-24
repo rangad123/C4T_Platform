@@ -240,6 +240,8 @@ export async function runValidationOnly(ctx: EngineContext, req: ValidationOnlyR
                     mobile: mobile.env,
                     ...(ios.env ? { ios: ios.env } : {}),
                     cleanup: req.cleanup,
+                    // The project allows tests that change data: a repair (a draft here, or a phone repair's replay) may do what the test does.
+                    ...(req.dataChanges === true ? { allowPurchases: true } : {}),
                     ...(req.helpers?.length ? { helpers: req.helpers } : {}),
                     // A test written as a newly registered account runs as one (row 235), where the project allows it as it did then.
                     ...(freshAccount ? { freshAccount } : {}),

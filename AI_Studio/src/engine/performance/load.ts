@@ -27,6 +27,7 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
+import { streamingReason } from "../api/documented-status.js";
 
 /** First words of every load failure; the finding classifier keys on it. */
 export const LOAD_FAILURE_PREFIX = "Load check failed:";
@@ -336,7 +337,8 @@ export function generateLoadSpecs(endpoints: ApiEndpointModel[], opts: LoadGenOp
     const text = budgetText(opts.budgets);
     for (const ep of endpoints) {
         if (out.length >= max) break;
-        if (ep.method !== "GET") continue;
+        // An event stream never finishes answering: every user would wait out its time limit.
+        if (ep.method !== "GET" || streamingReason(ep)) continue;
         if (RISKY_PATH.test(ep.path)) continue;
         if (ep.requiresAuth && !opts.hasCredential) continue;
         // An endpoint that was never seen (or documented) answering successfully is not worth putting under load.

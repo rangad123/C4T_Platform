@@ -120,15 +120,34 @@ export function useOnFinish(active: boolean, onFinish: () => void): void {
 }
 
 let configPromise: Promise<PlatformConfig> | undefined;
+/**
+ * Read the server's capabilities once per page load and hand them to `set`. A failed read is tried again every few seconds while
+ * someone waits: without that, a page that waits for them (Explore your phone app) shows its loading bars for good.
+ */
+export function followConfig(set: (c: PlatformConfig) => void, retryMs = 3000): () => void {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+        configPromise ??= api<PlatformConfig>("/config");
+        configPromise.then(
+            (c) => !stopped && set(c),
+            () => {
+                configPromise = undefined;
+                if (!stopped) timer = setTimeout(look, retryMs);
+            },
+        );
+    };
+    look();
+    return () => {
+        stopped = true;
+        clearTimeout(timer);
+    };
+}
+
 /** Server capabilities (AI configured, frameworks...). Fetched once per page load. */
 export function useConfig(): PlatformConfig | undefined {
     const [cfg, setCfg] = useState<PlatformConfig>();
-    useEffect(() => {
-        configPromise ??= api<PlatformConfig>("/config");
-        configPromise.then(setCfg).catch(() => {
-            configPromise = undefined;
-        });
-    }, []);
+    useEffect(() => followConfig(setCfg), []);
     return cfg;
 }
 

@@ -8,32 +8,8 @@ import { useFetch } from "../../lib/hooks";
 import { useHere } from "../auth/project-access";
 import { describeApiError } from "../../lib/labels";
 import { routes } from "../../lib/router";
-import { PRODUCTION_WARNING, shortAddress, type Environment } from "./environments";
+import { PRODUCTION_WARNING, saveEnvironment, shortAddress, type Environment, type Form } from "./environments";
 import "./environments.css";
-
-interface VarRow {
-    key: number;
-    name: string;
-    value: string;
-}
-interface Form {
-    /** Set when editing an existing environment (its name cannot change). */
-    editing: string | null;
-    name: string;
-    baseUrl: string;
-    apiBaseUrl: string;
-    production: boolean;
-    useProjectAccounts: boolean;
-    vars: VarRow[];
-    username: string;
-    password: string;
-    totpSecret: string;
-    apiToken: string;
-    apiAuthHeader: string;
-    /** Remove everything saved for sign-in on save. */
-    clearSecrets: boolean;
-    saved: Pick<Environment, "hasPassword" | "hasTotp" | "hasApiToken" | "hasApiAuthHeader">;
-}
 
 /** What "default" does (environments-store.ts): listed first, and preselected in the Run panel and for a new run step of a run sequence. */
 const DEFAULT_TIP = "Preselected as the place to run in the Run panel and in a new run sequence step; you can still choose another. A production environment can’t be the default.";
@@ -97,21 +73,10 @@ export function EnvironmentsPanel({ projectId, onStarted, onClose }: { projectId
         setError("");
         setNotice("");
         try {
-            const variables = Object.fromEntries(form.vars.filter((v) => v.name.trim()).map((v) => [v.name.trim(), v.value]));
-            const body = { baseUrl: form.baseUrl.trim(), apiBaseUrl: form.apiBaseUrl.trim() || (form.editing ? null : undefined), production: form.production, useProjectAccounts: form.useProjectAccounts, variables };
-            const name = form.editing ?? form.name.trim();
-            if (form.editing) await api(`/projects/${projectId}/environments/${name}`, { method: "PUT", body });
-            else await api(`/projects/${projectId}/environments`, { method: "POST", body: { name, ...body } });
-            const secrets = form.clearSecrets
-                ? { username: "", password: "", totpSecret: "", apiToken: "", apiAuthHeader: "" }
-                : {
-                      ...(form.username.trim() !== (form.editing ? (envs.find((e) => e.name === name)?.username ?? "") : "") ? { username: form.username.trim() } : {}),
-                      ...(form.password ? { password: form.password } : {}),
-                      ...(form.totpSecret.trim() ? { totpSecret: form.totpSecret.trim() } : {}),
-                      ...(form.apiToken ? { apiToken: form.apiToken } : {}),
-                      ...(form.apiAuthHeader ? { apiAuthHeader: form.apiAuthHeader } : {}),
-                  };
-            if (Object.keys(secrets).length) await api(`/projects/${projectId}/environments/${name}/secrets`, { method: "PUT", body: secrets });
+            const name = await saveEnvironment(projectId, form, envs, () => {
+                patch({ editing: form.name.trim() });
+                void list.reload();
+            });
             setForm(null);
             setNotice(`Saved “${name}”.`);
             await list.reload();

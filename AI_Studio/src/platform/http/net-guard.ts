@@ -1,13 +1,13 @@
 import dns from "node:dns/promises";
 import net from "node:net";
+import { expandIPv6 } from "../../security/scope.js";
 import { HttpError } from "./http-error.js";
 
 /** Shared outbound-URL guard: used for tested applications, spec URLs, webhooks and issue-tracker URLs. */
 export function isPrivateHost(raw: string): boolean {
     // A name is any case and may end in a dot (`localhost.`), an address may come in brackets or written out in full (`0:0:0:0:0:0:0:1`).
     // A zone id (`fe80::1%eth0`) is dropped: the URL parser refuses it, and it only comes with link-local addresses.
-    let host = raw.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "").replace(/%.*$/, "");
-    if (net.isIPv6(host)) host = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+    const host = raw.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "").replace(/%.*$/, "");
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) return true;
     if (net.isIPv4(host)) {
         const [a, b, c] = host.split(".").map(Number) as [number, number, number];
@@ -20,27 +20,18 @@ export function isPrivateHost(raw: string): boolean {
             a >= 224 // multicast, reserved and broadcast
         );
     }
-    if (net.isIPv6(host)) {
-        const h = host;
-        // IPv4-mapped addresses: the URL parser normalises ::ffff:127.0.0.1 to ::ffff:7f00:1.
-        // The old IPv4-compatible form (::7f00:1) and NAT64 (64:ff9b::7f00:1) are checked the same way.
-        const hex = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
-        if (hex) {
-            const [x, y] = [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16)];
-            return isPrivateHost(`${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`);
-        }
-        // 6to4 (2002:AABB:CCDD::) carries an IPv4 address in its next 32 bits.
-        const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(h);
-        if (sixToFour) {
-            const [x, y] = [parseInt(sixToFour[1]!, 16), parseInt(sixToFour[2]!, 16)];
-            return isPrivateHost(`${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`);
-        }
-        const dotted = /^(?:::ffff:|::|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/.exec(h);
-        if (dotted) return isPrivateHost(dotted[1]!);
-        // fc00::/7 unique local, fe80::/10 link-local and the old fec0::/10 site-local (fe8x-fefx), ff00::/8 multicast.
-        return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || /^fe[89a-f]/.test(h) || h.startsWith("ff");
-    }
-    return false;
+    // Judged on the eight groups, so every spelling of an address (zero groups dropped, `::` anywhere, a dotted tail) gets the same answer.
+    const g = expandIPv6(host);
+    if (!g) return false;
+    const v4 = (hi: number, lo: number) => isPrivateHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    const zeros = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
+    // IPv4-mapped (::ffff:a.b.c.d), the old IPv4-compatible form (::a.b.c.d, which also holds :: and ::1) and NAT64 (64:ff9b::a.b.c.d)
+    // carry an IPv4 address in the last 32 bits; 6to4 (2002:AABB:CCDD::) carries it in groups 1-2.
+    if ((zeros(0, 5) && (g[5] === 0xffff || g[5] === 0)) || (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6))) return v4(g[6]!, g[7]!);
+    if (g[0] === 0x2002) return v4(g[1]!, g[2]!);
+    // fc00::/7 unique local, fe80::/10 link-local, the old fec0::/10 site-local, ff00::/8 multicast.
+    const first = g[0]!;
+    return (first & 0xfe00) === 0xfc00 || (first & 0xff80) === 0xfe80 || (first & 0xff00) === 0xff00;
 }
 
 /** An address someone typed (read against `base` when given, for a path): http(s) only and no user name or password in it, else a 400 in plain words. */
