@@ -16,9 +16,6 @@ import { resendVerificationEmail } from './profile/actions'
 
 const ROOT = { label: 'Customer', href: '/app/customer' }
 
-/** Not yet in a terminal state — the set a customer would call "open". */
-const OPEN_BUG_STATUSES = new Set(['NEW', 'TRIAGED', 'CONFIRMED', 'IN_PROGRESS', 'REOPENED'])
-
 interface ProjectRow {
   id: string
   reference: string
@@ -32,10 +29,11 @@ interface ProjectRow {
   _count?: { bugs: number; assignments: number }
 }
 
-interface BugRow {
-  id: string
-  status: string
-  severity: string
+/** `GET /stats/customer`: exact counts across the customer's organisations. */
+interface CustomerStats {
+  projects: Record<string, number>
+  openBugs: number
+  openCriticalBugs: number
 }
 
 interface MyOrganisation {
@@ -66,12 +64,10 @@ function buildNarrative(
 /**
  * `/app/customer` — the customer landing.
  *
- * No dedicated stats endpoint exists for this role (the admin-side one at
- * `stats.routes.ts` is admin-only), so this composes two of the same
- * org-scoped list reads the Projects/Bugs pages themselves use
- * (`GET /projects`, `GET /bugs` — both already filtered to "my organisation"
- * server-side by `projectScope`/`bugScope`) and reduces them to counts here,
- * rather than adding a second aggregation endpoint for one dashboard.
+ * The counts come from `GET /stats/customer`, which counts in the database.
+ * They used to be counted here from one 100-row page of `GET /projects` and
+ * `GET /bugs`, so a customer with more than 100 bugs saw too few. The recent
+ * projects are the six most recently touched, read as such.
  *
  * Deliberately no financial KPI: the only per-caller money endpoint,
  * `transactions/summary/mine`, is a TESTER earnings aggregate
@@ -105,32 +101,26 @@ export default async function CustomerDashboardPage({
   const { notice } = await searchParams
   const user = await requireRole(['CUSTOMER'])
 
-  const [projects, bugs, organisations] = await Promise.all([
-    serverFetchOrNull<ProjectRow[]>('projects?limit=100'),
-    serverFetchOrNull<BugRow[]>('bugs?limit=100'),
+  const [projects, stats, organisations] = await Promise.all([
+    // Most recently touched first — six is what fits without scrolling.
+    serverFetchOrNull<ProjectRow[]>('projects?limit=6&sort=updatedAt&order=desc'),
+    serverFetchOrNull<CustomerStats>('stats/customer'),
     serverFetchOrNull<readonly MyOrganisation[]>('organisations/mine'),
   ])
 
-  const projectRows = projects ?? []
-  const bugRows = bugs ?? []
+  const recentProjects = projects ?? []
   const organisation = organisations?.[0]
 
-  /** Most recently touched first — six is what fits without scrolling. */
-  const recentProjects = [...projectRows]
-    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-    .slice(0, 6)
-
-  const inProgressCount = projectRows.filter((p) => p.status === 'IN_PROGRESS').length
-  const openBugCount = bugRows.filter((b) => OPEN_BUG_STATUSES.has(b.status)).length
-  const criticalOpenCount = bugRows.filter(
-    (b) => b.severity === 'CRITICAL' && OPEN_BUG_STATUSES.has(b.status),
-  ).length
+  const projectCount = Object.values(stats?.projects ?? {}).reduce((sum, n) => sum + n, 0)
+  const inProgressCount = stats?.projects.IN_PROGRESS ?? 0
+  const openBugCount = stats?.openBugs ?? 0
+  const criticalOpenCount = stats?.openCriticalBugs ?? 0
   // A failed read is not a calm "no open bugs": say it failed, and show no number.
   const narrative =
-    projects === null || bugs === null
+    stats === null
       ? 'Your projects and bugs could not be loaded. Refresh in a moment.'
       : buildNarrative(criticalOpenCount, openBugCount, inProgressCount)
-  const count = (n: number, rows: unknown[] | null) => (rows === null ? '—' : n)
+  const count = (n: number) => (stats === null ? '—' : n)
 
   return (
     <>
@@ -199,25 +189,25 @@ export default async function CustomerDashboardPage({
           <KpiCard
             icon="briefcase"
             label="Projects"
-            value={count(projectRows.length, projects)}
+            value={count(projectCount)}
             href="/app/customer/projects"
           />
           <KpiCard
             icon="clock"
             label="In progress"
-            value={count(inProgressCount, projects)}
+            value={count(inProgressCount)}
             href="/app/customer/projects?status=IN_PROGRESS"
           />
           <KpiCard
             icon="clipboard-check"
             label="Open bugs"
-            value={count(openBugCount, bugs)}
+            value={count(openBugCount)}
             href="/app/customer/bugs"
           />
           <KpiCard
             icon="alert-triangle"
             label="Critical bugs"
-            value={count(criticalOpenCount, bugs)}
+            value={count(criticalOpenCount)}
             href="/app/customer/bugs?severity=CRITICAL"
           />
         </div>

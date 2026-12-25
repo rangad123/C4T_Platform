@@ -456,9 +456,10 @@ describe('attaching a file to a project or build', () => {
     expect(
       (await customerA.post(`${base}/materials`, { title: 'x', fileId: someoneElses })).status,
     ).toBe(400)
+    // projectA is live, so the build edit is the delivery team's (round 8 decision 8).
     expect(
       (
-        await customerA.patch(`${base}/builds/${world.projectA.buildId}`, {
+        await admin.patch(`${base}/builds/${world.projectA.buildId}`, {
           testDocumentFileId: someoneElses,
         })
       ).status,
@@ -475,8 +476,10 @@ describe('attaching a file to a project or build', () => {
     expect((await customerA.post(`${base}/materials`, { title: 'x', fileId: mine })).status).toBe(
       201,
     )
-    const build = `${base}/builds/${world.projectA.buildId}`
-    expect((await customerA.patch(build, { testDocumentFileId: mine })).status).toBe(200)
+    // projectA is live, so the customer attaches their file on a new build (round 8 decision 8).
+    const created = await customerA.post(`${base}/builds`, { name: 'B3', testDocumentFileId: mine })
+    expect(created.status).toBe(201)
+    const build = `${base}/builds/${created.body.data.id}`
     // An admin re-saving the build form that still carries the customer's file.
     expect((await admin.patch(build, { testDocumentFileId: mine })).status).toBe(200)
   })

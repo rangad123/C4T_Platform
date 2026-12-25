@@ -79,6 +79,8 @@ export function CreateProjectPage() {
     }
 
     const submit = async () => {
+        // Enter in a field sends the form even while Create is off: the same reasons hold it back here.
+        if (busy || created || (side === "admin" && !orgs.data)) return;
         if (missing) return setError(missing);
         setBusy(true);
         setError(null);

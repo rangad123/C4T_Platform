@@ -23,7 +23,7 @@ import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { hasPermission, requireRole } from '@/lib/auth/session'
 import { env } from '@/lib/env'
-import { formatDate } from '@/lib/admin/format'
+import { formatDate, formatDateTime } from '@/lib/admin/format'
 import {
   saveContentAction,
   saveSeoAction,
@@ -101,6 +101,10 @@ const NOTICES: Record<string, NoticeCopy> = {
     message: 'Marked as featured. Any previously featured post was un-featured.',
   },
   unfeatured: { tone: 'success', message: 'No longer featured.' },
+  schedule_past: {
+    tone: 'error',
+    message: 'That time has already passed. Choose a time in the future to schedule the post.',
+  },
   not_ready: {
     tone: 'error',
     message:
@@ -565,7 +569,7 @@ function PublishControls({ post }: { post: PostDetail }) {
             style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}
           >
             <input type="hidden" name="id" value={post.id} />
-            <Field label="Schedule for" htmlFor="scheduledAt">
+            <Field label="Schedule for" htmlFor="scheduledAt" hint="India time (IST).">
               <Input
                 id="scheduledAt"
                 name="scheduledAt"
@@ -596,7 +600,8 @@ function PublishControls({ post }: { post: PostDetail }) {
               fontSize: 'var(--type-body-sm-size)',
             }}
           >
-            Goes live automatically on {post.scheduledAt ? formatDate(post.scheduledAt) : '—'}.
+            Goes live automatically on{' '}
+            {post.scheduledAt ? `${formatDateTime(post.scheduledAt)} India time` : '—'}.
           </p>
           <form action={publishPostAction}>
             <input type="hidden" name="id" value={post.id} />

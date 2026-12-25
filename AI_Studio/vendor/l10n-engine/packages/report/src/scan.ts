@@ -241,6 +241,34 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
       await installHelpers(page);
       await page.evaluate(async () => { await document.fonts.ready; await ((globalThis as any).__l10nChecks as InPageHelpers).waitForLayout(); });
     };
+    /** E10: per locale and document shown (title + visible text, open shadow roots included, whitespace collapsed), the addresses that
+     *  showed it, each with its configured path. One document at two different addresses of two different configured pages is the site's
+     *  fallback page (outage, maintenance, a wall), not those pages. */
+    const shown = new Map<string, { title: string; at: Map<string, string> }>();
+    const identity = async (page: Page, locale: string, path: string): Promise<string | undefined> => {
+      const { title, text } = await page.evaluate(() => {
+        let text = '';
+        const walk = (r: Node) => {
+          const w = document.createTreeWalker(r, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) {
+            if (n.nodeType !== Node.TEXT_NODE) { if ((n as Element).shadowRoot) walk((n as Element).shadowRoot!); }
+            else if (!/^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement?.tagName ?? '')) text += ` ${n.nodeValue}`;
+          }
+        };
+        walk(document.documentElement);
+        return { title: document.title, text: text.replace(/\s+/g, ' ').trim() };
+      });
+      if (!text) return undefined; // an empty shell is never taken for a fallback page
+      const key = JSON.stringify([locale, createHash('sha256').update(`${title}\0${text}`).digest('base64')]);
+      (shown.get(key) ?? shown.set(key, { title, at: new Map() }).get(key)!).at.set(page.url(), path);
+      return key;
+    };
+    /** E10: why the page of `path` shown at `at` is the site's fallback page, or undefined. */
+    const fallback = (key: string | undefined, at: string, path: string) => {
+      const e = key === undefined ? undefined : shown.get(key);
+      const others = e ? [...e.at].filter(([u, p]) => u !== at && p !== path).map(([u]) => u) : [];
+      return others.length ? `the site showed the same page ("${e!.title}") at ${others.join(', ')}` : undefined;
+    };
     const vpName = (v: { width: number; height: number }) => `${v.width}x${v.height}`;
     /** T75: the page's text (open shadow roots included), and ms since the loader's mutation clock (T20 init script) last moved.
      *  T80/T99: plus every attribute of each element and every stylesheet's rules, so a timer's style, attribute or stylesheet change
@@ -400,17 +428,20 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
       const sb = await launch(2 * byPage.size + 10, 1000, engine);
       say({ phase: 'static-replay', engine, total: byPage.size });
       try {
+        const results: { fs: Finding[]; url: string; path: string | undefined; seen: Set<string>; error: string | undefined; key: string | undefined; at: string; when: string }[] = [];
         for (const [k, fs] of byPage) {
           const [locale, url] = JSON.parse(k) as [string, string];
           const path = pathOf.get(url);
           const seen = new Set<string>();
-          let error: string | undefined;
+          let error: string | undefined, key: string | undefined, at = url;
           const context = await freshContext(sb, locale);
           try {
             const page = await context.newPage();
             await page.setViewportSize(main);
             const status = await loader(sb, page)(url);
             if (!httpOk(status)) throw new Error(`HTTP ${status || 'no response'}`);
+            at = page.url();
+            key = await identity(page, locale, path ?? url);
             const checks = [...new Set(fs.filter((f) => f.detector.startsWith('checks/')).map((f) => f.detector.slice('checks/'.length).split('@')[0]))];
             const extra = cfg.viewports.slice(1).filter((v) => fs.some((f) => f.viewport === vpName(v)));
             const snaps = new Map<string, Map<string, PageSnapshot>>(), boxes = new Map<string, Map<string, Layout>>();
@@ -427,14 +458,21 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
               } finally { await bctx.close(); }
               for (const g of [...crossLocale(snaps, false), ...layoutDiff(boxes)]) seen.add(g.fingerprint);
             }
-            let at = main;
+            let vp = main;
             for (const f of fs.filter((x) => seen.has(x.fingerprint))) {
               const v = cfg.viewports.find((x) => vpName(x) === f.viewport) ?? main;
-              if (v !== at) { await page.setViewportSize(v); await settle(page); at = v; }
+              if (v !== vp) { await page.setViewportSize(v); await settle(page); vp = v; }
               await attachElementCrop(page, f, `${OUT}/screenshots`, cfg.maskSelectors);
             }
           } catch (e) { error = (e as Error).message.split('\n')[0]; } finally { await context.close(); }
-          const when = new Date().toISOString();
+          results.push({ fs, url, path, seen, error, key, at, when: new Date().toISOString() });
+        }
+        for (const r of results) {
+          const { fs, path, seen, when } = r;
+          // E10: a fresh load that showed the site's fallback page (also seen at another address) reproduces nothing.
+          const why = fallback(r.key, r.at, path ?? r.url);
+          if (why) seen.clear();
+          const error = why ?? r.error;
           for (const f of fs) {
             const ok = seen.has(f.fingerprint);
             f.reproduction = [`Open a new browser context with locale ${f.locale}`, ...(cfg.localeStrategy.kind === 'cookie' ? [`Set the cookie ${cfg.localeStrategy.name}=${f.locale}`] : []),
@@ -560,6 +598,7 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
         const tag = (v?: string) => (engine === 'chromium' ? v : `${v ?? vpName(cfg.viewports[0])}@${engine}`);
         snapshots.clear();
         layouts.clear();
+        shown.clear();
         say({ phase: 'static', engine, done: 0, total: cfg.locales.length * cfg.pages.length, message: `launching browser${engine === 'chromium' ? '' : ` (${engine})`}` });
         const sb = await launch(cfg.locales.length * cfg.pages.length + 10, 1000, engine);
         if (engine === 'chromium') chromium = sb.browserVersion;
@@ -575,22 +614,35 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
             const page = await context.newPage();
             await page.setViewportSize(cfg.viewports[0]);
             const load = loader(sb, page);
-            for (const p of cfg.pages) {
-              input.signal?.throwIfAborted();
-              const url = urlFor(locale, p);
-              try {
-                const status = await load(url);
-                if (!httpOk(status)) { errors.push(`${url}: HTTP ${status || 'no response'}`); continue; }
-                pageFindings.push(...await staticFindings(page, locale, STATIC_CHECKS, cfg.viewports.slice(1), p));
-                pathOf.set(page.url(), p);
-                if (pluralIndex) checkedScopes.add(scopeKey({ detector: 'resources/plural-render', locale, page: page.url(), viewport: tag() }));
-                for (const id of STATIC_CHECKS) {
-                  checkedScopes.add(scopeKey({ detector: `checks/${id}`, locale, page: page.url(), viewport: tag() }));
-                  if (VIEWPORT_SENSITIVE.includes(id)) for (const v of cfg.viewports.slice(1)) checkedScopes.add(scopeKey({ detector: `checks/${id}`, locale, page: page.url(), viewport: tag(`${v.width}x${v.height}`) }));
-                }
+            // E10: a locale's pages are kept once all are loaded, so a page whose document another address also showed is dropped.
+            const loaded: { url: string; at: string; key: string | undefined; path: string; findings: Finding[]; scopes: string[] }[] = [];
+            try {
+              for (const p of cfg.pages) {
+                input.signal?.throwIfAborted();
+                const url = urlFor(locale, p);
+                try {
+                  const status = await load(url);
+                  if (!httpOk(status)) { errors.push(`${url}: HTTP ${status || 'no response'}`); continue; }
+                  const at = page.url(), key = await identity(page, locale, p);
+                  const findings = await staticFindings(page, locale, STATIC_CHECKS, cfg.viewports.slice(1), p);
+                  const scopes = pluralIndex ? [scopeKey({ detector: 'resources/plural-render', locale, page: page.url(), viewport: tag() })] : [];
+                  for (const id of STATIC_CHECKS) {
+                    scopes.push(scopeKey({ detector: `checks/${id}`, locale, page: page.url(), viewport: tag() }));
+                    if (VIEWPORT_SENSITIVE.includes(id)) for (const v of cfg.viewports.slice(1)) scopes.push(scopeKey({ detector: `checks/${id}`, locale, page: page.url(), viewport: tag(`${v.width}x${v.height}`) }));
+                  }
+                  loaded.push({ url, at, key, path: p, findings, scopes });
+                  pathOf.set(page.url(), p);
+                } catch (e) { errors.push(`${url}: ${(e as Error).message.split('\n')[0]}`); }
+                finally { say({ phase: 'static', engine, locale, page: url, done: ++done, total: cfg.locales.length * cfg.pages.length }); }
+              }
+            } finally {
+              for (const l of loaded) {
+                const why = fallback(l.key, l.at, l.path);
+                if (why) { errors.push(`${l.url}: ${why}, not this page, so it was not checked`); snapshots.get(l.path)?.delete(locale); layouts.get(l.path)?.delete(locale); continue; }
+                pageFindings.push(...l.findings);
+                for (const s of l.scopes) checkedScopes.add(s);
                 coverage.pages = (coverage.pages as number) + 1;
-              } catch (e) { errors.push(`${url}: ${(e as Error).message.split('\n')[0]}`); }
-              finally { say({ phase: 'static', engine, locale, page: url, done: ++done, total: cfg.locales.length * cfg.pages.length }); }
+              }
             }
             await context.close();
           }

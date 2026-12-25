@@ -136,7 +136,7 @@ export async function analyzeApplication(
     } = {},
 ): Promise<AppModel> {
     const apiText = base.apis.length
-        ? base.apis.slice(0, 40).map((a: ApiEndpointModel) => `${a.method} ${a.path} → ${a.statuses.join("/") || "?"} (${a.source})`).join("\n")
+        ? base.apis.slice(0, 40).map((a: ApiEndpointModel) => `${a.method} ${a.path}${a.graphql ? ` ${a.graphql.operation}` : ""} → ${a.statuses.join("/") || "?"} (${a.source})`).join("\n")
         : "none observed";
 
     const linked = opts.linkSteps !== false;
@@ -177,8 +177,12 @@ ${pagesText(base.pages)}${roleText}`,
     }
 
     const byPath = new Map(analysis.pagePurposes.map((p) => [p.path, p]));
+    // An answer that leaves out a page's query still names it (/search for /search?q=shoes), but not when that path is a page of its own:
+    // the views of a hash-routed app (/#/inbox) are not the start page "/".
+    const ownPaths = new Set(base.pages.map((p) => p.path));
     const pages = base.pages.map((p) => {
-        const hit = byPath.get(p.path) ?? byPath.get(new URL(p.url).pathname);
+        const bare = new URL(p.url).pathname;
+        const hit = byPath.get(p.path) ?? (bare !== p.path && ownPaths.has(bare) ? undefined : byPath.get(bare));
         if (hit) return { ...p, type: hit.type, purpose: hit.purpose };
         // Not answered for a page that did not change: what was understood about it last time stays.
         const known = opts.reuse?.pages.get(p.path);

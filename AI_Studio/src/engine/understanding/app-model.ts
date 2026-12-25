@@ -142,6 +142,8 @@ export interface OpenApiParameter {
     location: "query" | "path" | "header" | "cookie";
     required: boolean;
     type: string;
+    /** The documented format (date, date-time, uuid): a made-up value must have it. */
+    format?: string;
     enum?: unknown[];
     example?: unknown;
 }

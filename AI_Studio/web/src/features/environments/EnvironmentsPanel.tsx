@@ -154,7 +154,7 @@ export function EnvironmentsPanel({ projectId, onStarted, onClose }: { projectId
             {list.loading ? (
                 <ListSkeleton rows={2} />
             ) : list.error ? (
-                <Callout tone="danger">We couldn’t load the environments. Close this panel and try again.</Callout>
+                <Callout tone="danger" actions={<Button size="sm" onClick={() => void list.reload()}>Try again</Button>}>We couldn’t load the environments. {describeApiError(list.error)}</Callout>
             ) : (
                 <>
                     {envs.length === 0 && !form && <p className="t-meta">No environments yet.</p>}

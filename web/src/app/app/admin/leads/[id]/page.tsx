@@ -149,9 +149,9 @@ export default async function LeadDetailPage({
             title="You don't have access to this lead"
             description="Ask an administrator to grant you the lead.read permission."
             action={
-              <Link href="/app/admin/leads">
-                <Button variant="secondary">Back to leads</Button>
-              </Link>
+              <Button href="/app/admin/leads" variant="secondary">
+                Back to leads
+              </Button>
             }
           />
         </main>
@@ -168,9 +168,9 @@ export default async function LeadDetailPage({
             title="Couldn't load this lead"
             description="The leads service is unreachable. Refresh in a moment."
             action={
-              <Link href="/app/admin/leads">
-                <Button variant="secondary">Back to leads</Button>
-              </Link>
+              <Button href="/app/admin/leads" variant="secondary">
+                Back to leads
+              </Button>
             }
           />
         </main>
@@ -234,15 +234,24 @@ export default async function LeadDetailPage({
         </div>
 
         <div
+          // Wraps: a fixed second column of 280px left the message no room on a phone.
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(0, 1fr) minmax(280px, 360px)',
+            display: 'flex',
+            flexWrap: 'wrap',
             gap: 'var(--space-7)',
-            alignItems: 'start',
+            alignItems: 'flex-start',
           }}
         >
           {/* LEFT — message + meta */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-7)' }}>
+          <div
+            style={{
+              flex: '999 1 420px',
+              minWidth: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--space-7)',
+            }}
+          >
             <section
               style={{
                 padding: 'var(--space-7)',
@@ -334,7 +343,16 @@ export default async function LeadDetailPage({
           </div>
 
           {/* RIGHT — triage: status + notes */}
-          <aside style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+          <aside
+            style={{
+              flex: '1 1 280px',
+              maxWidth: 360,
+              minWidth: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--space-5)',
+            }}
+          >
             <div
               style={{
                 padding: 'var(--space-7)',

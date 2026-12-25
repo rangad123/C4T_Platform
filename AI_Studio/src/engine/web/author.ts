@@ -61,7 +61,7 @@ export interface AuthorInput {
     scenario: Scenario;
     credentials?: { username: string; password: string };
     /** Resume mode (repair): steps to replay first, and why the previous version failed. */
-    resume?: { prefix: Step[]; failure: string; /** The note is a review's list of changes, not a failed run. */ review?: boolean };
+    resume?: { prefix: Step[]; failure: string; /** The note is a review's list of changes, not a failed run. */ review?: boolean; /** The test's own values ({{name}} in its steps), so the replayed steps type them. */ testData?: Record<string, string> };
     /** Called for each tool action (the job sink takes it; tool calls are not stored, see repo-sink.ts agentAction). */
     onAction?: (a: { tool: string; args: unknown; ok: boolean; observation: string }) => void;
     maxSteps?: number;
@@ -92,6 +92,8 @@ export interface AuthorInput {
      * only. Absent or false: it stops before paying.
      */
     allowPurchases?: boolean;
+    /** A planned scenario with the project's "Include API tests that change data" off: it creates, edits and deletes no record (r9-2). */
+    readOnly?: boolean;
     /** The ids of the project's requirements (the job's requirements document): an expected result naming one the scenario covers is stated (statedSource). */
     requirementIds?: readonly string[];
     /**
@@ -471,15 +473,22 @@ const PAYMENT_RULES = {
         "- This project allows tests that change data, so placing orders and making payments in the application under test is allowed when the scenario needs it.\n" +
         "  Other irreversible real-world actions (deleting accounts, sending messages to real people) are still never performed: stop before them and assert on the UI.",
 } as const;
+/** The writer's rule for a planned scenario while tests that change data are off (r9-2): exploration submits no form then either. */
+const READ_ONLY_RULE = `
+
+DATA CHANGES ARE OFF
+- This project does not allow tests that change data. Never add, change or delete a record (an item, a cart line, an order, a profile,
+  a setting), and never submit a form with values the application would accept and save. Fill the form, check what the page says, and stop
+  before the final submit, unless the scenario submits values the form must refuse and checks the refusal.`;
 const NO_REAL_CARDS = "- Never type a real card number: pay only with test data you were given (the test account, test card values in the test data or notes, or the application's own test-mode values shown on the page).";
 
 /**
  * The writer's instructions. `allowPurchases` (AuthorInput, from the project's allowMutatingApiTests) relaxes the payment rule; the
  * no-real-card-numbers rule holds either way. The vision, test-data and compact-snapshot notes are added when those are on.
  */
-export function authoringSystem(o: { allowPurchases?: boolean; vision?: boolean; testData?: boolean; compact?: boolean; /** The test mailbox's address (`qa+{{unique}}@…`). */ mailbox?: string; /** The test accounts continueAs may switch to. */ accounts?: readonly string[] }): string {
+export function authoringSystem(o: { allowPurchases?: boolean; readOnly?: boolean; vision?: boolean; testData?: boolean; compact?: boolean; /** The test mailbox's address (`qa+{{unique}}@…`). */ mailbox?: string; /** The test accounts continueAs may switch to. */ accounts?: readonly string[] }): string {
     const base = SYSTEM_TEMPLATE.replace("@@PAYMENT_RULE@@", `${o.allowPurchases === true ? PAYMENT_RULES.on : PAYMENT_RULES.off}\n${NO_REAL_CARDS}`);
-    return base + (o.vision ? VISION_AUTHORING_NOTE : "") + (o.testData ? TEST_DATA_AUTHORING_NOTE : "") + (o.compact ? COMPACT_SNAPSHOT_NOTE : "") + (o.mailbox ? mailboxNote(o.mailbox) : "") + (o.accounts?.length ? accountsNote(o.accounts) : "");
+    return base + (o.vision ? VISION_AUTHORING_NOTE : "") + (o.testData ? TEST_DATA_AUTHORING_NOTE : "") + (o.compact ? COMPACT_SNAPSHOT_NOTE : "") + (o.mailbox ? mailboxNote(o.mailbox) : "") + (o.accounts?.length ? accountsNote(o.accounts) : "") + (o.readOnly ? READ_ONLY_RULE : "");
 }
 
 /** Other test accounts (workflows-3): a hand-off between accounts is one test. */
@@ -960,7 +969,7 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
     const failedChecks: Array<{ step: Step; observed: string; at: number }> = [];
     const masks = observedTextSecrets(runSecretsOf(input));
     const observations: string[] = [];
-    const data: RuntimeData = runtimeData({}, credentials);
+    const data: RuntimeData = runtimeData(resume?.testData ?? {}, credentials);
     /** The project's test mailbox (workflows-8): only emails that arrive after this writer started are read. */
     const mailbox = ctx.testMailbox;
     const mailSince = Date.now();
@@ -1488,7 +1497,7 @@ ${snapshot}`;
         const generated = await generateText({
             model: ctx.llm.model,
             system: [
-                { role: "system", content: authoringSystem({ allowPurchases: input.allowPurchases, vision: input.vision, testData: Boolean(input.testData), compact: Boolean(view), mailbox: mailbox?.address, accounts: accounts.map((a) => a.name) }) },
+                { role: "system", content: authoringSystem({ allowPurchases: input.allowPurchases, readOnly: input.readOnly, vision: input.vision, testData: Boolean(input.testData), compact: Boolean(view), mailbox: mailbox?.address, accounts: accounts.map((a) => a.name) }) },
                 { role: "system", content: fenceRule(fence) },
             ],
             prompt,

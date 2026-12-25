@@ -316,7 +316,8 @@ async function storeMatches(t: Sql, d: RunDeps, analysed: Row, matches: Analysed
     }
     // This bug's earlier proposals that the new analysis no longer makes. Pairs another bug proposed are dropped only when this bug changed
     // since its last analysis: on a first analysis it may simply not have compared with that bug (pool and match limits).
-    const changed = analysed.analysed_hash != null;
+    // Re-analyse all also takes bugs whose text is as last analysed: those are not changed.
+    const changed = analysed.analysed_hash != null && analysed.analysed_hash !== analysed.content_hash;
     await t.run(
         `UPDATE triage_matches SET state = 'superseded' WHERE (bug_id = ?${changed ? " OR candidate_id = ?" : ""}) AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`,
         ...(changed ? [bugId, bugId] : [bugId]), ...kept,

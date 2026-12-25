@@ -97,7 +97,7 @@ const LABEL: Record<MatchKind, string> = {
 
 /**
  * Compare bug `a` (the one being analysed) with candidate `b`.
- * Returns null when nothing technical connects them (independent).
+ * Returns null when nothing technical connects them (independent), a shared component alone included.
  *
  * exact needs the same error signature (more than a bare HTTP status) AND one of: a shared
  * endpoint, the same top of the stack, or a shared URL with the same steps.
@@ -152,7 +152,8 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
         phrases.push("a person already marked one a duplicate of the other");
     }
 
-    if (signals.length === 0) return null;
+    // A component (an area, or a path segment such as a locale "en") is shared by unrelated bugs: alone it connects nothing.
+    if (signals.every((s) => s.signal === "component")) return null;
 
     // Each extra corroborating signal adds a little, inside the kind's band.
     const extra = (used: number) => Math.max(0, signals.length - used) * 2;

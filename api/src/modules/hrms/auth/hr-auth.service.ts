@@ -15,12 +15,7 @@ import {
   HR_INVITATION_TTL_MS,
 } from '../../../lib/tokens.js'
 import { sendMail, hrPasswordResetEmail, hrInvitationEmail } from '../../../lib/mailer.js'
-import {
-  UnauthorizedError,
-  ForbiddenError,
-  BadRequestError,
-  NotFoundError,
-} from '../../../lib/errors.js'
+import { AppError, UnauthorizedError, BadRequestError, NotFoundError } from '../../../lib/errors.js'
 import { logger } from '../../../lib/logger.js'
 
 /**
@@ -128,9 +123,15 @@ async function openSession(
   }
 }
 
+/*
+  Both refusals below are 403s with their own codes. As plain FORBIDDEN the
+  sign-in form could not tell them apart from anything else and said "Sign-in
+  failed. Please try again." to someone locked out or no longer employed; its
+  `account_locked` / `account_unavailable` messages never showed.
+*/
 function assertUsableStatus(status: HrEmployeeStatus): void {
   if (status === HrEmployeeStatus.RESIGNED || status === HrEmployeeStatus.TERMINATED) {
-    throw new ForbiddenError('This account no longer has access to HRMS')
+    throw new AppError(403, 'ACCOUNT_UNAVAILABLE', 'This account no longer has access to HRMS')
   }
 }
 
@@ -162,12 +163,18 @@ export async function login(
   }
 
   if (record.lockedUntil && record.lockedUntil > new Date()) {
-    throw new ForbiddenError('Too many failed attempts. Try again in a few minutes.')
+    throw new AppError(
+      403,
+      'ACCOUNT_LOCKED',
+      'Too many failed attempts. Try again in a few minutes.',
+    )
   }
 
   const valid = await verifyPassword(record.passwordHash, input.password)
   if (!valid) {
-    const nextCount = record.failedLoginCount + 1
+    // A lock still set here has run out (a live one was refused above): start
+    // the count again, as the platform's sign-in does.
+    const nextCount = (record.lockedUntil ? 0 : record.failedLoginCount) + 1
     await prisma.hrEmployee.update({
       where: { id: record.id },
       data: {
@@ -317,7 +324,9 @@ export async function changePassword(
   if (!employee) throw new NotFoundError('Employee')
 
   const valid = await verifyPassword(employee.passwordHash, currentPassword)
-  if (!valid) throw new UnauthorizedError('Current password is incorrect')
+  // Not UNAUTHORIZED: the web reads that as an expired token, refreshes and sends the same
+  // password again, so every typo spent two of the ten tries (as on the platform form).
+  if (!valid) throw new AppError(401, 'WRONG_PASSWORD', 'Current password is incorrect')
   if (newPassword.length < 12) {
     throw new BadRequestError('Password must be at least 12 characters')
   }

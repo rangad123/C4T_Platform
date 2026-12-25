@@ -4,6 +4,7 @@ import {
   AssignmentStatus,
   OrgMemberRole,
   BugFieldType,
+  ProjectApplicationStatus,
   Role,
 } from '@prisma/client'
 import { PERMISSIONS } from '../../config/permissions.js'
@@ -11,16 +12,26 @@ import { prisma } from '../../lib/prisma.js'
 import { NotFoundError, ForbiddenError, BadRequestError, ConflictError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import { isAdminSide } from '../../middleware/authorize.js'
-import { projectScope } from '../../lib/access/scopes.js'
-import { projectRelations } from '../../lib/access/relations.js'
+import {
+  isScopedSubAdmin,
+  projectScope,
+  scopedOrganisationFilter,
+} from '../../lib/access/scopes.js'
+import { projectRelations, type RelationSet } from '../../lib/access/relations.js'
+import { briefBuilds } from '../../lib/access/build-brief.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
 import {
   assertAssignable,
+  assertMayTakeWork,
   refreshTesterAggregates,
   ACCEPTED_BUG_STATUSES,
 } from '../testers/testers.service.js'
-import { createNotification, createNotifications } from '../notifications/notifications.service.js'
+import {
+  createNotification,
+  createNotifications,
+  deliverySide,
+} from '../notifications/notifications.service.js'
 import { nextReference } from '../../lib/reference.js'
 import { PROJECT_SORT_FIELDS, type ListProjectsQuery } from './projects.schema.js'
 
@@ -123,6 +134,8 @@ const buildSummarySelect = {
   name: true,
   isDefault: true,
   createdAt: true,
+  // The tester page shows its "Bugs (others)" tab from this, build ?? project, as bugRelations decides.
+  testersCanSeeOtherBugs: true,
 } satisfies Prisma.BuildSelect
 
 /** The full shape for Build Details / Edit Build — every field §6 of the brief asks for. */
@@ -384,7 +397,17 @@ export async function listProjects(user: Express.AuthenticatedUser, query: ListP
 const SEAT_RELEASED: AssignmentStatus[] = [AssignmentStatus.DECLINED, AssignmentStatus.REMOVED]
 
 /**
- * People on each project: distinct testers on any build, leaving out anyone
+ * Rows that hold a seat under the project's tester cap: not declined or
+ * removed, and on a live build. A build that was archived hands its seats
+ * back (owner decision, round 8 question 12).
+ */
+const HOLDS_PROJECT_SEAT = {
+  status: { notIn: SEAT_RELEASED },
+  build: { deletedAt: null },
+} satisfies Prisma.ProjectAssignmentWhereInput
+
+/**
+ * People on each project: distinct testers on any live build, leaving out anyone
  * who declined or was removed. The same count `maxTesters` is enforced
  * against in `assignTesters`, so a page showing "3 / 5" agrees with what the
  * next invitation is allowed to do.
@@ -394,7 +417,7 @@ async function testerHeadcounts(projectIds: string[]): Promise<Map<string, numbe
   if (projectIds.length === 0) return counts
   const pairs = await prisma.projectAssignment.groupBy({
     by: ['projectId', 'testerId'],
-    where: { projectId: { in: projectIds }, status: { notIn: SEAT_RELEASED } },
+    where: { projectId: { in: projectIds }, ...HOLDS_PROJECT_SEAT },
   })
   for (const pair of pairs) counts.set(pair.projectId, (counts.get(pair.projectId) ?? 0) + 1)
   return counts
@@ -463,6 +486,9 @@ export async function getProject(
         },
       },
       assignments: {
+        // Rows on an archived build are left out, so a tester is never landed on
+        // a build that is gone or shown an invitation the API refuses to answer.
+        where: { build: { deletedAt: null } },
         select: {
           buildId: true,
           status: true,
@@ -546,7 +572,10 @@ export async function getProject(
     distinctTesterCount: (await testerHeadcounts([id])).get(id) ?? 0,
     activeBuildId,
     instructions: seesBrief ? project.instructions : null,
-    materials: seesBrief ? project.materials.filter((m) => m.buildId === activeBuildId) : [],
+    // Materials are the active build's brief, which a tester reads only on a build they are on.
+    materials: (await briefBuilds(user, id, relations))(activeBuildId)
+      ? project.materials.filter((m) => m.buildId === activeBuildId)
+      : [],
     /**
      * A tester sees only their OWN row for the active build, never the rest
      * of the crowd — matching `assignments`' shape for team-side callers,
@@ -655,10 +684,15 @@ async function resolveOrganisationId(
 ): Promise<string> {
   if (isAdminSide(user)) {
     if (!requested) throw new BadRequestError('organisationId is required')
+    // A Sub-Admin held to their assigned projects creates projects only for
+    // those projects' organisations (owner decision 48, round 9); any other
+    // is a 404, the same as one that does not exist, as on the organisation
+    // pages.
     const org = await prisma.organisation.findFirst({
-      where: { id: requested, deletedAt: null },
+      where: { id: requested, deletedAt: null, ...scopedOrganisationFilter(user) },
       select: { id: true },
     })
+    if (!org && isScopedSubAdmin(user)) throw new NotFoundError('Organisation')
     if (!org) throw new BadRequestError('Organisation does not exist')
     return org.id
   }
@@ -759,6 +793,26 @@ export async function createProject(
   return project
 }
 
+function isPlatformSideOf(relations: RelationSet): boolean {
+  return (
+    relations.has('platform:admin') ||
+    relations.has('platform:subadmin') ||
+    relations.has('project:manager')
+  )
+}
+
+/**
+ * A customer reshapes a project, and its builds, only while it is a draft or awaiting approval. Once the
+ * project is live the delivery team owns those details: a customer changing a running build's status,
+ * instructions, tester cap or bug visibility, or removing the build, would change the work under testers
+ * already on it. Adding a new build stays open (owner decision, round 7 question 8).
+ */
+function assertCustomerMayReshape(status: string): void {
+  if (status !== ProjectStatus.DRAFT && status !== ProjectStatus.SUBMITTED) {
+    throw new ForbiddenError('This project can no longer be edited. Contact your account manager.')
+  }
+}
+
 export async function updateProject(
   user: Express.AuthenticatedUser,
   id: string,
@@ -771,18 +825,11 @@ export async function updateProject(
   authorize(user, 'project.update', resolved.relations)
 
   const { relations, project } = resolved
-  const isPlatformSide =
-    relations.has('platform:admin') ||
-    relations.has('platform:subadmin') ||
-    relations.has('project:manager')
+  const isPlatformSide = isPlatformSideOf(relations)
 
   // A customer may only reshape the project while it is still a draft.
   if (!isPlatformSide) {
-    if (project.status !== ProjectStatus.DRAFT && project.status !== ProjectStatus.SUBMITTED) {
-      throw new ForbiddenError(
-        'This project can no longer be edited. Contact your account manager.',
-      )
-    }
+    assertCustomerMayReshape(project.status)
     // progressPercent is maintained by the delivery team, not the customer.
     delete input.progressPercent
   }
@@ -898,8 +945,12 @@ export async function changeStatus(
     }),
   ])
 
+  // Not the person who made the change: a customer submitting their own
+  // draft was told (and emailed) that it is now submitted.
   await createNotifications(
-    [...assignments.map((a) => a.testerId), ...owners.map((o) => o.userId)],
+    [...assignments.map((a) => a.testerId), ...owners.map((o) => o.userId)].filter(
+      (userId) => userId !== user.id,
+    ),
     {
       type: 'PROJECT_STATUS_CHANGED',
       title: `Project "${project.title}" is now ${status.toLowerCase().replace('_', ' ')}`,
@@ -907,21 +958,54 @@ export async function changeStatus(
     },
   )
 
+  // A submitted project waits for the delivery side to approve it: tell them (owner decision,
+  // round 8 question 21).
+  if (status === ProjectStatus.SUBMITTED) {
+    const approvers = await deliverySide(id, PERMISSIONS.PROJECT_WRITE)
+    await createNotifications(
+      approvers.filter((userId) => userId !== user.id),
+      {
+        type: 'PROJECT_STATUS_CHANGED',
+        title: `Project "${project.title}" was submitted for approval`,
+        link: `/app/projects/${id}`,
+      },
+    )
+  }
+
   return updated
 }
 
-export async function archiveProject(id: string) {
+/**
+ * `project.delete` names no project, so the route alone let a Sub-Admin held
+ * to their assigned projects (or without `project.read`) archive anyone's.
+ * The project must be one the caller can see (`projectScope`), else 404.
+ */
+export async function archiveProject(user: Express.AuthenticatedUser, id: string) {
   const project = await prisma.project.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, ...visibilityFilter(user) },
     select: { id: true },
   })
   if (!project) throw new NotFoundError('Project')
 
-  return prisma.project.update({
-    where: { id },
-    data: { deletedAt: new Date(), status: ProjectStatus.CANCELLED },
-    select: { id: true, status: true, deletedAt: true },
-  })
+  const now = new Date()
+  const [archived] = await prisma.$transaction([
+    prisma.project.update({
+      where: { id },
+      data: { deletedAt: now, status: ProjectStatus.CANCELLED },
+      select: { id: true, status: true, deletedAt: true },
+    }),
+    // As for an archived build: applications still waiting are closed, with a note the tester
+    // sees on Apply, and nobody named as the decider (owner decision, round 9 question 45).
+    prisma.projectApplication.updateMany({
+      where: { projectId: id, status: ProjectApplicationStatus.PENDING },
+      data: {
+        status: ProjectApplicationStatus.WITHDRAWN,
+        decisionNote: 'This project was archived, so the application was closed.',
+        decidedAt: now,
+      },
+    }),
+  ])
+  return archived
 }
 
 // ─── Materials (§2.3 "testing instructions, scope, and materials") ───────────
@@ -1239,6 +1323,88 @@ async function resolveAssignmentConfigurations(
   return resolved
 }
 
+/**
+ * Refuses when taking `testerIds` onto the project would exceed `maxTesters`.
+ *
+ * Maximum testers counts PEOPLE on the project, not roster rows — a tester
+ * already on one build who joins another does not consume a second seat.
+ * REMOVED/DECLINED testers freed up their slot, and so did rows on an
+ * archived build; everything else still holds one. A tester coming back from
+ * REMOVED/DECLINED needs a seat again, which is why both inviting and the
+ * roster status change call this.
+ *
+ * Guarded on `newSeatsNeeded > 0`: someone already holding a seat draws down
+ * nothing, even if the roster is over cap for unrelated reasons.
+ */
+async function assertSeatsFor(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  maxTesters: number | null,
+  testerIds: readonly string[],
+  buildId: string,
+): Promise<void> {
+  if (testerIds.length === 0) return
+  await assertBuildSeatsFor(db, buildId, testerIds)
+  if (maxTesters === null) return
+  const currentlyOnRoster = await db.projectAssignment.findMany({
+    where: { projectId, ...HOLDS_PROJECT_SEAT },
+    select: { testerId: true },
+    distinct: ['testerId'],
+  })
+  const occupiedSeats = new Set(currentlyOnRoster.map((r) => r.testerId))
+  const newSeatsNeeded = testerIds.filter((id) => !occupiedSeats.has(id)).length
+  const remaining = maxTesters - occupiedSeats.size
+  if (newSeatsNeeded > 0 && newSeatsNeeded > remaining) {
+    throw new ConflictError(
+      remaining <= 0
+        ? `This project is already at its limit of ${maxTesters} tester${maxTesters === 1 ? '' : 's'}.`
+        : `Only ${remaining} more tester${remaining === 1 ? '' : 's'} can be added — this project is capped at ${maxTesters}.`,
+    )
+  }
+}
+
+/**
+ * The build's own cap (`Build.maxTesters`, "Null defers to the project").
+ * The customer sets it on the build form and the admin page shows it, so it
+ * has to hold. A tester has one row per build, so this counts rows on the
+ * build that still hold a seat.
+ */
+async function assertBuildSeatsFor(
+  db: Prisma.TransactionClient,
+  buildId: string,
+  testerIds: readonly string[],
+): Promise<void> {
+  const build = await db.build.findUnique({
+    where: { id: buildId },
+    select: { maxTesters: true },
+  })
+  const cap = build?.maxTesters ?? null
+  if (cap === null) return
+  const seated = await db.projectAssignment.findMany({
+    where: { buildId, status: { notIn: SEAT_RELEASED } },
+    select: { testerId: true },
+  })
+  const onBuild = new Set(seated.map((row) => row.testerId))
+  const newSeatsNeeded = testerIds.filter((id) => !onBuild.has(id)).length
+  const remaining = cap - onBuild.size
+  if (newSeatsNeeded > 0 && newSeatsNeeded > remaining) {
+    throw new ConflictError(
+      remaining <= 0
+        ? `This build is already at its limit of ${cap} tester${cap === 1 ? '' : 's'}.`
+        : `Only ${remaining} more tester${remaining === 1 ? '' : 's'} can be added — this build is capped at ${cap}.`,
+    )
+  }
+}
+
+/**
+ * The seat count and the write that takes a seat have to be one step: the admin bulk update sends four
+ * PATCHes at once, and without this each one counted the same free seats before any of them wrote, so a
+ * project capped at 5 with 4 seated ended at 8. Held until the transaction ends.
+ */
+async function lockProjectSeats(db: Prisma.TransactionClient, projectId: string): Promise<void> {
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`project-seats:${projectId}`}))`
+}
+
 export async function assignTesters(
   projectId: string,
   testerIds: string[],
@@ -1271,6 +1437,13 @@ export async function assignTesters(
   }
 
   /**
+   * Resolved before the write, so a configuration naming someone else's
+   * device fails the whole batch rather than inviting half of it and then
+   * throwing — the same all-or-nothing the tester validation above gives.
+   */
+  const configured = await resolveAssignmentConfigurations(configurations)
+
+  /**
    * A tester keeps one roster row per (project, BUILD) — see the schema
    * comment on `ProjectAssignment.buildId` — so someone already on THIS build
    * gets no second row, while someone on a different build of this project is
@@ -1288,92 +1461,75 @@ export async function assignTesters(
    * A live row (INVITED, ACCEPTED, ACTIVE, COMPLETED) is still skipped:
    * re-inviting someone who is already working on the build would reset
    * their standing for no reason.
-   */
-  const existing = await prisma.projectAssignment.findMany({
-    where: { projectId, buildId, testerId: { in: unique } },
-    select: { id: true, testerId: true, status: true },
-  })
-
-  const REVIVABLE: AssignmentStatus[] = [AssignmentStatus.DECLINED, AssignmentStatus.REMOVED]
-  const revivable = existing.filter((e) => REVIVABLE.includes(e.status))
-  const blocking = existing.filter((e) => !REVIVABLE.includes(e.status))
-
-  const blocked = new Set(blocking.map((e) => e.testerId))
-  const toRevive = revivable.filter((e) => unique.includes(e.testerId))
-  const reviveIds = new Set(toRevive.map((e) => e.testerId))
-  const toCreate = unique.filter((id) => !blocked.has(id) && !reviveIds.has(id))
-
-  /** Everyone who ends up invited by this call, however they got there. */
-  const invitedTesterIds = [...toCreate, ...toRevive.map((e) => e.testerId)]
-
-  if (project.maxTesters !== null && invitedTesterIds.length > 0) {
-    // Maximum testers counts PEOPLE on the project, not roster rows — a
-    // tester already on one build who is now also being invited onto this
-    // one does not consume a second seat. REMOVED/DECLINED testers freed up
-    // their slot; everything else still occupies one.
-    const currentlyOnRoster = await prisma.projectAssignment.findMany({
-      where: { projectId, status: { notIn: SEAT_RELEASED } },
-      select: { testerId: true },
-      distinct: ['testerId'],
-    })
-    const occupiedSeats = new Set(currentlyOnRoster.map((r) => r.testerId))
-    /**
-     * Only testers genuinely NEW to the project (not already occupying a seat
-     * via a different build) draw down the remaining count.
-     *
-     * A revived tester counts here too, and must: DECLINED and REMOVED are
-     * excluded from `occupiedSeats` above, so bringing one back re-occupies a
-     * seat that the cap had already handed to someone else. Counting only
-     * `toCreate` would let a project quietly exceed its own limit by reviving.
-     */
-    const newSeatsNeeded = invitedTesterIds.filter((id) => !occupiedSeats.has(id)).length
-    const remaining = project.maxTesters - occupiedSeats.size
-    // Guarded on `newSeatsNeeded > 0`: someone already occupying a seat
-    // (via a different build) draws down nothing by joining another one,
-    // even if the roster is already over cap for unrelated reasons — only a
-    // genuinely NEW person can be refused here.
-    if (newSeatsNeeded > 0 && newSeatsNeeded > remaining) {
-      throw new ConflictError(
-        remaining <= 0
-          ? `This project is already at its limit of ${project.maxTesters} tester${project.maxTesters === 1 ? '' : 's'}.`
-          : `Only ${remaining} more tester${remaining === 1 ? '' : 's'} can be added — this project is capped at ${project.maxTesters}.`,
-      )
-    }
-  }
-
-  /**
-   * Resolved before the write, so a configuration naming someone else's
-   * device fails the whole batch rather than inviting half of it and then
-   * throwing — the same all-or-nothing the tester validation above gives.
-   */
-  const configured = await resolveAssignmentConfigurations(configurations)
-
-  /**
-   * Creating and reviving in one transaction.
    *
-   * Both are the same act from the reader's side — "invite these people" —
-   * so a batch that half-applies would leave a roster nobody asked for. The
-   * notifications go out afterwards, outside the transaction, because a
-   * notification failing is not a reason to un-invite anyone.
+   * Reading the roster, counting the seats and taking them is one transaction
+   * under the project's seat lock, so two calls at once cannot both see the
+   * same free seat (see lockProjectSeats).
    */
-  if (toCreate.length > 0 || toRevive.length > 0) {
-    await prisma.$transaction([
-      ...(toCreate.length > 0
-        ? [
-            prisma.projectAssignment.createMany({
-              data: toCreate.map((testerId) => ({
-                projectId,
-                buildId,
-                testerId,
-                status: initialStatus,
-                ...(accepted ? { respondedAt: new Date() } : {}),
-                notes: notes ?? null,
-                assignedDeviceId: configured.get(testerId)?.deviceId ?? null,
-                assignedBrowserId: configured.get(testerId)?.browserId ?? null,
-              })),
-            }),
-          ]
-        : []),
+  const { toCreate, toRevive, acceptIds, blocked, invitedTesterIds } = await prisma.$transaction(
+    async (tx) => {
+      await lockProjectSeats(tx, projectId)
+      const existing = await tx.projectAssignment.findMany({
+        where: { projectId, buildId, testerId: { in: unique } },
+        select: { id: true, testerId: true, status: true },
+      })
+
+      const REVIVABLE: AssignmentStatus[] = [AssignmentStatus.DECLINED, AssignmentStatus.REMOVED]
+      const revivable = existing.filter((e) => REVIVABLE.includes(e.status))
+      /**
+       * An accepted application from a tester who was meanwhile invited to the same build: they asked for the
+       * work, so the invitation is answered for them. Before, the row was skipped as "already on the build", the
+       * application read ACCEPTED, and the tester stayed INVITED with no notice that anything had happened.
+       */
+      const toAcceptInvite = accepted
+        ? existing.filter((e) => e.status === AssignmentStatus.INVITED)
+        : []
+      const acceptIds = new Set(toAcceptInvite.map((e) => e.testerId))
+      const blocking = existing.filter(
+        (e) => !REVIVABLE.includes(e.status) && !acceptIds.has(e.testerId),
+      )
+
+      const blocked = new Set(blocking.map((e) => e.testerId))
+      const toRevive = revivable.filter((e) => unique.includes(e.testerId))
+      const reviveIds = new Set(toRevive.map((e) => e.testerId))
+      const toCreate = unique.filter(
+        (id) => !blocked.has(id) && !reviveIds.has(id) && !acceptIds.has(id),
+      )
+
+      /** Everyone who ends up invited by this call, however they got there. */
+      const invitedTesterIds = [...toCreate, ...toRevive.map((e) => e.testerId)]
+
+      await assertSeatsFor(tx, projectId, project.maxTesters, invitedTesterIds, buildId)
+
+      /**
+       * Creating and reviving in one transaction.
+       *
+       * Both are the same act from the reader's side — "invite these people" —
+       * so a batch that half-applies would leave a roster nobody asked for. The
+       * notifications go out afterwards, outside the transaction, because a
+       * notification failing is not a reason to un-invite anyone.
+       */
+      if (toCreate.length > 0) {
+        await tx.projectAssignment.createMany({
+          data: toCreate.map((testerId) => ({
+            projectId,
+            buildId,
+            testerId,
+            status: initialStatus,
+            ...(accepted ? { respondedAt: new Date() } : {}),
+            notes: notes ?? null,
+            assignedDeviceId: configured.get(testerId)?.deviceId ?? null,
+            assignedBrowserId: configured.get(testerId)?.browserId ?? null,
+          })),
+        })
+      }
+      // An invited row already holds its seat, so the cap above has nothing to add for it.
+      for (const row of toAcceptInvite) {
+        await tx.projectAssignment.update({
+          where: { id: row.id },
+          data: { status: AssignmentStatus.ACCEPTED, respondedAt: new Date() },
+        })
+      }
       /**
        * A revival is a fresh invitation on the row that already exists, so
        * every trace of the previous outcome is cleared: `respondedAt` and
@@ -1382,8 +1538,8 @@ export async function assignTesters(
        * declined. `invitedAt` moves to now for the same reason — the tester's
        * "invited" date is the one they are being asked about.
        */
-      ...toRevive.map((row) =>
-        prisma.projectAssignment.update({
+      for (const row of toRevive) {
+        await tx.projectAssignment.update({
           where: { id: row.id },
           data: {
             status: initialStatus,
@@ -1395,10 +1551,13 @@ export async function assignTesters(
             assignedDeviceId: configured.get(row.testerId)?.deviceId ?? null,
             assignedBrowserId: configured.get(row.testerId)?.browserId ?? null,
           },
-        }),
-      ),
-    ])
+        })
+      }
+      return { toCreate, toRevive, acceptIds, blocked, invitedTesterIds }
+    },
+  )
 
+  if (toCreate.length > 0 || toRevive.length > 0 || acceptIds.size > 0) {
     /*
       A revived row may have been COMPLETED a moment ago, and is INVITED now,
       so that tester's completed-project count has just gone down. Only the
@@ -1409,7 +1568,7 @@ export async function assignTesters(
       await refreshTesterAggregates(row.testerId)
     }
 
-    await createNotifications(invitedTesterIds, {
+    await createNotifications([...invitedTesterIds, ...acceptIds], {
       type: 'PROJECT_ASSIGNED',
       title: accepted
         ? `Your application to test "${project.title}" was accepted`
@@ -1462,27 +1621,56 @@ export async function respondToAssignment(
   notes?: string,
 ) {
   const assignment = await prisma.projectAssignment.findFirst({
-    where: { projectId, buildId, testerId },
-    select: { id: true, status: true, project: { select: { title: true, createdById: true } } },
+    // A deleted project or build has no invitation left to answer.
+    where: {
+      projectId,
+      buildId,
+      testerId,
+      project: { deletedAt: null },
+      build: { deletedAt: null },
+    },
+    select: {
+      id: true,
+      status: true,
+      project: { select: { title: true, createdById: true, status: true } },
+    },
   })
   if (!assignment) throw new NotFoundError('Assignment')
   if (assignment.status !== AssignmentStatus.INVITED) {
     throw new ConflictError(`You have already responded to this invitation (${assignment.status})`)
   }
+  /*
+    Accepting joins the roster, so it needs the gate inviting needs: a paused,
+    completed or cancelled project takes nobody on. Otherwise a tester accepts
+    a cancelled project and reads as having worked on it (ratings, badges,
+    headcounts). Declining is always allowed.
+  */
+  if (
+    response === AssignmentStatus.ACCEPTED &&
+    !isProjectOpenForRostering(assignment.project.status)
+  ) {
+    throw new BadRequestError(
+      'This project is paused, completed or cancelled, so it is not taking testers now',
+    )
+  }
+  if (response === AssignmentStatus.ACCEPTED) await assertMayTakeWork(testerId)
 
+  /*
+    The tester's note goes to the project owner with the answer, as the form
+    says. It used to be written over the row's `notes`, which hold what the
+    inviter asked of the tester, so the note reached nobody and the inviter's
+    instructions vanished from the tester's own page.
+  */
   const updated = await prisma.projectAssignment.update({
     where: { id: assignment.id },
-    data: {
-      status: response,
-      respondedAt: new Date(),
-      ...(notes ? { notes } : {}),
-    },
+    data: { status: response, respondedAt: new Date() },
   })
 
   await createNotification({
     userId: assignment.project.createdById,
     type: 'PROJECT_ASSIGNED',
     title: `A tester ${response === AssignmentStatus.ACCEPTED ? 'accepted' : 'declined'} "${assignment.project.title}"`,
+    body: notes,
     link: `/app/projects/${projectId}`,
   })
 
@@ -1501,31 +1689,83 @@ export async function updateAssignment(
   status: AssignmentStatus,
   notes?: string,
 ) {
-  const assignment = await prisma.projectAssignment.findFirst({
-    where: { projectId, buildId, testerId },
-    select: { id: true },
-  })
-  if (!assignment) throw new NotFoundError('Assignment')
-
   /**
-   * The two stamps track the status, in BOTH directions.
+   * The stamps below track the status, in BOTH directions.
    *
    * They used to be set on the way in and never cleared, so a tester taken
    * off a build and then put back kept a `removedAt` while reading as
    * ACCEPTED — a row that says it was removed at a timestamp and is currently
    * active. Anything reporting on either field had to know to ignore it,
    * which is the kind of thing nothing ever remembers to do.
+   *
+   * The seat check and the write run under the project's seat lock (see
+   * lockProjectSeats), so parallel PATCHes from the bulk update cannot all
+   * take the last seat.
    */
-  const now = new Date()
-  const updated = await prisma.projectAssignment.update({
-    where: { id: assignment.id },
-    data: {
-      status,
-      ...(notes ? { notes } : {}),
-      completedAt: status === AssignmentStatus.COMPLETED ? now : null,
-      removedAt: status === AssignmentStatus.REMOVED ? now : null,
-    },
+  const { updated, revived, title } = await prisma.$transaction(async (tx) => {
+    await lockProjectSeats(tx, projectId)
+    const assignment = await tx.projectAssignment.findFirst({
+      where: { projectId, buildId, testerId },
+      select: {
+        id: true,
+        status: true,
+        project: { select: { title: true, status: true, maxTesters: true } },
+      },
+    })
+    if (!assignment) throw new NotFoundError('Assignment')
+
+    /*
+      Bringing back a tester who declined or was removed puts them on the roster
+      again, so it passes the same checks as inviting them: the project still
+      takes testers, the tester can still be assigned, and there is a seat. The
+      bulk update offers every status, so without this a REMOVED tester could be
+      set ACTIVE on a full project, or a suspended one put back to work.
+    */
+    const revived = SEAT_RELEASED.includes(assignment.status) && !SEAT_RELEASED.includes(status)
+    if (revived) {
+      if (!isProjectOpenForRostering(assignment.project.status)) {
+        throw new ConflictError(
+          'Testers cannot be added to a paused, completed or cancelled project',
+        )
+      }
+      await assertAssignable(testerId, tx)
+      await assertSeatsFor(tx, projectId, assignment.project.maxTesters, [testerId], buildId)
+    }
+
+    const now = new Date()
+    const updated = await tx.projectAssignment.update({
+      where: { id: assignment.id },
+      data: {
+        status,
+        ...(notes ? { notes } : {}),
+        completedAt: status === AssignmentStatus.COMPLETED ? now : null,
+        removedAt: status === AssignmentStatus.REMOVED ? now : null,
+        /*
+          Put back as INVITED is a fresh invitation, as when the invite panel
+          revives the row: dated now and not yet answered. Otherwise the tester
+          was asked again with the old decline's date still showing as answered.
+        */
+        ...(revived && status === AssignmentStatus.INVITED
+          ? { invitedAt: now, respondedAt: null }
+          : {}),
+      },
+    })
+    return { updated, revived, title: assignment.project.title }
   })
+
+  // Brought back onto the build: the tester is told, as an invitation tells them.
+  if (revived) {
+    await createNotification({
+      userId: testerId,
+      type: 'PROJECT_ASSIGNED',
+      title:
+        status === AssignmentStatus.INVITED
+          ? `You have been invited to test "${title}"`
+          : `You have been added back to "${title}"`,
+      body: notes,
+      link: `/app/tester/projects/${projectId}?buildId=${buildId}`,
+    })
+  }
 
   /**
    * `projectsCompletedCount` is denormalised onto the tester profile, and
@@ -1546,12 +1786,15 @@ export async function updateAssignment(
 /** §2.3 — projects available to, or assigned to, the calling tester. */
 export async function listMyAssignments(
   testerId: string,
-  query: { page: number; limit: number; status?: AssignmentStatus },
+  query: { page: number; limit: number; status?: AssignmentStatus[] },
 ) {
   const where: Prisma.ProjectAssignmentWhereInput = {
     testerId,
     project: { deletedAt: null },
-    ...(query.status ? { status: query.status } : {}),
+    // An archived build is gone like an archived project: its invitation can no
+    // longer be answered and nothing can be filed or logged against it.
+    build: { deletedAt: null },
+    ...(query.status?.length ? { status: { in: query.status } } : {}),
   }
 
   const [items, total] = await Promise.all([
@@ -1657,15 +1900,16 @@ export async function listBuilds(user: Express.AuthenticatedUser, projectId: str
     select: buildSelect,
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
   })
-  const seesBrief = can(user, 'project.read_brief', resolved.relations)
-  return builds.map((build) => withoutBriefUnless(seesBrief, build))
+  const seesBrief = await briefBuilds(user, projectId, resolved.relations)
+  return builds.map((build) => withoutBriefUnless(seesBrief(build.id), build))
 }
 
 /**
  * A build's brief — the app link, instructions, scope notes, release notes and
  * test document — is `project.read_brief`, exactly like the project's own
- * instructions and materials in `getProject`. An invited tester still sees the
- * build's name, window, targets and reward: enough to decide, not the scope.
+ * instructions and materials in `getProject`, and for a tester only on a build
+ * they are on (`briefBuilds`). An invited tester still sees the build's name,
+ * window, targets and reward: enough to decide, not the scope.
  */
 function withoutBriefUnless<T extends Prisma.BuildGetPayload<{ select: typeof buildSelect }>>(
   seesBrief: boolean,
@@ -1697,8 +1941,9 @@ export async function getBuild(
     select: buildSelect,
   })
   if (!build) throw new NotFoundError('Build')
+  const seesBrief = await briefBuilds(user, projectId, resolved.relations)
   return {
-    ...withoutBriefUnless(can(user, 'project.read_brief', resolved.relations), build),
+    ...withoutBriefUnless(seesBrief(build.id), build),
     capabilities: { canUpdate: can(user, 'project.update', resolved.relations) },
   }
 }
@@ -1754,6 +1999,7 @@ export async function updateBuild(
     throw new NotFoundError('Project')
   }
   authorize(user, 'project.update', resolved.relations)
+  if (!isPlatformSideOf(resolved.relations)) assertCustomerMayReshape(resolved.project.status)
 
   const build = await prisma.build.findFirst({
     where: { id: buildId, projectId, deletedAt: null },
@@ -1874,6 +2120,9 @@ export async function archiveBuild(
     throw new NotFoundError('Project')
   }
   authorize(user, 'project.update', resolved.relations)
+  // Removing a build on a live project changes the work under its testers, as editing one does
+  // (owner decision, round 8 question 13).
+  if (!isPlatformSideOf(resolved.relations)) assertCustomerMayReshape(resolved.project.status)
 
   const build = await prisma.build.findFirst({
     where: { id: buildId, projectId, deletedAt: null },
@@ -1885,9 +2134,24 @@ export async function archiveBuild(
   const remaining = await prisma.build.count({ where: { projectId, deletedAt: null } })
   if (remaining <= 1) throw new ConflictError('A project must keep at least one build')
 
-  return prisma.build.update({
-    where: { id: buildId },
-    data: { deletedAt: new Date() },
-    select: { id: true, deletedAt: true },
-  })
+  const now = new Date()
+  const [archived] = await prisma.$transaction([
+    prisma.build.update({
+      where: { id: buildId },
+      data: { deletedAt: now },
+      select: { id: true, deletedAt: true },
+    }),
+    // Applications still waiting could never be accepted ("That build does not
+    // belong to this project") and sat in the queue for good. Closed, with a
+    // note the tester sees on Apply (owner decision, round 9 question 21).
+    prisma.projectApplication.updateMany({
+      where: { buildId, status: ProjectApplicationStatus.PENDING },
+      data: {
+        status: ProjectApplicationStatus.WITHDRAWN,
+        decisionNote: 'This build was archived, so the application was closed.',
+        decidedAt: now,
+      },
+    }),
+  ])
+  return archived
 }

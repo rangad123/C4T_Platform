@@ -85,7 +85,7 @@ export const USER_STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED', 'ARCHIVED'] as c
  * validation generally; the status-*change* dropdown on a tester's own
  * detail page uses a narrower, locally-scoped list that excludes ARCHIVED,
  * since archiving only ever follows from the underlying account (see
- * `syncTesterArchivedState` in the API) — never something an admin sets on
+ * `syncTesterProfileState` in the API) — never something an admin sets on
  * a tester directly.
  */
 export const TESTER_STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED', 'ARCHIVED'] as const

@@ -222,16 +222,22 @@ export async function forgotPasswordAction(formData: FormData): Promise<void> {
     authRedirect('/forgot-password?error=missing')
   }
 
+  let limited = false
   try {
-    await fetch(new URL('/v1/auth/forgot-password', env.API_ORIGIN), {
+    const response = await fetch(new URL('/v1/auth/forgot-password', env.API_ORIGIN), {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(await currentAuthHeaders()) },
       body: JSON.stringify({ email }),
       cache: 'no-store',
     })
+    // A refused request sent nothing, so "check your inbox" would be false.
+    // The limit counts attempts from this address, not accounts, so saying so
+    // reveals nothing about who has one.
+    limited = response.status === 429
   } catch {
     // Network or server unreachable — the redirect below still runs.
   }
+  if (limited) authRedirect(`/forgot-password?error=too_many&email=${encodeURIComponent(email)}`)
 
   // Same 200 either way, per the API. Redirect to the success state —
   // the generic message tells the user to check their inbox regardless.
@@ -247,8 +253,10 @@ export async function forgotPasswordAction(formData: FormData): Promise<void> {
  */
 export async function resetPasswordAction(formData: FormData): Promise<void> {
   const token = formTrimmed(formData, 'token')
-  const password = formTrimmed(formData, 'password')
-  const confirmPassword = formTrimmed(formData, 'confirmPassword')
+  // Not trimmed: sign-in and sign-up keep spaces, so trimming here would set a
+  // password other than the one typed, and that one would then be refused.
+  const password = formString(formData, 'password')
+  const confirmPassword = formString(formData, 'confirmPassword')
 
   if (!token || !password) {
     authRedirect(`/reset-password?error=missing${token ? '' : '&token=missing'}`)
@@ -278,6 +286,10 @@ export async function resetPasswordAction(formData: FormData): Promise<void> {
       const body = (await response.json()) as { error?: { code?: string } }
       const apiCode = body?.error?.code?.toLowerCase()
       if (apiCode === 'bad_request') code = 'expired'
+      // The password broke a rule; the link is still good.
+      else if (response.status === 422) code = 'weak'
+      // The attempt limit; the link is still good too.
+      else if (response.status === 429) code = 'too_many'
     } catch {
       // Body wasn't JSON — keep the generic code.
     }

@@ -8,10 +8,8 @@ import { SubmitButton } from '@/components/ds/core/SubmitButton'
  *
  * The rule itself lives on the server (`actions.ts` re-checks it, and that is
  * the check that actually enforces it — this one is only reachable with
- * JavaScript). What this adds is that the tester keeps their work: the server
- * answers a missing attachment with a redirect back to an empty form, so
- * catching it before the submit is the difference between fixing one field and
- * retyping a long report from memory.
+ * JavaScript). What this adds is an answer before the round trip, pointing at
+ * the evidence panel well below the fold.
  *
  * Evidence is either a finished upload — `EvidenceUpload` emits one hidden
  * `attachmentFileIds` input per file — or a pasted `videoUrl`. Reading them

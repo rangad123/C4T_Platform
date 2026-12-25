@@ -51,7 +51,6 @@ export const PERMISSIONS = {
 
   // Testers — §2.2 Crowd Tester Management
   TESTER_READ: 'tester.read',
-  TESTER_WRITE: 'tester.write',
   TESTER_VERIFY: 'tester.verify',
   TESTER_SUSPEND: 'tester.suspend',
 
@@ -87,6 +86,8 @@ export const PERMISSIONS = {
   // Platform
   AUDIT_READ: 'audit.read',
   STATS_READ: 'stats.read',
+  /** The shared reference lists: devices, browsers, networks, skills, professions, industries, heard-about. */
+  CATALOG_WRITE: 'catalog.write',
 
   // Marketing — the contact-form pipeline
   LEAD_READ: 'lead.read',
@@ -152,7 +153,7 @@ export const PERMISSION_CATALOGUE: PermissionDefinition[] = [
     group: PERMISSION_GROUPS.PROJECTS,
     label: 'Scope to assigned projects only',
     description:
-      'Restrict this Sub-Admin to the projects they are assigned to manage (Managers → Assign a project), instead of every project — also narrows the bugs, ratings and conversations they can see to those same projects.',
+      'Restrict this Sub-Admin to the projects they are assigned to manage (Managers → Assign a project), instead of every project — also narrows the bugs, ratings, conversations and organisations they can see to those same projects. The audit log is not narrowed.',
   },
 
   {
@@ -179,12 +180,6 @@ export const PERMISSION_CATALOGUE: PermissionDefinition[] = [
     group: PERMISSION_GROUPS.TESTERS,
     label: 'View testers',
     description: 'View the crowd tester pool and tester profiles',
-  },
-  {
-    code: PERMISSIONS.TESTER_WRITE,
-    group: PERMISSION_GROUPS.TESTERS,
-    label: 'Edit testers',
-    description: 'Edit tester profiles, devices and skills',
   },
   {
     code: PERMISSIONS.TESTER_VERIFY,
@@ -280,7 +275,7 @@ export const PERMISSION_CATALOGUE: PermissionDefinition[] = [
     group: PERMISSION_GROUPS.TRANSACTIONS,
     label: 'Decrypt bank details',
     description:
-      'Reveal a tester’s decrypted bank/payout details. Every reveal is audited. Grant sparingly.',
+      'Reveal a tester’s decrypted bank/payout details. Every reveal is audited. Grant sparingly. Not available to a sub-admin scoped to assigned projects.',
   },
 
   {
@@ -299,20 +294,28 @@ export const PERMISSION_CATALOGUE: PermissionDefinition[] = [
     code: PERMISSIONS.SUBADMIN_MANAGE,
     group: PERMISSION_GROUPS.USERS,
     label: 'Manage sub-admins',
-    description: 'Create sub-admins and configure their permissions',
+    description: 'Create, demote and delete sub-admins and configure their permissions',
   },
 
   {
     code: PERMISSIONS.AUDIT_READ,
     group: PERMISSION_GROUPS.PLATFORM,
     label: 'View audit log',
-    description: 'Read the platform audit trail',
+    description:
+      'Read the whole platform audit trail, every project included. Not narrowed by "Scope to assigned projects only".',
   },
   {
     code: PERMISSIONS.STATS_READ,
     group: PERMISSION_GROUPS.PLATFORM,
     label: 'View dashboard stats',
     description: 'View the admin dashboard summary figures',
+  },
+  {
+    code: PERMISSIONS.CATALOG_WRITE,
+    group: PERMISSION_GROUPS.PLATFORM,
+    label: 'Manage reference lists',
+    description:
+      'Add or retire devices, browsers, networks, skills, professions, industries and the "heard about us" options',
   },
   {
     code: PERMISSIONS.LEAD_READ,

@@ -19,10 +19,22 @@ const req = Module.createRequire(__filename)
 const replies = new Map<string, unknown>()
 const pathOf = (path: string) => path.split('?')[0]!
 
-function answer(path: string): unknown {
+function answer(path: string, query?: Record<string, unknown>): unknown {
   const key = pathOf(path)
   if (!replies.has(key)) throw new Error(`API down: ${key}`)
-  return replies.get(key)
+  const value = replies.get(key)
+  // A function reply sees the whole request, so a test can refuse what the API refuses.
+  if (typeof value === 'function')
+    return Reflect.apply(value, undefined, [fullPath(path, query)]) as unknown
+  return value
+}
+
+function fullPath(path: string, query?: Record<string, unknown>): string {
+  if (!query) return path
+  const url = new URL(path, 'http://api.test/')
+  for (const [k, v] of Object.entries(query))
+    if (v !== undefined && v !== null) url.searchParams.set(k, String(v))
+  return `${url.pathname.slice(1)}${url.search}`
 }
 
 export const api = {
@@ -50,7 +62,7 @@ export const viewer = {
   permissions: [] as string[],
 }
 
-function stub(specifier: string, exports: Record<string, unknown>) {
+export function stub(specifier: string, exports: Record<string, unknown>) {
   const filename = req.resolve(specifier)
   req.cache[filename] = {
     id: filename,
@@ -61,16 +73,17 @@ function stub(specifier: string, exports: Record<string, unknown>) {
 }
 
 stub('@/lib/api/server', {
-  serverFetch: async (path: string) => answer(path),
-  serverFetchOrNull: async (path: string) => {
+  serverFetch: async (path: string, options?: { query?: Record<string, unknown> }) =>
+    answer(path, options?.query),
+  serverFetchOrNull: async (path: string, options?: { query?: Record<string, unknown> }) => {
     try {
-      return answer(path)
+      return answer(path, options?.query)
     } catch {
       return null
     }
   },
-  serverFetchPage: async (path: string) => {
-    const data = answer(path) as unknown[]
+  serverFetchPage: async (path: string, options?: { query?: Record<string, unknown> }) => {
+    const data = answer(path, options?.query) as unknown[]
     return { data, meta: undefined }
   },
 })
@@ -89,8 +102,25 @@ stub('@/lib/auth/session', {
   requireUser: async () => viewer,
   requireRole: async () => viewer,
   requirePermission: async () => viewer,
-  hasPermission: () => true,
+  // Everyone may, except a sub-admin, who holds only `viewer.permissions`.
+  hasPermission: (user: typeof viewer, code: string) =>
+    user.role !== 'SUB_ADMIN' || user.permissions.includes(code),
 })
+
+// HRMS: the same API stub behind its own fetch, and a signed-in HR admin.
+const hrViewer = { id: 'hr1', role: 'ADMIN', firstName: 'Hana', lastName: 'Ress' }
+stub('@/lib/hrms/hr-action-fetch', {
+  hrActionFetch: async (path: string, options: { method?: string; body?: unknown } = {}) =>
+    api.write(path, options),
+})
+stub('@/lib/hrms/hr-session', {
+  getHrEmployee: async () => hrViewer,
+  requireHrEmployee: async () => hrViewer,
+  requireHrRole: async () => hrViewer,
+  requireCrmAccess: async () => hrViewer,
+  requireCrmCapability: async () => hrViewer,
+})
+stub('@/lib/hrms/revalidate', { revalidateHrms() {} })
 
 /**
  * Runs a Server Action and returns where it redirected to. `redirect()` works

@@ -34,6 +34,8 @@ function reasonFor(error: unknown): string {
     // often the tester answered in another tab, so the page just needs a
     // reload rather than an apology.
     if (error.status === 409) return 'answered'
+    // Accepting a paused, completed or cancelled project is refused; declining is not.
+    if (error.status === 400) return 'closed'
   }
   return 'failed'
 }
@@ -66,6 +68,7 @@ export async function respondToInvitation(formData: FormData): Promise<void> {
   const notes = formTrimmed(formData, 'notes')
 
   let notice = raw === 'ACCEPTED' ? 'accepted' : 'declined'
+  let detail: string | null = null
   try {
     await actionFetch(`projects/${id}/respond`, {
       method: 'POST',
@@ -75,12 +78,19 @@ export async function respondToInvitation(formData: FormData): Promise<void> {
     revalidatePath(detailPath(id))
   } catch (error) {
     notice = reasonFor(error)
+    // A 403 says what is left to do (verify the email, accept the NDA), so its own sentence is shown.
+    if (notice === 'forbidden') {
+      detail = failureDetail(error)
+      if (detail) notice = 'error'
+    }
   }
 
   // Carries the build back so accepting/declining one of several invitations
   // lands the tester back on THAT build, not whichever the project defaults
   // to — most relevant right after they answered it.
-  redirect(`${detailPath(id)}?buildId=${buildId}&notice=${notice}`)
+  redirect(
+    `${detailPath(id)}?buildId=${buildId}&notice=${notice}${detail ? `&detail=${encodeURIComponent(detail)}` : ''}`,
+  )
 }
 
 /**

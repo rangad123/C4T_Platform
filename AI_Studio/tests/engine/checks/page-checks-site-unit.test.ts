@@ -31,7 +31,7 @@ function fakePage(pageUrl: string, links: Record<string, Answer> = {}, shown: Sh
         on: (event: string, fn: (x: unknown) => void) => void (handlers[event] ??= []).push(fn),
         waitForLoadState: async () => undefined,
         url: () => pageUrl,
-        $$eval: async (selector: string) => (selector === "a[href]" ? Object.keys(links).map((href) => ({ raw: new URL(href).pathname, href })) : (shown.menuLinks ?? [])),
+        $$eval: async (selector: string) => (selector === "a[href]" ? Object.keys(links).map((href) => ({ raw: new URL(href).pathname, href, method: "get" })) : (shown.menuLinks ?? [])),
         evaluate: async () => shown.brokenImages ?? [],
         context: () => ({ newPage: async () => tab }),
         request: { head: answer, get: answer },
@@ -74,8 +74,8 @@ describe("health checks judge the page's own site", () => {
         expect(msg).toContain("/missing returned HTTP 404");
     });
 
-    it("keep IP addresses and localhost to their own port", async () => {
-        expect(await check("http://127.0.0.1:5217", "http://127.0.0.1:5217/", "noFailedRequests", [["response", response("http://127.0.0.1:1/x", 500)]])).toBeUndefined();
+    it("count every port of the app's IP address or localhost as its own site (owner decision r8-3), and another address as another site", async () => {
+        expect(await check("http://127.0.0.1:5217", "http://127.0.0.1:5217/", "noFailedRequests", [["response", response("http://127.0.0.2:1/x", 500)]])).toBeUndefined();
         expect(await check("http://localhost:3000", "http://localhost:3000/", "noFailedRequests", [["response", response("http://localhost:3000/x", 500)]])).toContain("HTTP 500");
     });
 

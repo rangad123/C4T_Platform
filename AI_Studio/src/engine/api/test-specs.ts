@@ -195,11 +195,14 @@ export function fillPath(path: string, ep: ApiEndpointModel, override?: (name: s
     return ok ? out : null;
 }
 
+/** A valid made-up value for a text with a documented format: "test" is refused as a date. */
+const FORMATTED: Record<string, string> = { date: "2030-01-01", "date-time": "2030-01-01T00:00:00Z", uuid: "123e4567-e89b-12d3-a456-426614174000", email: "qa@example.com", uri: "https://example.com" };
+
 export function queryFor(ep: ApiEndpointModel): Record<string, string> | undefined {
     const q: Record<string, string> = {};
     for (const p of ep.spec?.parameters ?? []) {
         if (p.location !== "query" || !p.required) continue;
-        q[p.name] = String(p.example ?? p.enum?.[0] ?? (p.type === "integer" || p.type === "number" ? 1 : "test"));
+        q[p.name] = String(p.example ?? p.enum?.[0] ?? (p.type === "integer" || p.type === "number" ? 1 : p.type === "boolean" ? true : (FORMATTED[p.format ?? ""] ?? "test")));
     }
     return Object.keys(q).length ? q : undefined;
 }
@@ -400,7 +403,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
             continue;
         }
         const label = `${ep.method} ${ep.path}${ep.graphql ? ` ${ep.graphql.operation}` : ""}`;
-        const streaming = streamingReason(ep);
+        // A multipart body (a file upload) would go as JSON, which the API refuses: every case would fail or pass on that refusal.
+        const streaming = streamingReason(ep) ?? (/^multipart\//i.test(ep.spec?.requestBody?.contentType ?? "") ? "a multipart form (a file upload): API tests cannot send one yet, so it is not tested here" : undefined);
         if (streaming) {
             skipped.push({ endpoint: label, reason: streaming });
             continue;
@@ -454,8 +458,8 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         const targetSpec = ep.spec?.parameters.find((p) => p.name === target);
         const missing = target ? fillPath(ep.path, ep, (n) => (n === target ? (targetSpec?.type === "string" ? "does-not-exist-000" : "999999999") : undefined)) : null;
 
-        // 1 ── Happy path
-        if (happyPath) {
+        // 1 ── Happy path. Not with a value discovery kept out of an observed body (a refresh token, a one-time code): "[redacted]" is refused.
+        if (happyPath && !(origin === "network" && JSON.stringify(validBody ?? null).includes(JSON.stringify(REDACTED)))) {
             const documented2xx = ep.spec?.responses.find((r) => /^2/.test(r.status));
             const okSchema = documented2xx?.schema as Schema | undefined;
             const h = happyStatus(ep);
@@ -578,7 +582,9 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
 
         // 4 ── Wrong types
         if (validates) {
-            const typed = Object.entries(props).filter(([, s]) => s.type).slice(0, 2);
+            // A form carries text only: a number sent for a text field arrives as valid text.
+            const form = /x-www-form-urlencoded/i.test(body?.contentType ?? "");
+            const typed = Object.entries(props).filter(([, s]) => s.type && !(form && s.type === "string")).slice(0, 2);
             for (const [field, schema] of typed) {
                 add(
                     "wrongType",

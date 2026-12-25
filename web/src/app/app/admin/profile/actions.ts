@@ -141,6 +141,7 @@ export async function changePassword(formData: FormData): Promise<void> {
       if (error.status === 400) failure = 'password_google'
       else if (error.status === 401) failure = 'password_wrong'
       else if (error.status === 422) failure = 'password_weak'
+      else if (error.status === 429) failure = 'password_limited'
       else failure = 'password_failed'
     } else {
       failure = 'password_failed'

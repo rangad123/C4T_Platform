@@ -1133,13 +1133,14 @@ export class AgentService {
     /**
      * The dispatch worker's skip list: queued schedule and trigger runs whose owner's runner is offline (or gone). They stay queued, holding no
      * dispatch place, until the computer is back; one never claimed and queued longer than the queue limit (QUEUE_MAX_MS) is ended with
-     * noRunnerSentence. A re-queued one (claimed before) is only skipped.
+     * noRunnerSentence. A re-queued one (claimed before) is skipped while a task of it is queued or running on the runner, then gets the
+     * same limit from when it was re-queued.
      */
     jobsWaitingForRunner(): string[] {
         const waiting: string[] = [];
-        let rows: Array<{ id: string; project_id: string; options_json: string; created_at: string; started_at: string | null }>;
+        let rows: Array<{ id: string; project_id: string; options_json: string; created_at: string; started_at: string | null; updated_at: string }>;
         try {
-            rows = this.p.db.all("SELECT id, project_id, options_json, created_at, started_at FROM generation_jobs WHERE status = 'QUEUED'");
+            rows = this.p.db.all("SELECT id, project_id, options_json, created_at, started_at, updated_at FROM generation_jobs WHERE status = 'QUEUED'");
         } catch {
             return waiting;
         }
@@ -1152,12 +1153,38 @@ export class AgentService {
             }
             if (!isAutomated(options.startedBy?.kind) || options.runOn !== "agent") continue;
             if (this.ownRunner(jobOwnerId(options), r.project_id)?.online) continue;
-            // Only a job never claimed is ended: a re-queued one (a restart, a lost lease) may still be running on that runner (runner-handover.ts).
-            // started_at, not attempts: a hand-over gives its attempt back, so a first attempt handed over is at 0 again.
-            if (r.started_at === null && this.clock() - Date.parse(r.created_at) >= QUEUE_MAX_MS) this.p.repo.failQueuedJob(r.id, this.noRunnerSentence(r.id));
+            // A re-queued job (a restart, a lost lease; started_at, not attempts: a hand-over gives its attempt back) may still be running on
+            // that runner (runner-handover.ts), so it waits while a task of it is queued or running; once none is (the sweep ended them), it
+            // gets the queue limit from when it was re-queued, as a new one does from when it was made. Else it held the project for good.
+            const requeued = r.started_at !== null;
+            const tasks = requeued ? this.store.tasksOfJob(r.id) : [];
+            // Results the runner stored while nobody followed them need no runner to be collected: the job is taken up now, but only when
+            // every batch it sent has one. A batch still without one (queued, running, failed) needs the runner, so the job waits for it.
+            if (this.everyBatchHasResult(tasks)) continue;
+            const live = tasks.some((t) => t.status === "queued" || t.status === "running");
+            if (!live && this.clock() - Date.parse(requeued ? r.updated_at : r.created_at) >= QUEUE_MAX_MS) this.p.repo.failQueuedJob(r.id, this.noRunnerSentence(r.id));
             else waiting.push(r.id);
         }
         return waiting;
+    }
+
+    /**
+     * Whether every batch of scripts a job sent to the runner (one batchKey each, as RemoteExecutor.earlierTask matches them) has a finished
+     * task with its result stored. Recordings and phone sessions are not batches. A task whose offer cannot be read counts as a batch without one.
+     */
+    private everyBatchHasResult(tasks: readonly TaskRecord[]): boolean {
+        const batches = new Map<string, boolean>();
+        for (const t of tasks) {
+            if (isRecordAdapter(t.adapterId) || isDeviceAdapter(t.adapterId)) continue;
+            let key: string;
+            try {
+                key = batchKey(this.secrets.decrypt<TaskOffer>(t.payloadEnc));
+            } catch {
+                return false;
+            }
+            batches.set(key, batches.get(key) === true || (t.status === "done" && t.resultEnc !== null));
+        }
+        return batches.size > 0 && [...batches.values()].every(Boolean);
     }
 
     /** Why a queued run of this job failed waiting for its owner's computer, in one sentence (the executor's wait and the queue limit say the same). */
@@ -1616,7 +1643,7 @@ class RemoteExecutor implements ScriptExecutor {
         }
     }
 
-    /** Wait for the task and turn its result into the run's results. `sentMs`: when it was sent (the deadline counts from then, across restarts). */
+    /** Wait for the task and turn its result into the run's results. `sentMs`: when it was sent (the time limit counts from the task's claim, read from the store, so across restarts too). */
     private async follow(taskId: string, sentMs: number, adapter: ReturnType<typeof getAdapter>, batch: ExecutionBatch, env: ExecutionEnv, opts: ExecutionOptions, secrets: string[], emit: EmitFn): Promise<ScriptRun[]> {
         this.svc.following.add(taskId);
         try {
@@ -1630,7 +1657,9 @@ class RemoteExecutor implements ScriptExecutor {
         const { svc } = this;
         const projectId = this.scope.projectId!;
         const jobId = this.scope.jobId!;
-        const deadline = sentMs + (opts.timeoutMs ? opts.timeoutMs + 5 * 60_000 : 4 * 3_600_000);
+        // Counted from when a runner took the task, as the busy note says: the wait in the queue is the sweep's to limit (30 minutes, or up to
+        // 12 hours behind the owner's busy runner). `sentMs` only when the task was never claimed.
+        const limitMs = opts.timeoutMs ? opts.timeoutMs + 5 * 60_000 : 4 * 3_600_000;
         let announced = false;
         let busyNoted = false;
         let logSeen = 0;
@@ -1692,7 +1721,7 @@ class RemoteExecutor implements ScriptExecutor {
                 const unclaimed = t.phase === "timed_out" && !t.agentId;
                 throw new RunnerAgentError(unclaimed ? svc.noRunnerSentence(jobId) : (t.error ?? "The runner could not run the tests."));
             }
-            if (svc.clock() > deadline) {
+            if (t.status === "running" && svc.clock() > (t.claimedMs ?? sentMs) + limitMs) {
                 svc.store.requestCancel(taskId);
                 svc.store.failQueuedOrRunning(taskId, "The runner did not finish in time.", "timed_out");
                 throw new RunnerAgentError("The runner did not finish in time.");

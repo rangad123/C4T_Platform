@@ -3,8 +3,9 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { actionFetch } from '@/lib/api/action-fetch'
-import { formTrimmed, formList, formStringArray } from '@/lib/form-data'
+import { formTrimmed, formList, formStringArray, formInheritedBoolean } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
+import { failureDetail } from '@/lib/testing/workflow'
 import { isAssignmentStatus, isProjectPriority, isProjectStatus } from './constants'
 
 /**
@@ -108,9 +109,10 @@ export async function updateProjectBrief(formData: FormData): Promise<void> {
   const buildId = formTrimmed(formData, 'buildId')
   try {
     await actionFetch(`projects/${id}`, { method: 'PATCH', body })
-  } catch {
+  } catch (error) {
+    const detail = failureDetail(error) ?? undefined
     redirect(
-      projectHref(id, { section, buildId, edit: 'brief', error: 'brief-save-failed' }),
+      projectHref(id, { section, buildId, edit: 'brief', error: 'brief-save-failed', detail }),
       'replace',
     )
   }
@@ -230,6 +232,7 @@ export async function updateAssignment(formData: FormData): Promise<void> {
   const notes = formTrimmed(formData, 'notes')
 
   let notice = status === 'REMOVED' ? 'assignment-removed' : 'assignment-updated'
+  let detail: string | undefined
   try {
     await actionFetch(`projects/${id}/assignments/${testerId}`, {
       method: 'PATCH',
@@ -237,16 +240,20 @@ export async function updateAssignment(formData: FormData): Promise<void> {
     })
   } catch (error) {
     const code = error instanceof ApiError ? error.status : 0
+    // 409: the project is closed to new testers, or full. The API's sentence says which.
+    if (code === 409 && error instanceof ApiError) detail = error.message
     notice =
       code === 404
         ? 'assignment-missing'
         : code === 403
           ? 'assignment-forbidden'
-          : 'assignment-failed'
+          : code === 409
+            ? 'assignment-refused'
+            : 'assignment-failed'
   }
 
   revalidateProject(id)
-  redirect(projectHref(id, { section: 'testers', buildId, notice }), 'replace')
+  redirect(projectHref(id, { section: 'testers', buildId, notice, detail }), 'replace')
 }
 
 /**
@@ -523,7 +530,7 @@ export async function createBuild(formData: FormData): Promise<void> {
         startDate: formTrimmed(formData, 'startDate') || null,
         endDate: formTrimmed(formData, 'endDate') || null,
         maxTesters: maxTesters ? maxTesters : null,
-        testersCanSeeOtherBugs: formData.has('testersCanSeeOtherBugs'),
+        testersCanSeeOtherBugs: formInheritedBoolean(formData, 'testersCanSeeOtherBugs'),
       },
     })
   } catch {
@@ -599,7 +606,7 @@ export async function updateBuild(formData: FormData): Promise<void> {
     targetLanguages: formList(formData, 'targetLanguages').map((l) => l.toLowerCase()),
     startDate: formTrimmed(formData, 'startDate') || null,
     endDate: formTrimmed(formData, 'endDate') || null,
-    testersCanSeeOtherBugs: formData.has('testersCanSeeOtherBugs'),
+    testersCanSeeOtherBugs: formInheritedBoolean(formData, 'testersCanSeeOtherBugs'),
   }
   if (name) body.name = name
   const maxTesters = formTrimmed(formData, 'maxTesters')
@@ -616,6 +623,7 @@ export async function updateBuild(formData: FormData): Promise<void> {
         buildId,
         edit: 'build-details',
         error: status === 409 ? 'build-name-taken' : 'build-save-failed',
+        detail: status === 409 ? undefined : (failureDetail(error) ?? undefined),
       }),
       'replace',
     )

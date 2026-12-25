@@ -47,11 +47,13 @@ const employeeFields = {
   phone: phoneField.optional(),
   address: z.string().trim().max(500).optional(),
 
-  designationId: z.string().cuid().optional(),
+  /** `null` clears it, like `reportsToId`: a designation can be taken off. */
+  designationId: z.string().cuid().nullable().optional(),
   role: z.nativeEnum(HrRole).default(HrRole.EMPLOYEE),
   /** Free text — see the schema's own doc comment on why this isn't a catalog. */
   accountType: z.string().trim().max(40).optional(),
-  reportsToId: z.string().cuid().optional(),
+  /** `null` clears it: the manager may leave, and the line has to be emptied. */
+  reportsToId: z.string().cuid().nullable().optional(),
   joiningDate: z.coerce.date(),
   timesheetRequired: z.boolean().default(true),
   /** The module switch — same idea as `timesheetRequired`, above. */
@@ -179,8 +181,8 @@ export const updateOwnDetailsSchema = z
 
 /**
  * HR sets a temporary password for someone: either one they type, or, left
- * blank, a strong one generated for them. Twelve characters is the same floor
- * every other password in HRMS has.
+ * blank, a strong one generated for them. A typed one meets the same rule as
+ * every other new password (`password-policy.ts`).
  */
 export const setTemporaryPasswordSchema = z.object({
   password: passwordField.optional(),

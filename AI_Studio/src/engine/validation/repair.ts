@@ -19,6 +19,9 @@ import { StepSchema, type Scenario, type Step, type TestSpec } from "../spec/sch
 import { sameValueAs } from "./same-value.js";
 import type { AppModel } from "../understanding/app-model.js";
 import { authorWebSpec, statedSource, statedSourceRules, statedSourceText } from "../web/author.js";
+import { replayOf } from "../healing/heal.js";
+import { CONTROL_ROLES } from "../healing/failure.js";
+import { foldSpacing } from "../web/checks.js";
 import { statesRelation } from "./invariants.js";
 import type { ScriptRun } from "./runner.js";
 
@@ -139,7 +142,9 @@ export async function repairWeb(args: {
     const failedAt = run.failedStepIndex >= 0 ? run.failedStepIndex : 1;
     const wrongAt = t.firstWrongStep !== undefined ? t.firstWrongStep - 1 : failedAt;
     const cut = (args.attempt ?? 1) > 1 ? 1 : Math.min(failedAt, wrongAt);
-    const prefix = spec.steps.slice(0, Math.max(1, cut));
+    // A test that makes records is replayed and re-written with a run tag of its own (healing/heal.ts replayOf); the repaired test keeps it.
+    const own = replayOf(spec).spec;
+    const prefix = own.steps.slice(0, Math.max(1, cut));
     const outcome = await authorWebSpec({
         ctx,
         browser: args.browser,
@@ -151,15 +156,15 @@ export async function repairWeb(args: {
         ...(args.rules?.length ? { rules: args.rules } : {}),
         ...(args.requirementIds?.length ? { requirementIds: args.requirementIds } : {}),
         ...(args.allowPurchases ? { allowPurchases: true } : {}),
-        resume: { prefix, failure: failureText(run) },
+        resume: { prefix, failure: failureText(run), testData: own.testData },
     });
     if (outcome.status === "complete") {
-        const rejected = weakensWebTest(spec, outcome.steps);
+        const rejected = weakensWebTest(own, outcome.steps);
         if (rejected) {
             ctx.emit({ stage: "validation", kind: "repair_rejected", level: "warn", message: `${spec.testId}: proposed fix rejected — ${rejected}` });
             return { verdict: "unfixable", reason: `${t.reason} (proposed fix rejected: ${rejected})` };
         }
-        return { verdict: "fixed", reason: t.reason, spec: { ...spec, steps: outcome.steps, testData: { ...spec.testData, ...outcome.testData } } };
+        return { verdict: "fixed", reason: t.reason, spec: { ...own, steps: outcome.steps, testData: { ...own.testData, ...outcome.testData } } };
     }
     if (outcome.status === "defect") return { verdict: "app_defect", reason: outcome.explanation };
     return { verdict: "unfixable", reason: outcome.explanation };
@@ -354,10 +359,27 @@ const STRICTER: Partial<Record<AssertStep["check"], readonly AssertStep["check"]
 /** Checks that pass when the shown text contains `expected`: a longer expected value is stricter, a shorter one wider. */
 const CONTAINS = new Set<AssertStep["check"]>(["text", "url", "title", "accessibleErrorMessage"]);
 
-/** Why `after` checks less than `before` (same source), or undefined when it checks at least as much. Locators may change. */
+/** The words a check's locator itself claims: a text it finds its element by, a row's text, a heading's or a message's name (healing/failure.ts healableAssert). */
+const claimOf = (s: AssertStep): string | undefined => {
+    const l = s.locator;
+    if (!l) return undefined;
+    if (l.by === "text" || (l.by === "role" && !CONTROL_ROLES.has(l.role ?? ""))) return l.value || l.filter?.hasText;
+    return l.filter?.hasText;
+};
+const folded = (t: string) => foldSpacing(t).toLowerCase();
+
+/** Why `after` checks less than `before` (same source), or undefined when it checks at least as much. Locators may change, but not the words they claim. */
 function loosening(before: AssertStep, after: AssertStep): string | undefined {
     if (after.check !== before.check && !STRICTER[before.check]?.includes(after.check)) return `check ${before.check} → ${after.check}`;
     if (after.name !== before.name || after.compare !== before.compare) return "its name or comparison changed";
+    // A check with no expected value claims its locator's words: `visible text "Thank you for your order"` re-written to look for another
+    // text (or a test id) is another claim. Something absent may be named more widely ("Error" for "Error: declined"), something shown more narrowly.
+    const claim = before.expected === undefined ? claimOf(before) : undefined;
+    if (claim) {
+        const now = [after.locator?.value, after.locator?.filter?.hasText, typeof after.expected === "string" ? after.expected : undefined].filter((v): v is string => Boolean(v?.trim()));
+        const absent = before.check === "hidden";
+        if (!now.some((n) => (absent ? folded(claim).includes(folded(n)) : folded(n).includes(folded(claim))))) return `it no longer looks for ${JSON.stringify(claim)}`;
+    }
     if (before.expected === undefined) return undefined;
     if (after.expected === undefined) return "its expected value was dropped";
     const was = String(before.expected);
@@ -379,13 +401,18 @@ const stepKey = (s: Step) => JSON.stringify({ ...s, description: undefined });
 export function weakensWebTest(original: TestSpec, proposed: Step[]): string | undefined {
     const asserts = (steps: Step[]) => steps.flatMap((s, i) => (s.action === "assert" ? [{ s, i }] : []));
     const after = asserts(proposed);
+    // Each check of the re-written test stands for one check of the original (as weakensApiTest pairs them): two checks with one source
+    // (a total on the cart and at checkout) need two, so dropping one of them is a removal.
+    const used = new Set<number>();
     for (const { s: before, i } of asserts(original.steps)) {
         if (!before.source) continue;
-        const kept = after.find(({ s }) => s.source === before.source);
+        const sameSource = after.filter(({ s }, k) => !used.has(k) && s.source === before.source);
+        const kept = sameSource.find(({ s }) => !loosening(before, s)) ?? sameSource[0];
         if (!kept) {
             const same = after.some(({ s }) => s.check === before.check && JSON.stringify(s.locator) === JSON.stringify(before.locator));
             return same ? `sourced check ${before.source}: its source was changed or dropped` : `sourced check ${before.source} was removed`;
         }
+        used.add(after.indexOf(kept));
         const why = loosening(before, kept.s);
         if (why) return `sourced check ${before.source} was loosened (${why})`;
         const dep = original.steps.slice(0, i).reverse().find((s) => s.action !== "assert");

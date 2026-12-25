@@ -60,7 +60,7 @@ test('tester dashboard: failed reads show as failures, never as zero or "nothing
   assert.doesNotMatch(page, /Available to withdraw ₹\s?0/)
 })
 
-test('customer dashboard: a failed bugs read is not "no open bugs right now"', async () => {
+test('customer dashboard: a failed counts read is not "no open bugs right now"', async () => {
   viewer.role = 'CUSTOMER'
   const { default: Page } = await import('@/app/app/customer/page')
   api.reply('projects', [])
@@ -69,7 +69,7 @@ test('customer dashboard: a failed bugs read is not "no open bugs right now"', a
   assert.match(page, /could not be loaded/)
   assert.doesNotMatch(page, /No open bugs right now/)
 
-  api.reply('bugs', [])
+  api.reply('stats/customer', { projects: {}, openBugs: 0, openCriticalBugs: 0 })
   assert.match(text(await renderPage(Page(none))), /No open bugs right now/)
 })
 
@@ -143,4 +143,33 @@ test('a crowdtester profile: failed work history is not "has not worked on your 
 
   api.reply('testers/discover/t1/engagements', [])
   assert.match(await work(), /has not worked on any of your projects/)
+})
+
+test('tester dashboard: a failed standing read is not "Not rated yet" and zero bugs', async () => {
+  const { default: Page } = await import('@/app/app/tester/page')
+  const page = text(await renderPage(Page(none)))
+  assert.doesNotMatch(page, /Not rated yet/)
+  assert.doesNotMatch(page, /Bugs accepted 0 /)
+  assert.match(page, /Bugs accepted — /)
+
+  api.reply('testers/me', {
+    ratingAverage: null,
+    ratingCount: 0,
+    bugsAcceptedCount: 0,
+    projectsCompletedCount: 0,
+  })
+  const fresh = text(await renderPage(Page(none)))
+  assert.match(fresh, /Not rated yet/)
+  assert.match(fresh, /Bugs accepted 0 /)
+})
+
+test('admin templates: a failed read is not "no templates yet"', async () => {
+  viewer.role = 'ADMIN'
+  const { default: Page } = await import('@/app/app/admin/communication/templates/page')
+  const page = text(await renderPage(Page(none)))
+  assert.match(page, /Templates could not be loaded/)
+  assert.doesNotMatch(page, /No templates yet/)
+
+  api.reply('communication/templates', [])
+  assert.match(text(await renderPage(Page(none))), /No templates yet/)
 })

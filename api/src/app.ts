@@ -10,7 +10,7 @@ import { logger } from './lib/logger.js'
 import { prisma } from './lib/prisma.js'
 import { buildJwks } from './lib/keys.js'
 import { requestId } from './middleware/requestId.js'
-import { authIpLimiter, globalLimiter } from './middleware/rateLimit.js'
+import { authIpLimiter, globalLimiter, registerLimiter } from './middleware/rateLimit.js'
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js'
 import { v1Router } from './routes/index.js'
 import './modules/triage/lifecycle/register.js'
@@ -71,7 +71,7 @@ export function createApp(): Express {
   // A tester's sign-up carries their resume (up to 5 MB, sent as base64), so
   // that one route parses a larger body; the general parser then skips it.
   // The IP limit runs first so a client already refused never gets 8 MB parsed.
-  app.use('/v1/auth/register', authIpLimiter, express.json({ limit: '8mb' }))
+  app.use('/v1/auth/register', authIpLimiter, registerLimiter, express.json({ limit: '8mb' }))
   app.use(express.json({ limit: '1mb' }))
   app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 

@@ -8,12 +8,19 @@ import { requirePermission, requireRole } from '../../middleware/authorize.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { paymentRevealLimiter } from '../../middleware/rateLimit.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { NotFoundError, UnauthorizedError, BadRequestError } from '../../lib/errors.js'
-import { verifyPassword } from '../../lib/password.js'
+import {
+  NotFoundError,
+  UnauthorizedError,
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+} from '../../lib/errors.js'
+import { verifyStoredPassword } from '../../lib/legacy-password.js'
 import { encryptPaymentDetails, maskPaymentDetails } from '../../lib/payment-encryption.js'
 import { revealPaymentAccount } from './payment-accounts.reveal.js'
 import { recordAudit } from '../../lib/audit.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
+import { isScopedSubAdmin } from '../../lib/access/scopes.js'
 
 /**
  * §14-20 — tester payout accounts. Recovers legacy `payment_acc_details`.
@@ -107,47 +114,65 @@ paymentAccountsRouter.put(
     }
     const masked = maskPaymentDetails(plain)
 
-    // The row's own id is part of the encryption AAD (see
-    // lib/payment-encryption.ts), so it has to exist before the ciphertext
-    // can be produced — an extra round trip on first save only; every save
-    // after that finds the existing row instead of creating one.
-    const existing = await prisma.paymentAccount.findUnique({
-      where: { userId },
-      select: { id: true },
-    })
-    const id =
-      existing?.id ??
-      (
-        await prisma.paymentAccount.create({
-          data: {
-            userId,
-            country: input.country,
-            paymentType: input.paymentType,
-            secureDetails: Buffer.alloc(0), // placeholder, overwritten below
-          },
-          select: { id: true },
-        })
-      ).id
+    const { row, existing } = await prisma.$transaction(async (db) => {
+      // The lock a payout request takes (transactions.routes.ts), so a request
+      // and a change of details cannot pass each other. An open request keeps
+      // the currency and the row it was made with: switching from a bank
+      // account to PayPal under it showed an INR amount next to a PayPal
+      // address on Pending payments.
+      await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payout-request:${userId}`}))`
+      const openRequests = await db.payoutRequest.count({
+        where: { testerId: userId, fulfilledAt: null },
+      })
+      if (openRequests > 0) {
+        throw new ConflictError(
+          'You have a payout request in progress. Cancel it, or wait until it is paid, before changing your payment details.',
+        )
+      }
 
-    const secureDetails = encryptPaymentDetails(plain, `${id}:${userId}`)
+      // The row's own id is part of the encryption AAD (see
+      // lib/payment-encryption.ts), so it has to exist before the ciphertext
+      // can be produced — an extra round trip on first save only; every save
+      // after that finds the existing row instead of creating one.
+      const existing = await db.paymentAccount.findUnique({
+        where: { userId },
+        select: { id: true },
+      })
+      const id =
+        existing?.id ??
+        (
+          await db.paymentAccount.create({
+            data: {
+              userId,
+              country: input.country,
+              paymentType: input.paymentType,
+              secureDetails: Buffer.alloc(0), // placeholder, overwritten below
+            },
+            select: { id: true },
+          })
+        ).id
 
-    const row = await prisma.paymentAccount.update({
-      where: { id },
-      data: {
-        country: input.country,
-        paymentType: input.paymentType,
-        bankName: input.bankName ?? null,
-        branchName: input.branchName ?? null,
-        // Prisma's generated `Bytes` field type wants `Uint8Array<ArrayBuffer>`;
-        // `Buffer` is generic over the wider `ArrayBufferLike` (it also allows
-        // a `SharedArrayBuffer` backing store), so newer TypeScript treats the
-        // two as structurally incompatible despite `Buffer` being a `Uint8Array`
-        // at runtime. Re-wrapping copies the bytes into a plain `Uint8Array`
-        // backed by a real `ArrayBuffer`, satisfying the stricter type.
-        secureDetails: new Uint8Array(secureDetails),
-        ...masked,
-      },
-      select: maskedSelect,
+      const secureDetails = encryptPaymentDetails(plain, `${id}:${userId}`)
+
+      const row = await db.paymentAccount.update({
+        where: { id },
+        data: {
+          country: input.country,
+          paymentType: input.paymentType,
+          bankName: input.bankName ?? null,
+          branchName: input.branchName ?? null,
+          // Prisma's generated `Bytes` field type wants `Uint8Array<ArrayBuffer>`;
+          // `Buffer` is generic over the wider `ArrayBufferLike` (it also allows
+          // a `SharedArrayBuffer` backing store), so newer TypeScript treats the
+          // two as structurally incompatible despite `Buffer` being a `Uint8Array`
+          // at runtime. Re-wrapping copies the bytes into a plain `Uint8Array`
+          // backed by a real `ArrayBuffer`, satisfying the stricter type.
+          secureDetails: new Uint8Array(secureDetails),
+          ...masked,
+        },
+        select: maskedSelect,
+      })
+      return { row, existing }
     })
 
     await recordAudit({
@@ -200,15 +225,26 @@ paymentAccountsRouter.post(
   paymentRevealLimiter,
   validate({ params: idParam, body: revealBody }),
   async (req, res) => {
+    // Bank details serve tester payouts, which span every project, so a
+    // Sub-Admin held to their assigned projects records none and reveals none
+    // (owner decision, round 9).
+    if (isScopedSubAdmin(req.user!)) {
+      throw new ForbiddenError(
+        'Bank details cover every project, and you are limited to your assigned projects',
+      )
+    }
     const caller = await prisma.user.findUnique({
       where: { id: req.user!.id },
-      select: { passwordHash: true },
+      select: { passwordHash: true, passwordAlgo: true },
     })
     if (!caller?.passwordHash) {
       throw new BadRequestError('Your account has no password set and cannot use this action')
     }
     const { password } = req.body as z.infer<typeof revealBody>
-    const valid = await verifyPassword(caller.passwordHash, password)
+    const valid = await verifyStoredPassword(
+      { passwordHash: caller.passwordHash, passwordAlgo: caller.passwordAlgo },
+      password,
+    )
     if (!valid) throw new UnauthorizedError('Incorrect password')
 
     const id = param(req, 'id')

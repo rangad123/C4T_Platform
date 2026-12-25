@@ -419,14 +419,22 @@ export class AppAnalysis {
         const fragments: ModelFragment[] = [];
         const processed: Array<{ unit: Unit; fragment: ModelFragment }> = [];
         const failed: AnalysisResult["failed"] = [];
-        const settle = async (u: Unit): Promise<ModelFragment> => {
+        /**
+         * A reading whose rules link to a workflow no source has now (the exploration's journeys came back in another order, so its ids
+         * changed) is read again with the workflows known now: kept, its rules would make no workflow stated and reach no scenario. Not
+         * the page text (`combine`): its unchanged pages are never sent again, so reading it again would not link them anew.
+         */
+        const linksGone = (f: ModelFragment | undefined, known?: ReadonlySet<string>) =>
+            !!f && !!known && f.rules.some((r) => r.workflows.some((id) => !known.has(id) && !f.model.workflows.some((w) => w.id === id)));
+        const settle = async (u: Unit, all?: ReadonlySet<string>): Promise<ModelFragment> => {
+            const known = u.combine ? undefined : all;
             u.fingerprint = this.tag(u.fingerprint);
             const k = keyOf(u.kind, u.ref);
             kept.add(k);
             const row = rowOf.get(k);
             const last = previous.get(k);
-            if (this.d.sourceReuse !== false && row && last && row.status === "processed" && row.fingerprint === u.fingerprint && u.fingerprint) return last;
-            if (u.carried) {
+            if (this.d.sourceReuse !== false && row && last && row.status === "processed" && row.fingerprint === u.fingerprint && u.fingerprint && !linksGone(last, known)) return last;
+            if (u.carried && !linksGone(u.carried, known)) {
                 processed.push({ unit: u, fragment: u.carried });
                 return u.carried;
             }
@@ -461,7 +469,8 @@ export class AppAnalysis {
             }
         }
         const known = [...new Map(fragments.flatMap((f) => f.model.workflows).map((w) => [w.id, { id: w.id, name: w.name }])).values()].slice(0, 200);
-        for (const make of ai) fragments.push(await settle(make(known)));
+        const knownIds = new Set(fragments.flatMap((f) => f.model.workflows.map((w) => w.id)));
+        for (const make of ai) fragments.push(await settle(make(known), knownIds));
 
         // Repository artefacts not found this time (another commit, a deleted file) and sources no longer connected go.
         const gone = rows.filter((r) => !kept.has(keyOf(r.kind, r.ref)));

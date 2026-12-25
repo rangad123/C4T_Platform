@@ -6,11 +6,12 @@ import { searchTerms } from '../../lib/search.js'
 import { param, clientAddress } from '../../lib/http.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission } from '../../middleware/authorize.js'
+import { organisationScope } from '../../lib/access/scopes.js'
 import { leadLimiter } from '../../middleware/rateLimit.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { phoneField } from '../../lib/phone.js'
-import { NotFoundError, ValidationError } from '../../lib/errors.js'
+import { BadRequestError, NotFoundError, ValidationError } from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
 import { createNotifications } from '../notifications/notifications.service.js'
 import { PERMISSIONS } from '../../config/permissions.js'
@@ -146,8 +147,19 @@ leadsRouter.post('/', leadLimiter, validate({ body: createLeadBody }), async (re
     // Fire-and-forget by design: `createNotifications` swallows its own errors,
     // and a notification failure must never turn a captured lead into a 500 that
     // makes the visitor submit again.
+    // Only staff who may open a lead: the notice names the person and their
+    // company, and a sub-admin without `lead.read` cannot follow its link.
     const admins = await prisma.user.findMany({
-      where: { role: { in: [Role.ADMIN, Role.SUB_ADMIN] }, deletedAt: null },
+      where: {
+        deletedAt: null,
+        OR: [
+          { role: Role.ADMIN },
+          {
+            role: Role.SUB_ADMIN,
+            permissions: { some: { permission: { code: PERMISSIONS.LEAD_READ } } },
+          },
+        ],
+      },
       select: { id: true },
     })
     await createNotifications(
@@ -344,6 +356,17 @@ leadsRouter.patch(
 
     const before = await prisma.lead.findUnique({ where: { id }, select: leadSelect })
     if (!before) throw new NotFoundError('Lead not found')
+
+    // The answer echoes the organisation's name, so linking one needs the
+    // right to see that organisation (`organisationScope`: the permission,
+    // and a scoped Sub-Admin's projects); otherwise any id would read back a name.
+    if (body.convertedOrgId && body.convertedOrgId !== before.convertedOrgId) {
+      const org = await prisma.organisation.findFirst({
+        where: { id: body.convertedOrgId, deletedAt: null, ...organisationScope(req.user!) },
+        select: { id: true },
+      })
+      if (!org) throw new BadRequestError('That organisation could not be found')
+    }
 
     const lead = await prisma.lead.update({
       where: { id },

@@ -453,7 +453,8 @@ export class RepoSink implements GenerationSink {
         // A passed run keeps its proof (the screenshot and the recording); a run that went wrong keeps everything.
         for (const a of (run?.artifacts ?? []).filter((x) => r.status !== "passed" || x.kind === "screenshot" || x.kind === "video")) {
             try {
-                const rel = path.posix.join(this.job.projectId, "_artifacts", h.testId, `job-${this.job.id.slice(0, 8)}`, `env-${r.environment}`, `${a.kind}${path.extname(a.path)}`);
+                // The name comes from the runner on a runner job: one folder name, so a "/" or ".." in it cannot climb into another project's files.
+                const rel = path.posix.join(this.job.projectId, "_artifacts", h.testId, `job-${this.job.id.slice(0, 8)}`, `env-${r.environment.replace(/[^A-Za-z0-9_-]/g, "_")}`, `${a.kind}${path.extname(a.path)}`);
                 const saved = await this.store.putFile(rel, a.path);
                 this.repo.addArtifact({ projectId: this.job.projectId, jobId: this.job.id, testId: h.id, executionId, kind: a.kind, path: rel, size: saved.size });
             } catch {

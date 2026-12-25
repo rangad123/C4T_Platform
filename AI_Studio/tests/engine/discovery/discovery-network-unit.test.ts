@@ -206,3 +206,55 @@ describe("GraphQL and hash-routed apps", () => {
         expect(net.getDiscoveredEndpoints()[0]!.usedIn).toEqual(["/orders"]);
     });
 });
+
+describe("a framework loading its own pages is not an API (round 8)", () => {
+    it("leaves out SvelteKit, Nuxt, Gatsby and React Router page data, Next.js server actions and page HTML fetched by script", async () => {
+        const net = await watch("https://shop.test/products", [
+            { url: "https://shop.test/products/__data.json?x-sveltekit-invalidated=01", body: { type: "data", nodes: [] } },
+            { url: "https://shop.test/about/_payload.json?4f2a", body: [{}] },
+            { url: "https://shop.test/page-data/about/page-data.json", body: { result: {} } },
+            { url: "https://shop.test/products.data?_routes=routes%2Fproducts", contentType: "text/x-script" },
+            { url: "https://shop.test/settings", method: "POST", sent: '["Ann"]', headers: { "next-action": "7f3a9c" }, contentType: "text/x-component" },
+            // Turbo Drive and hover prefetch fetch the next page's HTML.
+            { url: "https://shop.test/orders", headers: { accept: "text/vnd.turbo-stream.html, text/html, application/xhtml+xml" } },
+            { url: "https://shop.test/pricing" },
+            // Real API calls stay, also one answered with an HTML error page.
+            { url: "https://shop.test/api/products", body: [] },
+            { url: "https://shop.test/api/cart", method: "POST", status: 502, sent: "{}" },
+        ]);
+        expect(net.getDiscoveredEndpoints().map((e) => `${e.method} ${e.path}`)).toEqual(["GET /api/products", "POST /api/cart"]);
+    });
+});
+
+describe("XHR calls that ask for JSON (round 8)", () => {
+    it("records an axios write outside /api/ answered with no body, and ties it to the control that sent it", async () => {
+        const page = new EventEmitter();
+        const net = new NetworkInterceptor();
+        net.attach(page as unknown as Page);
+        net.setCurrentPage("https://shop.test/orders/12");
+        net.beginInteraction("Archive");
+        const { request, response } = exchange({ url: "https://shop.test/v1/orders/12/archive", method: "POST", type: "xhr", status: 204, headers: { accept: "application/json, text/plain, */*" }, contentType: "" });
+        page.emit("request", request);
+        page.emit("response", response);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(net.endInteraction()).toEqual([{ control: "Archive", method: "POST", path: "/v1/orders/{id}/archive" }]);
+        expect(net.getDiscoveredEndpoints().map((e) => [e.method, e.path, e.statuses])).toEqual([["POST", "/v1/orders/{id}/archive", [204]]]);
+    });
+});
+
+describe("apps routed by a query value (round 8)", () => {
+    it("ties each call to the page that made it, not to every page of index.php", async () => {
+        const page = new EventEmitter();
+        const net = new NetworkInterceptor();
+        net.attach(page as unknown as Page);
+        for (const [route, api] of [["account/order", "/api/orders"], ["product/category", "/api/products"]] as const) {
+            net.setCurrentPage(`http://h.test/index.php?route=${route}`);
+            page.emit("response", exchange({ url: `http://h.test${api}`, body: [] }).response);
+            await new Promise((r) => setTimeout(r, 0));
+        }
+        expect(net.getDiscoveredEndpoints().map((e) => [e.path, e.usedIn])).toEqual([
+            ["/api/orders", ["/index.php?route=account/order"]],
+            ["/api/products", ["/index.php?route=product/category"]],
+        ]);
+    });
+});

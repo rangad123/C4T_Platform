@@ -43,7 +43,7 @@ export interface FormField {
 }
 
 export interface InteractiveElement {
-    /** The element's role attribute, or else its tag name in lower case (a, button, input...). */
+    /** The element's role attribute, or else its tag name in lower case (a, button, input...); an input button, checkbox or radio by its kind. */
     role: string;
     name: string;
     tagName: string;
@@ -112,14 +112,21 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
             ({ limits, controls, loose, attr, formless, editors }): DomRead => {
                 const docs: Array<Document | ShadowRoot> = [document];
                 for (let i = 0; i < docs.length; i++) for (const el of Array.from(docs[i]!.querySelectorAll("*"))) if (el.shadowRoot) docs.push(el.shadowRoot);
-                const links: DomRead["links"] = [];
+                const found: Array<DomRead["links"][number] & { own: boolean }> = [];
                 for (const a of docs.flatMap((d) => Array.from(d.querySelectorAll<HTMLAnchorElement>("a[href]")))) {
-                    if (links.length >= limits.links) break;
+                    if (found.length >= limits.links * 5) break;
                     // An icon link is named by its label, title or image's alt text, as a person using a screen reader hears it.
                     const text = (a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || a.querySelector("img[alt]")?.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, limits.linkTextChars);
                     const row = ((a.closest("li, tr, [role=row], [role=listitem]") as HTMLElement | null)?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, limits.linkTextChars);
-                    if (text && !/^javascript:/i.test(a.href)) links.push({ text, href: a.href, ...(row && row !== text ? { row } : {}) });
+                    const own = !!a.closest("main, [role=main]") || !a.closest("header, nav, footer, aside, [role=banner], [role=navigation], [role=contentinfo], [role=complementary]");
+                    if (text && !/^javascript:/i.test(a.href)) found.push({ text, href: a.href, ...(row && row !== text ? { row } : {}), own });
                 }
+                // The page's own links before the layout's, in page order: a header menu of 150 categories must not fill the cap before the
+                // products and records the page lists (they are found nowhere else).
+                const ownKept = Math.min(limits.links, found.filter((l) => l.own).length);
+                let ownLeft = ownKept;
+                let layoutLeft = limits.links - ownKept;
+                const links: DomRead["links"] = found.filter((l) => (l.own ? ownLeft-- > 0 : layoutLeft-- > 0)).map(({ own: _own, ...l }) => l);
 
                 // No named helpers here (see the top of the file): input elements are told by `nativeSel`, an editor's name is written out where used.
                 const nativeSel = "input, select, textarea";
@@ -203,11 +210,16 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
                     if (interactiveElements.length >= limits.controls) break;
                     const editor = !el.matches(nativeSel) && el.matches(editors);
                     if (editor && el.parentElement?.closest(editors)) continue;
-                    const name = (editor ? (labelled.get(el) || el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim() : (el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim() || (el.textContent ?? "").replace(/\s+/g, " ").trim()).slice(0, limits.controlNameChars);
+                    // An input button (<input type=submit value="Place order">) is named by its value or image text; an icon button by its title.
+                    const kind = el instanceof HTMLInputElement ? el.type : "";
+                    const pressed = /^(submit|button|reset|image)$/.test(kind);
+                    const name = (editor ? (labelled.get(el) || el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim() : (el.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim() || (labelled.get(el) ?? "") || (pressed ? ((el as HTMLInputElement).value || el.getAttribute("alt") || "").replace(/\s+/g, " ").trim() : "") || (el.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim() || (el.textContent ?? "").replace(/\s+/g, " ").trim() || (el.getAttribute("title") ?? "").replace(/\s+/g, " ").trim()).slice(0, limits.controlNameChars);
                     if (!name || named.has(name)) continue;
                     named.add(name);
                     const tagName = el.tagName.toLowerCase();
-                    interactiveElements.push({ role: el.getAttribute("role") || (editor ? "textbox" : tagName), name, tagName });
+                    // An input's role is its kind (a Save input is a button, a "Remember me" box a checkbox), not a text box.
+                    const inputRole = pressed ? "button" : kind === "checkbox" || kind === "radio" ? kind : undefined;
+                    interactiveElements.push({ role: el.getAttribute("role") || inputRole || (editor ? "textbox" : tagName), name, tagName });
                 }
 
                 return { text: (document.body?.innerText ?? "").slice(0, limits.textChars), links, forms, interactiveElements };

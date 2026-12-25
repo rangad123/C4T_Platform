@@ -88,12 +88,35 @@ export const updatePostSchema = z.object({
   tagIds: z.array(z.string().cuid()).max(20).optional(),
   isFeatured: z.boolean().optional(),
   authorDisplayName: z.string().trim().max(120).nullable().optional(),
-  seoTitle: z.string().trim().max(70).optional(),
-  seoDescription: z.string().trim().max(160).optional(),
+  // A blank box clears the override (null), so the public page falls back to
+  // the title and excerpt again; '' would be stored and shown as an empty title.
+  seoTitle: z
+    .string()
+    .trim()
+    .max(70)
+    .transform((v) => v || null)
+    .optional(),
+  seoDescription: z
+    .string()
+    .trim()
+    .max(160)
+    .transform((v) => v || null)
+    .optional(),
 })
 export type UpdatePostInput = z.infer<typeof updatePostSchema>
 
-export const scheduleSchema = z.object({ scheduledAt: z.coerce.date() })
+/**
+ * The form's `datetime-local` value carries no zone, and the server runs in UTC: 18:00 went live
+ * at 23:30 in India. A time with no zone is India time (owner decision, round 9 question 27); one
+ * that names its zone keeps it.
+ */
+const NO_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/
+export const scheduleSchema = z.object({
+  scheduledAt: z.preprocess(
+    (value) => (typeof value === 'string' && NO_ZONE.test(value) ? `${value}+05:30` : value),
+    z.coerce.date(),
+  ),
+})
 
 export const postIdParam = z.object({ id: z.string().cuid() })
 export const postSlugParam = z.object({ slug: z.string().trim().min(1).max(200) })

@@ -56,7 +56,12 @@ import {
   deleteAccountAction,
 } from './actions'
 import { loadTermOptions, withStored } from '@/lib/catalog/target-options'
-import { payoutBlocker } from '@/lib/domain/payout-gate'
+import {
+  ledgerMovement,
+  otherWalletsLine,
+  payoutBlocker,
+  type OtherWallet,
+} from '@/lib/domain/payout-gate'
 import {
   DEVICE_TYPES,
   LANGUAGE_PROFICIENCIES,
@@ -170,6 +175,8 @@ interface PayoutState {
   /** A request is not a ledger row: it has no reference and no status, only an amount and a date. */
   openRequest: { id: string; amountMinor: string; currency: string; createdAt: string } | null
   canRequest: boolean
+  /** Money held in another currency than the payment details, never added into the figures above. */
+  otherWallets?: readonly OtherWallet[]
 }
 
 /** One row of the tester's own ledger — `GET /v1/transactions`, self-scoped. */
@@ -345,6 +352,11 @@ const NOTICES: Record<string, NoticeCopy> = {
   },
   'skills-saved': { tone: 'success', message: 'Your skills are up to date.' },
   'payment-saved': { tone: 'success', message: 'Your payment details are on file.' },
+  'payment-request-open': {
+    tone: 'error',
+    message:
+      'You have a payout request in progress. Cancel it, or wait until it is paid, before changing your payment details.',
+  },
   'device-added': { tone: 'success', message: 'Device added.' },
   'device-saved': { tone: 'success', message: 'Device updated.' },
   'device-removed': { tone: 'success', message: 'Device removed.' },
@@ -451,7 +463,7 @@ export default async function TesterProfilePage({
     {
       key: 'movement',
       header: 'Movement',
-      render: (row) => (row.type === 'TESTER_PAYOUT' ? 'Debit' : 'Credit'),
+      render: (row) => ledgerMovement(row.type).label ?? titleCase(row.type),
       renderSecondary: (row) =>
         row.description ??
         (row.type === 'TESTER_PAYOUT' ? 'Sent to your payment details' : titleCase(row.type)),
@@ -461,7 +473,7 @@ export default async function TesterProfilePage({
       header: 'Amount',
       align: 'right',
       render: (row) =>
-        `${row.type === 'TESTER_PAYOUT' ? '−' : '+'}${formatMoney(row.amountMinor, row.currency)}`,
+        `${ledgerMovement(row.type).sign}${formatMoney(row.amountMinor, row.currency)}`,
     },
     {
       key: 'date',
@@ -2185,6 +2197,17 @@ export default async function TesterProfilePage({
                     </div>
                   ))}
                 </div>
+                {otherWalletsLine(payoutState.otherWallets, formatMoney) ? (
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: 'var(--type-body-sm-size)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {otherWalletsLine(payoutState.otherWallets, formatMoney)}
+                  </p>
+                ) : null}
 
                 {payoutState.openRequest ? (
                   <div

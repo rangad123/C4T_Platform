@@ -17,7 +17,7 @@ import { LlmNotConfiguredError } from "../../llm/provider.js";
 import { isBudgetExceeded } from "../../llm/usage.js";
 import type { HealProposal, HealResult } from "../../healing/heal.js";
 import { applyLocator, sameLocator } from "../../healing/apply.js";
-import { healableAssert, unhealableTest } from "../../healing/failure.js";
+import { CONTROL_ROLES, healableAssert, unhealableTest } from "../../healing/failure.js";
 import { confidenceLabel, describeLocator } from "../../healing/rank.js";
 import { contradicts, words } from "../../healing/similarity.js";
 import type { Locator, Step, TestSpec } from "../../spec/schema.js";
@@ -31,13 +31,13 @@ import type { MobileTarget } from "../target.js";
 import { effectiveRunsOn } from "../phone-settings.js";
 import { isPermissionStep } from "../state/permission-step.js";
 import { matchesOnScreen, stepMatchesOnScreen } from "./screen-match.js";
-import { phoneDeterministicPicks } from "./deterministic.js";
+import { isControl, phoneDeterministicPicks } from "./deterministic.js";
 import { FIX_KIND_WORDS } from "../../healing/deterministic.js";
 import { refOf } from "../../locators/refs.js";
 import { deterministicRepairOn, EVENT_REPAIRED_WITHOUT_AI } from "../../llm/without-ai.js";
 
 /** Caps of one repair: the session, the replay and the whole thing. */
-export const REPAIR_LIMITS = { maxActions: 80, maxMinutes: 5, overallMs: 6 * 60_000, settleLooks: 4, maxCandidates: 60 } as const;
+export const REPAIR_LIMITS = { maxActions: 80, maxMinutes: 5, overallMs: 6 * 60_000, settleLooks: 4, maxCandidates: 60, scrollTries: 8 } as const;
 
 export const REPAIR_SYSTEM = `You help repair an automated test of an Android app. A step of the test could not find the element it uses: the app changed (an element was renamed or moved). You see the screen the app shows at that step, as numbered elements, and the step that failed.
 Choose the ONE element of this screen that is the same control the step meant, or answer null when none clearly is. Never choose an element only because it is the only one left: a wrong choice would make the test check the wrong thing. Never choose anything that pays, deletes, sends or calls.
@@ -72,8 +72,12 @@ export function phoneElementMissing(error: string | undefined): boolean {
     // "last:" from a state check, "got:" from a text or value check: the element was never there to read.
     if (/\((last|got): <unresolved>\)/i.test(error)) return true;
     if (/assert visible: expected true .*\(last: false\)/i.test(error)) return true;
+    // A list row the step scrolled to and never found ("scroll until it shows").
+    if (/scrollIntoView: locator .* did not become visible/i.test(error)) return true;
     return /element\(s\) not found|no such element|could not be located/i.test(error);
 }
+
+const isScrollTo = (s: Step | undefined): s is Extract<Step, { action: "press" }> => s?.action === "press" && /^device:scroll-(to|into-view)$/.test(s.key) && s.locator !== undefined;
 
 const ACTION_NEED: Partial<Record<Step["action"], Need>> = { click: "tap", fill: "type", check: "check", select: "tap", assert: "any" };
 
@@ -90,6 +94,13 @@ export function phoneRepairTarget(spec: TestSpec, run: ScriptRun): { ok: true; s
     if (!phoneElementMissing(result.error)) return { ok: false, reason: "the failure is not a missing element" };
     if (!("locator" in step) || !step.locator) return { ok: false, reason: "the failing step has no element locator" };
     if (isPermissionStep(step)) return { ok: false, reason: "a permission answer is never a failure to repair" };
+    // "Scroll until the row shows" failed: the row the next step taps is what changed. Both steps name it, and a repair changes both (applyLocator).
+    if (isScrollTo(step)) {
+        const next = spec.steps[stepIndex + 1];
+        const nextNeed = next && "locator" in next && next.locator && sameLocator(next.locator, step.locator) ? ACTION_NEED[next.action] : undefined;
+        if (step.locator.nth !== undefined) return { ok: false, reason: "the step picks one of several matching elements by position" };
+        return { ok: true, stepIndex, step, locator: step.locator, need: nextNeed ?? "any" };
+    }
     const need = ACTION_NEED[step.action];
     if (!need) return { ok: false, reason: "this kind of step is not repaired" };
     if (step.locator.nth !== undefined) return { ok: false, reason: "the step picks one of several matching elements by position" };
@@ -129,6 +140,9 @@ function fits(e: ScreenElement, need: Need, oldStep: Step): boolean {
     }
     if (need === "check") return e.checkable;
     if (need === "tap") return e.clickable || e.checkable;
+    // A check of a control (a button is visible) is never moved to a plain label that reads the same: the run would pass with the button gone.
+    const l = "locator" in oldStep ? oldStep.locator : undefined;
+    if (l?.by === "role" && CONTROL_ROLES.has(l.role ?? "") && !isControl(e)) return false;
     return Boolean(e.text || e.desc || e.id);
 }
 
@@ -185,9 +199,25 @@ async function replayStep(session: DeviceSession, step: Step, snap: ScreenSnapsh
                 const hit = matchesOnScreen(step.locator, snap.elements)[0];
                 return hit ? act({ kind: "tap", index: hit.index }) : { snap };
             }
-            const m = /^device:(back|scroll|swipe)(?::(up|down|left|right))?$/.exec(step.key);
-            if (m?.[1] === "back") return act({ kind: "back" });
-            if (m && m[2]) return act({ kind: "scroll", direction: m[2] as "up" | "down" | "left" | "right" });
+            const m = /^device:(back|scroll|swipe|scroll-to|scroll-into-view)(?::(up|down|left|right))?$/.exec(step.key);
+            if (m?.[1] === "back" && !m[2]) return act({ kind: "back" });
+            // A list row the test scrolls to (every row of a list in a written journey): scrolled down until it shows, as the test does.
+            if ((m?.[1] === "scroll-to" || m?.[1] === "scroll-into-view") && !m[2] && step.locator) {
+                for (let i = 0; i <= REPAIR_LIMITS.scrollTries; i++) {
+                    if (stepMatchesOnScreen(step.locator, snap.elements).length) return { snap };
+                    if (i === REPAIR_LIMITS.scrollTries) break;
+                    const r = await act({ kind: "scroll", direction: "down" });
+                    if (typeof r === "string") return r;
+                    snap = r.snap;
+                }
+                return `${describeLocator(step.locator)} did not show after scrolling`;
+            }
+            // "swipe up" moves the finger up, which scrolls down (the generator's and the device farm's meaning).
+            const SWIPED = { up: "down", down: "up", left: "right", right: "left" } as const;
+            if ((m?.[1] === "scroll" || m?.[1] === "swipe") && m[2]) {
+                const d = m[2] as keyof typeof SWIPED;
+                return act({ kind: "scroll", direction: m[1] === "swipe" ? SWIPED[d] : d });
+            }
             return `the key “${cleanAppText(step.key, 30)}” cannot be repeated on the phone here`;
         }
         case "click":
@@ -209,8 +239,10 @@ async function replayStep(session: DeviceSession, step: Step, snap: ScreenSnapsh
             if (!f) return `${describeLocator(step.locator)} was not on the screen`;
             snap = f.snap;
             // Only plain text and the sign-in placeholders are typed (the session fills in the real sign-in details on the phone's computer).
-            if (/\{\{(?!credentials\.(username|password)\}\})/.test(step.value)) return "a step types test data that is only filled in when the test runs";
-            return act({ kind: "type", index: f.el.index, text: step.value, clear: true });
+            // {{unique}} is a new value on every run (the explorer's e-mail is test+{{unique}}@example.com): it gets one here too.
+            const value = step.value.replaceAll("{{unique}}", String(Date.now()));
+            if (/\{\{(?!credentials\.(username|password)\}\})/.test(value)) return "a step types test data that is only filled in when the test runs";
+            return act({ kind: "type", index: f.el.index, text: value, clear: true });
         }
         case "wait":
             return act({ kind: "wait", ms: Math.min(3000, step.ms) });
@@ -228,6 +260,9 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
     const target = phoneRepairTarget(i.spec, i.run);
     if (!target.ok) return none(target.reason);
     const { stepIndex, step, locator: old, need } = target;
+    // The last step that uses the element: a scroll-to's tap right after it changes with it.
+    const next = i.spec.steps[stepIndex + 1];
+    const lastStep = isScrollTo(step) && next && "locator" in next && next.locator && sameLocator(next.locator, old) ? stepIndex + 1 : stepIndex;
     const pkg = i.target.appPackage;
     if (!pkg) return none("the project's phone app has no package name");
     if (!i.ctx.openDevice) return none("the phone could not be reached from here");
@@ -273,7 +308,7 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
         if (snap.outsideApp || snap.package !== pkg) return none("the phone was not showing the app at the failing step");
         if (stepMatchesOnScreen(old, snap.elements).length > 0) return none("the element is on the screen, so it is not missing");
 
-        candidates = snap.elements.filter((e) => fits(e, need, step)).slice(0, REPAIR_LIMITS.maxCandidates);
+        candidates = snap.elements.filter((e) => fits(e, need, i.spec.steps[lastStep] ?? step)).slice(0, REPAIR_LIMITS.maxCandidates);
         if (!candidates.length) return none("nothing on the screen could do what the step does");
     } catch (e) {
         return none(`the phone could not be examined (${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 200) : String(e)})`);
@@ -341,7 +376,7 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
     const again = await i.rerun(patched.spec);
     if (!again) return none("the job was stopped before the test could be tried with the AI's choice");
     const passed = again.status === "passed";
-    const gotPast = passed || again.failedStepIndex > stepIndex;
+    const gotPast = passed || again.failedStepIndex > lastStep;
     if (!gotPast) return none(`the AI chose “${proposal.label}”, but the test still failed at the same step when it was tried once with it`);
     const confidence = passed ? 0.9 : 0.6;
     const outcome = passed ? "The test passed when it was run once with it." : `With it the test got past this step and then failed at step ${again.failedStepIndex + 1} for another reason.`;

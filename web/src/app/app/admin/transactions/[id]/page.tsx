@@ -101,12 +101,21 @@ const NOTICES: Record<string, NoticeCopy> = {
   },
   'tx-invalid': {
     tone: 'error',
-    message: 'Some values were not accepted. Check the amounts — TDS cannot exceed the amount.',
+    message:
+      'Some values were not accepted. Enter amounts like 1500.50. TDS is for payouts only, and Net paid and TDS together cannot exceed the amount.',
   },
   'tx-failed': { tone: 'error', message: 'That change could not be saved. Try again in a moment.' },
   'tx-remove-reason': {
     tone: 'error',
-    message: 'Say why this payout is being removed, in at least five characters.',
+    message: 'Say why this entry is being removed, in at least five characters.',
+  },
+  'tx-remove-paid': {
+    tone: 'error',
+    message: 'This credit has already been paid out or asked for in a payout request, so it stays.',
+  },
+  'tx-remove-drawn': {
+    tone: 'error',
+    message: 'This credit was paid from the funds locked for its build, so it stays.',
   },
   'tx-remove-settled': {
     tone: 'error',
@@ -264,8 +273,15 @@ export default async function TransactionDetailPage({
       : []),
   ]
 
-  /** A second copy of a bank transfer: a payout that settled no request. */
-  const removable = canWrite && tx.type === 'TESTER_PAYOUT' && !tx.settledRequest
+  /**
+   * A second copy of a bank transfer (a payout that settled no request), or a
+   * credit recorded by mistake. The API refuses a credit that was paid out or
+   * drawn from a build's locked funds, and says so.
+   */
+  const removable =
+    canWrite &&
+    ((tx.type === 'TESTER_PAYOUT' && !tx.settledRequest) || tx.type === 'TESTER_EARNING')
+  const isPayout = tx.type === 'TESTER_PAYOUT'
 
   return (
     <DetailShell
@@ -466,7 +482,7 @@ export default async function TransactionDetailPage({
               <Field
                 label="TDS amount"
                 htmlFor="tdsAmount"
-                hint="Major units. Blank leaves it unchanged."
+                hint="Major units. Blank leaves it unchanged; 0 removes it."
               >
                 <Input id="tdsAmount" name="tdsAmount" inputMode="decimal" placeholder="0.00" />
               </Field>
@@ -494,14 +510,21 @@ export default async function TransactionDetailPage({
 
       {removable ? (
         <Panel
-          title="Remove a payout recorded in error"
-          description="For a second copy of one bank transfer. The wallet counts every payout, so a duplicate takes the same money out twice. Removing it puts the amount back where it belongs. The removed entry and your reason stay in the audit log."
+          title={
+            isPayout ? 'Remove a payout recorded in error' : 'Remove a credit recorded in error'
+          }
+          description={
+            isPayout
+              ? 'For a second copy of one bank transfer. The wallet counts every payout, so a duplicate takes the same money out twice. Removing it puts the amount back where it belongs. The removed entry and your reason stay in the audit log.'
+              : 'For a credit that should never have been recorded. Only while it has not been paid out: the tester’s available balance must still cover it. Removing it takes the amount out of their wallet. The removed entry and your reason stay in the audit log.'
+          }
         >
           <form
             action={removePayoutAction}
             style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
           >
             <input type="hidden" name="id" value={tx.id} />
+            <input type="hidden" name="type" value={tx.type} />
             {tx.counterparty?.testerProfile ? (
               <input
                 type="hidden"
@@ -521,12 +544,14 @@ export default async function TransactionDetailPage({
                 minLength={5}
                 maxLength={500}
                 required
-                placeholder="Recorded twice for one bank transfer"
+                placeholder={
+                  isPayout ? 'Recorded twice for one bank transfer' : 'Credited to the wrong tester'
+                }
               />
             </Field>
             <div>
               <SubmitButton variant="secondary" pendingLabel="Removing…">
-                Remove this payout
+                {isPayout ? 'Remove this payout' : 'Remove this credit'}
               </SubmitButton>
             </div>
           </form>

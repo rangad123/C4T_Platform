@@ -128,7 +128,13 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
             continue;
         }
         const t = r.testId ? tests.find((x) => x.id === r.testId) : undefined;
-        const view = fromCandidate(r, t ? { id: t.id, title: t.title, spec: t.spec, meta: t.generationMeta, reason: t.validationReason } : undefined);
+        const viewOf = (m: typeof r) => {
+            const mt = m.testId ? tests.find((x) => x.id === m.testId) : undefined;
+            return fromCandidate(m, mt ? { id: mt.id, title: mt.title, spec: mt.spec, meta: mt.generationMeta, reason: mt.validationReason } : undefined);
+        };
+        const view = viewOf(r);
+        // The group's other members (a site-wide problem seen on several pages): the report names their pages too.
+        const mates = r.groupId ? all.filter((m) => m.groupId === r.groupId && m.id !== r.id && m.state !== "not_a_bug").map(viewOf) : [];
         const severity = severityOf(view).severity;
         const confidence = r.confidenceDetail?.confidence ?? confidenceScore(view).confidence;
         if (!label({ state: r.state, severity, confidence, security: false, reproduced: isReproduced(reproduction(view.attempts)) }).startsWith("Confirmed")) continue;
@@ -137,7 +143,7 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
         const runId = r.lastJobId ?? r.firstJobId;
         const evidenceUrl = base && runId ? `${base}/#/projects/${projectId}/runs/${runId}` : undefined;
         const report = buildFindingReport({
-            members: [view],
+            members: [view, ...mates],
             spec: t?.spec,
             area: t?.suite,
             environment: { appUrl: findingAppUrl(repo.db, r) ?? (app0?.url as string | undefined), appVersion: r.appVersion, browser: t?.kind === "web" ? VERIFY_BROWSER : null },

@@ -13,9 +13,12 @@ export interface Candidate {
   ratingCount: number
   bugsAcceptedCount: number
   projectsCompletedCount: number
+  /** Null until the tester accepts the NDA; inviting them before that is refused. */
+  ndaAcceptedAt?: string | null
   user: {
     id: string
-    email: string
+    /** Absent in the message composer, which gets names only. */
+    email?: string
     firstName: string | null
     lastName: string | null
     avatarFileId: string | null
@@ -122,9 +125,19 @@ export interface FilterOptions {
  */
 export const ASSIGNABLE_AGAIN = new Set<string>(['DECLINED', 'REMOVED'])
 
+/**
+ * Whether the assignment picker must hold this row back. A live standing on
+ * the build is skipped by the API; a tester without the NDA is refused by it,
+ * and one refusal fails the whole batch.
+ */
+export function isAssignBlocked(candidate: Candidate): boolean {
+  if (candidate.assignment && !ASSIGNABLE_AGAIN.has(candidate.assignment.status)) return true
+  return !candidate.ndaAcceptedAt
+}
+
 export function personLabel(candidate: Candidate): string {
   const name = [candidate.user.firstName, candidate.user.lastName].filter(Boolean).join(' ').trim()
-  return name || candidate.user.email
+  return name || (candidate.user.email ?? 'Unnamed tester')
 }
 
 /** How a tester's existing standing on the build should read, if they have one. */

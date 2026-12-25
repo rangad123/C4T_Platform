@@ -46,20 +46,6 @@ interface Assignment {
   } | null
 }
 
-/** A row of `GET /v1/catalog/me/browsers` — what this tester actually runs. */
-const ERROR_MESSAGES: Record<string, string> = {
-  invalid: 'Some fields were missing or too short. Check the title, description and steps.',
-  evidence:
-    'Attach a screenshot or recording, or paste a video link, before filing. A report nobody can see is a report nobody can act on.',
-  'occurrence-pair':
-    'Give both how many times it happened and how many attempts you made, or leave both blank.',
-  'occurrence-range': 'It cannot have happened more times than you tried.',
-  forbidden: 'You are not assigned to that project, so you cannot report against it.',
-  missing: 'That project no longer exists.',
-  closed: 'That project is not currently accepting bug reports.',
-  failed: 'Could not file the report. Try again.',
-}
-
 /**
  * `/app/tester/bugs/new` — file a defect.
  *
@@ -82,9 +68,6 @@ export default async function NewTesterBugPage({
   searchParams,
 }: {
   searchParams: Promise<{
-    error?: string
-    /** The API's own sentence for a refused report — "\"Platforms tested\" is required". */
-    detail?: string
     projectId?: string
     buildId?: string
     /** Set by "Failed — file a bug" on a test case: this bug is that case's failure. */
@@ -93,11 +76,12 @@ export default async function NewTesterBugPage({
 }) {
   await requireRole(['TESTER'])
   const params = await searchParams
-  const errorMessage = params.error
-    ? (params.detail ?? ERROR_MESSAGES[params.error] ?? ERROR_MESSAGES.failed)
-    : null
 
-  const assignments = await serverFetchOrNull<readonly Assignment[]>('projects/my-assignments')
+  // Only the rows that can take a report, so an older live row is not cut off
+  // by the default page of 20 newest rows.
+  const assignments = await serverFetchOrNull<readonly Assignment[]>('projects/my-assignments', {
+    query: { status: CAN_REPORT.join(','), limit: 100 },
+  })
   const reportable = (assignments ?? []).filter(
     (a) =>
       CAN_REPORT.includes(a.status) &&
@@ -210,22 +194,6 @@ export default async function NewTesterBugPage({
       title="Report a bug"
       subtitle="Write the steps so someone who has never seen the problem can reproduce it. That is the difference between a report that gets fixed and one that gets sent back."
     >
-      {errorMessage ? (
-        <p
-          role="alert"
-          style={{
-            margin: 0,
-            padding: 'var(--space-4) var(--space-5)',
-            borderRadius: 'var(--radius-card)',
-            background: 'var(--status-error-bg)',
-            color: 'var(--status-error-fg)',
-            fontSize: 'var(--type-body-sm-size)',
-          }}
-        >
-          {errorMessage}
-        </p>
-      ) : null}
-
       {!preselected ? (
         assignments === null ? (
           <EmptyState
@@ -258,8 +226,11 @@ export default async function NewTesterBugPage({
           />
         )
       ) : (
+        /* A refused report comes back as a sentence above the form, with
+           everything typed and attached still in place. */
         <TrackedForm
           action={reportBugAction}
+          keepInputOnRefusal
           style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}
         >
           <Panel title="What and where">

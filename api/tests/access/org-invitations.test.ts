@@ -121,7 +121,14 @@ describe('POST /v1/organisations/:id/invitations — who may invite', () => {
   })
 
   it('lets a Sub-Admin holding organisation.write invite', async () => {
+    // The fixture holds every code, project.scope_to_assigned included, so it
+    // reaches only the organisations of projects it manages (round 9, r9-25).
+    expect((await invite(subAdminFull, { email: 'by-sub-full@test.local' })).status).toBe(404)
+    await prisma.managerAssignment.create({
+      data: { managerId: world.subAdminFull.id, projectId: world.projectA.id },
+    })
     expect((await invite(subAdminFull, { email: 'by-sub-full@test.local' })).status).toBe(201)
+    await prisma.managerAssignment.deleteMany({ where: { managerId: world.subAdminFull.id } })
   })
 
   it('creates no account when the invite is refused', async () => {

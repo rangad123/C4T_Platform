@@ -267,9 +267,12 @@ export function ProjectOverview({ id }: { id: string }) {
 
                 {job && !active && planStage && (job.status === "FAILED" ? <Result job={job} total={list.length} validated={validated} attention={attention.length} notRun={notRun} projectId={id} code={code} onChanged={project.reload} /> : <><HelpPlace place="plan-preview" /><PlanPreview key={job.jobId} projectId={id} job={job} onChanged={project.reload} /></>)}
 
-                {job && settled && <Result job={job} total={list.length} validated={validated} attention={attention.length} notRun={notRun} projectId={id} code={code} onChanged={project.reload} />}
+                {/* The result and its counts wait for the tests: with none read, "all were run successfully" and "Not passing 0" would be guesses. */}
+                {job && settled && tests.error && !tests.data && <ErrorState error={friendlyError(tests.error.message)} onRetry={tests.reload} />}
 
-                {job && settled && (list.length > 0 || job.status !== "FAILED") && (
+                {job && settled && tests.data && <Result job={job} total={list.length} validated={validated} attention={attention.length} notRun={notRun} projectId={id} code={code} onChanged={project.reload} />}
+
+                {job && settled && tests.data && (list.length > 0 || job.status !== "FAILED") && (
                     <div className="card divided" style={{ overflow: "hidden" }}>
                         {list.length > 0 && <RunRibbon list={list} />}
                         <div className="metrics">

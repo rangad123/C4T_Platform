@@ -28,6 +28,8 @@ interface OwedRow {
   testerProfileId: string | null
   firstName: string | null
   lastName: string | null
+  /** They deleted their account while still owed money. The transfer can still be recorded. */
+  accountClosed: boolean
   countryCode: string | null
   currency: string
   /** Minor units, as a string. */
@@ -82,7 +84,10 @@ export async function OwedPayments({
       key: 'tester',
       header: 'Tester',
       render: (row) => personName(row) || '—',
-      renderSecondary: (row) => row.countryCode ?? undefined,
+      renderSecondary: (row) =>
+        row.accountClosed
+          ? ['Account closed', row.countryCode].filter(Boolean).join(' · ')
+          : (row.countryCode ?? undefined),
     },
     {
       key: 'owed',

@@ -30,6 +30,8 @@ import { citesRequirement } from "../requirements/cites.js";
 import { testDataPlanningRule } from "../testdata/generate.js";
 import type { AppModel, PageModel } from "../understanding/app-model.js";
 import { uncoveredTransitions } from "../screenmap/map.js";
+import { urlPatternOf } from "../discovery/crawler.js";
+import { ROUTE_PARAM, routeValue } from "../discovery/network.js";
 import { STATING_SOURCES, type AppModel as IntelModel, type Rule, type RuleStatus, type WorkflowSchema } from "../intel/model.js";
 import type { ObjectiveField, ObjectiveModel } from "../explore/objectives.js";
 
@@ -242,7 +244,9 @@ const PLANNING_USE = " Plan scenarios that check the rules where the needed page
  */
 export function knowledgeBlock(k: Pick<AppKnowledge, "rules" | "workflows"> | undefined, use = PLANNING_USE): string | undefined {
     const rules = usableRules(k?.rules ?? []).slice(0, MAX_PROMPT_RULES);
-    const workflows = usableWorkflows(k?.workflows ?? []).slice(0, MAX_PROMPT_WORKFLOWS);
+    // An API document's chains (POST /api/register -> GET /api/products ...) run as API tests; in a UI plan they name nothing to click
+    // and, listed first, would take every place of the cap from the workflows the documents state (as objectives.ts fromWorkflows).
+    const workflows = usableWorkflows((k?.workflows ?? []).filter((w) => w.sourceType !== "openapi")).slice(0, MAX_PROMPT_WORKFLOWS);
     if (!rules.length && !workflows.length) return undefined;
     const lines = [
         ...rules.map((r) => `- rule ${knowledgeText(r.ref)} (${r.kind}, ${r.status === "confirmed" ? "confirmed by a person" : "stated by a source"}): ${knowledgeText(r.description)}; expected: ${knowledgeText(r.expected)}`),
@@ -353,7 +357,7 @@ Requirements rules:
  * lists a requirement checks nothing of it. Deterministic — computed from the final scenario list, so scenarios dropped later (e.g.
  * needing credentials we don't have) don't count.
  */
-export function requirementsCoverage(reqs: Requirement[], scenarios: Scenario[]): { covered: string[]; uncovered: Array<{ id: string; text: string }> } {
+export function requirementsCoverage(reqs: Requirement[], scenarios: ReadonlyArray<Pick<Scenario, "requirements" | "expectedResults">>): { covered: string[]; uncovered: Array<{ id: string; text: string }> } {
     const cited = new Set(scenarios.flatMap((s) => s.requirements.filter((id) => s.expectedResults.some((e) => citesRequirement(e, id)))));
     return {
         covered: reqs.filter((r) => cited.has(r.id)).map((r) => r.id),
@@ -401,7 +405,11 @@ const PLAN_PAYMENT_RULES = {
     off:
         "- NEVER plan actions that cause irreversible or external effects against a live site: no real payments, no account deletion,\n" +
         "  no sending emails/messages to real people, no bulk data changes. Stop one step before the irreversible action and assert on the\n" +
-        "  confirmation UI instead.",
+        "  confirmation UI instead.\n" +
+        // r9-2: as exploration submits no form while the switch is off.
+        "- This project does not allow tests that change data: NEVER plan a scenario that adds, changes or deletes a record (an item, a cart\n" +
+        "  line, an order, a profile, a setting). Plan scenarios that only read (pages, lists, search, filters, signing in) and validation\n" +
+        "  scenarios that submit values the form must refuse and check the refusal.",
     on:
         "- This project allows tests that change data: placing orders and paying with the test data provided may be planned (never a real card\n" +
         "  number). NEVER plan other irreversible or external effects: no account deletion, no sending emails/messages to real people, no bulk\n" +
@@ -425,16 +433,34 @@ const COVERED_CHARS = 12_000;
 
 type Planned = z.infer<typeof PlanSchema>["scenarios"][number];
 
-const bare = (path: string) => path.split("?")[0] || "/";
+/**
+ * A page's address without its query, except the parameter that picks the page on an app routed by query: /search?q=shoes is /search,
+ * but index.php?route=account/order and index.php?route=checkout/cart are two pages, as the crawl keeps them (discovery/crawler.ts).
+ */
+const bare = (path: string) => {
+    const at = path.indexOf("?");
+    if (at < 0) return path || "/";
+    const route = [...new URLSearchParams(path.slice(at + 1).split("#")[0])].filter(([k, v]) => ROUTE_PARAM.test(k) && v && routeValue(v)).map(([k, v]) => `${k}=${v}`);
+    return `${path.slice(0, at) || "/"}${route.length ? `?${route.join("&")}` : ""}`;
+};
+/** The text names the page's address as a whole address ("/account" is not named by "/accounts/new" or "/account/settings"). */
+const namesPath = (text: string, path: string) => {
+    for (let i = text.indexOf(path); i >= 0; i = text.indexOf(path, i + 1)) if (!/[\w/-]/.test(text[i + path.length] ?? "")) return true;
+    return false;
+};
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n…(cut for length)` : text);
 const fieldName = (x: { label?: string; placeholder?: string; name?: string; type: string }) => x.label || x.placeholder || x.name || x.type;
+
+/** A page only some test accounts reached (AppModel.rolePages), planned as one of them. */
+type RolePage = PageModel & { reachedBy?: string[] };
+const reachedOnlyBy = (p: RolePage) => (p.reachedBy?.length ? ` | reached only by the test account${p.reachedBy.length === 1 ? "" : "s"} ${p.reachedBy.map((w) => JSON.stringify(w)).join(", ")}` : "");
 
 /** The whole app in one line per page, plus its journeys: the context every planning call gets. */
 function appSummary(model: AppModel): string {
     const pages = model.pages
         .map((p) => {
             const forms = p.forms.map((f) => `${f.purpose}(${f.fields.map(fieldName).join(", ")})`).join("; ");
-            return `- ${p.path} [${p.type}] ${p.purpose ?? p.title}${forms ? ` | forms: ${forms}` : ""}`;
+            return `- ${p.path} [${p.type}] ${p.purpose ?? p.title}${forms ? ` | forms: ${forms}` : ""}${reachedOnlyBy(p)}`;
         })
         .join("\n");
     const journeys = model.journeys
@@ -452,7 +478,7 @@ function pageDetail(pages: PageModel[], elements: number): string {
     return inFence(SITE_FENCE, pages
         .map((p) => {
             const block = [
-                `### ${p.path} [${p.type}] ${p.purpose ?? p.title}`,
+                `### ${p.path} [${p.type}] ${p.purpose ?? p.title}${reachedOnlyBy(p)}`,
                 p.headings.length ? `  headings: ${p.headings.slice(0, 6).join(" | ")}` : "",
                 ...p.forms.map(
                     (f) =>
@@ -526,7 +552,7 @@ export function planCoverage(model: AppModel, scenarios: Array<Planned | Scenari
     for (const s of scenarios) {
         const text = scenarioText(s);
         const hit = new Set([bare(s.startPath), ...(journeyPages.get((s.journey ?? "").toLowerCase()) ?? [])]);
-        for (const p of model.pages) if (bare(p.path).length > 1 && text.includes(bare(p.path).toLowerCase())) hit.add(bare(p.path));
+        for (const p of model.pages) if (bare(p.path).length > 1 && namesPath(text, bare(p.path).toLowerCase())) hit.add(bare(p.path));
         for (const path of hit) texts.set(path, [...(texts.get(path) ?? []), text]);
     }
     const untouched: CoverageTarget[] = [];
@@ -582,7 +608,7 @@ ${model.authentication.required ? "" : "- No login form was detected; do not pla
         opts.roles && opts.roles.length > 1
             ? `- Test accounts: ${opts.roles.join(", ")}. What each may reach is checked separately; where the UI shows the signed-in account role-dependent content (menus, disabled actions, "not allowed" messages), plan scenarios that assert it.\n`
             : ""
-    }${opts.testData ? `${testDataPlanningRule(opts.testData)}\n` : ""}${opts.writtenCases ? `${WRITTEN_CASE_RULE}\n` : ""}`;
+    }${model.pages.some((p: RolePage) => p.reachedBy?.length) ? `- A page marked "reached only by" opens only for those test accounts: a scenario on it sets "role" to one of them and requiresAuth=true.\n` : ""}${opts.testData ? `${testDataPlanningRule(opts.testData)}\n` : ""}${opts.writtenCases ? `${WRITTEN_CASE_RULE}\n` : ""}`;
 }
 
 /** Sheet items 31-33: a plan-only run's scenarios are the written test cases people read and export. */
@@ -590,7 +616,13 @@ const WRITTEN_CASE_RULE = `- Each scenario is also a written test case for a per
 - In "caseData" list the values its steps type or choose: a valid value, and for negative and edge scenarios the invalid and boundary values (the limits shown on the page or in the requirements, and just past them), each marked valid, invalid or boundary. When a value cannot be known from the model (a real account, a real coupon code, an existing order number), set missing true and leave value empty: never make one up. Placeholders such as {{credentials.username}} and {{unique}} are known values.
 - When requirements are listed, name in "requirements" the id of every requirement the scenario checks.`;
 
-export async function planScenarios(ctx: EngineContext, model: AppModel, opts: PlanOptions): Promise<Scenario[]> {
+export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts: PlanOptions): Promise<Scenario[]> {
+    const roleNames = new Set(opts.roles ?? []);
+    // Pages only some test accounts reached (an admin's People page when the project signs in as a user) are planned like the others,
+    // each scenario on one signed in as an account that reached it (`accept`): without them their forms and actions got no test idea.
+    const rolePages: RolePage[] = (crawled.rolePages ?? []).map((p) => ({ ...p, reachedBy: p.reachedBy.filter((w) => roleNames.has(w)) })).filter((p) => p.reachedBy.length);
+    const model: AppModel = rolePages.length ? { ...crawled, pages: [...crawled.pages, ...rolePages] } : crawled;
+    const onlyBy = new Map(rolePages.map((p) => [urlPatternOf(bare(p.path)), p.reachedBy!]));
     const elements = opts.digestElementsPerPage ?? LEVEL_SETTINGS.thorough.digestElementsPerPage;
     const notes = notesBlock(opts.notes, model.pages);
     const knowledge = knowledgeBlock(opts.knowledge);
@@ -654,7 +686,6 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
     }
 
     // Role scenarios: what one test account can see or do and another cannot (opening a page directly is the access checks' job).
-    const roleNames = new Set(opts.roles ?? []);
     if (opts.roleDifferences?.length && roleNames.size > 1) {
         const quota = Math.min(opts.roleDifferences.length * 2, Math.max(3, Math.ceil(max * 0.2)));
         calls.push({
@@ -674,7 +705,10 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
             const raw: Planned = { ...reply };
             delete (raw as { objective?: unknown }).objective;
             // Only the project's own account names count as a role; anything else is the project's account.
-            const s = raw.role && !roleNames.has(raw.role) ? { ...raw, role: undefined } : raw;
+            const named = raw.role && !roleNames.has(raw.role) ? { ...raw, role: undefined } : raw;
+            // A scenario that starts on a page only some test accounts reached, and names no account, is signed in as one of them.
+            const reached = named.role ? undefined : onlyBy.get(urlPatternOf(bare(named.startPath)));
+            const s = reached ? { ...named, role: reached[0], requiresAuth: true } : named;
             if (opts.hasCredentials === false && s.requiresAuth && !s.role) continue;
             const t = s.title.trim().toLowerCase();
             const k = intentKey(s);
@@ -763,7 +797,9 @@ export async function planScenarios(ctx: EngineContext, model: AppModel, opts: P
         const full = kept.length >= max;
         const transitionGaps: CoverageTarget[] = full ? [] : uncoveredTransitions(model.screenMap, kept, model.origin, model.journeys).map((g) => ({ kind: "transition" as const, ...g }));
         const gaps = full ? [] : [...planCoverage(model, kept).untouched, ...transitionGaps];
-        const open = reqs.filter((q) => !kept.some((s) => s.requirements.includes(q.id)));
+        // Open as the plan's coverage counts it: a scenario that lists a requirement but checks nothing of it leaves it open (requirementsCoverage).
+        const checked = new Set(requirementsCoverage(reqs, kept).covered);
+        const open = reqs.filter((q) => !checked.has(q.id));
         if (!gaps.length && !open.length) break;
         const covered = cut(kept.map((s) => `- [${s.category}] ${s.title}`).join("\n"), COVERED_CHARS);
         const batch: Array<{ prompt: string; quota: number }> = [];

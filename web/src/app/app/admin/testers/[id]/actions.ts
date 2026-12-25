@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { actionFetch } from '@/lib/api/action-fetch'
-import { requirePermission, requireRole } from '@/lib/auth/session'
+import { hasPermission, requirePermission, requireRole } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
 
@@ -17,13 +17,13 @@ import { ApiError } from '@/lib/api/types'
  *
  * `requirePermission` runs inside the action, not just at render time: an action
  * is a POST endpoint reachable without going through the page, so the gate has to
- * be here too. The API enforces `tester.verify` independently — this only avoids
+ * be here too. The API enforces `tester.verify` / `tester.suspend` independently — this only avoids
  * a pointless round trip and sends the wrong role home.
  *
  * Deliberately narrower than the full `TESTER_STATUSES` vocabulary — ARCHIVED
  * is refused here even if posted by hand, so it cannot be set on a tester
  * directly. It only ever follows from the underlying account being archived
- * (see `syncTesterArchivedState` in users.service.ts).
+ * (see `syncTesterProfileState` in users.service.ts).
  */
 const EDITABLE_TESTER_STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED'] as const
 
@@ -67,9 +67,14 @@ async function patchTesterStatus(
   redirect(`/app/admin/testers/${id}?notice=${notice}`)
 }
 
-/** Moves a tester between APPLIED, VERIFIED and SUSPENDED. */
+/**
+ * Moves a tester between PENDING, ACTIVE and SUSPENDED. Either permission gets
+ * in; the API decides which one the move needs (tester.suspend into or out of
+ * SUSPENDED, tester.verify otherwise) and a refusal shows as its notice.
+ */
 export async function setTesterStatus(formData: FormData): Promise<void> {
-  await requirePermission('tester.verify')
+  const viewer = await requireRole(['ADMIN', 'SUB_ADMIN'])
+  if (!hasPermission(viewer, 'tester.verify') && !hasPermission(viewer, 'tester.suspend')) return
 
   const id = formTrimmed(formData, 'id')
   const status = formTrimmed(formData, 'status')

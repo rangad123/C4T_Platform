@@ -68,6 +68,28 @@ describe("page snapshot", () => {
         expect(controls.find((c) => c.name === "Page 0")).toEqual({ role: "a", name: "Page 0", tagName: "a" });
     });
 
+    it("keeps the page's own links when the header menu alone has more than the cap, in page order", async () => {
+        const menu = Array.from({ length: SNAPSHOT_LIMITS.links + 30 }, (_, i) => `<li><a href="/c/${i}">Category ${i}</a></li>`).join("");
+        const snap = await snapshotOf(`<header><nav><ul>${menu}</ul></nav></header><div class="grid"><a href="/product/1">Blue shirt</a><a href="/product/2">Red shirt</a></div><footer><a href="/terms">Terms</a></footer>`);
+        expect(snap.links).toHaveLength(SNAPSHOT_LIMITS.links);
+        expect(snap.links.map((l) => l.text)).toEqual(expect.arrayContaining(["Blue shirt", "Red shirt"]));
+        expect(snap.links[0]!.text).toBe("Category 0");
+        expect(snap.links.at(-1)!.text).toBe("Red shirt");
+    });
+
+    it("names input buttons by their value and icon buttons by their title, with the role of their kind", async () => {
+        const snap = await snapshotOf(`<form><input type="submit" value="Place order"><input type="button" value="Add to cart"><input type="image" src="/s.png" alt="Search"><input type="checkbox" aria-label="Remember me"></form><button title="Delete row"><svg></svg></button>`);
+        expect(snap.interactiveElements).toEqual(
+            expect.arrayContaining([
+                { role: "button", name: "Place order", tagName: "input" },
+                { role: "button", name: "Add to cart", tagName: "input" },
+                { role: "button", name: "Search", tagName: "input" },
+                { role: "checkbox", name: "Remember me", tagName: "input" },
+                { role: "button", name: "Delete row", tagName: "button" },
+            ]),
+        );
+    });
+
     it("reads rich-text editors and custom text boxes as fields and controls, named by their label and never by their text", async () => {
         const snap = await snapshotOf(`<main>
 <form id="comment" method="post"><input name="title" required><div contenteditable="true" aria-label="Comment body" aria-required="true"><p>Draft that a person wrote</p></div><button>Post</button></form>

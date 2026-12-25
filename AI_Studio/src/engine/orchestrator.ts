@@ -63,7 +63,7 @@ import { analyzeApplication } from "./understanding/analyzer.js";
 import type { ApiEndpointModel, AppModel } from "./understanding/app-model.js";
 import { validateBatch, type TestUnderValidation, type ValidationOutcome } from "./validation/validator.js";
 import { isKeyTest, isSizeVariant, runVariantChecks, type VariantRecord } from "./validation/variants.js";
-import { runLocalizationChecks } from "./localization/index.js";
+import { localizationPaths, runLocalizationChecks } from "./localization/index.js";
 import { runResponsiveChecks } from "./responsive/index.js";
 import type { BrowserLocale, ScriptRun } from "./validation/runner.js";
 import { authorWebSpec, NOT_A_BUG, statedSource, toSpec, type ActionGate, type AuthorOutcome } from "./web/author.js";
@@ -1303,6 +1303,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                         leftoverCheck: true,
                         ...(testData ? { testData } : {}),
                         allowPurchases: dataChanges,
+                        readOnly: !dataChanges,
                         ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}),
                         ...(scenarioRules.length ? { rules: scenarioRules } : {}),
                         ...(requirementIds.length ? { requirementIds } : {}),
@@ -1862,7 +1863,9 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             summary.testsCarried = carriedRun;
             await sink.counters({ testsCarried: carriedRun });
         }
-        await sink.phase("GENERATING", "generation", summary.testsGenerated + carriedRun > 0 ? "done" : "failed");
+        // A Localization run writes no test: its step is the checks after validation, so nothing made here is no failure.
+        const l10nOnly = Boolean(wantWeb && req.localizationChecks && model.pages.length) && pending.length === 0;
+        await sink.phase("GENERATING", "generation", summary.testsGenerated + carriedRun > 0 ? "done" : l10nOnly ? "skipped" : "failed");
         if (notRun) ctx.emit({ stage: "generation", kind: TEST_CASES_NOT_RUN, message: testCasesNotRun(notRun) });
         throwIfAborted(ctx.signal);
 
@@ -2053,7 +2056,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             );
             if (strength.checked) await sink.counters({ strengthChecked: strength.checked, faultsCaught: strength.caught, faultsInjected: strength.total, testsStrengthened: strength.strengthened });
             await sink.phase("VALIDATING", "validation", "done");
-        } else {
+        } else if (!l10nOnly) {
             await sink.phase("VALIDATING", "validation", "skipped");
         }
         // Responsive UI (PF3): layout defects measured at each chosen size on the key anonymous pages (engine/responsive). No size chosen: Laptop only.
@@ -2077,10 +2080,11 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         if (wantWeb && req.localizationChecks && model.pages.length) {
             throwIfAborted(ctx.signal);
             const state = req.savedSession?.storageState ?? discoveryState;
-            const viaJourney = new Set(journeyPages.map((j) => j.path));
-            const keys = selectKeyPages(model, Math.min(levelSettings(req).checkPages, 20), levelSettings(req).perTypeScale).map(({ page }) => barePath(page.path || "/"));
-            const paths = [...new Set(keys)].filter((p) => !viaJourney.has(p) && (state || !signedIn?.gated.has(p)));
-            await runLocalizationChecks(ctx, { url: req.url, paths, settings: req.localizationSettings, sink, secrets: authoringSecretsOf(req), ...(state ? { storageState: state } : {}), ...(req.apiBaseUrl ? { apiBaseUrl: req.apiBaseUrl } : {}) });
+            const paths = localizationPaths(model, { maxPages: Math.min(levelSettings(req).checkPages, 20), perTypeScale: levelSettings(req).perTypeScale, signedIn: Boolean(state), ...(signedIn ? { gated: signedIn.gated } : {}), viaJourney: new Set(journeyPages.map((j) => j.path)) });
+            // With no test to run, checking each page in each language is the run's validation step (the run page names it so).
+            if (l10nOnly) await sink.phase("VALIDATING", "validation", "running");
+            const report = await runLocalizationChecks(ctx, { url: req.url, paths, settings: req.localizationSettings, sink, secrets: authoringSecretsOf(req), ...(state ? { storageState: state } : {}), ...(req.apiBaseUrl ? { apiBaseUrl: req.apiBaseUrl } : {}) });
+            if (l10nOnly) await sink.phase("VALIDATING", "validation", report.checkedScopes.length ? "done" : "failed");
         }
 
         // The screen map: which transitions the authored web tests follow (and the ones they took that the crawl did not see).

@@ -22,6 +22,12 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   const month = today.getUTCMonth()
   const startOfMonth = new Date(Date.UTC(year, month, 1))
   const startOfNextMonth = new Date(Date.UTC(year, month + 1, 1))
+  // `createdAt` is a moment, not a date: the month starts at midnight in India,
+  // which is 18:30 UTC the evening before. Counting from UTC midnight put a
+  // request made at 2 a.m. on the 1st into the previous month.
+  const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000
+  const monthOpensAt = new Date(startOfMonth.getTime() - IST_OFFSET_MS)
+  const nextMonthOpensAt = new Date(startOfNextMonth.getTime() - IST_OFFSET_MS)
 
   const [
     activeEmployees,
@@ -37,13 +43,21 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       where: {
         status: { in: [HrEmployeeStatus.RESIGNED, HrEmployeeStatus.TERMINATED] },
         relievingDate: { gte: startOfMonth, lt: startOfNextMonth },
+        deletedAt: null,
       },
     }),
     listHolidays(year),
+    // Deleted employees' requests are left out, as the Leaves screen leaves
+    // them out, so the dashboard's pending count is the one that screen shows.
     prisma.hrLeaveRequest.count({
-      where: { createdAt: { gte: startOfMonth, lt: startOfNextMonth } },
+      where: {
+        createdAt: { gte: monthOpensAt, lt: nextMonthOpensAt },
+        employee: { deletedAt: null },
+      },
     }),
-    prisma.hrLeaveRequest.count({ where: { status: HrLeaveRequestStatus.PENDING } }),
+    prisma.hrLeaveRequest.count({
+      where: { status: HrLeaveRequestStatus.PENDING, employee: { deletedAt: null } },
+    }),
   ])
 
   const upcomingHolidaysThisMonth = holidaysThisYear

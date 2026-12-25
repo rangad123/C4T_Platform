@@ -1,5 +1,13 @@
 import { beforeEach, afterAll, describe, expect, it } from 'vitest'
-import { AssignmentStatus, ProjectStatus, Role, TesterStatus, UserStatus } from '@prisma/client'
+import {
+  AssignmentStatus,
+  BugSeverity,
+  BugStatus,
+  ProjectStatus,
+  Role,
+  TesterStatus,
+  UserStatus,
+} from '@prisma/client'
 import { prisma } from '../../src/lib/prisma.js'
 import { resetDatabase, seedWorld, type World } from '../helpers/fixtures.js'
 import { Client } from '../helpers/client.js'
@@ -80,6 +88,38 @@ describe('tester headcount', () => {
 })
 
 describe('dashboard figures', () => {
+  it("counts every open bug on the customer's organisations, a critical one being fixed included", async () => {
+    // Seeded: bugA on project A (NEW, org A). Project B belongs to org B.
+    const many = Array.from({ length: 120 }, (_, i) => ({
+      reference: `BUG-DASH-${i}`,
+      projectId: world.projectA.id,
+      buildId: world.projectA.buildId,
+      reportedById: world.testerActive.id,
+      title: `Report ${i}`,
+      description: 'd',
+      stepsToReproduce: 's',
+      severity: i < 3 ? BugSeverity.CRITICAL : BugSeverity.LOW,
+      status: i < 3 ? BugStatus.IN_PROGRESS : i < 110 ? BugStatus.NEW : BugStatus.VERIFIED,
+    }))
+    await prisma.bug.createMany({ data: many })
+    await prisma.bug.create({
+      data: {
+        ...many[0]!,
+        reference: 'BUG-DASH-B',
+        projectId: world.projectB.id,
+        buildId: world.projectB.buildId,
+        reportedById: world.testerOther.id,
+      },
+    })
+
+    const customer = await Client.signIn(world.customerA.email)
+    const res = await customer.get('/v1/stats/customer')
+    expect(res.status).toBe(200)
+    // 110 open of the 120, plus the seeded bugA; org B's bug is not counted.
+    expect(res.body.data.openBugs).toBe(111)
+    expect(res.body.data.openCriticalBugs).toBe(3)
+  })
+
   it('counts a tester who accepted as active on the customer dashboard', async () => {
     // Accepting is the only way onto a build; nothing moves a row to ACTIVE.
     await prisma.projectAssignment.updateMany({

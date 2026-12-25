@@ -51,6 +51,23 @@ interface Started {
 /** Why the Run controls wait while another run of the project is going (the run strip above shows that run and its Stop button). */
 const BUSY = "A run is going. Stop it or wait for it to finish.";
 
+interface Read {
+    data?: unknown;
+    error?: Error;
+    loading: boolean;
+    reload: () => Promise<void>;
+}
+/**
+ * The open panel's side reads (environments, the project's runner, the test data reset). Start waits for the environments: without them
+ * a run goes to the project address even when a Default environment is set. A failed read is listed, so the panel says so instead of
+ * a plan sentence that names the wrong place or leaves out the reset; Start waits until it is read again.
+ */
+export function planReads(scope: string, envs: Read, runner: Read, resets: Read): { waiting: boolean; unread: Read[] } {
+    const sides = scope === "fixed" ? [runner, resets] : [envs, runner, resets];
+    const unread = sides.filter((r) => r.error && r.data === undefined);
+    return { waiting: (scope !== "fixed" && envs.data === undefined) || unread.length > 0, unread };
+}
+
 /** Environment runs leave out phone and desktop tests (they run only against a web address). */
 const runsOnEnvironment = (t: { kind: string }) => t.kind === "web" || t.kind === "api";
 
@@ -140,8 +157,9 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
         setEnvironment(name);
         setConfirmProduction(false);
     };
-    // Until the environments are known, a run could start at the wrong place.
-    const envsPending = scope !== "fixed" && open && envs.loading && !envs.data;
+    // Until the environments are known, a run could start at the wrong place; a failed read is said, never taken as "none".
+    const plan = open ? planReads(scope, envs, runner, resets) : { waiting: false, unread: [] };
+    const envsPending = plan.waiting;
 
     // Escape closes and gives the focus back; so does a press outside.
     useEffect(() => {
@@ -212,7 +230,7 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
 
     const variantList = (config?.variants ?? []).filter((v) => v.available);
     // The person's runner cannot take this run: the callout says why, and nothing claims where it would run.
-    const sentence = problem || off ? null : planSentence({
+    const sentence = problem || off || plan.unread.length ? null : planSentence({
         count,
         runner: placeName,
         ...(environment ? { environment } : {}),
@@ -399,6 +417,11 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
                                 {codeScriptsNotice(authors)}
                             </Callout>
                         </div>
+                    )}
+                    {plan.unread.length > 0 && (
+                        <Callout tone="warning" title="Could not read where this run goes" actions={<Button size="sm" onClick={() => plan.unread.forEach((r) => void r.reload())}>Try again</Button>}>
+                            {describeApiError(plan.unread[0]!.error)}
+                        </Callout>
                     )}
                     {sentence && (
                         <p className="run-sentence" data-testid="run-sentence" role="status">

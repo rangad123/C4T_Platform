@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { serverFetchOrNull } from '@/lib/api/server'
+import { holidayYearOptions, nowInIndia } from '@/lib/hrms/financial-year'
 import { LiveGetForm, LiveFormStatus } from '@/components/admin/LiveGetForm'
 import { Select } from '@/components/ds/forms/Select'
 import { HrPageShell } from '@/components/hrms/HrPageShell'
@@ -15,16 +16,15 @@ interface HolidayRow {
   name: string
 }
 
-const CURRENT_YEAR = new Date().getFullYear()
-const YEAR_OPTIONS = Array.from({ length: 6 }, (_, i) => String(CURRENT_YEAR - i))
-
 export default async function HrEmployeeHolidaysPage({
   searchParams,
 }: {
   searchParams: Promise<{ year?: string }>
 }) {
   const params = await searchParams
-  const year = YEAR_OPTIONS.includes(params.year ?? '') ? Number(params.year) : CURRENT_YEAR
+  const yearOptions = holidayYearOptions()
+  const currentYear = nowInIndia().getFullYear()
+  const year = yearOptions.includes(params.year ?? '') ? Number(params.year) : currentYear
 
   const holidays = await serverFetchOrNull<HolidayRow[]>('hrms/holidays', { query: { year } })
 
@@ -54,7 +54,7 @@ export default async function HrEmployeeHolidaysPage({
         action="/employee/holidays"
         style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}
       >
-        <Select name="year" defaultValue={String(year)} options={YEAR_OPTIONS} aria-label="Year" />
+        <Select name="year" defaultValue={String(year)} options={yearOptions} aria-label="Year" />
         <LiveFormStatus />
       </LiveGetForm>
 

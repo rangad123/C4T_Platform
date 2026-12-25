@@ -2,6 +2,7 @@ import { Role, AssignmentStatus } from '@prisma/client'
 import { prisma } from '../prisma.js'
 import { BadRequestError, ForbiddenError } from '../errors.js'
 import { isAdminSide } from '../../middleware/authorize.js'
+import { projectScope } from './scopes.js'
 
 /**
  * "You may only say something about work that actually happened."
@@ -49,6 +50,15 @@ export async function assertWorkedTogether(
    * delivery team can.
    */
   if (isAdminSide(author)) {
+    // Only on a project the author can see (`projectScope`): a Sub-Admin held
+    // to their assigned projects, or without `project.read`, rates work on
+    // the projects they manage, the ones the tester record offers them. The
+    // same answer as a missing project, so this says nothing about the rest.
+    const visible = await prisma.project.findFirst({
+      where: { id: projectId, deletedAt: null, ...projectScope(author) },
+      select: { id: true },
+    })
+    if (!visible) throw new BadRequestError('Project does not exist')
     const wasAssigned = await prisma.projectAssignment.findFirst({
       where: { projectId, testerId: subjectUserId, status: { in: WORKED } },
       select: { id: true },
@@ -89,5 +99,41 @@ export async function assertWorkedTogether(
     return
   }
 
+  throw new ForbiddenError('Your role cannot leave ratings')
+}
+
+/**
+ * The same rule for a rating of the project itself (`subjectType: PROJECT`),
+ * which names no person: the author has to have taken part in it. A tester
+ * who worked on it, or a customer whose organisation owns it. Without this
+ * anyone signed in could leave a review on any project id, and it showed on
+ * that customer's Ratings page.
+ */
+export async function assertTookPart(
+  author: Express.AuthenticatedUser,
+  projectId: string,
+): Promise<void> {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, deletedAt: null },
+    select: { organisationId: true },
+  })
+  if (!project) throw new BadRequestError('Project does not exist')
+
+  if (author.role === Role.TESTER) {
+    const wasAssigned = await prisma.projectAssignment.findFirst({
+      where: { projectId, testerId: author.id, status: { in: WORKED } },
+      select: { id: true },
+    })
+    if (!wasAssigned) throw new BadRequestError('You did not work on this project')
+    return
+  }
+  if (author.role === Role.CUSTOMER) {
+    const isMember = await prisma.organisationMember.findFirst({
+      where: { organisationId: project.organisationId, userId: author.id },
+      select: { id: true },
+    })
+    if (!isMember) throw new ForbiddenError('That project does not belong to your organisation')
+    return
+  }
   throw new ForbiddenError('Your role cannot leave ratings')
 }

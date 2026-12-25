@@ -159,12 +159,13 @@ const NOTICES: Record<string, Notice> = {
   password_wrong: { tone: 'error', text: 'That is not your current password.' },
   password_weak: {
     tone: 'error',
-    text: 'The API rejected that password. It must be 12 to 200 characters and not a commonly used string.',
+    text: 'That password was rejected. Use at least 12 characters, mixing upper, lower, a number and a symbol.',
   },
   password_google: {
     tone: 'error',
     text: 'This account signs in with Google and has no password to replace. Use the reset link on the sign-in page to set one.',
   },
+  password_limited: { tone: 'error', text: 'Too many wrong passwords. Try again in 15 minutes.' },
   password_failed: {
     tone: 'error',
     text: 'We could not change your password. Try again in a moment.',

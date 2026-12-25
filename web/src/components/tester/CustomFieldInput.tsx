@@ -2,6 +2,7 @@ import { Field } from '@/components/ds/forms/Field'
 import { Input } from '@/components/ds/forms/Input'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
+import { REQUIRED_CHOICE_ATTRIBUTE } from '@/components/ds/forms/validation-message'
 
 export interface CustomFieldInputProps {
   field: {
@@ -101,8 +102,12 @@ export function CustomFieldInput({ field }: CustomFieldInputProps) {
                 value={option}
                 /* Required on a radio group means "pick one", so it goes on
                    every member; on checkboxes the browser would demand EVERY
-                   box, so the API enforces that one instead. */
+                   box, so `TrackedForm` checks "at least one" from this
+                   marker instead (and the API checks it again). */
                 required={field.isRequired && field.type === 'RADIO'}
+                {...(field.isRequired && field.type === 'CHECKBOX'
+                  ? { [REQUIRED_CHOICE_ATTRIBUTE]: '' }
+                  : {})}
               />
               {option}
             </label>

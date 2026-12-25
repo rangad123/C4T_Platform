@@ -7,7 +7,7 @@ import { hrActionFetch } from '@/lib/hrms/hr-action-fetch'
 import { ApiError } from '@/lib/api/types'
 import { formTrimmed, formString } from '@/lib/form-data'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
-import type { TemporaryPasswordState } from './temporary-password-state'
+import { TEMPORARY_PASSWORD_RULE, type TemporaryPasswordState } from './temporary-password-state'
 
 const BASE = '/admin'
 
@@ -50,10 +50,12 @@ export async function updatePersonalDetails(id: string, formData: FormData): Pro
 export async function updateEmploymentDetails(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
   await patchEmployee(id, {
-    designationId: formString(formData, 'designationId') || undefined,
+    // `null` when the placeholder is picked: it clears the stored value. It
+    // used to be dropped, so "Select manager" saved and the old one stayed.
+    designationId: formString(formData, 'designationId') || null,
     role: formString(formData, 'role') || undefined,
     accountType: formString(formData, 'accountType') || undefined,
-    reportsToId: formString(formData, 'reportsToId') || undefined,
+    reportsToId: formString(formData, 'reportsToId') || null,
     joiningDate: formString(formData, 'joiningDate') || undefined,
     // `null`, not `undefined`, when blank: an empty field means "clear it".
     relievingDate: formString(formData, 'relievingDate') || null,
@@ -112,7 +114,7 @@ export async function setTemporaryPassword(
   } catch (error) {
     if (!(error instanceof ApiError)) throw error
     if (error.status === 422) {
-      return { status: 'error', message: 'A password needs at least 12 characters.' }
+      return { status: 'error', message: TEMPORARY_PASSWORD_RULE }
     }
     if (error.status >= 400 && error.status < 500) {
       return { status: 'error', message: error.message }
@@ -283,6 +285,20 @@ export async function decideLeaveRequest(id: string, formData: FormData): Promis
     method: 'POST',
     path: `hrms/employees/${id}/leaves/requests/${requestId}/decide`,
     body: { status: formString(formData, 'status') },
+  })
+  revalidateHrms(`${BASE}/${id}`)
+  redirect(sectionPath(id, 'leaves', financialYear))
+}
+
+/** HR cancels an approved request, leave already taken included (the employee no longer can). */
+export async function cancelEmployeeLeave(id: string, formData: FormData): Promise<void> {
+  await requireHrRole(['ADMIN'])
+  const financialYear = formString(formData, 'financialYear')
+  const requestId = formString(formData, 'requestId')
+  await patchSalary(id, {
+    method: 'POST',
+    path: `hrms/employees/${id}/leaves/requests/${requestId}/cancel`,
+    back: sectionPath(id, 'leaves', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'leaves', financialYear))

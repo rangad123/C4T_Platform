@@ -178,7 +178,7 @@ export function RunStrip({ projectId, testId, exceptJobId }: { projectId: string
                             {open ? "Hide tests" : "Show tests"}
                         </Button>
                     )}
-                    <StopRun job={{ jobId, projectId, mode: job.mode }} onRequested={announceRunsChanged} />
+                    <StopRun job={{ jobId, projectId, mode: job.mode, agentId: job.agentId }} onRequested={announceRunsChanged} />
                 </div>
             </div>
             {(open || scoped) && <RunTestList tests={a.tests} onlyId={testId} live={followLive ? live : undefined} />}

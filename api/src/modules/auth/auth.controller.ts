@@ -143,6 +143,25 @@ export async function refresh(req: Request, res: Response): Promise<void> {
 export async function logout(req: Request, res: Response): Promise<void> {
   const raw = (req.body?.refreshToken as string | undefined) ?? req.cookies?.[REFRESH_COOKIE]
   await authService.logout(raw)
+  /*
+    The session the access token names ends too. Without it, signing out from
+    a browser that had lost its refresh cookie (or a client that only holds
+    the access token) ended nothing: the session stayed live, and listed as
+    signed in, until it timed out.
+  */
+  const header = req.header('authorization')
+  const access = header?.startsWith('Bearer ')
+    ? header.slice(7).trim()
+    : (req.cookies?.[ACCESS_COOKIE] as string | undefined)
+  if (access) {
+    let claims: ReturnType<typeof verifyAccessToken> | null = null
+    try {
+      claims = verifyAccessToken(access)
+    } catch {
+      // Expired or not ours: there is nothing it can still sign in.
+    }
+    if (claims) await authService.endSession(claims.sub, claims.sid)
+  }
   clearAuthCookies(res)
   res.json({ data: { success: true } })
 }

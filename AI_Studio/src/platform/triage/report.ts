@@ -45,7 +45,8 @@ interface Decision {
     created_at: string;
 }
 
-export async function buildTriageReport(sql: Sql, projectId: string, projectName: string, windowDays: number, now = new Date()): Promise<Uint8Array> {
+/** @param duplicates the project's Duplicate detection option: off, no duplicate count is listed. */
+export async function buildTriageReport(sql: Sql, projectId: string, projectName: string, windowDays: number, duplicates: boolean, now = new Date()): Promise<Uint8Array> {
     const from = new Date(now.getTime() - windowDays * DAY).toISOString();
     const to = now.toISOString();
     const at = (iso: string) => iso >= from && iso <= to;
@@ -136,7 +137,7 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
         ["High priority", tiles.high],
         ["Medium priority", tiles.medium],
         ["Low priority", tiles.low],
-        ["Possible duplicates", tiles.duplicates],
+        ...(duplicates ? [["Possible duplicates", tiles.duplicates]] : []),
         ["Awaiting approval", tiles.awaitingApproval],
     ]);
     section("Open bugs by priority", [...PRIORITIES.map((p) => [p, byPriority.get(p) ?? 0]), ["Not set", open.filter((b) => !b.priority).length]]);

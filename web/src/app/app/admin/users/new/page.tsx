@@ -231,7 +231,7 @@ export default async function NewUserPage({
             }}
           >
             {forbidden
-              ? 'No account was created. Only an administrator can create an administrator, and you can only grant permissions you hold.'
+              ? 'No account was created. Only an administrator can create an administrator, creating a sub-admin needs subadmin.manage, and you can only grant permissions you hold.'
               : 'The API rejected those details, so no account was created. Check the email address, the password length and the country code, then enter the details again.'}
           </div>
         ) : null}
@@ -281,7 +281,12 @@ export default async function NewUserPage({
               <Select
                 id="role"
                 name="role"
-                options={ROLE_OPTIONS}
+                options={
+                  // Making a sub-admin needs subadmin.manage, as the API checks.
+                  hasPermission(viewer, 'subadmin.manage')
+                    ? ROLE_OPTIONS
+                    : ROLE_OPTIONS.filter((option) => option.value !== 'SUB_ADMIN')
+                }
                 placeholder="Choose a role"
                 defaultValue=""
                 required
@@ -335,12 +340,12 @@ export default async function NewUserPage({
                 icon={catalogueError === 'forbidden' ? 'lock' : 'alert-triangle'}
                 title={
                   catalogueError === 'forbidden'
-                    ? 'You can still create a sub-admin'
+                    ? 'Creating a sub-admin needs the subadmin.manage permission'
                     : "Couldn't load the permission catalogue"
                 }
                 description={
                   catalogueError === 'forbidden'
-                    ? 'It will start with the default read-only set. Choosing the grants yourself needs the subadmin.manage permission.'
+                    ? 'Ask an administrator, or a sub-admin who holds it, to create this account.'
                     : 'The users service is unreachable. A sub-admin created now starts with the default read-only set.'
                 }
               />

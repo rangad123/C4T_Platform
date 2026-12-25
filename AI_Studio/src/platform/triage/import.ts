@@ -78,7 +78,8 @@ export function readRows(filename: string, bytes: Uint8Array): string[][] {
         const text = decode(bytes);
         // The delimiter comes from the header line, not a title line above it.
         const head = text.split(/\r?\n/, HEADER_SCAN).find((l) => fieldsIn(l.split(csvDelimiter(l))).size >= 2);
-        return parseCsv(text, head === undefined ? undefined : csvDelimiter(head));
+        // Blank lines stay rows, so a problem names the row a spreadsheet shows (tableOf skips them).
+        return parseCsv(text, head === undefined ? undefined : csvDelimiter(head), { blankRows: true });
     } catch (e) {
         if (e instanceof XlsxReadError || e instanceof DataSetError) throw new HttpError(400, e.message);
         throw e;
@@ -217,6 +218,8 @@ export async function commitImport(sql: Sql, projectId: string, filename: string
     for (const [i, row] of t.body.entries()) {
         const bug = bugOf(row, mapping, t.lines[i]!, problems, t.headers);
         if (!bug) {
+            // Said, so the person knows which rows are not in the project.
+            problems.push(`Row ${t.lines[i]}: no title, so it was skipped.`);
             skipped++;
             continue;
         }
@@ -236,7 +239,7 @@ export async function commitImport(sql: Sql, projectId: string, filename: string
         const id = existing.id as string;
         const { externalRef: _ref, severity, priority, category, ...text } = bug;
         // The file's values replace the stored ones; a value the file leaves empty (or has no column for) keeps what the bug has.
-        let changed = await store.updateText(projectId, id, Object.fromEntries(Object.entries(text).filter(([, v]) => v !== null)) as typeof text);
+        let changed = (await store.updateText(projectId, id, Object.fromEntries(Object.entries(text).filter(([, v]) => v !== null)) as typeof text)).length > 0;
         for (const [col, v] of Object.entries({ severity, priority, category })) {
             // Only a value the sheet changed replaces the bug's: re-importing the same file keeps people's triage decisions.
             if (v && v !== existing[`filed_${col}`]) changed = (await tx.run(`UPDATE triage_bugs SET ${col} = ?, filed_${col} = ?, updated_at = ? WHERE id = ?`, v, v, new Date().toISOString(), id), true);

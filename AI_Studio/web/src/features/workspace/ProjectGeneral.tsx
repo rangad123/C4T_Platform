@@ -35,6 +35,9 @@ export function ProjectGeneral({ id }: { id: string }) {
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
 
+    // The fields follow the saved values, not each new read of the project: linking a Crowd4Test project or archiving reads it again,
+    // and that must not wipe a name or description typed and not saved yet.
+    const stored = p ? JSON.stringify([p.name, (p as { description?: string | null }).description ?? "", projectShape(p).platforms, projectShape(p).testingModes]) : null;
     useEffect(() => {
         if (!p) return;
         const shape = projectShape(p);
@@ -42,7 +45,7 @@ export function ProjectGeneral({ id }: { id: string }) {
         setDescription((p as { description?: string | null }).description ?? "");
         setPlatform(shape.platforms.length === 1 ? shape.platforms[0]! : null);
         setMode(shape.testingModes.length === 1 ? shape.testingModes[0]! : null);
-    }, [p]);
+    }, [stored]); // eslint-disable-line react-hooks/exhaustive-deps
 
     if (project.loading) return <Skeleton h={220} />;
     if (project.error || !p) return <ErrorState error={friendlyError(project.error?.message ?? "Project not found")} onRetry={project.reload} />;

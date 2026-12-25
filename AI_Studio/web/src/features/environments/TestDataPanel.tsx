@@ -103,7 +103,7 @@ export function TestDataPanel({ projectId, onClose }: { projectId: string; onClo
             {list.loading ? (
                 <ListSkeleton rows={2} />
             ) : list.error ? (
-                <Callout tone="danger">We couldn’t load the test data. Close this panel and try again.</Callout>
+                <Callout tone="danger" actions={<Button size="sm" onClick={() => void list.reload()}>Try again</Button>}>We couldn’t load the test data. {describeApiError(list.error)}</Callout>
             ) : (
                 <>
                     {sets.length === 0 ? (

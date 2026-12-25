@@ -13,7 +13,7 @@ import { loadConfig } from "../../../src/config.js";
 import type { EngineContext, EngineEvent } from "../../../src/engine/context.js";
 import { LlmCallError } from "../../../src/engine/llm/errors.js";
 import { JobMeter } from "../../../src/engine/llm/metered.js";
-import { llmClientFromModel, LlmNotConfiguredError, type LlmClient } from "../../../src/engine/llm/provider.js";
+import { countStructured, llmClientFromModel, LlmNotConfiguredError, type LlmClient } from "../../../src/engine/llm/provider.js";
 import { resetBreakers, ResilientModel, type ModelV3 } from "../../../src/engine/llm/resilience.js";
 import { healthLog } from "../../../src/engine/llm/health.js";
 import { ScenarioSchema } from "../../../src/engine/spec/schema.js";
@@ -42,6 +42,7 @@ import type { AppModel } from "../../../src/engine/understanding/app-model.js";
 import { Db } from "../../../src/platform/db/db.js";
 import { routedLlmForJob } from "../../../src/platform/ai/llm-routing.js";
 import { UsageStore } from "../../../src/platform/ai/usage-store.js";
+import { JobResponseCache, type ResponseCacheStore } from "../../../src/platform/ai/llm-response-cache.js";
 import { MemoryDevice, shopApp, SHOP } from "../../fixtures/memory-device.js";
 import { scriptedPhoneModel, type Intent } from "../../fixtures/phone-model.js";
 
@@ -435,6 +436,21 @@ describe("AI usage by model, with escalations counted", () => {
         expect(store.jobTokens(job.id)).toBe(t.totalTokens);
         db.close();
     });
+
+    it("the escalation row has the same payer as the job's calls: the server's own key", async () => {
+        const db = new Db(":memory:");
+        const store = new UsageStore(db);
+        const config = loadConfig({ LLM_PROVIDER: "anthropic", LLM_API_KEY: "k", LLM_MODEL: "main-model", LLM_MODEL_FAST: "fast-model" });
+        const job = { id: "job-2", projectId: "p1" };
+        const c = routedLlmForJob({ db, config, emit: () => undefined }, job, client("main-model", [], []), { fast: client("fast-model", ["bad", "bad"], []) });
+        const meter = new JobMeter({ backend: store, jobId: job.id, projectId: job.projectId, billing: { owner: "server" } });
+        await ask(meter.wrap(c), "plain"); // escalated
+        meter.finish();
+        const rows = store.jobRows(job.id);
+        expect(rows.some((r) => r.purpose === ESCALATION_PURPOSE)).toBe(true);
+        expect(rows.map((r) => r.billingOwner)).toEqual(rows.map(() => "server"));
+        db.close();
+    });
 });
 
 // ── the setting ──────────────────────────────────────────────────────────────
@@ -496,5 +512,38 @@ describe("planning is one call for all scenarios", () => {
         const planned = await planScenarios({ config: loadConfig({}), llm, emit: () => undefined }, model, { maxScenarios: 10, hasCredentials: false });
         expect(planned).toHaveLength(6);
         expect(calls).toBe(1);
+    });
+});
+
+// ── how answers were repaired, through a routed client ───────────────────────
+
+describe("a routed client keeps the repair counts of its models", () => {
+    const reply = (text: string, finish: "stop" | "length") => ({ content: [{ type: "text" as const, text }], finishReason: { unified: finish, raw: finish }, usage: usage(7, 3), warnings: [] });
+    const Reqs = z.object({ requirements: z.array(z.object({ id: z.string(), text: z.string() })) });
+    // Cut off inside the third item: the first two are whole, so the answer is salvaged with one item lost.
+    const cut = JSON.stringify({ requirements: [{ id: "R-1", text: "a" }, { id: "R-2", text: "b" }, { id: "R-3", text: "c" }] }).slice(0, -20);
+    const scripted = (name: string, answers: Array<ReturnType<typeof reply>>, calls: { n: number }) =>
+        llmClientFromModel(new ResilientModel([{ name, provider: "x", breakerKey: name, model: new MockLanguageModelV3({ doGenerate: async () => (calls.n++, answers.shift() ?? reply("{}", "stop")) }) as unknown as ModelV3 }]), name);
+
+    it("a salvaged answer shows in the routed counters, and a split counted on them stays", async () => {
+        const calls = { n: 0 };
+        const routed = routedClient(scripted("main", [reply(cut, "length")], calls), { fast: scripted("fast", [], calls) });
+        await routed.object({ system: "s", prompt: "p", schema: Reqs, purpose: "planning", items: { key: "requirements", allNeeded: true } });
+        expect(routed.usage.structured).toMatchObject({ salvaged: 1, itemsDropped: 1 });
+        countStructured(routed.usage, "split");
+        expect(routed.usage.structured).toMatchObject({ salvaged: 1, itemsDropped: 1, split: 1 });
+    });
+
+    it("the AI response cache never keeps a salvaged answer of a routed client", async () => {
+        const calls = { n: 0 };
+        const rows = new Map<string, unknown>();
+        const store = { get: async (_p: string, k: string) => (rows.has(k) ? { answer: rows.get(k), inputTokens: 0, outputTokens: 0 } : undefined), put: async (_p: string, k: string, _c: string, a: unknown) => (rows.set(k, a), true) } as unknown as ResponseCacheStore;
+        const cache = new JobResponseCache({ store, projectId: "p", jobId: "j", secrets: [], modelName: "main" });
+        const llm = cache.wrap(routedClient(scripted("main", [reply(cut, "length"), reply(cut, "length")], calls), { fast: scripted("fast", [], calls) }));
+        const ask = { system: "s", prompt: "Candidate requirements", schema: Reqs, purpose: "planning" as const, cacheAs: "requirements" as const, items: { key: "requirements", allNeeded: true } };
+        await llm.object(ask);
+        expect(rows.size).toBe(0);
+        await llm.object(ask);
+        expect(calls.n).toBe(2);
     });
 });

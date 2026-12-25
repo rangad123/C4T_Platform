@@ -126,7 +126,13 @@ export function GithubCodeCard({ canManage }: { canManage: boolean }) {
             </div>
             <p className="t-secondary">Connect a project’s repository. Each pull request then gets the tests its change calls for; the results show on the project’s After a deploy page.</p>
             {list.length === 0 ? (
-                <p className="t-meta">{projects.loading ? "Loading projects…" : "Create a project first."}</p>
+                projects.error && !projects.data ? (
+                    <p className="t-meta" role="alert">
+                        The projects could not be read. {describeApiError(projects.error)} <Button size="sm" variant="ghost" onClick={() => void projects.reload()}>Try again</Button>
+                    </p>
+                ) : (
+                    <p className="t-meta">{projects.loading ? "Loading projects…" : "Create a project first."}</p>
+                )
             ) : (
                 <>
                     {list.length > 1 && (

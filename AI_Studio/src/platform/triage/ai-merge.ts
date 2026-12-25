@@ -5,8 +5,9 @@
  * deterministic matcher can), it
  * can only raise a pair above what the deterministic signals said, and it can
  * only talk about candidates it was shown. Its text is untrusted and capped.
- * One exception: a "likely" the system raised only from the same page and the
- * same steps is lowered to "related" when the model says it is a different defect.
+ * Two exceptions, when the model says it is a different defect: a "likely" the system
+ * raised only from the same page and the same steps is lowered to "related", and a
+ * "related" pair is dropped (returned as "independent"), unless a person linked the two.
  */
 import { kindRank, type MatchSignal, type MatchSignalName, type Verdict } from "./score.js";
 import type { MatchKind } from "./types.js";
@@ -29,7 +30,7 @@ const clip = (s: string, n = MAX_TEXT) => {
 /**
  * @param offered what the model was shown: the deterministic verdict per
  *   candidate, or an "independent" placeholder for a bug with no shared facts.
- * @returns only the pairs the model raised; everything else stays as it was.
+ * @returns only the pairs the model raised, lowered or dropped; everything else stays as it was.
  */
 export function mergeAiVerdicts(offered: Verdict[], items: AiCompareItem[]): Verdict[] {
     const byId = new Map(offered.map((v) => [v.candidateBugId, v]));
@@ -42,9 +43,14 @@ export function mergeAiVerdicts(offered: Verdict[], items: AiCompareItem[]): Ver
         if (base.kind === "exact") continue; // already settled by facts
         const kind: MatchKind = item.kind === "exact" ? "likely" : item.kind;
         const lowers = base.kind === "likely" && kindRank(kind) < kindRank("likely") && base.signals.every((s) => PAGE_AND_STEPS.has(s.signal));
-        if (!lowers && kindRank(kind) <= kindRank(base.kind)) continue; // AI never lowers or repeats a verdict, but for `lowers`
+        const drops = base.kind === "related" && kind === "independent" && !base.signals.some((s) => s.signal === "relationship");
+        if (!lowers && !drops && kindRank(kind) <= kindRank(base.kind)) continue; // AI never lowers or repeats a verdict, but for `lowers` and `drops`
         const rationale = clip(String(item.explanation ?? ""));
         if (!rationale) continue; // a proposal must say why
+        if (drops) {
+            out.push({ candidateBugId: item.candidateBugId, kind: "independent", method: "ai", confidence: 0, signals: base.signals, explanation: rationale });
+            continue;
+        }
         const raw = Number.isFinite(item.confidence) ? Math.round(item.confidence) : 0;
         // A lowered pair stays related: the page and steps are still shared.
         const confidence = lowers ? Math.min(60, base.confidence) : Math.max(0, Math.min(kind === "likely" ? 89 : 60, raw));

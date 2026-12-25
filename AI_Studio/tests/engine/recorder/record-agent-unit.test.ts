@@ -409,7 +409,7 @@ describe("the editing rules are the same wherever the session runs", () => {
 
 type Handler = (...a: unknown[]) => unknown;
 function fakeBrowser() {
-    const calls = { launched: 0, closed: 0, evaluated: [] as unknown[], initScripts: [] as string[], routes: 0 };
+    const calls = { launched: 0, closed: 0, evaluated: [] as unknown[], initScripts: [] as string[], routes: 0, routeHandler: undefined as Handler | undefined };
     const browserHandlers = new Map<string, Handler[]>();
     const pageHandlers = new Map<string, Handler[]>();
     let binding: Handler | undefined;
@@ -432,7 +432,10 @@ function fakeBrowser() {
     const context = {
         exposeBinding: async (_n: string, h: Handler) => void (binding = h),
         addInitScript: async (s: string) => void calls.initScripts.push(s),
-        route: async () => void calls.routes++,
+        route: async (_pattern: unknown, h: Handler) => {
+            calls.routes++;
+            calls.routeHandler = h;
+        },
         on: () => undefined,
         newPage: async () => page,
     };
@@ -575,6 +578,26 @@ describe("the shared recorder core (fake page)", () => {
         await h.discard();
         await free.discard();
         await g.discard();
+    });
+
+    it("a page's own request (an image, a script, an API call) to an address the guard refuses is left out; the recording goes on", async () => {
+        const fb = fakeBrowser();
+        const guard = async (url: string) => {
+            if (new URL(url).hostname === "10.0.0.5") throw new RecorderError(400, "Target resolves to a private/loopback address");
+        };
+        const s = new RecorderSession({ startUrl: "http://app.test/", headed: false, launch: fb.launch, guard });
+        s.start();
+        await until(() => s.status === "recording", "recording");
+        const sent = async (url: string) => {
+            const did: string[] = [];
+            const route = { request: () => ({ url: () => url, isNavigationRequest: () => false }), continue: async () => void did.push("continue"), abort: async (why: string) => void did.push(`abort ${why}`) };
+            await fb.calls.routeHandler!(route);
+            return did;
+        };
+        expect(await sent("http://10.0.0.5/internal/dashboard.png")).toEqual(["abort blockedbyclient"]);
+        expect(await sent("http://app.test/logo.png")).toEqual(["continue"]);
+        expect(s.status).toBe("recording");
+        await s.discard();
     });
 
     it("discard before the browser opened ends quietly", async () => {

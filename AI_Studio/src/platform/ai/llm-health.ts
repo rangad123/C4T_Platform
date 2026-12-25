@@ -239,6 +239,8 @@ export async function checkConnection(db: Db, config: Config): Promise<CheckResu
             outputTokens: client.usage.outputTokens,
             images: 0,
             estimatedCalls: 0,
+            // The server's own key: counted where its monthly money limit looks (usage-store.ts serverSpend).
+            billing: { owner: "server" },
         });
     } catch {
         // Counting must not hide the answer of the check.

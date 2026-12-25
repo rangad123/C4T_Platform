@@ -7,8 +7,10 @@
  *             /en/about are one row. A cell is "checked" (the checks ran there and found nothing) or "to-review" (it has findings). The
  *             newest run that checked a page in a locale decides that cell, so a problem an older run found and a newer run did not see
  *             again is not shown.
- *   findings  one row per problem: the findings of one check on one element with the same words in one locale are one row with every
- *             page it was seen on (`where`), so a missing lang attribute on 12 pages is one row, not 12. Each finding is the newest run's
+ *   findings  one row per problem: the findings of one check on one element with the same words are one row with every page and
+ *             language it was seen in (`where`, `locales`), so a missing lang attribute on 12 pages is one row, not 12, and a cut-off label
+ *             whose text is the same in every language is one row, not one per language. A row the source language shows too (`sourceToo`)
+ *             is not caused by the translation: it is kept, after the others. Each finding is the newest run's
  *             of its fingerprint. A row has severity, confidence, locale, element and the pictures kept. Findings are things to review. They never fail anything: no result here is a pass or a fail of the application. The
  *             engine's own records that a check could not run or could not reach part of a page are notes, not findings.
  *   notes     the latest run's only (the newest one that ended or saved a report): it saved no readable report, the problems its scan
@@ -18,11 +20,13 @@
  */
 import path from "node:path";
 import { z } from "zod";
+import { routeHash } from "../../engine/discovery/network.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db/db.js";
 import type { JobRow } from "../repo.js";
 import { TERMINAL_STATES } from "../repo.js";
+import { pagesCheckedNote, pagesNotCheckedNote } from "../testing-agents/rule-based.js";
 import { counted, type AgentOutcomeModule } from "./types.js";
 
 /** The artifact kind the localization adapter saves its report as. */
@@ -49,7 +53,12 @@ export interface L10nFindingRow {
     route: string | null;
     /** Every page the problem was seen on, the row's own `page` first: the address opened and its grid row. */
     where: Array<{ page: string | null; route: string | null }>;
+    /** The row's own language (its first finding's). */
     locale: string;
+    /** Every language it was seen in, the row's own first. */
+    locales: string[];
+    /** The source language shows it too (this row, or the same check on the same element of the same page): a layout problem, not a translation one. */
+    sourceToo: boolean;
     element: string | null;
     expected: string;
     actual: string;
@@ -85,7 +94,13 @@ export interface LocalizationOutcome {
 const text = (max: number) => z.string().transform((s) => redactText(s, max));
 const ReportSchema = z.object({
     schemaVersion: z.literal(1),
-    scan: z.object({ config: z.record(z.string(), z.unknown()).optional(), errors: z.array(z.string()).max(1000).optional() }),
+    // No cap on the errors: a check that throws on every page in every language writes one each, and a cap would hide every finding.
+    scan: z.object({
+        config: z.record(z.string(), z.unknown()).optional(),
+        errors: z.array(z.string()).optional(),
+        // The engine counts each page it opened and checked in a language (report/src/scan.ts coverage.pages).
+        coverage: z.object({ pages: z.number().int().min(0).optional() }).passthrough().optional().catch(undefined),
+    }),
     verdict: z.object({ exitCode: z.union([z.literal(0), z.literal(1), z.literal(2)]) }),
     checkedScopes: z.array(z.string().max(2000)).max(100_000),
     findings: z.array(z.unknown()).max(20_000),
@@ -108,11 +123,16 @@ const FindingSchema = z.object({
     evidence: z.array(z.object({ kind: z.string().max(40), summary: text(500) })).max(50),
     artifacts: z.array(z.string().max(500)).max(50),
     reproduction: z.array(text(300)).max(30),
+    /** The engine's re-checks; the static replay's says why it could not look again ("did not reappear (HTTP 429)"). */
+    verifications: z.array(z.object({ evidence: z.array(z.object({ summary: z.string().max(2000) }).passthrough()).max(20) }).passthrough()).max(20).optional().catch(undefined),
 });
 type Report = z.infer<typeof ReportSchema> & { findings: Array<z.infer<typeof FindingSchema>> };
 
 /** The report a run saved: the newest readable one; undefined when it saved none, null when what it saved cannot be read. */
-async function reportOf(p: Platform, jobId: string): Promise<Report | undefined | null> {
+/** What the outcome reads: the database, the stored files, and the job's artifacts (a run's own sink has them too, job-runner.ts). */
+type Reader = Pick<Platform, "sql" | "store" | "repo">;
+
+async function reportOf(p: Reader, jobId: string): Promise<Report | undefined | null> {
     const rows = await p.sql.all<Row>(`SELECT path FROM artifacts WHERE job_id = ? AND kind = ? AND pruned_at IS NULL ORDER BY created_at DESC, ${p.sql.dialect.insertionOrder()} DESC`, jobId, L10N_REPORT_KIND);
     if (!rows.length) return undefined;
     for (const r of rows) {
@@ -132,12 +152,12 @@ async function reportOf(p: Platform, jobId: string): Promise<Report | undefined 
     return null;
 }
 
-/** A page as the grid names it: an address as its path and query, anything else (a resource file) as it is. */
+/** A page as the grid names it: an address as its path, query and hash route (/#/basket is a page of its own), anything else (a resource file) as it is. */
 export function pageName(page: string | undefined): string | null {
     if (!page) return null;
     try {
         const u = new URL(page);
-        return redactText(`${u.pathname}${u.search}` || "/", 500);
+        return redactText(`${u.pathname}${u.search}${routeHash(u.hash)}` || "/", 500);
     } catch {
         return redactText(page, 500);
     }
@@ -161,7 +181,7 @@ export function routeName(page: string | undefined, locale: string, strategy: un
         const parts = p.split("/");
         if (parts[1]?.toLowerCase() === locale.toLowerCase()) p = `/${parts.slice(2).join("/")}`;
     } else if (s.kind === "query" && typeof s.param === "string") u.searchParams.delete(s.param);
-    return redactText(`${p}${u.search}` || "/", 500);
+    return redactText(`${p}${u.search}${routeHash(u.hash)}` || "/", 500);
 }
 
 /** A checkedScopes entry `detector|locale|page[|viewport]` as its locale and page (its grid row when `strategy` is given); null when it is not one. */
@@ -184,18 +204,95 @@ const RECHECK: Record<string, string> = {
     unconfirmed: "Checked again in a new browser window: it did not show again, so it may come and go or depend on timing.",
 };
 
+/**
+ * The re-check line of a finding, or null. An unconfirmed finding whose page could not be opened again (the engine writes "it did not
+ * reappear (HTTP 429)") was not looked at again at all: saying it may come and go would make a real problem look flaky.
+ */
+function recheckOf(f: z.infer<typeof FindingSchema>): string | null {
+    if (!f.status || !Object.hasOwn(RECHECK, f.status)) return null;
+    const why = f.status === "unconfirmed" ? (f.verifications ?? []).flatMap((v) => v.evidence).map((e) => /did not reappear \((.+)\)\s*$/.exec(e.summary)?.[1]).filter(Boolean).at(-1) : undefined;
+    return why ? `It could not be checked again in a new browser window, because the page did not open again (${redactText(why, 200)}). Whether it shows again is not known.` : RECHECK[f.status]!;
+}
+
+/**
+ * The re-check line of a row of several findings: their own line when they all say the same, else how many pages it showed again on and
+ * which pages it did not (or could not be opened again).
+ */
+function groupRecheck(list: ReadonlyArray<{ page: string | null; line: string }>): string {
+    if (new Set(list.map((x) => x.line)).size === 1) return list[0]!.line;
+    const pages = (line?: string) => list.filter((x) => (line ? x.line === line : x.line !== RECHECK.reproduced && x.line !== RECHECK.unconfirmed)).map((x) => x.page ?? "(no page)");
+    const shown = pages(RECHECK.reproduced).length;
+    const notShown = pages(RECHECK.unconfirmed);
+    const unknown = pages();
+    return [
+        `Checked again in a new browser window: it showed again on ${shown} of these ${list.length} pages.`,
+        notShown.length ? `It did not show again on ${fewOf(notShown)}, so there it may come and go or depend on timing.` : "",
+        unknown.length ? `${fewOf(unknown)} could not be opened again, so whether it shows again there is not known.` : "",
+    ].filter(Boolean).join(" ");
+}
+
 /** "a; b; c; and 4 more": the first few, and how many were left out. */
 const fewOf = (xs: readonly string[], max = 5) => `${xs.slice(0, max).join("; ")}${xs.length > max ? `; and ${xs.length - max} more` : ""}`;
 
 const confidenceWord = (c: number): "high" | "medium" | "low" => (c >= 0.8 ? "high" : c >= 0.5 ? "medium" : "low");
 
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/**
+ * What a run could not check, in one sentence: how many of its pages (one address in one language each) it did not check, by the report's
+ * own count, and what went wrong. Null when it checked everything it was asked to. The run's note and its Outcome's note are this sentence,
+ * so the report says it once (compose.ts runLimitations). `extra`: what went wrong earlier in the run.
+ */
+function scanNote(rep: Report, extra: readonly string[] = []): string | null {
+    const errors = [...extra, ...(rep.scan.errors ?? []).map((e) => redactText(e, 300).replace(/[.\s]+$/, ""))];
+    if (!errors.length && rep.verdict.exitCode !== 2) return null;
+    const what = errors.length ? ` What went wrong: ${fewOf(errors)}.` : "";
+    const asked = strings(rep.scan.config?.pages).length * strings(rep.scan.config?.locales).length;
+    const opened = rep.scan.coverage?.pages;
+    return opened !== undefined && asked > opened ? pagesNotCheckedNote(asked - opened, asked, what) : `The scan could not check everything it was asked to.${what}`;
+}
+
+/**
+ * The address the scan asked for in `locale` when the page it checked is another one: the site sent the browser on to `page` (/fr/x
+ * answered with /en-US/x, a page in another language). The engine opened `/<locale><page>` (path) or `<page>?<param>=<locale>` (query) for
+ * each configured page (report/src/scan.ts urlFor); the configured page is `page` without the other language's part. Undefined when `page`
+ * is in `locale`'s own address, no configured page matches, or the locale is not in the address (cookie).
+ */
+function requestedFor(page: string | undefined, locale: string, config: Record<string, unknown>): string | undefined {
+    if (!page || !URL.canParse(page) || typeof config.url !== "string" || !URL.canParse(config.url)) return undefined;
+    const u = new URL(page);
+    const origin = new URL(config.url).origin;
+    if (u.origin !== origin) return undefined;
+    const s = (config.localeStrategy ?? { kind: "path" }) as { kind?: unknown; param?: unknown };
+    const bare = (p: string) => p.replace(/\/+(?=$|[?#])/, "") || "/";
+    // The first candidate that is a configured page: another language's address before the address as it is.
+    const configured = (candidates: string[]) => candidates.map((c) => strings(config.pages).find((p) => bare(c) === bare(p))).find((p) => p !== undefined);
+    let asked: string | undefined;
+    if (s.kind === "path") {
+        const [, first = "", ...rest] = u.pathname.split("/");
+        if (first.toLowerCase() === locale.toLowerCase()) return undefined;
+        const p = configured([`/${rest.join("/")}${u.search}`, `${u.pathname}${u.search}`]);
+        asked = p === undefined ? undefined : `${origin}/${locale}${p}`;
+    } else if (s.kind === "query" && typeof s.param === "string") {
+        if (u.searchParams.get(s.param) === locale) return undefined;
+        u.searchParams.delete(s.param);
+        const p = configured([`${u.pathname}${u.search}`]);
+        if (p !== undefined) {
+            const a = new URL(p, origin);
+            a.searchParams.set(s.param, locale);
+            asked = a.href;
+        }
+    }
+    return asked && asked !== page ? redactText(asked, 1000) : undefined;
+}
+
 /** A picture the report names (its path in the scan's folder) → the kept file; undefined when not kept. */
-function shotResolver(p: Platform, jobId: string): (ref: string) => string | undefined {
+function shotResolver(p: Reader, jobId: string): (ref: string) => string | undefined {
     const byName = new Map(p.repo.listArtifacts({ jobId }).filter((a) => a.kind === "screenshot" && !a.pruned_at).map((a) => [path.posix.basename(String(a.path)), String(a.id)]));
     return (ref) => byName.get(path.posix.basename(ref));
 }
 
-async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promise<LocalizationOutcome> {
+export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): Promise<LocalizationOutcome> {
     const rows = new Map<string, GridRow>();
     const findings = new Map<string, L10nFindingRow>();
     const notes: Array<{ jobId: string; text: string }> = [];
@@ -235,8 +332,8 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
         const strategy = config.localeStrategy ?? { kind: "path" };
         // Every problem the scan reported, whatever its exit code: the adapter adds one (findings left out of a report too large) to a
         // report that otherwise completed.
-        const errors = (rep.scan.errors ?? []).map((e) => redactText(e, 300).replace(/[.\s]+$/, ""));
-        if (rep.verdict.exitCode === 2 || errors.length) note(job.id, `The scan could not check everything it was asked to.${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}`);
+        const scanned = scanNote(rep);
+        if (scanned) note(job.id, scanned);
 
         const now = new Set<string>();
         for (const s of new Set(rep.checkedScopes)) {
@@ -269,6 +366,9 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
                 if (id) shots.push(id);
                 else missing++;
             }
+            // A page the site sent the browser on to: the steps open the address asked for, which is what shows the problem.
+            const asked = requestedFor(f.page, f.locale, config);
+            const sentOn = asked ? `the site sends the browser on to ${f.page}` : "";
             findings.set(f.fingerprint, {
                 id: f.fingerprint,
                 jobId: job.id,
@@ -282,11 +382,17 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
                 route: page === "(no page)" ? null : page,
                 where: [],
                 locale: f.locale,
+                locales: [],
+                sourceToo: false,
                 element: f.element ?? null,
                 expected: f.expected,
                 actual: f.actual,
-                evidence: [...f.evidence.map((e) => ({ kind: e.kind, summary: e.summary })), ...(f.status && Object.hasOwn(RECHECK, f.status) ? [{ kind: "recheck", summary: RECHECK[f.status]! }] : [])],
-                steps: f.reproduction,
+                evidence: [
+                    ...(asked ? [{ kind: "redirect", summary: `The scan asked for ${asked} in ${f.locale}; ${sentOn}.` }] : []),
+                    ...f.evidence.map((e) => ({ kind: e.kind, summary: e.summary })),
+                    ...((r) => (r ? [{ kind: "recheck", summary: r }] : []))(recheckOf(f)),
+                ],
+                steps: asked ? f.reproduction.map((s) => (s === `Go to ${f.page}` ? `Go to ${asked} (${sentOn})` : s)) : f.reproduction,
                 shots,
                 missingShots: missing,
             });
@@ -306,29 +412,47 @@ async function localizationOutcome(p: Platform, jobs: readonly JobRow[]): Promis
         locales: ordered,
         baselineLocale,
         pages: [...rows.values()].sort((a, b) => a.page.localeCompare(b.page)),
-        findings: grouped([...findings.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.confidence - a.confidence || a.id.localeCompare(b.id))),
+        findings: grouped([...findings.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.confidence - a.confidence || a.id.localeCompare(b.id)), baselineLocale),
         notes,
     };
 }
 
 /**
- * The same problem on several pages as one row: one check (its version left out), on one element, with the same words, in one locale.
- * The first finding (in the order given: most severe, then most sure) is the row; the others add their page and pictures.
+ * The same problem on several pages or in several languages as one row: one check (its version left out), on one element, with the same
+ * words. The first finding (in the order given: most severe, then most sure) is the row; the others add their page, language and pictures.
+ * A row the source language shows too goes after the others, in the same order.
  */
-function grouped(sorted: readonly L10nFindingRow[]): L10nFindingRow[] {
+function grouped(sorted: readonly L10nFindingRow[], baseline: string | null): L10nFindingRow[] {
     const by = new Map<string, L10nFindingRow>();
+    const check = (f: L10nFindingRow) => f.detector.split("@")[0];
+    // Each grouped finding's re-check line, by row: the row says how many showed again when they differ.
+    const rechecks = new Map<L10nFindingRow, Array<{ page: string | null; line: string }>>();
+    const recheckLine = (f: L10nFindingRow) => f.evidence.find((e) => e.kind === "recheck")?.summary;
     for (const f of sorted) {
-        const k = JSON.stringify([f.detector.split("@")[0], f.category, f.locale, f.element, f.title]);
-        const row = by.get(k);
+        const k = JSON.stringify([check(f), f.category, f.element, f.title]);
+        let row = by.get(k);
+        const line = recheckLine(f);
         if (!row) {
-            by.set(k, { ...f, where: [{ page: f.page, route: f.route }], shots: [...f.shots] });
+            row = { ...f, where: [{ page: f.page, route: f.route }], locales: [f.locale], shots: [...f.shots] };
+            by.set(k, row);
+            rechecks.set(row, line ? [{ page: f.page, line }] : []);
             continue;
         }
-        if (!row.where.some((w) => w.page === f.page)) row.where.push({ page: f.page, route: f.route });
+        if (line) rechecks.get(row)!.push({ page: f.page, line });
+        // One page in two languages is one page: /de/about and /fr/about are both /about.
+        if (!row.where.some((w) => (w.route ?? w.page) === (f.route ?? f.page))) row.where.push({ page: f.page, route: f.route });
+        if (!row.locales.includes(f.locale)) row.locales.push(f.locale);
         for (const s of f.shots) if (!row.shots.includes(s)) row.shots.push(s);
         row.missingShots += f.missingShots;
     }
-    return [...by.values()];
+    // The source language's own findings by check, element and page: a translated text that spills where the source text spills too.
+    const inSource = new Set(sorted.filter((f) => f.locale === baseline).map((f) => JSON.stringify([check(f), f.element, f.route])));
+    const rows = [...by.values()].map((r) => ({
+        ...r,
+        evidence: ((list) => [...r.evidence.filter((e) => e.kind !== "recheck"), ...(list.length ? [{ kind: "recheck", summary: groupRecheck(list) }] : [])])(rechecks.get(r)!),
+        sourceToo: r.locales.includes(baseline ?? "") || r.where.some((w) => inSource.has(JSON.stringify([check(r), r.element, w.route]))),
+    }));
+    return [...rows.filter((r) => !r.sourceToo), ...rows.filter((r) => r.sourceToo)];
 }
 
 export const outcome: AgentOutcomeModule<LocalizationOutcome> = {
@@ -343,6 +467,23 @@ export const outcome: AgentOutcomeModule<LocalizationOutcome> = {
         return `${o.findings.length ? `${counted(o.findings.length, "finding")} to review` : "Nothing to review"}, ${counted(checked, "page")} in ${counted(checkedLocales(o).length, "language")}`;
     },
 };
+
+/**
+ * How a Localization run that made no test ends (job-runner.ts), from the report it saved, as its Outcome reads it: found something to
+ * review (completed, found problems), found nothing (completed), part of it could not be checked (partly completed, with what went wrong),
+ * or no page could be checked at all (failed, with why). `stageErrors`: what went wrong earlier in the run (the exploration).
+ */
+export async function localizationRunEnd(p: Reader, job: JobRow, stageErrors: readonly string[]): Promise<{ status: "COMPLETED" | "PARTIALLY_COMPLETED" | "FAILED"; error?: string }> {
+    const rep = await reportOf(p, job.id);
+    if (rep === undefined) return { status: "FAILED", error: stageErrors[0] ?? "The localization checks did not run: the exploration found no page to check." };
+    if (rep === null) return { status: "FAILED", error: "The localization checks ran, but their report could not be read." };
+    const o = await localizationOutcome(p, [job]);
+    const errors = [...stageErrors, ...(rep.scan.errors ?? []).map((e) => redactText(e, 300).replace(/[.\s]+$/, ""))];
+    if (!o.pages.some((r) => Object.keys(r.cells).length)) return { status: "FAILED", error: `No page could be checked in any language.${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}` };
+    const partly = scanNote(rep, stageErrors);
+    if (partly) return { status: "PARTIALLY_COMPLETED", error: partly.slice(0, 900) };
+    return o.findings.length ? { status: "PARTIALLY_COMPLETED", error: pagesCheckedNote(o.findings.length) } : { status: "COMPLETED" };
+}
 
 /** The locales some page was really checked in, in the outcome's order (a chosen locale whose every page failed to open is not one). */
 export function checkedLocales(o: { locales: readonly string[]; pages: readonly GridRow[] }): string[] {

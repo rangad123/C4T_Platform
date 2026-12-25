@@ -89,4 +89,18 @@ describe("artifacts a runner sends", () => {
         expect(Buffer.from(stored).subarray(0, 8).equals(sig)).toBe(true);
         await forgetExploreSink(task.taskId);
     });
+
+    it("an environment's evidence stays in this project's files whatever name the runner sends for the environment", async () => {
+        const { task } = await newTask();
+        const other = await newTask();
+        const spec = { testId: "WEB-001", title: "Home WEB-001", kind: "web", category: "Smoke", priority: "high", steps: [{ action: "navigate", url: "/" }] };
+        const h = ((await handleExploreSink(platform, task, { calls: [{ method: "createTest", spec, framework: "playwright", validation: "PENDING" }] })) as { results: Array<{ id: string; testId: string }> }).results[0]!;
+        // Five ".." climb out of <project>/_artifacts/<test>/job-<id>/ into the other project's files.
+        const environment = `x/../../../../../${other.task.projectId}/_baselines/WEB-001`;
+        const run = { testId: "WEB-001", status: "failed", durationMs: 1, failedStepIndex: 0, steps: [], responses: [], artifacts: [{ kind: "screenshot", file: { name: "shot.png", data: Buffer.from("not the other project's picture").toString("base64") } }] };
+        await handleExploreSink(platform, task, { calls: [{ method: "recordEnvironment", h, scriptId: null, r: { environment, status: "failed", run }, startedAt: "2026-12-24T00:00:00.000Z" }] }).catch(() => undefined);
+        for (const a of platform.repo.listArtifacts({ jobId: task.jobId }) as Array<{ path: string }>) expect(a.path.startsWith(`${task.projectId}/`)).toBe(true);
+        expect(await platform.store.list(`${other.task.projectId}/`)).toEqual([]);
+        await forgetExploreSink(task.taskId);
+    });
 });

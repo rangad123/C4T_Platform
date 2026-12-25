@@ -4,7 +4,8 @@
  *
  * Merge rule: two findings are one issue only when they expect the same thing (the same source) AND at least two strong signals agree:
  * the endpoint that failed, the top application stack frames, the failing check (its kind, what it points at and its expected value), the action
- * sequence up to the failure, a linked issue. The error message and the page are shown but never count: similar messages alone never
+ * sequence up to the failure, a linked issue, and for a page health check the problems it reported (a site-wide template problem, no
+ * <html lang> on every page, is one issue listing its pages, owner 2026-12-25). The error message and the page are shown but never count: similar messages alone never
  * merge ("expect(locator).toHaveValue(expected) failed" is the same text for every value check). A different endpoint or different
  * stack frames on both sides refuse the merge, whatever else agrees. A group is complete-linkage: a finding joins only if it matches
  * every member, so a chain A~B~C cannot pull two different issues together. Members keep their own evidence and attempts; a group
@@ -15,6 +16,8 @@
  */
 import { createHash } from "node:crypto";
 import { pathPattern } from "../explore/state.js";
+import { HEALTH_FAILURE_PREFIX } from "../health/checks.js";
+import { problemLines } from "./classify.js";
 import type { Attempt, FindingView } from "./view.js";
 
 export interface Signature {
@@ -26,13 +29,15 @@ export interface Signature {
     check: string | null;
     actions: string | null;
     issue: string | null;
+    /** A page health check's problems, all of them (classify.ts problemLines); null for any other check. */
+    problem: string | null;
     /** Shown, never counted. */
     error: string | null;
     page: string | null;
 }
-export const STRONG_SIGNALS = ["endpoint", "stack", "check", "actions", "issue"] as const;
+export const STRONG_SIGNALS = ["endpoint", "stack", "check", "actions", "issue", "problem"] as const;
 type Strong = (typeof STRONG_SIGNALS)[number];
-const SIGNAL_WORDS: Record<Strong, string> = { endpoint: "endpoint", stack: "stack frames", check: "failing check", actions: "action sequence", issue: "linked issue" };
+const SIGNAL_WORDS: Record<Strong, string> = { endpoint: "endpoint", stack: "stack frames", check: "failing check", actions: "action sequence", issue: "linked issue", problem: "problems reported" };
 
 /** Case, spacing and counts in brackets do not matter ("Cart (3)" = "Cart (12)"); other digits do ("Address line 1" is not line 2). */
 const norm = (s: string | undefined | null) => (s ?? "").normalize("NFKC").toLowerCase().replace(/\(\d+\)/g, "(#)").replace(/\s+/g, " ").trim();
@@ -83,6 +88,7 @@ export function signatureOf(f: Pick<FindingView, "projectId" | "expected" | "req
         check: a && (a.check || a.target) ? `${norm(a.check)}|${norm(a.target)}|${norm(a.value)}` : null,
         actions: upTo.length ? hash(upTo.map((s) => `${s.action}:${norm(s.target)}:${s.url ? pattern(s.url) : ""}`).join("\n")) : null,
         issue: f.issueId ?? null,
+        problem: a?.error?.includes(HEALTH_FAILURE_PREFIX) ? problemLines(a.error).sort().join("\n") || null : null,
         error: a?.error ? norm(a.error.split("\n")[0]!.replace(/(["'`]).*?\1/g, "…")) : null,
         page: a?.page ? pattern(a.page) : null,
     };

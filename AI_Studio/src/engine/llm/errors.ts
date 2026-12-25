@@ -98,7 +98,11 @@ export const LOW_CREDIT_SENTENCE = "The AI provider has too little credit left f
 const LOW_CREDIT = /fewer max_tokens|can only afford/i;
 /** A provider whose quota for the key or plan is used up (MiniMax 503 "quota_exhausted": "all upstreams exhausted"): waiting does not help. */
 const QUOTA_USED = /quota[_ ]exhausted|upstreams? exhausted/i;
-export const QUOTA_USED_SENTENCE = "The AI provider's quota for this key is used up. Add credit or raise the quota with the provider, or wait until it renews.";
+/** Words of a failure about money (credit, quota, billing, a spending limit such as Anthropic's "specified API usage limits"). */
+const CREDIT_WORDS = /credit balance|insufficient[_ ]quota|insufficient credits|out of credits?|requires more credits|payment required|billing|exceeded your current quota|spend(ing)? limit|specified api usage limits/;
+/** Of those, the ones that never describe a rate limit. */
+const SURE_CREDIT = /credit balance|insufficient[_ ]quota|insufficient credits|out of credits?|requires more credits|payment required/;
+export const QUOTA_USED_SENTENCE ="The AI provider's quota for this key is used up. Add credit or raise the quota with the provider, or wait until it renews.";
 
 /** "The AI provider is out of credit. ... (via OpenRouter, upstream Google AI Studio: Insufficient credits)" */
 export function describeLlmError(info: LlmErrorInfo, sentence?: string): string {
@@ -236,9 +240,14 @@ export function classifyLlmError(e: unknown, opts: { timedOut?: boolean; now?: n
         return info("bad_output", scrubDetail(top.message ?? ""));
     }
 
-    if (status === 402 || QUOTA_USED.test(text) || /credit balance|insufficient[_ ]quota|insufficient credits|out of credits?|requires more credits|payment required|billing|exceeded your current quota|spend(ing)? limit/.test(text)) return info("credit");
+    // A 429 asks us to slow down unless it says the money itself is gone: Google's per-minute limit ("exceeded your current quota, please
+    // check your plan and billing details") and OpenAI's free-tier rate limit (a billing link) use the words of a used-up quota.
+    if (status === 402 || QUOTA_USED.test(text) || (status === 429 ? SURE_CREDIT : CREDIT_WORDS).test(text)) return info("credit");
     if (status === 451 || ((status === 400 || status === 403) && /content[_ ]policy|content[_ ]filter|safety|moderation|flagged|refus/.test(text))) return info("refused");
     if (status === 401 || status === 403 || /invalid[_ ]api[_ ]key|incorrect api key|api key not valid|api_key_invalid|authentication[_ ]error|permission[_ ]error|permission_denied|unauthori[sz]ed/.test(text)) return info("auth");
+    // OpenRouter: the model is there, but none of its providers takes this kind of request (images, tools). Not the key or the model name,
+    // so the other calls of the work go on.
+    if (status === 404 && /no endpoints found that support/.test(text)) return info("bad_request");
     if (status === 404 || /model[_ ]not[_ ]found|no such model|not_found_error|is not a valid model|model .{0,80} does not exist/.test(text)) return info("model");
     if (status === 429 || /rate[_ ]limit|too many requests|resource[_ ]exhausted/.test(text)) return info("rate_limited");
     if (status === 408 || status === 504 || /timed? ?out|deadline[_ ]exceeded|etimedout|und_err_headers_timeout|und_err_body_timeout/.test(text)) return info("timeout");

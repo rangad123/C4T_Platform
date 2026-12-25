@@ -9,6 +9,7 @@
 import { z } from "zod";
 import type { Browser, Page } from "playwright";
 import { detectCaptcha } from "./captcha.js";
+import { guardedContext } from "../discovery/guard-proxy.js";
 
 export const MAX_STATE_BYTES = 1_000_000;
 export const MAX_COOKIES = 300;
@@ -196,7 +197,8 @@ export async function judgeSignedIn(page: Page, checkUrl: string, status?: numbe
  * is clicked or typed. `browser` is the caller's (it closes it); the context is closed here.
  */
 export async function checkStillSignedIn(browser: Browser, state: StorageState, checkUrl: string): Promise<SignedInVerdict> {
-    const context = await browser.newContext({ storageState: playwrightState(state), viewport: { width: 1280, height: 800 }, serviceWorkers: "block", acceptDownloads: false });
+    // Through the address guard (BLOCK_PRIVATE_TARGETS): the check page's redirects and requests must not reach a private address from here.
+    const context = await guardedContext(browser, { storageState: playwrightState(state), viewport: { width: 1280, height: 800 }, acceptDownloads: false });
     const session = sessionStorageText(state);
     if (session) await context.addInitScript({ content: restoreSessionStorageScript(session) });
     try {

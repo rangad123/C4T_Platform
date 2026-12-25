@@ -14,6 +14,7 @@ import { PERMISSIONS } from '../../config/permissions.js'
 import { bugRelations, projectRelations } from '../../lib/access/relations.js'
 import { threadScope } from '../../lib/access/scopes.js'
 import { authorize } from '../../lib/access/policy.js'
+import { briefBuilds } from '../../lib/access/build-brief.js'
 import {
   createUploadUrl,
   createDownloadUrl,
@@ -129,6 +130,27 @@ uploadsRouter.post(
 )
 
 /**
+ * A file that is part of a build's brief (test document, material) opens for
+ * anyone who reads the brief of one of the builds using it (`briefBuilds`).
+ * 404 when none of their projects is there any more, as before.
+ */
+async function assertReadsBriefOfAny(
+  user: Express.AuthenticatedUser,
+  builds: readonly { id: string; projectId: string }[],
+): Promise<void> {
+  let found = false
+  for (const projectId of new Set(builds.map((b) => b.projectId))) {
+    const ctx = await projectRelations(user, projectId)
+    if (!ctx) continue
+    found = true
+    const reads = await briefBuilds(user, projectId, ctx.relations)
+    if (builds.some((b) => b.projectId === projectId && reads(b.id))) return
+  }
+  if (!found) throw new NotFoundError('File')
+  throw new ForbiddenError('You do not have access to this file')
+}
+
+/**
  * Resolves whether the caller may download this file, by walking to whatever
  * it's actually attached to and reusing that resource's own visibility rule
  * — the same `bugRelations`/`projectRelations` + `authorize` (and `threadScope`)
@@ -215,15 +237,15 @@ async function assertCanDownload(
    * this file, but nothing could fetch it except the customer who uploaded
    * it, so the link was dead for its entire intended audience.
    */
-  const testDocumentBuild = await prisma.build.findFirst({
+  // Every build that uses it: copying a build keeps the same document.
+  const testDocumentBuilds = await prisma.build.findMany({
     where: { testDocumentFileId: file.id, deletedAt: null },
-    select: { projectId: true },
+    select: { id: true, projectId: true },
   })
-  if (testDocumentBuild) {
-    const ctx = await projectRelations(user, testDocumentBuild.projectId)
-    if (!ctx) throw new NotFoundError('File')
-    // The spec is part of the brief, which an invited tester does not get yet.
-    authorize(user, 'project.read_brief', ctx.relations)
+  if (testDocumentBuilds.length > 0) {
+    // The spec is part of the build's brief, which an invited tester does not
+    // get yet, and a tester gets only for a build they are on.
+    await assertReadsBriefOfAny(user, testDocumentBuilds)
     return
   }
 
@@ -244,15 +266,14 @@ async function assertCanDownload(
   }
 
   if (file.scope === FileScope.PROJECT_MATERIAL) {
-    const material = await prisma.projectMaterial.findFirst({
+    const materials = await prisma.projectMaterial.findMany({
       where: { fileId: file.id },
-      select: { projectId: true },
+      select: { projectId: true, buildId: true },
     })
-    if (material) {
-      const ctx = await projectRelations(user, material.projectId)
-      if (!ctx) throw new NotFoundError('File')
-      // Materials are listed only to `project.read_brief` (see getProject).
-      authorize(user, 'project.read_brief', ctx.relations)
+    if (materials.length > 0) {
+      // Materials are part of their build's brief (see getProject).
+      const builds = materials.map((m) => ({ id: m.buildId, projectId: m.projectId }))
+      await assertReadsBriefOfAny(user, builds)
       return
     }
   }

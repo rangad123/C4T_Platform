@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Topbar, type RootCrumb } from '@/components/admin/shell/Topbar'
+import styles from './DetailShell.module.css'
 
 export interface DetailShellProps {
   /** Breadcrumb trail after the portal root. Last entry is the current record. */
@@ -29,7 +30,7 @@ export interface DetailShellProps {
 /**
  * The shell for an admin detail page.
  *
- * Two columns at desktop width, one below it. The split is by *volume*, not
+ * Two columns at desktop width, one below it (see DetailShell.module.css). The split is by *volume*, not
  * importance: the wide column takes the panels with forms and tables, the
  * narrow one takes metadata and single-control actions. A status control is
  * often the most important thing on the page and still belongs in the aside,
@@ -54,15 +55,7 @@ export function DetailShell({
     <>
       <Topbar crumbs={crumbs} root={root} />
 
-      <main
-        id="main"
-        style={{
-          padding: 'var(--space-9)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-7)',
-        }}
-      >
+      <main id="main" className={styles.main}>
         <header style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
           {eyebrow ? (
             <p className="c4t-eyebrow" style={{ color: 'var(--text-muted)', margin: 0 }}>
@@ -90,25 +83,12 @@ export function DetailShell({
         {tabs}
 
         {aside ? (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'minmax(0, 1.9fr) minmax(280px, 1fr)',
-              gap: 'var(--space-6)',
-              alignItems: 'start',
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-              {children}
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-              {aside}
-            </div>
+          <div className={styles.columns}>
+            <div className={styles.column}>{children}</div>
+            <div className={styles.column}>{aside}</div>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-            {children}
-          </div>
+          <div className={styles.column}>{children}</div>
         )}
       </main>
     </>

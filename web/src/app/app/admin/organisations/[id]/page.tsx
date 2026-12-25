@@ -985,7 +985,7 @@ interface OrgTransactionRow {
   type: string
   amountMinor: string
   currency: string
-  createdAt: string
+  occurredAt: string
 }
 
 /**
@@ -1005,7 +1005,7 @@ async function BillingSettings({ organisationId }: { organisationId: string }) {
         organisationId,
         type: 'CUSTOMER_INVOICE,CUSTOMER_PAYMENT,REFUND',
         limit: 100,
-        sort: 'createdAt',
+        sort: 'occurredAt',
         order: 'desc',
       },
     })
@@ -1027,7 +1027,8 @@ async function BillingSettings({ organisationId }: { organisationId: string }) {
       align: 'right',
       render: (row) => formatMoney(row.amountMinor, row.currency),
     },
-    { key: 'date', header: 'Date', align: 'right', render: (row) => formatDate(row.createdAt) },
+    // The day the money moved (a top-up's "Received on"), not the day it was typed in.
+    { key: 'date', header: 'Date', align: 'right', render: (row) => formatDate(row.occurredAt) },
   ]
 
   return (

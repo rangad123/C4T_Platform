@@ -4,6 +4,7 @@ import { NotFoundError } from '../../../lib/errors.js'
 import { calendarYearForMonth, financialYearOf } from '../../../lib/hrms/financial-year.js'
 import { countWorkingDays, overlapDaysInMonth } from '../../../lib/hrms/hr-calendar.js'
 import { listHolidayDatesForYears } from '../leave/hr-holidays.service.js'
+import { isUnpaidLeave } from '../../../lib/hrms/hr-leave-accrual.js'
 import type { UpsertTimesheetEntryInput } from './hr-timesheet.schema.js'
 
 function toNumber(value: Prisma.Decimal): number {
@@ -102,7 +103,7 @@ export async function getMonthSummary(employeeId: string, financialYear: string,
   const workingDays = countWorkingDays(monthStart, monthEnd, holidayDates)
 
   const unpaidLeaveDays = approvedLeave
-    .filter((leave) => leave.leaveType.name === 'Unpaid leave')
+    .filter((leave) => isUnpaidLeave(leave.leaveType.name))
     .reduce(
       (sum, leave) =>
         sum + overlapDaysInMonth(leave.startDate, leave.endDate, year, month, holidayDates),

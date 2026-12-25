@@ -177,6 +177,35 @@ describe("what a run could not check is said, never shown as a finding or as not
     });
 });
 
+describe("round 8 (lane l10n)", () => {
+    it("l10n-3: an unconfirmed finding whose page could not be opened again is not called one that may come and go", async () => {
+        const o = await oneRun("Re-check refused", (r) => {
+            const f = clone().findings[0];
+            r.findings = [{ ...f, status: "unconfirmed", verifications: [{ ...f.verifications[0], result: "not-reproduced", evidence: [{ kind: "text", summary: "re-checked in a fresh context: it did not reappear (HTTP 429)" }] }] }];
+        });
+        expect(o.findings[0]!.evidence.at(-1)).toEqual({ kind: "recheck", summary: "It could not be checked again in a new browser window, because the page did not open again (HTTP 429). Whether it shows again is not known." });
+    });
+
+    it("l10n-1: the pages of a hash-routed application are rows of their own, not all the home page", async () => {
+        const o = await oneRun("Hash routes", (r) => {
+            r.checkedScopes = ["checks/overflow|en|http://127.0.0.1:4100/en/#/basket", "checks/overflow|de|http://127.0.0.1:4100/de/#/basket", "checks/overflow|en|http://127.0.0.1:4100/en/", "checks/overflow|de|http://127.0.0.1:4100/de/#top"];
+            r.findings = [{ ...clone().findings[0], page: "http://127.0.0.1:4100/de/#/basket" }];
+        });
+        expect(o.pages.map((p) => p.page)).toEqual(["/", "/#/basket"]);
+        expect(o.pages.find((p) => p.page === "/#/basket")!.cells).toEqual({ en: { status: "checked", findings: 0 }, de: { status: "to-review", findings: 1 } });
+        expect(o.findings[0]).toMatchObject({ page: "/de/#/basket", route: "/#/basket" });
+    });
+
+    it("l10n-5: a scan that wrote more than a thousand problems still shows what it found", async () => {
+        const o = await oneRun("Many problems", (r) => {
+            r.verdict.exitCode = 2;
+            r.scan.errors = Array.from({ length: 1200 }, (_, n) => `checks/overflow@1 did not run on http://127.0.0.1:4100/de/p${n}: boom`);
+        });
+        expect(o.findings.length).toBe(2);
+        expect(o.notes[0]!.text).toMatch(/and 1195 more\.$/);
+    });
+});
+
 describe("the same problem on many pages, and the latest run's notes (owner decisions L3, L4)", () => {
     it("the same check on the same element with the same words in one language is one row with every page", async () => {
         const o = await oneRun("No lang on two pages", (r) => {

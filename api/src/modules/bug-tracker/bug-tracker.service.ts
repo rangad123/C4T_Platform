@@ -5,6 +5,7 @@ import { prisma } from '../../lib/prisma.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { isAdminSide } from '../../middleware/authorize.js'
 import { bugRelations, organisationRelations } from '../../lib/access/relations.js'
+import { scopedOrganisationFilter } from '../../lib/access/scopes.js'
 import { BadRequestError, ConflictError, NotFoundError } from '../../lib/errors.js'
 import { decryptSecret, encryptSecret } from '../../lib/payment-encryption.js'
 import { createDownloadUrl } from '../../lib/storage.js'
@@ -58,7 +59,9 @@ const publicSelect = {
 /** 404 for anyone outside the organisation, 403 for a member who is not an owner. */
 async function authorizeOrg(user: Express.AuthenticatedUser, organisationId: string) {
   const org = await prisma.organisation.findFirst({
-    where: { id: organisationId, deletedAt: null },
+    // A Sub-Admin held to their assigned projects reaches only the
+    // connections of the organisations those projects belong to.
+    where: { id: organisationId, deletedAt: null, ...scopedOrganisationFilter(user) },
     select: { id: true },
   })
   if (!org) throw new NotFoundError('Organisation')

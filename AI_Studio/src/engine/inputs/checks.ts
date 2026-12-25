@@ -16,7 +16,7 @@
  *      maxlength is honoured while typing (medium), required fields block an empty submit and email / web address / number
  *      fields reject a wrong value (both low, advice). Switched off with "nolimits" in the step's expected text.
  *  3. after each submission checks: the HTML-like text did not become real page markup (possible cross-site
- *     scripting, high); no HTTP 5xx from the site (high); no uncaught script error (medium); the page did not go blank (high).
+ *     scripting, high); no HTTP 5xx from the site, its api. subdomain included (high); no uncaught script error (medium); the page did not go blank (high).
  *  4. mode "all" only, forms with a file field: one upload of a small harmless c4t-probe.html (a marker element, no script). Fails
  *     (high) when the site then links that file from its own origin, answers it as text/html without "attachment", and the marker
  *     renders when it is opened: an upload could run in visitors' browsers. Notes (low) a field whose accept list excludes .html
@@ -27,6 +27,7 @@
  * Each form is reloaded fresh before every probe. Nothing else on the site is touched.
  */
 import type { Page } from "@playwright/test";
+import { siteSource } from "../health/checks.js";
 
 /** First words of every input-handling failure; the finding classifier keys on it. */
 export const INPUT_FAILURE_PREFIX = "Input handling check failed:";
@@ -55,6 +56,8 @@ const INPUT_PROBES = [
 ];
 const UPLOAD_NAME = "c4t-probe.html";
 const UPLOAD_MARKER = ${JSON.stringify(UPLOAD_MARKER)};
+// The site, as the page health checks count it: a 500 from the app's api. subdomain is the app's answer too.
+${siteSource("inputSite")}
 /** Inert apart from the marker: no script, no event handler, no link. Its name does not contain the .html probe's name. */
 const UPLOAD_SVG = { name: "c4t-image-probe.svg", mimeType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="20"><text x="0" y="15" ' + UPLOAD_MARKER + '="1">c4t upload probe</text></svg>' };
 
@@ -82,7 +85,8 @@ async function inputForms(page, mode) {
 /**
  * Client-side limits of the given (already eligible) forms, in the live page. Nothing is ever submitted: fields are only
  * typed into / emptied and the browser's own validity state is read (never a click on the submit button, so the form's
- * own script, if any, never runs). Returns [{ kind, severity, form, id, text }] with kind maxlength | required | type.
+ * own script, if any, never runs). Returns [{ kind, severity, form, id, text }] with kind maxlength | required | type; a required one
+ * found only because the form switches the browser's checks off has ifAccepted: true.
  */
 async function inputLimits(page, forms) {
     const out = [];
@@ -124,6 +128,9 @@ async function inputLimits(page, forms) {
                     const names = req.map((i) => "“" + meta[i].label + "”");
                     const who = names.length === 1 ? names[0] + " field is" : names[0] + " field and " + (names.length - 1) + " more are";
                     add("required", "low", "required", "the " + who + " marked required, but the form can be submitted with " + (names.length === 1 ? "it" : "them") + " empty" + (off ? " (the form switches off the browser’s own checks)" : ""));
+                    // Switched-off checks alone: the app's script may check the field itself (Angular adds novalidate to every form), so
+                    // inputAssert keeps it only when the form sent empty is accepted.
+                    if (!open) out[out.length - 1].ifAccepted = true;
                 }
             }
 
@@ -152,7 +159,8 @@ async function inputLimits(page, forms) {
                     const wrong = m.type === "email" ? "not-an-email" : "not a web address";
                     await el.fill(wrong, { timeout: 3000 });
                     const mismatch = await el.evaluate((e) => e.validity.typeMismatch);
-                    if (!mismatch || off) add("type", "low", "type:" + i, "“" + m.label + "” is " + (m.type === "email" ? "an email" : "a web address") + " field but “" + wrong + "” is " + (!mismatch ? "accepted as it is" : "not stopped when the form is sent (the form switches off the browser’s own checks)"));
+                    // Not when only the form's switched-off checks let it through: the app's script checks it there (Angular, React).
+                    if (!mismatch) add("type", "low", "type:" + i, "“" + m.label + "” is " + (m.type === "email" ? "an email" : "a web address") + " field but “" + wrong + "” is accepted as it is");
                 } catch (e) { /* not fillable */ }
             }
             const numbers = f.locator("input[type=number]");
@@ -198,7 +206,7 @@ async function inputUpload(page, url, form, svg) {
     let refused = false;
     const onResponse = (r) => {
         try {
-            if (r.request().method() === "GET" || new URL(r.url()).origin !== origin) return;
+            if (r.request().method() === "GET" || inputSite(r.url()) !== inputSite(url)) return;
             sent++;
             if (r.status() >= 400) refused = true;
         } catch (e) { /* ignore */ }
@@ -256,7 +264,7 @@ async function inputUpload(page, url, form, svg) {
  */
 async function inputAssert(page, mode) {
     const words = String(mode || "safe").split(/\s+/);
-    const origin = new URL(page.url()).origin;
+    const site = inputSite(page.url());
     const url = page.url();
     const forms = (await inputForms(page, words.indexOf("all") >= 0 ? "all" : "safe")).slice(0, INPUT_MAX_FORMS);
     if (forms.length === 0) return;
@@ -268,8 +276,14 @@ async function inputAssert(page, mode) {
         const key = kind + "|" + form.index + "|" + probe.id;
         if (!found.some((f) => f.key === key)) found.push({ key: key, kind: kind, severity: severity, form: form, probe: probe, text: text });
     };
+    // Required fields of a form with the browser's checks off: reported only when the "nothing is entered" probe is accepted.
+    const held = [];
+    const accepted = new Set();
     if (words.indexOf("nolimits") < 0) {
-        for (const l of await inputLimits(page, forms)) note(l.kind, l.severity, l.form, { id: l.id, words: "" }, l.text);
+        for (const l of await inputLimits(page, forms)) {
+            if (l.ifAccepted) held.push(l);
+            else note(l.kind, l.severity, l.form, { id: l.id, words: "" }, l.text);
+        }
     }
     // What the page does on its own when it is opened again before a probe (a widget's 500, a script error on load) is no answer to the
     // input: kept aside, and only what is new after the probe is the form's.
@@ -282,12 +296,18 @@ async function inputAssert(page, mode) {
     };
     const onResponse = (r) => {
         try {
-            if (r.status() < 500 || new URL(r.url()).origin !== origin) return;
-            const u = new URL(r.url());
-            const key = "server|" + r.status() + "|" + u.origin + u.pathname;
+            if (inputSite(r.url()) !== site) return;
             // Judged by when the request was sent, however late it is answered: during a probe it is that probe's, while the page
             // is being opened it is the page's own.
             const sent = r.request().timing().startTime;
+            // The form sent empty was accepted: a page it opened, or a write it sent, answered without an error.
+            if (r.status() < 400) {
+                if (current && current.probe.id === "empty" && !(sent > 0 && sent < current.start) && (r.request().resourceType() === "document" || r.request().method() !== "GET")) accepted.add(current.form.index);
+                return;
+            }
+            if (r.status() < 500) return;
+            const u = new URL(r.url());
+            const key = "server|" + r.status() + "|" + u.origin + u.pathname;
             const owner = !(sent > 0) ? current : current && sent >= current.start ? current : last && sent >= last.start && sent < opening ? last : null;
             if (!owner) onLoad.add(key);
             else if (!onLoad.has(key)) note("server", "high", owner.form, owner.probe, "HTTP " + r.status());
@@ -309,12 +329,19 @@ async function inputAssert(page, mode) {
                     settled = true;
                     current = { form: form, probe: probe, start: Date.now() };
                     const f = page.locator("form").nth(form.index);
-                    const fields = f.locator("input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],textarea");
-                    const n = Math.min(await fields.count(), 3);
-                    for (let i = 0; i < n; i++) await fields.nth(i).fill(probe.value, { timeout: 5000 });
+                    const fields = f.locator(INPUT_TEXT_FIELDS);
+                    // Only fields a visitor can type into: a hidden one (a honeypot, a widget's own input) cannot be filled, and waiting on it
+                    // would end every probe of the form unsent.
+                    const typed = [];
+                    for (let i = 0, n = await fields.count(); i < n && typed.length < 3; i++) {
+                        const el = fields.nth(i);
+                        if ((await el.isVisible()) && (await el.isEditable())) typed.push(el);
+                    }
+                    if (!typed.length) continue;
+                    for (const el of typed) await el.fill(probe.value, { timeout: 5000 });
                     const btn = f.locator("button[type=submit],input[type=submit],button:not([type])").first();
                     if (await btn.count()) await btn.click({ timeout: 5000 });
-                    else await fields.first().press("Enter", { timeout: 5000 });
+                    else await typed[0].press("Enter", { timeout: 5000 });
                     await page.waitForLoadState("load", { timeout: 10000 }).catch(() => undefined);
                     await page.waitForTimeout(400);
                     const state = await page.evaluate(() => ({
@@ -333,6 +360,7 @@ async function inputAssert(page, mode) {
         page.off("pageerror", onError);
         page.off("response", onResponse);
     }
+    for (const l of held) if (accepted.has(l.form.index)) note(l.kind, l.severity, l.form, { id: l.id, words: "" }, l.text + "; the site accepted the form sent empty");
     for (const form of forms) {
         if (!form.upload) continue;
         for (const svg of [false, true]) {
@@ -365,7 +393,7 @@ export interface InputRuntime {
     inputAssert(page: Page, mode?: string): Promise<void>;
     inputForms(page: Page, mode: string): Promise<Array<{ index: number; method: string; label: string; text: boolean; upload: boolean }>>;
     /** Client-side limit checks only (nothing is submitted); used by tests to prove that. */
-    inputLimits(page: Page, forms: Array<{ index: number; method: string; label: string }>): Promise<Array<{ kind: string; severity: string; id: string; text: string }>>;
+    inputLimits(page: Page, forms: Array<{ index: number; method: string; label: string }>): Promise<Array<{ kind: string; severity: string; id: string; text: string; ifAccepted?: boolean }>>;
 }
 
 let runtime: InputRuntime | undefined;

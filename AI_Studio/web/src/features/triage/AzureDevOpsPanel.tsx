@@ -314,6 +314,10 @@ function ItemList({ items, loadError, busy, canTriage, onRetry, onRetriage }: { 
                             <td>
                                 <Badge tone={STATUS_TONE[it.status] ?? "neutral"}>{it.status}</Badge>
                                 {it.status === "Failed" && it.lastError && <div className="t-meta error-text" style={{ whiteSpace: "normal", maxWidth: 320 }}>{it.lastError}</div>}
+                                {/* A Pending row with an error is waiting to be tried again after a failed attempt (worker.ts retryLater). */}
+                                {it.status === "Pending" && it.lastError && (
+                                    <div className="t-meta" style={{ whiteSpace: "normal", maxWidth: 320 }}>{`Attempt ${it.attempts} failed: ${it.lastError} Next try at ${new Date(it.nextAttemptAt).toLocaleString()}.`}</div>
+                                )}
                             </td>
                             <td className="t-meta tri-num">{new Date(it.updatedAt).toLocaleString()}</td>
                             {canTriage && (

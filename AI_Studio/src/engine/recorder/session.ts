@@ -513,13 +513,17 @@ export class RecorderSession {
     /**
      * Pages (navigation requests) are fetched one hop at a time, so that every redirect target is checked by the address guard BEFORE the browser connects
      * to it: the 3xx answer is handed to the browser, which follows it and comes back here with the next hop. Everything else (scripts, images, API calls
-     * of the page) goes straight through.
+     * of the page) meets the same rule by its host: a page on an allowed site must not make this browser fetch a private address, whose picture or
+     * answer would show in the recording. A refused one is left out and the recording goes on.
      */
     private async onRoute(route: import("playwright").Route): Promise<void> {
         const s = this.s;
         const req = route.request();
         try {
-            if (!req.isNavigationRequest()) return void (await route.continue());
+            if (!req.isNavigationRequest()) {
+                if (await this.blockedReason(req.url())) return void (await route.abort("blockedbyclient"));
+                return void (await route.continue());
+            }
             const stop = async (url: string, reason: string) => {
                 await route.abort("blockedbyclient").catch(() => undefined);
                 if (req.frame() === s.page?.mainFrame()) {

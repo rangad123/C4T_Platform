@@ -69,6 +69,26 @@ function profileBody(formData: FormData): Record<string, string> {
   return body
 }
 
+/** POST organisations/mine: a customer with no organisation names one and owns it. */
+export async function createOwnOrganisationAction(formData: FormData): Promise<void> {
+  await requireRole(['CUSTOMER'])
+  const name = formTrimmed(formData, 'name')
+
+  let notice = 'organisation-created'
+  if (name.length < 2) {
+    notice = 'invalid'
+  } else {
+    try {
+      await actionFetch<unknown>('organisations/mine', { method: 'POST', body: { name } })
+      revalidatePath(DETAIL_PATH)
+    } catch (error) {
+      notice = failureNotice(error, { 409: 'already-member' })
+    }
+  }
+
+  redirect(`${DETAIL_PATH}?notice=${notice}`, 'replace')
+}
+
 /** PATCH organisations/:id/profile. */
 export async function updateOrgProfileAction(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')

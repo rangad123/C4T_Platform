@@ -108,18 +108,22 @@ function effectiveType(p: PageModel): PageType {
     return p.type;
 }
 
-/** Path template: ids, uuids, hashes and long numbers collapse so /product/1 and /product/2 dedupe. */
+/**
+ * Path template: ids, uuids, hashes and long numbers collapse so /product/1 and /product/2 dedupe. A hash route is part of the page (the
+ * crawl keeps /#/basket as a page of its own, discovery/network.ts routeHash), so /#/basket and /#/orders are not both "/".
+ */
 function pattern(path: string): string {
     const [pathname] = path.split(/[?#]/);
-    return (
-        (pathname ?? "/")
+    const template = (p: string) =>
+        p
             .split("/")
             .map((seg) =>
                 /^\d+$/.test(seg) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(seg) || /^[0-9a-f]{16,}$/i.test(seg) || /\d{3,}/.test(seg) ? "{id}" : seg,
             )
             .join("/")
-            .replace(/\/+$/, "") || "/"
-    );
+            .replace(/\/+$/, "");
+    const route = /#!?\/[^?]*/.exec(path)?.[0];
+    return (template(pathname ?? "/") || "/") + (route ? template(route) : "");
 }
 
 /** On the application's origin, or where the site moved it on the same host (http to https, "www.": discovery/start-url.ts). */

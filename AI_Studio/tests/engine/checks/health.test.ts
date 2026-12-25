@@ -278,8 +278,8 @@ describe("mixed content, noise and live-interpreter parity", () => {
             await page.goto(`${base(PORTS.weakTls, "https")}/mixed`);
             const err = await rt.healthAssert(page, health, "noMixedContent").then(() => undefined, (e: Error) => e.message);
             expect(err).toContain(`${HEALTH_FAILURE_PREFIX} 2 insecure (http://) resources are loaded on this secure page`);
-            expect(err).toContain("- [medium] http://127.0.0.1:1/insecure.png");
-            expect(err).toContain("- [medium] http://127.0.0.1:1/insecure.js");
+            expect(err).toContain("- [medium] http://127.0.0.2:1/insecure.png");
+            expect(err).toContain("- [medium] http://127.0.0.2:1/insecure.js");
             // the blocked resources are on another origin, so they are not "failed requests to this site"
             await rt.healthAssert(page, health, "noFailedRequests");
 
@@ -302,7 +302,7 @@ describe("mixed content, noise and live-interpreter parity", () => {
             await page.goto(`${base(PORTS.weak)}/pictures`);
             const err = await rt.healthAssert(page, health, "noBrokenLinks").then(() => undefined, (e: Error) => e.message);
             expect(err).toContain(`${HEALTH_FAILURE_PREFIX} 2 images on this page did not load`);
-            expect(err).toContain('- [medium] Image "Shoe 42" (http://127.0.0.1:1/products/shoe-42.jpg) did not load');
+            expect(err).toContain('- [medium] Image "Shoe 42" (http://127.0.0.2:1/products/shoe-42.jpg) did not load');
             expect(err).toContain("missing-below-fold.jpg) did not load");
             expect(err).not.toContain("pixel.gif");
         } finally {

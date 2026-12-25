@@ -15,7 +15,7 @@ import { BAD_JIRA_KEY, createInJira, JIRA_KEY, jiraFor, linkToJira, refreshFromJ
 import { buildTriageReport } from "./report.js";
 import { XLSX_CONTENT_TYPE } from "../../shared/xlsx.js";
 import { parsePlain } from "../projects/routes.js";
-import { bugDetailFor, triageProject } from "./routes.js";
+import { bugDetailFor, triageProject, triageSettingsFor } from "./routes.js";
 import type { RouteCtx } from "../routes/types.js";
 
 export const DAYS_RANGE = "Choose a period from 1 to 366 days.";
@@ -82,6 +82,6 @@ export function registerTriageJiraRoutes(ctx: RouteCtx): void {
             .header("content-type", XLSX_CONTENT_TYPE)
             .header("content-disposition", `attachment; filename="${name.replace(/[^\x20-\x7e]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`)
             .header("cache-control", "no-store")
-            .send(Buffer.from(await buildTriageReport(p.sql, id, String(project.name ?? ""), days)));
+            .send(Buffer.from(await buildTriageReport(p.sql, id, String(project.name ?? ""), days, triageSettingsFor(ctx, id).options.duplicates)));
     });
 }

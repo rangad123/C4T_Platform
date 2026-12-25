@@ -451,6 +451,9 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
     const runnerOutput = [saidP.raw ? f.observed : "", errP.raw ? error! : ""].filter(Boolean).map((x) => x.replace(/^Error:\s*/i, ""));
     const rawLines = [...new Set(runnerOutput.map((x) => line(x, 600)))].filter((x, _, all) => !all.some((y) => y !== x && comparable(y).includes(comparable(x)))).map((x) => `Test runner output: ${x}`);
     const jsonField = failed?.check === "jsonType" && failed.value === "undefined" && failed.target ? `The answer has a “${line(failed.target, 100)}” field; it should have none.` : "";
+    // A group whose members are one check on several pages (a site-wide template problem, dedupe.ts): every page is named.
+    const pages = [...new Set(src.members.map((m) => m.steps.filter((s) => s.action === "navigate" && s.url).at(-1)?.url ?? m.title))];
+    const onPages = pages.length > 1 ? `Seen on ${pages.length} pages: ${line(pages.join(", "), 600)}` : "";
     const actual = jsonField
         ? [jsonField]
         : !err || comparable(said).includes(comparable(err))
@@ -487,7 +490,7 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
         preconditions,
         steps,
         expected: [`${line(readable(f.expected.text.replace(RAW_VALUE, "").replace(MULTILINE_VALUE, "")), 600, keep)}${source ? ` (source: ${line(source, 100)})` : ""}`],
-        actual: actual.filter(Boolean),
+        actual: [...actual, onPages].filter(Boolean),
         reproduction: rep.of ? [`${rep.same} of ${rep.of} attempts failed the same way.`] : [],
         evidence: [...requests, ...answers, ...stack, ...recorded, ...rawLines, ...keptLines(src.kept, src.run, src.evidenceUrl, src.neverAttachedSaidOnce)],
         likelyCause: [...cause, ...(src.analysis?.text ? [`AI analysis (a reading of the evidence, not verified): ${line(src.analysis.text, 900)}`] : [])].filter(Boolean),

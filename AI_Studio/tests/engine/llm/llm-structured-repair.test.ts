@@ -184,3 +184,13 @@ describe("dropped items are items (bench-seeded-5)", () => {
         expect(dropped).toEqual([1]);
     });
 });
+
+describe("an answer whose every item is refused", () => {
+    it("is asked again, and the corrected answer is used", async () => {
+        const prompts: string[] = [];
+        const c = client([reply(JSON.stringify({ items: [{ id: "one", name: "a" }, { id: "two", name: "b" }] })), reply(JSON.stringify(good))], prompts);
+        const out = await c.object({ system: "s", prompt: "p", schema, items: { key: "items" } });
+        expect(out).toEqual(good);
+        expect(prompts).toHaveLength(2);
+    });
+});

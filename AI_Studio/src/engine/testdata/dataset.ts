@@ -60,7 +60,7 @@ export function csvDelimiter(head: string): string {
 }
 
 /** CSV with quotes ("a,b", "" for a quote), CRLF or LF, a leading BOM, and a comma, semicolon or tab delimiter (taken from the header line unless given). */
-export function parseCsv(text: string, delimiter = csvDelimiter(text.replace(/^﻿/, "").split(/\r?\n/, 1)[0] ?? "")): string[][] {
+export function parseCsv(text: string, delimiter = csvDelimiter(text.replace(/^﻿/, "").split(/\r?\n/, 1)[0] ?? ""), o: { blankRows?: boolean } = {}): string[][] {
     const src = text.replace(/^﻿/, "");
     const rows: string[][] = [];
     let row: string[] = [];
@@ -99,8 +99,8 @@ export function parseCsv(text: string, delimiter = csvDelimiter(text.replace(/^�
         row.push(cell);
         rows.push(row);
     }
-    // Blank lines (a single empty cell) are not rows.
-    return rows.filter((r) => !(r.length === 1 && r[0]!.trim() === ""));
+    // Blank lines (a single empty cell) are not rows, unless the caller numbers rows as a spreadsheet does.
+    return o.blankRows ? rows : rows.filter((r) => !(r.length === 1 && r[0]!.trim() === ""));
 }
 
 const asText = (v: unknown, where: string): string => {

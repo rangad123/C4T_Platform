@@ -15,6 +15,9 @@ This page is for the Azure DevOps administrator who connects a project and for t
 5. It writes a clearer title, description and repro steps to the work item, keeping the original text (the original title included)
    underneath, adds tags and Related links, and posts one comment with everything it found.
 6. The AI Triage Status becomes **Triaged**, or **Needs Information** when the report is missing something a developer needs.
+   The environment counts as given when System Info is filled, or when the report names a browser, system or device in its text
+   ("Chrome 120 on Windows 11"). The expected and actual results count as given under their own line in the repro steps
+   ("Expected: ...", also as an item of a numbered list) or under their heading in the description.
 7. People review the work item in Azure DevOps and decide: they set State themselves, follow up with the reporter or mark a duplicate.
    Severity and Priority are suggestions too, unless the connection lets the AI set them (see below).
 
@@ -27,7 +30,7 @@ This page is for the Azure DevOps administrator who connects a project and for t
 | Repro Steps (`Microsoft.VSTS.TCM.ReproSteps`) | Steps, then **Expected result** and **Actual result**, then **Original steps (as submitted)** verbatim. |
 | Empty fields | Never filled with AI text. Anything missing is listed in the comment as missing information. |
 | Tags | `AI Triaged`, plus `AI: Possible Duplicate` and `AI: Needs Information` when they apply. Every existing tag is kept. |
-| Links | A **Related** link to each exact, likely or related match, with a comment such as "AI triage: exact duplicate (95%)". |
+| Links | A **Related** link to each exact, likely or related match, with a comment such as "AI triage: exact duplicate (95%)". Two Bugs that share only their area path are not a match. |
 | Severity, Priority | Only when the connection's **Let the AI set Severity and Priority** is on (see below). Otherwise unchanged; the suggestion is in the comment. |
 | Comment | One Markdown comment: summary, suggested severity, priority, category, impact, a rough effort estimate ("Suggested effort: about 4 hours (AI estimate)", when the root cause option is on and the AI gave one; no effort field is written), confidence, next action, possible duplicates, missing information, and the original title when it was changed. Its last line, `AI Studio triage reference: ai-studio-triage-<id>-<key>`, names the triage so it is never posted twice (see below). |
 | AI Triage Status | The `Custom.AITriageStatus` field when it is set up; otherwise a tag `AI Triage: <status>`. |

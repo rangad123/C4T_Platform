@@ -130,10 +130,10 @@ describe("the limit checks on their own (no submission)", () => {
 
     it("flags a required field that can be left empty when the browser checks are switched off, as low advice", async () => {
         const nv = (await limitsOf("/novalidate")).limits;
-        expect(nv.map((l) => [l.kind, l.severity])).toEqual([["required", "low"], ["type", "low"]]);
+        // Owner decision 34: no email advice on a novalidate form ("mail" is not stopped only because the checks are off).
+        expect(nv.map((l) => [l.kind, l.severity])).toEqual([["required", "low"]]);
         expect(nv[0]!.text).toContain("“q” field is marked required, but the form can be submitted with it empty");
         expect(nv[0]!.text).toContain("switches off the browser’s own checks");
-        expect(nv[1]!.text).toContain("“mail” is an email field");
         const fnv = (await limitsOf("/fnv")).limits;
         expect(fnv.map((l) => [l.kind, l.severity])).toEqual([["required", "low"]]);
     }, 60_000);

@@ -55,13 +55,54 @@ function textOf(node: Node): string | null {
  * inside it names an OPTION ("Web", "Android"). `control.labels` returns the
  * option label, never the legend, so without this a required-but-unanswered
  * group produced one message per option, each naming the option rather than
- * the question. Tried first only for a radio — a checkbox's own label already
- * names the right thing, and nothing else in this app groups controls this way.
+ * the question. Tried first only for a radio or a required tick-box group — a
+ * lone checkbox's own label already names the right thing.
  */
 function legendFor(control: FormControl): string | null {
-  if (!(control instanceof HTMLInputElement) || control.type !== 'radio') return null
+  if (choiceGroupName(control) === null) return null
   const legend = control.closest('fieldset')?.querySelector(':scope > legend')
   return legend ? textOf(legend) : null
+}
+
+/** Marks a tick-box as one option of a group that needs at least one tick. */
+export const REQUIRED_CHOICE_ATTRIBUTE = 'data-required-choice'
+
+/**
+ * The group a control answers as one question: a radio's group, or a tick-box
+ * in a required tick-box group. Null for every other control.
+ */
+export function choiceGroupName(control: FormControl): string | null {
+  if (!(control instanceof HTMLInputElement)) return null
+  if (control.type === 'radio') return control.name
+  if (control.type === 'checkbox' && control.hasAttribute(REQUIRED_CHOICE_ATTRIBUTE)) {
+    return control.name
+  }
+  return null
+}
+
+/**
+ * Required tick-box groups, which HTML cannot express.
+ *
+ * `required` on a checkbox demands THAT box, so a "tick at least one" question
+ * (a client's CHECKBOX custom field) used to reach the API unanswered and come
+ * back as a refusal. Each box of such a group carries
+ * `data-required-choice`; an unanswered group gets a custom validity message
+ * on every box, so it fails `checkValidity()` like any other bad control and
+ * `describeInvalid` reads the message back. Answered groups are cleared.
+ */
+export function checkRequiredChoices(form: HTMLFormElement): void {
+  const groups = new Map<string, HTMLInputElement[]>()
+  for (const box of form.querySelectorAll<HTMLInputElement>(
+    `input[type="checkbox"][${REQUIRED_CHOICE_ATTRIBUTE}]`,
+  )) {
+    groups.set(box.name, [...(groups.get(box.name) ?? []), box])
+  }
+  for (const boxes of groups.values()) {
+    const message = boxes.some((box) => box.checked)
+      ? ''
+      : `${labelFor(boxes[0]!)}: tick at least one.`
+    for (const box of boxes) box.setCustomValidity(message)
+  }
 }
 
 /**

@@ -1,7 +1,8 @@
 import { Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api, type ProjectDetail } from "../../api";
-import { Button, Callout, Skeleton } from "../../components/ui";
+import { Button, Callout, ErrorState, Skeleton } from "../../components/ui";
+import { friendlyError } from "../../lib/labels";
 import { announceProjectChanged, useFetch } from "../../lib/hooks";
 import { AzureDevOpsPanel } from "./AzureDevOpsPanel";
 import { TriageSetupPanel, setupProblem } from "./TriageSetupPanel";
@@ -16,7 +17,7 @@ export function TriageSettings({ id }: { id: string }) {
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
     useEffect(() => setValue(saved), [p]); // eslint-disable-line react-hooks/exhaustive-deps
-    if (!p) return <Skeleton h={220} />;
+    if (!p) return project.error ? <ErrorState error={friendlyError(project.error.message)} onRetry={project.reload} /> : <Skeleton h={220} />;
     const canEdit = (!p.access || p.access.permissions.includes("ai_studio.project.settings")) && !p.archived_at;
     // The connection holds a PAT, another system's credential: connecting, setting up and removing it need ai_keys.manage.
     const canConnect = (!p.access || p.access.permissions.includes("ai_studio.ai_keys.manage")) && !p.archived_at;

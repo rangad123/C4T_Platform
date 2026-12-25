@@ -11,6 +11,12 @@ const mocks = vi.hoisted(() => {
     permission: { findMany: vi.fn() },
     testerProfile: { upsert: vi.fn() },
     user: { update: vi.fn() },
+    managerAssignment: { deleteMany: vi.fn() },
+    organisationMember: { deleteMany: vi.fn() },
+    // A tester's wallet, read before they leave the role: empty, so nothing is owed.
+    $executeRaw: vi.fn(() => Promise.resolve(0)),
+    transaction: { groupBy: vi.fn(() => Promise.resolve([])) },
+    payoutRequest: { groupBy: vi.fn(() => Promise.resolve([])) },
   }
   return {
     tx,
@@ -30,6 +36,8 @@ vi.mock('../../src/lib/prisma.js', () => ({
       count: mocks.userCount,
     },
     userPermission: { findMany: mocks.grantsFindMany },
+    // The last-owner check before leaving the customer side: owns no team.
+    organisationMember: { findMany: vi.fn(() => Promise.resolve([])) },
     $transaction: mocks.transaction,
   },
 }))
@@ -200,6 +208,8 @@ describe('changeRole clean-up', () => {
         permission: { code: { in: ['project.read', 'ai_studio.access'] } },
       },
     })
+    // Only staff manage projects, so their manager rows go with the role.
+    expect(tx.managerAssignment.deleteMany).toHaveBeenCalledWith({ where: { managerId: 'user-1' } })
   })
 
   it('keeps AI Studio grants and adds the defaults when a tester becomes a sub-admin', async () => {
@@ -208,5 +218,12 @@ describe('changeRole clean-up', () => {
     const result = await changeRole(actor(), 'user-1', 'SUB_ADMIN')
     expect(result.revokedPermissionCodes).toEqual([])
     expect(tx.userPermission.createMany).toHaveBeenCalledOnce()
+  })
+
+  it('takes a customer off their teams when they become a tester', async () => {
+    from('CUSTOMER')
+    holding([])
+    await changeRole(actor(), 'user-1', 'TESTER')
+    expect(tx.organisationMember.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } })
   })
 })

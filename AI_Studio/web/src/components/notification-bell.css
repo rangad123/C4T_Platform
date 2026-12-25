@@ -8,6 +8,7 @@
 .notif-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-subtle); }
 .notif-title { margin: 0; font-size: 14px; font-weight: var(--fw-semibold); color: var(--text-primary); }
 .notif-empty { margin: 0; padding: var(--space-6) var(--space-4); color: var(--text-muted); font-size: 14px; }
+.notif-empty p { margin: 0 0 var(--space-2); }
 .notif-list { list-style: none; margin: 0; padding: var(--space-1); }
 .notif-item { display: grid; gap: 2px; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; font: inherit; color: var(--text-secondary); cursor: pointer; }
 .notif-item:hover { background: var(--surface-hover); }

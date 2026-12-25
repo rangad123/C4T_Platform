@@ -1,4 +1,4 @@
-import { requireRole } from '@/lib/auth/session'
+import { hasPermission, requireRole } from '@/lib/auth/session'
 import { DetailShell } from '@/components/admin/DetailShell'
 import { Modal } from '@/components/admin/Modal'
 import { ConfirmSubmit } from '@/components/admin/ConfirmSubmit'
@@ -31,6 +31,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   duplicate: 'A template with that name already exists — pick a different name.',
   missing: 'That template no longer exists — someone may have deleted it.',
   denied: 'Your session is no longer valid. Sign in again.',
+  forbidden: 'You do not have permission to change templates.',
   failed: 'Could not save the template. Try again.',
 }
 
@@ -48,7 +49,10 @@ export default async function TemplatesPage({
 }: {
   searchParams: Promise<{ error?: string; edit?: string; name?: string; subject?: string }>
 }) {
-  await requireRole(['ADMIN', 'SUB_ADMIN'])
+  const viewer = await requireRole(['ADMIN', 'SUB_ADMIN'])
+  // Reading needs only the admin side; every change needs `communication.write`.
+  // A sub-admin without it was offered every form, and each one was refused.
+  const canWrite = hasPermission(viewer, 'communication.write')
 
   const params = await searchParams
   const errorMessage = params.error ? (ERROR_MESSAGES[params.error] ?? ERROR_MESSAGES.failed) : null
@@ -62,7 +66,7 @@ export default async function TemplatesPage({
     it. An `edit` naming a template that no longer exists simply resolves to
     nothing and the modal stays shut.
   */
-  const editing = params.edit ? templates?.find((t) => t.id === params.edit) : undefined
+  const editing = canWrite && params.edit ? templates?.find((t) => t.id === params.edit) : undefined
 
   /*
     `DetailShell`, not a hand-rolled <header>.
@@ -87,63 +91,83 @@ export default async function TemplatesPage({
     >
       <CommunicationTabs active="templates" />
 
-      <Panel title="New template">
-        {errorMessage ? (
-          <p
-            role="alert"
-            style={{
-              margin: '0 0 var(--space-5)',
-              padding: 'var(--space-3) var(--space-4)',
-              borderRadius: 'var(--radius-input)',
-              background: 'var(--status-error-bg)',
-              color: 'var(--status-error-fg)',
-              fontSize: 'var(--type-body-sm-size)',
-            }}
+      {canWrite ? (
+        <Panel title="New template">
+          {errorMessage && !editing ? (
+            <p
+              role="alert"
+              style={{
+                margin: '0 0 var(--space-5)',
+                padding: 'var(--space-3) var(--space-4)',
+                borderRadius: 'var(--radius-input)',
+                background: 'var(--status-error-bg)',
+                color: 'var(--status-error-fg)',
+                fontSize: 'var(--type-body-sm-size)',
+              }}
+            >
+              {errorMessage}
+            </p>
+          ) : null}
+          <TrackedForm
+            action={createTemplateAction}
+            keepInputOnRefusal
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
           >
-            {errorMessage}
-          </p>
-        ) : null}
-        <TrackedForm
-          action={createTemplateAction}
-          style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
-        >
-          <Field
-            label="Name"
-            htmlFor="name"
-            required
-            hint="Shown in the template picker — keep it short and specific."
-          >
-            <Input
-              id="name"
-              name="name"
+            <Field
+              label="Name"
+              htmlFor="name"
               required
-              maxLength={120}
-              placeholder="Profile Update Request"
-            />
-          </Field>
-          <Field
-            label="Subject"
-            htmlFor="subject"
-            hint="Optional. Only announcements use a subject line as such — broadcasts use it too, if present."
-          >
-            <Input id="subject" name="subject" maxLength={200} />
-          </Field>
-          <Field label="Body" htmlFor="body" required>
-            <Textarea id="body" name="body" rows={6} required maxLength={10000} />
-          </Field>
-          <div>
-            <SubmitButton variant="primary" iconLeft="plus" pendingLabel="Saving template…">
-              Save template
-            </SubmitButton>
-          </div>
-        </TrackedForm>
-      </Panel>
+              hint="Shown in the template picker — keep it short and specific."
+            >
+              <Input
+                id="name"
+                name="name"
+                required
+                maxLength={120}
+                placeholder="Profile Update Request"
+              />
+            </Field>
+            <Field
+              label="Subject"
+              htmlFor="subject"
+              hint="Optional. Only announcements use a subject line as such — broadcasts use it too, if present."
+            >
+              <Input id="subject" name="subject" maxLength={200} />
+            </Field>
+            <Field label="Body" htmlFor="body" required>
+              <Textarea id="body" name="body" rows={6} required maxLength={10000} />
+            </Field>
+            <div>
+              <SubmitButton variant="primary" iconLeft="plus" pendingLabel="Saving template…">
+                Save template
+              </SubmitButton>
+            </div>
+          </TrackedForm>
+        </Panel>
+      ) : (
+        <p
+          style={{
+            margin: 0,
+            color: 'var(--text-secondary)',
+            fontSize: 'var(--type-body-sm-size)',
+          }}
+        >
+          You can read these templates. Adding, editing or deleting one needs the
+          communication.write permission.
+        </p>
+      )}
 
       <Panel
         title="Existing templates"
         description={templates ? `${templates.length} saved.` : undefined}
       >
-        {!templates || templates.length === 0 ? (
+        {templates === null ? (
+          <EmptyState
+            icon="alert-triangle"
+            title="Templates could not be loaded"
+            description="Refresh in a moment."
+          />
+        ) : templates.length === 0 ? (
           <EmptyState
             icon="file-text"
             title="No templates yet"
@@ -159,33 +183,35 @@ export default async function TemplatesPage({
                 title={t.name}
                 meta={t.subject ? `Subject: ${t.subject}` : undefined}
                 actions={
-                  <span style={{ display: 'inline-flex', gap: 'var(--space-2)' }}>
-                    <Button
-                      href={`${BASE}?edit=${t.id}`}
-                      variant="ghost"
-                      size="sm"
-                      iconLeft="pencil"
-                    >
-                      Edit
-                    </Button>
-                    {/*
+                  canWrite ? (
+                    <span style={{ display: 'inline-flex', gap: 'var(--space-2)' }}>
+                      <Button
+                        href={`${BASE}?edit=${t.id}`}
+                        variant="ghost"
+                        size="sm"
+                        iconLeft="pencil"
+                      >
+                        Edit
+                      </Button>
+                      {/*
                       Arm-then-confirm, where this used to be a bare Delete
                       button that fired on the first click. A template is
                       shared text other people rely on, and deleting one also
                       detaches it from every broadcast that recorded using it.
                     */}
-                    <form action={deleteTemplateAction}>
-                      <input type="hidden" name="id" value={t.id} />
-                      <ConfirmSubmit
-                        question={`Delete the template “${t.name}”?`}
-                        confirmLabel="Yes, delete it"
-                        iconLeft="trash-2"
-                        size="sm"
-                      >
-                        Delete
-                      </ConfirmSubmit>
-                    </form>
-                  </span>
+                      <form action={deleteTemplateAction}>
+                        <input type="hidden" name="id" value={t.id} />
+                        <ConfirmSubmit
+                          question={`Delete the template “${t.name}”?`}
+                          confirmLabel="Yes, delete it"
+                          iconLeft="trash-2"
+                          size="sm"
+                        >
+                          Delete
+                        </ConfirmSubmit>
+                      </form>
+                    </span>
+                  ) : undefined
                 }
               >
                 <p

@@ -10,9 +10,14 @@ import { LEVEL_SETTINGS, LEVELS, isLevel, type ExploreLevel } from "../../../../
 
 const NAME: Record<ExploreLevel, string> = { thorough: "Thorough", deep: "Deep", everything: "Everything" };
 
-/** One plain line per level, from the engine's own table (engine/levels.ts). `caseAgent`: a Test Case Generation project, which writes test cases. */
-export function levelLine(level: ExploreLevel, caseAgent = false): string {
+/**
+ * One plain line per level, from the engine's own table (engine/levels.ts). `caseAgent`: a Test Case Generation project, which writes test
+ * cases. `ruleBased`: an agent whose checks are rules (testing-agents/rule-based.ts): the AI writes it no test and reviews no screen.
+ */
+export function levelLine(level: ExploreLevel, caseAgent = false, ruleBased = false): string {
     const s = LEVEL_SETTINGS[level];
+    // How many key pages differs by agent (Localization and Responsive UI take at most 20), so no number is promised.
+    if (ruleBased) return `Up to ${s.maxPages} pages, ${s.maxDepth} clicks deep; its checks run on the key pages among them.${level === "thorough" ? " The default." : " More pages, and it takes longer."}`;
     const base = caseAgent
         ? `Up to ${s.maxPages} pages in the tree, ${s.maxDepth} clicks deep, about ${s.maxScenarios} test cases from the AI.`
         : `Up to ${s.maxPages} pages, ${s.maxDepth} clicks deep, about ${s.maxScenarios} tests from the AI.`;
@@ -29,7 +34,7 @@ export function projectLevel(project: ProjectDetail | null | undefined): Explore
 }
 
 /** "How much to explore": Thorough, Deep or Everything, each with its line. */
-export function LevelChoice({ value, onChange, name = "explore-level", caseAgent = false, disabled }: { value: ExploreLevel; onChange: (l: ExploreLevel) => void; name?: string; caseAgent?: boolean; disabled?: boolean }) {
+export function LevelChoice({ value, onChange, name = "explore-level", caseAgent = false, ruleBased = false, disabled }: { value: ExploreLevel; onChange: (l: ExploreLevel) => void; name?: string; caseAgent?: boolean; ruleBased?: boolean; disabled?: boolean }) {
     return (
         <fieldset className="stack-sm" data-testid="explore-level" disabled={disabled} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
             <legend className="t-section">How much to explore</legend>
@@ -38,7 +43,7 @@ export function LevelChoice({ value, onChange, name = "explore-level", caseAgent
                     <input type="radio" name={name} value={l} checked={value === l} onChange={() => onChange(l)} />
                     <span>
                         <span className="title">{NAME[l]}</span>
-                        <span className="hint">{levelLine(l, caseAgent)}</span>
+                        <span className="hint">{levelLine(l, caseAgent, ruleBased)}</span>
                     </span>
                 </label>
             ))}

@@ -90,7 +90,8 @@ export function routedLlmForJob(
         ...o,
         onEscalation: (e) => {
             try {
-                usage?.addUsage({ jobId: job.id, projectId: job.projectId, purpose: ESCALATION_PURPOSE, model: e.to, at: new Date(), calls: 1, failedCalls: 0, inputTokens: 0, outputTokens: 0, images: 0, estimatedCalls: 0 });
+                // Only the server's own key is routed here (job-runner.ts jobLlm): the row has the same payer as the job's calls.
+                usage?.addUsage({ jobId: job.id, projectId: job.projectId, purpose: ESCALATION_PURPOSE, model: e.to, at: new Date(), calls: 1, failedCalls: 0, inputTokens: 0, outputTokens: 0, images: 0, estimatedCalls: 0, billing: { owner: "server" } });
             } catch {
                 // Counting must never break a job.
             }

@@ -58,6 +58,8 @@ export function ReportsPage({ id }: { id: string }) {
     const content = () => {
         if (list.loading || anyFinding.loading) return <ListSkeleton rows={2} />;
         if (list.error) return <ErrorState error={friendlyError(list.error.message)} onRetry={list.reload} />;
+        // Findings entered by hand make a report even with no assessment: an unread count is said, not taken as "no reports".
+        if (!has && anyFinding.error) return <ErrorState error={friendlyError(anyFinding.error.message)} onRetry={anyFinding.reload} />;
         if (!has)
             return (
                 <div className="card">

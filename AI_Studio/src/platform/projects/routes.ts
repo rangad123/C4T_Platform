@@ -26,6 +26,7 @@ import { mergeTriageSettings, PlatformsSchema, projectSetupOf, setupItems, Testi
 import { isProjectNameTaken, projectNameTaken } from "./folders.js";
 import { runsCanStartHere } from "../runs/suite-run.js";
 import { isCaseAgentProject } from "../cases/agent.js";
+import { agentsNeedAi, TestingAgentStore } from "../testing-agents/agents.js";
 import { RequirementStore } from "../cases/requirement-store.js";
 import type { RouteCtx } from "../routes/types.js";
 
@@ -145,6 +146,7 @@ export function registerProjectSettingsRoutes(ctx: RouteCtx): void {
                 runner: runner.runOn === "platform" ? { runOn: "platform" } : { runOn: "agent", online: agents.ownRunner(ownerIdOfActor(currentActor()), id)?.online ? 1 : 0 },
                 runsHere: runsCanStartHere(p).ok,
                 caseAgent,
+                aiNeeded: agentsNeedAi((await new TestingAgentStore(p.db.sql, repo).of(row)).agents, projectSetupOf(row).platforms),
                 hasRequirements: caseAgent && (await new RequirementStore(repo.db.sql).list(id)).some((r) => r.status === "active"),
             }),
         };

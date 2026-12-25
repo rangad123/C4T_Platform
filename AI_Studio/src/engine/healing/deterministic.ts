@@ -26,7 +26,7 @@ import { COLLECT_SOURCE, MARKER, type Candidate } from "./candidates.js";
 import { CONTROL_ROLES, eligibility } from "./failure.js";
 import { cssTokens, describeLocator, suitsAction } from "./rank.js";
 import { nameSimilarity } from "./similarity.js";
-import { REPLAYED, STEP_TIMEOUT, usable, verified } from "./heal.js";
+import { replayOf, REPLAYED, STEP_TIMEOUT, unrepeatable, usable, verified } from "./heal.js";
 
 export const FIX_KINDS = ["shared-element", "role-name", "same-text", "moved"] as const;
 export type FixKind = (typeof FIX_KINDS)[number];
@@ -135,19 +135,23 @@ export function optionsFor(kind: Exclude<FixKind, "shared-element">, old: Locato
 }
 
 async function find(input: DetRepairInput): Promise<DetFindResult> {
-    const eligible = eligibility(input.spec, input.run);
+    // Replayed with a run tag of its own (heal.ts replayOf); the fixes name the elements with the test's own tag again.
+    const { spec, back } = replayOf(input.spec);
+    const eligible = eligibility(spec, input.run);
     if (!eligible.ok) return none(eligible.reason);
     const { stepIndex, step, locator: old } = eligible.target;
+    const cannot = unrepeatable(spec.steps, stepIndex);
+    if (cannot) return none(cannot);
 
     const session = await BrowserSession.launch(input.browser, { startUrl: input.baseUrl });
     try {
         const { page } = session;
         page.setDefaultTimeout(STEP_TIMEOUT);
-        const data = runtimeData(input.spec.testData, input.credentials);
-        for (const prior of input.spec.steps.slice(0, stepIndex)) {
+        const data = runtimeData(spec.testData, input.credentials);
+        for (const prior of spec.steps.slice(0, stepIndex)) {
             if (!REPLAYED.has(prior.action)) continue;
             try {
-                await executeStep(page, prior, data, input.baseUrl, STEP_TIMEOUT, { near: nearbyTargets(input.spec.steps, input.spec.steps.indexOf(prior)) });
+                await executeStep(page, prior, data, input.baseUrl, STEP_TIMEOUT, { near: nearbyTargets(spec.steps, spec.steps.indexOf(prior)) });
             } catch {
                 return none("the steps before the failing one could not be repeated");
             }
@@ -187,7 +191,7 @@ async function find(input: DetRepairInput): Promise<DetFindResult> {
             const loc = await verified(page, optionsFor(m.kind, old, m.cand), m.cand.key, data);
             if (loc) add(m.kind, loc, m.cand.key);
         }
-        return fixes.length ? { status: "found", stepIndex, oldLocator: old, fixes } : none("no element on the page matches by the plain rules (same role and name, same text, same attributes)");
+        return fixes.length ? { status: "found", stepIndex, oldLocator: back(old), fixes: fixes.map((f) => ({ ...f, oldLocator: back(f.oldLocator), newLocator: back(f.newLocator), newDescription: back(f.newDescription) })) } : none("no element on the page matches by the plain rules (same role and name, same text, same attributes)");
     } finally {
         await session.close();
     }

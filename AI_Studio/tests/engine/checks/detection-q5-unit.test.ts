@@ -23,7 +23,10 @@ describe("API speed check", () => {
         await latency.latencyAssert(async () => (sent++, { status: 200 }), "p95:5000 runs:5", undefined, 200);
         expect(sent).toBe(6);
         await expect(latency.latencyAssert(async () => ({ status: 500 }), "", undefined, 500)).rejects.toThrow("HTTP 500");
-        await expect(latency.latencyAssert(async () => ({ status: 429 }), "", undefined, 429)).rejects.toThrow("HTTP 429");
+        // A 429 is noted and passes (owner decision r8-2), but measuring still stops at it.
+        let limited = 0;
+        await latency.latencyAssert(async () => (limited++, { status: 429 }), "", undefined, 429);
+        expect(limited).toBe(1);
     });
 });
 

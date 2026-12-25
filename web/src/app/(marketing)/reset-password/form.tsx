@@ -10,6 +10,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   network: 'Could not reach the sign-in service. Check your connection and try again.',
   expired: 'This reset link is invalid, expired, or already used. Request a new one and try again.',
   password_mismatch: 'Those passwords do not match. Type it the same way twice.',
+  weak: 'That password was rejected. Use at least 12 characters, mixing upper, lower, a number and a symbol.',
+  too_many:
+    'Too many attempts from this device. Your link still works: wait about 15 minutes and try again.',
   failed: 'We could not update your password. Request a new link and try again.',
 }
 

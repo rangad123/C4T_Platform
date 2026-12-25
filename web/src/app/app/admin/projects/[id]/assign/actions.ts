@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { actionFetch } from '@/lib/api/action-fetch'
 import { ApiError } from '@/lib/api/types'
 import { requirePermission } from '@/lib/auth/session'
+import { assignRefusalMessage } from '@/lib/projects/assign-refusal'
 
 /**
  * Invite the selected testers onto the build.
@@ -17,6 +18,9 @@ import { requirePermission } from '@/lib/auth/session'
  * `revalidatePath` still runs, so the roster and the project page are already
  * rebuilt by the time the reader follows that link — no manual refresh.
  */
+
+/** `assignTestersSchema.notes` in the API. */
+const NOTES_MAX = 1000
 
 export interface AssignResult {
   ok: boolean
@@ -40,6 +44,16 @@ export async function assignSelectedTesters(input: {
   }
   if (input.testerIds.length === 0) {
     return { ok: false, message: 'Select at least one tester first.' }
+  }
+  // The API takes at most 1,000 characters. A template (up to 10,000) put
+  // into the message by code passes the textarea's own limit, and the 422
+  // came back as "Try again in a moment", which never works.
+  const notesLength = input.notes?.trim().length ?? 0
+  if (notesLength > NOTES_MAX) {
+    return {
+      ok: false,
+      message: `The message is ${notesLength.toLocaleString('en-IN')} characters long. Shorten it to ${NOTES_MAX.toLocaleString('en-IN')} or fewer before sending.`,
+    }
   }
 
   try {
@@ -67,22 +81,7 @@ export async function assignSelectedTesters(input: {
     }
   } catch (error) {
     const status = error instanceof ApiError ? error.status : 0
-    /**
-     * Every one of these is a refusal the reader can act on, so each says
-     * what to do rather than "something went wrong". 409 is the project not
-     * being open for work; 400 covers the ownership check on a device or
-     * browser that is not the tester's.
-     */
-    const message =
-      status === 409
-        ? 'This project is not accepting testers right now — check its status.'
-        : status === 400
-          ? (error as ApiError).message
-          : status === 403
-            ? 'You do not have permission to assign testers on this project.'
-            : status === 404
-              ? 'That project or build no longer exists. Reload and try again.'
-              : 'The invitations could not be sent. Try again in a moment.'
+    const message = assignRefusalMessage(status, error instanceof ApiError ? error.message : '')
     return { ok: false, message }
   }
 }

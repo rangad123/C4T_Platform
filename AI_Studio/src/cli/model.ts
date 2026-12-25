@@ -213,6 +213,7 @@ export interface CollectOptions {
 }
 
 const NOT_RUN = "Not run in this run.";
+const WRITTEN_NOT_RUN = "Written by this analysis and not run: run it from Test scripts when you choose.";
 
 /**
  * Why each test the run held back did not run (its own words, from the run's detail); others get a plain sentence. `heldBack` marks a
@@ -254,7 +255,8 @@ export async function collectTests(client: ApiClient, projectId: string, opts: C
             ...(opts.platformUrl ? { link: `${opts.platformUrl.replace(/\/+$/, "")}/#/tests/${s.id}` } : {}),
             ...(s.quarantine ? { quarantine: { reason: s.quarantine.reason, expiresAt: s.quarantine.expiresAt } } : {}),
         };
-        if (outcome === "not_run") Object.assign(test, whyNotRun(s.id));
+        // A test case this analysis wrote is left for a person to run (orchestrator runsTestCases): said so, not "not run in this run".
+        if (outcome === "not_run") Object.assign(test, madeHere.has(s.id) ? { reason: WRITTEN_NOT_RUN } : whyNotRun(s.id));
         else {
             const detail = await client.json<ApiTestDetail>("GET", `/tests/${s.id}`);
             const last = detail.executions[0];

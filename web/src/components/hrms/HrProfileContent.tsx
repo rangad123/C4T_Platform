@@ -15,6 +15,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   mismatch: "The new password and its confirmation don't match.",
   incorrect: 'Your current password is incorrect.',
   rejected: 'That password was rejected. It must be at least 12 characters.',
+  limited: 'Too many wrong passwords. Try again in 15 minutes.',
 }
 
 /**

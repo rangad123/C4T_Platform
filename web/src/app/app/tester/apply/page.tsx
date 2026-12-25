@@ -37,10 +37,25 @@ export default async function TesterApplyPage({
   await requireRole(['TESTER'])
   const { notice, detail } = await searchParams
 
-  const [openBuilds, mine] = await Promise.all([
+  const [openBuilds, mine, me] = await Promise.all([
     serverFetchOrNull<readonly OpenBuildRow[]>('open-builds'),
     loadList<ApplicationRow>('applications', { page: 1, limit: 50 }),
+    serverFetchOrNull<{ status: string; ndaAcceptedAt: string | null }>('testers/me'),
   ])
+  // What `apply` checks first (`assertAssignable`). Its refusal is written for
+  // an admin ("That tester has not accepted the NDA yet"), so the step left is
+  // said here instead, and Apply is not offered until it is done. A failed
+  // read leaves Apply alone: the API still decides.
+  const blocker =
+    me === null
+      ? null
+      : me.status === 'PENDING'
+        ? 'Verify your email address before you apply. The link is in the email we sent when you signed up.'
+        : me.status !== 'ACTIVE'
+          ? 'Your tester account is not active, so you cannot apply right now.'
+          : !me.ndaAcceptedAt
+            ? 'Accept the NDA on your profile before you apply.'
+            : null
 
   const columns: readonly TableColumn<ApplicationRow>[] = [
     {
@@ -78,6 +93,16 @@ export default async function TesterApplyPage({
       subtitle="Builds whose teams are taking applications. Apply to the ones that match your devices."
     >
       <Notice code={notice} notices={workflowNotices(NOTICES, detail)} />
+
+      {blocker ? (
+        <Panel title="One step before you can apply" description={blocker}>
+          <div>
+            <Button href="/app/tester/profile" variant="primary" size="sm" iconRight="arrow-right">
+              Open your profile
+            </Button>
+          </div>
+        </Panel>
+      ) : null}
 
       <Panel title="Open to applications">
         {openBuilds === null ? (
@@ -155,7 +180,7 @@ export default async function TesterApplyPage({
                     </div>
                   ) : pending ? (
                     <Muted>You have applied. The team has not answered yet.</Muted>
-                  ) : (
+                  ) : blocker ? null : (
                     <form
                       action={applyToBuild}
                       style={{

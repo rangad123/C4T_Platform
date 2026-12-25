@@ -343,6 +343,10 @@ export class UserStore {
         return Number(this.db.run("DELETE FROM user_tokens WHERE id = ? AND user_id = ?", tokenId, userId).changes) > 0;
     }
 
+    removeAllTokens(userId: string): number {
+        return Number(this.db.run("DELETE FROM user_tokens WHERE user_id = ?", userId).changes);
+    }
+
     // ── invite and reset links ──────────────────────────────────────────────
     /** A one-time link token for setting a password. Earlier unused links of the person stop working. */
     createInvite(userId: string, purpose: "invite" | "reset"): { token: string; expiresAt: string } {

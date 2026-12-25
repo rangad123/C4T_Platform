@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { param } from '../../lib/http.js'
 import { z } from 'zod'
-import { RatingSubjectType, type Prisma } from '@prisma/client'
+import { RatingSubjectType, Role, type Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission, isAdminSide } from '../../middleware/authorize.js'
@@ -15,7 +15,7 @@ import { PERMISSIONS } from '../../config/permissions.js'
 import { ratingScope } from '../../lib/access/scopes.js'
 // Shared with the badges module — one "did these two actually work together"
 // rule, so a badge can never be awarded where a rating would be refused.
-import { assertWorkedTogether } from '../../lib/access/worked-together.js'
+import { assertTookPart, assertWorkedTogether } from '../../lib/access/worked-together.js'
 
 /**
  * §2.2 "Ratings & Reviews" — ratings given to Testers and/or by Customers.
@@ -126,8 +126,29 @@ ratingsRouter.post('/', validate({ body: createRatingSchema }), async (req, res)
   if (input.subjectUserId === req.user!.id) {
     throw new BadRequestError('You cannot rate yourself')
   }
-  if (input.subjectUserId) {
-    await assertWorkedTogether(req.user!, input.subjectUserId, input.projectId)
+  if (input.subjectType === RatingSubjectType.PROJECT) {
+    if (input.subjectUserId) {
+      throw new BadRequestError('A rating of the project names no person')
+    }
+    await assertTookPart(req.user!, input.projectId)
+  } else {
+    /*
+      The subject has to be what the rating says it is. A "tester" rating of
+      a customer, or a "customer" rating of a tester, landed on that person's
+      Ratings page and in /ratings/mine's average, while the profile average
+      (TESTER ratings only) left it out.
+    */
+    const subject = await prisma.user.findUnique({
+      where: { id: input.subjectUserId! },
+      select: { role: true },
+    })
+    const expected = input.subjectType === RatingSubjectType.TESTER ? Role.TESTER : Role.CUSTOMER
+    if (subject?.role !== expected) {
+      throw new BadRequestError(
+        expected === Role.TESTER ? 'That person is not a tester' : 'That person is not a customer',
+      )
+    }
+    await assertWorkedTogether(req.user!, input.subjectUserId!, input.projectId)
   }
 
   const existing = await prisma.rating.findFirst({

@@ -21,15 +21,19 @@ export interface EmailPolicy {
   action: string
   /**
    * Skip the email when the recipient already has an unread notification of
-   * this same type and link.
+   * this same type and link (`'link'`), or of this type on the same project
+   * (`'project'`).
    *
    * For the bursty kinds — a back-and-forth in a thread, a tester filing six
    * bugs in an hour — the second email tells the recipient nothing the first
    * one did not, and a mailbox full of them is how people learn to filter the
    * sender into a folder. They still get every notification in the app; what
    * throttles is the nudge, and it resumes the moment they read the last one.
+   *
+   * Bug reports throttle per project: every bug has its own link, so a
+   * per-link throttle never fired (owner decision, round 8 question 23).
    */
-  throttle?: boolean
+  throttle?: 'link' | 'project'
   /**
    * Sent even to recipients who have turned notification email off.
    *
@@ -43,15 +47,15 @@ export interface EmailPolicy {
 export const EMAIL_POLICY: Partial<Record<NotificationType, EmailPolicy>> = {
   PROJECT_ASSIGNED: { action: 'View the invitation' },
   PROJECT_STATUS_CHANGED: { action: 'Open the project' },
-  BUG_REPORTED: { action: 'Review the bug', throttle: true },
+  BUG_REPORTED: { action: 'Review the bug', throttle: 'project' },
   BUG_STATUS_CHANGED: { action: 'Open the bug' },
-  MESSAGE_RECEIVED: { action: 'Read the message', throttle: true },
+  MESSAGE_RECEIVED: { action: 'Read the message', throttle: 'link' },
   RATING_RECEIVED: { action: 'See your rating' },
   TRANSACTION_UPDATED: { action: 'View the payment', essential: true },
   TESTER_STATUS_CHANGED: { action: 'Open your profile', essential: true },
   ANNOUNCEMENT: { action: 'Read the announcement' },
   SYSTEM: { action: 'Open Crowd4Test' },
-  TRIAGE: { action: 'Open the issue', throttle: true },
+  TRIAGE: { action: 'Open the issue', throttle: 'link' },
 }
 
 /**

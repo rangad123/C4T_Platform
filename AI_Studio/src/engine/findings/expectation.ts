@@ -106,7 +106,9 @@ function judgeAddress(spec: TestSpec, expected: unknown, text: string): PageChec
     if (!want || !norm(want)) return undefined;
     const opened = spec.steps.flatMap((s) => (s.action === "navigate" ? [decoded(s.url)] : []));
     if (opened.some((u) => u.replace(ORIGIN, "") === want || u.includes(`=${want}`))) return undefined;
-    return norm(text).includes(norm(want)) ? undefined : { unstated: true };
+    // A pattern's wildcards stand for the parts the text names as they are ("/orders/*/edit" for "/orders/42/edit"): each fixed part is named.
+    const said = norm(text);
+    return want.split("*").map(norm).filter(Boolean).every((part) => said.includes(part)) ? undefined : { unstated: true };
 }
 
 /**
@@ -134,6 +136,8 @@ export function writtenExpectation(spec: TestSpec, failedStep: number | undefine
 
 /** Answer fields that hold an amount of money; a count, a stock or an id that happens to equal an amount is not one. */
 const AMOUNT_KEY = /total|subtotal|amount|sum|price|cost|due|balance|fee|tax|discount|shipping/i;
+/** Keys that name a count or an id though they hold an amount word: totalCount, totalItems, totalPages, priceListId, summary_id. */
+const COUNT_KEY = (key: string) => /(?<!dis)count|items|pages|qty|quantity/i.test(key) || /(?:^|_)ids?$|[a-z\d]Ids?$|ID$/.test(key);
 
 /**
  * Whether the API answers a test captured while it was written hold the amount its failing check expects (in units or in cents):
@@ -150,7 +154,7 @@ export function apiOnAmount(steps: readonly Step[], source: string | undefined, 
     const walk = (v: unknown, read: boolean, key = "", depth = 0): void => {
         if (depth > 20) return;
         if (typeof v === "number" && Number.isFinite(v)) {
-            if (AMOUNT_KEY.test(key)) numbers.add(Math.abs(v));
+            if (AMOUNT_KEY.test(key) && !COUNT_KEY(key)) numbers.add(Math.abs(v));
         } else if (Array.isArray(v)) {
             if (!read) for (const x of v) walk(x, read, key, depth + 1);
         } else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, read, k, depth + 1);
@@ -258,7 +262,7 @@ export function ownCheckFault(spec: TestSpec, attempts: OwnFaultAttempts, o: { v
     if (never) return never;
     if (check?.action === "assert" && (check.check === "ariaSnapshot" || check.check === "urlPattern") && /\{\{[^}]*\}\}/.test(String(check.expected ?? "")))
         return `The check expects “${String(check.expected).match(/\{\{[^}]*\}\}/)![0]}” as written: a ${check.check === "ariaSnapshot" ? "structure snapshot" : "URL pattern"} does not fill placeholders, so no page can match it. The test needs the value itself or a pattern.`;
-    const other = check?.action === "assert" ? foundByOtherText(check) : undefined;
+    const other = check?.action === "assert" ? foundByOtherText(check, failed.flatMap((a) => receivedText(a.error))) : undefined;
     if (other) return other;
     const opened = new Set(spec.steps.flatMap((s) => (s.action === "navigate" ? [decoded(s.url).replace(ORIGIN, "").split(/[?#]/)[0]!] : [])));
     // A check that expects a refusal, on a page that answered a refusal itself: access was refused, only the page's words differ.
@@ -296,11 +300,11 @@ export function authoredCheckFault(spec: TestSpec, captured: { source: string; o
     if (captured.observed.includes(ROLE_MISSING)) return `The test needs fixing, not your application: its check could not run. ${ROLE_MISSING}`;
     // The fresh replays' pages (independence.ts), when they stopped at the captured check: the page-status rule reads them.
     const atCheck = replays?.filter((r) => r.outcome === "failed" && r.failedStep === at + 1);
-    const own = ownCheckFault(spec, atCheck?.length ? atCheck : [{ outcome: "failed", failedStep: at + 1, requests: [] }]);
+    const own = ownCheckFault(spec, atCheck?.length ? atCheck : [{ outcome: "failed", failedStep: at + 1, error: captured.observed, requests: [] }]);
     if (own || check.action !== "assert" || (check.check !== "text" && check.check !== "exactText")) return own;
     const l = check.locator as { by?: string; role?: string; value?: string } | undefined;
     const found = l?.by === "text" || (l?.by === "role" && NAMED_BY_TEXT.has(l.role ?? "")) ? (l.value ?? "") : "";
-    const received = captured.observed.match(/Received(?: string)?:\s*"([^"]*)"/)?.[1];
+    const received = receivedText(captured.observed)[0];
     const want = norm(String(check.expected ?? ""));
     // A whole text written with a space where the element's text has none: the parts are separate cells or items, whose text joins
     // without one (re-check shop-3 WEB-013: “Headphones $59.99 Quantity 2 …”, received “Headphones$59.99Quantity …”).
@@ -338,6 +342,11 @@ function echoedInJson(spec: TestSpec, failed: OwnFaultAttempts): string | undefi
 }
 
 const REFUSAL = /\b40[13]\b|not allowed|forbidden|denied|refused|unauthori[sz]ed/i;
+/** The text a failed text check's element showed (Playwright's `Received string: "…"`); none when the failure does not quote one. */
+const receivedText = (error: string | undefined): string[] => {
+    const m = /Received(?: string)?:\s*"([^"]*)"/.exec(error ?? "");
+    return m ? [m[1]!] : [];
+};
 /** Roles whose accessible name is their own text, so a name is text the element shows. */
 const NAMED_BY_TEXT = new Set(["heading", "link", "button"]);
 
@@ -348,13 +357,16 @@ const NAMED_BY_TEXT = new Set(["heading", "link", "button"]);
  *    "<b>Bold</b> qa1r4o");
  *  - a contains check on an element found by its exact text (or exact name) that does not hold the expected text (re-check shop-3 WEB-051:
  *    the exact text "Free" must contain "$0.00"; shop-4 WEB-036: the link named exactly "Cart" must contain "2").
+ * Not for a name when the element showed a text without it (`received`): its name comes from elsewhere (aria-label="Cart" on a link that
+ * shows the count "3"), so the element can be both, and its text is the application's answer.
  */
-function foundByOtherText(check: Extract<Step, { action: "assert" }>): string | undefined {
+function foundByOtherText(check: Extract<Step, { action: "assert" }>, received: readonly string[] = []): string | undefined {
     const l = check.locator as { by?: string; role?: string; value?: string; exact?: boolean } | undefined;
     const by = l?.by === "text" ? "text" : l?.by === "role" && NAMED_BY_TEXT.has(l.role ?? "") ? "name" : undefined;
     const found = by ? (l!.value ?? "") : "";
     const want = norm(String(check.expected ?? ""));
     if (!found || !norm(found) || !want) return undefined;
+    if (by === "name" && received.some((r) => !norm(r).includes(norm(found)))) return undefined;
     if (check.check === "exactText" && !want.includes(norm(found)))
         return `The check finds the element by its ${by} “${found.slice(0, 80)}” and then expects its whole text to be “${String(check.expected).slice(0, 80)}”: no element can be both, so no page can pass it.`;
     if (check.check === "text" && l!.exact && !norm(found).includes(want))
@@ -364,8 +376,9 @@ function foundByOtherText(check: Extract<Step, { action: "assert" }>): string | 
 
 /** The actions a test title can be about, each with the words a step that does it carries. */
 const ACTIONS: ReadonlyArray<{ word: string; title: RegExp; does: RegExp; method?: string }> = [
-    { word: "delete", title: /\bdelet(?:e|es|ed|ing)\b/i, does: /\bdelet/i, method: "DELETE" },
-    { word: "remove", title: /\bremov(?:e|es|ed|ing)\b/i, does: /\bremov/i, method: "DELETE" },
+    // A trash control ("Move to trash", a .btn-trash icon) deletes or removes too.
+    { word: "delete", title: /\bdelet(?:e|es|ed|ing)\b/i, does: /\bdelet|\btrash/i, method: "DELETE" },
+    { word: "remove", title: /\bremov(?:e|es|ed|ing)\b/i, does: /\bremov|\btrash/i, method: "DELETE" },
     { word: "archive", title: /\barchiv(?:e|es|ed|ing)\b/i, does: /\barchiv/i },
 ];
 

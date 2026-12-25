@@ -45,12 +45,13 @@ usersRouter.patch('/me', validate({ body: updateOwnProfileSchema }), async (req,
  *
  * The id is the caller's own, taken from the session and never from the
  * request, so this route cannot be pointed at anybody else. Deleting other
- * people remains `DELETE /users/:id`, behind `user.write`.
+ * people remains `DELETE /users/:id`, behind `user.write` (and
+ * `subadmin.manage` for a Sub-Admin).
  *
  * Declared before `/:id` so "me" is never parsed as an id.
  */
 usersRouter.delete('/me', async (req, res) => {
-  const result = await service.deleteUser(req.user!.id)
+  const result = await service.deleteUser(req.user!, req.user!.id)
   await recordAudit({
     req,
     action: 'user.self_deleted',
@@ -152,7 +153,7 @@ usersRouter.post(
   validate({ params: userIdParam, body: changeUserStatusSchema }),
   async (req, res) => {
     await service.assertMayManage(req.user!, param(req, 'id'))
-    const user = await service.changeStatus(param(req, 'id'), req.body.status)
+    const user = await service.changeStatus(req.user!, param(req, 'id'), req.body.status)
     await recordAudit({
       req,
       action: 'user.status_changed',
@@ -170,7 +171,7 @@ usersRouter.delete(
   validate({ params: userIdParam }),
   async (req, res) => {
     await service.assertMayManage(req.user!, param(req, 'id'))
-    const result = await service.deleteUser(param(req, 'id'))
+    const result = await service.deleteUser(req.user!, param(req, 'id'))
     await recordAudit({
       req,
       action: 'user.deleted',

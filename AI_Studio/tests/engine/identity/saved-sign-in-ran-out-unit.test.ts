@@ -94,6 +94,8 @@ describe("signing in again between tests", () => {
         // The renewed sign-in replaces the run's copy in one step (other workers read it meanwhile), never written in place.
         expect(setup).not.toContain("storageState({ path: file");
         expect(setup).toMatch(/storageState\(\{ path: tmp\b[\s\S]*renameSync\(tmp, file\)/);
+        // The renewing browser keeps to the run's proxy (a runner's address guard), as the tests' own browsers do.
+        expect(setup).toMatch(/browser\.newContext\(\{[^)]*\.\.\.\(use\.proxy \? \{ proxy: use\.proxy \} : \{\}\)/);
         const dir = fs.mkdtempSync(path.join(tmp, "run-"));
         fs.writeFileSync(path.join(dir, "playwright.config.ts"), 'export default {\n    testDir: ".",\n};\n');
         const state = JSON.stringify({ cookies: [], origins: [], checkUrl: "https://app.example/account" });

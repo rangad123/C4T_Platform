@@ -149,7 +149,7 @@ Four limits; whichever comes first ends the run.
 |---|---|---|---|
 | Agent watchdog: the task's limit + 90 s | the agent kills the process tree and posts `ok: false` | "The run took longer than its time limit and was stopped." (`task-runner.ts`) | Built |
 | Executor deadline: the run's `timeoutMs` + 5 min, or 4 h without one | the task is cancelled and failed; the job fails | "The runner agent did not finish in time." (`agent-services.ts`) | Built |
-| Job limit: `JOB_MAX_MINUTES` | the job is stopped and failed; time spent waiting for a busy runner to take the job's first task does not count (`jobDeadline`, `runnerWaitMs`); a job handed over at a graceful restart counts from when it first started, not from the new attempt | "This job was stopped because it ran longer than N minutes, the limit on this server (JOB_MAX_MINUTES)." (`job-runner.ts`, `runJobAs`) | Built |
+| Job limit: `JOB_MAX_MINUTES` | the job is stopped and failed; time when the job only waits for a busy runner (some task of it queued, none running: the first task or a later chunk or batch) does not count (`jobDeadline`, `runnerWaitMs`); a job handed over at a graceful restart counts from when it first started, not from the new attempt | "This job was stopped because it ran longer than N minutes, the limit on this server (JOB_MAX_MINUTES)." (`job-runner.ts`, `runJobAs`) | Built |
 | Queue limit: 30 min without a taker | the task fails | see "Runner busy" | Built |
 
 *Built:* when a server deadline passes, the heartbeat answer tells a protocol-2 agent `timeout` (stop now), and the task's phase becomes `timed_out`.

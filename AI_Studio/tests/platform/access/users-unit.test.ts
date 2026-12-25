@@ -216,3 +216,29 @@ describe("the route-to-role table covers every registered route", () => {
         expect(ownerReads).toEqual(["/api/activity", "/api/admin/ai-keys", "/api/projects/:id/backup", "/api/projects/:id/members", "/api/projects/:id/members/candidates", "/api/sso-settings", "/api/users"]);
     });
 });
+
+describe("a password set from a reset link (r8-8)", () => {
+    let platform: Platform;
+    afterAll(() => platform?.db.close());
+
+    it("also stops the person's personal API tokens, as it ends their sessions", async () => {
+        platform = bootstrap(loadConfig({ DATA_DIR: tmp(), SCHEDULER_ENABLED: "false", API_KEY: "unit-key-0123456789" }));
+        const app = await buildServer(platform);
+        await app.ready();
+        try {
+            const users = new UserStore(platform.db);
+            const dan = users.create({ email: "dan@example.com", name: "Dan", role: "editor" });
+            users.setPassword(dan.id, await hashPassword("dan's first long password"));
+            const leaked = users.createToken(dan.id, { name: "CI", role: "viewer" }).token;
+            const asToken = () => app.inject({ method: "GET", url: "/api/projects", headers: { authorization: `Bearer ${leaked}` } });
+            expect((await asToken()).statusCode).toBe(200);
+            const link = users.createInvite(dan.id, "reset").token;
+            const accepted = await app.inject({ method: "POST", url: "/api/auth/invite/accept", payload: { token: link, password: "dan's second long password" } });
+            expect(accepted.statusCode).toBe(200);
+            expect((await asToken()).statusCode).toBe(401);
+            expect(users.tokens(dan.id)).toEqual([]);
+        } finally {
+            await app.close();
+        }
+    }, 60_000);
+});

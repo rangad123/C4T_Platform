@@ -18,6 +18,7 @@ import { DRIFT_HELPER_SOURCE } from "../../../src/engine/contracts/drift.js";
 import { EVIDENCE_HELPER_SOURCE } from "../../../src/engine/evidence/capture.js";
 import { HEALTH_HELPER_SOURCE } from "../../../src/engine/health/checks.js";
 import { ACCESS_API_HELPER_SOURCE, ACCESS_HELPER_SOURCE } from "../../../src/engine/identity/access.js";
+import { IDENTITY_WRITES_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE_BEFORE_R9 } from "../../../src/engine/identity/identity-writes.js";
 import { TOTP_HELPER_SOURCE } from "../../../src/engine/identity/totp.js";
 import { INPUT_HELPER_SOURCE } from "../../../src/engine/inputs/checks.js";
 import { PERF_HELPER_SOURCE } from "../../../src/engine/performance/checks.js";
@@ -74,6 +75,13 @@ describe("guard: generated tests that import Node.js modules pass as they are (r
         const script = renderWithAdapter(TestSpecSchema.parse({ testId: "T-001", title, ...parts }), fw, { baseUrl: "http://127.0.0.1:1" });
         expect(script.content).toMatch(imports);
         expect(checkScript(script.content).diagnostics.filter((d) => d.severity === "error").map((d) => `${d.line}:${d.column} ${d.message}`)).toEqual([]);
+    });
+    it("a write as another account taken over before round 9 (its browser opened without the run's proxy) still passes (r9-22)", () => {
+        const script = renderWithAdapter(TestSpecSchema.parse({ testId: "T-001", title: "write", kind: "web", steps: steps([{ action: "assert", check: "accessDenied", expected: identityWrite }]) }), "playwright", { baseUrl: "http://127.0.0.1:1" });
+        const before = script.content.replace(IDENTITY_WRITES_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE_BEFORE_R9);
+        expect(before).not.toBe(script.content);
+        expect(before).toContain("const ctx = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 }, ...accessSaved(who) });");
+        for (const content of [script.content, before]) expect(checkScript(content).diagnostics.filter((d) => d.severity === "error").map((d) => `${d.line}:${d.column} ${d.message}`)).toEqual([]);
     });
     // Review engine-b2 item 1: a pasted trusted import line must not unlock raw fs / tls; what it brings in is only for the platform's own helpers.
     it.each([

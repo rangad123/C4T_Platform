@@ -1,5 +1,5 @@
 import { ChevronDown, History, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton } from "../../components/ui";
 import { BadgeKey, FieldHelp } from "../../components/Tooltip";
@@ -70,8 +70,11 @@ export function ActivityPage({ id }: { id: string }) {
 
     const url = (before?: number) => `${SEC}/projects/${id}/activity?${new URLSearchParams({ limit: String(PAGE), ...(application ? { applicationId: application } : {}), ...(before ? { before: String(before) } : {}) })}`;
 
+    // Which list is on screen: older events asked for under another application are not added to this one.
+    const shownList = useRef(0);
     useEffect(() => {
         let gone = false;
+        shownList.current++;
         setEvents(undefined);
         setError(undefined);
         setMoreError("");
@@ -92,15 +95,17 @@ export function ActivityPage({ id }: { id: string }) {
     async function older() {
         const last = events?.at(-1);
         if (!last) return;
+        const list0 = shownList.current;
         setLoadingMore(true);
         setMoreError("");
         try {
             const a = await api<{ events?: ActivityEvent[] }>(url(last.id));
+            if (list0 !== shownList.current) return;
             const list = Array.isArray(a?.events) ? a.events : [];
             setEvents((prev) => [...(prev ?? []), ...list.filter((x) => !(prev ?? []).some((p) => p.id === x.id))]);
             setMore(list.length >= PAGE);
         } catch (e) {
-            setMoreError(describeApiError(e));
+            if (list0 === shownList.current) setMoreError(describeApiError(e));
         } finally {
             setLoadingMore(false);
         }

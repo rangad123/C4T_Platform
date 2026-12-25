@@ -9,6 +9,7 @@ import * as controller from './organisations.controller.js'
 import {
   listOrganisationsQuery,
   createOrganisationSchema,
+  createOwnOrganisationSchema,
   updateOrganisationSchema,
   updateOwnOrganisationSchema,
   addMemberSchema,
@@ -28,6 +29,12 @@ organisationsRouter.use(authenticate)
 
 /** Organisations the caller belongs to. Must be declared before "/:id". */
 organisationsRouter.get('/mine', controller.listMine)
+organisationsRouter.post(
+  '/mine',
+  requireRole(Role.CUSTOMER),
+  validate({ body: createOwnOrganisationSchema }),
+  controller.createMine,
+)
 
 // ─── Admin-scoped (§2.2 Organisation Management) ─────────────────────────────
 

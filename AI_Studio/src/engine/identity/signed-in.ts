@@ -17,6 +17,8 @@
  */
 import type { Browser, Page } from "playwright";
 import { selectKeyPages, type KeyPage } from "../a11y/specs.js";
+import { guardedContext } from "../discovery/guard-proxy.js";
+import { routePath } from "../discovery/network.js";
 import type { EngineContext } from "../context.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel } from "../understanding/app-model.js";
@@ -190,7 +192,8 @@ export interface SignedInInput {
     reach: Reach[];
 }
 
-const pathOnly = (p: string) => (p.split(/[?#]/)[0] ?? "/") || "/";
+/** The page a path shows (discovery/network.ts routePath): each view of a hash-routed app and each page of a query-routed one is its own. */
+const pathOnly = (p: string) => routePath(p) || "/";
 
 /** What a visitor was answered when opening a page directly. */
 export interface VisitorView {
@@ -216,13 +219,19 @@ export function needsSignIn(path: string, signInPath: string, v: VisitorView, ow
     return DENIED_TEXT.test(v.text);
 }
 
-/** Open pages and read the sign-in form as a visitor (a fresh context: no cookies, nothing stored). GET only. */
+/**
+ * Open pages and read the sign-in form as a visitor (a fresh context: no cookies, nothing stored). GET only. Through the address guard
+ * (BLOCK_PRIVATE_TARGETS), as the exploring browser: a redirect or a page's own request must not reach a private address from here.
+ */
 async function surveyAsVisitor(browser: Browser, origin: string, signInHint: string | undefined, paths: string[], ownForm: ReadonlySet<string>): Promise<{ form?: LoginForm; gated: Set<string> }> {
-    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+    const context = await guardedContext(browser, { ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
     try {
         const page = await context.newPage();
         const open = async (p: string): Promise<number> => {
-            const res = await page.goto(new URL(p, origin).toString(), { waitUntil: "load", timeout: 20_000 }).catch(() => null);
+            let res = await page.goto(new URL(p, origin).toString(), { waitUntil: "load", timeout: 20_000 }).catch(() => null);
+            // Only the hash route changed (/#/basket after /#/search): the browser stays on the document and answers nothing. Loaded again,
+            // the view starts as a visitor's and has a status.
+            if (!res && !page.isClosed()) res = await page.reload({ waitUntil: "load", timeout: 20_000 }).catch(() => null);
             await page.waitForLoadState("networkidle", { timeout: 1_500 }).catch(() => undefined);
             return res ? res.status() : 0;
         };
@@ -230,7 +239,7 @@ async function surveyAsVisitor(browser: Browser, origin: string, signInHint: str
             const status = await open(p);
             if (status === 0 || status >= 400) return undefined;
             const raw = (await page.evaluate(FORM_SCRIPT).catch(() => null)) as RawLoginForm | null;
-            return raw ? loginFormFrom(raw, new URL(page.url()).pathname) : undefined;
+            return raw ? loginFormFrom(raw, pathOnly(page.url())) : undefined;
         };
         let form: LoginForm | undefined;
         for (const p of [...(signInHint ? [signInHint] : []), ...SIGN_IN_PATHS.filter((x) => x !== signInHint)]) {
@@ -254,7 +263,7 @@ async function surveyAsVisitor(browser: Browser, origin: string, signInHint: str
 async function visitorView(page: Page, status: number): Promise<VisitorView> {
     return {
         status,
-        finalPath: new URL(page.url()).pathname,
+        finalPath: pathOnly(page.url()),
         hasPasswordField: (await page.locator(PASSWORD_VISIBLE_CSS).count().catch(() => 0)) > 0,
         text: ((await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "")) ?? "").slice(0, 4_000),
     };

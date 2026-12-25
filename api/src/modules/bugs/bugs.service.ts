@@ -5,6 +5,8 @@ import {
   OrgMemberRole,
   AssignmentStatus,
   TestCaseResult,
+  TesterStatus,
+  Role,
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { NotFoundError, ForbiddenError, BadRequestError, ConflictError } from '../../lib/errors.js'
@@ -27,6 +29,7 @@ import { createNotification, createNotifications } from '../notifications/notifi
 import { refreshTesterAggregates } from '../testers/testers.service.js'
 import { createDownloadUrl } from '../../lib/storage.js'
 import { onBugStatusChanged } from '../triage/lifecycle/hooks.js'
+import { onTestReportCreated } from '../triage/regression/index.js'
 import { resolveBuildId, isProjectOpenForWork } from '../projects/projects.service.js'
 import { BUG_SORT_FIELDS, type ListBugsQuery } from './bugs.schema.js'
 
@@ -289,9 +292,20 @@ export async function getBug(user: Express.AuthenticatedUser, id: string) {
    */
   const actors = bugActors(relations)
   const reporterOnly = isReporterOnly(relations)
+  const canChangeStatus = can(user, 'bug.change_status', relations)
+
+  /*
+    The original, only when this reader could open it. It was always returned, so a tester saw
+    the reference and title of another tester's report (a link that 404s), and every portal
+    linked to an original that had since been withdrawn. The pages already say both cases in
+    words when this is null.
+  */
+  const original = bug.duplicateOf ? await bugRelations(user, bug.duplicateOf.id) : null
+  const duplicateOf = original && can(user, 'bug.read', original.relations) ? bug.duplicateOf : null
 
   return {
     ...maskReporter(user, bug),
+    duplicateOf,
     attachments,
     capabilities: {
       canEdit: can(user, 'bug.update', relations) && (!reporterOnly || canReporterEdit(bug.status)),
@@ -300,10 +314,10 @@ export async function getBug(user: Express.AuthenticatedUser, id: string) {
       canComment: can(user, 'bug.comment', relations),
       canCommentInternally: seesInternal,
       canAttach: can(user, 'bug.attach', relations),
-      canChangeSeverity: actors.includes('platform'),
-      availableTransitions: can(user, 'bug.change_status', relations)
-        ? allowedTransitions(bug.status, actors)
-        : [],
+      // Severity is written through the status move, so it needs that permission too: a
+      // sub-admin with only bug.read was offered "Edit" and then refused.
+      canChangeSeverity: canChangeStatus && actors.includes('platform'),
+      availableTransitions: canChangeStatus ? allowedTransitions(bug.status, actors) : [],
     },
   }
 }
@@ -425,6 +439,17 @@ export async function createBug(
     throw new ForbiddenError('You are not assigned to that build')
   }
 
+  // The roster row outlives the profile it was given to: a tester an admin
+  // sent back to PENDING still holds it. Only an ACTIVE profile files bugs
+  // (owner decision, round 9 question 18), as only one may accept work.
+  const profile = await prisma.testerProfile.findUnique({
+    where: { userId: user.id },
+    select: { status: true },
+  })
+  if (profile?.status !== TesterStatus.ACTIVE) {
+    throw new ForbiddenError('Your tester profile is not active, so you cannot report bugs.')
+  }
+
   if (attachmentFileIds.length > 0) {
     const files = await prisma.fileObject.findMany({
       where: { id: { in: attachmentFileIds }, uploadedById: user.id, isComplete: true },
@@ -499,12 +524,24 @@ export async function createBug(
     select: bugSelect,
   })
 
+  if (testCaseId) {
+    // The FAIL execution written above is a test run like any other, so triage hears of it as it
+    // does from POST /test-cases/:id/reports. "Failed — file a bug" is the usual way a retest
+    // fails, and that failure used to reach nobody.
+    const execution = await prisma.testReport.findFirst({
+      where: { linkedBugId: bug.id, testCaseId },
+      select: { id: true },
+    })
+    if (execution) onTestReportCreated(execution.id)
+  }
+
   await refreshTesterAggregates(user.id)
   await notifyProjectSide(projectId, resolved.project.organisationId, {
     type: 'BUG_REPORTED',
     title: `${bug.severity} bug reported on "${bug.project.title}"`,
     body: bug.title,
     link: `/app/bugs/${bug.id}`,
+    projectId,
   })
 
   return maskReporter(user, bug)
@@ -561,11 +598,12 @@ export async function updateBug(
     if (!feature) throw new BadRequestError('That feature does not belong to this build')
   }
 
-  return prisma.bug.update({
+  const updated = await prisma.bug.update({
     where: { id },
     data: input,
     select: bugSelect,
   })
+  return maskReporter(user, updated)
 }
 
 // ─── Status change ───────────────────────────────────────────────────────────
@@ -592,6 +630,9 @@ function statusFields(current: BugStatus, next: BugStatus | undefined) {
     status: next,
     ...(current === BugStatus.NEW ? { triagedAt: new Date() } : {}),
     resolvedAt: RESOLVED_STATUSES.includes(next) ? new Date() : null,
+    // A bug that is no longer a duplicate duplicates nothing: the link used to stay unless the customer
+    // ticked "clear duplicate", and the tester page kept saying "duplicate of" (owner decision).
+    ...(current === BugStatus.DUPLICATE ? { duplicateOfId: null } : {}),
   }
 }
 
@@ -631,15 +672,39 @@ export async function checkStatusChange(
     )
   }
 
+  /*
+    The link belongs to the DUPLICATE status, and only someone who may mark a duplicate may set or
+    re-point it. `{ duplicateOfId: null }` with no status passed every check above, so a reporter
+    could unlink their own bug from its original while it stayed DUPLICATE, and any caller could
+    pin a link on a bug that is not a duplicate at all.
+  */
+  if (input.duplicateOfId !== undefined) {
+    const next = input.status ?? current
+    if (next === BugStatus.DUPLICATE) {
+      if (input.duplicateOfId === null) {
+        throw new BadRequestError('A duplicate must name the bug it duplicates')
+      }
+      if (!actors.includes('platform') && !actors.includes('customer')) {
+        throw new ForbiddenError('You cannot change which bug this one duplicates')
+      }
+    } else if (input.duplicateOfId !== null) {
+      throw new BadRequestError('Only a bug marked as a duplicate can name the bug it duplicates')
+    }
+  }
+
   if (input.duplicateOfId) {
     if (input.duplicateOfId === id) throw new BadRequestError('A bug cannot duplicate itself')
     const target = await prisma.bug.findFirst({
       where: { id: input.duplicateOfId, deletedAt: null },
-      select: { id: true, projectId: true },
+      select: { id: true, projectId: true, duplicateOfId: true },
     })
     if (!target) throw new BadRequestError('The bug it duplicates does not exist')
     if (target.projectId !== bug.projectId) {
       throw new BadRequestError('A duplicate must be on the same project')
+    }
+    // Two bugs marked duplicates of each other leave neither as the original.
+    if (target.duplicateOfId === id) {
+      throw new BadRequestError('That bug is already marked a duplicate of this one')
     }
   }
   return { bug, current, actors }
@@ -668,9 +733,10 @@ export async function changeBugStatus(
     const result = await tx.bug.update({
       where: { id },
       data: {
-        ...statusFields(current, input.status),
         ...(input.severity ? { severity: input.severity } : {}),
         ...(input.duplicateOfId !== undefined ? { duplicateOfId: input.duplicateOfId } : {}),
+        // Last, so a move out of DUPLICATE clears the link whatever else was sent.
+        ...statusFields(current, input.status),
       },
       select: bugSelect,
     })
@@ -704,7 +770,8 @@ export async function changeBugStatus(
     onBugStatusChanged(id, current, input.status, user.id)
   }
 
-  return updated
+  // A customer moves bugs too, and the reporter's address is not theirs to read (see `maskReporter`).
+  return maskReporter(user, updated)
 }
 
 /** Who hears about a status move. Shared by `changeBugStatus` and triage propagation. */
@@ -782,8 +849,8 @@ export async function moveBugStatusInTx(
   await tx.bug.update({
     where: { id: move.bugId },
     data: {
-      ...statusFields(move.from, move.to),
       ...(move.duplicateOfId !== undefined ? { duplicateOfId: move.duplicateOfId } : {}),
+      ...statusFields(move.from, move.to),
     },
   })
   const history = await tx.bugStatusHistory.create({
@@ -832,7 +899,8 @@ export async function bulkChangeBugStatus(
   // hammering the transition matrix and aggregate refresh in parallel is a
   // recipe for surprising lock contention. 200 rows serialised is still
   // sub-second on a real Postgres.
-  for (const id of input.ids) {
+  // Once per bug: a row sent twice was counted as moved twice.
+  for (const id of new Set(input.ids)) {
     try {
       const resolved = await bugRelations(user, id)
       if (!resolved) {
@@ -851,6 +919,13 @@ export async function bulkChangeBugStatus(
 
       if (input.severity !== undefined && !actors.includes('platform')) {
         skipped.push({ id, reason: 'Only platform staff can change severity' })
+        continue
+      }
+
+      // Nothing to do is a skip, as the bug list tells the reader: ten selected with four already
+      // CONFIRMED used to report "10 moved".
+      if (input.status === current && !input.severity) {
+        skipped.push({ id, reason: `Already ${current}` })
         continue
       }
 
@@ -972,26 +1047,53 @@ export async function addComment(
     },
   })
 
-  if (!input.isInternal) {
-    const detail = await prisma.bug.findUnique({
-      where: { id: bugId },
-      select: { reference: true },
-    })
+  const detail = await prisma.bug.findUnique({
+    where: { id: bugId },
+    select: { reference: true },
+  })
+  const notice = {
+    type: 'MESSAGE_RECEIVED' as const,
+    title: opts.title ?? `New comment on ${detail?.reference ?? 'a bug'}`,
+    link: `/app/bugs/${bugId}`,
+  }
 
+  if (input.isInternal) {
+    // Internal notes tell the project's managers, the one side besides the platform that can
+    // read them (owner decision, round 9 question 41). Only a manager who is still staff, as
+    // `project:manager` in relations.ts: never the reporter, the customer or a tester.
+    const managers = await prisma.managerAssignment.findMany({
+      where: {
+        projectId: bug.projectId,
+        managerId: { not: user.id },
+        manager: { deletedAt: null, role: { in: [Role.ADMIN, Role.SUB_ADMIN] } },
+      },
+      select: { managerId: true },
+    })
+    await createNotifications(
+      managers.map((m) => m.managerId),
+      notice,
+    )
+  } else {
     const recipients = new Set<string>()
     if (bug.reportedById !== user.id) recipients.add(bug.reportedById)
 
-    const owners = await prisma.organisationMember.findMany({
-      where: { organisationId: bug.organisationId, orgRole: OrgMemberRole.OWNER },
-      select: { userId: true },
-    })
-    for (const owner of owners) if (owner.userId !== user.id) recipients.add(owner.userId)
+    // The customer's owners and the project's managers, as for a new bug (owner decision,
+    // round 8 question 24).
+    const [owners, managers] = await Promise.all([
+      prisma.organisationMember.findMany({
+        where: { organisationId: bug.organisationId, orgRole: OrgMemberRole.OWNER },
+        select: { userId: true },
+      }),
+      prisma.managerAssignment.findMany({
+        where: { projectId: bug.projectId },
+        select: { managerId: true },
+      }),
+    ])
+    for (const id of [...owners.map((o) => o.userId), ...managers.map((m) => m.managerId)]) {
+      if (id !== user.id) recipients.add(id)
+    }
 
-    await createNotifications([...recipients], {
-      type: 'MESSAGE_RECEIVED',
-      title: opts.title ?? `New comment on ${detail?.reference ?? 'a bug'}`,
-      link: `/app/bugs/${bugId}`,
-    })
+    await createNotifications([...recipients], notice)
   }
 
   return comment

@@ -329,6 +329,11 @@ export function agentSettingKeys(id: AgentId, platforms?: readonly ProjectPlatfo
  * unless it can explore a phone app on these platforms. The UX agent keeps it for its screen review (ruleBasedRun with the review on).
  */
 const usesAiModel = (a: TestingAgent, platforms: readonly ProjectPlatform[]) => !ruleBasedRun(a.id, true) || a.platforms.some((p) => p !== "web" && platforms.includes(p));
+/** Whether any of these agents needs an AI key on these platforms (the project's setup check asks for one only then); an unknown id does. */
+export const agentsNeedAi = (ids: readonly string[], platforms: readonly ProjectPlatform[]): boolean => ids.some((id) => {
+    const a = agentById(id);
+    return !a || usesAiModel(a, platforms);
+});
 export const noSuchAgentSetting = (a: TestingAgent, key: string) => `The ${a.name} has no setting "${key.slice(0, 40)}".`;
 
 /** A PUT body checked for this agent (400 in words for anything else). */

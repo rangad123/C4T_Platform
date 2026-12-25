@@ -18,7 +18,7 @@ import type * as TS from "typescript";
 import { CLEANUP_LOG_SOURCE } from "../cleanup/helper.js";
 import { LOAD_HELPER_SOURCE } from "../performance/load.js";
 import { GENERATED_NODE_IMPORTS } from "../generators/node-imports.js";
-import { IDENTITY_WRITES_HELPER_SOURCE } from "../identity/identity-writes.js";
+import { IDENTITY_WRITES_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE_BEFORE_R9 } from "../identity/identity-writes.js";
 import { SECURITY_HELPER_SOURCE } from "../security/checks.js";
 import { UPLOAD_HELPER_SOURCE } from "../web/pages.js";
 import { RUN_ADDRESS_MODULE } from "../spec/run-address.js";
@@ -121,7 +121,7 @@ let trustedStatements: Set<string> | undefined;
 let platformOnly: Map<string, string[]> | undefined;
 function trusted(ts: typeof TS): Set<string> {
     if (!trustedStatements) {
-        const text = [LOAD_HELPER_SOURCE, GENERATED_NODE_IMPORTS, CLEANUP_LOG_SOURCE, UPLOAD_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE, SECURITY_HELPER_SOURCE].join("\n");
+        const text = [LOAD_HELPER_SOURCE, GENERATED_NODE_IMPORTS, CLEANUP_LOG_SOURCE, UPLOAD_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE, IDENTITY_WRITES_HELPER_SOURCE_BEFORE_R9, SECURITY_HELPER_SOURCE].join("\n");
         const src = ts.createSourceFile("platform.ts", text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
         trustedStatements = new Set(src.statements.map((st) => norm(st, src)));
         platformOnly = new Map();

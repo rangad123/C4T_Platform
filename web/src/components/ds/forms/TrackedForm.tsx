@@ -1,10 +1,17 @@
 'use client'
 
 import type { CSSProperties, FormEvent, FormEventHandler, ReactNode } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useActionState, useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../core/Icon'
+import { restoreSubmitted } from './restore-input'
 import { UnsavedChangesWarning } from './UnsavedChangesWarning'
-import { describeInvalid, validatableControls, type FormControl } from './validation-message'
+import {
+  checkRequiredChoices,
+  choiceGroupName,
+  describeInvalid,
+  validatableControls,
+  type FormControl,
+} from './validation-message'
 
 /**
  * Props for the tracked form wrapper.
@@ -23,9 +30,21 @@ export interface TrackedFormProps {
   /**
    * The form's action. Either a Server Action (the common case in this
    * codebase) or a plain string URL. Passed through to the underlying
-   * `<form>` unchanged.
+   * `<form>` unchanged, unless `keepInputOnRefusal` is set.
    */
-  action: ((formData: FormData) => void | Promise<void>) | string
+  action: ((formData: FormData) => void | Promise<string | void>) | string
+  /**
+   * For an action that answers a refusal by RETURNING the sentence to show
+   * (and redirects on success). The form then shows that sentence at its top
+   * and keeps everything the reader entered, instead of being reset to empty
+   * the way React resets a form after every action. Without this a returned
+   * string is ignored.
+   *
+   * The cost: before hydration the form cannot be submitted, because the
+   * action is wrapped in client code. Use it on long forms where retyping is
+   * the bigger loss.
+   */
+  keepInputOnRefusal?: boolean
   children: ReactNode
   /** Optional inline style passthrough. */
   style?: CSSProperties
@@ -41,6 +60,12 @@ export interface TrackedFormProps {
    * decline without forking the component.
    */
   nativeValidation?: boolean
+}
+
+/** A refusal the action returned, with what was submitted so it can be put back. */
+interface Refusal {
+  message: string
+  data: FormData
 }
 
 interface Problem {
@@ -91,9 +116,11 @@ export function TrackedForm({
   id,
   className,
   nativeValidation = false,
+  keepInputOnRefusal = false,
 }: TrackedFormProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const summaryRef = useRef<HTMLDivElement>(null)
+  const refusalRef = useRef<HTMLParagraphElement>(null)
   const pendingFocus = useRef(false)
   const [problems, setProblems] = useState<Problem[]>([])
   /** Errors appear only after a first attempt — never while the form is still being filled in. */
@@ -110,11 +137,39 @@ export function TrackedForm({
     }
   }, [nativeValidation])
 
+  /*
+   * A new object per refusal, so two identical refusals in a row still run
+   * the restore below: React resets the form after each one.
+   */
+  const [refusal, refusableAction] = useActionState(
+    async (_previous: Refusal | null, data: FormData): Promise<Refusal | null> => {
+      if (typeof action !== 'function') return null
+      const message = await action(data)
+      return message ? { message, data } : null
+    },
+    null,
+  )
+
+  // React has reset the form by the time this runs; put the input back.
+  useEffect(() => {
+    const form = formRef.current
+    if (!refusal || !form) return
+    restoreSubmitted(
+      Array.from(form.querySelectorAll<FormControl>('input, select, textarea')),
+      refusal.data,
+    )
+    // Re-arm the leave warning, which a submit disarms: the work is still unsaved.
+    form.dispatchEvent(new Event('input'))
+    refusalRef.current?.focus()
+    refusalRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [refusal])
+
   const collect = useCallback((form: HTMLFormElement): Problem[] => {
+    checkRequiredChoices(form)
     const invalid = validatableControls(form).filter((control) => !control.checkValidity())
 
     /**
-     * One problem per required radio group, not one per option.
+     * One problem per required radio or tick-box group, not one per option.
      *
      * The HTML spec makes EVERY radio in a group `valueMissing` when none is
      * checked — a group is one question, so "pick one" answered with nothing
@@ -124,11 +179,12 @@ export function TrackedForm({
      * radio it keeps is where the "focus" link should land — the top of the
      * group is where the group starts.
      */
-    const seenRadioGroups = new Set<string>()
+    const seenGroups = new Set<string>()
     const deduped = invalid.filter((control) => {
-      if (!(control instanceof HTMLInputElement) || control.type !== 'radio') return true
-      if (seenRadioGroups.has(control.name)) return false
-      seenRadioGroups.add(control.name)
+      const group = choiceGroupName(control)
+      if (group === null) return true
+      if (seenGroups.has(group)) return false
+      seenGroups.add(group)
       return true
     })
 
@@ -145,19 +201,11 @@ export function TrackedForm({
     // A radio group is one problem (see `collect`), but every radio in it
     // should still read as invalid — a screen reader on the SECOND option of
     // an unanswered group should not be told it is fine.
-    const badRadioNames = new Set(
-      found
-        .map((problem) => problem.control)
-        .filter((c): c is HTMLInputElement => c instanceof HTMLInputElement && c.type === 'radio')
-        .map((c) => c.name),
-    )
+    const badGroups = new Set(found.map((problem) => choiceGroupName(problem.control)))
+    badGroups.delete(null)
     for (const control of validatableControls(form)) {
-      const isRadioInBadGroup =
-        control instanceof HTMLInputElement &&
-        control.type === 'radio' &&
-        badRadioNames.has(control.name)
-      if (badControls.has(control) || isRadioInBadGroup)
-        control.setAttribute('aria-invalid', 'true')
+      const isInBadGroup = badGroups.has(choiceGroupName(control))
+      if (badControls.has(control) || isInBadGroup) control.setAttribute('aria-invalid', 'true')
       else control.removeAttribute('aria-invalid')
     }
   }, [])
@@ -210,13 +258,39 @@ export function TrackedForm({
   return (
     <form
       ref={formRef}
-      action={action}
+      action={
+        keepInputOnRefusal && typeof action === 'function'
+          ? refusableAction
+          : // Without keepInputOnRefusal a returned sentence is ignored, as the prop says.
+            (action as string | ((formData: FormData) => void | Promise<void>))
+      }
       style={style}
       onSubmit={handleSubmit}
       onChange={handleChange}
       id={id}
       className={className}
     >
+      {refusal ? (
+        <p
+          ref={refusalRef}
+          role="alert"
+          tabIndex={-1}
+          style={{
+            margin: 0,
+            padding: 'var(--space-4) var(--space-5)',
+            borderRadius: 'var(--radius-card)',
+            background: 'var(--status-error-bg)',
+            color: 'var(--status-error-fg)',
+            fontSize: 'var(--type-body-sm-size)',
+          }}
+        >
+          {refusal.message}
+          <span style={{ display: 'block', marginTop: 'var(--space-1)' }}>
+            Nothing you entered has been lost.
+          </span>
+        </p>
+      ) : null}
+
       {problems.length > 0 ? (
         <div
           ref={summaryRef}

@@ -37,7 +37,6 @@ interface DraftPayload {
   recipients: readonly {
     user: {
       id: string
-      email: string
       firstName: string | null
       lastName: string | null
       avatarFileId: string | null

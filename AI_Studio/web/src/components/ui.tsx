@@ -51,6 +51,9 @@ export function Button({ variant = "secondary", size = "md", icon: Icon, loading
     const soft = off && hasTip(tip);
     const btn = (
         <button
+            // A Button sends its form only when it says type="submit": the HTML default would make every Try again, Choose file or
+            // menu inside a form send it too (Create a project was made by "Choose .apk").
+            type="button"
             className={`${cls(variant, size, iconOnly)} ${className ?? ""}`}
             disabled={off && !soft}
             {...rest}
@@ -126,7 +129,7 @@ export function SeverityBadge({ severity, basis, tipFocusable }: { severity: Sev
     );
 }
 
-export function JobBadge({ job, tipFocusable }: { job: Pick<Job, "status" | "error" | "mode"> & { planOnly?: boolean; targets?: Job["targets"]; caseAgent?: boolean }; tipFocusable?: boolean }) {
+export function JobBadge({ job, tipFocusable }: { job: Pick<Job, "status" | "error" | "mode"> & { planOnly?: boolean; targets?: Job["targets"]; caseAgent?: boolean; agentId?: string }; tipFocusable?: boolean }) {
     const j = jobLabel(job);
     return (
         <Badge tone={j.tone} icon={j.tone === "info" ? LoaderCircle : toneIcon(j.tone)} tip={jobHelp(job)} tipFocusable={tipFocusable}>
@@ -414,7 +417,7 @@ export function MenuItem({ icon: Icon, children, onClick, href, hint, disabled, 
                     {inner}
                 </a>
             ) : (
-                <button className={cls} role="menuitem" onClick={onClick} disabled={disabled} aria-labelledby={description ? nameId : undefined} aria-describedby={description ? descId : undefined}>
+                <button type="button" className={cls} role="menuitem" onClick={onClick} disabled={disabled} aria-labelledby={description ? nameId : undefined} aria-describedby={description ? descId : undefined}>
                     {inner}
                 </button>
             )}

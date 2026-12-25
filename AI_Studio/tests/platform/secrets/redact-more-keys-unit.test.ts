@@ -28,6 +28,10 @@ describe("more self-describing secrets", () => {
         gone("-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB", "AAAA");
     });
 
+    it("hides a password in an address with no user name (redis://:password@host)", () => {
+        gone("cache at redis://:verysecretpass@cache:6379 refused", "verysecretpass");
+    });
+
     it("leaves ordinary words alike alone", () => {
         expect(redactText("The SG.1 group and the xapp mode")).toBe("The SG.1 group and the xapp mode");
     });

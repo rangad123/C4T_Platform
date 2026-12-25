@@ -32,6 +32,15 @@ function detailPath(id: string): string {
   return `${DETAIL_BASE}/${id}`
 }
 
+/**
+ * The comment form lives on the Comments tab, so a refusal must land there:
+ * without `section` it opened the Report tab, where neither the message nor
+ * the form is shown, and the comment looked lost without a word.
+ */
+function commentFailurePath(id: string, from: string | undefined, reason: string): string {
+  return bugHref(`${detailPath(id)}?section=comments&error=comment:${reason}`, from)
+}
+
 /** `from` is the list the bug page was opened from, kept so its breadcrumb still leads there. */
 function failurePath(id: string, from: string | undefined, panel: string, reason: string): string {
   return bugHref(`${detailPath(id)}?error=${panel}:${reason}`, from)
@@ -132,7 +141,7 @@ export async function addBugComment(formData: FormData): Promise<void> {
   if (!id) redirect(PROJECTS_PATH)
 
   const body = formTrimmed(formData, 'body')
-  if (!body) redirect(failurePath(id, from, 'comment', 'empty'))
+  if (!body) redirect(commentFailurePath(id, from, 'empty'))
 
   let reason: string | null = null
   try {
@@ -140,7 +149,7 @@ export async function addBugComment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, from, 'comment', reason))
+  if (reason) redirect(commentFailurePath(id, from, reason))
 
   revalidatePath(`${DETAIL_BASE}/${id}`)
   revalidatePath(detailPath(id))

@@ -6,6 +6,8 @@ import { authenticate } from '../../middleware/authenticate.js'
 import { hasPermission, requirePermission, requireRole } from '../../middleware/authorize.js'
 import { validate } from '../../middleware/validate.js'
 import { ForbiddenError, NotFoundError } from '../../lib/errors.js'
+import { prisma } from '../../lib/prisma.js'
+import { isScopedSubAdmin, scopedOrganisationFilter } from '../../lib/access/scopes.js'
 import { recordAudit } from '../../lib/audit.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import * as finance from './org-finance.service.js'
@@ -49,6 +51,7 @@ async function assertCanReadWallet(req: Request, orgId: string): Promise<void> {
     if (!hasPermission(user, PERMISSIONS.TRANSACTION_READ)) {
       throw new ForbiddenError('Missing required permission: transaction.read')
     }
+    await assertOrganisationInScope(user, orgId)
     return
   }
   if (user.role === Role.CUSTOMER) {
@@ -57,6 +60,43 @@ async function assertCanReadWallet(req: Request, orgId: string): Promise<void> {
     throw new NotFoundError('Organisation')
   }
   throw new ForbiddenError('Your role does not have access to this resource')
+}
+
+/**
+ * A Sub-Admin held to their assigned projects reaches only the wallets of the
+ * organisations those projects belong to; any other is a 404.
+ */
+async function assertOrganisationInScope(
+  user: Express.AuthenticatedUser,
+  orgId: string,
+): Promise<void> {
+  if (!isScopedSubAdmin(user)) return
+  const found = await prisma.organisation.count({
+    where: { id: orgId, ...scopedOrganisationFilter(user) },
+  })
+  if (found === 0) throw new NotFoundError('Organisation')
+}
+
+/** The same for a build: it must be on a project they manage. */
+async function assertBuildInScope(user: Express.AuthenticatedUser, buildId: string): Promise<void> {
+  if (!isScopedSubAdmin(user)) return
+  const found = await prisma.build.count({
+    where: {
+      id: buildId,
+      deletedAt: null,
+      project: { deletedAt: null, managers: { some: { managerId: user.id } } },
+    },
+  })
+  if (found === 0) throw new NotFoundError('Build')
+}
+
+/** Plans are one list for the whole platform, beyond a scoped Sub-Admin's projects. */
+function refuseScopedPlanWrite(user: Express.AuthenticatedUser): void {
+  if (isScopedSubAdmin(user)) {
+    throw new ForbiddenError(
+      'Pricing plans cover every organisation, and you are limited to your assigned projects',
+    )
+  }
 }
 
 /** A customer sees balances only: the ledger rows name the testers who were paid. */
@@ -91,6 +131,7 @@ orgFinanceRouter.post(
   validate({ params: orgParam, body: topUpSchema }),
   async (req, res) => {
     const orgId = param(req, 'orgId')
+    await assertOrganisationInScope(req.user!, orgId)
     const result = await finance.topUp(req.user!.id, orgId, req.body)
     if (!result.replayed) {
       await recordAudit({
@@ -120,6 +161,7 @@ orgFinanceRouter.post(
   validate({ params: buildParam, body: lockSchema }),
   async (req, res) => {
     const buildId = param(req, 'buildId')
+    await assertBuildInScope(req.user!, buildId)
     const result = await finance.lockForBuild(req.user!.id, buildId, req.body)
     if (!result.replayed) {
       await recordAudit({
@@ -143,6 +185,7 @@ orgFinanceRouter.post(
   validate({ params: buildParam }),
   async (req, res) => {
     const buildId = param(req, 'buildId')
+    await assertBuildInScope(req.user!, buildId)
     const result = await finance.releaseForBuild(req.user!.id, buildId)
     if (!result.replayed) {
       await recordAudit({
@@ -172,6 +215,7 @@ orgFinanceRouter.put(
   validate({ params: buildParam, body: rewardSchema }),
   async (req, res) => {
     const buildId = param(req, 'buildId')
+    await assertBuildInScope(req.user!, buildId)
     const build = await finance.setBuildReward(buildId, req.body)
     await recordAudit({
       req,
@@ -212,6 +256,7 @@ orgFinanceRouter.post(
   requirePermission(PERMISSIONS.TRANSACTION_WRITE),
   validate({ body: planSchema }),
   async (req, res) => {
+    refuseScopedPlanWrite(req.user!)
     const plan = await finance.createPlan(req.body)
     await recordAudit({
       req,
@@ -232,6 +277,7 @@ orgFinanceRouter.patch(
     body: planSchema.partial().extend({ archived: z.boolean().optional() }),
   }),
   async (req, res) => {
+    refuseScopedPlanWrite(req.user!)
     const plan = await finance.updatePlan(param(req, 'planId'), req.body)
     await recordAudit({
       req,
@@ -258,6 +304,7 @@ orgFinanceRouter.post(
   validate({ params: orgParam, body: assignPlanSchema }),
   async (req, res) => {
     const orgId = param(req, 'orgId')
+    await assertOrganisationInScope(req.user!, orgId)
     const active = await finance.assignPlan(orgId, req.body)
     await recordAudit({
       req,

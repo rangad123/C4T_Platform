@@ -43,7 +43,11 @@ export default async function TesterTimesheetsPage({
   const { notice, detail } = await searchParams
 
   const [assignments, entries] = await Promise.all([
-    serverFetchOrNull<readonly Assignment[]>('projects/my-assignments'),
+    // Only the rows time can be logged on, so an older live row is not cut off
+    // by the default page of 20 newest rows.
+    serverFetchOrNull<readonly Assignment[]>('projects/my-assignments', {
+      query: { status: 'ACCEPTED,ACTIVE', limit: 100 },
+    }),
     loadList<TimesheetRow>('timesheets', { page: 1, limit: 100 }),
   ])
   const working = (assignments ?? []).filter(

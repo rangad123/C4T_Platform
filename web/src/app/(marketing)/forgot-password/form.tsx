@@ -52,7 +52,7 @@ export default async function ForgotPasswordForm({
         )}
       </p>
 
-      {params.error === 'network' ? (
+      {params.error === 'network' || params.error === 'too_many' ? (
         <div
           role="alert"
           style={{
@@ -69,7 +69,11 @@ export default async function ForgotPasswordForm({
           }}
         >
           <Icon name="alert-triangle" size={18} style={{ flex: 'none', marginTop: 2 }} />
-          <span>Could not reach the sign-in service. Check your connection and try again.</span>
+          <span>
+            {params.error === 'too_many'
+              ? 'Too many requests from this device. No link was sent. Wait about 15 minutes and try again.'
+              : 'Could not reach the sign-in service. Check your connection and try again.'}
+          </span>
         </div>
       ) : null}
 

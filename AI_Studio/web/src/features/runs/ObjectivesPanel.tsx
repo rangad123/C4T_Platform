@@ -17,6 +17,7 @@ import "./objectives.css";
 /** The run's events about its objectives: read once from the platform, then what is new every few seconds while the run goes. */
 function useObjectiveEvents(jobId: string, active: boolean): EventRow[] {
     const [rows, setRows] = useState<EventRow[]>([]);
+    const [missed, setMissed] = useState(0);
     const last = useRef(0);
     const busy = useRef(false);
     const pull = useCallback(async () => {
@@ -29,11 +30,18 @@ function useObjectiveEvents(jobId: string, active: boolean): EventRow[] {
             const got = all.filter((e) => OBJECTIVE_EVENT_KINDS.has(e.kind)).map((e) => ({ ...e, data: pursuitOf(e) ?? undefined }));
             if (got.length) setRows((prev) => mergeEvents(prev, got));
         } catch {
-            // The next look tries again; the list keeps what it had.
+            // The list keeps what it has and is read again in a moment: a finished run has no next look of its own (no stream, no
+            // polling), so one failed read would leave it empty for good.
+            setMissed((n) => n + 1);
         } finally {
             busy.current = false;
         }
     }, [jobId]);
+    useEffect(() => {
+        if (!missed) return;
+        const t = window.setTimeout(() => void pull(), 5000);
+        return () => clearTimeout(t);
+    }, [missed, pull]);
     useEffect(() => {
         last.current = 0;
         setRows([]);

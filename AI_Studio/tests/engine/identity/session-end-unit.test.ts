@@ -2,12 +2,13 @@
  * Session ends on sign-out: when the check is made (a sign-out and a signed-in target are needed), what it holds (addresses and a
  * control's name, never a cookie), and that the script-side helper is part of the access helper the generated scripts carry.
  */
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ACCESS_HELPER_SOURCE, type Reach } from "../../../src/engine/identity/access.js";
 import { generateSessionEndSpecs } from "../../../src/engine/identity/session-end.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
-import { accessHelper, fakeBrowser, setAccounts } from "../../helpers/identity-fake-browser.js";
+import { accessHelper, fakeBrowser, scriptGuardedContext, setAccounts } from "../../helpers/identity-fake-browser.js";
 
 const cfg = (s: ReturnType<typeof generateSessionEndSpecs>[number]) => JSON.parse(String((s.steps[1] as { expected: string }).expected)) as Record<string, unknown>;
 const anon: Reach = { who: "anonymous", pages: [{ path: "/", heading: "Notes app" }, { path: "/login", heading: "Sign in" }] };
@@ -89,5 +90,19 @@ describe("session end on sign-out", () => {
         expect(ACCESS_HELPER_SOURCE).not.toMatch(/ignoreHTTPSErrors:\s*true/);
         const { content } = renderScript(TestSpecSchema.parse({ ...spec, testId: "ACC-001" }), "playwright", { baseUrl: "http://app.test" });
         expect(content).toContain("const IGNORE_HTTPS_ERRORS = false;");
+    });
+});
+
+describe("the browsers the check opens itself keep to the run's proxy (a runner's address guard)", () => {
+    it("signs in, replays the cookies and tries them after signing out only through the run's proxy", async () => {
+        setAccounts(["ana"]);
+        const proxy = { server: "http://127.0.0.1:9999", bypass: "<-loopback>" };
+        const guarded = new Function("totpCode", "createHmac", "IGNORE_HTTPS_ERRORS", "riskyFs", "guardedContext", `${ACCESS_HELPER_SOURCE}\nreturn { accessAssert };`)(() => "000000", createHmac, false, undefined, scriptGuardedContext(proxy)) as typeof accessHelper;
+        const spec = JSON.stringify({ sessionEnd: true, as: "ana", signOut: { api: "/api/logout" }, api: true, path: "/api/me", sev: "high" });
+        const f = fakeBrowser({ answer: (c) => (c.who === "anonymous" ? { status: 401, body: "{}" } : { status: 200, body: "{}" }) });
+        await guarded.accessAssert(f.page, "http://app.test", spec);
+        // The signed-in browser, the one given only the cookies, and the one that tries them after signing out.
+        expect(f.options.length).toBe(3);
+        for (const o of f.options) expect(o.proxy).toEqual(proxy);
     });
 });

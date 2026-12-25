@@ -24,7 +24,34 @@ interface Row extends SavedRole {
     apiToken: string;
     clearApiToken: boolean;
     key: number;
+    /** The account as read from the server, null for one added here. */
+    loaded: SavedRole | null;
 }
+
+/**
+ * A new name for a row. The server keeps a password or secret left out under the account's *name*, so a renamed account has nothing
+ * saved: renaming admin to admin2 would lose its secrets, and swapping two names would give each the other's. Back to the name it was
+ * read with, it has its saved ones again.
+ */
+export function renameRow(r: Row, name: string): Row {
+    const same = r.loaded !== null && name.trim() === r.loaded.name;
+    return { ...r, name, hasPassword: same && r.loaded!.hasPassword, hasTotp: same && r.loaded!.hasTotp, hasApiToken: same && r.loaded!.hasApiToken, ...(same ? {} : { clearTotp: false, clearApiToken: false }) };
+}
+
+/** The PUT body: what the screen shows as not saved is sent as empty, so the server keeps nothing else under that name. */
+export function accountsBody(rows: Row[]) {
+    return {
+        roles: rows.map((r) => ({
+            name: r.name.trim(),
+            username: r.username.trim(),
+            ...(r.password ? { password: r.password } : {}),
+            ...(r.totpSecret.trim() && !r.clearTotp ? { totpSecret: r.totpSecret.trim() } : r.clearTotp || !r.hasTotp ? { totpSecret: "" } : {}),
+            ...(r.apiToken.trim() && !r.clearApiToken ? { apiToken: r.apiToken.trim() } : r.clearApiToken || !r.hasApiToken ? { apiToken: "" } : {}),
+        })),
+    };
+}
+
+const fromServer = (roles: SavedRole[]): Row[] => roles.map((r, i) => ({ ...r, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: i, loaded: r }));
 
 const MAX_ACCOUNTS = 6;
 const NAME_OK = /^[a-z][a-z0-9_-]{0,23}$/;
@@ -62,7 +89,7 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
 
     useEffect(() => {
         if (!saved.data || loaded) return;
-        setRows(saved.data.roles.map((r, i) => ({ ...r, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: i })));
+        setRows(fromServer(saved.data.roles));
         setSavedNames(saved.data.roles.map((r) => r.name));
         setNext(saved.data.roles.length);
         setLoaded(true);
@@ -80,17 +107,9 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
         try {
             const res = await api<{ roles: SavedRole[] }>(`/projects/${projectId}/roles`, {
                 method: "PUT",
-                body: {
-                    roles: rows.map((r) => ({
-                        name: r.name.trim(),
-                        username: r.username.trim(),
-                        ...(r.password ? { password: r.password } : {}),
-                        ...(r.clearTotp ? { totpSecret: "" } : r.totpSecret.trim() ? { totpSecret: r.totpSecret.trim() } : {}),
-                        ...(r.clearApiToken ? { apiToken: "" } : r.apiToken.trim() ? { apiToken: r.apiToken.trim() } : {}),
-                    })),
-                },
+                body: accountsBody(rows),
             });
-            setRows(res.roles.map((r, i) => ({ ...r, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: i })));
+            setRows(fromServer(res.roles));
             setSavedNames(res.roles.map((r) => r.name));
             setNext(res.roles.length);
             setDone(true);
@@ -119,7 +138,7 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
             {saved.loading ? (
                 <ListSkeleton rows={2} />
             ) : saved.error ? (
-                <Callout tone="danger">We couldn’t load the saved accounts. Close this panel and try again.</Callout>
+                <Callout tone="danger" actions={<Button size="sm" onClick={() => void saved.reload()}>Try again</Button>}>We couldn’t load the saved accounts. {describeApiError(saved.error)}</Callout>
             ) : (
                 <>
                     {rows.length === 0 && (
@@ -135,7 +154,7 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
                                 <div className="grid-2">
                                     <div className="field">
                                         <label htmlFor={`acct-name-${r.key}`}>Name</label>
-                                        <input disabled={ro} id={`acct-name-${r.key}`} className="input" value={r.name} placeholder="admin" autoComplete="off" onChange={(e) => patch(r.key, { name: e.target.value.toLowerCase() })} />
+                                        <input disabled={ro} id={`acct-name-${r.key}`} className="input" value={r.name} placeholder="admin" autoComplete="off" onChange={(e) => { setDone(false); const name = e.target.value.toLowerCase(); setRows((rs) => rs.map((x) => (x.key === r.key ? renameRow(x, name) : x))); }} />
                                     </div>
                                     <div className="field">
                                         <label htmlFor={`acct-user-${r.key}`}>Username or email</label>
@@ -196,7 +215,7 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
                         ))}
                     </div>
                     <div className="row">
-                        <Button icon={Plus} disabled={rows.length >= MAX_ACCOUNTS || Boolean(noSettings)} tip={noSettings} onClick={() => { setDone(false); setRows((rs) => [...rs, { name: "", username: "", hasPassword: false, hasTotp: false, hasApiToken: false, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: next }]); setNext((n) => n + 1); }}>
+                        <Button icon={Plus} disabled={rows.length >= MAX_ACCOUNTS || Boolean(noSettings)} tip={noSettings} onClick={() => { setDone(false); setRows((rs) => [...rs, { name: "", username: "", hasPassword: false, hasTotp: false, hasApiToken: false, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: next, loaded: null }]); setNext((n) => n + 1); }}>
                             Add an account
                         </Button>
                         {rows.length >= MAX_ACCOUNTS && <span className="t-meta">That’s the most we can keep ({MAX_ACCOUNTS}).</span>}

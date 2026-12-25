@@ -56,6 +56,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   resume_too_large: 'Your resume has to be 5 MB or smaller.',
   email_taken: 'An account with this email already exists. Sign in instead.',
   network: 'Could not reach the sign-up service. Check your connection and retry.',
+  // The API's 429 (the sign-up limit per address, or the attempt limit),
+  // lowercased by `registerAction`. Without it the refusal read as "That did
+  // not work. Please try again.", which invites exactly the retry it refuses.
+  too_many_requests: 'Too many sign-ups from this network just now. Try again in an hour.',
   validation_error: 'Some details need fixing. Check the form and try again.',
   failed: 'That did not work. Please try again.',
   google_no_account:

@@ -409,15 +409,6 @@ export function ComposeWorkspace({
                         <span style={{ display: 'block', fontWeight: 'var(--fw-medium)' }}>
                           {personLabel(r)}
                         </span>
-                        <span
-                          style={{
-                            display: 'block',
-                            color: 'var(--text-secondary)',
-                            fontSize: 'var(--type-body-sm-size)',
-                          }}
-                        >
-                          {r.user.email}
-                        </span>
                       </span>
                       <button
                         type="button"

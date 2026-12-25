@@ -1,3 +1,4 @@
+import type { Request } from 'express'
 import rateLimit from 'express-rate-limit'
 import { env } from '../config/env.js'
 import { clientAddress } from '../lib/http.js'
@@ -156,6 +157,35 @@ export const paymentRevealLimiter = rateLimit({
 })
 
 /**
+ * Wrong current passwords on change-password: 10 per 15 minutes per user, the
+ * same budget as the bank-details reveal (owner decision, round 9 question 16).
+ * A live session, borrowed or stolen, could otherwise guess at the global rate,
+ * and these misses do not count toward the sign-in lock (nor should they: a
+ * guesser must not be able to lock the owner out). Only a wrong password (401)
+ * spends the budget; a change that goes through or a too-weak new password
+ * does not. The HRMS change-password has the same budget, per employee (owner
+ * decision, round 9 question 44).
+ */
+const wrongPasswordLimiter = (key: (req: Request) => string) =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    keyGenerator: key,
+    skipSuccessfulRequests: true,
+    requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+    ...shared,
+    message: {
+      error: {
+        code: 'TOO_MANY_REQUESTS',
+        message: 'Too many wrong passwords. Try again in 15 minutes.',
+      },
+    },
+  })
+
+export const changePasswordLimiter = wrongPasswordLimiter((req) => `user:${req.user!.id}`)
+export const hrChangePasswordLimiter = wrongPasswordLimiter((req) => `hr:${req.hrEmployee!.id}`)
+
+/**
  * The public lead form.
  *
  * ⚠ THIS IS THE ONLY UNAUTHENTICATED WRITE ON THE API, so it is the only one an
@@ -168,6 +198,19 @@ export const paymentRevealLimiter = rateLimit({
  * is deliberately NOT set: a validation failure still costs a database round trip
  * and is exactly what a probing script generates.
  */
+/**
+ * New accounts: 5 an hour per visitor address. Only sign-ups that succeed
+ * count, so someone fixing a typo or a taken address is not locked out;
+ * `authIpLimiter` already caps attempts of every kind.
+ */
+export const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  skipFailedRequests: true,
+  keyGenerator: (req) => clientAddress(req),
+  ...shared,
+})
+
 export const leadLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 5,

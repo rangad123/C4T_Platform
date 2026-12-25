@@ -128,7 +128,12 @@ export async function changeUserRole(formData: FormData): Promise<void> {
       await actionFetch<unknown>(`users/${id}/role`, { method: 'POST', body: { role } })
       revalidateUser(id)
     } catch (error) {
-      notice = failureNotice(error)
+      // The role move runs the same last-active-admin and last-owner guards as
+      // the status one, and refuses to move a tester who is still owed money.
+      notice =
+        error instanceof ApiError && error.status === 409 && error.message.includes('still owed')
+          ? 'tester-owed'
+          : failureNotice(error, { 409: conflictNotice(error) })
     }
   }
 
@@ -158,11 +163,21 @@ export async function changeUserStatus(formData: FormData): Promise<void> {
       })
       revalidateUser(id)
     } catch (error) {
-      notice = failureNotice(error, { 409: 'last-admin' })
+      notice = failureNotice(error, { 409: conflictNotice(error) })
     }
   }
 
   redirect(`${LIST_PATH}/${id}?notice=${notice}`)
+}
+
+/**
+ * The two 409s a role or status change can hit: the last active administrator,
+ * or the only owner of a team that has other members.
+ */
+function conflictNotice(error: unknown): string {
+  return error instanceof ApiError && error.message.includes('only owner')
+    ? 'last-owner'
+    : 'last-admin'
 }
 
 /**

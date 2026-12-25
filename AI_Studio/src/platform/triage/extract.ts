@@ -5,7 +5,7 @@
  * code. The bug is only read; the result (stored as profile_json) is a derived view.
  */
 
-export const NORMALISER_VERSION = 3;
+export const NORMALISER_VERSION = 4;
 
 /** The text fields of a triage_bugs row that extraction and matching read. */
 export interface TriageBugText {
@@ -147,6 +147,7 @@ export function normaliseMessage(message: string): string {
 const EXCEPTION_RE = /(?:^|[\s(:])((?:Uncaught\s+(?:\(in promise\)\s+)?)?(?:[A-Za-z_$][\w$]*\.)*[A-Z][\w$]*(?:Error|Exception)(?::[ \t]*[^\n]{0,300})?)/m;
 /** Error codes a bug quotes verbatim: Chrome/Node ERR_*, Node system errors, Oracle ORA-#####. */
 const ERROR_CODE_RE = /\b(ERR_[A-Z0-9_]{3,}|ORA-\d{5}|E(?:NOENT|CONNREFUSED|CONNRESET|TIMEDOUT|ACCES|PERM|ADDRINUSE|PIPE|NOTFOUND|HOSTUNREACH))\b/;
+const STATUS_ONLY = /:\s*(?:request failed with )?status(?: code)?\s*([45]\d\d)\s*\.?\s*$/i;
 const HTTP_STATUS_RE =
     /\b(?:HTTP(?:\/[\d.]+)?\s*|status(?:\s*code)?\s*[:=]?\s*|error\s+|return(?:s|ed)?\s+(?:an?\s+)?|got\s+(?:an?\s+)?)?([45]\d\d)\s*(Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Conflict|Gone|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)?\b/gi;
 
@@ -162,6 +163,10 @@ export function extractErrorSignature(...texts: (string | null)[]): string | nul
     for (const text of texts) {
         if (!text) continue;
         const ex = EXCEPTION_RE.exec(text);
+        // An exception that only reports an HTTP status (axios: "Request failed with status code 500") is that bare status, not one shared
+        // cause: normalising would also make its 404 and 500 equal.
+        const status = ex && STATUS_ONLY.exec(ex[1]!);
+        if (status) return `http ${status[1]}`;
         if (ex) return normaliseMessage(ex[1]!.replace(/^Uncaught\s+(?:\(in promise\)\s+)?/i, ""));
         const code = ERROR_CODE_RE.exec(text);
         if (code) return code[1]!.toLowerCase();
@@ -182,6 +187,12 @@ const PY_FRAME = /^\s*File\s+"([^"]+)",\s+line\s+\d+,\s+in\s+(\S+)/;
 
 /** A minified bundle's frames (no function name, or one of 1-2 letters) match every error in the app, so they are not kept. */
 const named = (fn: string | undefined) => (fn?.replace(/^(?:async|new)\s+/, "").split(".").pop()?.length ?? 0) > 2;
+/**
+ * A frame of an installed package or of the language itself (axios's settle, Django's request handler, Integer.parseInt) is the same in
+ * every error that passes through it, so it says nothing about which defect this is: only the app's own frames are kept.
+ */
+const installed = (file: string) => /[\\/](?:node_modules|site-packages|dist-packages)[\\/]|^node:|[\\/]lib[\\/]python\d[\d.]*[\\/]/i.test(file);
+const runtimeJava = (method: string) => /^(?:java|javax|jdk|sun|com\.sun|kotlin|scala)\./.test(method);
 
 function frameFile(file: string): string {
     let f = file;
@@ -195,20 +206,23 @@ function frameFile(file: string): string {
     return f.replace(/\.[0-9a-f]{6,}(?=\.[a-z]+$)/i, ".<hash>");
 }
 
-/** The top five stack frames quoted in the bug, from the first text that has any, line and column numbers removed. */
+/** The top five of the app's own stack frames quoted in the bug, from the first text that has any, line and column numbers removed. */
 export function extractStackFrames(...texts: (string | null)[]): string[] {
     const out: string[] = [];
     for (const text of texts) {
         if (!text) continue;
         for (const line of text.split(/\r?\n/)) {
-            let frame: string | null = null;
             const java = JAVA_FRAME.exec(line);
             const js = java ? null : JS_FRAME.exec(line);
             const py = PY_FRAME.exec(line);
-            if (java) frame = `${java[1]} (${java[2]})`;
-            else if (js) frame = named(js[1]) ? `${js[1]} (${frameFile(js[2]!)})` : null;
-            else if (py) frame = `${py[2]} (${frameFile(py[1]!)})`;
-            if (frame) out.push(frame);
+            if (java) {
+                if (!runtimeJava(java[1]!)) out.push(`${java[1]} (${java[2]})`);
+            } else if (js) {
+                if (named(js[1]) && !installed(js[2]!)) out.push(`${js[1]} (${frameFile(js[2]!)})`);
+            } else if (py && !installed(py[1]!)) {
+                // A Python traceback lists the most recent call last: its top is its last frame.
+                out.unshift(`${py[2]} (${frameFile(py[1]!)})`);
+            }
         }
         if (out.length) break; // frames from one block only
     }
@@ -237,6 +251,41 @@ export function parseEnvironment(value: string | null): Environment {
         osVersion: os?.[2] ?? null,
         device: device?.[1] ?? null,
     };
+}
+
+/**
+ * Whether a text names where the bug was seen: a device, a system, or a browser. A bare "windows" or "edge" is an everyday word, so
+ * those two count only with a version ("Windows 11", "Edge 120").
+ */
+function namesEnvironment(text: string): boolean {
+    const e = parseEnvironment(text);
+    const plain = (name: string | null, version: string | null, word: string) => !!name && (!!version || name.toLowerCase() !== word);
+    return !!e.device || plain(e.os, e.osVersion, "windows") || plain(e.browser, e.browserVersion, "edge");
+}
+
+// ─── sections of a free text ────────────────────────────────────────────────
+
+type Section = "steps" | "expected" | "actual";
+/** A line that heads one part of a report ("Steps to reproduce:", "*Expected result:* ...", "3. Actual: ..."), with the text after its colon. */
+const SECTION_HEADING =
+    /^(?:[-*•#]+\s*|\d+[.)]\s+)?[*_]{0,2}(steps(?:\s+to\s+reproduce)?|repro(?:duction)?\s+steps|expected|actual)(?:\s+(?:results?|behaviou?r|outcome))?[*_]{0,2}\s*(?::[*_]{0,2}\s*(.*))?$/i;
+
+/**
+ * The parts a free text states under their own heading, each with some text: a tracker with no steps, expected or actual field (a Jira
+ * export) puts them in its description.
+ */
+function statedSections(text: string | null): Set<Section> {
+    const out = new Set<Section>();
+    let at: Section | null = null;
+    for (const raw of (text ?? "").split(/\r?\n/)) {
+        const h = SECTION_HEADING.exec(raw.trim());
+        if (h) {
+            const w = h[1]!.toLowerCase();
+            at = w.startsWith("exp") ? "expected" : w.startsWith("act") ? "actual" : "steps";
+            if (!isBlank(h[2]?.replace(/[*_]+/g, ""))) out.add(at);
+        } else if (at && !isBlank(raw)) out.add(at);
+    }
+    return out;
 }
 
 // ─── components ─────────────────────────────────────────────────────────────
@@ -276,11 +325,14 @@ export function extractFacts(bug: TriageBugText): ReportFacts {
     const endpoints = extractEndpoints(allText);
     const environment = parseEnvironment(bug.environment);
 
+    // A part stated under its heading in the description (or the expected and actual results in the steps) is not missing.
+    const stated = new Set([...statedSections(description), ...statedSections(steps)]);
     const missing: MissingInfoCode[] = [];
-    if (!steps) missing.push("steps");
-    if (!expected) missing.push("expected");
-    if (!actual) missing.push("actual");
-    if (!environment.text) missing.push("environment");
+    if (!steps && !stated.has("steps")) missing.push("steps");
+    if (!expected && !stated.has("expected")) missing.push("expected");
+    if (!actual && !stated.has("actual")) missing.push("actual");
+    // A report that says "in Chrome 120 on Windows 11" in its steps or description has stated its environment, field or not.
+    if (!environment.text && !namesEnvironment(allText)) missing.push("environment");
 
     return {
         version: NORMALISER_VERSION,

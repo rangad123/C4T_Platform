@@ -23,8 +23,22 @@ export function financialYearOf(date: Date): string {
   return `${startYear}-${startYear + 1}`
 }
 
-export function currentFinancialYear(): string {
-  return financialYearOf(new Date())
+/**
+ * Today in India, as a Date whose own local getters (`getFullYear`,
+ * `getMonth`, `getDate`) read India's calendar day whatever zone the server
+ * runs in. The server runs in UTC, so plain `new Date()` is still yesterday
+ * between midnight and 05:30 in India, and still last year on 1 January.
+ */
+export function nowInIndia(now: Date = new Date()): Date {
+  const [year, month, day] = now
+    .toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    .split('-')
+    .map(Number) as [number, number, number]
+  return new Date(year, month - 1, day)
+}
+
+export function currentFinancialYear(now: Date = new Date()): string {
+  return financialYearOf(nowInIndia(now))
 }
 
 /**
@@ -71,11 +85,21 @@ export function financialYearMonths(financialYear: string): FinancialYearMonth[]
  */
 export function currentMonthInFinancialYear(financialYear: string): number {
   const months = financialYearMonths(financialYear)
-  const now = new Date()
+  const now = nowInIndia()
   const current = months.find(
     (m) => m.calendarYear === now.getFullYear() && m.month === now.getMonth() + 1,
   )
   if (current) return current.month
   const first = months[0]
   return first && new Date(first.calendarYear, first.month - 1, 1) > now ? first.month : 3
+}
+
+/**
+ * Calendar years for a holiday-list picker, newest first: next year, this
+ * year and five before it. Next year is there because HR publishes the coming
+ * year's holidays in December, and the list stopped at the current year.
+ */
+export function holidayYearOptions(now: Date = new Date()): string[] {
+  const year = nowInIndia(now).getFullYear()
+  return Array.from({ length: 7 }, (_, i) => String(year + 1 - i))
 }

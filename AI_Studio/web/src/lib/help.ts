@@ -15,7 +15,7 @@
 // Type-only imports with .js endings: the Node tests import this file too (tests/web/tooltips-unit.test.ts).
 import type { JobStatus, PhaseState, Severity, ValidationStatus } from "../api.js";
 import type { AssessmentState, Confidence, FindingCategory, Severity as SecuritySeverity, ValidationState } from "../../../src/security/contract.js";
-import { completedWithProblems } from "../../../src/platform/testing-agents/rule-based.js";
+import { completedWithProblems, isPagesCheckedNote } from "../../../src/platform/testing-agents/rule-based.js";
 
 // ── Tests (labels.ts VALIDATION; set by the validator after a run) ──────────
 
@@ -70,13 +70,17 @@ export const JOB_STATUS: Record<JobStatus, string> = {
 };
 
 /** The definition for the word JobBadge shows (same branches as jobLabel in labels.ts). */
-export function jobHelp(job: { status: JobStatus; error?: string | null; mode?: string | null; planOnly?: boolean; caseAgent?: boolean }): string {
+export function jobHelp(job: { status: JobStatus; error?: string | null; mode?: string | null; planOnly?: boolean; caseAgent?: boolean; agentId?: string }): string {
     const stopped = job.status === "FAILED" && job.error === "Cancelled";
     if (job.caseAgent) return caseJobHelp(job.status, stopped);
     if (job.status === "QUEUED") return JOB_STATUS.QUEUED;
     if (job.status === "FAILED" && /^Nothing ran: /.test(job.error ?? "")) return "No test ran: every test in this run is a draft waiting for approval. Nothing went wrong.";
     if (stopped) return "Someone stopped it. Results recorded before that are kept; tests that did not finish keep their previous result.";
-    if (completedWithProblems(job)) return "Every test ran and gave a result; some found a problem, listed on the run's page.";
+    if (job.agentId === "localization" && (job.mode ?? "generate") === "generate" && !completedWithProblems(job)) {
+        if (job.status === "COMPLETED") return "Every page was checked in every language and nothing was found to review.";
+        if (job.status === "PARTIALLY_COMPLETED") return "It finished, but part of it could not be done (some pages or languages could not be checked, for example); the reason is shown.";
+    }
+    if (completedWithProblems(job)) return isPagesCheckedNote(job.error) ? "Every page was checked in every language; what looks wrong is listed on the run's page, for a person to review." : "Every test ran and gave a result; some found a problem, listed on the run's page.";
     if (job.planOnly) {
         if (job.status === "COMPLETED" || job.status === "PARTIALLY_COMPLETED") return "The exploration made a plan of tests. Nothing is created until you choose what to make from it.";
         if (job.status === "FAILED") return "The exploration stopped with a problem before the plan was ready; the reason is shown.";

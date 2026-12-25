@@ -57,7 +57,8 @@ export function WriteTestDialog({ projectId, rewrite, busy, onClose, onStarted, 
                     timer = window.setTimeout(() => void tick(), 1200);
                     return;
                 }
-                const made = rewrite ? [] : await api<TestSummary[]>(`/projects/${projectId}/tests?jobId=${jobId}`).catch(() => []);
+                // A failed read is tried again with the job (the catch below), not taken as "no test": that dropped Open the test and the test's own reason.
+                const made = rewrite ? [] : await api<TestSummary[]>(`/projects/${projectId}/tests?jobId=${jobId}`);
                 if (stop) return;
                 setBuilt(made);
                 onDone?.();

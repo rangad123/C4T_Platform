@@ -88,7 +88,8 @@ export function splitSections(text: string): { steps: string | null; expected: s
     const parts: Record<"steps" | "expected" | "actual", string[]> = { steps: [], expected: [], actual: [] };
     let at: keyof typeof parts = "steps";
     for (const line of text.split("\n")) {
-        const h = HEADING.exec(line.trim().replace(/^[-*]\s+/, ""));
+        // The Bug form's editor numbers the lines of a list: "3. Expected: ..." is a heading too.
+        const h = HEADING.exec(line.trim().replace(/^(?:[-*]|\d+[.)])\s+/, ""));
         if (h) {
             at = h[1]!.toLowerCase() as "expected" | "actual";
             if (h[2]?.trim()) parts[at].push(h[2].trim());

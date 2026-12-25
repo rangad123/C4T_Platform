@@ -7,7 +7,7 @@ import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Field } from '@/components/ds/forms/Field'
 import { Input } from '@/components/ds/forms/Input'
 import { setTemporaryPassword } from './actions'
-import type { TemporaryPasswordState } from './temporary-password-state'
+import { TEMPORARY_PASSWORD_RULE, type TemporaryPasswordState } from './temporary-password-state'
 
 const IDLE: TemporaryPasswordState = { status: 'idle' }
 
@@ -43,7 +43,7 @@ export function TemporaryPasswordPanel({ employeeId }: { employeeId: string }) {
         <Field
           label="Temporary password"
           htmlFor="temporaryPassword"
-          hint="Leave blank to generate one. If you type one, use at least 12 characters."
+          hint={`Leave blank to generate one. ${TEMPORARY_PASSWORD_RULE}`}
         >
           <Input
             id="temporaryPassword"

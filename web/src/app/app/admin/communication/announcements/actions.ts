@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api/types'
 import { requirePermission } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
 import { ANNOUNCEMENT_AUDIENCES } from '@/lib/domain/enums'
+import { expiryFromInput } from '@/lib/communication/expiry'
 
 /**
  * Server Actions for announcements.
@@ -80,14 +81,9 @@ export async function createAnnouncement(formData: FormData): Promise<void> {
   // as native constraints, so this is only reachable by a hand-built post.
   if (title.length < 3 || body.length === 0) return
 
-  // `datetime-local` submits "2026-08-20T09:30" with no zone, which Date reads
-  // in the server's local time. Converting to ISO here makes the instant the
-  // API stores explicit rather than dependent on how Express parses the string.
-  const parsedExpiry = expiresAtInput ? new Date(expiresAtInput) : null
-  const expiresAt =
-    parsedExpiry !== null && !Number.isNaN(parsedExpiry.getTime())
-      ? parsedExpiry.toISOString()
-      : null
+  // `datetime-local` submits "2026-08-20T09:30" with no zone: India time, sent to the API
+  // as an explicit instant.
+  const expiresAt = expiryFromInput(expiresAtInput)
 
   /*
     Wrapped, because an unhandled ApiError from a Server Action reaches Next's
@@ -145,12 +141,11 @@ export async function updateAnnouncement(formData: FormData): Promise<void> {
   const expiresAtInput = formTrimmed(formData, 'expiresAt')
   if (!id || title.length < 3 || body.length === 0) return
 
-  const parsed = expiresAtInput ? new Date(expiresAtInput) : null
   /*
     Explicit null clears the expiry; omitting it would mean "leave it alone"
     to the API's partial schema, so a set expiry could never be removed.
   */
-  const expiresAt = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : null
+  const expiresAt = expiryFromInput(expiresAtInput)
 
   const detail = `${LIST_PATH}/${id}`
   let reason: string | null = null

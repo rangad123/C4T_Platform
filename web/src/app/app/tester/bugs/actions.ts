@@ -9,27 +9,41 @@ import { formTrimmed } from '@/lib/form-data'
 import { failureDetail } from '@/lib/testing/workflow'
 import { BUG_REPRODUCIBILITIES, BUG_SEVERITIES, BUG_TYPES, isOneOf } from '@/lib/domain/enums'
 
-const NEW_PATH = '/app/tester/bugs/new'
-
 /** Where a report returns to: the project it was filed against. */
 const projectPath = (projectId: string): string => `/app/tester/projects/${projectId}?section=bugs`
 
 const SEVERITIES: readonly string[] = BUG_SEVERITIES
 
+/** What the report form shows when a report is refused. */
+const REFUSALS = {
+  invalid: 'Some fields were missing or too short. Check the title, description and steps.',
+  evidence:
+    'Attach a screenshot or recording, or paste a video link, before filing. A report nobody can see is a report nobody can act on.',
+  'occurrence-pair':
+    'Give both how many times it happened and how many attempts you made, or leave both blank.',
+  'occurrence-range': 'It cannot have happened more times than you tried.',
+  forbidden: 'You are not assigned to that project, so you cannot report against it.',
+  missing: 'That project no longer exists.',
+  closed: 'That project is not currently accepting bug reports.',
+  failed: 'Could not file the report. Try again.',
+} as const
+
 /**
- * Maps an API failure to one of the reason codes `new/page.tsx` renders. A 4xx
- * also carries the API's own sentence (`detail`), which the page shows instead:
- * "\"Platforms tested\" is required" says what to fix, where the fixed copy for
- * `invalid` pointed at the title, description and steps.
+ * The sentence for an API failure. A 4xx carries the API's own sentence, shown
+ * in place of the fixed copy: "\"Platforms tested\" is required" says what to
+ * fix, where the fixed copy for `invalid` pointed at the title, description and
+ * steps. A 5xx stays generic, since its message describes internals.
  */
-function reasonFor(error: unknown): string {
+function refusalFor(error: unknown): string {
+  const detail = failureDetail(error)
+  if (detail) return detail
   if (error instanceof ApiError) {
-    if (error.status === 403) return 'forbidden'
-    if (error.status === 404) return 'missing'
-    if (error.status === 409) return 'closed'
-    if (error.status === 422 || error.status === 400) return 'invalid'
+    if (error.status === 403) return REFUSALS.forbidden
+    if (error.status === 404) return REFUSALS.missing
+    if (error.status === 409) return REFUSALS.closed
+    if (error.status === 422 || error.status === 400) return REFUSALS.invalid
   }
-  return 'failed'
+  return REFUSALS.failed
 }
 
 /**
@@ -39,8 +53,12 @@ function reasonFor(error: unknown): string {
  * active assignment, and the service additionally refuses projects in
  * DRAFT/COMPLETED/CANCELLED. This action does not re-implement either check;
  * it only narrows the enum fields so a tampered form cannot smuggle an
- * unknown value past the page's own `<select>` options, and converts a
- * failure into a reason code the form can render inline.
+ * unknown value past the page's own `<select>` options, and turns a failure
+ * into a sentence.
+ *
+ * A refusal is RETURNED, not redirected: the form (`TrackedForm` with
+ * `keepInputOnRefusal`) shows it and keeps the title, steps and attached
+ * evidence, where a redirect reloaded an empty form. Success still redirects.
  */
 /** Prefix every custom-field control posts under — see `CustomFieldInput`. */
 const CUSTOM_PREFIX = 'custom:'
@@ -54,7 +72,7 @@ const CUSTOM_PREFIX = 'custom:'
  */
 const CUSTOM_ANSWER_SEPARATOR = String.fromCharCode(10)
 
-export async function reportBugAction(formData: FormData): Promise<void> {
+export async function reportBugAction(formData: FormData): Promise<string | undefined> {
   await requireRole(['TESTER'])
 
   const projectId = formTrimmed(formData, 'projectId')
@@ -94,26 +112,10 @@ export async function reportBugAction(formData: FormData): Promise<void> {
     .filter(Boolean)
 
   // The API's own minimums. Bailing here rather than posting a request we
-  /**
-   * Errors send the tester back to the form. Carrying the project and build
-   * along means the picker reopens on what they were reporting against —
-   * without it, a rejected submit silently reassigns the report to whichever
-   * project happens to sort first, which is a far worse outcome than the
-   * error itself.
-   */
-  const back = (code: string, detail?: string | null): string => {
-    const sp = new URLSearchParams({ error: code })
-    if (detail) sp.set('detail', detail)
-    if (projectId) sp.set('projectId', projectId)
-    if (buildId) sp.set('buildId', buildId)
-    if (testCaseId) sp.set('testCaseId', testCaseId)
-    return `${NEW_PATH}?${sp.toString()}`
-  }
-
   // know will 422 — the fields carry the same limits as native constraints,
   // so this is only reachable from a hand-built post.
   if (!projectId || title.length < 5 || description.length < 10 || stepsToReproduce.length < 5) {
-    redirect(back('invalid'))
+    return REFUSALS.invalid
   }
 
   /**
@@ -124,7 +126,7 @@ export async function reportBugAction(formData: FormData): Promise<void> {
    * genuinely have none. So it is checked here, where the rule belongs.
    */
   if (attachmentFileIds.length === 0 && !videoUrl) {
-    redirect(back('evidence'))
+    return REFUSALS.evidence
   }
 
   /**
@@ -136,10 +138,10 @@ export async function reportBugAction(formData: FormData): Promise<void> {
   const occurrence = occurrenceRaw ? Number(occurrenceRaw) : undefined
   const outOf = outOfRaw ? Number(outOfRaw) : undefined
   if ((occurrence === undefined) !== (outOf === undefined)) {
-    redirect(back('occurrence-pair'))
+    return REFUSALS['occurrence-pair']
   }
   if (occurrence !== undefined && outOf !== undefined && occurrence > outOf) {
-    redirect(back('occurrence-range'))
+    return REFUSALS['occurrence-range']
   }
 
   /**
@@ -166,8 +168,6 @@ export async function reportBugAction(formData: FormData): Promise<void> {
     return value ? [{ fieldId: key.slice(CUSTOM_PREFIX.length), value }] : []
   })
 
-  let reason: string | null = null
-  let detail: string | null = null
   try {
     await actionFetch<{ id: string }>('bugs', {
       method: 'POST',
@@ -199,15 +199,15 @@ export async function reportBugAction(formData: FormData): Promise<void> {
       },
     })
   } catch (error) {
-    reason = reasonFor(error)
-    detail = failureDetail(error)
+    return refusalFor(error)
   }
 
   revalidatePath(`/app/tester/projects/${projectId}`)
   // Outside any try/catch on purpose — `redirect` works by throwing.
   // A bug filed from a test case lands back on the cases, where its failure now shows.
-  const done = testCaseId
-    ? `/app/tester/projects/${projectId}?section=testing${buildId ? `&buildId=${buildId}` : ''}&notice=failure-filed`
-    : `${projectPath(projectId)}&notice=reported`
-  redirect(reason ? back(reason, detail) : done)
+  redirect(
+    testCaseId
+      ? `/app/tester/projects/${projectId}?section=testing${buildId ? `&buildId=${buildId}` : ''}&notice=failure-filed`
+      : `${projectPath(projectId)}&notice=reported`,
+  )
 }

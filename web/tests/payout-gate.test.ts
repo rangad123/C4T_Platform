@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { payoutBlocker } from '@/lib/domain/payout-gate'
+import { otherWalletsLine, payoutBlocker } from '@/lib/domain/payout-gate'
 
 const ready = {
   openRequest: null,
@@ -30,4 +30,21 @@ test('the reasons come in the order the tester has to fix them', () => {
   assert.equal(payoutBlocker(nothing), 'no-account')
   assert.equal(payoutBlocker({ ...nothing, hasPaymentAccount: true }), 'below-minimum')
   assert.equal(payoutBlocker({ ...ready, openRequest: { id: 'r1' } }), 'open-request')
+})
+
+test('money in another currency is named beside the wallet, never added into it', () => {
+  const fmt = (minor: string, currency: string) => `${currency} ${minor}`
+  assert.equal(otherWalletsLine(undefined, fmt), null)
+  assert.equal(
+    otherWalletsLine([{ currency: 'INR', availableMinor: '0', requestedMinor: '0' }], fmt),
+    null,
+  )
+  assert.equal(
+    otherWalletsLine([{ currency: 'INR', availableMinor: '100000', requestedMinor: '0' }], fmt),
+    'Also held in another currency: INR 100000 available.',
+  )
+  assert.equal(
+    otherWalletsLine([{ currency: 'INR', availableMinor: '0', requestedMinor: '60000' }], fmt),
+    'Also held in another currency: INR 0 available and INR 60000 requested.',
+  )
 })

@@ -51,6 +51,9 @@ const TABS: Array<{ key: TriageTab; label: string; note?: string }> = [
     { key: "defer", label: "Defer (next release)" },
 ];
 
+/** The list's tabs: no Duplicates tab when Duplicate detection is off, so no duplicate count shows. */
+export const tabsShown = (s: TriageSummary) => TABS.filter((t) => t.key !== "duplicates" || s.settings.options.duplicates);
+
 const initials = (name: string) =>
     name
         .split(/\s+/)
@@ -204,7 +207,7 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                             ) : (
                                 <section className="card tri-list" id="tri-bugs" tabIndex={-1} aria-label="Bugs">
                                     <nav className="tri-tabs" aria-label="Bug lists" ref={tabs}>
-                                        {TABS.map((t) => (
+                                        {tabsShown(s).map((t) => (
                                             <a key={t.key} className="tab" href={hrefWith({ tab: t.key })} aria-current={tab === t.key ? "page" : undefined}>
                                                 {t.label}
                                                 <span className="count">{s.tabs[t.key]}</span>
@@ -268,15 +271,16 @@ function showList() {
     if (el) bringIntoView(el);
 }
 
-function Tiles({ s }: { s: TriageSummary }) {
+export function Tiles({ s }: { s: TriageSummary }) {
     const t = s.tiles;
+    const dup = s.settings.options.duplicates;
     const tiles: Array<{ icon: LucideIcon; tone: string; value: number; label: string }> = [
         { icon: Bug, tone: "brand", value: t.total, label: "Total bugs" },
         { icon: TriangleAlert, tone: "danger", value: t.critical, label: "Critical (fix immediately)" },
         { icon: Flag, tone: "warning", value: t.high, label: "High priority" },
         { icon: CircleDot, tone: "warning", value: t.medium, label: "Medium priority" },
         { icon: CircleCheck, tone: "success", value: t.low, label: "Low priority" },
-        { icon: Copy, tone: "neutral", value: t.duplicates, label: "Possible duplicates" },
+        ...(dup ? [{ icon: Copy, tone: "neutral", value: t.duplicates, label: "Possible duplicates" }] : []),
         { icon: UserCheck, tone: "info", value: t.awaitingApproval, label: "Awaiting approval" },
     ];
     return (
@@ -291,11 +295,12 @@ function Tiles({ s }: { s: TriageSummary }) {
     );
 }
 
-function Insights({ s, hrefWith }: { s: TriageSummary; hrefWith: (c: Record<string, string | null>) => string }) {
+export function Insights({ s, hrefWith }: { s: TriageSummary; hrefWith: (c: Record<string, string | null>) => string }) {
     const i = s.insights;
+    const dup = s.settings.options.duplicates;
     const lines: Array<{ icon: LucideIcon; tone: string; text: string; href: string }> = [
         { icon: TriangleAlert, tone: "danger", text: `${plural(i.fixNow, "bug")} should be fixed immediately (critical or P0)`, href: hrefWith({ tab: "critical" }) },
-        { icon: Copy, tone: "neutral", text: `${plural(i.duplicates, "possible duplicate")} found`, href: hrefWith({ tab: "duplicates" }) },
+        ...(dup ? [{ icon: Copy, tone: "neutral", text: `${plural(i.duplicates, "possible duplicate")} found`, href: hrefWith({ tab: "duplicates" }) }] : []),
         { icon: XCircle, tone: "neutral", text: `${plural(i.invalid, "bug")} not a bug or waiting for more information`, href: hrefWith({ tab: "all", status: INVALID }) },
         { icon: Clock, tone: "info", text: `${plural(i.deferred, "bug")} can wait for the next release (P3)`, href: hrefWith({ tab: "defer" }) },
         { icon: ClipboardCheck, tone: "success", text: `${plural(i.awaiting, "bug")} waiting for approval`, href: hrefWith({ tab: "needsReview" }) },

@@ -3,8 +3,9 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { actionFetch } from '@/lib/api/action-fetch'
-import { formTrimmed, formList } from '@/lib/form-data'
+import { formTrimmed, formList, formInheritedBoolean } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
+import { failureDetail } from '@/lib/testing/workflow'
 import { isProjectPriority, isProjectStatus } from './constants'
 
 /**
@@ -44,8 +45,8 @@ export async function updateProjectBrief(formData: FormData): Promise<void> {
 
   try {
     await actionFetch(`projects/${id}`, { method: 'PATCH', body })
-  } catch {
-    redirect(`/app/customer/projects/${id}?notice=brief-save-failed`, 'replace')
+  } catch (error) {
+    redirect(withDetail(`/app/customer/projects/${id}?notice=brief-save-failed`, error), 'replace')
   }
 
   revalidateProject(id)
@@ -56,15 +57,11 @@ export async function updateProjectDelivery(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
   if (!id) return
 
-  const body: Record<string, unknown> = {}
+  // Priority only: the API drops a customer's `progressPercent` (the delivery
+  // team reports it), so the form no longer offers a field that did nothing.
   const priority = formTrimmed(formData, 'priority')
-  if (isProjectPriority(priority)) body.priority = priority
-
-  const progress = Number.parseInt(formTrimmed(formData, 'progressPercent'), 10)
-  if (Number.isFinite(progress)) {
-    body.progressPercent = Math.max(0, Math.min(100, progress))
-  }
-  if (Object.keys(body).length === 0) return
+  if (!isProjectPriority(priority)) return
+  const body = { priority }
 
   let notice = 'delivery-saved'
   try {
@@ -259,7 +256,7 @@ export async function createBuild(formData: FormData): Promise<void> {
         startDate: formTrimmed(formData, 'startDate') || null,
         endDate: formTrimmed(formData, 'endDate') || null,
         maxTesters: maxTesters ? maxTesters : null,
-        testersCanSeeOtherBugs: formData.has('testersCanSeeOtherBugs'),
+        testersCanSeeOtherBugs: formInheritedBoolean(formData, 'testersCanSeeOtherBugs'),
       },
     })
   } catch (error) {
@@ -301,6 +298,12 @@ function noticeFor(error: unknown, prefix: string): string {
   if (code === 409) return `${prefix}-conflict`
   if (code === 400 || code === 422) return `${prefix}-invalid`
   return `${prefix}-failed`
+}
+
+/** Adds the API's sentence for a 4xx refusal; a 5xx keeps the page's own wording. */
+function withDetail(href: string, error: unknown): string {
+  const detail = failureDetail(error)
+  return detail ? `${href}&detail=${encodeURIComponent(detail)}` : href
 }
 
 function buildHref(
@@ -365,7 +368,7 @@ export async function updateBuild(formData: FormData): Promise<void> {
     targetLanguages: formList(formData, 'targetLanguages').map((l) => l.toLowerCase()),
     startDate: formTrimmed(formData, 'startDate') || null,
     endDate: formTrimmed(formData, 'endDate') || null,
-    testersCanSeeOtherBugs: formData.has('testersCanSeeOtherBugs'),
+    testersCanSeeOtherBugs: formInheritedBoolean(formData, 'testersCanSeeOtherBugs'),
   }
   if (name) body.name = name
   const maxTesters = formTrimmed(formData, 'maxTesters')
@@ -383,7 +386,7 @@ export async function updateBuild(formData: FormData): Promise<void> {
         'replace',
       )
     }
-    redirect(buildHref(id, buildId, 'build-save-failed', { section }), 'replace')
+    redirect(withDetail(buildHref(id, buildId, 'build-save-failed', { section }), error), 'replace')
   }
 
   revalidateProject(id)

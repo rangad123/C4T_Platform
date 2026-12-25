@@ -5,6 +5,7 @@ import {
   financialYearOf,
   isValidFinancialYear,
   recentFinancialYears,
+  nowInIndia,
 } from '@/lib/hrms/financial-year'
 import { HrPageShell } from '@/components/hrms/HrPageShell'
 import { LiveGetForm, LiveFormStatus } from '@/components/admin/LiveGetForm'
@@ -23,13 +24,13 @@ const BASE = '/admin/payslip'
  * the one an admin is almost always here to do.
  */
 function previousMonth(): { financialYear: string; month: number } {
-  const now = new Date()
+  const now = nowInIndia()
   const last = new Date(now.getFullYear(), now.getMonth() - 1, 1)
   return { financialYear: financialYearOf(last), month: last.getMonth() + 1 }
 }
 
 /**
- * Generates a month's payslips for every active employee in one run. There is
+ * Generates a month's payslips for everyone employed that month in one run. There is
  * no per-employee picker here: one person's payslip can still be generated,
  * regenerated and downloaded from the Payslip tab on their own record, which
  * is where the run's rows link to.
@@ -60,7 +61,7 @@ export default async function HrAdminPayslipPage({
       root={{ label: 'Admin', href: '/admin' }}
       eyebrow="Payslip"
       title="Payslip"
-      subtitle="Generate a month's payslips for every active employee in one run. To download or regenerate one person's, open their record."
+      subtitle="Generate a month's payslips for everyone employed that month in one run. To download or regenerate one person's, open their record."
     >
       <Panel title="Pay period">
         <LiveGetForm

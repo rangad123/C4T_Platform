@@ -10,6 +10,7 @@
  * "Screens found: N, transitions: M, covered by tests: K".
  */
 import { normalizeUrl, urlPattern } from "../discovery/crawler.js";
+import { pageKey } from "../discovery/network.js";
 import type { PageModel, PageType } from "../understanding/app-model.js";
 import type { Locator, Scenario, TestSpec } from "../spec/schema.js";
 
@@ -43,6 +44,8 @@ export interface Transition {
     /** The link text or control name. */
     action: string;
     via: TransitionVia;
+    /** The address it led to (path, query and hash route): `to` is its screen, which sibling pages of one template share. */
+    toPath?: string;
     roles?: string[];
     /** Some authored test follows it. */
     covered?: boolean;
@@ -214,7 +217,7 @@ export function buildScreenMap(main: { pages: PageModel[]; transitions: CrawlTra
                 continue;
             }
             if (edges.size >= MAX_TRANSITIONS) continue;
-            edges.set(k, { from, to, action, via: t.via, ...(role ? { roles: [role] } : {}) });
+            edges.set(k, { from, to, action, via: t.via, ...(URL.canParse(norm(t.to)) ? { toPath: pageKey(norm(t.to)) } : {}), ...(role ? { roles: [role] } : {}) });
         }
     };
     addAll(main.transitions);
@@ -311,12 +314,14 @@ export function uncoveredTransitions(map: ScreenMap | undefined, scenarios: Arra
         const to = example.get(t.to);
         const texts = byScreen.get(t.from) ?? [];
         const action = t.action.toLowerCase();
-        const target = (to?.paths[0] ?? t.to).toLowerCase();
-        if (texts.some((x) => (action.length >= 3 && x.includes(action)) || (target.length > 1 && x.includes(target)) || (!!to?.heading && to.heading.length >= 4 && !to.key.includes("{") && x.includes(to.heading.toLowerCase())))) continue;
+        // The page the link led to, and its heading only when the screen is that one page: a template's heading is one instance's.
+        const target = t.toPath ?? to?.paths[0] ?? t.to;
+        const heading = to?.heading && !to.key.includes("{") ? to.heading : undefined;
+        if (texts.some((x) => (action.length >= 3 && x.includes(action)) || (target.length > 1 && x.includes(target.toLowerCase())) || (!!heading && heading.length >= 4 && x.includes(heading.toLowerCase())))) continue;
         const from = example.get(t.from);
         out.push({
             page: (from?.paths[0] ?? t.from).split("?")[0] || "/",
-            label: `transition on ${from?.paths[0] ?? t.from}: "${t.action}" leads to ${to?.paths[0] ?? t.to}${to?.heading ? ` ("${to.heading}")` : ""}${t.roles?.length ? ` (seen as ${t.roles.join(", ")})` : ""}`,
+            label: `transition on ${from?.paths[0] ?? t.from}: "${t.action}" leads to ${target}${heading ? ` ("${heading}")` : ""}${t.roles?.length ? ` (seen as ${t.roles.join(", ")})` : ""}`,
         });
     }
     return out;

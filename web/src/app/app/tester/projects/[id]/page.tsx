@@ -108,6 +108,11 @@ const NOTICES: Record<string, NoticeCopy> = {
     tone: 'warning',
     message: 'That invitation was already answered — this page has the current state.',
   },
+  closed: {
+    tone: 'warning',
+    message:
+      'This project is paused, completed or cancelled, so it is not taking testers now. You can still decline.',
+  },
   invalid: { tone: 'error', message: 'That response was not recognised. Try again.' },
   forbidden: { tone: 'error', message: 'You are not able to answer this invitation.' },
   missing: { tone: 'error', message: 'That invitation is no longer there. Reload the page.' },
@@ -224,7 +229,8 @@ export default async function TesterProjectWorkspacePage({
   const SECTIONS = [
     { value: 'build', label: 'Build details', icon: 'file-text' },
     { value: 'bugs', label: 'Bugs', icon: 'clipboard-check' },
-    ...(project.testersCanSeeOtherBugs
+    // The build's own setting wins; a build with none follows the project, as the API decides.
+    ...((activeBuild?.testersCanSeeOtherBugs ?? project.testersCanSeeOtherBugs)
       ? ([{ value: 'bugs-others', label: 'Bugs (others)', icon: 'users' }] as const)
       : []),
     { value: 'testing', label: 'Test reports', icon: 'test-tube-diagonal' },
@@ -875,43 +881,48 @@ export default async function TesterProjectWorkspacePage({
                       keeps every report rather than overwriting, so the
                       history stays honest. The newest is what the other two
                       portals show.
+
+                      Behind the same gate as Report a bug: the API takes a
+                      result only while the project is open and the tester is
+                      live on this build, the two things `canReportBug` checks.
+                      A paused or closed project used to offer the form and
+                      refuse every submission.
                     */}
-                    <form
-                      action={reportTestResult}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-end',
-                        gap: 'var(--space-3)',
-                        flexWrap: 'wrap',
-                        marginTop: 'var(--space-4)',
-                        paddingTop: 'var(--space-4)',
-                        borderTop: '1px solid var(--border-subtle)',
-                      }}
-                    >
-                      <input type="hidden" name="id" value={project.id} />
-                      <input type="hidden" name="buildId" value={activeBuildId} />
-                      <input type="hidden" name="testCaseId" value={tc.id} />
-                      <Field label="Result" htmlFor={`result-${tc.id}`} required>
-                        <Select
-                          id={`result-${tc.id}`}
-                          name="result"
-                          required
-                          defaultValue={
-                            TEST_RESULTS.some((r) => r.value === latest?.result)
-                              ? latest?.result
-                              : 'PASS'
-                          }
-                          options={TEST_RESULTS}
-                        />
-                      </Field>
-                      <Field label="Notes" htmlFor={`notes-${tc.id}`} hint="Optional.">
-                        <Input id={`notes-${tc.id}`} name="notes" maxLength={4000} />
-                      </Field>
-                      <SubmitButton variant="primary" pendingLabel="Saving…">
-                        {latest ? 'Report again' : 'Report result'}
-                      </SubmitButton>
-                      {/* Same gate as Report a bug: a paused or closed project takes no reports. */}
-                      {capabilities.canReportBug ? (
+                    {capabilities.canReportBug ? (
+                      <form
+                        action={reportTestResult}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-end',
+                          gap: 'var(--space-3)',
+                          flexWrap: 'wrap',
+                          marginTop: 'var(--space-4)',
+                          paddingTop: 'var(--space-4)',
+                          borderTop: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <input type="hidden" name="id" value={project.id} />
+                        <input type="hidden" name="buildId" value={activeBuildId} />
+                        <input type="hidden" name="testCaseId" value={tc.id} />
+                        <Field label="Result" htmlFor={`result-${tc.id}`} required>
+                          <Select
+                            id={`result-${tc.id}`}
+                            name="result"
+                            required
+                            defaultValue={
+                              TEST_RESULTS.some((r) => r.value === latest?.result)
+                                ? latest?.result
+                                : 'PASS'
+                            }
+                            options={TEST_RESULTS}
+                          />
+                        </Field>
+                        <Field label="Notes" htmlFor={`notes-${tc.id}`} hint="Optional.">
+                          <Input id={`notes-${tc.id}`} name="notes" maxLength={4000} />
+                        </Field>
+                        <SubmitButton variant="primary" pendingLabel="Saving…">
+                          {latest ? 'Report again' : 'Report result'}
+                        </SubmitButton>
                         <Button
                           href={`/app/tester/bugs/new?projectId=${project.id}&buildId=${activeBuildId}&testCaseId=${tc.id}`}
                           variant="secondary"
@@ -919,8 +930,12 @@ export default async function TesterProjectWorkspacePage({
                         >
                           Failed — file a bug
                         </Button>
-                      ) : null}
-                    </form>
+                      </form>
+                    ) : (
+                      <div style={{ marginTop: 'var(--space-4)' }}>
+                        <Muted>You cannot report results on this build right now.</Muted>
+                      </div>
+                    )}
                   </li>
                 )
               })}

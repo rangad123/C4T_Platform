@@ -49,6 +49,25 @@ function baseRelations(user: Express.AuthenticatedUser): Relation[] {
   return []
 }
 
+/**
+ * Only staff manage projects (managers.routes.ts assigns ADMIN and SUB_ADMIN
+ * only). A manager row that outlived a role change must not make a customer
+ * or tester the platform side of someone else's project.
+ */
+function isStaff(user: Express.AuthenticatedUser): boolean {
+  return user.role === Role.ADMIN || user.role === Role.SUB_ADMIN
+}
+
+/**
+ * Only customer-side accounts are on customer teams: invitations and adding a
+ * member refuse testers and staff. A membership row that outlived a role
+ * change must not make a tester, or a Sub-Admin held to their own projects,
+ * the customer of that organisation's projects.
+ */
+function isCustomerSide(user: Express.AuthenticatedUser): boolean {
+  return user.role === Role.CUSTOMER || user.role === Role.USER
+}
+
 /** Assignment statuses that count as "currently working on it". */
 const ACTIVE_ASSIGNMENT: AssignmentStatus[] = [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE]
 
@@ -65,7 +84,7 @@ export async function organisationRelations(
     select: { orgRole: true },
   })
 
-  if (membership) {
+  if (membership && isCustomerSide(user)) {
     relations.push('org:member')
     if (membership.orgRole === OrgMemberRole.OWNER) relations.push('org:owner')
   }
@@ -105,8 +124,10 @@ export async function projectRelations(
       id: true,
       organisationId: true,
       status: true,
+      // Rows on an archived build grant nothing (owner decision, round 9
+      // question 19); `projectScope` filters the same way.
       assignments: {
-        where: { testerId: user.id },
+        where: { testerId: user.id, build: { deletedAt: null } },
         select: { status: true },
       },
       managers: {
@@ -127,12 +148,12 @@ export async function projectRelations(
   const relations = baseRelations(user)
 
   const membership = project.organisation.members[0]
-  if (membership) {
+  if (membership && isCustomerSide(user)) {
     relations.push('org:member', 'project:customer')
     if (membership.orgRole === OrgMemberRole.OWNER) relations.push('org:owner')
   }
 
-  if (project.managers.length > 0) relations.push('project:manager')
+  if (project.managers.length > 0 && isStaff(user)) relations.push('project:manager')
 
   for (const assignment of project.assignments) {
     if (assignment.status === AssignmentStatus.INVITED) {
@@ -174,9 +195,12 @@ export async function bugRelations(
       buildId: true,
       reportedById: true,
       status: true,
+      // The build's own "testers can see others' bugs" setting; null defers to the project's.
+      build: { select: { testersCanSeeOtherBugs: true } },
       project: {
         select: {
           organisationId: true,
+          deletedAt: true,
           testersCanSeeOtherBugs: true,
           // Every assignment row on the project, not just this bug's build —
           // `project:tester_active` from ANY of them still unlocks reading a
@@ -184,7 +208,11 @@ export async function bugRelations(
           // that anyway) and the general project-level checks below. The
           // build-specific decision (seeing OTHER testers' bugs on THIS
           // build) is made separately, from the row matching `bug.buildId`.
-          assignments: { where: { testerId: user.id }, select: { status: true, buildId: true } },
+          // Live builds only, as in `projectRelations`.
+          assignments: {
+            where: { testerId: user.id, build: { deletedAt: null } },
+            select: { status: true, buildId: true },
+          },
           managers: { where: { managerId: user.id }, select: { id: true }, take: 1 },
           organisation: {
             select: {
@@ -202,13 +230,15 @@ export async function bugRelations(
 
   if (bug.reportedById === user.id) relations.push('bug:reporter')
 
-  const membership = bug.project.organisation.members[0]
-  if (membership) {
+  // A bug on an archived project is gone for the customer, as the project is (`bugScope` keeps
+  // their lists the same).
+  const membership = bug.project.deletedAt ? undefined : bug.project.organisation.members[0]
+  if (membership && isCustomerSide(user)) {
     relations.push('org:member', 'project:customer', 'bug:customer')
     if (membership.orgRole === OrgMemberRole.OWNER) relations.push('org:owner')
   }
 
-  if (bug.project.managers.length > 0) relations.push('project:manager')
+  if (bug.project.managers.length > 0 && isStaff(user)) relations.push('project:manager')
 
   for (const assignment of bug.project.assignments) {
     if (assignment.status === AssignmentStatus.INVITED) {
@@ -217,7 +247,10 @@ export async function bugRelations(
       relations.push('project:tester_active')
       // Seeing bugs OTHER testers filed is a per-build privilege: being
       // active on Build A must not expose Build B's roster of reports.
-      if (assignment.buildId === bug.buildId && bug.project.testersCanSeeOtherBugs) {
+      if (
+        assignment.buildId === bug.buildId &&
+        (bug.build.testersCanSeeOtherBugs ?? bug.project.testersCanSeeOtherBugs)
+      ) {
         relations.push('bug:project_tester')
       }
     } else if (assignment.status === AssignmentStatus.COMPLETED) {

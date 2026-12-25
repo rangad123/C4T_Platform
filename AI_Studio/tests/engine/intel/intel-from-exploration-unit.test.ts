@@ -287,3 +287,44 @@ describe("the analysis names each journey step's page and request", () => {
         expect(model.journeys[0]!).not.toHaveProperty("stepLinks");
     });
 });
+
+describe("the analysis of hash-routed and GraphQL apps (round 8)", () => {
+    const answer = (pagePurposes: Array<{ path: string; type: string; purpose: string }>, steps: Array<{ action: string; page: string; endpoint: string }> = []) => ({
+        siteType: "webapp",
+        purpose: "Mail",
+        features: [],
+        pagePurposes,
+        journeys: steps.length ? [{ name: "Order", description: "", steps, priority: "high", pages: ["/shop"], requiresAuth: false }] : [],
+        authenticationMechanisms: [],
+    });
+    const analyse = async (pages: PageModel[], reply: unknown, apis: UnderstandingModel["apis"] = []) => {
+        const prompts: string[] = [];
+        const llm = { modelName: "scripted", usage: { inputTokens: 0, outputTokens: 0 }, text: async () => "", object: async (a: { prompt: string }) => (prompts.push(a.prompt), reply) } as unknown as LlmClient;
+        const ctx = { config: {}, llm, emit: () => undefined } as unknown as EngineContext;
+        const { siteType: _s, purpose: _p, features: _f, journeys: _j, ...base } = { ...phaseOneModel(), pages, apis };
+        return { model: await analyzeApplication(ctx, base, {}), prompt: prompts[0]! };
+    };
+
+    it("a view the answer leaves out does not take the purpose of the page its hash route is on", async () => {
+        const home = page("/", { url: "http://shop.test/", type: "content" });
+        const inbox = page("/#/inbox", { url: "http://shop.test/#/inbox", type: "content" });
+        const search = page("/search?q=shoes", { url: "http://shop.test/search?q=shoes", type: "content" });
+        const { model } = await analyse([home, inbox, search], answer([{ path: "/", type: "home", purpose: "Landing page" }, { path: "/search", type: "search", purpose: "Finds products" }]));
+        expect(model.pages.map((p) => [p.path, p.type, p.purpose])).toEqual([
+            ["/", "home", "Landing page"],
+            ["/#/inbox", "content", undefined],
+            // An answer that leaves out the query still names the page.
+            ["/search?q=shoes", "search", "Finds products"],
+        ]);
+    });
+
+    it("lists each GraphQL operation by name, and a step naming its operation keeps its request", async () => {
+        const gql = (operation: string, kind: "query" | "mutation") => ({ method: "POST", path: "/graphql", origin: "http://shop.test", statuses: [200], queryParams: [], source: "network" as const, usedIn: ["/shop"], graphql: { operation, kind } });
+        const apis = [gql("Products", "query"), gql("PlaceOrder", "mutation")];
+        const { model, prompt } = await analyse([page("/shop")], answer([], [{ action: "Press Place order", page: "/shop", endpoint: "POST /graphql PlaceOrder" }]), apis);
+        expect(prompt).toContain("POST /graphql Products → 200");
+        expect(prompt).toContain("POST /graphql PlaceOrder → 200");
+        const f = fragmentFromExploration({ model: { ...model, pages: model.pages.map((p) => ({ ...p, discovery: 2 as const })) }, ref: "x", now: NOW });
+        expect(f.model.workflows[0]!.steps[0]).toMatchObject({ endpoint: "POST /graphql" });
+    });
+});

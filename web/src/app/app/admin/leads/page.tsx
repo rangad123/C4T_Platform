@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { Topbar } from '@/components/admin/shell/Topbar'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { Pagination } from '@/components/ds/admin/Pagination'
@@ -190,14 +189,16 @@ export default async function LeadsPage({
 
         <LiveGetForm
           action="/app/admin/leads"
+          // Wraps instead of a fixed three-column grid, whose 400px minimum ran
+          // off a phone screen.
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(220px, 1fr) minmax(180px, 240px) auto',
+            display: 'flex',
+            flexWrap: 'wrap',
             gap: 'var(--space-4)',
-            alignItems: 'end',
+            alignItems: 'flex-end',
           }}
         >
-          <Field label="Search" htmlFor="search">
+          <Field label="Search" htmlFor="search" style={{ flex: '3 1 220px' }}>
             {/*
               `autoComplete="off"` because this is a NAMED input inside a GET
               form. The browser keeps a history of values submitted under a
@@ -219,7 +220,7 @@ export default async function LeadsPage({
             />
           </Field>
 
-          <Field label="Status" htmlFor="status">
+          <Field label="Status" htmlFor="status" style={{ flex: '1 1 180px', maxWidth: 240 }}>
             <Select
               id="status"
               name="status"
@@ -231,11 +232,9 @@ export default async function LeadsPage({
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
             <LiveFormStatus />
             {status !== undefined || search !== undefined ? (
-              <Link href="/app/admin/leads">
-                <Button type="button" variant="ghost">
-                  Clear
-                </Button>
-              </Link>
+              <Button href="/app/admin/leads" variant="ghost">
+                Clear
+              </Button>
             ) : null}
           </div>
         </LiveGetForm>

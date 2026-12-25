@@ -241,7 +241,8 @@ export function checkedItems(agentId: AgentId, outcome: unknown): { noun: string
         }
         case "security": {
             const s = o as unknown as SecurityOutcome;
-            return { noun: "check", plural: "checks", items: uniq(arr(s.checks).filter((c) => c.result !== "not-run").map((c) => c.title)), missing: arr(s.checks).filter((c) => c.result === "not-run" || c.result === "could-not-check").length };
+            // A check that could not check has no result: it is counted missing, never named as checked.
+            return { noun: "check", plural: "checks", items: uniq(arr(s.checks).filter((c) => c.result === "passed" || c.result === "problem").map((c) => c.title)), missing: arr(s.checks).filter((c) => c.result === "not-run" || c.result === "could-not-check").length };
         }
         case "responsive-ui": {
             const r = o as unknown as ResponsiveOutcome;
@@ -257,7 +258,10 @@ export function checkedItems(agentId: AgentId, outcome: unknown): { noun: string
         }
         case "performance": {
             const pf = o as unknown as PerformanceOutcome;
-            return { noun: "page or API call", plural: "pages and API calls", items: uniq([...arr(pf.pages).map((p) => p.path), ...arr(pf.calls).map((c) => c.endpoint), ...arr(pf.load).map((c) => `${c.endpoint} under load`)]) };
+            // Only what was measured counts as checked: a page that was not measured is a planned check with no result.
+            const measured = <T extends { verdict: string }>(xs: readonly T[]) => xs.filter((x) => x.verdict !== "not-measured");
+            const all = [...arr(pf.pages), ...arr(pf.calls), ...arr(pf.load)];
+            return { noun: "page or API call", plural: "pages and API calls", items: uniq([...measured(arr(pf.pages)).map((p) => p.path), ...measured(arr(pf.calls)).map((c) => c.endpoint), ...measured(arr(pf.load)).map((c) => `${c.endpoint} under load`)]), missing: all.length - measured(all).length };
         }
         case "localization": {
             // The grid's rows: a page counts as checked when it was checked in one language; the languages are those really checked.

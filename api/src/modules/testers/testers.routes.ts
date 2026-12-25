@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { Role } from '@prisma/client'
 import { authenticate } from '../../middleware/authenticate.js'
-import { requirePermission, requireRole } from '../../middleware/authorize.js'
+import { requireAnyPermission, requirePermission, requireRole } from '../../middleware/authorize.js'
 import { validate } from '../../middleware/validate.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import * as controller from './testers.controller.js'
@@ -166,14 +166,14 @@ testersRouter.get(
 )
 
 /**
- * Verification and suspension are separate permissions in the catalogue, but a
- * single endpoint. requireAnyPermission is not used here deliberately: the
- * service branches on the target status, so the route requires the stricter of
- * the two and Admins bypass both anyway.
+ * Verification and suspension are separate permissions on one endpoint. The
+ * route lets either through; `changeTesterStatus` then requires
+ * `tester.suspend` for a move into or out of SUSPENDED and `tester.verify`
+ * for every other move.
  */
 testersRouter.patch(
   '/:id/status',
-  requirePermission(PERMISSIONS.TESTER_VERIFY),
+  requireAnyPermission(PERMISSIONS.TESTER_VERIFY, PERMISSIONS.TESTER_SUSPEND),
   validate({ params: testerIdParam, body: changeTesterStatusSchema }),
   controller.changeStatus,
 )

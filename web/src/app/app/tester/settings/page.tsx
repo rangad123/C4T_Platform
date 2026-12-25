@@ -78,12 +78,16 @@ const NOTICES: Record<string, NoticeCopy> = {
   password_weak: {
     tone: 'error',
     message:
-      'That password was rejected. It must be 12 to 200 characters and not a commonly used string.',
+      'That password was rejected. Use at least 12 characters, mixing upper, lower, a number and a symbol.',
   },
   password_google: {
     tone: 'error',
     message:
       'This account signs in with Google and has no password to replace. Use the reset link on the sign-in page to set one.',
+  },
+  password_limited: {
+    tone: 'error',
+    message: 'Too many wrong passwords. Try again in 15 minutes.',
   },
   password_failed: {
     tone: 'error',

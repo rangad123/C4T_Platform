@@ -554,3 +554,45 @@ describe("usage per model with a fallback", () => {
         expect(typeof client.setEventSink).toBe("function");
     });
 });
+
+describe("a slow-down or a model that cannot take the request is not a used-up key", () => {
+    afterEach(() => resetBreakers());
+
+    it("per-minute limits that name quota or billing are rate limits; money that is gone is credit", () => {
+        const gemini = api(429, { error: { code: 429, message: "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.", status: "RESOURCE_EXHAUSTED", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "37s" }] } });
+        expect(classifyLlmError(gemini)).toMatchObject({ cls: "rate_limited", retryAfterMs: 37_000 });
+        const openaiRate = api(429, { error: { message: "Rate limit reached for gpt-4o-mini on requests per day (RPD): Limit 200, Used 200. Please try again in 7m12s. Visit https://platform.openai.com/account/billing to add a payment method.", type: "requests", code: "rate_limit_exceeded" } });
+        expect(classifyLlmError(openaiRate).cls).toBe("rate_limited");
+        expect(classifyLlmError(api(429, { error: { message: "You exceeded your current quota, please check your plan and billing details.", type: "insufficient_quota", code: "insufficient_quota" } })).cls).toBe("credit");
+        expect(classifyLlmError(api(400, { type: "error", error: { type: "invalid_request_error", message: "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC." } })).cls).toBe("credit");
+    });
+
+    it("OpenRouter's 'no endpoints support image input' is a request the model cannot take, not a missing model", () => {
+        expect(classifyLlmError(api(404, { error: { code: 404, message: "No endpoints found that support image input" } })).cls).toBe("bad_request");
+        expect(classifyLlmError(api(404, { error: { code: 404, message: "No endpoints found for nope/model." } })).cls).toBe("model");
+    });
+
+    it("on a person's key, a vision call the model cannot take leaves the next call free to run", async () => {
+        const calls: string[] = [];
+        const failed: string[] = [];
+        const model = new ResilientModel([entry("own", [api(404, { error: { code: 404, message: "No endpoints found that support image input" } }), reply("text answer")], calls)], {
+            policy: fast,
+            sleep: async () => {},
+            ownKey: { explain: (e) => e, onKeyFailed: (e) => void failed.push(e.cls) },
+        });
+        const client = llmClientFromModel(model, "own");
+        await expect(client.text({ system: "s", prompt: "look" })).rejects.toMatchObject({ cls: "bad_request" });
+        expect(await client.text({ system: "s", prompt: "p" })).toBe("text answer");
+        expect(failed).toEqual([]);
+    });
+
+    it("on a person's key, Gemini's per-minute limit is waited out and asked again", async () => {
+        const calls: string[] = [];
+        const failed: string[] = [];
+        const limit = api(429, { error: { code: 429, message: "You exceeded your current quota, please check your plan and billing details.", status: "RESOURCE_EXHAUSTED", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "0.01s" }] } });
+        const model = new ResilientModel([entry("own", [limit, reply("hi")], calls)], { policy: fast, sleep: async () => {}, ownKey: { explain: (e) => e, onKeyFailed: (e) => void failed.push(e.cls) } });
+        expect(await llmClientFromModel(model, "own").text({ system: "s", prompt: "p" })).toBe("hi");
+        expect(calls).toEqual(["own", "own"]);
+        expect(failed).toEqual([]);
+    });
+});

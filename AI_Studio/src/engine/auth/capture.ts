@@ -9,6 +9,7 @@
  * opens is checked by the address guard before the browser connects, and the session ends on its own after a time.
  */
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { guardedContext, privateTargetsBlocked } from "../discovery/guard-proxy.js";
 import { pidAlive } from "../recorder/session.js";
 import { detectCaptcha } from "./captcha.js";
 import type { StorageState } from "./storage-state.js";
@@ -125,8 +126,10 @@ export class SignInCapture {
             /* the pid is a safety net only */
         }
         if (this.s.status !== "starting") return void (await this.closeBrowser());
-        // A fresh context: nothing from earlier sessions, no downloads, no permissions granted.
-        const context = await browser.newContext({ viewport: this.o.headed ? null : { width: 1280, height: 800 }, acceptDownloads: false, permissions: [] });
+        // A fresh context: nothing from earlier sessions, no downloads, no permissions granted. With private targets blocked it goes through
+        // the address guard too: the route below sees only the first address of a page, never the redirect hops the browser follows.
+        const options = { viewport: this.o.headed ? null : { width: 1280, height: 800 }, acceptDownloads: false, permissions: [] };
+        const context = privateTargetsBlocked() ? await guardedContext(browser, options) : await browser.newContext(options);
         this.context = context;
         if (this.o.guard) {
             const guard = this.o.guard;

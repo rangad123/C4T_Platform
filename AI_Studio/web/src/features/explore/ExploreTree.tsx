@@ -21,6 +21,7 @@ const TREE_KINDS = new Set(["page_visited", "page_failed", "exploration_resumed"
  */
 export function useTreeEvents(jobId: string, active: boolean, stream: Pick<JobStream, "events" | "live">): EventRow[] {
     const [rows, setRows] = useState<EventRow[]>([]);
+    const [missed, setMissed] = useState(0);
     const last = useRef(0);
     const flying = useRef(false);
     const pull = useCallback(async () => {
@@ -32,11 +33,18 @@ export function useTreeEvents(jobId: string, active: boolean, stream: Pick<JobSt
             const kept = got.filter((e) => TREE_KINDS.has(e.kind));
             if (kept.length) setRows((prev) => mergeEvents(prev, kept));
         } catch {
-            // The next pull tries again; the tree keeps what it has.
+            // The list keeps what it has and is read again in a moment: a finished run has no next look of its own (no stream, no
+            // polling), so one failed read would leave it empty for good.
+            setMissed((n) => n + 1);
         } finally {
             flying.current = false;
         }
     }, [jobId]);
+    useEffect(() => {
+        if (!missed) return;
+        const t = window.setTimeout(() => void pull(), 5000);
+        return () => clearTimeout(t);
+    }, [missed, pull]);
     useEffect(() => {
         last.current = 0;
         setRows([]);

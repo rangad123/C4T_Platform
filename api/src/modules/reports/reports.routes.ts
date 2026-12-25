@@ -10,6 +10,7 @@ import { projectRelations } from '../../lib/access/relations.js'
 import { bugScope } from '../../lib/access/scopes.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import * as testingService from '../testing/testing.service.js'
+import { rangeEndDate } from '../bugs/bugs.schema.js'
 
 /**
  * The Reports module — §15-21 of the platform UX brief.
@@ -124,7 +125,9 @@ reportsRouter.get(
         })
         .then((rows) => rows.length),
       prisma.testCase.count({ where: { build: { projectId }, deletedAt: null } }),
-      bugBreakdown({ projectId, deletedAt: null }),
+      // Counted inside the caller's bug scope, as /bug-analytics is: a
+      // Sub-Admin without `bug.read` is not told about bugs their list hides.
+      bugBreakdown({ AND: [bugScope(req.user!), { projectId, deletedAt: null }] }),
       testersByCountry(projectId),
     ])
 
@@ -290,13 +293,14 @@ reportsRouter.get('/by-build/:buildId', validate({ params: buildIdParam }), asyn
 // `AND` rather than spread, so it cannot collide with the keys set here.
 
 const dateRangeQuery = z
-  .object({ startDate: z.coerce.date(), endDate: z.coerce.date() })
+  .object({ startDate: z.coerce.date(), endDate: rangeEndDate })
   .refine((d) => d.endDate >= d.startDate, {
     message: 'endDate must be on or after startDate',
     path: ['endDate'],
   })
 
 reportsRouter.get('/by-date', validate({ query: dateRangeQuery }), async (req, res) => {
+  // A bare end day covers that whole day (`rangeEndDate`, shared with the bug list).
   const { startDate, endDate } = validatedQuery<z.infer<typeof dateRangeQuery>>(res)
 
   const where: Prisma.BugWhereInput = {
@@ -380,6 +384,8 @@ reportsRouter.get('/by-build-range', validate({ query: buildRangeQuery }), async
     endBuildId,
   )
 
-  const bugs = await bugBreakdown({ buildId: { in: buildIds }, deletedAt: null })
+  const bugs = await bugBreakdown({
+    AND: [bugScope(req.user!), { buildId: { in: buildIds }, deletedAt: null }],
+  })
   res.json({ data: { projectId, builds, bugs } })
 })

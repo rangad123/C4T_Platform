@@ -166,9 +166,10 @@ export function createTestData(opts: TestDataOptions = {}): TestData {
             case "password":
                 return `Tq7!${tag}-Zx${n}`;
             case "number": {
-                const min = num(f.min) ?? 1;
-                const max = num(f.max) ?? Math.max(min + 99, min);
                 const step = num(f.step) && num(f.step)! > 0 ? num(f.step)! : 1;
+                // Without a min the browser counts steps from 0, so the first value is one step (step 5: 5, 10, ...; 1, 6 are refused).
+                const min = num(f.min) ?? step;
+                const max = num(f.max) ?? Math.max(min + 99, min);
                 const steps = Math.floor((max - min) / step);
                 const v = min + Math.floor(r("n") * (steps + 1)) * step;
                 return String(Number(v.toFixed(10)));
@@ -177,8 +178,10 @@ export function createTestData(opts: TestDataOptions = {}): TestData {
             case "datetime":
             case "month":
             case "birthDate": {
-                const lo = dateOf(f.min)?.getTime() ?? (k === "birthDate" ? Date.UTC(1965, 0, 1) : now.getTime() + DAY);
                 const hi = dateOf(f.max)?.getTime() ?? (k === "birthDate" ? Date.UTC(2000, 11, 31) : now.getTime() + 60 * DAY);
+                // A latest date before the default range (no future dates: max is today) moves the range back below it.
+                const from = k === "birthDate" ? Date.UTC(1965, 0, 1) : now.getTime() + DAY;
+                const lo = dateOf(f.min)?.getTime() ?? (hi < from ? hi - 60 * DAY : from);
                 const d = new Date(lo + Math.floor(r("d") * (Math.max(0, hi - lo) / DAY + 1)) * DAY);
                 return k === "datetime" ? `${iso(d)}T10:30` : k === "month" ? iso(d).slice(0, 7) : iso(d);
             }

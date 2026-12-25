@@ -263,9 +263,17 @@ function reasonOf(e: unknown): string {
  * numbers to `client.usage`) changes only the part that belongs to no inner client. Works for any numeric field.
  */
 export function combinedUsage(parts: readonly Usage[]): Usage {
-    const own: Record<string, number> = {};
+    const own: Record<string, unknown> = {};
     for (const p of parts) for (const [k, v] of Object.entries(p)) if (typeof v === "number") own[k] = 0;
     const sum = (k: string) => parts.reduce((s, p) => s + (typeof (p as unknown as Record<string, unknown>)[k] === "number" ? ((p as unknown as Record<string, number>)[k] ?? 0) : 0), 0);
+    /** A counter kept as an object of numbers (`structured`, how answers were repaired) summed field by field over the inner clients. */
+    const sumFields = (k: string): Record<string, number> | undefined => {
+        const objects = parts.map((p) => (p as unknown as Record<string, unknown>)[k]).filter((v): v is Record<string, number> => !!v && typeof v === "object");
+        if (!objects.length) return undefined;
+        const out: Record<string, number> = {};
+        for (const o of objects) for (const [f, n] of Object.entries(o)) if (typeof n === "number") out[f] = (out[f] ?? 0) + n;
+        return out;
+    };
     return new Proxy(own, {
         // A counter an inner client starts later (prompt-cache reads, for example) is listed too, so a copy (`{ ...usage }`) has it.
         ownKeys(t) {
@@ -275,6 +283,13 @@ export function combinedUsage(parts: readonly Usage[]): Usage {
         get(t, k) {
             if (typeof k !== "string") return Reflect.get(t, k);
             const v = t[k];
+            const fields = sumFields(k);
+            if (fields || (v && typeof v === "object")) {
+                const mine = (v && typeof v === "object" ? v : {}) as Record<string, number>;
+                const out = { ...fields };
+                for (const [f, n] of Object.entries(mine)) out[f] = (out[f] ?? 0) + n;
+                return out;
+            }
             const others = sum(k);
             if (typeof v === "number") return v + others;
             return others === 0 ? v : others;
@@ -282,6 +297,12 @@ export function combinedUsage(parts: readonly Usage[]): Usage {
         set(t, k, v) {
             if (typeof k === "string" && typeof v === "number") {
                 t[k] = v - sum(k);
+                return true;
+            }
+            if (typeof k === "string" && v && typeof v === "object") {
+                // Only what belongs to no inner client is kept here (a planner's split count), as for the numbers.
+                const fields = sumFields(k) ?? {};
+                t[k] = Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([f, n]) => [f, typeof n === "number" ? n - (fields[f] ?? 0) : n]));
                 return true;
             }
             return Reflect.set(t, k, v);

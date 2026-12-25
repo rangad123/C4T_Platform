@@ -176,15 +176,8 @@ export function Home() {
                         <BadgeKey
                             label="the project statuses"
                             entries={rows.map((p) => {
-                                const o = outcomes.get(p.id);
-                                if (pendingOf(p) || projectKind(p) === "triage") return null;
-                                if (o) return p.last_job_status ? jobKey([caseJob(p, o)])[0] : { word: "Not explored yet", text: CASES_NOT_EXPLORED };
-                                if (projectKind(p) === "code") return p.test_count === 0 ? { word: "No test scripts yet", text: NO_SCRIPTS } : p.last_job_status ? jobKey([{ status: p.last_job_status, error: null }])[0] : { word: "Not run yet", text: NOT_RUN };
-                                return p.last_job_status && p.test_count === 0 && (p.last_job_status === "COMPLETED" || p.last_job_status === "PARTIALLY_COMPLETED")
-                                    ? { word: "Plan ready", text: jobHelp({ status: p.last_job_status, planOnly: true }) }
-                                    : p.last_job_status
-                                      ? jobKey([{ status: p.last_job_status, error: null }])[0]
-                                      : { word: "Not explored yet", text: NOT_EXPLORED };
+                                const st = pendingOf(p) ? null : rowStatus(p, outcomes.get(p.id) ?? undefined);
+                                return !st ? null : "job" in st ? jobKey([st.job])[0] : { word: st.word, text: st.tip };
                             })}
                         />
                     </>
@@ -330,10 +323,28 @@ function rowsOf(d: ProjectPage | ProjectRow[] | undefined): ProjectRow[] {
     return Array.isArray(d) ? d : (d?.projects ?? []);
 }
 
+type RowStatus = { job: Parameters<typeof JobBadge>[0]["job"] } | { word: string; tip: string; tone?: "info" };
+
+/** A row's status badge (and its entry in the badge key); null for a Bug Triage project, which has no runs. */
+export function rowStatus(p: ProjectRow, outcome: CaseOutcomeCounts | undefined): RowStatus | null {
+    const kind = projectKind(p);
+    if (kind === "triage") return null;
+    if (outcome) return p.last_job_status ? { job: caseJob(p, outcome) } : { word: "Not explored yet", tip: CASES_NOT_EXPLORED };
+    // A code project is never explored: it says what its test scripts have, not "Not explored yet".
+    if (kind === "code") return p.test_count === 0 ? { word: "No test scripts yet", tip: NO_SCRIPTS } : p.last_job_status ? { job: { status: p.last_job_status, error: null } } : { word: "Not run yet", tip: NOT_RUN };
+    if (!p.last_job_status) return { word: "Not explored yet", tip: NOT_EXPLORED };
+    // An agent's run (Agent Workspace) makes no tests: it says how the run went, never "Plan ready".
+    if (p.last_job_mode === "agent") return { job: { status: p.last_job_status, error: null, mode: "agent" } };
+    // A project with a finished exploration and no test has only a plan so far: it says so rather than "ready".
+    if (p.test_count === 0 && (p.last_job_status === "COMPLETED" || p.last_job_status === "PARTIALLY_COMPLETED")) return { word: "Plan ready", tip: jobHelp({ status: p.last_job_status, planOnly: true }), tone: "info" };
+    return { job: { status: p.last_job_status, error: null } };
+}
+
 function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; agents: AgentId[] | undefined; names: Map<AgentId, string>; /** A Test Case Generation project's outcome. */ outcome?: CaseOutcomeCounts; /** Its state is not known yet: nothing is said about it. */ pending?: boolean }): ReactNode {
     const kind: ProjectKind = projectKind(p);
     const tagAgents: TagAgent[] | undefined = agents?.map((id) => ({ id, name: names.get(id) ?? id }));
     const cases = outcome ? { counts: caseCounts(outcome) } : null;
+    const status = pending ? null : rowStatus(p, outcome);
     return (
         <li>
             <a className="list-row" href={routes.project(p.id)} data-kind={kind}>
@@ -366,29 +377,7 @@ function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; ag
                 <span className="pk-ribbon">{!pending && !cases && p.test_count > 0 && <Ribbon small ticks={projectTicks(p.validated_count, p.test_count)} label={`${p.validated_count} of ${p.test_count} tests passing`} />}</span>
                 <span className="tail">
                     {p.archived_at && <Badge>Archived</Badge>}
-                    {pending || kind === "triage" ? null : outcome ? (
-                        p.last_job_status ? (
-                            <JobBadge job={caseJob(p, outcome)} />
-                        ) : (
-                            <Badge tip={CASES_NOT_EXPLORED}>Not explored yet</Badge>
-                        )
-                    ) : kind === "code" ? (
-                        // A code project is never explored: it says what its test scripts have, not "Not explored yet".
-                        p.test_count === 0 ? (
-                            <Badge tip={NO_SCRIPTS}>No test scripts yet</Badge>
-                        ) : p.last_job_status ? (
-                            <JobBadge job={{ status: p.last_job_status, error: null }} />
-                        ) : (
-                            <Badge tip={NOT_RUN}>Not run yet</Badge>
-                        )
-                    ) : /* A project with a finished exploration and no test has only a plan so far: it says so rather than "ready". */
-                    p.last_job_status && p.test_count === 0 && (p.last_job_status === "COMPLETED" || p.last_job_status === "PARTIALLY_COMPLETED") ? (
-                        <Badge tone="info" tip={jobHelp({ status: p.last_job_status, planOnly: true })}>Plan ready</Badge>
-                    ) : p.last_job_status ? (
-                        <JobBadge job={{ status: p.last_job_status, error: null }} />
-                    ) : (
-                        <Badge tip={NOT_EXPLORED}>Not explored yet</Badge>
-                    )}
+                    {status && ("job" in status ? <JobBadge job={status.job} /> : <Badge tone={status.tone} tip={status.tip}>{status.word}</Badge>)}
                 </span>
                 <ChevronRight size={18} className="chev" aria-hidden />
             </a>

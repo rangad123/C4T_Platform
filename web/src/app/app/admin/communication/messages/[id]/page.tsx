@@ -41,7 +41,6 @@ interface Recipient {
   readAt: string | null
   user: {
     id: string
-    email: string
     firstName: string | null
     lastName: string | null
     avatarFileId: string | null
@@ -240,15 +239,6 @@ export default async function MessageDetailPage({ params }: { params: Promise<{ 
                   <span style={{ flex: '1 1 200px', minWidth: 0 }}>
                     <span style={{ display: 'block', fontWeight: 'var(--fw-medium)' }}>
                       {personName(r.user)}
-                    </span>
-                    <span
-                      style={{
-                        display: 'block',
-                        color: 'var(--text-secondary)',
-                        fontSize: 'var(--type-body-sm-size)',
-                      }}
-                    >
-                      {r.user.email}
                     </span>
                   </span>
 

@@ -33,12 +33,15 @@ export function FastModelSetting() {
     const [images, setImages] = useState(false);
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
-    const loaded = state.data;
+    // The form follows the saved values, not every new answer: saving the planning model reads the answer again and must not reset
+    // an unsaved fast model edit.
+    const savedEntry = state.data?.entry;
+    const savedImages = state.data?.images;
     useEffect(() => {
-        if (!loaded) return;
-        setText(loaded.entry);
-        setImages(loaded.images);
-    }, [loaded]);
+        if (savedEntry === undefined) return;
+        setText(savedEntry);
+        setImages(Boolean(savedImages));
+    }, [savedEntry, savedImages]);
 
     if (state.loading) return <Skeleton h={60} />;
     if (state.error || !state.data) {

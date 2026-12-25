@@ -52,3 +52,12 @@ export function formList(formData: FormData, key: string): string[] {
   const parts = entries.length > 1 ? entries : (entries[0] ?? '').split(',')
   return parts.map((part) => part.trim()).filter(Boolean)
 }
+
+/**
+ * Reads a three-way setting from a select: 'yes' is true, 'no' is false, anything else (the "inherit"
+ * choice) is null, which defers to the parent record. A build's "testers can see others' bugs" uses it.
+ */
+export function formInheritedBoolean(formData: FormData, key: string): boolean | null {
+  const value = formTrimmed(formData, key)
+  return value === 'yes' ? true : value === 'no' ? false : null
+}

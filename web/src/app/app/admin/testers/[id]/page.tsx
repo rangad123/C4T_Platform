@@ -30,19 +30,8 @@ import { ApiError } from '@/lib/api/types'
 import { formatDate, formatMoney, personName, stars, titleCase } from '@/lib/admin/format'
 import { setTesterStatus, rateTesterAction, cancelPayoutRequestAction } from './actions'
 import { recordTransferHref } from '@/lib/admin/payouts'
-
-/**
- * Deliberately narrower than the full `TESTER_STATUSES` vocabulary — ARCHIVED
- * is excluded here because it's never something an admin sets on a tester
- * directly; it only ever follows from the underlying account being archived
- * (see `syncTesterArchivedState` in users.service.ts). Offering it in this
- * dropdown would suggest an admin action that doesn't actually exist.
- */
-const EDITABLE_TESTER_STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED'] as const
-const EDITABLE_TESTER_STATUS_OPTIONS = EDITABLE_TESTER_STATUSES.map((status) => ({
-  value: status,
-  label: titleCase(status),
-}))
+import { testerStatusChoices } from '@/lib/admin/tester-status'
+import { otherWalletsLine, type OtherWallet } from '@/lib/domain/payout-gate'
 
 /**
  * `/app/admin/testers/[id]` — one crowd tester, §2.2 "Onboard, verify, manage,
@@ -347,7 +336,9 @@ const paymentHistoryColumns: readonly TableColumn<PaymentHistoryRow>[] = [
     align: 'right',
     render: (row) => formatMoney(row.amountMinor, row.currency),
   },
-  { key: 'date', header: 'Date', align: 'right', render: (row) => formatDate(row.createdAt) },
+  // When the money moved, as the tester's own statement shows it. The date it
+  // was recorded is the import date on every migrated row.
+  { key: 'date', header: 'Date', align: 'right', render: (row) => formatDate(row.occurredAt) },
 ]
 
 const ratingColumns: readonly TableColumn<RatingRow>[] = [
@@ -423,6 +414,10 @@ const PAYMENT_NOTICES: Record<string, { tone: 'success' | 'error'; message: stri
     tone: 'success',
     message: 'The payout recorded in error has been removed, and the wallet below is up to date.',
   },
+  'credit-removed': {
+    tone: 'success',
+    message: 'The credit recorded in error has been removed, and the wallet below is up to date.',
+  },
   'payout-request-cancel-failed': {
     tone: 'error',
     message: 'The payout request could not be cancelled. Try again in a moment.',
@@ -496,6 +491,8 @@ interface WalletBalance {
   /** Withheld from payouts and paid to the government — not owed to the tester. */
   tdsDeductedMinor: string
   requestedMinor: string
+  /** Money held in another currency than the payment details, never added into the figures above. */
+  otherWallets?: readonly OtherWallet[]
 }
 
 interface PaymentHistoryRow {
@@ -504,7 +501,7 @@ interface PaymentHistoryRow {
   type: string
   amountMinor: string
   currency: string
-  createdAt: string
+  occurredAt: string
 }
 
 export default async function TesterDetailPage({
@@ -594,8 +591,16 @@ export default async function TesterDetailPage({
   // params a rejected submit added) stripped.
   const closedHref = section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`
   const verificationModalOpen = edit === 'verification'
-  const canVerify = hasPermission(viewer, 'tester.verify')
-  const canDecryptPayment = hasPermission(viewer, 'payment_account.decrypt')
+  // The statuses this viewer may move the tester to; see testerStatusChoices.
+  const statusChoices = testerStatusChoices(tester.status, {
+    canVerify: hasPermission(viewer, 'tester.verify'),
+    canSuspend: hasPermission(viewer, 'tester.suspend'),
+  })
+  const canVerify = statusChoices.length > 0
+  // A sub-admin held to their assigned projects cannot reveal bank details (the API refuses).
+  const scopedToProjects =
+    viewer.role === 'SUB_ADMIN' && viewer.permissions.includes('project.scope_to_assigned')
+  const canDecryptPayment = hasPermission(viewer, 'payment_account.decrypt') && !scopedToProjects
   const canReadTransactions = hasPermission(viewer, 'transaction.read')
   // Writing money is a separate grant from reading it — the payout shortcut
   // is hidden for anyone who could only look.
@@ -641,7 +646,7 @@ export default async function TesterDetailPage({
           query: {
             counterpartyId: tester.user.id,
             type: 'TESTER_EARNING,TESTER_PAYOUT',
-            sort: 'createdAt',
+            sort: 'occurredAt',
             order: 'desc',
           },
         })
@@ -791,8 +796,9 @@ export default async function TesterDetailPage({
               >
                 <Icon name="lock" size={20} style={{ flexShrink: 0 }} />
                 <p style={{ margin: 0 }}>
-                  Ask an administrator to grant you the tester.verify permission. It covers
-                  verifying, rejecting, suspending and reinstating a tester.
+                  {tester.status === 'ARCHIVED'
+                    ? 'This account is archived. Reinstate it from Users first.'
+                    : 'Ask an administrator for the permission. tester.verify covers verifying a tester; tester.suspend covers suspending and reinstating one.'}
                 </p>
               </div>
             )}
@@ -812,7 +818,10 @@ export default async function TesterDetailPage({
                       id="status"
                       name="status"
                       defaultValue={tester.status}
-                      options={EDITABLE_TESTER_STATUS_OPTIONS}
+                      options={statusChoices.map((status) => ({
+                        value: status,
+                        label: titleCase(status),
+                      }))}
                     />
                   </Field>
                   <Field
@@ -1218,6 +1227,15 @@ export default async function TesterDetailPage({
                     label: 'TDS deducted',
                     value: formatMoney(walletBalance.tdsDeductedMinor, walletBalance.currency),
                   },
+                  ...(otherWalletsLine(walletBalance.otherWallets, formatMoney)
+                    ? [
+                        {
+                          label: 'Other currencies',
+                          value: otherWalletsLine(walletBalance.otherWallets, formatMoney),
+                          wide: true,
+                        },
+                      ]
+                    : []),
                 ]}
               />
             )}
@@ -1285,20 +1303,43 @@ export default async function TesterDetailPage({
                       No payout requested. A bank transfer recorded now goes straight from Available
                       to withdraw to Paid out.
                     </Muted>
-                    {canWriteTransactions && walletBalance.availableMinor !== '0' ? (
-                      <Button
-                        href={recordTransferHref({
-                          testerId: tester.user.id,
-                          amountMinor: walletBalance.availableMinor,
-                          currency: walletBalance.currency,
-                          paymentType: walletBalance.paymentType,
-                        })}
-                        variant="secondary"
-                        size="sm"
-                        iconLeft="banknote"
-                      >
-                        Record bank transfer
-                      </Button>
+                    {canWriteTransactions ? (
+                      <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+                        {walletBalance.availableMinor !== '0' ? (
+                          <Button
+                            href={recordTransferHref({
+                              testerId: tester.user.id,
+                              amountMinor: walletBalance.availableMinor,
+                              currency: walletBalance.currency,
+                              paymentType: walletBalance.paymentType,
+                            })}
+                            variant="secondary"
+                            size="sm"
+                            iconLeft="banknote"
+                          >
+                            Record bank transfer
+                          </Button>
+                        ) : null}
+                        {/* Money left in another currency is paid out by a direct transfer in it. */}
+                        {(walletBalance.otherWallets ?? [])
+                          .filter((w) => w.availableMinor !== '0')
+                          .map((w) => (
+                            <Button
+                              key={w.currency}
+                              href={recordTransferHref({
+                                testerId: tester.user.id,
+                                amountMinor: w.availableMinor,
+                                currency: w.currency,
+                                paymentType: walletBalance.paymentType,
+                              })}
+                              variant="secondary"
+                              size="sm"
+                              iconLeft="banknote"
+                            >
+                              {`Record bank transfer in ${w.currency}`}
+                            </Button>
+                          ))}
+                      </div>
                     ) : null}
                   </>
                 )}
@@ -1344,6 +1385,10 @@ export default async function TesterDetailPage({
 
                 {canDecryptPayment ? (
                   <RevealPaymentDetails paymentAccountId={paymentAccount.id} />
+                ) : scopedToProjects ? (
+                  <Muted>
+                    You are limited to your assigned projects, so you cannot view decrypted details.
+                  </Muted>
                 ) : (
                   <Muted>
                     Ask an administrator to grant you the payment_account.decrypt permission to view
@@ -1375,7 +1420,7 @@ export default async function TesterDetailPage({
                */
               canWriteTransactions ? (
                 <Button
-                  href={`/app/admin/transactions/new?type=TESTER_EARNING&counterpartyId=${tester.user.id}`}
+                  href={`/app/admin/transactions/new?type=TESTER_EARNING&counterpartyId=${tester.user.id}${walletBalance?.paymentType ? `&currency=${walletBalance.currency}` : ''}`}
                   variant="primary"
                   size="sm"
                   iconLeft="plus"

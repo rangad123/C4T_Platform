@@ -13,7 +13,7 @@ import { AssessmentDetail, AssessmentsPage, NewAssessmentPage } from "./Assessme
 import { FindingDetail, FindingsPage, NewFindingPage } from "./Findings";
 import { SecurityOverview } from "./Overview";
 import { ReportsPage } from "./Reports";
-import { canRun, useRole } from "./SecurityChrome";
+import { StatusUnread, canRun, useRole } from "./SecurityChrome";
 import { SEC, TESTING_TYPES, includesSecurity, loadTestingType, sec, useSecurityStatus, useTestingType, type OverviewAnswer, type TestingType } from "./security";
 import "./security.css";
 
@@ -22,6 +22,7 @@ export function SecurityPage({ id, rest }: { id: string; rest: string[] }) {
     const status = useSecurityStatus();
     // Nothing of the section asks the server anything until the module is known to be on (off: its routes answer 404).
     if (!status) return <ListSkeleton rows={3} />;
+    if (status.problem) return <StatusUnread problem={status.problem} retry={status.retry} />;
     if (!status.enabled) return <SecurityOff id={id} />;
     return <SecurityRoutes id={id} rest={rest} />;
 }
@@ -78,6 +79,13 @@ export function SecurityHome() {
             <>
                 {header}
                 <ListSkeleton rows={3} />
+            </>
+        );
+    if (status.problem)
+        return (
+            <>
+                {header}
+                <StatusUnread problem={status.problem} retry={status.retry} />
             </>
         );
     if (!status.enabled)

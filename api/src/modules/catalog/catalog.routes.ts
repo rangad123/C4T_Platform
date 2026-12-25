@@ -4,7 +4,8 @@ import { DeviceType, OsKind, type Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { param } from '../../lib/http.js'
 import { authenticate } from '../../middleware/authenticate.js'
-import { requireRole } from '../../middleware/authorize.js'
+import { requirePermission, requireRole } from '../../middleware/authorize.js'
+import { PERMISSIONS } from '../../config/permissions.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { NotFoundError, ConflictError } from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
@@ -25,7 +26,7 @@ import { ISO_639_1_LANGUAGES } from '../../lib/languages.js'
  * own kit, so gating reads behind an admin permission would make the tester
  * device form unusable. There is deliberately no `organisationId` on any
  * catalog row — see the schema comment for why per-tenant copies would defeat
- * the point. Writes are admin-side only.
+ * the point. Writes are admin-side only, with `catalog.write`.
  *
  * ── Why `isActive` rather than deletion
  *
@@ -38,7 +39,11 @@ export const catalogRouter = Router()
 
 catalogRouter.use(authenticate)
 
-const adminOnly = requireRole(Role.ADMIN, Role.SUB_ADMIN)
+/**
+ * Every write. A Sub-Admin needs `catalog.write`: the lists feed every tester's
+ * device form and the public contact form's "heard about us" choices.
+ */
+const adminOnly = requirePermission(PERMISSIONS.CATALOG_WRITE)
 const listQuery = z.object({
   all: z
     .enum(['true', 'false'])

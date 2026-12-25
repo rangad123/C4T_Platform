@@ -24,7 +24,8 @@ export function sameSiteLanding(asked: string, landed: string): string | undefin
     if (bare(l.hostname) !== bare(a.hostname)) return undefined;
     // An https site moving visitors back to http is not followed: the address set stays.
     if (a.protocol === "https:" && l.protocol === "http:") return undefined;
-    return `${l.origin}${a.pathname}${a.search}`;
+    // The hash route too: on a hash-routed app it is the page asked for (/#/dashboard).
+    return `${l.origin}${a.pathname}${a.search}${a.hash}`;
 }
 
 /** Opens `url` once, with the exploration's own guards, and gives the same-site address it lands on; never throws. */

@@ -163,7 +163,10 @@ blogCategoriesRouter.patch(
       data: {
         ...(req.body.name !== undefined ? { name: req.body.name } : {}),
         ...(slug ? { slug } : {}),
-        ...(req.body.description !== undefined ? { description: req.body.description } : {}),
+        // A blank box clears it to null, so lists fall back to the slug.
+        ...(req.body.description !== undefined
+          ? { description: req.body.description === '' ? null : req.body.description }
+          : {}),
         ...(req.body.isActive !== undefined ? { isActive: req.body.isActive } : {}),
       },
     })

@@ -8,6 +8,17 @@ import { notificationTypeLabel } from '@/lib/notifications/labels'
 
 const PANEL_WIDTH = 360
 
+/**
+ * What the open panel says when it has no rows to list: still loading, could
+ * not be read, or nothing unread. A failed read used to say "You are all
+ * caught up" beside a badge counting unread notices.
+ */
+export function emptyPanelText(items: readonly unknown[] | null, failed: boolean): string | null {
+  if (failed) return 'Your notifications could not be loaded. Try again in a moment.'
+  if (items === null) return 'Loading…'
+  return items.length === 0 ? 'You are all caught up.' : null
+}
+
 interface NotificationItem {
   id: string
   type: string
@@ -41,6 +52,7 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
   const [open, setOpen] = useState(false)
   const [unread, setUnread] = useState(initialUnread)
   const [items, setItems] = useState<NotificationItem[] | null>(null)
+  const [failed, setFailed] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   // Negative `right` that keeps the panel 16px inside the viewport when the bell sits mid-header (phones).
   const [shift, setShift] = useState(0)
@@ -62,8 +74,6 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
 
   // Loading is a fact about the data, not a separate thing to remember:
   // the panel is open and nothing has arrived yet.
-  const loading = open && items === null
-
   useEffect(() => {
     if (!open) return
     let cancelled = false
@@ -75,10 +85,9 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
         setUnread(data.unread)
       })
       .catch(() => {
-        // An empty list reads as "nothing to catch up on", which is the
-        // right thing to show when the list cannot be fetched — the badge
-        // still carries the count the server rendered.
-        if (!cancelled) setItems([])
+        // Said as a failure, not as an empty list: "all caught up" next to a
+        // badge of 5 is a contradiction. The badge keeps the server's count.
+        if (!cancelled) setFailed(true)
       })
     return () => {
       cancelled = true
@@ -146,6 +155,7 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
           const vw = document.documentElement.clientWidth
           const width = Math.min(PANEL_WIDTH, vw - 32)
           setShift(bellRight - Math.min(vw - 16, Math.max(bellRight, width + 16)))
+          setFailed(false)
           setOpen((v) => !v)
         }}
         aria-expanded={open}
@@ -246,13 +256,12 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
             ) : null}
           </div>
 
-          {loading && items === null ? (
-            <p style={{ margin: 0, padding: 'var(--space-4)', color: 'var(--text-muted)' }}>
-              Loading…
-            </p>
-          ) : !items || items.length === 0 ? (
-            <p style={{ margin: 0, padding: 'var(--space-4)', color: 'var(--text-muted)' }}>
-              You are all caught up.
+          {!items || items.length === 0 || failed ? (
+            <p
+              role={failed ? 'alert' : undefined}
+              style={{ margin: 0, padding: 'var(--space-4)', color: 'var(--text-muted)' }}
+            >
+              {emptyPanelText(items, failed)}
             </p>
           ) : (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>

@@ -38,6 +38,9 @@ export async function changeHrPassword(formData: FormData): Promise<void> {
     if (error instanceof ApiError && (error.status === 400 || error.status === 422)) {
       redirect(`${returnTo}?error=rejected`)
     }
+    if (error instanceof ApiError && error.status === 429) {
+      redirect(`${returnTo}?error=limited`)
+    }
     throw error
   }
 

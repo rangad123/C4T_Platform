@@ -461,7 +461,11 @@ export function ApplicationDetail({ id, appId }: { id: string; appId: string }) 
                             </h2>
                             <BadgeKey label="the assessment states" entries={stateKey(mine.slice(0, 10).map((x) => x.state))} />
                         </div>
-                        {mine.length === 0 ? (
+                        {assessments.loading ? (
+                            <Skeleton h={60} style={{ borderRadius: 12 }} />
+                        ) : assessments.error && !assessments.data ? (
+                            <ErrorState error={friendlyError(assessments.error.message)} onRetry={assessments.reload} />
+                        ) : mine.length === 0 ? (
                             <div className="card card-pad">
                                 <p className="t-secondary">Not assessed yet.</p>
                             </div>

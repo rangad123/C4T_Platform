@@ -94,6 +94,8 @@ function settle(n: TreeNode, input: TreeInput): TreeNode {
  */
 export function treePhases(job: { planOnly?: boolean; agentId?: string }): PhaseKey[] {
     if (job.planOnly) return ["discovery", "understanding", "planning"];
+    // The Localization agent finds the pages and checks each in each language: it reads no journeys and writes no test (phaseText).
+    if (job.agentId === "localization") return ["discovery", "validation"];
     if (job.agentId && job.agentId !== "test-generation") return ["discovery", "understanding", "generation", "validation"];
     return ["discovery", "understanding", "planning", "generation", "validation"];
 }

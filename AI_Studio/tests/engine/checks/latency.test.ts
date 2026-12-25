@@ -102,13 +102,15 @@ describe("helper", () => {
         expect(error).toMatch(/The slowest of 3 requests took \d+ ms \(budget 20 ms\)/);
     });
 
-    it("stops at once on HTTP 429 and on 5xx, and still records what was measured", async () => {
+    it("stops at once on HTTP 429 (noted, passes) and on 5xx (fails), and still records what was measured", async () => {
         let n = 0;
         const limited = await outcome(async () => ({ status: ++n >= 4 ? 429 : 200 }), "runs:10");
         expect(n).toBe(4); // not one request more
-        expect(limited.error).toContain("limits how often it can be called (HTTP 429)");
-        expect(limited.error).toContain("- [low] It answered HTTP 429 after 3 requests; measuring stopped there");
-        expect(limited.attached).toHaveLength(1); // the 2 measured requests so far
+        // A 429 is the limiter working (owner decision r8-2): noted, and the check passes.
+        expect(limited.error).toBeUndefined();
+        expect(limited.attached).toHaveLength(2); // the 2 measured requests so far, then the note
+        expect(limited.attached[1]!.name).toBe("notes");
+        expect(limited.attached[1]!.body).toContain("answered 429 after 3 requests, so its speed was not measured");
 
         let m = 0;
         const boom = await outcome(async () => (m++, { status: 503 }), "runs:10");
@@ -235,9 +237,7 @@ describe("on a real API", () => {
         expect(slow.severity).toEqual({ severity: "medium", basis: "API endpoint answers slowly" }); // ~1.9x the budget
 
         const limited = by["GET /api/limited"]!;
-        expect(limited.validationStatus).toBe("NEEDS_REVIEW");
-        expect(limited.validationReason).toContain("HTTP 429");
-        expect(limited.severity!.severity).toBe("low");
+        expect(limited.validationStatus).toBe("VALIDATED"); // a 429 is the limiter working, not a slow API
 
         const boom = by["GET /api/boom"]!;
         expect(boom.validationStatus).toBe("NEEDS_REVIEW");

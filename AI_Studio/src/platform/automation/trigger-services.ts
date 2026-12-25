@@ -165,6 +165,8 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
             // A fixed sentence: the event names the person's runner ("Ann's laptop"), which CI logs must not show.
             ...(waiting?.kind === "agent_waiting_busy" ? { message: RUNNER_BUSY } : {}),
             ...(state === "error" && job.error ? { message: job.error.slice(0, 300) } : {}),
+            // A Localization run makes no test: what it found is its note (job-runner.ts localizationRunEnd), never "0 of 0".
+            ...(state === "failed" && total === 0 && job.options.localizationChecks === true && job.error ? { message: job.error.slice(0, 300) } : {}),
             ...(held ? { message: `${state === "passed" ? "Passed" : "Failed"} ${ignoredNote(held.held.length)}` } : {}),
             ...(heldOut && state === "failed" ? { message: `Failed: ${heldNotRun(heldOut)}` } : {}),
         };

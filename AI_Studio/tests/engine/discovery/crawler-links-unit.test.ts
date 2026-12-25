@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { EngineContext, EngineEvent } from "../../../src/engine/context.js";
 import type { BrowserSession } from "../../../src/engine/discovery/browser.js";
-import { crawl, DANGEROUS, nextIndex, sayCaptcha, UNSAFE_NAME, urlPattern } from "../../../src/engine/discovery/crawler.js";
+import { crawl, DANGEROUS, nextIndex, normalizeUrl, sayCaptcha, UNSAFE_NAME, urlPattern } from "../../../src/engine/discovery/crawler.js";
 import { UNSAFE_GET } from "../../../src/engine/security/checks.js";
 
 describe("links the crawler opens", () => {
@@ -44,6 +44,16 @@ describe("address patterns (one cap per pattern)", () => {
         expect(at("/search?q=shoes")).toBe(at("/search?q=hats"));
         // A random value under a routing name is a cache-buster: one pattern, so the per-pattern cap still holds.
         expect(at("/x?r=a8f3c1")).toBe(at("/x?r=b77e02"));
+    });
+});
+
+describe("one address per page", () => {
+    it("drops campaign and click tags, so a page linked with them is read once, and keeps the rest of the query as written", () => {
+        const at = (p: string) => normalizeUrl(p, "http://h/");
+        expect(at("/pricing?utm_source=nav&utm_medium=header")).toBe(at("/pricing"));
+        expect(at("/pricing?gclid=abc123&fbclid=x")).toBe("http://h/pricing");
+        expect(at("/index.php?route=account/order&utm_campaign=mail")).toBe("http://h/index.php?route=account/order");
+        expect(at("/search?q=utm_source")).toBe("http://h/search?q=utm_source");
     });
 });
 

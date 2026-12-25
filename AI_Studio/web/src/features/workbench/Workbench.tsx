@@ -339,6 +339,7 @@ export function Workbench({ id, tab }: { id: string; tab: Tab }) {
                     setQuarantineKey((k) => k + 1);
                     void test.reload();
                 }}
+                quarantineKey={quarantineKey}
                 onRenamed={() => void test.reload()}
             />
             {actionError && (
@@ -364,7 +365,15 @@ export function Workbench({ id, tab }: { id: string; tab: Tab }) {
             )}
 
             <RunStrip projectId={t.projectId} testId={t.id} />
-            <QuarantineStatus key={quarantineKey} test={t} onChanged={() => void test.reload()} />
+            <QuarantineStatus
+                key={quarantineKey}
+                test={t}
+                onChanged={() => {
+                    // Released from the callout: the header's menu reads the quarantine again too (it offered Release for the old entry).
+                    setQuarantineKey((k) => k + 1);
+                    void test.reload();
+                }}
+            />
 
             <div className="wb-tabs" role="tablist" aria-label="Views of this test" onKeyDown={onKeys} data-tour="workbench-tabs">
                 {TABS.map((k) => (

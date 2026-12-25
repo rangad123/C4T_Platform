@@ -17,6 +17,19 @@ const webUrl = z
     'Use a web address starting with http:// or https://',
   )
 
+/**
+ * The end of a date range. A bare day ("2026-12-25", what a date input sends) means the whole of
+ * that day: coerced as is it became midnight at its start, so the last day's bugs were left out
+ * and a one-day range ("today") always counted none.
+ */
+export const rangeEndDate = z.preprocess(
+  (value) =>
+    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? `${value}T23:59:59.999Z`
+      : value,
+  z.coerce.date(),
+)
+
 export const BUG_SORT_FIELDS = [
   'createdAt',
   'updatedAt',
@@ -65,7 +78,7 @@ export const listBugsQuery = paginationQuery.extend({
   excludeReportedById: z.string().cuid().optional(),
   /** Reports "by date" — filters on `createdAt`, inclusive. */
   startDate: z.coerce.date().optional(),
-  endDate: z.coerce.date().optional(),
+  endDate: rangeEndDate.optional(),
   search: z.string().trim().max(160).optional(),
   sort: z.enum(BUG_SORT_FIELDS).optional(),
 })

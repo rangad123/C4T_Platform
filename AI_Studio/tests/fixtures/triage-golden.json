@@ -53,11 +53,10 @@
       "confidence": 95
     },
     {
-      "name": "a shared component alone is related",
+      "name": "a shared component alone is not a match (owner, round 8)",
       "a": { "text": "The total is wrong", "components": ["checkout"] },
       "b": { "text": "Coupon is ignored", "components": ["checkout"] },
-      "kind": "related",
-      "confidence": 30
+      "kind": null
     },
     {
       "name": "the same bare status on the same page is likely",
